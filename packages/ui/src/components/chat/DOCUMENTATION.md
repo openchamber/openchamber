@@ -182,10 +182,11 @@ OpenCode access.
   strips above the transcript (the lead strip and the phone's pinned row,
   whichever ends lowest). `/btw` reconstructs the body's bottom from the frame
   anchor. Both measurements give the same bottom while the body has height. The
-  form dock also measures its body, only to reveal the focused field when that
-  room shrinks; it, the autocompletes, and prompt history search measure their
-  own bottom edge against `<main>` and the visual viewport. VS Code's layout has
-  no `<main>` ancestor: an open request's floating panel is measured against the
+  autocompletes and prompt history search measure their own bottom edge against
+  `<main>` and the visual viewport. The form dock's own body is not measured: to
+  keep the focused field in view it watches the heights of its text and of the
+  request around it (`useRevealFocusedOnShrink`). VS Code's layout has no
+  `<main>` ancestor: an open request's floating panel is measured against the
   chat's `[data-composer-bound]` there, and the `/btw` clamp does not run.
 - Snippet creation always opens its dialog before writing. An unmatched token
   such as `#42` cannot save a snippet through an accidental Enter.
