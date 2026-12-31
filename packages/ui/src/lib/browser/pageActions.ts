@@ -200,6 +200,15 @@ const HELPERS = `
     return partial ? { element: partial, exact: false } : null;
   };
 
+  /** What takes a press at the point instead of the target. The target, something
+   *  inside it, or something holding it (a label around an input) all take the
+   *  click as the agent meant it. */
+  var coverAt = function (target, x, y) {
+    var scope = target.getRootNode();
+    var hit = typeof scope.elementFromPoint === 'function' ? scope.elementFromPoint(x, y) : document.elementFromPoint(x, y);
+    return hit && hit !== target && !target.contains(hit) && !hit.contains(target) ? hit : null;
+  };
+
   var resolveTarget = function (target) {
     if (typeof target.id === 'number') {
       if (target.doc !== registry().doc) return { ok: false, code: '${STALE_ELEMENT_CODE}', error: 'That element is from a page that has since been replaced' };
@@ -354,16 +363,21 @@ export const buildPointScript = (target: ElementTarget, { requireEnabled = true 
   if (rect.width < 1 || rect.height < 1) return { ok: false, error: describe(target) + ' is not drawn on the page' };
   var x = rect.left + rect.width / 2;
   var y = rect.top + rect.height / 2;
-  var scope = target.getRootNode();
-  var hit = typeof scope.elementFromPoint === 'function' ? scope.elementFromPoint(x, y) : document.elementFromPoint(x, y);
-  // The target, something inside it, or something holding it (a label around
-  // an input) all take the click as the agent meant it.
-  if (hit && hit !== target && !target.contains(hit) && !hit.contains(target)) {
-    return { ok: false, error: describe(hit) + ' is drawn over ' + describe(target) + '. Close or move it first, or act on it instead.' };
+  var cover = coverAt(target, x, y);
+  if (cover) {
+    return { ok: false, error: describe(cover) + ' is drawn over ' + describe(target) + '. Close or move it first, or act on it instead.' };
   }
   var answer = { ok: true, x: x, y: y, label: label(target) };
   if (!inShadow(target)) answer.selector = cssPath(target);
   return answer;
+`);
+
+export const buildLandingScript = (target: ElementTarget, { x, y }: { x: number; y: number }): string => withTarget(target, `
+  var x = ${JSON.stringify(x)};
+  var y = ${JSON.stringify(y)};
+  var rect = target.getBoundingClientRect();
+  var inside = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  return { ok: true, lands: inside && !coverAt(target, x, y) };
 `);
 
 export const buildFocusFieldScript = (target: ElementTarget): string => withTarget(target, `

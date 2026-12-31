@@ -614,8 +614,14 @@ export const createBrowserPanelDriver = ({ measureCapture } = {}) => {
       case 'click': {
         const at = await inputTarget(state, args, 'click');
         const clickCount = Number.isInteger(args.clickCount) && args.clickCount > 0 ? Math.min(args.clickCount, 3) : 1;
+        const { dialogVersion } = state;
         return watchingDialog(state, async () => {
           await approach(state, at);
+          if (args.landing) {
+            const landing = await evaluateInFrame(state, await frameById(state, args.frameId), String(args.landing));
+            const now = await inputTarget(state, args, 'click');
+            if (state.dialogVersion !== dialogVersion || landing?.lands !== true || now.x !== at.x || now.y !== at.y) return { missed: true };
+          }
           await mouse(state, 'mousePressed', at, { clickCount });
           await delay(CLICK_HOLD_MS);
           await mouse(state, 'mouseReleased', at, { clickCount });

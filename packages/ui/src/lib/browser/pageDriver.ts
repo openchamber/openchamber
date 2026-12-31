@@ -11,6 +11,7 @@ import {
   buildFocusFieldScript,
   buildFocusScript,
   buildInspectScript,
+  buildLandingScript,
   buildPointScript,
   buildScrollScript,
   buildScrollToScript,
@@ -92,6 +93,7 @@ const fieldValueSchema = z.object({ value: z.string(), valueTruncated: z.boolean
 const fileInputSchema = z.object({ multiple: z.boolean() });
 const draggableSchema = z.object({ draggable: z.boolean() });
 const htmlDragSchema = z.object({ accepted: z.boolean() });
+const missedClickSchema = z.object({ missed: z.literal(true) });
 const presenceSchema = z.object({ present: z.boolean() });
 const inspectSchema = z.object({ bounds: boundsSchema, selector: z.string().optional() }).catchall(z.json());
 
@@ -102,6 +104,7 @@ type Placement = { bounds: Bounds; frame: string } | { bounds: Bounds; selector:
 
 const MAX_WAIT_MS = 15_000;
 const WAIT_POLL_MS = 250;
+const CLICK_ATTEMPTS = 2;
 
 const nonEmpty = (value: string | undefined): string | null => (value ? value : null);
 
@@ -334,12 +337,19 @@ export const createPageDriver = ({
   };
 
   const click = (parameters: PageActionParameters) => input(async (expiresAt) => {
-    const point = await pointOf(await resolveTarget(parameters, true));
-    expireAt(expiresAt);
-    await watched('click', { frameId: point.frameId, x: point.x, y: point.y });
-    const answer = nameInto({ clicked: true }, parameters.ref, point.selector);
-    if (point.label) answer.label = point.label;
-    return answer;
+    const resolved = await resolveTarget(parameters, true);
+    for (let attempt = 0; attempt < CLICK_ATTEMPTS; attempt += 1) {
+      const point = await pointOf(resolved);
+      expireAt(expiresAt);
+      const outcome = await watched('click', {
+        frameId: point.frameId, x: point.x, y: point.y, landing: buildLandingScript(resolved.target, point),
+      });
+      if (missedClickSchema.safeParse(outcome).success) continue;
+      const answer = nameInto({ clicked: true }, parameters.ref, point.selector);
+      if (point.label) answer.label = point.label;
+      return answer;
+    }
+    throw new Error(`${resolved.name} moves away whenever the mouse reaches it, so nothing was clicked. Take a new browser.snapshot and check the page.`);
   });
 
   const hover = (parameters: PageActionParameters) => input(async (expiresAt) => {
