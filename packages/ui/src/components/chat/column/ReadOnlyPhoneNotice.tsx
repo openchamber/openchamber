@@ -25,7 +25,7 @@ export const ReadOnlyPhoneNotice: React.FC<{
     const { keepFocusOf } = useActivityRow();
     const offline = useChatActionUnavailable();
     const id = React.useId();
-    const { agentName, modelName } = useSessionNames({ sessionId, directory, childrenOnly: false });
+    const { agentName, modelName } = useSessionNames({ sessionId, directory });
     useReportModelNamedBelow(modelName ? sessionId : null);
     const anchor = React.useRef<HTMLDivElement>(null);
     const toggle = React.useRef<HTMLButtonElement>(null);

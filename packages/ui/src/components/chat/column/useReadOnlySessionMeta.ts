@@ -113,13 +113,16 @@ const useAssistantIdentityFallback = (
 type SessionNamesScope = {
   sessionId: string | null;
   directory: string | undefined;
-  childrenOnly: boolean;
 };
 
-export const useSessionNames = ({ sessionId, directory, childrenOnly }: SessionNamesScope) => {
+export const useIsChildSession = (sessionId: string | null, directory: string | undefined): boolean => {
+  const session = useSessionMetaSnapshot(sessionId, directory);
+  return Boolean(session?.parentID) || isOperatorChildSession(session);
+};
+
+export const useSessionNames = ({ sessionId, directory }: SessionNamesScope) => {
   const { t } = useI18n();
-  const recorded = useSessionMetaSnapshot(sessionId, directory);
-  const session = !childrenOnly || recorded?.parentID || isOperatorChildSession(recorded) ? recorded : null;
+  const session = useSessionMetaSnapshot(sessionId, directory);
   const providers = useConfigStore((state) => state.providers);
   const normalizedStoreDir = normalizePath(directory ?? null);
 
@@ -144,12 +147,12 @@ type ReadOnlySessionMeta = Omit<ReturnType<typeof useSessionNames>, 'session'> &
   parent: Session | null;
 };
 
-export const useReadOnlySessionMeta = ({ sessionId, directory, folderInBanner, archivedSpace, hideReturnToParent = false, childrenOnly }: SessionNamesScope & {
+export const useReadOnlySessionMeta = ({ sessionId, directory, folderInBanner, archivedSpace, hideReturnToParent = false }: SessionNamesScope & {
   folderInBanner: boolean;
   archivedSpace: boolean;
   hideReturnToParent?: boolean;
 }): ReadOnlySessionMeta | null => {
-  const { session, ...names } = useSessionNames({ sessionId, directory, childrenOnly });
+  const { session, ...names } = useSessionNames({ sessionId, directory });
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
   const chatsRootsVersion = React.useSyncExternalStore(subscribeChatsRoot, getChatsRootsVersion, getChatsRootsVersion);
   const normalizedStoreDir = normalizePath(directory ?? null);

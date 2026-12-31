@@ -92,7 +92,7 @@ export const SessionDetails: React.FC<{
     const { t } = useI18n();
     const card = React.useRef<HTMLDivElement>(null);
     useMobileAutocompleteMaxHeight(card, true, undefined, undefined, 'activity');
-    const meta = useReadOnlySessionMeta({ sessionId, directory, folderInBanner, archivedSpace, hideReturnToParent: true, childrenOnly: false });
+    const meta = useReadOnlySessionMeta({ sessionId, directory, folderInBanner, archivedSpace, hideReturnToParent: true });
     const ownDirectory = meta?.directory ?? null;
     const projectLabel = useSessionProjectLabel(sessionId, ownDirectory);
     const nodeId = nodeIdOfLocation(ownDirectory);

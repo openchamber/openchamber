@@ -37,7 +37,7 @@ export const ReturnToParentButton: React.FC<{
     const parentSession = useParentSession(sessionId, directory);
     const handleReturnToParentSession = useParentSessionBack(parentSession, hidden, openSession, registerParentSessionBack);
 
-    const parentID = usePromptSession(sessionId, directory)?.parentID;
+    const parentID = usePromptSession(onPhone ? sessionId : null, directory)?.parentID;
     const listPending = useGlobalSessionsStore((state) => !state.hasLoaded && state.status !== 'error');
     const parentComing = onPhone && !parentSession && Boolean(parentID) && listPending;
 

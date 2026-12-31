@@ -5,18 +5,20 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/lib/i18n';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { useChatColumnActions } from '../chatColumnSession';
-import { useReadOnlySessionMeta } from './useReadOnlySessionMeta';
+import { useIsChildSession, useReadOnlySessionMeta } from './useReadOnlySessionMeta';
 
-export const ReadOnlySessionMetaRow: React.FC<{
+type Props = {
   sessionId: string | null;
   directory: string | undefined;
   folderInBanner: boolean;
   archivedSpace: boolean;
   hideReturnToParent?: boolean;
-}> = (props) => {
+};
+
+const ReadOnlyChildMetaRow: React.FC<Props> = (props) => {
   const { t } = useI18n();
   const { openSession } = useChatColumnActions();
-  const meta = useReadOnlySessionMeta({ ...props, childrenOnly: true });
+  const meta = useReadOnlySessionMeta(props);
   const parentSession = meta?.parent ?? null;
 
   const parentTitle = parentSession?.title?.trim() || null;
@@ -100,3 +102,7 @@ export const ReadOnlySessionMetaRow: React.FC<{
     </div>
   );
 };
+
+export const ReadOnlySessionMetaRow: React.FC<Props> = (props) => (
+  useIsChildSession(props.sessionId, props.directory) ? <ReadOnlyChildMetaRow {...props} /> : null
+);
