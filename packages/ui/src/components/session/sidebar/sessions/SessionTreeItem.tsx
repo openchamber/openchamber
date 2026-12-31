@@ -228,9 +228,8 @@ function SessionTreeItemComponent({
     {deleteSessionConfirm ? <SessionDeleteConfirmDialog
       value={deleteSessionConfirm}
       setValue={setDeleteSessionConfirm}
-      showDeletionDialog={showDeletionDialog}
-      setShowDeletionDialog={setShowDeletionDialog}
       onConfirm={sessionActions.confirmDeleteSession}
+      ask={{ showDeletionDialog, setShowDeletionDialog }}
     /> : null}
   </>;
 }

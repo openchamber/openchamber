@@ -130,7 +130,9 @@ new-session draft decline it.
   `components/session/sidebar/sessions/`, through
   `HeaderSessionActionsMenuItems.tsx`), with Close other tabs first, and acts
   on the clicked tab's session whether it is active or not. The title's "⋯"
-  menu, with tabs off, is the same menu for the current session. A per-tab
+  menu, with tabs off, is the same menu for the current session. Delete always
+  asks first, and the question counts the sub-sessions that go with the session
+  (`useHeaderSessionDelete.tsx`). A per-tab
   "⋯" button and controls visible at rest were removed and stay out. A new tab affordance follows the sidebar row patterns
   (`components/session/sidebar/DOCUMENTATION.md`): revealed on hover, menu on
   right-click.
