@@ -6,7 +6,7 @@ import { useNativeWindowBackground } from '@/hooks/useNativeWindowBackground';
 import { observeNativeKeyboardHeight, resetHardwareKeyboardDetection, startHardwareKeyboardBridge } from '@/lib/hardwareKeyboard';
 import { hasOpenBackLayer, subscribeBackLayers } from '@/lib/mobileBackLayers';
 import { KEYBOARD_EASING_CSS, KEYBOARD_HIDE_MS, KEYBOARD_SHOW_MS, keyboardKeyframes } from '@/lib/mobileKeyboardTiming';
-import { writeMobileKeyboardVar } from '@/lib/mobileKeyboardInsets';
+import { readMobileKeyboardVar, writeMobileKeyboardVar } from '@/lib/mobileKeyboardInsets';
 import { isBackGuardEntry, pushBackGuard } from '@/lib/router/backGuard';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -255,6 +255,7 @@ export const useNativeMobileChrome = (): void => {
           settleTimer = null;
           root.classList.remove('oc-kb-animating');
           setVar('--oc-kb-surface', keyboardHeight);
+          if (revealRoom) revealRoom.scroller.style.paddingBottom = revealRoom.landedPadding;
           if (keyboardInShell) setVar('--oc-kb-layout', keyboardHeight);
           layoutApplied = true;
           clearKbMovers();
@@ -305,7 +306,7 @@ export const useNativeMobileChrome = (): void => {
       const isTextInput = (node: unknown): boolean =>
         node instanceof HTMLElement
         && (node.tagName === 'TEXTAREA' || node.tagName === 'INPUT' || node.isContentEditable);
-      let revealRoom: { scroller: HTMLElement; padding: string } | null = null;
+      let revealRoom: { scroller: HTMLElement; padding: string; landedPadding: string } | null = null;
       function dropRevealRoom() {
         if (!revealRoom) return;
         revealRoom.scroller.style.paddingBottom = revealRoom.padding;
@@ -318,33 +319,68 @@ export const useNativeMobileChrome = (): void => {
         const box = field.getBoundingClientRect();
         if (box.width < 2 || box.height < 2 || getComputedStyle(field).opacity === '0') return;
         if (phase === 'start' && field.closest('.oc-mobile-composer, [data-keyboard-rider], .oc-keyboard-inset-snap, .chat-scroll')) return;
-        let bottom = field.getBoundingClientRect().bottom;
-        if (field.isContentEditable) {
-          const selection = window.getSelection();
-          const caret = selection && selection.rangeCount > 0 ? selection.getRangeAt(0).getBoundingClientRect() : null;
-          if (!caret || caret.height === 0) return;
-          bottom = caret.bottom;
-        }
-        const visibleBottom = window.innerHeight - keyboardHeight - 12;
-        const overlap = bottom - visibleBottom;
-        if (overlap <= 0) return;
-        for (let node = field.parentElement; node; node = node.parentElement) {
-          const style = getComputedStyle(node);
-          if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
-            const missing = overlap - (node.scrollHeight - node.clientHeight - node.scrollTop);
-            if (phase === 'start' && missing > 0) {
-              const fieldBottom = field.getBoundingClientRect().bottom;
-              revealRoom = { scroller: node, padding: node.style.paddingBottom };
-              node.style.paddingBottom = `${(Number.parseFloat(style.paddingBottom) || 0) + missing}px`;
-              if (Math.abs(field.getBoundingClientRect().bottom - fieldBottom) > 1) {
-                dropRevealRoom();
-                return;
-              }
-            }
-            node.scrollBy({ top: overlap, behavior: 'smooth' });
-            return;
+        const scrollers = scrollersAround(field);
+        if (scrollers.length === 0) return;
+        const surfaceInset = readMobileKeyboardVar('--oc-kb-surface');
+        setVar('--oc-kb-surface', keyboardHeight);
+        const landed = landedReveal(field, scrollers);
+        setVar('--oc-kb-surface', surfaceInset);
+        if (!landed || landed.distance < 1) return;
+        const { scroller, distance, padding: landedPadding } = landed;
+        if (scrollRoom(scroller) < distance) {
+          if (revealRoom?.scroller !== scroller) dropRevealRoom();
+          revealRoom ??= { scroller, padding: scroller.style.paddingBottom, landedPadding };
+          scroller.style.paddingBottom = paddingForRoom(scroller, distance);
+          if (Math.abs(field.getBoundingClientRect().bottom - box.bottom) > 1 || scrollRoom(scroller) < distance - 1) {
+            dropRevealRoom();
+            if (phase === 'start') return;
           }
         }
+        scroller.scrollBy({ top: Math.min(distance, scrollRoom(scroller)), behavior: 'smooth' });
+      }
+      function scrollersAround(field: HTMLElement): HTMLElement[] {
+        const scrollers: HTMLElement[] = [];
+        for (let node = field.parentElement; node; node = node.parentElement) {
+          if (/^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) scrollers.push(node);
+        }
+        return scrollers;
+      }
+      function landedReveal(field: HTMLElement, scrollers: HTMLElement[]) {
+        const keyboardTop = window.innerHeight - keyboardHeight;
+        const inSurface = keyboardHeight > 0 && field.closest('.oc-keyboard-inset-surface') !== null;
+        const endsAboveKeyboard = (scroller: HTMLElement) => scroller.getBoundingClientRect().bottom <= keyboardTop + 1;
+        const scroller = (inSurface && scrollers.find(endsAboveKeyboard)) || scrollers[0];
+        const list = scroller.getBoundingClientRect();
+        const target = writtenPart(field);
+        if (!target) return null;
+        const fits = target.height <= Math.min(keyboardTop, list.bottom) - list.top;
+        const listBottom = inSurface && fits ? list.bottom : Infinity;
+        const room = scrollRoom(scroller);
+        const fades = inSurface && scroller.dataset.scrollShadow === 'true' && room >= 1;
+        const fade = fades ? Number.parseFloat(getComputedStyle(scroller).getPropertyValue('--scroll-shadow-size')) || 0 : 0;
+        if (target.bottom <= Math.min(keyboardTop, listBottom - fade / 2)) return null;
+        const toEdge = target.bottom - Math.min(keyboardTop - 12, listBottom);
+        const outOfFade = target.bottom - (listBottom - fade);
+        const distance = Math.max(toEdge, Math.min(outOfFade, room, target.top - list.top));
+        return { scroller, distance, padding: paddingForRoom(scroller, distance) };
+      }
+      function writtenPart(field: HTMLElement): DOMRect | null {
+        if (!field.isContentEditable) return field.getBoundingClientRect();
+        const selection = window.getSelection();
+        const caret = selection && selection.rangeCount > 0 ? selection.getRangeAt(0).getBoundingClientRect() : null;
+        return caret && caret.height > 0 ? caret : null;
+      }
+      function scrollRoom(scroller: HTMLElement): number {
+        return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+      }
+      function paddingForRoom(scroller: HTMLElement, wanted: number): string {
+        const padding = scroller.style.paddingBottom;
+        if (scrollRoom(scroller) >= wanted) return padding;
+        const boxPadding = scroller.clientHeight - (Number.parseFloat(getComputedStyle(scroller).paddingTop) || 0);
+        scroller.style.paddingBottom = `${boxPadding}px`;
+        const needed = boxPadding - scrollRoom(scroller) + wanted;
+        scroller.style.paddingBottom = padding;
+        return `${needed}px`;
       }
       const handleFocusOut = (event: FocusEvent) => {
         if (!keyboardOpen) return;
