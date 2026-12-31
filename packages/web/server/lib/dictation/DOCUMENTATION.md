@@ -72,14 +72,14 @@ model. A missing optional voice returns `models_missing`.
   real session connects, forwards its events, closes a late session after
   cancellation, and reports its startup timeout budget to the stream manager.
 - `service.ts` — provider resolution and readiness. Providers:
-  - `local` (default): a sherpa-onnx model from `local/model-catalog.js`
-    (Parakeet TDT, Whisper, Qwen3-ASR) in a forked worker process. A saved
-    model id the catalog no longer has counts as no pick (see Decisions).
-    Models auto-download in the background on first use; while missing, the
-    stream fails with `reasonCode: 'model_download_in_progress'` and the
-    status route reports per-model install/download state. An installed model
-    is handed to the stream as a `PendingTranscriptionSession` while the
-    worker loads it.
+  - `local` (default): a sherpa-onnx model (Parakeet TDT, Whisper,
+    Qwen3-ASR) or a TinyASR language pack from `local/model-catalog.js` in a
+    forked worker process. A saved model id the catalog no longer has counts
+    as no pick (see Decisions). Models auto-download in the background on
+    first use; while missing, the stream fails with
+    `reasonCode: 'model_download_in_progress'` and the status route reports
+    per-model install/download state. An installed model is handed to the
+    stream as a `PendingTranscriptionSession` while the worker loads it.
   - `openai-compatible`: buffered per-segment transcription against any
     OpenAI-compatible `/v1/audio/transcriptions` endpoint
     (`openai-compatible-session.js`, reuses `../tts/stt.js`). `connect()`
@@ -92,10 +92,11 @@ model. A missing optional voice returns `models_missing`.
   - `opencode`: each committed segment is WAV sent to the chosen provider
     and model through OpenCode 2.6's `experimental.generate.transcription`.
     The OpenCode connection owns credentials. Only the text is inserted.
-- `local/` — worker process + client (IPC, idle shutdown TTL), sherpa
-  recognizer engine and segment session (one decode per committed segment),
-  model catalog and downloader. The native `sherpa-onnx-node` and
-  `piper-phonemize-node` addons are only ever loaded inside the worker process.
+- `local/` — worker process + client (IPC, idle shutdown TTL), sherpa and
+  TinyASR recognizer engines and segment session (one decode per committed
+  segment), model catalog and downloader. The native `sherpa-onnx-node` and
+  `piper-phonemize-node` addons and the TinyASR WebAssembly runtime are only
+  loaded inside the worker process.
 - `audio.js` — PCM16 helpers: format parsing, peak, per-frame RMS, WAV
   wrapping, streaming linear resampler.
 
@@ -433,6 +434,23 @@ must contain `tdt`, or sherpa-onnx refuses the model. Pack it as a `.tar.bz2`
 whose top directory is a new name, upload it to the `asr-models` pre-release,
 and point the entry's `archiveUrl`, `archiveSha256` and `extractedDir` in
 `local/model-catalog.ts` at it.
+
+### Why TinyASR runs through its WebAssembly build
+
+TinyASR is a Rust library with a C API and prebuilt WebAssembly binaries, not
+an ONNX model sherpa-onnx can load. The worker compiles the pinned
+`tinyasr.wasm` once and keeps one instance per loaded model. Each language
+pack downloads the compressed `.tzf`, Silero VAD, `tinylid` and the runtime
+into its model directory, verifies their pinned SHA-256 digests, and gunzips
+them at load time, so every platform ships the same engine without a native
+build matrix.
+
+A TinyASR recognition takes exactly one language. When **Language** names one
+of the pack's codes (or its base language), the engine uses it directly;
+otherwise the worker loads `tinylid` and detects among that pack's languages
+per segment, falling back to no transcript when the VAD finds no speech.
+Every pack appears in Local models with its language list and reuses the
+existing download, status and delete routes.
 
 ### Why a new build of a model gets a new directory and the old one keeps dictating
 

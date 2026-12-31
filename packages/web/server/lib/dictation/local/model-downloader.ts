@@ -19,6 +19,9 @@ declare const fetch: NodeFetch;
 
 export function speechDownloadBytes(id: string) {
   const spec = getLocalSttModelSpec(id);
+  if ('filesUrl' in spec) {
+    return Object.values(spec.downloads).reduce((sum, file) => sum + file.bytes, 0);
+  }
   if (!('backend' in spec || 'bundle' in spec)) return undefined;
   try {
     return speechDownloads(spec).reduce((sum, file) => sum + file.bytes, 0);
@@ -235,7 +238,7 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
       : spec.requiredFiles.map(name => {
         const file = spec.downloads[name];
         if (!file) throw new Error(`Missing download details for ${name}`);
-        return { name, url: spec.filesUrl + name, ...file };
+        return { name, url: file.url ?? spec.filesUrl + name, bytes: file.bytes, sha256: file.sha256 };
       });
     const total = downloads.reduce((sum, file) => sum + file.bytes, 0);
     let completed = 0;

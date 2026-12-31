@@ -40,6 +40,19 @@ The pinned assets include the upstream Supertonic license and the IPADIC
 copyright file. Verify each file's size and SHA-256 before extracting wheels
 or executing model code. Keep machine-specific directories separate.
 
+### TinyASR language packs
+
+TinyASR models are quantized `.tzf.gz` recognizer files plus shared Silero
+VAD, `tinylid.bin.gz` and the pinned WebAssembly engine, downloaded from the
+Hugging Face `TelegramMessenger/TinyASR` revision recorded in
+`model-catalog.ts`. Each pack keeps its own copy so installing or deleting one
+pack does not affect another, and every file is verified by size and SHA-256
+before promotion. `tinyasr-recognizer.ts` runs the engine only in the worker,
+raises quiet segments like the sherpa engine, and selects the pack's one
+language from the hint or `tinylid` before the full-context file pass. The
+model/wasm filenames live in the catalog `files` map; the engine reads only
+that map and refuses missing roles by name.
+
 ### Why Parakeet Ukrainian v3 installs four files
 
 [Yurii Ihnatov's Ukrainian fine-tune](https://huggingface.co/ihnatov-yuri/parakeet-tdt-0.6b-v3-uk)
