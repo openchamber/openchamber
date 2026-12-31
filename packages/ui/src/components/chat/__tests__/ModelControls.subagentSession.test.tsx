@@ -21,7 +21,13 @@ import { SyncContext, SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-r
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { opencodeClient } from '@/lib/opencode/client';
 import { ModelControls } from '../ModelControls';
+import { usePinnedComposerSelection } from '../pinnedComposerSelection';
 import { I18nProvider } from '@/lib/i18n';
+
+const SidePanelModelControls = ({ sessionId, directory }: { sessionId: string; directory: string }) => {
+  const selection = usePinnedComposerSelection({ enabled: true, sessionId, directory });
+  return selection ? <ModelControls selection={selection} sessionId={sessionId} /> : null;
+};
 
 const DIR = '/workspace/project';
 const PARENT_ID = 'parent-1';
@@ -180,7 +186,7 @@ afterEach(async () => {
   domWindow = null;
 });
 
-const mountSelector = async () => {
+const mountSelector = async (mode: 'main' | 'side-panel' = 'main') => {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root: Root = createRoot(container);
@@ -209,7 +215,9 @@ const mountSelector = async () => {
         <SyncContext.Provider value={{ ...runtime, directory: DIR }}>
           <ThemeSystemContext.Provider value={themeContext}>
             <I18nProvider>
-              <ModelControls />
+              {mode === 'side-panel'
+                ? <SidePanelModelControls sessionId={CHILD_ID} directory={DIR} />
+                : <ModelControls />}
             </I18nProvider>
           </ThemeSystemContext.Provider>
         </SyncContext.Provider>
@@ -345,6 +353,34 @@ describe('ModelControls on a running subagent session (issue #9933)', () => {
       await selectSession(CHILD_ID);
 
       expect(useConfigStore.getState().currentModelId).toBe(MODEL_A);
+      expect(m.label()).toContain(MODEL_A);
+    } finally {
+      await m.cleanup();
+    }
+  });
+
+  test('side-panel controlled selector shows a windowed-only child model while running instead of placeholder', async () => {
+    const child = makeSession(CHILD_ID, {
+      parentID: PARENT_ID,
+      agent: CUSTOM_AGENT,
+      model: { providerID: PROVIDER_ID, id: MODEL_B },
+    });
+    setGlobalSessions([child]);
+    // Child row is held only in global index, not in the directory store session list.
+    childStores.getChild(DIR)!.setState({ session: [makeSession(PARENT_ID)] });
+    spies.push(spyOn(opencodeClient, 'getSession').mockResolvedValue(child));
+    putMessages(CHILD_ID, [userMsg(CHILD_ID, 'u1')]);
+    // Global composer on parent model A with manual source; side panel must not use it.
+    useConfigStore.setState({ currentModelId: MODEL_A, selectionSource: 'manual' });
+
+    const m = await mountSelector('side-panel');
+    try {
+      expect(m.label()).toContain(MODEL_B);
+      expect(m.label()).not.toContain('Select model');
+      // Unsent side-panel picks still outrank the record.
+      await act(async () => {
+        useSelectionStore.getState().pickSessionModel(CHILD_ID, PROVIDER_ID, MODEL_A);
+      });
       expect(m.label()).toContain(MODEL_A);
     } finally {
       await m.cleanup();
