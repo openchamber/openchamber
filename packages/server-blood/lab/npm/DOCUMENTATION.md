@@ -39,6 +39,6 @@ The report puts every JS path in one group:
 
 `node report.mjs WORK ours git/routes` prints the failures of one run, `base`, `ours`, `main` or `ours-main`.
 
-Two repeated full runs gave 73 and 76 tests in `as main`, because tests with timers can fail once on a busy machine. Repeat the file before looking for a cause. Tests that start Bun need `OC_TEST_PATH` with its directory.
+Tests with timers can fail once on a busy machine. Repeat the file before looking for a cause. Tests that start Bun need `OC_TEST_PATH` with its directory.
 
 The scripts ran on 31 December 2026 from a fresh clone of the public repository with the working tree on top. `pair.sh` ran with an older server archive, not yet with one from the current sources. `setup.sh` was not part of that run, its tools were already on the machine.
