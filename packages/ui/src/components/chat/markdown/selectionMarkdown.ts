@@ -382,30 +382,31 @@ const ANSWER_PART_ATTRIBUTE = 'data-answer-part';
 
 const answerPartOf = (root: Element): string | null => root.closest(`[${ANSWER_PART_ATTRIBUTE}]`)?.getAttribute(ANSWER_PART_ATTRIBUTE) ?? null;
 
+const markdownRootsInAnswerPart = (wrapper: Element, range: Range): Element[] => {
+  const roots = Array.from(wrapper.querySelectorAll(MARKDOWN_ROOT_SELECTOR))
+    .filter((root) => range.intersectsNode(root));
+  return roots.filter((root) => !roots.some((other) => other !== root && other.contains(root)));
+};
+
 const getAnswerSelectionText = (range: Range, startRoot: Element, endRoot: Element, format: RenderedCopyFormat): string | null => {
   const part = answerPartOf(startRoot);
   if (!part || part !== answerPartOf(endRoot)) return null;
   const pieces: string[] = [];
   for (const wrapper of startRoot.ownerDocument.querySelectorAll(`[${ANSWER_PART_ATTRIBUTE}]`)) {
     if (wrapper.getAttribute(ANSWER_PART_ATTRIBUTE) !== part) continue;
-    const root = wrapper.querySelector(MARKDOWN_ROOT_SELECTOR);
-    if (!root || !range.intersectsNode(root)) continue;
-    const piece = root.ownerDocument.createRange();
-    piece.selectNodeContents(root);
-    if (root.contains(range.startContainer)) piece.setStart(range.startContainer, range.startOffset);
-    if (root.contains(range.endContainer)) piece.setEnd(range.endContainer, range.endOffset);
-    const text = getMarkdownSelectionText(piece, format);
-    if (text) pieces.push(text.trim());
+    for (const root of markdownRootsInAnswerPart(wrapper, range)) {
+      const piece = root.ownerDocument.createRange();
+      piece.selectNodeContents(root);
+      if (root.contains(range.startContainer)) piece.setStart(range.startContainer, range.startOffset);
+      if (root.contains(range.endContainer)) piece.setEnd(range.endContainer, range.endOffset);
+      const text = serializeSelectionWithinRoot(piece, root, format);
+      if (text) pieces.push(text.trim());
+    }
   }
   return pieces.length > 0 ? pieces.join('\n\n') : null;
 };
 
-export const getMarkdownSelectionText = (range: Range, format: RenderedCopyFormat = 'markdown'): string | null => {
-  const root = getMarkdownRoot(range.startContainer);
-  const endRoot = getMarkdownRoot(range.endContainer);
-  if (!root || !endRoot) return null;
-  if (root !== endRoot) return getAnswerSelectionText(range, root, endRoot, format);
-
+const serializeSelectionWithinRoot = (range: Range, root: Element, format: RenderedCopyFormat): string | null => {
   const fragment = cloneSelectionContent(range);
   let content: Node = fragment;
   let ancestor: Node | null = range.commonAncestorContainer;
@@ -426,4 +427,12 @@ export const getMarkdownSelectionText = (range: Range, format: RenderedCopyForma
   holder.appendChild(content);
   const text = serializeRenderedMarkdown(holder, format);
   return text.trim() ? text : null;
+};
+
+export const getMarkdownSelectionText = (range: Range, format: RenderedCopyFormat = 'markdown'): string | null => {
+  const root = getMarkdownRoot(range.startContainer);
+  const endRoot = getMarkdownRoot(range.endContainer);
+  if (!root || !endRoot) return null;
+  if (root !== endRoot) return getAnswerSelectionText(range, root, endRoot, format);
+  return serializeSelectionWithinRoot(range, root, format);
 };

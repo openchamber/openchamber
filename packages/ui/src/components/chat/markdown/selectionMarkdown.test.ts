@@ -491,6 +491,101 @@ test('a selection across the rows of one long answer copies each row\'s part, in
   expect(getMarkdownSelectionText(range)).toBe('**answer** ends.\n\nNext row *goes*');
 });
 
+test('a selection across nested markdown roots in one answer part keeps all selected content', () => {
+  const wrapper = document.createElement('div');
+  wrapper.setAttribute('data-answer-part', 'message:1');
+  const outer = document.createElement('div');
+  outer.setAttribute('data-markdown-content', '');
+  outer.innerHTML = [
+    '<p>Before</p>',
+    '<div data-oc-ui-block="">',
+    '<div role="list">',
+    ...[1, 2, 3, 4, 5, 6].map((step) =>
+      `<div role="listitem"><div class="step-title">Step ${step} title</div><div data-markdown-content=""><p>Step ${step} description${step === 2 ? ' with <strong>bold</strong>' : ''}.</p></div></div>`),
+    '</div>',
+    '</div>',
+    '<p>After</p>',
+  ].join('');
+  wrapper.appendChild(outer);
+  document.body.appendChild(wrapper);
+
+  const titles = Array.from(outer.querySelectorAll('.step-title'), (node) => node.firstChild);
+  const descriptions = Array.from(outer.querySelectorAll('[data-markdown-content] [data-markdown-content] p'))
+    .map((node) => node.firstChild);
+  const firstTitle = titles[0];
+  const lastTitle = titles[5];
+  const firstDescription = descriptions[0];
+  const secondDescription = descriptions[1];
+  const fourthDescription = descriptions[3];
+  const lastDescription = descriptions[5];
+  if (!isText(firstTitle) || !isText(lastTitle) || !isText(firstDescription) || !isText(secondDescription)
+    || !isText(fourthDescription) || !isText(lastDescription)) throw new Error('Missing step text');
+
+  const acrossSteps = selectionOf(firstTitle, 0, lastDescription, (lastDescription.textContent ?? '').length);
+  expect(getMarkdownSelectionText(acrossSteps)).toBe([
+    'Step 1 title',
+    'Step 1 description.',
+    'Step 2 title',
+    'Step 2 description with **bold**.',
+    'Step 3 title',
+    'Step 3 description.',
+    'Step 4 title',
+    'Step 4 description.',
+    'Step 5 title',
+    'Step 5 description.',
+    'Step 6 title',
+    'Step 6 description.',
+  ].join('\n\n'));
+  expect(getMarkdownSelectionText(acrossSteps, 'plain')).toBe([
+    'Step 1 title',
+    'Step 1 description.',
+    'Step 2 title',
+    'Step 2 description with bold.',
+    'Step 3 title',
+    'Step 3 description.',
+    'Step 4 title',
+    'Step 4 description.',
+    'Step 5 title',
+    'Step 5 description.',
+    'Step 6 title',
+    'Step 6 description.',
+  ].join('\n\n'));
+
+  const acrossNestedRoots = selectionOf(secondDescription, 0, fourthDescription, (fourthDescription.textContent ?? '').length);
+  expect(getMarkdownSelectionText(acrossNestedRoots)).toBe([
+    'Step 2 description with **bold**.',
+    'Step 3 title',
+    'Step 3 description.',
+    'Step 4 title',
+    'Step 4 description.',
+  ].join('\n\n'));
+  expect(getMarkdownSelectionText(acrossNestedRoots, 'plain')).toBe([
+    'Step 2 description with bold.',
+    'Step 3 title',
+    'Step 3 description.',
+    'Step 4 title',
+    'Step 4 description.',
+  ].join('\n\n'));
+
+  const lastOnly = selectionOf(lastDescription, 0, lastDescription, 4);
+  expect(getMarkdownSelectionText(lastOnly)).toBe('Step');
+});
+
+test('a selection across sibling markdown roots in one answer part keeps both', () => {
+  const wrapper = document.createElement('div');
+  wrapper.setAttribute('data-answer-part', 'message:1');
+  wrapper.innerHTML = '<div data-markdown-content=""><p>First root.</p></div><div data-markdown-content=""><p>Second root.</p></div>';
+  document.body.appendChild(wrapper);
+  const roots = wrapper.querySelectorAll('[data-markdown-content]');
+  const first = roots[0]?.querySelector('p')?.firstChild;
+  const second = roots[1]?.querySelector('p')?.firstChild;
+  if (!isText(first) || !isText(second)) throw new Error('Missing sibling root text');
+
+  const range = selectionOf(first, 0, second, (second.textContent ?? '').length);
+  expect(getMarkdownSelectionText(range)).toBe('First root.\n\nSecond root.');
+  expect(getMarkdownSelectionText(range, 'plain')).toBe('First root.\n\nSecond root.');
+});
+
 test('a selection across two separate documents stays native', () => {
   const first = render('<p>One document.</p>');
   const second = render('<p>Another one.</p>');
