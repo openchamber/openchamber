@@ -18,7 +18,9 @@ provider selection and readiness.
 - The loader mutates the supplied environment. Windows environment keys are
   case-insensitive. Native binaries and their libraries use `app.asar.unpacked`.
 - Model extraction verifies staging before promotion and removes failed staging
-  and cached archives. The installed check alone tests file presence.
+  and cached archives. The installed check alone tests file presence. Every
+  archive-backed catalog entry names its SHA-256 and extraction refuses an
+  archive without a configured checksum or with a different digest.
 
 ## Decisions
 

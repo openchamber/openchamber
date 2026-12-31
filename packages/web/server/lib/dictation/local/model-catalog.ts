@@ -14,7 +14,7 @@ export type LocalModelCatalogEntry = {
   defaultSpeakerByLanguage?: Record<string, number>;
   lexicon?: string[];
 } & (
-  | { archiveUrl: string; archiveSha256?: string }
+  | { archiveUrl: string; archiveSha256: string }
   | { type: 'holos'; backend: 'mlx' | 'onnx' }
   | { bundle: 'kokoro' | 'supertonic' | 'qwenMlx' | 'qwenOnnx'; speakers: string[] }
   | { filesUrl: string; downloads: Record<string, { bytes: number; sha256: string }> }
@@ -30,6 +30,7 @@ export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
     type: 'nemo_transducer',
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2',
+      archiveSha256: '32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775',
     extractedDir: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
     files: {
       encoder: 'encoder.int8.onnx',
@@ -43,6 +44,7 @@ export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
     type: 'nemo_transducer',
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2',
+      archiveSha256: '45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d',
     extractedDir: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8',
     files: {
       encoder: 'encoder.int8.onnx',
@@ -89,6 +91,7 @@ export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
     type: 'whisper',
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-turbo.tar.bz2',
+      archiveSha256: 'b11acbbcd660b44a8e0df33724feb5aaa709cf65668f2823d59f656312544f22',
     extractedDir: 'sherpa-onnx-whisper-turbo',
     files: {
       encoder: 'turbo-encoder.int8.onnx',
@@ -101,6 +104,7 @@ export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
     type: 'qwen3_asr',
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2',
+      archiveSha256: '393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96',
     extractedDir: 'sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25',
     files: {
       convFrontend: 'conv_frontend.onnx',
@@ -114,6 +118,7 @@ export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
     type: 'whisper',
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2',
+      archiveSha256: 'c46116994e539aa165266d96b325252728429c12535eb9d8b6a2b10f129e66b1',
     extractedDir: 'sherpa-onnx-whisper-tiny',
     files: {
       encoder: 'tiny-encoder.int8.onnx',
@@ -152,6 +157,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['en'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2',
+      archiveSha256: '912804855a04745fa77a30be545b3f9a5d15c4d66db00b88cbcd4921df605ac7',
     extractedDir: 'kokoro-en-v0_19',
     files: {
       model: 'model.onnx',
@@ -167,6 +173,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     defaultSpeakerByLanguage: { en: 0, zh: 3 },
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2',
+      archiveSha256: '6875844c082121da6e448dcb1e7f22f579042589e48611907a7d4913e88bed62',
     extractedDir: 'kokoro-multi-lang-v1_1',
     files: {
       model: 'model.onnx',
@@ -200,6 +207,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['uk'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-uk_UA-lada-x_low.tar.bz2',
+      archiveSha256: '7a2228f249299d19016cd6ca170bf6916f8664231bcbd9e61f447b861a039cf5',
     extractedDir: 'vits-piper-uk_UA-lada-x_low',
     files: {
       model: 'uk_UA-lada-x_low.onnx',
@@ -225,6 +233,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['de'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2',
+      archiveSha256: '50487d9c95fdf2191f31d2588569381063ba1591dcd4c7d4bdd30f12b2191714',
     extractedDir: 'vits-piper-de_DE-thorsten-medium',
     files: {
       model: 'de_DE-thorsten-medium.onnx',
@@ -238,6 +247,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['fr'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2',
+      archiveSha256: '375909aa30842b3a4efa10b1beb1d761af792960ae6873b4d53889f96c66195b',
     extractedDir: 'vits-piper-fr_FR-siwis-medium',
     files: {
       model: 'fr_FR-siwis-medium.onnx',
@@ -251,6 +261,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['es'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_ES-davefx-medium.tar.bz2',
+      archiveSha256: 'a3f6beb54a9cb893279f72978a22f807a4d9fc9c7848157b524d5cc7b7f58b22',
     extractedDir: 'vits-piper-es_ES-davefx-medium',
     files: {
       model: 'es_ES-davefx-medium.onnx',
@@ -264,6 +275,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['it'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-it_IT-paola-medium.tar.bz2',
+      archiveSha256: '7541f75778afa164e44e34baaef63befad7698595df26a95ca944b63ef1a16b4',
     extractedDir: 'vits-piper-it_IT-paola-medium',
     files: {
       model: 'it_IT-paola-medium.onnx',
@@ -277,6 +289,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['pt'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium.tar.bz2',
+      archiveSha256: '7add3f923ad6bc25ca8a192805fd1a64d1b3893e4611c4a9719545a825039a83',
     extractedDir: 'vits-piper-pt_BR-faber-medium',
     files: {
       model: 'pt_BR-faber-medium.onnx',
@@ -290,6 +303,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['pl'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pl_PL-gosia-medium.tar.bz2',
+      archiveSha256: '75bd34dcbdc4dd98d763954756b4b34b4208100497c836381542e4d73dcefa9c',
     extractedDir: 'vits-piper-pl_PL-gosia-medium',
     files: {
       model: 'pl_PL-gosia-medium.onnx',
@@ -303,6 +317,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['ru'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-irina-medium.tar.bz2',
+      archiveSha256: '1fc0f54e5e084fe287c07909f2f6e0ba6d857864cf800e3ab80286a4e8233008',
     extractedDir: 'vits-piper-ru_RU-irina-medium',
     files: {
       model: 'ru_RU-irina-medium.onnx',
@@ -316,6 +331,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['nl'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-nl_NL-pim-medium.tar.bz2',
+      archiveSha256: 'e78ed301bf6fc66561a04c110754cd6928d772630a3b80b09a83f89410130171',
     extractedDir: 'vits-piper-nl_NL-pim-medium',
     files: {
       model: 'nl_NL-pim-medium.onnx',
@@ -329,6 +345,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['cs'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-cs_CZ-jirka-medium.tar.bz2',
+      archiveSha256: '321aafd83dd89b3d5b2c36c5898e0710d4f472f3c191cb7f73901a89b7f8539f',
     extractedDir: 'vits-piper-cs_CZ-jirka-medium',
     files: {
       model: 'cs_CZ-jirka-medium.onnx',
@@ -342,6 +359,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['tr'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-dfki-medium.tar.bz2',
+      archiveSha256: 'b63babaefcdd63202c7079aba25b72a2013825ad5895e2aeff03d1ae5a5b3bbf',
     extractedDir: 'vits-piper-tr_TR-dfki-medium',
     files: {
       model: 'tr_TR-dfki-medium.onnx',
@@ -355,6 +373,7 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     languages: ['sv'],
     archiveUrl:
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-sv_SE-nst-medium.tar.bz2',
+      archiveSha256: '5aed0f5ab75135fc3ba6a4f3567e171d72df753305b08a01ca42f79411587f67',
     extractedDir: 'vits-piper-sv_SE-nst-medium',
     files: {
       model: 'sv_SE-nst-medium.onnx',

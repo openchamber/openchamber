@@ -76,6 +76,7 @@ export interface EnsureLocalSttModelOptions {
   modelsDir: string;
   modelId: string;
   onProgress?: ModelDownloadProgress;
+  spec?: ReturnType<typeof getLocalSttModelSpec>;
 }
 
 async function hasRequiredFiles(modelDir: string, requiredFiles: string[]) {
@@ -219,8 +220,8 @@ export async function removeReplacedLocalSttModelDirs(modelsDir: string, modelId
   }
 }
 
-export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: EnsureLocalSttModelOptions) {
-  const spec = getLocalSttModelSpec(modelId);
+export async function ensureLocalSttModel({ modelsDir, modelId, onProgress, spec: providedSpec }: EnsureLocalSttModelOptions) {
+  const spec = providedSpec ?? getLocalSttModelSpec(modelId);
   const modelDir = path.join(modelsDir, spec.extractedDir);
   if (await hasRequiredFiles(modelDir, spec.requiredFiles)) {
     return modelDir;
@@ -290,16 +291,17 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
   const archiveFilename = path.basename(new URL(spec.archiveUrl).pathname);
   const archivePath = path.join(downloadsDir, archiveFilename);
 
+  if (typeof spec.archiveSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(spec.archiveSha256)) {
+    throw new Error(`No checksum is configured for ${archiveFilename}; refusing to install it.`);
+  }
   if (!(await isNonEmptyFile(archivePath))) {
     await downloadToFile(spec.archiveUrl, archivePath, onProgress);
   }
 
   try {
-    if (spec.archiveSha256) {
-      const digest = await sha256Of(archivePath);
-      if (digest !== spec.archiveSha256) {
-        throw new Error(`Downloaded ${archiveFilename} does not match its checksum. The archive was discarded; retry to re-download.`);
-      }
+    const digest = await sha256Of(archivePath);
+    if (digest !== spec.archiveSha256) {
+      throw new Error(`Downloaded ${archiveFilename} does not match its checksum. The archive was discarded; retry to re-download.`);
     }
     await extractTarArchive(archivePath, stagingDir);
 
