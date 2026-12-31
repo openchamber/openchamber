@@ -21,8 +21,8 @@ import { ActivityDisclosure, useSessionActivity } from './composer/ui/activityDi
 import { useIsRequestFromSubagent } from './requestSource';
 import * as sessionActions from '@/sync/session-actions';
 import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from '@/sync/form-request-error';
+import { useRevealFocusedOnShrink } from '@/hooks/useRevealFocusedOnShrink';
 import { useStepFromFirstLine } from '@/hooks/useStepFromFirstLine';
-import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight';
 import { FormDockModeContext, formWaitingBlockId } from './formsInChat';
 import { FormCopyButtons } from './FormCopyButtons';
 import { FormFieldControl } from './FormFieldControl';
@@ -240,17 +240,7 @@ const FormDockPanel: React.FC<{
     const offline = useChatActionUnavailable();
     const submitEnabled = !offline && !isResponding && allAnswered;
 
-    const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, !collapsed, 320);
-
-    const previousMaxHeight = React.useRef(Infinity);
-    React.useLayoutEffect(() => {
-        const previous = previousMaxHeight.current;
-        previousMaxHeight.current = availableMaxHeight ?? Infinity;
-        if (previousMaxHeight.current >= previous) return;
-        const focused = document.activeElement;
-        if (!focused || !bodyRef.current?.contains(focused)) return;
-        focused.scrollIntoView({ block: 'nearest' });
-    }, [availableMaxHeight]);
+    useRevealFocusedOnShrink(bodyRef, !collapsed);
 
     const updateValue = React.useCallback((key: string, patch: Partial<FormValues[string]>) => {
         setValues((previous) => ({ ...previous, [key]: { ...valueOf(previous, key), ...patch } }));

@@ -262,13 +262,15 @@ in a chat pinned in the side panel (`resolveFormsInChat`); an empty or
 loading session, an expanded composer and a pinned chat show the dock as
 before.
 
-On a phone the dock measures the room above the keyboard
+On a phone the room above the keyboard is measured
 (`useMobileAutocompleteMaxHeight`), up to the top of `<main>`; the floating
 panel is capped like `/btw`'s frame, below any pinned strip. iOS Safari raises the keyboard after the
 answer box takes focus, so the dock shrinks under a box Safari has
 already revealed, and Safari does not reveal it again until the first
-keystroke. The dock therefore scrolls the focused field back into view
-whenever that room shrinks.
+keystroke. The dock therefore scrolls the focused field back into view when its
+text, or the request around it, gets lower and the field was at least partly in
+view before; the request is watched too because on a very low screen the text
+stops at its floor (`useRevealFocusedOnShrink`).
 
 An open question or permission is a column, in the session activity card and
 in its floating panel alike (`ComposerFloatingPanel`'s `request`, the
@@ -278,8 +280,9 @@ than the card, or than the room above the composer. On a screen too low for the
 text's floor, the request scrolls, and no scroller inside holds a swipe back.
 The answer box sizes itself in layout (`field-sizing`), so the browser keeps its
 own caret in view; where that is unknown, `AutoGrowTextarea` sets its height.
-The dock scrolls a focused box into view only when its room shrinks, not when it
-grows, and after Next, Back or a dot it shows the new question's first line.
+The dock scrolls a focused box into view only when its text or the request gets
+lower, not when they grow and not when the reader had scrolled away from it, and
+after Next, Back or a dot it shows the new question's first line.
 `scripts/perf/question-card-header.browser.test.mjs` measures this.
 
 ### Why questions in the chat sit at the end of the transcript and the dock keeps a line

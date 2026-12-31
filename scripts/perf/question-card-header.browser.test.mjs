@@ -417,6 +417,58 @@ async function assertCards(client, url) {
     assert.equal(await evaluate('window.textTop()'), 0, `the text does not jump back to the answer box, inCard ${inCard}`);
   }
 
+  const hidden = [];
+  for (const inCard of [true, false]) {
+    for (const heights of [[560], [800, 700, 620, 560]]) {
+      await open(412, 915, true);
+      await render({ ...REPORTED, longText: true, typed: true, inCard });
+      await wait(300);
+      await evaluate(`document.querySelector('[role=dialog] textarea').focus()`);
+      await wait(300);
+      assert.ok(await evaluate('window.caretLineShows()'), `the answer box is in view as it takes focus, inCard ${inCard}`);
+      for (const height of heights) {
+        await resize(412, height);
+        await wait(150);
+        if (!(await evaluate('window.caretLineShows()'))) hidden.push(`inCard ${inCard}, ${heights.length} step(s), at ${height}`);
+      }
+      const bottom = await evaluate(`document.querySelector('[role=dialog] .overlay-scrollbar-container').getBoundingClientRect().bottom`);
+      assert.ok(bottom - 8 > 320, `the keyboard leaves a tall phone more than 320 px of room, inCard ${inCard}: ${bottom}`);
+    }
+  }
+  assert.deepEqual(hidden, [], 'the focused answer box stays in view as the keyboard opens on a tall phone');
+
+  await open(412, 915, true);
+  await render({ ...REPORTED, longText: true, typed: true, inCard: true });
+  await wait(300);
+  await evaluate(`document.querySelector('[role=dialog] textarea').focus()`);
+  await wait(300);
+  for (const height of [450, 300, 220]) {
+    await resize(412, height);
+    await wait(150);
+  }
+  assert.ok(await evaluate('window.caretLineShows()'), 'the answer box stays in view when the card shrinks around the text');
+
+  const pulled = [];
+  for (const inCard of [true, false]) {
+    for (const [from, to] of [[560, 500], [300, 220]]) {
+      await open(412, 915, true);
+      await render({ ...REPORTED, longText: true, typed: true, inCard });
+      await wait(300);
+      await evaluate(`document.querySelector('[role=dialog] textarea').focus()`);
+      await wait(300);
+      await resize(412, from);
+      await wait(600);
+      await evaluate('window.scrollQuestion(false)');
+      await wait(300);
+      assert.ok(await evaluate(`document.activeElement.tagName === 'TEXTAREA' && !window.caretLineShows()`), `the focused box is scrolled out of view, inCard ${inCard} at ${from}`);
+      await resize(412, to);
+      await wait(600);
+      const top = await evaluate('window.textTop()');
+      if (top !== 0) pulled.push(`inCard ${inCard}, ${from} to ${to}: scrolled to ${top}`);
+    }
+  }
+  assert.deepEqual(pulled, [], 'a reader who scrolled away from the box is not pulled back as the card gets lower');
+
   // With room for both, the controls stay beside the title.
   await open(1280, 800, false);
   for (const inCard of [true, false]) {
