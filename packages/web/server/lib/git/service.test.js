@@ -784,7 +784,8 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
       const repo = await repoWith({});
       for (const name of PATHSPEC_MODES) {
         vi.stubEnv(name, '1');
-        vi.stubEnv(name.toLowerCase(), '1');
+        // Windows has one variable for both cases, and a second stub would restore it to the first one's value.
+        if (process.platform !== 'win32') vi.stubEnv(name.toLowerCase(), '1');
       }
       const env = await buildGitEnv(repo);
       expect(Object.keys(env).filter((name) => PATHSPEC_MODES.includes(name.toUpperCase()))).toEqual([]);
