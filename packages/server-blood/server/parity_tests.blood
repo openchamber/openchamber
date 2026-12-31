@@ -1,0 +1,296 @@
+namespace server
+
+// Requests of the old backend with the answers it gave, played to the whole
+// server in memory. The data and how to renew it: parity/README.md.
+
+priv const PARITY_TOKEN: str = "parity-local-token-parity-local-token"
+priv const PARITY_PASSWORD: str = "parity-password-parity-password-1234"
+
+priv struct ParityPlay {
+    cases: Vec<std.json.Value> = []
+    state: Vec<(str, str)> = []
+    accepted: Map<str, Vec<str>> = Map.new()
+    everywhere: Set<str> = Set.new()
+    base: std.json.Value = std.json.Value.Null
+    root: str = ""
+    data: str = ""
+    /// The state files before the request, to see that a refused one left them alone.
+    before: Vec<str> = []
+    cookie: str = ""
+    entered: bool = false
+    at: u64 = 0
+    step: u64 = 0
+    asked: u64 = 0
+    same: u64 = 0
+    known: u64 = 0
+    wrong: Vec<str> = []
+}
+
+priv fn parity_field(value: std.json.Value, name: str) -> std.json.Value {
+    value.get(name) ?? .Null
+}
+
+// The old answers hold marks where a clock or a random value stood.
+priv fn parity_mark(want: str, got: std.json.Value) -> bool needs { std.sys.Clock } {
+    if want == "<now ms>" {
+        let .Some(n) = got.as_f64() else { return false }
+        let now = (std.sys.Clock.wall().ns / 1000000).to_f64()
+        return n > now - 86400000.0 && n < now + 86400000.0
+    }
+    let .Some(text) = got.as_str() else { return false }
+    if want == "<now iso>" { return text.len() > 19 && text.byte(4) == '-' && text.ends_with("Z") }
+    want == "<secret>" && text.len() >= 32
+}
+
+// The accepted list must read the same tomorrow.
+priv fn parity_calm(value: std.json.Value) -> std.json.Value needs { std.sys.Clock } {
+    match value {
+        .Number { .. } => if parity_mark("<now ms>",value) { .Str("<now ms>") } else { value.clone() },
+        .Object { keys, values } => {
+            let out = std.json.object()
+            for i in 0..keys.len() { out.push(keys[i],parity_calm(values[i])) }
+            out.finish()
+        },
+        .List { items } => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() { out.push(parity_calm(items[i])) }
+            .List { items: out.items }
+        },
+        _ => value.clone(),
+    }
+}
+
+priv fn parity_short(value: std.json.Value) -> str needs { std.sys.Clock } {
+    let text = parity_calm(value).encode()
+    if text.len() > 120 { "${text[0..text.floor_char_boundary(120)]}..." } else { text }
+}
+
+// Every difference as "place: old -> new". Object keys have no order.
+priv fn parity_diff(at: str, want: std.json.Value, got: std.json.Value, mut out: Vec<str>) needs { std.sys.Clock } {
+    let same = match want {
+        .Object { keys, .. } => {
+            if got.is_object() {
+                for i in 0..keys.len() {
+                    let key = keys[i].clone()
+                    if got.get_view(key).is_none() { out.push("$at.$key: ${parity_short(parity_field(want,key))} -> nothing") }
+                    else { parity_diff("$at.$key",parity_field(want,key),parity_field(got,key),mut out) }
+                }
+                if got is .Object { keys: others, .. } {
+                    for i in 0..others.len() {
+                        let key = others[i].clone()
+                        if want.get_view(key).is_none() { out.push("$at.$key: nothing -> ${parity_short(parity_field(got,key))}") }
+                    }
+                }
+                return
+            }
+            false
+        },
+        .List { items } => {
+            if got.is_array() && got.len() == items.len() {
+                for i in 0..items.len() { if got.at_view(i) is .Some(other) { parity_diff("$at[$i]",items[i],other,mut out) } }
+                return
+            }
+            false
+        },
+        .Str { value } => got.as_str() == .Some(value.clone()) || value.starts_with("<") && parity_mark(value,got),
+        .Number { .. } => want.as_f64() == got.as_f64(),
+        _ => want.encode() == got.encode(),
+    }
+    if !same { out.push("$at: ${parity_short(want)} -> ${parity_short(got)}") }
+}
+
+// A long document is kept as what differs from the first one of its place.
+priv fn parity_whole(base: std.json.Value, value: std.json.Value) -> std.json.Value {
+    let place = field_text(value,"like")
+    if place.is_empty() || value.get_view("with").is_none() { return value.clone() }
+    let first = parity_field(base,place)
+    let changed = parity_field(value,"with")
+    let gone: Vec<str> = []
+    let without = parity_field(value,"without")
+    for i in 0..without.len() { if without.at_view(i) is .Some(name) { gone.push(name.as_str() ?? "") } }
+    let out = std.json.object()
+    if first is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if gone.contains(keys[i]) || changed.get_view(keys[i]).is_some() { continue }
+            out.push(keys[i],values[i].clone())
+        }
+    }
+    if changed is .Object { keys, values } { for i in 0..keys.len() { out.push(keys[i],values[i].clone()) } }
+    out.finish()
+}
+
+priv fn parity_step(play: ParityPlay) -> std.json.Value {
+    let .Some(found) = play.cases[play.at].at_view(play.step) else { return .Null }
+    found.to_owned()
+}
+
+priv fn parity_request(step: std.json.Value, cookie: str) -> http.TestReq {
+    let method = field_text(step,"method")
+    let target = field_text(step,"target")
+    let req = if method == "PUT" { http.TestReq.put(target) } else if method == "POST" { http.TestReq.post(target) }
+        else if method == "PATCH" { http.TestReq.patch(target) } else if method == "DELETE" { http.TestReq.delete(target) } else { http.TestReq.get(target) }
+    req = req.host("localhost:4321")
+    let auth = field_text(step,"auth")
+    if auth != "none" { req = req.header("cookie",if auth == "wrong cookie" { "oc_ui_session_4321=wrong" } else { cookie }) }
+    if auth == "foreign origin" { req = req.header("origin","https://elsewhere.invalid").header("sec-fetch-site","cross-site") }
+    else if auth != "no origin" { req = req.header("origin","http://localhost:4321").header("sec-fetch-site","same-origin") }
+    let kind = field_text(step,"type")
+    if !kind.is_empty() { req = req.header("content-type",kind) }
+    if parity_field(step,"body").as_str() is .Some(body) { req = req.body_text(body) }
+    req
+}
+
+// Compares the answer and the files it left with what the old server did.
+priv fn parity_judge(play: ParityPlay, step: std.json.Value, reply: http.TestRes) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<str> = []
+    let status = (parity_field(step,"status").as_u64() ?? 0).to_u16()
+    // Another status explains everything after it.
+    if reply.status != status { return ["status: $status -> ${reply.status}"] }
+    // Recorded on a server whose folders were below /p.
+    let text = (std.text.from_utf8_slice(reply.body) ?? "not text").replace(play.root,"/p")
+    let kind = (reply.header("content-type") ?? "").clone()
+    if status < 400 && kind != field_text(step,"replyType") { out.push("content-type: ${field_text(step,"replyType")} -> $kind") }
+    if step.get_view("json") is .Some(want) { parity_diff("answer",parity_whole(play.base,want),std.json.Value.parse(text) ?? std.json.Value.Str { value: text.clone() },mut out) }
+    else if text != field_text(step,"text") { out.push("answer: ${parity_short(parity_field(step,"text"))} -> ${parity_short(.Str(text.clone()))}") }
+    if step.get_view("files") is .Some(files) {
+        for i in 0..play.state.len() {
+            let name = play.state[i].0.clone()
+            let raw = (std.sys.Fs.read_text("${play.data}/$name") ?? "").replace(play.root,"/p")
+            let want = parity_whole(play.base,files.get(name) ?? std.json.Value.parse(play.before[i]) ?? .Null)
+            parity_diff(name,want,std.json.Value.parse(raw) ?? .Null,mut out)
+        }
+    }
+    out
+}
+
+priv layer ParityFront(shared: std.sync.Shared<std.sync.Mutex<ParityPlay>>): Front needs { std.sys.Fs, std.sys.Clock } {
+    fn listens() -> bool { false }
+    fn next() -> Option<http.TestReq> {
+        shared.with_mutex { mut play =>
+            if !play.entered { return .Some(http.TestReq.post("/auth/session").host("localhost:4321").header("origin","http://localhost:4321")
+                .header("sec-fetch-site","same-origin").body_json("{\"password\":\"$PARITY_PASSWORD\"}")) }
+            if play.at >= play.cases.len() { return .None }
+            if play.step == 0 {
+                // Another writer replaces a file, it does not write into it.
+                for (name,text) in play.state {
+                    let file = "${play.data}/$name"
+                    std.sys.write_text("$file.parity.tmp",text) ?? return .None
+                    std.sys.Fs.rename("$file.parity.tmp",file) ?? return .None
+                }
+            }
+            play.before = []
+            for (name,_) in play.state { play.before.push((std.sys.Fs.read_text("${play.data}/$name") ?? "").replace(play.root,"/p")) }
+            .Some(parity_request(parity_step(play),play.cookie))
+        }
+    }
+    fn answered(reply: http.TestRes) {
+        shared.with_mutex { mut play =>
+            if !play.entered {
+                play.entered = true
+                let parts: Vec<str> = []
+                for value in reply.headers_all("set-cookie") { parts.push(value.split(";")[0].clone()) }
+                play.cookie = std.text.join(parts,"; ")
+                if reply.status != 200 || play.cookie.is_empty() { play.wrong.push("sign-in answered ${reply.status}"); play.at = play.cases.len() }
+                return
+            }
+            let step = parity_step(play)
+            play.asked += 1
+            let id = field_text(step,"id")
+            let found = parity_judge(play,step,reply)
+            // Accepted for this request, or for every request under "*".
+            let mine = play.accepted.get(id) ?? []
+            let fresh = false
+            for line in found {
+                if play.everywhere.contains(line) || mine.contains(line) { continue }
+                fresh = true
+                play.wrong.push("$id\t$line\t${field_text(step,"method")} ${field_text(step,"target")} ${field_text(step,"body")}")
+            }
+            for line in mine {
+                if !found.contains(line) { fresh = true; play.wrong.push("$id\t$line\tsame again, remove it from the accepted list") }
+            }
+            if found.is_empty() && !fresh { play.same += 1 } else if !fresh { play.known += 1 }
+            play.step += 1
+            if play.step >= play.cases[play.at].len() { play.at += 1; play.step = 0 }
+        }
+    }
+}
+
+// The server asks for a listener before it knows who will use it. No socket is opened.
+priv layer NoSockets: std.sys.Net needs { std.sys.Net, std.sys.Fs } {
+    fn listen(_addr: std.sys.SocketAddr, _options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } { std.sys.Fs.open("/dev/null",std.sys.OpenHow.Read)? }
+    fn set_nonblocking(_fd: std.os.Fd, _on: bool) {}
+    fn local_port(_fd: std.os.Fd) -> u16 { 4321 }
+    fn connect(_addr: std.sys.SocketAddr, _timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.IoError { kind: .Denied, path: "" } }
+    fn connect_start(_addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } { fail std.sys.IoError { kind: .Denied, path: "" } }
+    ..
+}
+
+// The server looks for its interface beside its own program, and here that is the test runner.
+priv layer InstalledAt(program: str): std.sys.Fs needs { std.sys.Fs } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } { if path == "/proc/self/exe" { program.clone() } else { std.sys.Fs.resolve(path)? } }
+    ..
+}
+
+test "parity settings" {
+    if !(std.os.target() is .Linux) { return }
+    provide { Heap } { let _ = Heap.fixed() }
+    provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
+        // daily.sh keeps this program and runs it again while the code is the same.
+        if std.sys.Env.var("OC_PARITY_KEEP") is .Some(keep) {
+            std.sys.Fs.write(keep,std.sys.Fs.read("/proc/self/exe")?)?
+            std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
+        }
+        let play = ParityPlay {}
+        for line in std.sys.Fs.read_text("parity/cases/settings.jsonl")?.lines() {
+            if line.is_empty() { continue }
+            let value = std.json.Value.parse(line)?
+            if value.is_array() { play.cases.push(value); continue }
+            play.base = parity_field(value,"base")
+            if parity_field(value,"state") is .Object { keys, values } {
+                for i in 0..keys.len() { play.state.push((keys[i].clone(),(values[i].as_str() ?? "").clone())) }
+            }
+        }
+        for line in (std.sys.Fs.read_text("parity/cases/settings.accepted.tsv") ?? "").lines() {
+            let parts = line.split("\t")
+            if parts.len() < 2 { continue }
+            if parts[0] == "*" { let _ = play.everywhere.insert(parts[1].clone()); continue }
+            let list = play.accepted.get(parts[0]) ?? []
+            list.push(parts[1].clone())
+            play.accepted.insert(parts[0].clone(),move list)
+        }
+        assert !play.cases.is_empty()
+        // A lasting profile is refused below /tmp, and that is the mode people run.
+        let base = "${std.sys.Env.var("HOME") ?? ""}/.cache/openchamber-parity"
+        std.sys.Fs.make_dir_all(base)?
+        let place = std.r#test.TempDir.new_in(base,"run")?
+        defer place.close_quiet()
+        let root = std.sys.Fs.resolve(place.path())?
+        // The server refuses folders others can write to, and that depends on the umask here.
+        for part in [base.clone(),"$root/home","$root/data","$root/project","$root/dist","$root/tmp"] {
+            std.sys.Fs.make_dir_all(part)?
+            let dir = std.os.DirFd.open_dir(part)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(),0o700)?
+        }
+        std.sys.write_text("$root/dist/index.html","<!doctype html><title>parity</title>")?
+        let page = std.sys.Fs.open("$root/dist/index.html",std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move page)
+        std.os.fchmod(page.borrow().raw_fd(),0o600)?
+        play.root = root.clone()
+        play.data = "$root/data"
+        for i in 0..play.state.len() { std.sys.write_text("$root/data/${play.state[i].0}",play.state[i].1)? }
+        let env = std.sys.EnvMap.empty()
+        for (name,value) in [("PATH","/usr/local/bin:/usr/bin:/bin"),("HOME","$root/home"),("TMPDIR","$root/tmp"),("LANG","C.UTF-8"),
+            ("OPENCHAMBER_DATA_DIR","$root/data"),("OPENCHAMBER_LOCAL_PERSISTENT","1"),("OPENCHAMBER_LOCAL_CLI_UI","1"),
+            ("OPENCHAMBER_LOCAL_SERVER_ID","parity-server"),("OPENCHAMBER_LOCAL_DIRECTORY","$root/project"),("OPENCHAMBER_LOCAL_UI_PASSWORD",PARITY_PASSWORD),
+            ("OPENCHAMBER_LOCAL_TOKEN",PARITY_TOKEN),("OPENCHAMBER_LOCAL_DIST","$root/dist")] { env = env.set(name,value)? }
+        let shared = std.sync.Shared.new_mutex(move play)
+        defer shared.release_mutex()
+        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("$root/libexec/server"), NoSockets, ParityFront(shared) } { launch() }
+        shared.with_mutex { mut done =>
+            for line in done.wrong { std.sys.Stdio.eprintln("DIFFERENT\t$line") }
+            std.sys.Stdio.eprintln("parity settings: ${done.asked} requests, ${done.same} same, ${done.known} accepted, ${done.wrong.len()} different, server code $code")
+            assert code == 0 && done.asked > 0 && done.wrong.is_empty()
+        }
+    }
+}

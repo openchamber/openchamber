@@ -1,0 +1,120 @@
+// Starts every server of a comparison once and keeps them until Ctrl+C.
+//   bun stand.ts <state.json> <old checkout> [name=server binary ...]
+// `a` and `b` are the old server twice, what differs between them is noise.
+// Each server sees the same paths, because bwrap mounts its own folders at /p.
+import { spawn, type Subprocess } from 'bun';
+import { randomBytes } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { startStub } from './stub.ts';
+
+process.umask(0o077);
+const [statePath, checkout, ...rest] = process.argv.slice(2);
+if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [name=server ...]');
+const here = import.meta.dir;
+const old = realpathSync(checkout);
+// Memory, not disk: both servers sync every settings write.
+const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
+const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v2/sysroot/usr/lib/x86_64-linux-gnu');
+const freePort = () => new Promise<number>((done) => {
+  const probe = createServer().listen(0, '127.0.0.1', () => {
+    const address = probe.address();
+    probe.close(() => done(typeof address === 'object' && address ? address.port : 0));
+  });
+});
+export type Server = { name: string; url: string; cookie: string; dir: string; hook: string; stub: string };
+const children: Subprocess[] = [];
+const stubs: ReturnType<typeof startStub>[] = [];
+
+async function start(name: string, binary: string): Promise<Server> {
+  const dir = path.join(root, name);
+  for (const part of ['home', 'data', 'project', 'tmp']) mkdirSync(path.join(dir, part), { recursive: true });
+  writeFileSync(path.join(dir, 'project/opencode.json'), '{}');
+  const project = `path_${Buffer.from('/p/project').toString('base64url')}`;
+  writeFileSync(path.join(dir, 'data/settings.json'), JSON.stringify({ projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project' }));
+  const stub = startStub();
+  stubs.push(stub);
+  const password = randomBytes(24).toString('hex');
+  const port = await freePort();
+  const hookPort = await freePort();
+  // Never inherit the environment: a developer's shell holds real keys.
+  const env: Record<string, string> = {
+    PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
+    XDG_CONFIG_HOME: '/p/home/.config', XDG_DATA_HOME: '/p/home/.local/share', XDG_CACHE_HOME: '/p/home/.cache', XDG_STATE_HOME: '/p/home/.local/state',
+    OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_SKIP_START: 'true', OPENCODE_PORT: String(stub.port),
+    // The Blood server takes a running OpenCode only in its Docker mode, so both run in it.
+    OPENCHAMBER_DOCKER: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
+  };
+  let command: string[];
+  if (binary) {
+    const libexec = path.dirname(realpathSync(binary));
+    // The server takes its interface only from beside libexec. A stub page is enough here.
+    const place = path.join(root, `${name}-package`);
+    cpSync(libexec, path.join(place, 'libexec'), { recursive: true });
+    cpSync(realpathSync(binary), path.join(place, 'libexec/server'));
+    mkdirSync(path.join(place, 'dist'));
+    writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>');
+    command = [path.join(place, 'libexec/server'), '--port', String(port)];
+    Object.assign(env, {
+      LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
+      OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server', OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password,
+      OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist`,
+    });
+  } else {
+    const hook = path.join(here, 'old-hook.mjs');
+    command = ['/usr/bin/node', `--import=${hook}`, path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
+    Object.assign(env, { OPENCHAMBER_UI_PASSWORD: password, PARITY_HOOK_PORT: String(hookPort),
+      PARITY_ZOD: realpathSync(path.join(old, 'packages/web/node_modules/zod')) + '/index.js' });
+  }
+  const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
+    ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
+    '--ro-bind', old, old, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
+    '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
+    ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
+  { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
+  children.push(child);
+  const url = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 300; i += 1) {
+    if (child.exitCode !== null) break;
+    const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password }),
+      headers: { origin: url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }).catch(() => null);
+    if (login?.ok) {
+      const cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+      return { name, url, cookie, dir, hook: binary ? '' : `http://127.0.0.1:${hookPort}`, stub: `http://127.0.0.1:${control.port}/${name}` };
+    }
+    await Bun.sleep(100);
+  }
+  throw new Error(`${name} did not start:\n${await Bun.file(path.join(dir, 'log.txt')).text()}\n${await Bun.file(path.join(dir, 'err.txt')).text()}`);
+}
+
+// What each server asked OpenCode, for the comparison process.
+const names: string[] = [];
+const control = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+  const stub = stubs[names.indexOf(new URL(request.url).pathname.slice(1))];
+  return stub ? Response.json(stub.log.splice(0)) : new Response(null, { status: 404 });
+} });
+const stop = async () => {
+  for (const child of children) child.kill('SIGTERM');
+  await Promise.race([Promise.all(children.map((child) => child.exited)), Bun.sleep(8000)]);
+  for (const child of children) child.kill('SIGKILL');
+  for (const stub of stubs) stub.stop();
+  rmSync(root, { recursive: true, force: true });
+  rmSync(statePath, { force: true });
+};
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop().then(() => process.exit(0)));
+try {
+  const began = performance.now();
+  const servers: Server[] = [];
+  for (const [name, binary] of [['a', ''], ['b', ''], ...rest.map((item) => item.split('=', 2))] as [string, string][]) {
+    names.push(name);
+    servers.push(await start(name, binary));
+  }
+  writeFileSync(statePath, JSON.stringify({ old, servers }, null, 2));
+  console.log(`${servers.length} servers in ${Math.round(performance.now() - began)} ms, state ${statePath}`);
+} catch (error) {
+  console.error(String(error));
+  await stop();
+  process.exit(1);
+}

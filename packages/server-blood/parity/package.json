@@ -1,0 +1,9 @@
+{
+  "name": "openchamber-parity",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@anomaly/tear": "0.4.0",
+    "typescript": "5.9.3"
+  }
+}

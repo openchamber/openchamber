@@ -1,0 +1,42 @@
+namespace server
+
+// Where requests come from. A running server listens on a socket. A test hands
+// them over in memory, after the same start and to the same admission, routes
+// and workers. See parity/README.md.
+priv service Front default SocketFront {
+    fn listens() -> bool
+    fn next() -> Option<http.TestReq>
+    fn answered(reply: http.TestRes)
+}
+
+priv layer SocketFront: Front {
+    fn listens() -> bool { true }
+    fn next() -> Option<http.TestReq> { .None }
+    fn answered(_reply: http.TestRes) {}
+}
+
+// Without a reactor nobody hands worker routes to the pool.
+priv layer WorkerInline: http.Exchange needs { http.Exchange, http.WorkerHandler } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if meta.body_plan is .Worker { .. } { return http.WorkerHandler.handle(meta, mut req, body) }
+        http.Exchange.handle(meta, mut req, body)
+    }
+    ..
+}
+
+priv fn front_serve() needs { Front, http.Exchange, http.WorkerHandler } fails { http.RouteConflict } {
+    provide { WorkerInline } {
+        let app = http.TestServer.new()?
+        while Front.next() is .Some(req) { Front.answered(app.call(req)) }
+    }
+}
+
+// The C and Go code this program links. `main` and a test of the whole server take the same list.
+priv bundle Natives = {
+    ExternalCore, DesktopChannel, DuplexIO, PushDisk, PushWire, MoveWriters, WatchProbe, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, Sherpa,
+    SherpaCancellation, LoginIO, AccountGate, SyncIO, KokoroPcm, ActionWire, ModelCollation, FetchNative, GitSsh, ImageData, LaunchImage, AutomationVM, ProjectFiles,
+    CoreChannel, GuestFiles, TunnelIO, BranchRead, IndexProcess, FileClone, std.os.Libc, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native,
+    ocsearch.Native, ocusage.Native, ocprocess.Native, ocrepo.Native, ocorchestrator.Native, ocsquad.Files, ocskills.Names, ocisolation.Wire, ocruntimebinding.Wire,
+    ocsessionmembership.Wire, ocunlockedsource.Wire, ocprincipal.Native, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ocgitrefs.Locks,
+    ocpasskey.Native, ocuisecret.Native, octhemes.Transport, ocdiagnostics.Native
+}

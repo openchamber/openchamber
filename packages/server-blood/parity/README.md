@@ -1,0 +1,66 @@
+# Parity with the old server
+
+Two checks answer one question: does an address of the Blood server do what the same address of `packages/web` did?
+
+- **Search** lives as long as the old server does. [tear](https://github.com/anomalyco/tear) sends any requests in any order to the old server, a second copy of it and a Blood binary, and shrinks each difference to the shortest sequence. What the two old copies disagree about is noise.
+- **Daily check** needs only Blood. It plays recorded requests to the whole server in memory and compares with the recorded old answers. No socket, no second process.
+
+## Daily check
+
+```sh
+packages/server-blood/parity/daily.sh settings
+```
+
+It fails on a difference that is not in `cases/settings.accepted.tsv`, on an accepted one that is gone and on a run without requests. `daily.sh --accept settings` rewrites the list. Every line of it is a place where Blood is not the old server, so accept only what somebody decided or what is waiting for its fix.
+
+The test is `server/parity_tests.blood`. It calls `launch()`, the same start as `main()`, and replaces one service: `Front` in `server/front.blood` hands over requests where a socket would. Admission, routes, workers and files are the real ones. `/api/openchamber/settings/config-view` and `catalog/*` need OpenCode, so only the search compares them.
+
+## Search
+
+Linux with `bwrap`, Node 24, Bun, a built old checkout at `ee5b826bb2` and a Blood server binary with its `libexec` folder. A stand takes about 1 GiB of memory and holds three servers.
+
+```sh
+cd packages/server-blood/parity && bun install
+OLD=~/openchamber-main BLOOD=$(bun run --silent --cwd ../../.. build:blood)
+./stands.sh 3 "$OLD" blood="$BLOOD"
+bun prepare.ts settings out/state-1.json out/catalog.json
+bun hunt.ts settings out/catalog.json out/calm.json 300 b out/state-{1,2,3}.json       # old against old, must find nothing
+bun hunt.ts settings out/catalog.json out/found.json 300 blood out/state-{1,2,3}.json
+bun report.ts settings out/settings.md out/calm.json out/found.json out/state-{1,2,3}.json   # copy it to reports/
+bun record.ts settings out/catalog.json out/state-1.json cases/settings.jsonl out/found.json
+./stands.sh 0
+```
+
+`hunt.ts` exits with 1 when it found something and 2 when it compared nothing. `PARITY_CONTINUE=out/found.json` keeps the causes of an earlier run switched off, so a new build shows only what is new. The report has a line per address, the causes with their requests, the lines of the old handlers no request reached and what was not compared.
+
+To replay one cause, run its requests from the report. The `tpbt1_` token replays it in tear while the catalog and the list of known causes in `out/<result>.run-0.json` stay the same:
+
+```sh
+PARITY=$PWD/out/found.json.run-0.json bunx tear test parity.tear.ts --replay <token>
+```
+
+## How it works
+
+| File | Owns |
+|---|---|
+| `groups/` | Addresses of a group, its parameters, state files and old source |
+| `stand.ts`, `stub.ts`, `old-hook.mjs` | Servers that start once, each with its own folders at the same paths, one OpenCode stand-in, coverage and zod schemas of the old server |
+| `harvest.ts`, `values.ts`, `prepare.ts` | Request values: literals beside a key in the old source and its tests, zod schemas, boundaries, broken types |
+| `model.ts`, `parity.tear.ts` | What a request is, and the tear model |
+| `compare.ts` | Status, body, headers, files, requests to OpenCode, and the name of a difference |
+| `hunt.ts` | The loop: find, shrink, collect other symptoms of the same cause, switch it off, go on |
+| `cover.mjs`, `report.ts` | Coverage of the old handlers and the table |
+| `record.ts`, `accept.ts`, `cases/` | Data of the daily check |
+| `reports/` | The last table of each group. The place to see what is open and what was not compared |
+| `mutants.tsv`, `mutate.ts` | Deliberate faults that both checks must find |
+
+After a known difference the other servers get the old server's state files, otherwise every later answer would repeat it. A symptom is named by place and type, not by value: two faults in one field with the same types look like one until the first is fixed.
+
+## Add a group
+
+1. Write `groups/<name>.ts` and add it to `groups` in `model.ts`. State files must be complete: everything the group writes and reads.
+2. Run old against old until it finds nothing. A difference there is a clock, a random value or background work: teach `calm` or `quietFiles` in `compare.ts`, with a reason.
+3. Search, report, record. Add a test for the group beside `parity settings`.
+4. Add a few faults to `mutants.tsv`, apply them with `mutate.ts` to a copy of `packages/server-blood` and see both checks find each one.
+
+Recorded requests are public. They come from the old source and invented values. Never record from a real profile.

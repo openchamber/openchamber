@@ -33,6 +33,7 @@ The second command prints a PATH line, use it. Every download is pinned by SHA-2
 | `server/worker.blood`, `*_api.blood` | Handlers that may block |
 | `server/pipe.blood`, `events.blood` | The OpenCode proxy and event streams |
 | `integration/` | C and Go adapters with their own checks |
+| `parity/` | [Search for differences from the old server and the daily check](../../../packages/server-blood/parity/README.md) |
 | `distribution/` | Release archives and the npm package (`distribution/npm`) |
 | `lab/` | [Tools for the comparison with the old backend](../../../packages/server-blood/lab/DOCUMENTATION.md) |
 
@@ -55,6 +56,8 @@ node packages/server-blood/lab/stand.mjs blood "$binary"
 ```
 
 This is an HTTP server: curl or `blood test` proves a behavior. Opening the UI adds nothing for a route.
+
+For a group that has recorded requests in `parity/cases` run `packages/server-blood/parity/daily.sh <group>` after the change. It plays them to the whole server in memory and compares with the old answers. A fixed difference fails it until you remove its line with `--accept`. `parity/hunt.ts` searches for differences nobody has listed.
 
 ## Where the change belongs
 
