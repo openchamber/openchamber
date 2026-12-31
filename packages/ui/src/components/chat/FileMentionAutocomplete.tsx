@@ -17,6 +17,8 @@ import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight';
 import { isFileMissingError } from '@/lib/api/files-errors';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { useGlobalSyncStore } from '@/sync/global-sync-store';
 import {
   filterStaleRecentFiles,
   mentionListState,
@@ -25,6 +27,11 @@ import {
   rankFileMentionResults,
   type FileMentionHit,
 } from './fileMentionResults';
+import {
+  rankFilesystemMentionResults,
+  withFilesystemMentionTarget,
+} from './fileMentionFilesystem';
+import { useFilesystemMentionQuery } from '@/hooks/useFilesystemMentionQuery';
 import { matchesRankQuery, rankByQuery } from '@/lib/search/fuzzySearch';
 import { AutocompleteLoadingRow, AutocompleteRowDetail } from './composer/ui/AutocompleteRowParts';
 import { rankSessionMentions } from './sessionMentionResults';
@@ -104,6 +111,9 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
 }, ref) => {
   const { t } = useI18n();
   const currentDirectory = useChatSearchDirectory() ?? '';
+  const syncedHome = useGlobalSyncStore((state) => state.path.home);
+  const storeHome = useDirectoryStore((state) => state.homeDirectory);
+  const homeDirectory = syncedHome || storeHome;
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const activeProjectPath = useProjectsStore(
     React.useCallback(
@@ -130,7 +140,6 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
   const debouncedQuery = useDebouncedValue(searchQuery, 180);
   const showHidden = useDirectoryShowHidden();
   const showGitignored = useFilesViewShowGitignored();
-  const [search, setSearch] = React.useState<{ key: string; files: FileInfo[]; directories: FileInfo[] } | null>(null);
   const subagents = React.useMemo<AgentInfo[]>(() => filterVisibleAgents(configAgents)
     .filter((agent) => agent.mode && agent.mode !== 'primary')
     .map((agent) => ({
@@ -146,8 +155,28 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
     [searchQuery, sessionsOnly, subagents],
   );
   const searchOptions = { includeHidden: showHidden, respectGitignore: !showGitignored };
-  const wantedSearchKey = mentionSearchKey(currentDirectory, searchQuery ?? '', searchOptions);
-  const debouncedSearchKey = mentionSearchKey(currentDirectory, debouncedQuery ?? '', searchOptions);
+  const [search, setSearch] = React.useState<{ key: string; files: FileInfo[]; directories: FileInfo[] } | null>(null);
+  const recordSearch = React.useCallback((key: string, entries: { files: FileInfo[]; directories: FileInfo[] }) => {
+    setSearch({ key, files: entries.files, directories: entries.directories });
+  }, []);
+  const filesystemMention = useFilesystemMentionQuery({
+    query: searchQuery ?? '',
+    debouncedQuery: debouncedQuery ?? '',
+    homeDirectory,
+    workingDirectory: currentDirectory || null,
+    includeHidden: showHidden,
+    respectGitignore: !showGitignored,
+    filesApi,
+    onResult: recordSearch,
+  });
+  const filesystemQuery = filesystemMention.active;
+  const debouncedFilesystemQuery = filesystemMention.debounced;
+  const wantedSearchKey = filesystemQuery !== null
+    ? filesystemMention.wantedKey
+    : mentionSearchKey(currentDirectory, searchQuery ?? '', searchOptions);
+  const debouncedSearchKey = debouncedFilesystemQuery !== null
+    ? filesystemMention.debouncedKey
+    : mentionSearchKey(currentDirectory, debouncedQuery ?? '', searchOptions);
   const searchPending = wantedSearchKey !== null && search?.key !== wantedSearchKey;
   const [selectedIndex, setSelectedIndex] = React.useState(0);
   const selectedIndexRef = React.useRef(0);
@@ -176,7 +205,7 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
   }, [currentDirectory]);
 
   const recentFiles = React.useMemo(() => {
-    if (sessionsOnly || !projectRoot || !projectTabs) {
+    if (filesystemQuery !== null || sessionsOnly || !projectRoot || !projectTabs) {
       return [] as FileInfo[];
     }
 
@@ -209,7 +238,7 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
       });
 
     return mapped;
-  }, [normalizedSearchQuery, projectRoot, projectTabs, sessionsOnly]);
+  }, [filesystemQuery, normalizedSearchQuery, projectRoot, projectTabs, sessionsOnly]);
 
   const recentCandidatePathsKey = React.useMemo(
     () => recentFiles.map((file) => file.path).join('\n'),
@@ -266,8 +295,10 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
   }, [filesApi, projectRoot, recentCandidatePathsKey, removeUnselectedOpenPath]);
 
   const visibleAgents = React.useMemo(
-    () => normalizedSearchQuery.length > 0 ? agents : agents.slice(0, AGENTS_SHOWN_WITHOUT_QUERY),
-    [agents, normalizedSearchQuery.length],
+    () => filesystemQuery !== null
+      ? []
+      : normalizedSearchQuery.length > 0 ? agents : agents.slice(0, AGENTS_SHOWN_WITHOUT_QUERY),
+    [agents, filesystemQuery, normalizedSearchQuery.length],
   );
   const sessionsLoaded = useGlobalSessionsStore((state) => state.hasLoaded);
   const listsSessions = onSessionSelect !== undefined;
@@ -275,10 +306,10 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
     if (listsSessions) void ensureGlobalSessionsLoaded().catch(() => undefined);
   }, [listsSessions]);
   const visibleSessions = React.useMemo(() => {
-    if (!listsSessions || !sessionsLoaded) return [];
+    if (filesystemQuery !== null || !listsSessions || !sessionsLoaded) return [];
     const { activeSessions, archivedSessions } = useGlobalSessionsStore.getState();
     return rankSessionMentions([...activeSessions, ...archivedSessions], normalizedSearchQuery, { currentSessionId, projectRoot });
-  }, [currentSessionId, listsSessions, normalizedSearchQuery, projectRoot, sessionsLoaded]);
+  }, [currentSessionId, filesystemQuery, listsSessions, normalizedSearchQuery, projectRoot, sessionsLoaded]);
   const visibleRecentFiles = React.useMemo(
     () => filterStaleRecentFiles(recentFiles, staleRecentPaths),
     [recentFiles, staleRecentPaths],
@@ -286,14 +317,17 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
   const settledSearch = wantedSearchKey !== null && search?.key === wantedSearchKey ? search : null;
   const visibleResults = React.useMemo(() => {
     if (!settledSearch) return [];
+    if (filesystemQuery !== null) {
+      return rankFilesystemMentionResults(settledSearch.files, settledSearch.directories, filesystemQuery.prefix, 20);
+    }
     const recentSet = new Set(visibleRecentFiles.map((file) => file.path));
     const files = settledSearch.files.filter((hit) => !recentSet.has(hit.path));
     return rankFileMentionResults(files, settledSearch.directories, normalizedSearchQuery, 20);
-  }, [settledSearch, visibleRecentFiles, normalizedSearchQuery]);
+  }, [filesystemQuery, settledSearch, visibleRecentFiles, normalizedSearchQuery]);
   const settledSearchKey = settledSearch?.key ?? null;
   const guests = useGuestsStore((state) => state.guests);
   const mentionScope = useGuestScopeOf(currentDirectory || null);
-  const asksExtensions = onExtensionMentionSelect !== undefined && guestsOfferMentions(guests, mentionScope);
+  const asksExtensions = filesystemQuery === null && onExtensionMentionSelect !== undefined && guestsOfferMentions(guests, mentionScope);
   const [extensionRows, setExtensionRows] = React.useState<GuestMention[]>([]);
   React.useEffect(() => {
     if (!asksExtensions) {
@@ -346,7 +380,7 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
   }, [onClose]);
 
   React.useEffect(() => {
-    if (debouncedSearchKey === null) {
+    if (debouncedSearchKey === null || debouncedFilesystemQuery !== null) {
       return;
     }
 
@@ -378,7 +412,7 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
       cancelled = true;
       walk.abort();
     };
-  }, [currentDirectory, debouncedQuery, debouncedSearchKey, searchFiles, showHidden, showGitignored]);
+  }, [currentDirectory, debouncedFilesystemQuery, debouncedQuery, debouncedSearchKey, searchFiles, showHidden, showGitignored]);
 
   React.useLayoutEffect(() => {
     const previous = previousViewRef.current;
@@ -459,8 +493,8 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
   }, [selectedIndex]);
 
   const handleFileSelect = React.useCallback((file: FileInfo) => {
-    onFileSelect(file);
-  }, [onFileSelect]);
+    onFileSelect(filesystemQuery ? withFilesystemMentionTarget(file, filesystemQuery, homeDirectory) : file);
+  }, [filesystemQuery, homeDirectory, onFileSelect]);
 
   const handleAgentPick = React.useCallback((agentName: string) => {
     onAgentSelect?.(agentName);
