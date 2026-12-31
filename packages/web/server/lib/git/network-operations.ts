@@ -30,6 +30,7 @@ import type { Stats } from 'node:fs';
 import type { BinaryLike } from 'node:crypto';
 import type { LfsEndpoint, LfsObjectEntry } from './lfs-discovery.js';
 import type { JsonValue } from '../shared/json-values.js';
+import { checkoutCommandLaunch } from './command-launch.js';
 import type { AuditPlan, AuditResultInput } from '../source-control/audit-storage.js';
 import type { EndpointDisplay, HydrationRequirement, HydrationTransfer } from './network-plan-contracts.js';
 import type {
@@ -415,7 +416,7 @@ export function createNetworkOperations({
     binary = gitBinary,
     cwd,
     args,
-    env,
+    env, windowsVerbatimArguments = false,
     controls,
     deadline,
     input,
@@ -437,7 +438,7 @@ export function createNetworkOperations({
     let child;
     try {
       child = spawnImpl(binary, args, {
-        cwd, env, shell: false, windowsHide: true, detached: platform !== 'win32',
+        cwd, env, shell: false, windowsHide: true, windowsVerbatimArguments, detached: platform !== 'win32',
         stdio: input === undefined ? ['ignore', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
       });
     } catch (error) {
@@ -2305,9 +2306,8 @@ export function createNetworkOperations({
             ? await snapshotCheckoutHook(action, plan.operationId, controls, checkoutDeadline)
             : null;
           if (snapshot) snapshotRoots.push(snapshot.root);
-          const invocation = snapshot
-            ? { binary: snapshot.path, args: [plan.nullRef, plan.headSha, '1'] }
-            : { binary: platform === 'win32' ? (inheritedEnv.ComSpec || 'cmd.exe') : '/bin/sh', args: platform === 'win32' ? ['/d', '/s', '/c', commandAction(action).command] : ['-c', commandAction(action).command] };
+          const invocation = snapshot ? { binary: snapshot.path, args: [plan.nullRef, plan.headSha, '1'] }
+            : checkoutCommandLaunch(commandAction(action).command, platform, inheritedEnv.ComSpec);
           const result = await run({
             ...invocation,
             cwd: plan.directory,

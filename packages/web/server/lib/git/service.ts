@@ -35,6 +35,7 @@ import {
 } from './worktree-archive-record.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { withoutNoglob } from './network-env.js';
+import { worktreeCommandLaunch } from './command-launch.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
 import { createRemoteRefRefresher } from './refresh-remote-ref.js';
 import { createWorkingTreeRangeDiff } from './working-tree-range-diff.js';
@@ -1719,13 +1720,11 @@ const runWorktreeStartCommand = async (directory: string, command: string | unde
     return { success: false, message: `${text} was cancelled` };
   }
 
-  const windows = process.platform === 'win32';
+  const { file, args, windowsVerbatimArguments } = worktreeCommandLaunch(text);
   return new Promise<StartCommandResult>((resolve) => {
-    const child = spawn(windows ? 'cmd' : 'bash', windows ? ['/c', text] : ['-lc', text], {
-      cwd: directory,
-      env,
-      windowsHide: true,
-      detached: !windows,
+    const child = spawn(file, args, {
+      cwd: directory, env, windowsHide: true, windowsVerbatimArguments,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const output = { stdout: '', stderr: '' };

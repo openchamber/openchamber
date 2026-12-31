@@ -94,7 +94,7 @@ export type GitExecOptions = Pick<ExecFileOptions, 'env' | 'windowsHide' | 'maxB
   signal?: AbortSignal | undefined;
 };
 
-export type GitSpawnOptions = Pick<ExecFileOptions, 'env' | 'windowsHide'> & {
+export type GitSpawnOptions = Pick<ExecFileOptions, 'env' | 'windowsHide' | 'windowsVerbatimArguments'> & {
   cwd?: string | undefined;
   deadline?: number | undefined;
   stdio?: StdioOptions;

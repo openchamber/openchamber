@@ -13,6 +13,7 @@ import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-regist
 import { readIsLinkedWorktree } from '../../web/server/lib/git/worktree-type.js';
 import { extractPatchTargetPath } from './gitHunkTarget';
 import { directoryReachability } from '../../web/server/lib/directory-reachability/index.js';
+import { worktreeCommandLaunch } from '../../web/server/lib/git/command-launch.js';
 import { assertPathReachable, directoryExists, realpathOf } from '../../web/server/lib/git/reachable-disk.js';
 import { isContributorForkGitDirectory } from '../../web/server/lib/git/contributor-provenance-storage.js';
 import { readProjectStartCommand } from '../../web/server/lib/opencode/project-start-command.js';
@@ -1299,12 +1300,11 @@ const runWorktreeStartCommand = async (
     return { success: true };
   }
 
-  const windows = process.platform === 'win32';
-  const run = execFileAsync(windows ? 'cmd' : 'bash', windows ? ['/c', text] : ['-lc', text], {
-    cwd: directory,
+  const { file, args, windowsVerbatimArguments } = worktreeCommandLaunch(text);
+  const run = execFileAsync(file, args, {
+    cwd: directory, timeout: timeoutMs, windowsVerbatimArguments,
     env: { ...(await buildGitEnv()), ...extraEnv },
     maxBuffer: 20 * 1024 * 1024,
-    timeout: timeoutMs,
   });
   run.child.stdin?.end();
   try {

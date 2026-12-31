@@ -199,6 +199,7 @@ export type RunOptions = {
   cwd: string | undefined;
   args: string[];
   env: NodeJS.ProcessEnv;
+  windowsVerbatimArguments?: boolean;
   controls?: ExecutionControls | undefined;
   deadline: number;
   input?: Buffer | undefined;
