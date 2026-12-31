@@ -514,7 +514,7 @@ const searchFallbackPr = async ({ octokit, branch, repoKeys, host }: { octokit: 
     let response;
     try {
       response = await octokit.rest.search.issuesAndPullRequests({
-        q: `is:pr state:open head:${branch}`,
+        q: `${[...networkRepos].map((repoKey) => `repo:${repoKey} `).join('')}is:pr state:open head:${branch}`,
         per_page: 20,
       });
       if (repoKey) _searchApiDisabledRepos.delete(repoKey);
@@ -600,10 +600,10 @@ const isHistoricalPrOfCheckout = async (directory: string, pr: Pick<Pull, 'head'
 
 export { isHistoricalPrOfCheckout };
 
-const findBranchPrCandidates = async ({ octokit, target, branch, sourceCandidates, force = false, coverage = null, includeHistory = false }: FindBranchPrInput) => {
-  const matcher = buildSourceMatcher(sourceCandidates);
+const findBranchPrCandidates = async ({ octokit, target, branch, sourceCandidates, extraSourceCandidates = [], force = false, coverage = null, includeHistory = false }: FindBranchPrInput) => {
+  const matchedSources = [...sourceCandidates, ...extraSourceCandidates]; const matcher = buildSourceMatcher(matchedSources);
   const sourceOwners: string[] = [];
-  sourceCandidates.forEach((candidate) => pushUnique(sourceOwners, candidate.repo?.owner));
+  matchedSources.forEach((candidate) => pushUnique(sourceOwners, candidate.repo?.owner));
 
   const pickPreferred = (prs: Pull[]) => prs
     .filter((pr) => normalizeText(pr?.head?.ref) === branch)
@@ -751,7 +751,7 @@ export async function resolveGitHubPrStatus({ octokit, directory, branch, remote
         octokit,
         target,
         branch: candidateBranch,
-        sourceCandidates,
+        sourceCandidates, extraSourceCandidates: trackingRemoteName && trackingRemoteName !== primaryRemoteName ? resolvedTargets.filter((target) => target.remoteName === trackingRemoteName && !sourceCandidates.includes(target)) : [],
         force,
         coverage,
         includeHistory: isPrimaryAssociation,

@@ -12,6 +12,7 @@ interface RateLimitFields {
   'retry-after'?: unknown;
   'x-ratelimit-reset'?: unknown;
   'x-ratelimit-remaining'?: unknown;
+  'x-ratelimit-resource'?: unknown;
 }
 const hasAccessibleFields = (value: unknown): value is RateLimitFields => value != null;
 const field = (value: GitHubEnvelope['data'], key: keyof RateLimitFields) => hasAccessibleFields(value) ? value[key] : undefined;
@@ -37,7 +38,7 @@ export const hostFromError = (error: GitHubEnvelope['data']) => {
   }
 };
 
-const headerValue = (headers: GitHubEnvelope['data'], name: 'retry-after' | 'x-ratelimit-reset' | 'x-ratelimit-remaining') => {
+const headerValue = (headers: GitHubEnvelope['data'], name: 'retry-after' | 'x-ratelimit-reset' | 'x-ratelimit-remaining' | 'x-ratelimit-resource') => {
   if (!headers) return undefined;
   if (hasHeaderGetter(headers)) return headers.get(name);
   return field(headers, name);
@@ -69,7 +70,14 @@ export const isGitHubRateLimitError = (error: GitHubEnvelope['data']) => {
   return message.includes('rate limit');
 };
 
+const isExhaustedSearchBucket = (error: GitHubEnvelope['data']) => {
+  const headers = field(field(error, 'response'), 'headers');
+  const remaining = headerValue(headers, 'x-ratelimit-remaining');
+  return headerValue(headers, 'x-ratelimit-resource') === 'search' && (remaining === '0' || remaining === 0);
+};
+
 export const noteGitHubRateLimit = (error: GitHubEnvelope['data'], host?: string | null) => {
+  if (isExhaustedSearchBucket(error)) return;
   const retryMs = Math.min(parseRetryAfterMs(error) ?? DEFAULT_COOLDOWN_MS, MAX_COOLDOWN_MS);
   const until = Date.now() + retryMs;
   const hostKey = hostKeyFor(host ?? hostFromError(error));
