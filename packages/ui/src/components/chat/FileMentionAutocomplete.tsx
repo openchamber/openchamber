@@ -163,6 +163,7 @@ export const FileMentionAutocomplete = React.forwardRef<FileMentionHandle, FileM
     query: searchQuery ?? '',
     debouncedQuery: debouncedQuery ?? '',
     homeDirectory,
+    workingDirectory: currentDirectory || null,
     includeHidden: showHidden,
     respectGitignore: !showGitignored,
     filesApi,

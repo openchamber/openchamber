@@ -2301,17 +2301,21 @@ callers that anchor the list themselves, like the scheduled task editor.
 
 ### Filesystem mention paths
 
-A query that starts with `/` (or a Windows drive) or with `~`/`~/` is a
-filesystem path rather than a project-relative search. Instead of asking
-OpenCode's file index, the composer lists that directory through the runtime
-files API (`useFilesystemMentionQuery`, `fileMentionFilesystem.ts`) and ranks
-the entries by the typed prefix. The typed form is preserved on pick: absolute
-paths stay absolute and home-relative paths stay `~/...` (directories gain a
-trailing slash for further navigation). While a filesystem query is active,
-project files, recent files, agents, sessions and extension mentions are left
-out of the list. The send path expands a leading `~` against the home
-directory and reads files outside the project with `allowOutsideWorkspace`,
-the same flag markdown links and file previews already use.
+A query that starts with `/` (or a Windows drive), with `~`/`~/`, or with
+`./`, `../` (or `.`/`..` or `./dir`) is a filesystem path rather than a
+project-relative search. Instead of asking OpenCode's file index, the composer
+lists that directory through the runtime files API (`useFilesystemMentionQuery`,
+`fileMentionFilesystem.ts`) and ranks the entries by the typed prefix. `./` and
+`../` resolve against the composer's working directory (`useChatSearchDirectory`)
+with `toAbsoluteFilePath`. The typed form is preserved on pick: absolute paths
+stay absolute, home-relative paths stay `~/...`, and relative paths stay
+`./...` or `../...` (directories gain a trailing slash for further navigation).
+While a filesystem query is active, project files, recent files, agents,
+sessions and extension mentions are left out of the list. The send path expands a
+leading `~` against the home directory, resolves `./`/`../` mentions against the
+same working directory, and reads files outside the project with
+`allowOutsideWorkspace`, the same flag markdown links and file previews already
+use.
 
 ### Why the `@` list holds its last answer while the next query searches
 

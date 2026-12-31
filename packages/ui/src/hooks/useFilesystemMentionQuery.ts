@@ -13,6 +13,7 @@ export function useFilesystemMentionQuery({
   query,
   debouncedQuery,
   homeDirectory,
+  workingDirectory,
   includeHidden,
   respectGitignore,
   filesApi,
@@ -21,23 +22,24 @@ export function useFilesystemMentionQuery({
   query: string;
   debouncedQuery: string;
   homeDirectory: string | null;
+  workingDirectory: string | null;
   includeHidden: boolean;
   respectGitignore: boolean;
   filesApi: Pick<FilesAPI, 'listDirectory'>;
   onResult: (key: string, entries: MentionDirectoryEntries) => void;
 }): FilesystemMentionQueryState {
-  const active = parseFilesystemMentionQuery(query, homeDirectory);
-  const debounced = parseFilesystemMentionQuery(debouncedQuery, homeDirectory);
+  const active = parseFilesystemMentionQuery(query, homeDirectory, workingDirectory);
+  const debounced = parseFilesystemMentionQuery(debouncedQuery, homeDirectory, workingDirectory);
   const wantedKey = active
-    ? filesystemMentionSearchKey(query, homeDirectory, { includeHidden, respectGitignore })
+    ? filesystemMentionSearchKey(query, homeDirectory, { includeHidden, respectGitignore, workingDirectory })
     : null;
   const debouncedKey = debounced
-    ? filesystemMentionSearchKey(debouncedQuery, homeDirectory, { includeHidden, respectGitignore })
+    ? filesystemMentionSearchKey(debouncedQuery, homeDirectory, { includeHidden, respectGitignore, workingDirectory })
     : null;
   const directory = debounced?.directory ?? null;
   const prefix = debounced?.prefix ?? '';
   const displayDirectory = debounced?.displayDirectory ?? '';
-  const homeRelative = debounced?.homeRelative === true;
+  const mode = debounced?.mode ?? 'absolute';
   const listDirectory = filesApi.listDirectory;
 
   React.useEffect(() => {
@@ -48,7 +50,7 @@ export function useFilesystemMentionQuery({
         if (cancelled) return;
         onResult(debouncedKey, mentionEntriesForDirectory(
           result.entries,
-          { directory, prefix, homeRelative, displayDirectory },
+          { directory, prefix, mode, displayDirectory },
           includeHidden,
         ));
       })
@@ -58,7 +60,7 @@ export function useFilesystemMentionQuery({
     return () => {
       cancelled = true;
     };
-  }, [debouncedKey, directory, displayDirectory, homeRelative, includeHidden, listDirectory, onResult, prefix, respectGitignore]);
+  }, [debouncedKey, directory, displayDirectory, mode, includeHidden, listDirectory, onResult, prefix, respectGitignore]);
 
   return { active, debounced, wantedKey, debouncedKey };
 }

@@ -28,3 +28,7 @@ test('a Windows folder outside the project keeps its own path', () => {
 test('a home-relative mention expands to the home folder on the server', () => {
     expect(attachedPaths('see @~/notes/today.md', ['~/notes/today.md'])).toEqual(['/home/me/notes/today.md']);
 });
+
+test('relative mentions resolve against the project directory', () => {
+    expect(attachedPaths('see @./src/api/retry.ts and @../shared/notes.md', ['./src/api/retry.ts', '../shared/notes.md'])).toEqual(['C:/project/src/api/retry.ts', 'C:/shared/notes.md']);
+});

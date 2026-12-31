@@ -13,7 +13,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { isFileMentionCandidate, isMentionDismissed, scanMentions } from '../../composer/language/mentions';
 import { expandHomeMentionPath, isLikelyAbsolutePath, toServerFileUrl } from '../../composer/attachments/filePaths';
 import { INLINE_SERVER_ATTACHMENT_ID_PREFIX, findMissingPaths, isMentionAlreadyAttached } from '../../composer/attachments/inlineMentionAttachments';
-import { isFilePathWithinDirectory } from '@/lib/path-utils';
+import { isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
 import { useFileMentionCheck } from '../../composer/state/useFileMentionCheck';
 
 type Dependencies = {
@@ -62,6 +62,8 @@ export function useComposerMentionAttachments({
             serverPath = expandedHomePath.replace(/\\/g, '/');
         } else if (isLikelyAbsolutePath(mentionPath)) {
             serverPath = mentionPath.replace(/\\/g, '/');
+        } else if (root && (mentionPath === '..' || /^\.\.?[\\/]/.test(mentionPath))) {
+            serverPath = toAbsoluteFilePath(root, mentionPath);
         } else if (root) {
             serverPath = `${root}/${normalizedMentionPath}`;
         }

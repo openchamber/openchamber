@@ -1,12 +1,15 @@
 import type { ProjectFileSearchHit } from '@/lib/opencode/client';
 import { rankBySubsequence } from '@/lib/search/subsequenceSearch';
+import { toAbsoluteFilePath } from '@/lib/path-utils';
 import { isLikelyAbsolutePath, toProjectRelativeMentionPath } from './composer/attachments/filePaths';
 import type { FileMentionHit } from './fileMentionResults';
+
+export type FilesystemMentionMode = 'absolute' | 'home' | 'relative';
 
 export type FilesystemMentionQuery = {
   directory: string;
   prefix: string;
-  homeRelative: boolean;
+  mode: FilesystemMentionMode;
   displayDirectory: string;
 };
 
@@ -32,9 +35,13 @@ const joinFilesystemPath = (base: string, segment: string): string => {
   return normalizedBase === '/' ? `/${segment}` : `${normalizedBase}/${segment}`;
 };
 
+const isRelativePathQuery = (value: string): boolean =>
+  value === '.' || value === '..' || value.startsWith('./') || value.startsWith('../');
+
 export function parseFilesystemMentionQuery(
   query: string,
   homeDirectory: string | null | undefined,
+  workingDirectory?: string | null,
 ): FilesystemMentionQuery | null {
   const raw = (query ?? '').trim();
   if (!raw || /\s/.test(raw)) return null;
@@ -45,7 +52,7 @@ export function parseFilesystemMentionQuery(
       return {
         directory: trimTrailingSeparators(normalizeSeparators(homeDirectory)),
         prefix: '',
-        homeRelative: true,
+        mode: 'home',
         displayDirectory: '~/',
       };
     }
@@ -56,9 +63,24 @@ export function parseFilesystemMentionQuery(
     return {
       directory: joinFilesystemPath(homeDirectory, dirPart),
       prefix,
-      homeRelative: true,
+      mode: 'home',
       displayDirectory: dirPart ? `~/${dirPart}/` : '~/',
-    };  }
+    };
+  }
+  if (isRelativePathQuery(normalized)) {
+    if (!workingDirectory || !workingDirectory.trim()) return null;
+    const directoryOnly = normalized === '.' || normalized === '..' || normalized.endsWith('/');
+    const withoutTrailing = normalized.replace(/\/+$/, '');
+    const lastSlash = withoutTrailing.lastIndexOf('/');
+    const dirPart = directoryOnly ? withoutTrailing : withoutTrailing.slice(0, lastSlash);
+    const prefix = directoryOnly ? '' : withoutTrailing.slice(lastSlash + 1);
+    return {
+      directory: toAbsoluteFilePath(workingDirectory, dirPart),
+      prefix,
+      mode: 'relative',
+      displayDirectory: `${dirPart}/`,
+    };
+  }
   if (!isLikelyAbsolutePath(normalized)) return null;
   const lastSlash = normalized.lastIndexOf('/');
   let directory = normalized.slice(0, lastSlash);
@@ -68,7 +90,7 @@ export function parseFilesystemMentionQuery(
   return {
     directory,
     prefix,
-    homeRelative: false,
+    mode: 'absolute',
     displayDirectory: withTrailingSeparator(trimTrailingSeparators(directory)),
   };
 }
@@ -76,9 +98,9 @@ export function parseFilesystemMentionQuery(
 export const filesystemMentionSearchKey = (
   query: string,
   homeDirectory: string | null | undefined,
-  options: { includeHidden: boolean; respectGitignore?: boolean },
+  options: { includeHidden: boolean; respectGitignore?: boolean; workingDirectory?: string | null },
 ): string | null => {
-  const target = parseFilesystemMentionQuery(query, homeDirectory);
+  const target = parseFilesystemMentionQuery(query, homeDirectory, options.workingDirectory);
   if (!target) return null;
   return JSON.stringify([
     'filesystem',
@@ -135,13 +157,16 @@ export function withFilesystemMentionTarget(
 ): ProjectFileSearchHit {
   const normalizedPath = file.path.replace(/\\/g, '/');
   const home = (homeDirectory ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
-  const relativePath = query.homeRelative && home
+  const expandedPath = query.mode === 'home' && home
     ? `~/${toProjectRelativeMentionPath(normalizedPath, home).replace(/^\/+/, '')}`
     : normalizedPath;
-  return {
-    ...file,
-    relativePath: `${relativePath}${file.relativePath?.endsWith('/') && !normalizedPath.endsWith('/') ? '/' : ''}`,
-  };
+  const relativePath = query.mode === 'relative' && file.relativePath
+    ? file.relativePath
+    : expandedPath;
+  const withSlash = file.relativePath?.endsWith('/') && !normalizedPath.endsWith('/') && !relativePath.endsWith('/')
+    ? `${relativePath}/`
+    : relativePath;
+  return { ...file, relativePath: withSlash };
 }
 
 export type FilesystemMentionQueryState = {
