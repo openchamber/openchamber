@@ -880,8 +880,10 @@
 
 /* The iPad sidebar stays where it is when the keyboard opens, as iPadOS apps
    do: it extends behind the keyboard by exactly what the shell gives up (the
-   same leg as the scroller above), so only the chat column moves. */
-:root.oc-capacitor-app .oc-mobile-app-shell .oc-ipad-sidebar {
+   same leg as the scroller above), so only the chat column moves. An iPad held
+   upright also matches the `.flex.flex-col.h-full` rule for narrow screens,
+   which needs as many classes here to give way. */
+:root.oc-capacitor-app .oc-mobile-app-shell .oc-ipad-sidebar.flex.flex-col {
   height: calc(100% + max(var(--oc-kb-layout, 0px) - var(--oc-app-bottom-safe, 0px), 0px));
 }
 
