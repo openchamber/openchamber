@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { providerFailure } from '../watch/provider.js';
 import { parkCoordinator, resumeStopped, stopSquad } from './resume.js';
 import { acceptText, holdText, validateReport } from './reports.js';
-import { canAnalyze, dependenciesFor, dependencyMet, verifierOf } from './dependencies.js';
+import { canAnalyze, dependenciesFor, dependencyMet, passGate, verifierOf } from './dependencies.js';
 import { resumeStep } from '../watch/continuation.js';
 import { coordinatorTitle, deriveTitle, squadTitle, taskTitle, titleInstruction } from './titles.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -577,8 +577,11 @@ export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
     if (dependencyMet(pool, item, key)) continue;
     const task = pool.tasks.find(t => t.key === key);
     if (task?.state !== 'done') found.push({ reason: 'dependency', key, state: task?.state ?? 'missing' });
-    else found.push({ reason: 'dependency', key, state: 'done', needs: item.verifies === key ? 'pass' : 'acceptance',
-      question: [task, verifierOf(pool, key)].find(t => t?.question)?.key });
+    else {
+      const needsPass = task.outcome !== 'pass' && (passGate(pool, item, key) || item.dependencyConditions?.[key] === 'pass');
+      found.push({ reason: 'dependency', key, state: 'done', needs: needsPass ? 'pass' : 'acceptance',
+        question: [task, verifierOf(pool, key)].find(t => t?.question)?.key });
+    }
   }
   for (const name of resourcesFor(item)) {
     const holder = held.get(name);

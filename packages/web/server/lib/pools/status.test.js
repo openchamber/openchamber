@@ -5,6 +5,7 @@ import { poolStatus } from './status.js';
 const goal = { goal: 'Inspect the release', approvedModels: ['provider/approved'] };
 const none = () => null;
 const waits = (status) => Object.fromEntries(status.tasks.map(task => [task.key, task.waitingFor]));
+const why = (status) => Object.fromEntries(status.tasks.map(task => [task.key, task.why]));
 
 it('names every reason a queued task waits, and calls claimable exactly what the scheduler would claim', () => {
   const pool = create('owner', '/project', {
@@ -57,6 +58,33 @@ it('says which question holds a task whose dependencies are done but not accepte
     { reason: 'dependency', key: 'arrange', state: 'done', needs: 'acceptance', question: 'check' },
     { reason: 'dependency', key: 'check', state: 'done', needs: 'acceptance', question: 'check' },
   ]);
+  expect(why(status).compare).toBe('Waiting for acceptance of "Arrange"; Waiting for a decision on "Check"');
+});
+
+it('says when a finished dependency needs a pass and when it needs acceptance', () => {
+  const pool = create('owner', '/project', { ...goal, tasks: [
+    { key: 'draft', brief: 'Draft' },
+    { key: 'judged', brief: 'Judged', requireAcceptance: true },
+    { key: 'publish', brief: 'Publish', dependsOn: ['draft', 'judged'], dependencyConditions: { draft: 'pass', judged: 'pass' } },
+  ] });
+  const report = (outcome) => settle(pool, claim(pool, new Map()), JSON.stringify({ state: 'done', outcome, summary: 'Reviewed', evidence: ['notes'] }));
+  report('partial');
+  report('pass');
+  for (const task of pool.tasks) delete task.question;
+  const status = poolStatus(pool, [], none, Date.now());
+  expect(waits(status).publish).toEqual([
+    { reason: 'dependency', key: 'draft', state: 'done', needs: 'pass' },
+    { reason: 'dependency', key: 'judged', state: 'done', needs: 'acceptance' },
+  ]);
+  expect(why(status).publish).toBe('Waiting for a pass on "Draft"; Waiting for acceptance of "Judged"');
+});
+
+it('says a check waits for a pass on the work it verifies', () => {
+  const pool = create('owner', '/project', { ...goal, tasks: [
+    { key: 'arrange', brief: 'Arrange' }, { key: 'check', brief: 'Check', verifies: 'arrange' },
+  ] });
+  settle(pool, claim(pool, new Map()), JSON.stringify({ state: 'done', outcome: 'partial', summary: 'Half', evidence: ['notes'] }));
+  expect(waits(poolStatus(pool, [], none, Date.now())).check).toMatchObject([{ reason: 'dependency', key: 'arrange', state: 'done', needs: 'pass' }]);
 });
 
 it('adds the live spend of running workers and says when some of it is unknown', () => {
