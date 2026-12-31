@@ -232,6 +232,24 @@ type NeuralwattPayload = {
   };
 };
 
+type NanCreditsPayload = {
+  allowance?: number | string;
+  used?: number | string;
+  remaining?: number | string;
+  pack_credits?: number | string;
+  pack_expires_at?: string | null;
+  frozen?: boolean;
+  period_end?: string;
+  model_limits?: unknown;
+};
+
+type NanPayload = {
+  credits?: NanCreditsPayload | null;
+  totals?: {
+    total_tokens?: number | string;
+  } | null;
+};
+
 type ProviderResult = {
   providerId: string;
   providerName: string;
@@ -766,6 +784,11 @@ export const listConfiguredQuotaProviders = async () => {
   const neuralwattAuth = normalizeAuthEntry(getAuthEntry(auth, ['neuralwatt']));
   if (neuralwattAuth && ((neuralwattAuth as Record<string, unknown>).key || (neuralwattAuth as Record<string, unknown>).token)) {
     configured.add('neuralwatt');
+  }
+
+  const nanAuth = normalizeAuthEntry(getAuthEntry(auth, ['nan', 'nan-builders', 'nanbuilders', 'nan_builders'])) as Record<string, unknown> | null;
+  if (asNonEmptyString(nanAuth?.key) ?? asNonEmptyString(nanAuth?.token)) {
+    configured.add('nan');
   }
 
   const deepseekAuth = normalizeAuthEntry(getAuthEntry(auth, ['deepseek']));
@@ -2651,6 +2674,170 @@ const fetchNeuralwattQuota = async (): Promise<ProviderResult> => {
   }
 };
 
+const NAN_QUOTA_URL = 'https://api.nan.builders/v1/usage';
+const NAN_WINDOW_SECONDS = 30 * 86400;
+const NAN_AUTH_ALIASES = ['nan', 'nan-builders', 'nanbuilders', 'nan_builders'];
+
+const formatNanCredits = (value: number) => {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded)
+    ? rounded.toLocaleString('en-US')
+    : rounded.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+};
+
+const fetchNanQuota = async (): Promise<ProviderResult> => {
+  const auth = await readOpenCodeCredentials();
+  const entry = normalizeAuthEntry(getAuthEntry(auth, NAN_AUTH_ALIASES)) as Record<string, unknown> | null;
+  const apiKey = asNonEmptyString(entry?.key) ?? asNonEmptyString(entry?.token);
+
+  if (!apiKey) {
+    return buildResult({
+      providerId: 'nan',
+      providerName: 'NaN Builders',
+      ok: false,
+      configured: false,
+      error: 'Not configured',
+    });
+  }
+
+  const timeoutSignal = AbortSignal.timeout(15_000);
+
+  try {
+    const response = await fetch(NAN_QUOTA_URL, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Accept-Encoding': 'identity',
+      },
+      redirect: 'error',
+      signal: timeoutSignal,
+    });
+
+    if (!response.ok) {
+      return buildResult({
+        providerId: 'nan',
+        providerName: 'NaN Builders',
+        ok: false,
+        configured: true,
+        error: response.status === 401 || response.status === 403
+          ? 'Session expired — please re-authenticate with NaN Builders'
+          : response.status === 402
+            ? 'Out of credits'
+            : `API error: ${response.status}`,
+      });
+    }
+
+    const payload = await response.json() as NanPayload;
+    const credits = payload?.credits ?? null;
+    const windows: Record<string, UsageWindow> = {};
+    const models: Record<string, { windows: Record<string, UsageWindow> }> = {};
+
+    if (credits) {
+      const allowance = toNumber(credits.allowance);
+      const used = toNumber(credits.used);
+      const remaining = toNumber(credits.remaining);
+      const rawSpent = used ?? (allowance !== null && remaining !== null ? Math.max(0, allowance - remaining) : null);
+      const spent = rawSpent === null ? null : Math.max(0, rawSpent);
+      const frozen = Boolean(credits.frozen);
+      const resetAt = toTimestamp(credits.period_end);
+      const usedPercent = frozen
+        ? 100
+        : (allowance !== null && allowance > 0 && spent !== null
+            ? Math.max(0, Math.min(100, (spent / allowance) * 100))
+            : null);
+
+      if (spent !== null && allowance !== null && allowance > 0) {
+        windows.billing_cycle = toUsageWindow({
+          usedPercent,
+          windowSeconds: null,
+          resetAt,
+          valueLabel: `${formatNanCredits(spent)} of ${formatNanCredits(allowance)} credits`,
+          credits: { used: spent, limit: allowance },
+        });
+      } else if (spent !== null || allowance !== null) {
+        windows.billing_cycle = toUsageWindow({
+          usedPercent,
+          windowSeconds: null,
+          resetAt,
+          valueLabel: `${formatNanCredits(spent ?? allowance ?? 0)} credits`,
+        });
+      }
+
+      const packCredits = toNumber(credits.pack_credits);
+      if (packCredits !== null && packCredits > 0) {
+        windows.purchased_credits = toUsageWindow({
+          usedPercent: null,
+          windowSeconds: null,
+          resetAt: toTimestamp(credits.pack_expires_at),
+          valueLabel: `${formatNanCredits(packCredits)} credits`,
+        });
+      }
+
+      const modelLimits: unknown[] = Array.isArray(credits.model_limits) ? credits.model_limits : [];
+      for (const rawLimit of modelLimits) {
+        const limitEntry = asObject(rawLimit);
+        const model = asNonEmptyString(limitEntry?.model) ?? '';
+        const limit = toNumber(limitEntry?.limit_credits);
+        const usedCredits = Math.max(0, toNumber(limitEntry?.used_credits) ?? 0);
+        if (!model || limit === null || limit <= 0) continue;
+
+        const percent = limitEntry?.limit_reached
+          ? 100
+          : Math.max(0, Math.min(100, (usedCredits / limit) * 100));
+        models[model] = {
+          windows: {
+            billing_cycle: toUsageWindow({
+              usedPercent: percent,
+              windowSeconds: null,
+              resetAt,
+              valueLabel: `${formatNanCredits(usedCredits)} of ${formatNanCredits(limit)} credits`,
+              credits: { used: usedCredits, limit },
+            }),
+          },
+        };
+      }
+    }
+
+    if (Object.keys(windows).length === 0) {
+      const totalTokens = toNumber(payload?.totals?.total_tokens);
+      if (totalTokens !== null) {
+        windows.usage = toUsageWindow({
+          usedPercent: null,
+          windowSeconds: NAN_WINDOW_SECONDS,
+          resetAt: null,
+          valueLabel: `${formatNanCredits(totalTokens)} tokens`,
+        });
+      }
+    }
+
+    if (Object.keys(windows).length === 0) {
+      return buildResult({
+        providerId: 'nan',
+        providerName: 'NaN Builders',
+        ok: false,
+        configured: true,
+        error: 'No quota data in response',
+      });
+    }
+
+    return buildResult({
+      providerId: 'nan',
+      providerName: 'NaN Builders',
+      ok: true,
+      configured: true,
+      usage: { windows, models: Object.keys(models).length ? models : undefined },
+    });
+  } catch (error) {
+    return buildResult({
+      providerId: 'nan',
+      providerName: 'NaN Builders',
+      ok: false,
+      configured: true,
+      error: quotaRequestError(error, timeoutSignal),
+    });
+  }
+};
+
 const CLINE_PASS_USAGE_URL = 'https://api.cline.bot/api/v1/users/me/plan/usage-limits';
 
 const CLINE_WINDOW_KINDS = new Map<string, ClineWindowKind>([
@@ -3442,6 +3629,8 @@ const fetchQuotaForProviderUncoalesced = async (providerId: string): Promise<Pro
       return fetchHyperQuota();
     case 'neuralwatt':
       return fetchNeuralwattQuota();
+    case 'nan':
+      return fetchNanQuota();
     case 'kilo':
       return fetchKiloQuota();
     case 'zenmux':

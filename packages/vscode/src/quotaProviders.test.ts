@@ -4255,6 +4255,73 @@ describe('NanoGPT quota provider (VS Code parity)', () => {
   });
 });
 
+describe('NaN Builders quota provider (VS Code parity)', () => {
+  const withNanKey = (value = 'test-token') => configureOpenCodeCredentials({
+    list: async () => [...baseCredentialList(), { ...key('nan'), value: { type: 'key', key: value } }],
+  });
+  const run = async (payload: Parameters<typeof Response.json>[0]) => {
+    stubFetchReturning(async () => Response.json(payload));
+    return fetchQuotaForProvider('nan');
+  };
+
+  afterEach(() => configureOpenCodeCredentials({ list: async () => baseCredentialList() }));
+
+  test('reads the billing cycle, pack credits and per-model caps', async () => {
+    withNanKey();
+    assert.ok((await listConfiguredQuotaProviders()).includes('nan'));
+    const result = await run({
+      credits: {
+        allowance: 100, used: 26, remaining: 74, period_end: '2027-01-15T00:00:00Z',
+        pack_credits: 12.5, pack_expires_at: '2027-02-01T00:00:00Z',
+        model_limits: [{ model: 'glm-4.7', limit_credits: 50, used_credits: 10 }],
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.usage?.windows.billing_cycle?.usedPercent, 26);
+    assert.equal(result.usage?.windows.billing_cycle?.value, undefined);
+    assert.deepEqual(result.usage?.windows.billing_cycle?.credits, { used: 26, limit: 100 });
+    assert.equal(result.usage?.windows.billing_cycle?.valueLabel, '26 of 100 credits');
+    assert.equal(result.usage?.windows.purchased_credits?.valueLabel, '12.5 credits');
+    assert.equal(result.usage?.models?.['glm-4.7']?.windows.billing_cycle?.usedPercent, 20);
+    assert.deepEqual(result.usage?.models?.['glm-4.7']?.windows.billing_cycle?.credits, { used: 10, limit: 50 });
+  });
+
+  test('keeps credits inside the shared schema when the allowance is zero or used is negative', async () => {
+    withNanKey();
+    const zero = await run({ credits: { allowance: 0, used: 3 } });
+    assert.equal(zero.ok, true);
+    assert.equal(zero.usage?.windows.billing_cycle?.credits, undefined);
+    assert.equal(zero.usage?.windows.billing_cycle?.valueLabel, '3 credits');
+
+    const negative = await run({ credits: { allowance: 100, used: -5 } });
+    assert.equal(negative.ok, true);
+    assert.deepEqual(negative.usage?.windows.billing_cycle?.credits, { used: 0, limit: 100 });
+
+    const modelNegative = await run({ credits: { allowance: 100, used: 1, model_limits: [{ model: 'glm-4.7', limit_credits: 50, used_credits: -4 }] } });
+    assert.deepEqual(modelNegative.usage?.models?.['glm-4.7']?.windows.billing_cycle?.credits, { used: 0, limit: 50 });
+  });
+
+  test('ignores a model_limits that is not a list instead of losing the read', async () => {
+    withNanKey();
+    const result = await run({
+      credits: { allowance: 100, used: 26, model_limits: { 'glm-4.7': { limit_credits: 50 } } },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.usage?.windows.billing_cycle?.usedPercent, 26);
+    assert.equal(result.usage?.models, undefined);
+  });
+
+  test('treats a blank key as not configured', async () => {
+    withNanKey('   ');
+    stubFetchReturning(async () => { throw new Error('must not call the API without a key'); });
+    const result = await fetchQuotaForProvider('nan');
+    assert.equal(result.ok, false);
+    assert.equal(result.configured, false);
+    assert.equal(result.error, 'Not configured');
+    assert.equal((await listConfiguredQuotaProviders()).includes('nan'), false);
+  });
+});
+
 describe('ZenMux quota provider (VS Code parity)', () => {
   const readCredential = () => ({ platformApiKey: 'test-token' });
   const documentedPayload = {
