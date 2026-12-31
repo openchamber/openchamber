@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import { fileURLToPath } from 'url';
 
+import { applyPiperLoaderEnv } from './espeak-phonemizer.js';
 import { applySherpaLoaderEnv } from './sherpa-loader.js';
 import {
   committedPayloadSchema,
@@ -56,6 +57,7 @@ function quietly(action: () => void) {
 function forkDictationWorker() {
   const env = { ...process.env };
   applySherpaLoaderEnv(env);
+  applyPiperLoaderEnv(env);
   const options: ForkOptions & { windowsHide: boolean } = {
     env,
     serialization: 'advanced',
