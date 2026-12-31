@@ -2682,7 +2682,9 @@ not serve the request again. The message keeps a top margin
 folded into a collapsed turn (an assistant step before the turn's last one,
 whose text lives in the folded activity) opens that turn first
 (`MessageList` `revealFoldedMessage`), the way a browser's find opens a closed
-`<details>`; the final answer is visible folded and opens nothing. Message
+`<details>`; the final answer is visible folded and opens nothing, and a
+message whose own slice row is already shown outside a closed activity group
+aligns to that row without opening the group. Message
 search uses this path: a hit in Cmd+P (`components/ui/commandPaletteMessages`)
 opens its message through `openSessionLink`, and the in-conversation bar
 (`components/chat/search`) opens an off-screen hit with `requestMessageFocus`,
