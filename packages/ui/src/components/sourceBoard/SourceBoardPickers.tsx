@@ -4,6 +4,7 @@ import { Popover } from '@base-ui/react/popover';
 
 import { ProjectLabel, ProjectPickerSheet } from '@/components/chat/composer/ui/DraftTargetSelectors';
 import { useProjectsInSidebarOrder } from '@/components/session/sidebar/list/useProjectsInSidebarOrder';
+import { ProjectMachineMark } from '@/components/session/sidebar/works/MachineStatus';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
@@ -29,6 +30,7 @@ import { isIMECompositionEvent } from '@/lib/ime';
 import { repositoryLabel } from '@/lib/nestedRepositories';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { cn, formatDirectoryName } from '@/lib/utils';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import { trackerContainerRows } from '@/lib/trackers/containerTree';
 import { useTrackerDescriptor } from '@/lib/trackers/registry';
@@ -57,7 +59,11 @@ export const SourceBoardProjectPicker: React.FC<{
     const [query, setQuery] = React.useState('');
     const [activeId, setActiveId] = React.useState<string | null>(null);
     const searchRef = React.useRef<HTMLInputElement>(null);
-    const orderedProjects = useProjectsInSidebarOrder(projects, open);
+    const ordered = useProjectsInSidebarOrder(projects, open);
+    const orderedProjects = React.useMemo(
+        () => [...ordered.filter((project) => nodeIdOfLocation(project.path) === null), ...ordered.filter((project) => nodeIdOfLocation(project.path) !== null)],
+        [ordered],
+    );
     const ranked = React.useMemo(
         () => (query ? rankByQuery([...orderedProjects], query, (project) => [projectName(project), project.path]) : [...orderedProjects]),
         [orderedProjects, query],
@@ -82,6 +88,7 @@ export const SourceBoardProjectPicker: React.FC<{
                 >
                     <span className="flex min-w-0 items-center gap-1.5">
                         <ProjectLabel project={selected} theme={currentTheme} />
+                        <ProjectMachineMark directory={selected.path} className="shrink-0" />
                         <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
                     </span>
                 </Button>
@@ -94,6 +101,7 @@ export const SourceBoardProjectPicker: React.FC<{
                     theme={currentTheme}
                     title={ariaLabel}
                     searchPlaceholder={t('chat.chatInput.draftPicker.searchProjects')}
+                    machineMarks
                 />
             </>
         );
@@ -122,6 +130,7 @@ export const SourceBoardProjectPicker: React.FC<{
             >
                 <span className="flex min-w-0 items-center gap-1.5">
                     <ProjectLabel project={selected} theme={currentTheme} />
+                    <ProjectMachineMark directory={selected.path} className="shrink-0" />
                     <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
                 </span>
             </Popover.Trigger>
@@ -156,6 +165,7 @@ export const SourceBoardProjectPicker: React.FC<{
                                 ) : ranked.map((project) => (
                                     <CommandItem key={project.id} value={project.id} onSelect={choose} aria-current={project.id === selected.id ? true : undefined} className="max-w-full">
                                         <span className="min-w-0 flex-1 truncate"><ProjectLabel project={project} theme={currentTheme} /></span>
+                                        <ProjectMachineMark directory={project.path} className="shrink-0" />
                                         {project.id === selected.id ? <Icon name="check" className="size-4 shrink-0 text-muted-foreground" /> : null}
                                     </CommandItem>
                                 ))}

@@ -84,7 +84,7 @@ import type {
 import { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from '@openchamber/ui/lib/api/types';
 import { machinePathOf } from '@openchamber/ui/lib/locations/location';
 import { runtimeFetch, type RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
-import { boundReadQuery, capabilitiesQuery, machineScopeQuery } from './source-control-queries';
+import { boundReadQuery, capabilitiesQuery, machineScopeQuery, providerReadsRefreshQuery } from './source-control-queries';
 import { branchWriteFlags, createItemWrites, writeFlags } from './source-control-item-writes';
 import { parseBindingResponse, resolveBindingReadiness } from '../../server/lib/source-control/binding-contract.js';
 import { normalizeOriginIdentity } from './source-control-origin';
@@ -1392,10 +1392,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     issueSetLabels: (payload: SetLabelsInput) => write(fetch, '/issues/labels', payload, { labels: payload.labels, add: payload.add, remove: payload.remove }),
     changeRequestSetReviewers: (payload: SetReviewersInput) => write(fetch, '/pr/reviewers', payload, { reviewers: payload.reviewers }),
     refreshProviderReads: async (identity, scope) => {
-      const query = 'item' in scope
-        ? new URLSearchParams({ scope: 'item', owner: scope.item.owner, repo: scope.item.repo, number: String(scope.item.number) })
-        : new URLSearchParams({ scope: 'lists' });
-      await request<ErrorResponse>(fetch, identity, '/read-cache/refresh', { method: 'POST' }, query);
+      await request<ErrorResponse>(fetch, identity, '/read-cache/refresh', { method: 'POST' }, providerReadsRefreshQuery(scope));
     },
     referenceLabels: async (context, project) => parseLabelChoices(await readRepositoryChoices(fetch, context, project, '/references/labels')),
     referenceReviewers: async (context, project, role) => parseReviewerChoices(await readRepositoryChoices(fetch, context, project, '/references/reviewers', role)),

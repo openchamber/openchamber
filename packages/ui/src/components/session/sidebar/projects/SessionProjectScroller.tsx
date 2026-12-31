@@ -444,7 +444,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
         }}
         onManageWorktrees={registered ? () => actions.openWorktreesPage(project.id) : undefined}
         onManageSpaces={registered && spacesPageAvailable ? () => useUIStore.getState().setSpacesPageProjectId(project.id) : undefined}
-        onOpenSourceBoard={registered && openProjectOnBoard ? () => openProjectOnBoard(project.id) : undefined}
+        onOpenSourceBoard={openProjectOnBoard ? () => openProjectOnBoard(project.id) : undefined}
         onNewFolder={() => {
           if (row.collapsed) actions.toggleProject(project.id);
           const folder = useSessionFoldersStore.getState().createFolder(project.normalizedPath, t('sessions.sidebar.folders.newFolderTitle'));

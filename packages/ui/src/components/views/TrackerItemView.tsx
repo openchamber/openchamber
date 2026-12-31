@@ -183,7 +183,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     const refreshFromHost = async () => {
         if (writeContext && reference) {
             const item = { owner: reference.sourceRepo.owner, repo: reference.sourceRepo.repo, number: reference.number };
-            await sourceControl.refreshProviderReads(writeContext, { item }).catch(() => undefined);
+            await sourceControl.refreshProviderReads(writeContext, { item, directory: writeContext.directory }).catch(() => undefined);
             forgetRepositoryPullStatus(item);
         }
         await refreshItem();

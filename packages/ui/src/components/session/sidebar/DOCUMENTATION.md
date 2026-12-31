@@ -2335,7 +2335,7 @@ the machine's name and status beside its label (`ProjectMachineMark`). Its id
 comes from its machine folder, so its sessions, worktrees, folders and place in
 a user section follow the ordinary project rules. Its header leaves out what
 only a registered project or a folder on this computer has (Close, Edit,
-reordering, reveal, Manage worktrees, Spaces, Source Board), and New worktree
+reordering, reveal, Manage worktrees, Spaces), and New worktree
 shows while the machine is online. No project list holds its fold, so the fold
 stays in the browser's `oc.sessions.projectCollapse` key.
 A machine's folder never decides the active project, so what starts from an
