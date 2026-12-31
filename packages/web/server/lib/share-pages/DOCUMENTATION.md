@@ -531,7 +531,7 @@ Models sometimes send the share object as JSON text. Parsing that form once
 accepts the same request while keeping malformed input a field-specific usage
 error. The same clients deliver `recipients`, `expectAnswer` and `expiresInHours`
 beside the page as text: the names as a JSON array or on separate lines, a
-boolean as `true` or `false`, a number as digits. `share-input.ts` reads each
+boolean as `true` or `false` in any letter case, a number as digits. `share-input.ts` reads each
 of those, so a share sent with the flat parameters needs no retry. `plan`
 keeps its object type; a client that can send only text sends the whole
 `share` as JSON text.

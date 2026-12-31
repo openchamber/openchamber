@@ -115,6 +115,9 @@ describe('parseShareRequest', () => {
     expect(parseShareRequest({ recipients: 'Yulia\n Denis \n\n' }).recipients).toEqual(two);
     expect(parseShareRequest({ recipients: '[" Yulia ", "Denis"]' }).recipients).toEqual(two);
     expect(parseShareRequest({ recipients: 'Yulia', expectAnswer: 'false', expiresInHours: '4' })).toMatchObject({ expectAnswer: false, expiresInHours: 4 });
+    expect(parseShareRequest({ recipients: 'Yulia', expectAnswer: 'False' }).expectAnswer).toBe(false);
+    expect(parseShareRequest({ recipients: 'Yulia', expectAnswer: 'TRUE' }).expectAnswer).toBe(true);
+    expect(() => parseShareRequest({ recipients: 'Yulia', expectAnswer: 'yes' })).toThrow(/expectAnswer must be a boolean/);
   });
 
   it('reads emails, a message and a plan', () => {
