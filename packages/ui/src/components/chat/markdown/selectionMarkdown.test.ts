@@ -83,6 +83,69 @@ test('native code blocks reconstruct token rows without their toolbar', () => {
   expect(serializeRenderedMarkdown(root)).toBe('```ts\nconst a = 1;\n\na += 1;\n```');
 });
 
+test('command output token spans copy as the lines they draw, not one line per token', () => {
+  const root = render(
+    '<div data-streamdown="code-block"><div data-streamdown="code-block-header"><span>bash</span></div>'
+    + '<div data-streamdown="code-block-body" data-language="bash"><pre><code><span class="block">echo link</span></code></pre></div>'
+    + '<div data-reply-command-output><div><pre><code>'
+    + '<span>https</span><span>:</span><span>//demo.example</span><span>:</span><span>8443</span><span>/#</span><span>/open/ABCD2345</span>'
+    + '</code></pre></div></div></div>',
+  );
+  const output = root.querySelector('[data-reply-command-output] code');
+  if (!output?.firstChild || !output.lastChild) throw new Error('Missing command output');
+  const range = document.createRange();
+  range.setStart(output.firstChild, 0);
+  range.setEnd(output.lastChild, 1);
+
+  expect(getMarkdownSelectionText(range, 'plain')).toBe('https://demo.example:8443/#/open/ABCD2345');
+  expect(getMarkdownSelectionText(range)).toBe('```\nhttps://demo.example:8443/#/open/ABCD2345\n```');
+});
+
+test('fully selecting command output copies the output, not the command source', async () => {
+  const { bindMarkdownCopy } = await import('./bindMarkdownCopy');
+  const root = render(
+    '<div data-oc-code-source="echo link\n"><div data-streamdown="code-block">'
+    + '<div data-streamdown="code-block-body" data-language="bash"><pre><code><span class="block">echo link</span></code></pre></div>'
+    + '<div data-reply-command-output><div><pre><code><span>https</span><span>://demo.example</span></code></pre></div></div>'
+    + '</div></div>',
+  );
+  const output = root.querySelector('[data-reply-command-output] code');
+  if (!output) throw new Error('Missing command output');
+  const selection = document.getSelection();
+  if (!selection) throw new Error('Missing selection');
+  const range = document.createRange();
+  range.selectNodeContents(output);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const copied = new Map<string, string>();
+  const event = new Event('copy', { bubbles: true, cancelable: true });
+  Object.assign(event, {
+    clipboardData: { setData: (type: string, value: string) => copied.set(type, value) },
+  });
+  const unbind = bindMarkdownCopy(root);
+  try {
+    document.dispatchEvent(event);
+  } finally {
+    unbind();
+    selection.removeAllRanges();
+  }
+  expect(copied.get('text/plain')).toBe('https://demo.example');
+});
+
+test('multi-line command output keeps its line breaks when copied', () => {
+  const root = render(
+    '<div data-streamdown="code-block"><div data-reply-command-output><div><pre><code>'
+    + '<span>first</span><span> line\n</span><span>second</span><span> line</span>'
+    + '</code></pre></div></div></div>',
+  );
+
+  expect(serializeRenderedMarkdown(root, 'plain')).toBe('first line\nsecond line');
+  const copy = document.createElement('div');
+  copy.innerHTML = root.innerHTML;
+  normalizeMarkdownCopyContent(copy);
+  expect(copy.querySelector('pre code')?.textContent).toBe('first line\nsecond line');
+});
+
 test('tables, math, mermaid and file links read from what the renderer kept', () => {
   const root = render([
     '<div data-streamdown="table-wrapper"><div><button>Copy</button></div>'
