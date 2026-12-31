@@ -1317,6 +1317,19 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/session-tabs-dr
 
 It skips without Chrome and fails on an explicit invalid Chrome path.
 
+## iOS keyboard reveal regression
+
+`ios-keyboard-reveal.browser.test.mjs` runs the real `useNativeMobileChrome` and `ScrollableOverlay` with the UI stylesheet in an isolated Vite fixture at 375×800. The Capacitor plugins are stubbed, and the test itself sends the events of a 336 px keyboard. It focuses a field on short and long pages, in a list above a footer, in a dialog, in a box of fixed height, in a card that keeps its height and in the iPad sidebar. A field the keyboard would cover must end above the keyboard, the footer and the list's fade after a single scroll of the page, and that scroll must not ask for more room than there is. A field that stays visible must not move. A field taller than the room ends just above the keyboard. The added padding must be exact after landing and gone after closing. Like the tests around it, it stays on loopback and stops what it started.
+
+Chrome stops at the end of a page. iOS scrolls past it when asked to and then puts the page back, which left fields behind the keyboard. The test can only check that the app never asks for that; the result itself shows only in the iOS Simulator or on a device.
+
+```bash
+node --test scripts/perf/ios-keyboard-reveal.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/ios-keyboard-reveal.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
 ## profile:heap
 
 Reads the JS heap, DOM nodes and listeners three times, each after two forced
