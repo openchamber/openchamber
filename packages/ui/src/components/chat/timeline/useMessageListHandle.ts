@@ -30,7 +30,7 @@ export const useMessageListHandle = (
         unreadReply: UnreadReplyRow | null;
     },
 ) => {
-    const { messageIndexMap, turnIndexMap, rowIndexByKey, foldKeysByMessageId, turnByAssistantMessageId } = indexes;
+    const { messageIndexMap, turnIndexMap, rowIndexByKey, foldKeysByMessageId, directRowMessageIds, turnByAssistantMessageId } = indexes;
 
     const resolveScrollContainer = React.useCallback((): HTMLElement | null => {
         return listRef.current?.getScrollableNode() ?? null;
@@ -61,6 +61,7 @@ export const useMessageListHandle = (
             if (reasoning) return reasoning;
         }
         return container.querySelector(`[data-message-id="${messageId}"]:not([data-message-slice])`)
+            ?? container.querySelector(`[data-message-id="${messageId}"]`)
             ?? container.querySelector(`[data-folded-message-id="${messageId}"]`);
     }, [resolveScrollContainer]);
 
@@ -112,7 +113,11 @@ export const useMessageListHandle = (
         if (index === undefined || !container) {
             return 'missing';
         }
-        if (anchor.rowKey === undefined && revealFoldedMessage(anchor.messageId)) {
+        const targetRowShown = (anchor.slice !== undefined && rowIndexByKey.has(`step:${anchor.messageId}:${anchor.slice}`))
+            || directRowMessageIds.has(anchor.messageId);
+        if (anchor.rowKey === undefined
+            && (isReasoningRevealTarget(anchor.messageId) || !targetRowShown)
+            && revealFoldedMessage(anchor.messageId)) {
             scrollHistoryIndexIntoView(index);
             return 'moved';
         }
@@ -132,7 +137,7 @@ export const useMessageListHandle = (
         container.scrollTop += delta;
         listRef.current?.anchorNode?.(element);
         return Math.abs(container.scrollTop - before) < 0.5 ? 'aligned' : 'moved';
-    }, [anchorRowIndex, findAnchorElement, listRef, resolveScrollContainer, revealFoldedMessage, scrollHistoryIndexIntoView]);
+    }, [anchorRowIndex, directRowMessageIds, findAnchorElement, listRef, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView]);
 
     const handle = React.useMemo((): MessageListHandle => ({
             scrollToTurnId: (turnId: string, options?: { behavior?: ScrollBehavior }) => {

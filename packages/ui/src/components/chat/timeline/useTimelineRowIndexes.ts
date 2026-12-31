@@ -19,6 +19,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
         const turnIndexes = new Map<string, number>();
         const rowIndexes = new Map<string, number>();
         const foldKeys = new Map<string, string[]>();
+        const directRowMessageIds = new Set<string>();
         const addFoldKey = (messageId: string, key: string) => {
             foldKeys.set(messageId, [...(foldKeys.get(messageId) ?? []), key]);
         };
@@ -32,6 +33,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
             if (row.kind === 'turn-message' && row.slice?.from) rowIndexes.set(`step:${row.messageId}:${row.slice.from.partId}:${row.slice.from.offset}`, index);
             if (row.kind === 'ungrouped') {
                 messageIndexes.set(row.entry.message.info.id, index);
+                directRowMessageIds.add(row.entry.message.info.id);
                 return;
             }
             const { turnId, assistantMessageIds } = row.entry.turn;
@@ -62,10 +64,12 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
             if (row.kind === 'turn-head') {
                 turnIndexes.set(turnId, index);
                 messageIndexes.set(row.entry.turn.userMessage.info.id, index);
+                directRowMessageIds.add(row.entry.turn.userMessage.info.id);
             } else if (row.kind === 'turn-fold') {
                 foldIndexes.set(turnId, index);
-            } else if (row.kind === 'turn-message' && !row.slice?.from) {
-                messageIndexes.set(row.messageId, index);
+            } else if (row.kind === 'turn-message' && row.slice?.from?.partId !== AFTER_LAST_PART.partId) {
+                if (!directRowMessageIds.has(row.messageId)) messageIndexes.set(row.messageId, index);
+                directRowMessageIds.add(row.messageId);
             }
             if (row.kind === 'turn-message') stepRows.set(row.messageId, [...(stepRows.get(row.messageId) ?? []), { index, slice: row.slice }]);
         });
@@ -85,7 +89,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
             }
             assistantMessages.forEach((message, assistantIndex) => {
                 const messageId = message.info.id;
-                const ownRow = messageIndexes.has(messageId);
+                const ownRow = directRowMessageIds.has(messageId);
                 if (!ownRow && fallback !== undefined) messageIndexes.set(messageId, fallback);
                 all.set(messageId, turnId);
                 const hiddenTail = !ownRow && foldIndexes.has(turnId);
@@ -97,6 +101,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
                     all.set(report.id, turnId);
                     if (row) {
                         messageIndexes.set(report.id, row.index);
+                        directRowMessageIds.add(report.id);
                         return;
                     }
                     const index = messageIndexes.get(messageId);
@@ -111,6 +116,7 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
             turnIndexMap: turnIndexes,
             rowIndexByKey: rowIndexes,
             foldKeysByMessageId: foldKeys,
+            directRowMessageIds,
             turnByAssistantMessageId: all,
         };
     }, [allEntries, rows]);

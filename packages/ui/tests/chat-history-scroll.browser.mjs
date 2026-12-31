@@ -115,7 +115,7 @@ function Transcript({ rows, footerHeight }) {
     });
     const indexes = React.useMemo(() => {
         const byKey = new Map(rows.map((row, index) => [row.key, index]));
-        return { messageIndexMap: byKey, turnIndexMap: byKey, rowIndexByKey: byKey, foldKeysByMessageId: new Map(), turnByAssistantMessageId: new Map() };
+        return { messageIndexMap: byKey, turnIndexMap: byKey, rowIndexByKey: byKey, foldKeysByMessageId: new Map(), directRowMessageIds: new Set(), turnByAssistantMessageId: new Map() };
     }, [rows]);
     useMessageListHandle(handleRef, {
         sessionKey: 'history-fixture', listRef, rows, indexes, expandTurnActivity: () => false, unreadReply: null,
