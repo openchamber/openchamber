@@ -1,3 +1,5 @@
+import { clearUpdateInstallFailure, recordUpdateInstallFailure, updateOperationInFlight } from './auto-update.mjs';
+
 const UPDATE_INSTALL_GRACE_MS = 15_000;
 const UPDATE_SHUTDOWN_TIMEOUT_MS = 40_000;
 const OS_SHUTDOWN_POLL_MS = 250;
@@ -12,10 +14,17 @@ export const installDownloadedDesktopUpdate = ({
   installLinuxPackage,
   readLinuxPackageType,
   performConfirmedQuit,
+  failureRecord,
+  graceMs = UPDATE_INSTALL_GRACE_MS,
 }) => new Promise((resolve, reject) => {
   let settled = false;
   let graceTimer;
   let backendStopped = false;
+  const release = state.pendingUpdate?.version;
+  const record = (error) => {
+    if (failureRecord) recordUpdateInstallFailure({ ...failureRecord, version: release, error });
+  };
+  if (failureRecord) clearUpdateInstallFailure(failureRecord);
 
   state.updateInstallPending = true;
 
@@ -29,17 +38,29 @@ export const installDownloadedDesktopUpdate = ({
     if (settled) return;
     settled = true;
     clearTimeout(graceTimer);
-    autoUpdater.off('error', fail);
+    autoUpdater.off('error', onUpdaterError);
     rollbackQuitState();
     log.error('[electron] update install failed', error);
     reject(error instanceof Error ? error : new Error(String(error)));
     if (backendStopped) {
+      record(error);
       log.info('[electron] relaunching on the current version after the failed install');
       void performConfirmedQuit({ relaunch: true });
     }
   };
 
-  autoUpdater.on('error', fail);
+  function onUpdaterError(error) {
+    if (!settled) {
+      fail(error);
+      return;
+    }
+    if (!state.installingUpdate || updateOperationInFlight(state)) return;
+    log.error('[electron] update install failed after the grace period', error);
+    autoUpdater.off('error', onUpdaterError);
+    record(error);
+  }
+
+  autoUpdater.on('error', onUpdaterError);
 
   setImmediate(async () => {
     let shutdownTimer;
@@ -61,13 +82,13 @@ export const installDownloadedDesktopUpdate = ({
       if (settled) return;
       if (!state.updateInstallPending) {
         settled = true;
-        autoUpdater.off('error', fail);
+        autoUpdater.off('error', onUpdaterError);
         resolve(null);
         return;
       }
       if (isLinuxPackageInstall()) {
         log.info('[electron] installing the downloaded package');
-        autoUpdater.off('error', fail);
+        autoUpdater.off('error', onUpdaterError);
         await installLinuxPackage({
           packageType: readLinuxPackageType(),
           file: state.pendingUpdate?.downloadedFile,
@@ -83,9 +104,8 @@ export const installDownloadedDesktopUpdate = ({
       graceTimer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        autoUpdater.off('error', fail);
         resolve(null);
-      }, UPDATE_INSTALL_GRACE_MS);
+      }, graceMs);
       state.quitRequested = true;
       state.installingUpdate = true;
       state.quitConfirmationPending = false;

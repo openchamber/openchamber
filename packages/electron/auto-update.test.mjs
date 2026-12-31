@@ -1,17 +1,38 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { createUpdateTransfer } from './update-transfer.mjs';
 
 import {
+  claimUpdateInstallFailure,
   createSystemShutdownTracker,
   planQuitUpdate,
   readAutoUpdateEnabled,
+  readUpdateInstallFailureFields,
+  recordUpdateInstallFailure,
   startBackgroundDesktopUpdateDownload,
   tryInstallUpdateOnQuit,
 } from './auto-update.mjs';
 
 const noopLog = { info: () => {}, warn: () => {}, error: () => {} };
+const NO_FAILURE = { installFailure: null, installFailureId: null, installFailureVersion: null };
+const signatureMessage = 'Code signature at URL file:///staging/OpenChamber.app/ did not pass validation';
+const withUserData = (run) => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-update-install-'));
+  try {
+    return run({ userDataDir, installedVersion: '2.9.0', log: noopLog });
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+};
+const quitInstall = (autoUpdater, state, failureRecord) => tryInstallUpdateOnQuit({
+  app: { isPackaged: true }, autoUpdater, state, log: noopLog, readAutoUpdateEnabled: () => true,
+  isLinuxPackageInstall: () => false, failureRecord, onFallbackExit: () => {}, platform: 'darwin', fallbackMs: 60_000,
+});
+const localRead = (failureRecord, extra = {}) => readUpdateInstallFailureFields({ ...failureRecord, local: true, ...extra });
 
 test('background failures report the cause without forwarding local paths or download URLs', async () => {
   for (const [error, reason] of [
@@ -159,6 +180,129 @@ test('tryInstallUpdateOnQuit disables macOS relaunch and falls back to plain exi
   emitter.emit('error', new Error('installer missing'));
   assert.equal(fallbackExits, 1);
   assert.equal(state.installingUpdate, false);
+});
+
+test('a failed install on quit keeps its reason for the next launch, for the release it was for', () => {
+  withUserData((failureRecord) => {
+    const autoUpdater = Object.assign(new EventEmitter(), { quitAndInstall: () => {} });
+    const state = { pendingUpdate: { version: '2.9.1', downloaded: true }, installingUpdate: false };
+    assert.equal(quitInstall(autoUpdater, state, failureRecord), true);
+    autoUpdater.emit('error', new Error(signatureMessage));
+    const answer = localRead(failureRecord);
+    assert.equal(answer.installFailure, signatureMessage);
+    assert.equal(answer.installFailureVersion, '2.9.1');
+    assert.ok(answer.installFailureId);
+  });
+});
+
+test('an updater error while a check is still running ends the install on quit and keeps its reason', () => {
+  withUserData((failureRecord) => {
+    const autoUpdater = Object.assign(new EventEmitter(), { quitAndInstall: () => {} });
+    const state = { pendingUpdate: { version: '2.9.1', downloaded: true }, installingUpdate: false, updateCheck: Promise.resolve() };
+    assert.equal(quitInstall(autoUpdater, state, failureRecord), true);
+    autoUpdater.emit('error', new Error('Unable to check for updates (HTTP 500)'));
+    assert.equal(localRead(failureRecord).installFailure, 'Unable to check for updates (HTTP 500)');
+  });
+});
+
+test('an install on quit keeps the reason of the attempt before it until it fails itself', () => {
+  withUserData((failureRecord) => {
+    recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error: new Error(signatureMessage) });
+    const autoUpdater = Object.assign(new EventEmitter(), { quitAndInstall: () => {} });
+    const state = { pendingUpdate: { version: '2.9.1', downloaded: true }, installingUpdate: false };
+    assert.equal(quitInstall(autoUpdater, state, failureRecord), true);
+    assert.equal(localRead(failureRecord).installFailure, signatureMessage);
+
+    autoUpdater.emit('error', new Error('The command is disabled and cannot be executed'));
+    assert.equal(localRead(failureRecord).installFailure, 'The command is disabled and cannot be executed');
+  });
+});
+
+test('the record survives a remote window and any local check, and leaves with another installed version', () => {
+  withUserData((failureRecord) => {
+    recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error: new Error(signatureMessage) });
+    assert.equal(readUpdateInstallFailureFields({ ...failureRecord, local: true }).installFailure, signatureMessage);
+    assert.deepEqual(readUpdateInstallFailureFields({ ...failureRecord, local: false }), NO_FAILURE);
+    assert.equal(readUpdateInstallFailureFields({ ...failureRecord, local: true }).installFailure, signatureMessage);
+    assert.deepEqual(readUpdateInstallFailureFields({ ...failureRecord, installedVersion: '2.9.2', local: true }), NO_FAILURE);
+    assert.deepEqual(readUpdateInstallFailureFields({ ...failureRecord, local: true }), NO_FAILURE);
+  });
+});
+
+test('a synchronous refusal records its reason, and an unreadable or oversized record is handled', () => {
+  withUserData((failureRecord) => {
+    const state = { pendingUpdate: { version: '2.9.1', downloaded: true }, installingUpdate: false };
+    const refusing = Object.assign(new EventEmitter(), { quitAndInstall: () => { throw new Error('No update filepath provided'); } });
+    assert.equal(quitInstall(refusing, state, failureRecord), false);
+    assert.equal(localRead(failureRecord).installFailure, 'No update filepath provided');
+
+    recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error: new Error('   ') });
+    assert.equal(localRead(failureRecord).installFailure, 'No update filepath provided');
+    recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error: new Error('x'.repeat(5_000)) });
+    assert.equal(localRead(failureRecord).installFailure.length, 2_000);
+    recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error: { message: 'Request dismissed.' } });
+    assert.equal(localRead(failureRecord).installFailure, 'Request dismissed.');
+    for (const error of [{}, '   ', Object.defineProperty(new Error('unreadable'), 'message', { get() { throw new Error('cannot read'); } })]) {
+      recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error });
+      assert.equal(localRead(failureRecord).installFailure, 'Request dismissed.');
+    }
+    fs.writeFileSync(path.join(failureRecord.userDataDir, 'update-install-failure.json'), '{"release":');
+    assert.deepEqual(localRead(failureRecord), NO_FAILURE);
+  });
+});
+
+test('a failure is handed to one window only, and the hand-over survives a later launch', () => {
+  withUserData((failureRecord) => {
+    recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error: new Error(signatureMessage) });
+    const { installFailureId } = localRead(failureRecord);
+    const claim = (extra = {}) => claimUpdateInstallFailure({ ...failureRecord, id: installFailureId, local: true, ...extra });
+
+    // A remote window, a missing id and another installed version never hand the failure over.
+    assert.deepEqual(claim({ local: false }), { claimed: false });
+    assert.deepEqual(claim({ id: 'another-failure' }), { claimed: false });
+    assert.deepEqual(claim({ installedVersion: '2.9.2' }), { claimed: false });
+
+    assert.deepEqual(claim(), { claimed: true });
+    assert.deepEqual(claim(), { claimed: false });
+
+    // The reason stays for the dialog and for a check that offers another release.
+    assert.equal(localRead(failureRecord).installFailure, signatureMessage);
+    assert.equal(localRead(failureRecord).installFailureId, installFailureId);
+
+    // A new attempt is a new failure and is handed over once as well.
+    recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error: new Error('The command is disabled and cannot be executed') });
+    const { installFailureId: secondId } = localRead(failureRecord);
+    assert.notEqual(secondId, installFailureId);
+    assert.deepEqual(claim({ id: secondId }), { claimed: true });
+    assert.deepEqual(claim({ id: secondId }), { claimed: false });
+  });
+});
+
+test('a failure is still handed over when the record cannot be marked, and an unreadable record hands over nothing', () => {
+  withUserData((failureRecord) => {
+    recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error: new Error(signatureMessage) });
+    const { installFailureId } = localRead(failureRecord);
+    const file = path.join(failureRecord.userDataDir, 'update-install-failure.json');
+
+    // A record that cannot be read or parsed is not a failure this window may announce.
+    for (const content of ['', '{"seen":', '{"id":"other","installed":"2.9.0","version":"2.9.1","message":"x"}']) {
+      fs.writeFileSync(file, content);
+      assert.deepEqual(claimUpdateInstallFailure({ ...failureRecord, id: installFailureId, local: true }), { claimed: false });
+    }
+
+    // The notice was shown when the record could not be marked, so the window still announces it.
+    recordUpdateInstallFailure({ ...failureRecord, version: '2.9.1', error: new Error(signatureMessage) });
+    const { installFailureId: unwritableId } = localRead(failureRecord);
+    fs.chmodSync(file, 0o444);
+    try {
+      assert.deepEqual(claimUpdateInstallFailure({ ...failureRecord, id: unwritableId, local: true }), { claimed: true });
+    } finally {
+      fs.chmodSync(file, 0o644);
+    }
+    assert.deepEqual(claimUpdateInstallFailure({ ...failureRecord, id: unwritableId, local: true }), { claimed: true });
+    fs.rmSync(file);
+    assert.deepEqual(claimUpdateInstallFailure({ ...failureRecord, id: unwritableId, local: true }), { claimed: false });
+  });
 });
 
 test('createSystemShutdownTracker handles Windows query-session-end grace window and permanent session-end across early and new windows', () => {

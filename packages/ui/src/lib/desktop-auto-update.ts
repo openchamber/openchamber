@@ -54,3 +54,13 @@ export const listenDesktopUpdateDownloaded = async (
     void unlisten?.();
   };
 };
+
+export const claimDesktopInstallFailureNotice = async (id: string): Promise<boolean> => {
+  if (!hasDesktopInvoke()) return true;
+  try {
+    const parsed = z.object({ claimed: z.boolean() }).safeParse(await invokeDesktop('desktop_claim_update_install_failure', { id }));
+    return parsed.success ? parsed.data.claimed : true;
+  } catch {
+    return true;
+  }
+};
