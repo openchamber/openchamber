@@ -6,6 +6,7 @@ import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
+import { useBackLayerDismiss } from '@/hooks/useBackLayerDismiss';
 import { useI18n } from '@/lib/i18n';
 import { PROJECT_ICONS, PROJECT_ICON_MAP, ProjectIconImage, iconBackgroundForProjectColor, resolveProjectColor } from '@/lib/projectMeta';
 import { CustomColorPicker } from '@/components/sections/shared/SettingsColorField';
@@ -121,6 +122,7 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
   const [worktreeToDelete, setWorktreeToDelete] = React.useState<WorktreeMetadata | null>(null);
 
   const projectId = project?.id ?? null;
+  useBackLayerDismiss(open, onClose);
 
   React.useEffect(() => {
     if (!open || !project) return;
