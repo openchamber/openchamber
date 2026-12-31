@@ -30,6 +30,14 @@ An answer that differs is a place to look, not always a defect: the probe sends 
 
 `packages/web` stays in the branch as the specification until every group is done.
 
+Seen broken on running servers, causes not looked for (details in `server-b.md`):
+
+- A machine that is reachable only through Relay cannot be added, the answer is 400.
+- A chat on another machine with a Blood host does not stream its answer, and Stop does not end it. The terminal, raw files and renaming answer 403.
+- A paired phone gets 400 `Invalid query` for models, providers and agents in the stand. Whether the real app sends the same request was not checked.
+- The card for a secret that an agent asks for does not appear on the phone.
+- Isolated spaces work only when `OPENCHAMBER_LOCAL_SPACES` is set by hand.
+
 ## Known red checks
 
 `bun run check:changed -- --base ee5b826bb2` fails on code quality only, types and lint pass. Six anti-slop counts grew, mostly comments and names in `distribution/npm`, and eight client files grew past the limit of 800 lines. Two client findings were fixed after that run and it was not repeated.
