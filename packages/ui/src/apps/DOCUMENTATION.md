@@ -220,6 +220,10 @@ The existing store remembers the open state and width across reloads. The VS Cod
 
 Popups, overlay sheets and the Settings stages open and close without passing through the shell, so entries per layer would drift from what is on screen, and each layer closed through the UI would leave an empty Back press. One entry on top of the stack needs only one fact, whether anything can be closed, and `popstate` from it can only be Back, which is how Forward stays out of the ladder. The cost is the browser's own rule for `pushState`: arming the guard drops any Forward entries, so opening a layer after going Back ends the way back to the later route.
 
+### Why the iOS Home Screen app keeps one history entry
+
+iOS turns a swipe from either screen edge into Back or Forward and gives the page no switch for it. The same swipe opens a drawer, so with entries to walk one swipe did both: the drawer opened, Back closed it again and moved to the previous chat. A Home Screen app shows no Back button that needs those entries, so it writes none (`keepsSingleHistoryEntry`, `lib/router/backGuard.ts`). `navigator.standalone` decides, because `display-mode: standalone` also matches an installed Android app, whose Back button depends on the guard.
+
 ### Why one panel at a time and not a full-cover workspace drawer on an unfolded foldable
 
 An unfolded iPhone Duo is 951 px wide: one 320 to 380 px panel leaves a readable chat, two do not. The full-cover drawer hid the chat and the sidebar on a screen that has room for one of them beside it, so the panels swap instead, and the displaced one returns when the other closes. Tablets under 900 px (an iPad mini, Air or 11-inch Pro in portrait) would leave the chat under ~510 px with a panel open, so they keep the drawer.

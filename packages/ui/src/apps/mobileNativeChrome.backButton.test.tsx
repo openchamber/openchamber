@@ -496,6 +496,24 @@ describe('useMobileWebBackButton', () => {
     expect(shell.ladderRuns).toBe(0);
   });
 
+  test('opened from the iOS Home Screen, layers and sessions add no entry an edge swipe could walk', async () => {
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+    Object.assign(dom, { __OPENCHAMBER_SURFACE__: 'mobile' });
+    try {
+      await mountShell();
+      const length = history.length;
+      await show('drawer');
+      await act(async () => updateBrowserURL({ sessionId: 'b', isSettingsOpen: false, settingsPath: '' }));
+      await hide('drawer');
+      expect(dom.location.search).toContain('session=b');
+      expect(history.length).toBe(length);
+      expect(history.traversals).toBe(0);
+    } finally {
+      Reflect.deleteProperty(navigator, 'standalone');
+      Reflect.deleteProperty(dom, '__OPENCHAMBER_SURFACE__');
+    }
+  });
+
   test('does nothing on Capacitor, where the native button owns back', async () => {
     Object.assign(dom, { Capacitor: { isNativePlatform: () => true } });
     await mountShell();

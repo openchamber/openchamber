@@ -1,7 +1,19 @@
+import { isHomeScreenApp } from '@/lib/pwa';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import type { AppRouteState } from './serializeRoute';
 
 const BACK_GUARD_KEY = '__openchamberBackGuard';
 const ROUTE_POSITION_KEY = '__openchamberRoutePosition';
+
+/**
+ * A Home Screen app has no Back button, only the system's edge swipe, which a
+ * page cannot switch off and which also opens our drawers. With a single entry
+ * the swipe has nothing to walk, so the drawer keeps it. Browser tabs keep their
+ * history.
+ */
+function keepsSingleHistoryEntry(): boolean {
+  return isHomeScreenApp() && isMobileSurfaceRuntime();
+}
 
 export function routeHistoryPosition(): number | undefined {
   const position: unknown = window.history.state?.[ROUTE_POSITION_KEY];
@@ -27,6 +39,7 @@ export function isBackGuardEntry(): boolean {
 }
 
 export function pushBackGuard(): void {
+  if (keepsSingleHistoryEntry()) return;
   window.history.pushState({ [BACK_GUARD_KEY]: true, [ROUTE_POSITION_KEY]: nextRoutePosition() }, '');
 }
 
@@ -44,6 +57,10 @@ export function isPreviewFrameGuard(id: string): boolean {
 }
 
 export function pushRouteEntry(state: { route?: AppRouteState }, url: string): void {
+  if (keepsSingleHistoryEntry()) {
+    window.history.replaceState({ ...state, [ROUTE_POSITION_KEY]: routeHistoryPosition() }, '', url);
+    return;
+  }
   if (!isBackGuardEntry()) {
     window.history.pushState({ ...state, [ROUTE_POSITION_KEY]: nextRoutePosition() }, '', url);
     return;

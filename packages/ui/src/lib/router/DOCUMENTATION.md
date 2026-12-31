@@ -65,6 +65,9 @@ window focus, acknowledgement deadlines, and document-navigation fallback.
   New routes go underneath it so a buried guard cannot consume a later Back press.
   Route replacements correct the guard URL; the entry beneath resolves to the
   same destination when Back reaches it.
+- The mobile surface opened from the iPhone or iPad Home Screen keeps one history
+  entry: routes replace it and no Back guard is pushed. Browser tabs and installed
+  Android apps keep their history. The reason is in `apps/DOCUMENTATION.md`.
 - A native dev-server preview guard belongs to the displayed page's ID. The
   page's navigations sit above it so Back exhausts them before leaving the preview.
 - A synced pin names its machine, so clicking it reads the session there.
