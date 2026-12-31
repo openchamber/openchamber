@@ -1,0 +1,2586 @@
+/// Compiled compressed radix/prefix trie router (`http.Router`) with a static-path fast path,
+/// canonical deduplicated `405 Allow` headers, per-leaf automatic `HEAD` -> `GET` fallback
+/// (RFC 9110 §9.3.2), inline segment affixes, terminal catch-all wildcards, prefix-mounting via
+/// [[RouterBuilder]], and compile-time rejection of duplicate, ambiguous, malformed, or
+/// overly backtracking route tables.
+///
+/// Path resolution runs before method dispatch, and per-segment precedence is strictly
+/// `static > inline-affix > {param} > *catch-all` regardless of registration order. Raw paths are
+/// split on literal `/` without pre-decoding or ASCII case folding; trailing slashes stay distinct
+/// (`/todos` != `/todos/`), consecutive slashes stay distinct empty segments, and malformed `%`
+/// escapes or raw `%2F`/`%2f` encoded slashes are rejected.
+///
+/// Because static paths are strictly more specific than dynamic paths, [[Router.match_bytes]]
+/// checks static routes first: a contiguous linear scan (filtering on length, first byte, and last
+/// byte) for up to 12 distinct static paths, or a deterministic open-addressed FNV-1a table
+/// guarded by compile-time min/max length and `max_probe_len` bounds for larger sets. Dynamic
+/// matching walks a compact `TrieNode` arena with a 4-stage parent-pointer cursor and no fixed
+/// depth stack; `Leaf` rows store the method table, `allow_head` flag, canonical template pattern,
+/// and deduplicated `Allow` slice separately so interior trie nodes stay small.
+namespace http
+
+priv const METHOD_COUNT: u64 = 10u64
+priv const NO_TRIE_NODE: u32 = std.u32.MAX
+priv const NO_LEAF: u32 = std.u32.MAX
+/// Sentinel route identifier indicating that no route matched.
+pub const NO_ROUTE: u32 = std.u32.MAX
+priv const MAX_U32: u64 = 0xFFFF_FFFFu64
+priv const MAX_U16: u64 = 0xFFFFu64
+priv const MAX_ROUTER_PARAMS: u64 = 16
+priv const STATIC_LINEAR_MAX: u64 = 12
+priv const EDGE_LINEAR_MAX: u64 = 8
+priv const MAX_BACKTRACK_VISITS: u64 = 1024
+
+priv const NODE_LITERAL: u8 = 0
+priv const NODE_AFFIX: u8 = 1
+priv const NODE_PARAM: u8 = 2
+priv const NODE_WILDCARD: u8 = 3
+
+priv const STAGE_STATIC: u8 = 0
+priv const STAGE_AFFIX: u8 = 1
+priv const STAGE_PARAM: u8 = 2
+priv const STAGE_WILDCARD: u8 = 3
+
+priv const CAP_PARAM: u8 = 0
+priv const CAP_AFFIX: u8 = 1
+priv const CAP_WILDCARD: u8 = 2
+
+priv const NODE_FLAG_ENCODED_PARAM: u8 = 1u8
+
+priv const PCT_OK: u8 = 0
+priv const PCT_ENCODED_SLASH: u8 = 1
+priv const PCT_MALFORMED: u8 = 2
+
+priv const EMPTY_PARAM_SPAN: ParamSpan = ParamSpan { off: 0, len: 0 }
+priv const DEFAULT_POLICY: RoutePolicy = RoutePolicy {}
+priv const EMPTY_CAPTURE: CaptureSpec = CaptureSpec {
+    kind: CAP_PARAM,
+    seg_start: 0,
+    seg_end: 0,
+    name_start: 0,
+    name_end: 0,
+}
+priv const EMPTY_STATIC_SLOT: StaticSlot = StaticSlot {
+    hash: 0,
+    path_off: 0,
+    path_len: 0,
+    leaf_idx: NO_LEAF,
+}
+
+/// Compile-time failure returned by [[Router.compile]] and [[RouterBuilder]] when a route table
+/// cannot be built.
+@derive(Eq, Show)
+pub enum RouteConflict {
+    /// Two routes share the same method and normalized path (e.g. `/users/{a}` and `/users/{b}`).
+    Duplicate { method: Method, first: u64, second: u64, path: str },
+    /// Two routes place differently named parameters at the same trie slot (including two inline
+    /// affixes with the same prefix and suffix or two catch-alls on the same parent).
+    AmbiguousParam { first: u64, second: u64, first_path: str, second_path: str },
+    /// Two distinct inline affix segments on the same parent node overlap syntactically (one
+    /// prefix is a prefix of the other and one suffix is a suffix of the other). Detection is
+    /// intentionally syntactic string-level overlap, so pairs such as `/{a}.json` / `/foo{b}` and
+    /// `/{x}b` / `/{y}.b` are both rejected without relying on trailing-dot/space exclusion rules.
+    AmbiguousAffix { first: u64, second: u64, first_path: str, second_path: str },
+    /// Two route registrations in [[RouterBuilder]] share the same `id`.
+    DuplicateRouteId { id: u32 },
+    /// A route or prefix is empty, lacks a leading `/`, contains a `..` segment, has malformed or
+    /// multiple `{...}` braces in one segment, places `*` outside byte 0 of a terminal catch-all
+    /// segment or uses a non-identifier catch-all name, repeats a parameter name, exceeds the
+    /// 16-capture inline limit, or overflows index bounds.
+    InvalidPattern { index: u64, path: str, reason: str },
+    /// The compiled trie's static worst-case match visit count exceeds `limit`.
+    BacktrackLimitExceeded { worst_visits: u64, limit: u64 },
+}
+
+/// Byte offset and length of one captured `{param}`, inline affix middle, or `*catch-all` span
+/// inside the `path` passed to [[Router.match_bytes]].
+@derive(Copy, Eq, Show)
+pub struct ParamSpan {
+    pub off: u32,
+    pub len: u32,
+}
+
+/// Route kind stored in [[RoutePolicy]] and [[PolicySummary]], controlling whether `GET`
+/// implicitly answers and advertises `HEAD`.
+@derive(Copy, Eq, Show)
+pub enum RouteKind {
+    /// Standard request/response reply (`GET` implicitly answers and advertises `HEAD`).
+    Reply,
+    /// Server-Sent Events stream (`GET` does not implicitly answer or advertise `HEAD`).
+    Sse,
+    /// Protocol upgrade such as WebSocket (`GET` does not implicitly answer or advertise `HEAD`).
+    Upgrade,
+}
+
+/// How a route's captured `{param}` segments treat raw percent-encoded slashes (`%2F` / `%2f`).
+@derive(Copy, Eq, Show)
+pub enum ParamEncoding {
+    /// Reject `%2F` and `%2f` across all segments (the default).
+    Strict,
+    /// Permit `%2F` and `%2f` inside `{param}` captures (while still rejecting malformed `%`
+    /// escapes, C0 controls, DEL, `%00`, `%5C`/`%5c`, plain `/` or `\\`, empty or
+    /// dot/space-terminated `%2F`-delimited sub-segments, and `%2F` inside static, literal,
+    /// inline-affix, or `*catch-all` segments).
+    Encoded,
+}
+
+/// Declarative per-route request-body handling plan (Rung 1–3).
+///
+/// Because Blood's single-threaded HTTP reactor is non-suspending, each route declares up front
+/// whether the server should refuse/discard its body, buffer it in memory, spool it to bounded
+/// temporary storage, pipe it incrementally, or dispatch it to the `OffloadQueue` worker lane.
+///
+/// Note: `Discard` (cap `0`) and `Buffer { max_bytes }` caps are enforced pre-body by
+/// `match_head_target`; `Spool`, `Pipe`, and `Worker` honor tighter `max_bytes` caps without
+/// widening above [[PolicySummary.max_body]] / `Config.max_body` until their dedicated runtime
+/// lanes land.
+@derive(Copy, Eq, Show)
+pub enum BodyPlan {
+    /// Route accepts no request body (effective byte cap is `0`).
+    Discard,
+    /// Buffer the full (dechunked) body in memory up to `max_bytes` (or server default when `None`).
+    Buffer { max_bytes: Option<u64> = Option<u64>.None },
+    /// Stream the request body into bounded temporary storage up to `max_bytes`.
+    Spool { max_bytes: u64 },
+    /// Stream the request body incrementally without full buffering.
+    Pipe,
+    /// Dispatch the route onto the `OffloadQueue` worker lane (blocking I/O or transactions).
+    Worker { max_bytes: Option<u64> = Option<u64>.None },
+}
+
+priv fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (.Some(x), .Some(y)) => Option<u64>.Some(if x < y { x } else { y }),
+        (.Some(x), .None) => Option<u64>.Some(x),
+        (.None, .Some(y)) => Option<u64>.Some(y),
+        (.None, .None) => Option<u64>.None,
+    }
+}
+
+/// Returns the effective explicit body byte cap for `plan` combined with `fallback`
+/// (`RoutePolicy.max_body`), always keeping the tighter limit when both are set and returning
+/// `.Some(0)` for [[BodyPlan.Discard]].
+pub fn BodyPlan.effective_max_body(plan: BodyPlan, fallback: Option<u64>) -> Option<u64> {
+    match plan {
+        BodyPlan.Discard => Option<u64>.Some(0u64),
+        BodyPlan.Buffer { max_bytes } | BodyPlan.Worker { max_bytes } => min_opt_u64(max_bytes, fallback),
+        BodyPlan.Spool { max_bytes } => min_opt_u64(Option<u64>.Some(max_bytes), fallback),
+        BodyPlan.Pipe => fallback,
+    }
+}
+
+/// Per-route policy metadata supplied when registering a route on [[RouterBuilder]].
+///
+/// `max_body` is `.None` to inherit the server's default `Config.max_body`, or `.Some(n)` to record
+/// an explicit byte cap (including `.Some(0)` to refuse any non-empty request body).
+@derive(Copy, Eq, Show)
+pub struct RoutePolicy {
+    pub route_kind: RouteKind = RouteKind.Reply,
+    pub max_body: Option<u64> = Option<u64>.None,
+    pub encoding: ParamEncoding = ParamEncoding.Strict,
+    pub body_plan: BodyPlan = BodyPlan.Buffer {},
+}
+
+/// Returns the effective explicit body byte cap for `policy` (combining `body_plan` and `max_body`).
+@inline
+pub fn RoutePolicy.effective_max_body(policy: RoutePolicy) -> Option<u64> {
+    policy.body_plan.effective_max_body(policy.max_body)
+}
+
+/// Flattened per-route policy metadata packed alongside each compiled [[Router]] leaf for
+/// zero-allocation O(1) pre-body inspection (via [[Router.policy]] or [[TargetMatch.Found]]).
+///
+/// `pattern_span` indexes the router's canonical pattern buffer (read via [[Router.pattern_slice]]
+/// or [[Router.route_pattern]]).
+@derive(Copy, Eq, Show)
+pub struct PolicySummary {
+    pub route_kind: RouteKind = RouteKind.Reply,
+    pub max_body: Option<u64> = Option<u64>.None,
+    pub encoding: ParamEncoding = ParamEncoding.Strict,
+    pub body_plan: BodyPlan = BodyPlan.Buffer {},
+    pub pattern_span: std.bytes.Span = std.bytes.Span { off: 0, len: 0 },
+}
+
+/// Returns the effective explicit body byte cap for `summary` (combining `body_plan` and `max_body`).
+@inline
+pub fn PolicySummary.effective_max_body(summary: PolicySummary) -> Option<u64> {
+    summary.body_plan.effective_max_body(summary.max_body)
+}
+
+/// Outcome of [[Router.match_target_bytes]] over a raw request target (before `?query` splitting).
+/// Borrowed `allow` strings slice the compiled [[Router]] with zero heap allocation.
+@derive(Copy)
+pub enum TargetMatch {
+    /// Matched route `index` with `param_count` captured spans in `spans`, the raw `query` byte
+    /// span inside `target` after `?` (`has_query` distinguishes `/x?` from `/x`), and the
+    /// matched route's flattened [[PolicySummary]].
+    Found { index: u64, param_count: u8, query: ParamSpan, has_query: bool, policy: PolicySummary },
+    /// Asterisk-form `OPTIONS *` (RFC 9110 §9.3.7): reply `204 No Content` with `Allow: allow`.
+    OptionsStar { allow: view str },
+    /// Matched a path leaf whose registered methods exclude the requested method (`405`).
+    WrongMethod { allow: view str },
+    /// No registered route matches the requested path (`404`).
+    NotFound,
+    /// Malformed or disallowed request target (`400`): empty or oversized, contains bare `#`,
+    /// non-`OPTIONS` `*` or `*?...`, missing leading `/`, malformed `%` escape, or disallowed raw
+    /// `%2F`/`%2f` not accepted by an opt-in [[ParamEncoding.Encoded]] `{param}`.
+    BadTarget,
+}
+
+impl std.Eq for TargetMatch {
+    fn eq(a: Self, b: Self) -> bool {
+        match a {
+            TargetMatch.Found { index: ia, param_count: pa, query: qa, has_query: hqa, policy: pola } => match b {
+                TargetMatch.Found { index: ib, param_count: pb, query: qb, has_query: hqb, policy: polb } => {
+                    ia == ib && pa == pb && qa == qb && hqa == hqb && pola == polb
+                },
+                _ => false,
+            },
+            TargetMatch.OptionsStar { allow: aa } => match b {
+                TargetMatch.OptionsStar { allow: ab } => std.bytes.eq(aa, ab),
+                _ => false,
+            },
+            TargetMatch.WrongMethod { allow: aa } => match b {
+                TargetMatch.WrongMethod { allow: ab } => std.bytes.eq(aa, ab),
+                _ => false,
+            },
+            TargetMatch.NotFound => b is TargetMatch.NotFound,
+            TargetMatch.BadTarget => b is TargetMatch.BadTarget,
+        }
+    }
+}
+
+impl std.Show for TargetMatch {
+    fn show(x: Self, mut s: str) {
+        match x {
+            TargetMatch.Found { index, param_count, has_query, .. } => {
+                s.push("Found { index: ")
+                s.push_u64(index)
+                s.push(", param_count: ")
+                s.push_u64(param_count.to_u64())
+                s.push(", has_query: ")
+                s.push(if has_query { "true" } else { "false" })
+                s.push(" }")
+            },
+            TargetMatch.OptionsStar { allow } => {
+                s.push("OptionsStar { allow: \"")
+                s.push(allow)
+                s.push("\" }")
+            },
+            TargetMatch.WrongMethod { allow } => {
+                s.push("WrongMethod { allow: \"")
+                s.push(allow)
+                s.push("\" }")
+            },
+            TargetMatch.NotFound => s.push("NotFound"),
+            TargetMatch.BadTarget => s.push("BadTarget"),
+        }
+    }
+}
+
+/// Outcome of [[Router.match_bytes]]. `WrongMethod.allow` borrows the router's precomputed
+/// canonical `Allow` header value with zero allocation.
+@derive(Copy)
+pub enum MatchResult {
+    /// Matched route `index` with `param_count` captured spans written to the start of `spans`.
+    Found { index: u64, param_count: u8 },
+    /// Matched a path leaf whose registered methods exclude the requested method (and implicit
+    /// `GET` for `HEAD` when `allow_head` is enabled). `allow` lists the leaf's permitted methods
+    /// in canonical order (`GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS, CONNECT, TRACE, QUERY`), separated by `", "`.
+    WrongMethod { allow: view str },
+    /// No registered route matches the requested path.
+    NotFound,
+}
+
+impl std.Eq for MatchResult {
+    fn eq(a: Self, b: Self) -> bool {
+        match a {
+            MatchResult.Found { index: ia, param_count: pa } => match b {
+                MatchResult.Found { index: ib, param_count: pb } => ia == ib && pa == pb,
+                _ => false,
+            },
+            MatchResult.WrongMethod { allow: aa } => match b {
+                MatchResult.WrongMethod { allow: ab } => std.bytes.eq(aa, ab),
+                _ => false,
+            },
+            MatchResult.NotFound => b is MatchResult.NotFound,
+        }
+    }
+}
+
+impl std.Show for MatchResult {
+    fn show(x: Self, mut s: str) {
+        match x {
+            MatchResult.Found { index, param_count } => {
+                s.push("Found { index: ")
+                s.push_u64(index)
+                s.push(", param_count: ")
+                s.push_u64(param_count.to_u64())
+                s.push(" }")
+            },
+            MatchResult.WrongMethod { allow } => {
+                s.push("WrongMethod { allow: \"")
+                s.push(allow)
+                s.push("\" }")
+            },
+            MatchResult.NotFound => s.push("NotFound"),
+        }
+    }
+}
+
+/// Compact 36-byte interior/terminal trie node (method tables and templates live in [[Leaf]]).
+///
+/// For `NODE_LITERAL`, `prefix_off`/`prefix_len` slice `Router.prefixes`. For `NODE_AFFIX`,
+/// `prefix_off` stores the node's own entry index inside `Router.affixes` so unwinding restores
+/// the exact segment start in O(1) even when the affix has a non-empty prefix.
+@derive(Copy)
+priv struct TrieNode {
+    priv parent: u32,
+    priv prefix_off: u32,
+    priv edge_off: u32,
+    priv affix_off: u32,
+    priv param_child: u32,
+    priv wildcard_child: u32,
+    priv leaf_idx: u32,
+    priv prefix_len: u16,
+    priv edge_len: u16,
+    priv affix_len: u16,
+    priv kind: u8,
+    priv flags: u8,
+}
+
+/// Terminal 64-byte method dispatch table and template metadata indexed by `TrieNode.leaf_idx`.
+/// `policy_off` indexes `Router.policies`, packed in canonical method-bit order for `method_mask`.
+@derive(Copy)
+priv struct Leaf {
+    priv routes: [u32; 10], // must match METHOD_COUNT
+    priv pattern_off: u32,
+    priv pattern_len: u32,
+    priv allow_off: u32,
+    priv policy_off: u32,
+    priv allow_len: u16,
+    priv method_mask: u16,
+    priv allow_head: bool,
+    priv allow_encoded_slash: bool,
+}
+
+/// One inline affix child (`prefix{name}suffix`, at least one affix non-empty) stored in
+/// `Router.affixes` and sorted deterministically by `(prefix, suffix)`.
+@derive(Copy)
+priv struct AffixChild {
+    priv prefix_off: u32,
+    priv prefix_len: u32,
+    priv suffix_off: u32,
+    priv suffix_len: u32,
+    priv child: u32,
+}
+
+@derive(Copy)
+priv struct StaticSlot {
+    priv hash: u64,
+    priv path_off: u32,
+    priv path_len: u32,
+    priv leaf_idx: u32,
+}
+
+@derive(Copy)
+priv struct StaticEntry {
+    priv leaf_idx: u32,
+    priv path_off: u32,
+    priv path_len: u32,
+    priv first_byte: u8,
+    priv last_byte: u8,
+}
+
+@derive(Copy)
+priv struct RouteIdSlot {
+    priv id: u32,
+    priv slot: u32,
+}
+
+@derive(Copy)
+priv struct CaptureSpec {
+    priv kind: u8,
+    priv seg_start: u32,
+    priv seg_end: u32,
+    priv name_start: u32,
+    priv name_end: u32,
+}
+
+@derive(Copy)
+priv struct BuildEdge {
+    priv first_byte: u8,
+    priv child: u32,
+}
+
+priv struct BuildNode {
+    priv parent: u32,
+    priv prefix_off: u32,
+    priv prefix_len: u16,
+    priv kind: u8,
+    priv flags: u8,
+    priv edges: Vec<BuildEdge>,
+    priv affixes: Vec<AffixChild>,
+    priv param_child: u32,
+    priv wildcard_child: u32,
+    priv param_name: str,
+    priv first_route: u32,
+    priv leaf_idx: u32,
+    priv in_static: bool,
+}
+
+priv struct BuilderEntry {
+    priv method: Method,
+    priv path: str,
+    priv id: u32,
+    priv policy: RoutePolicy,
+}
+
+/// Mutable builder for flattening prefixed and streaming/upgrade routes into one [[Router]].
+///
+/// Prefix joining normalizes `"/" + "/health"` to `"/health"`, `"/api/v1" + "/"` to `"/api/v1"`,
+/// and `"/api/v1/" + "/users"` to `"/api/v1/users"`, while keeping trailing slashes on non-root
+/// route patterns intact and rejecting empty strings, missing leading `/`, or `..` segments.
+pub struct RouterBuilder {
+    priv trimmed_tail: Set<u32> = Set.new(),
+    priv blank_tail: Set<u32> = Set.new(),
+    priv rejection_json: Map<u32, str> = Map.new(),
+    priv entries: Vec<BuilderEntry>,
+    priv prefix_stack: Vec<str>,
+    priv prefix: str,
+}
+
+/// Creates an empty [[RouterBuilder]] with no active prefix.
+pub fn RouterBuilder.new() -> RouterBuilder {
+    RouterBuilder {
+        entries: Vec.new(),
+        prefix_stack: Vec.new(),
+        prefix: "",
+    }
+}
+
+/// Number of route registrations currently queued in `b`.
+pub fn RouterBuilder.len(b: RouterBuilder) -> u64 {
+    b.entries.len()
+}
+
+/// Pushes a mount prefix onto `b`'s prefix stack for subsequent [[RouterBuilder.add]] calls.
+pub fn RouterBuilder.push_prefix(mut b: RouterBuilder, prefix: str) fails { RouteConflict } {
+    validate_route_path(prefix, b.entries.len(), "prefix")?
+    let joined: str = join_route_path(b.prefix, prefix)
+    let prev: str = std.mem.replace(mut b.prefix, move joined)
+    b.prefix_stack.push(move prev)
+}
+
+/// Pops the most recently pushed prefix, returning `false` when the stack is empty.
+pub fn RouterBuilder.pop_prefix(mut b: RouterBuilder) -> bool {
+    let n: u64 = b.prefix_stack.len()
+    if n == 0 {
+        return false
+    }
+    b.prefix = std.mem.take(mut b.prefix_stack[n - 1])
+    b.prefix_stack.truncate(n - 1)
+    true
+}
+
+/// Returns the currently active joined mount prefix (empty string when none is pushed).
+pub fn RouterBuilder.current_prefix(b: RouterBuilder) -> view str from { b } {
+    b.prefix[..]
+}
+
+/// Returns the number of captured parameter segments (`{param}`, inline affixes, or `*catch-all`) in
+/// `b`'s currently active mount prefix (`0` when empty). Mounted sub-routers record this as their
+/// parameter offset so inner captures align cleanly with [[Router.match_bytes]].
+pub fn RouterBuilder.current_param_count(b: RouterBuilder) -> u8 fails { RouteConflict } {
+    if b.prefix.len() == 0u64 {
+        return 0u8
+    }
+    let captures: [CaptureSpec; 16] = [EMPTY_CAPTURE; 16]
+    let (count, _norm): (u64, str) = parse_pattern(b.prefix, b.entries.len(), mut captures)?
+    count.to_u8()
+}
+
+/// Registers a route with optional [[RoutePolicy]] metadata; the default is a normal reply route
+/// (`RouteKind.Reply`, so `GET` implicitly answers and advertises `HEAD` unless an explicit `HEAD`
+/// route is also registered). `id` must be unique across the router, even for a different method or
+/// path; uniqueness is checked only by [[RouterBuilder.compile]], failing with
+/// [[RouteConflict.DuplicateRouteId]].
+pub fn RouterBuilder.add(
+    mut b: RouterBuilder,
+    method: Method,
+    pattern: str,
+    id: u32,
+    policy: RoutePolicy = DEFAULT_POLICY,
+) fails { RouteConflict } {
+    builder_add_inner(mut b, "", method, pattern, id, policy)?
+}
+
+/// Registers a streaming SSE route (`RouteKind.Sse`, so `GET` does not implicitly answer or
+/// advertise `HEAD`). `id` must be unique across the router, even for a different method or path;
+/// uniqueness is checked only by [[RouterBuilder.compile]], failing with
+/// [[RouteConflict.DuplicateRouteId]].
+pub fn RouterBuilder.add_stream(mut b: RouterBuilder, method: Method, pattern: str, id: u32) fails { RouteConflict } {
+    builder_add_inner(mut b, "", method, pattern, id, RoutePolicy { route_kind: RouteKind.Sse })?
+}
+
+/// Registers a route with an explicit declarative [[BodyPlan]] (stored as [[PolicySummary.body_plan]];
+/// `Discard` and `Buffer` caps are enforced pre-body, and `Spool`/`Worker` honor tighter explicit
+/// `max_bytes` caps without widening above `Config.max_body` until their dedicated lanes land).
+/// `id` must be unique across the router, even for a different method or path; uniqueness is
+/// checked only by [[RouterBuilder.compile]], failing with [[RouteConflict.DuplicateRouteId]].
+pub fn RouterBuilder.add_with_plan(
+    mut b: RouterBuilder,
+    method: Method,
+    pattern: str,
+    id: u32,
+    body_plan: BodyPlan,
+) fails { RouteConflict } {
+    builder_add_inner(mut b, "", method, pattern, id, RoutePolicy { body_plan })?
+}
+
+/// Registers a route under `prefix` (joined onto any active pushed prefix) with optional
+/// [[RoutePolicy]] metadata; the default is a normal reply route (`RouteKind.Reply`, so `GET`
+/// implicitly answers and advertises `HEAD` unless an explicit `HEAD` route is also registered).
+/// `id` must be unique across the router, even for a different method or path; uniqueness is
+/// checked only by [[RouterBuilder.compile]], failing with [[RouteConflict.DuplicateRouteId]].
+pub fn RouterBuilder.add_prefixed(
+    mut b: RouterBuilder,
+    prefix: str,
+    method: Method,
+    pattern: str,
+    id: u32,
+    policy: RoutePolicy = DEFAULT_POLICY,
+) fails { RouteConflict } {
+    validate_route_path(prefix, b.entries.len(), "prefix")?
+    builder_add_inner(mut b, prefix, method, pattern, id, policy)?
+}
+
+/// Registers a streaming SSE route (`RouteKind.Sse`) under `prefix` (joined onto any active
+/// pushed prefix). `id` must be unique across the router, even for a different method or path;
+/// uniqueness is checked only by [[RouterBuilder.compile]], failing with
+/// [[RouteConflict.DuplicateRouteId]].
+pub fn RouterBuilder.add_prefixed_stream(
+    mut b: RouterBuilder,
+    prefix: str,
+    method: Method,
+    pattern: str,
+    id: u32,
+) fails { RouteConflict } {
+    validate_route_path(prefix, b.entries.len(), "prefix")?
+    builder_add_inner(mut b, prefix, method, pattern, id, RoutePolicy { route_kind: RouteKind.Sse })?
+}
+
+/// Compiles all routes queued in `b` into an immutable [[Router]], rejecting duplicate `id`
+/// registrations via [[RouteConflict.DuplicateRouteId]].
+pub fn RouterBuilder.compile(move b: RouterBuilder) -> Router fails { RouteConflict } {
+    let router = compile_entries(b.entries)?
+    router.rejection_json = move b.rejection_json
+    router.blank_tail = move b.blank_tail
+    router.trimmed_tail = move b.trimmed_tail
+    move router
+}
+
+pub fn RouterBuilder.trim_encoded_spaces(mut b: RouterBuilder, route: u32) {
+    let _ = b.trimmed_tail.insert(route)
+}
+
+pub fn RouterBuilder.report_blank_tail(mut b: RouterBuilder, route: u32) {
+    let _ = b.blank_tail.insert(route)
+}
+
+priv fn blank_encoded_segment(path: [u8], from: u64, to: u64) -> bool {
+    let i = from
+    while i < to {
+        if to - i < 3 || path[i] != '%' || path[i + 1] != '2' || path[i + 2] != '0' { return false }
+        i += 3
+    }
+    from < to
+}
+
+priv fn blank_rejection(r: Router, method: Method, leaf: u32) -> u32 {
+    if leaf == NO_LEAF { return NO_ROUTE }
+    let id = r.leaves[leaf.to_u64()].routes[method_index(method)]
+    if r.blank_tail.contains(id) { return id }
+    NO_ROUTE
+}
+
+pub fn RouterBuilder.invalid_encoded_tail_json(mut b: RouterBuilder, route: u32, body: str) {
+    b.rejection_json.insert(route, body.clone())
+}
+
+/// Compiled flat radix/prefix trie router with static fast paths and zero-allocation matching via
+/// [[Router.match_bytes]].
+pub struct Router {
+    priv trimmed_tail: Set<u32> = Set.new(),
+    priv blank_tail: Set<u32> = Set.new(),
+    priv rejection_json: Map<u32, str> = Map.new(),
+    priv route_count: u64,
+    priv has_dynamic: bool,
+    priv has_encoded_param: bool,
+    priv has_literal_pct: bool,
+    priv dense_ids: bool,
+    priv min_static_len: u32,
+    priv max_static_len: u32,
+    priv max_probe_len: u32,
+    priv worst_visits: u64,
+    priv nodes: Vec<TrieNode>,
+    priv leaves: Vec<Leaf>,
+    priv policies: Vec<PolicySummary>,
+    priv prefixes: Vec<u8>,
+    priv edge_bytes: Vec<u8>,
+    priv edge_children: Vec<u32>,
+    priv affixes: Vec<AffixChild>,
+    priv allow_buf: str,
+    priv options_allow_buf: str,
+    priv pattern_buf: str,
+    priv static_linear: Vec<StaticEntry>,
+    priv static_slots: Vec<StaticSlot>,
+    priv static_paths: Vec<u8>,
+    priv param_names_buf: str,
+    priv param_spans: Vec<std.bytes.Span>,
+    priv route_param_off: Vec<u32>,
+    priv route_param_len: Vec<u8>,
+    priv route_leaf: Vec<u32>,
+    priv route_policy_idx: Vec<u32>,
+    priv id_to_slot: Vec<RouteIdSlot>,
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn method_index(m: Method) -> u64 {
+    match m {
+        Method.Get => 0,
+        Method.Head => 1,
+        Method.Post => 2,
+        Method.Put => 3,
+        Method.Delete => 4,
+        Method.Patch => 5,
+        Method.Options => 6,
+        Method.Connect => 7,
+        Method.Trace => 8,
+        Method.Query => 9,
+    }
+}
+
+priv fn has_dotdot_segment(pat: [u8]) -> bool {
+    let plen: u64 = pat.len()
+    let at: u64 = 0
+    while at < plen {
+        let s1: u64 = std.bytes.find_byte(pat, at, plen, 47)
+        if s1 - at == 2 && pat[at] == 46 && pat[at + 1] == 46 {
+            return true
+        }
+        if s1 == plen {
+            break
+        }
+        at = s1 + 1
+    }
+    false
+}
+
+priv fn validate_route_path(path: str, index: u64, label: str) fails { RouteConflict } {
+    let pat: [u8] = path
+    let plen: u64 = pat.len()
+    if plen == 0 {
+        fail RouteConflict.InvalidPattern { index, path: "", reason: "$label must not be empty" }
+    }
+    if plen > MAX_U32 {
+        fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "$label exceeds maximum length" }
+    }
+    if pat[0] != 47 {
+        fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "$label must start with '/'" }
+    }
+    if has_dotdot_segment(pat) {
+        fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "$label must not contain '..' segment" }
+    }
+}
+
+priv fn join_route_path(prefix: str, pattern: str) -> str {
+    let p_bytes: [u8] = prefix
+    let p_len: u64 = p_bytes.len()
+    if p_len == 0 || (p_len == 1 && p_bytes[0] == 47) {
+        return pattern.clone()
+    }
+    let p_end: u64 = if p_len > 1 && p_bytes[p_len - 1] == 47 && p_bytes[p_len - 2] != 47 {
+        p_len - 1
+    } else {
+        p_len
+    }
+    let r_bytes: [u8] = pattern
+    if r_bytes.len() == 1 && r_bytes[0] == 47 {
+        let trimmed: view str = prefix[0..p_end]
+        return trimmed.to_owned()
+    }
+    let out: str = std.text.with_capacity(p_end + r_bytes.len())
+    out.push(prefix[0..p_end])
+    out.push(pattern)
+    out
+}
+
+priv fn builder_add_inner(
+    mut b: RouterBuilder,
+    extra_prefix: str,
+    method: Method,
+    pattern: str,
+    id: u32,
+    policy: RoutePolicy,
+) fails { RouteConflict } {
+    let idx: u64 = b.entries.len()
+    validate_route_path(pattern, idx, "path")?
+    if id == NO_ROUTE {
+        fail RouteConflict.InvalidPattern { index: idx, path: pattern.clone(), reason: "route id must be less than u32.MAX" }
+    }
+    let full: str = if extra_prefix.len() == 0 {
+        join_route_path(b.prefix, pattern)
+    } else {
+        let base: str = join_route_path(b.prefix, extra_prefix)
+        join_route_path(base, pattern)
+    }
+    b.entries.push(BuilderEntry { method, path: move full, id, policy })
+}
+
+priv fn new_build_node(
+    parent: u32,
+    prefix_off: u32,
+    prefix_len: u16,
+    kind: u8,
+    move param_name: str,
+    first_route: u32,
+) -> BuildNode {
+    BuildNode {
+        parent,
+        prefix_off,
+        prefix_len,
+        kind,
+        flags: 0,
+        edges: Vec.new(),
+        affixes: Vec.new(),
+        param_child: NO_TRIE_NODE,
+        wildcard_child: NO_TRIE_NODE,
+        param_name,
+        first_route,
+        leaf_idx: NO_LEAF,
+        in_static: false,
+    }
+}
+
+priv fn find_build_edge(edges: [BuildEdge], target: u8) -> (bool, u64) {
+    let lo: u64 = 0
+    let hi: u64 = edges.len()
+    while lo < hi {
+        let mid: u64 = lo + ((hi - lo) >> 1)
+        let b: u8 = edges[mid].first_byte
+        if b < target {
+            lo = mid + 1
+        } else if b > target {
+            hi = mid
+        } else {
+            return (true, mid)
+        }
+    }
+    (false, lo)
+}
+
+priv fn insert_build_edge(mut edges: Vec<BuildEdge>, pos: u64, edge: BuildEdge) {
+    edges.push(edge)
+    let i: u64 = edges.len() - 1
+    while i > pos {
+        edges[i] = edges[i - 1]
+        i -= 1
+    }
+    edges[pos] = edge
+}
+
+priv fn insert_build_affix(mut affixes: Vec<AffixChild>, pos: u64, entry: AffixChild) {
+    affixes.push(entry)
+    let i: u64 = affixes.len() - 1
+    while i > pos {
+        affixes[i] = affixes[i - 1]
+        i -= 1
+    }
+    affixes[pos] = entry
+}
+
+priv fn insert_literal(
+    mut nodes: Vec<BuildNode>,
+    mut prefixes: Vec<u8>,
+    start_node: u32,
+    pat: [u8],
+    start: u64,
+    end: u64,
+) -> u32 {
+    let cur: u32 = start_node
+    let at: u64 = start
+    while at < end {
+        let rem: u64 = end - at
+        let chunk_len: u64 = if rem > MAX_U16 { MAX_U16 } else { rem }
+        let chunk_end: u64 = at + chunk_len
+        let first: u8 = pat[at]
+        let (found, pos): (bool, u64) = find_build_edge(nodes[cur.to_u64()].edges, first)
+        if !found {
+            let child: u32 = nodes.len().to_u32()
+            let p_off: u32 = prefixes.len().to_u32()
+            prefixes.push_bytes(pat[at..chunk_end])
+            nodes.push(new_build_node(cur, p_off, chunk_len.to_u16(), NODE_LITERAL, "", NO_ROUTE))
+            insert_build_edge(mut nodes[cur.to_u64()].edges, pos, BuildEdge { first_byte: first, child })
+            cur = child
+            at = chunk_end
+            continue
+        }
+        let child: u32 = nodes[cur.to_u64()].edges[pos].child
+        let p_off: u64 = nodes[child.to_u64()].prefix_off.to_u64()
+        let p_len: u64 = nodes[child.to_u64()].prefix_len.to_u64()
+        let limit: u64 = if p_len < chunk_len { p_len } else { chunk_len }
+        let common: u64 = 1
+        while common < limit && prefixes[p_off + common] == pat[at + common] {
+            common += 1
+        }
+        if common == p_len {
+            cur = child
+            at += common
+        } else {
+            let mid: u32 = nodes.len().to_u32()
+            let tail_byte: u8 = prefixes[p_off + common]
+            nodes.push(new_build_node(cur, p_off.to_u32(), common.to_u16(), NODE_LITERAL, "", NO_ROUTE))
+            nodes[child.to_u64()].parent = mid
+            nodes[child.to_u64()].prefix_off = (p_off + common).to_u32()
+            nodes[child.to_u64()].prefix_len = (p_len - common).to_u16()
+            nodes[mid.to_u64()].edges.push(BuildEdge { first_byte: tail_byte, child })
+            nodes[cur.to_u64()].edges[pos].child = mid
+            cur = mid
+            at += common
+        }
+    }
+    cur
+}
+
+priv fn insert_param(
+    mut nodes: Vec<BuildNode>,
+    cur: u32,
+    name: [u8],
+    name_text: view str,
+    route_idx: u64,
+    entries: [BuilderEntry],
+) -> u32 fails { RouteConflict } {
+    let pc: u32 = nodes[cur.to_u64()].param_child
+    if pc == NO_TRIE_NODE {
+        let child: u32 = nodes.len().to_u32()
+        nodes.push(new_build_node(cur, 0, 0, NODE_PARAM, name_text.to_owned(), route_idx.to_u32()))
+        nodes[cur.to_u64()].param_child = child
+        return child
+    }
+    if !std.bytes.eq(nodes[pc.to_u64()].param_name, name) {
+        let first: u64 = nodes[pc.to_u64()].first_route.to_u64()
+        fail RouteConflict.AmbiguousParam {
+            first,
+            second: route_idx,
+            first_path: entries[first].path.clone(),
+            second_path: entries[route_idx].path.clone(),
+        }
+    }
+    pc
+}
+
+priv fn insert_wildcard(
+    mut nodes: Vec<BuildNode>,
+    cur: u32,
+    name: [u8],
+    name_text: view str,
+    route_idx: u64,
+    entries: [BuilderEntry],
+) -> u32 fails { RouteConflict } {
+    let wc: u32 = nodes[cur.to_u64()].wildcard_child
+    if wc == NO_TRIE_NODE {
+        let child: u32 = nodes.len().to_u32()
+        nodes.push(new_build_node(cur, 0, 0, NODE_WILDCARD, name_text.to_owned(), route_idx.to_u32()))
+        nodes[cur.to_u64()].wildcard_child = child
+        return child
+    }
+    if !std.bytes.eq(nodes[wc.to_u64()].param_name, name) {
+        let first: u64 = nodes[wc.to_u64()].first_route.to_u64()
+        fail RouteConflict.AmbiguousParam {
+            first,
+            second: route_idx,
+            first_path: entries[first].path.clone(),
+            second_path: entries[route_idx].path.clone(),
+        }
+    }
+    wc
+}
+
+priv fn cmp_affix_pair(ap: [u8], asfx: [u8], bp: [u8], bsfx: [u8]) -> Ordering {
+    let pc: Ordering = std.bytes.cmp(ap, bp)
+    if pc is Ordering.Equal {
+        std.bytes.cmp(asfx, bsfx)
+    } else {
+        pc
+    }
+}
+
+/// Syntactic string-level overlap: true iff a single non-empty-middle string can match both
+/// `ap + middle + asfx` and `bp + middle + bsfx`, intentionally ignoring trailing-dot/space rules.
+priv fn affixes_overlap(ap: [u8], asfx: [u8], bp: [u8], bsfx: [u8]) -> bool {
+    let p_overlap: bool = std.bytes.starts_with(ap, bp) || std.bytes.starts_with(bp, ap)
+    let s_overlap: bool = std.bytes.ends_with(asfx, bsfx) || std.bytes.ends_with(bsfx, asfx)
+    p_overlap && s_overlap
+}
+
+priv fn insert_affix(
+    mut nodes: Vec<BuildNode>,
+    mut prefixes: Vec<u8>,
+    cur: u32,
+    new_pfx: [u8],
+    new_sfx: [u8],
+    name: [u8],
+    name_text: view str,
+    route_idx: u64,
+    entries: [BuilderEntry],
+) -> u32 fails { RouteConflict } {
+    let ci: u64 = cur.to_u64()
+    let count: u64 = nodes[ci].affixes.len()
+    let ins_pos: u64 = count
+    for j in 0..count {
+        let existing: AffixChild = nodes[ci].affixes[j]
+        let ep_off: u64 = existing.prefix_off.to_u64()
+        let ep_len: u64 = existing.prefix_len.to_u64()
+        let es_off: u64 = existing.suffix_off.to_u64()
+        let es_len: u64 = existing.suffix_len.to_u64()
+        let ep: [u8] = prefixes.view_range(ep_off, ep_off + ep_len)
+        let es: [u8] = prefixes.view_range(es_off, es_off + es_len)
+        let ord: Ordering = cmp_affix_pair(ep, es, new_pfx, new_sfx)
+        if ord is Ordering.Equal {
+            let child: u32 = existing.child
+            if !std.bytes.eq(nodes[child.to_u64()].param_name, name) {
+                let first: u64 = nodes[child.to_u64()].first_route.to_u64()
+                fail RouteConflict.AmbiguousParam {
+                    first,
+                    second: route_idx,
+                    first_path: entries[first].path.clone(),
+                    second_path: entries[route_idx].path.clone(),
+                }
+            }
+            return child
+        }
+        if affixes_overlap(ep, es, new_pfx, new_sfx) {
+            let first: u64 = nodes[existing.child.to_u64()].first_route.to_u64()
+            fail RouteConflict.AmbiguousAffix {
+                first,
+                second: route_idx,
+                first_path: entries[first].path.clone(),
+                second_path: entries[route_idx].path.clone(),
+            }
+        }
+        if ins_pos == count && ord is Ordering.Greater {
+            ins_pos = j
+        }
+    }
+    if count >= MAX_U16 {
+        fail RouteConflict.InvalidPattern {
+            index: route_idx,
+            path: entries[route_idx].path.clone(),
+            reason: "too many inline affix children on one node",
+        }
+    }
+    let need_bytes: u64 = new_pfx.len() + new_sfx.len()
+    if prefixes.len() > MAX_U32 - need_bytes {
+        fail RouteConflict.InvalidPattern {
+            index: route_idx,
+            path: entries[route_idx].path.clone(),
+            reason: "prefix arena exceeds maximum size",
+        }
+    }
+    let p_off: u32 = prefixes.len().to_u32()
+    if new_pfx.len() > 0 {
+        prefixes.push_bytes(new_pfx)
+    }
+    let s_off: u32 = prefixes.len().to_u32()
+    if new_sfx.len() > 0 {
+        prefixes.push_bytes(new_sfx)
+    }
+    let child: u32 = nodes.len().to_u32()
+    nodes.push(new_build_node(cur, 0, 0, NODE_AFFIX, name_text.to_owned(), route_idx.to_u32()))
+    let entry: AffixChild = AffixChild {
+        prefix_off: p_off,
+        prefix_len: new_pfx.len().to_u32(),
+        suffix_off: s_off,
+        suffix_len: new_sfx.len().to_u32(),
+        child,
+    }
+    insert_build_affix(mut nodes[ci].affixes, ins_pos, entry)
+    child
+}
+
+priv fn push_capture(
+    pat: [u8],
+    path: str,
+    index: u64,
+    spec: CaptureSpec,
+    mut captures: [CaptureSpec; 16],
+    cap_count: u64,
+) -> u64 fails { RouteConflict } {
+    let n0: u64 = spec.name_start.to_u64()
+    let n1: u64 = spec.name_end.to_u64()
+    for k in 0..cap_count {
+        let prev: CaptureSpec = captures[k]
+        if std.bytes.eq(pat[prev.name_start.to_u64()..prev.name_end.to_u64()], pat[n0..n1]) {
+            fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "duplicate parameter name" }
+        }
+    }
+    if cap_count >= MAX_ROUTER_PARAMS {
+        fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "too many path parameters (maximum 16)" }
+    }
+    captures[cap_count] = spec
+    cap_count + 1
+}
+
+@inline
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+@inline
+priv fn is_ident_continue(b: u8) -> bool {
+    is_ident_start(b) || (b >= 48 && b <= 57)
+}
+
+priv fn parse_pattern(
+    path: str,
+    index: u64,
+    mut captures: [CaptureSpec; 16],
+) -> (u64, str) fails { RouteConflict } {
+    validate_route_path(path, index, "path")?
+    let pat: [u8] = path
+    let plen: u64 = pat.len()
+    let norm: str = std.text.with_capacity(plen)
+    let cap_count: u64 = 0
+    let at: u64 = 0
+    while true {
+        let s1: u64 = std.bytes.find_byte(pat, at, plen, 47)
+        let s0: u64 = at
+        if s1 > s0 && pat[s0] == 42 {
+            if s1 != plen {
+                fail RouteConflict.InvalidPattern {
+                    index,
+                    path: path.clone(),
+                    reason: "catch-all wildcard must be the final segment",
+                }
+            }
+            if s1 - s0 < 2 {
+                fail RouteConflict.InvalidPattern {
+                    index,
+                    path: path.clone(),
+                    reason: "empty catch-all parameter name",
+                }
+            }
+            if !is_ident_start(pat[s0 + 1]) {
+                fail RouteConflict.InvalidPattern {
+                    index,
+                    path: path.clone(),
+                    reason: "catch-all parameter name must start with an ASCII letter or '_'",
+                }
+            }
+            for j in s0 + 2..s1 {
+                if !is_ident_continue(pat[j]) {
+                    fail RouteConflict.InvalidPattern {
+                        index,
+                        path: path.clone(),
+                        reason: "invalid character in catch-all parameter name",
+                    }
+                }
+            }
+            let spec: CaptureSpec = CaptureSpec {
+                kind: CAP_WILDCARD,
+                seg_start: s0.to_u32(),
+                seg_end: s1.to_u32(),
+                name_start: (s0 + 1).to_u32(),
+                name_end: s1.to_u32(),
+            }
+            cap_count = push_capture(pat, path, index, spec, mut captures, cap_count)?
+            norm.push("*")
+        } else {
+            let brace_count: u64 = 0
+            let in_brace: bool = false
+            let open_pos: u64 = 0
+            let close_pos: u64 = 0
+            for j in s0..s1 {
+                let b: u8 = pat[j]
+                if b == 42 {
+                    fail RouteConflict.InvalidPattern {
+                        index,
+                        path: path.clone(),
+                        reason: "'*' is only allowed at the start of a terminal catch-all segment",
+                    }
+                } else if b == 123 {
+                    if in_brace {
+                        fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "nested '{' in path segment" }
+                    }
+                    if brace_count >= 1 {
+                        fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "at most one parameter per path segment" }
+                    }
+                    in_brace = true
+                    open_pos = j
+                } else if b == 125 {
+                    if !in_brace {
+                        fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "unmatched '}' in path segment" }
+                    }
+                    if j == open_pos + 1 {
+                        fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "empty parameter name" }
+                    }
+                    in_brace = false
+                    close_pos = j
+                    brace_count += 1
+                }
+            }
+            if in_brace {
+                fail RouteConflict.InvalidPattern { index, path: path.clone(), reason: "unclosed '{' in path segment" }
+            }
+            if brace_count == 0 {
+                if s1 > s0 {
+                    norm.push(path[s0..s1])
+                }
+            } else {
+                let pfx_len: u64 = open_pos - s0
+                let sfx_len: u64 = s1 - (close_pos + 1)
+                let kind: u8 = if pfx_len == 0 && sfx_len == 0 { CAP_PARAM } else { CAP_AFFIX }
+                let spec: CaptureSpec = CaptureSpec {
+                    kind,
+                    seg_start: s0.to_u32(),
+                    seg_end: s1.to_u32(),
+                    name_start: (open_pos + 1).to_u32(),
+                    name_end: close_pos.to_u32(),
+                }
+                cap_count = push_capture(pat, path, index, spec, mut captures, cap_count)?
+                if pfx_len > 0 {
+                    norm.push(path[s0..open_pos])
+                }
+                norm.push("{}")
+                if sfx_len > 0 {
+                    norm.push(path[close_pos + 1..s1])
+                }
+            }
+        }
+        if s1 == plen { break }
+        norm.push("/")
+        at = s1 + 1
+    }
+    (cap_count, norm)
+}
+
+priv fn build_static_table(entries: [StaticEntry], static_paths: [u8]) -> (Vec<StaticSlot>, u32) {
+    let count: u64 = entries.len()
+    if count == 0 {
+        return (Vec.new(), 0)
+    }
+    let cap: u64 = 4
+    let need: u64 = count * 2
+    while cap < need {
+        cap = cap << 1
+    }
+    let mask: u64 = cap - 1
+    let slots: Vec<StaticSlot> = Vec.filled(cap, EMPTY_STATIC_SLOT)
+    let max_probe: u32 = 0
+    for i in 0..count {
+        let e: StaticEntry = entries[i]
+        let off: u64 = e.path_off.to_u64()
+        let len: u64 = e.path_len.to_u64()
+        let h: u64 = std.hash.fnv1a(static_paths[off..off + len])
+        let idx: u64 = h & mask
+        let probes: u32 = 1
+        while slots[idx].leaf_idx != NO_LEAF {
+            idx = (idx + 1) & mask
+            probes += 1
+        }
+        if probes > max_probe {
+            max_probe = probes
+        }
+        slots[idx] = StaticSlot { hash: h, path_off: e.path_off, path_len: e.path_len, leaf_idx: e.leaf_idx }
+    }
+    (slots, max_probe)
+}
+
+priv fn format_allow_mask_into(allow_mask: u16, mut out: str) {
+    let wrote: bool = false
+    for m_idx in 0..METHOD_COUNT {
+        let bit: u16 = 1u16 << m_idx.to_u16()
+        if (allow_mask & bit) != 0 {
+            if Method.at(m_idx) is .Some(m) {
+                if wrote {
+                    out.push(", ")
+                }
+                out.push(method_name(m))
+                wrote = true
+            }
+        }
+    }
+}
+
+priv fn intern_allow_mask(
+    allow_mask: u16,
+    mut allow_map: Map<u16, std.bytes.Span>,
+    mut allow_buf: str,
+) -> std.bytes.Span {
+    if allow_map.get_cloned(allow_mask) is .Some(existing) {
+        return existing
+    }
+    let off: u64 = allow_buf.len()
+    format_allow_mask_into(allow_mask, mut allow_buf)
+    let sp: std.bytes.Span = std.bytes.Span { off: off.to_u32(), len: (allow_buf.len() - off).to_u32() }
+    let _ = allow_map.put(allow_mask, sp)
+    sp
+}
+
+@inline
+priv fn capped_add(a: u64, b: u64, cap: u64) -> u64 {
+    if a >= cap || b >= cap - a { cap } else { a + b }
+}
+
+/// Computes an exact iterative upper bound on [[Router.match_bytes]] loop iterations over the
+/// compiled trie (capped at `MAX_BACKTRACK_VISITS + 1`). Because static edges have distinct first
+/// bytes and inline affix children are pairwise disjoint at compile time, at most one static edge
+/// and at most one affix child can be entered at any node for a given input path.
+priv fn compute_worst_visits(
+    nodes: [TrieNode],
+    edge_bytes: [u8],
+    edge_children: [u32],
+    affixes: [AffixChild],
+) -> u64 {
+    let n: u64 = nodes.len()
+    if n == 0 {
+        return 0
+    }
+    let order: Vec<u32> = Vec.with_capacity(n)
+    order.push(0)
+    let head: u64 = 0
+    while head < order.len() {
+        let u: TrieNode = nodes[order[head].to_u64()]
+        head += 1
+        let eo: u64 = u.edge_off.to_u64()
+        for j in 0..u.edge_len.to_u64() {
+            order.push(edge_children[eo + j])
+        }
+        let ao: u64 = u.affix_off.to_u64()
+        for j in 0..u.affix_len.to_u64() {
+            order.push(affixes[ao + j].child)
+        }
+        if u.param_child != NO_TRIE_NODE {
+            order.push(u.param_child)
+        }
+        if u.wildcard_child != NO_TRIE_NODE {
+            order.push(u.wildcard_child)
+        }
+    }
+    let cap: u64 = MAX_BACKTRACK_VISITS + 1
+    let visits: Vec<u64> = Vec.filled(n, 0)
+    let k: u64 = order.len()
+    while k > 0 {
+        k -= 1
+        let idx: u64 = order[k].to_u64()
+        let u: TrieNode = nodes[idx]
+        let static_non_slash: u64 = 0
+        let static_slash: u64 = 0
+        let eo: u64 = u.edge_off.to_u64()
+        for j in 0..u.edge_len.to_u64() {
+            let cv: u64 = visits[edge_children[eo + j].to_u64()]
+            if edge_bytes[eo + j] == 47 {
+                if cv > static_slash { static_slash = cv }
+            } else if cv > static_non_slash {
+                static_non_slash = cv
+            }
+        }
+        let affix_max: u64 = 0
+        let ao: u64 = u.affix_off.to_u64()
+        for j in 0..u.affix_len.to_u64() {
+            let cv: u64 = visits[affixes[ao + j].child.to_u64()]
+            if cv > affix_max { affix_max = cv }
+        }
+        let param_v: u64 = if u.param_child != NO_TRIE_NODE { visits[u.param_child.to_u64()] } else { 0 }
+        let wild_v: u64 = if u.wildcard_child != NO_TRIE_NODE { 1 } else { 0 }
+
+        let non_slash: u64 = 1
+        if static_non_slash > 0 {
+            non_slash = capped_add(non_slash, static_non_slash, cap)
+            if affix_max > 0 || param_v > 0 || wild_v > 0 {
+                non_slash = capped_add(non_slash, 1, cap)
+            }
+        }
+        if affix_max > 0 {
+            non_slash = capped_add(non_slash, affix_max, cap)
+            if param_v > 0 || wild_v > 0 {
+                non_slash = capped_add(non_slash, 1, cap)
+            }
+        }
+        if param_v > 0 {
+            non_slash = capped_add(non_slash, param_v, cap)
+            if wild_v > 0 {
+                non_slash = capped_add(non_slash, 1, cap)
+            }
+        }
+        // wildcard_child is checked inline in the current iteration (initial visit or the +1
+        // resume already counted above), so it never starts an extra loop iteration.
+
+        let on_slash: u64 = 1
+        if static_slash > 0 {
+            on_slash = capped_add(on_slash, static_slash, cap)
+            if affix_max > 0 || param_v > 0 || wild_v > 0 {
+                on_slash = capped_add(on_slash, 1, cap)
+            }
+        }
+        visits[idx] = std.num.max(non_slash, on_slash)
+    }
+    visits[0]
+}
+
+priv fn empty_router() -> Router {
+    Router {
+        route_count: 0,
+        has_dynamic: false,
+        has_encoded_param: false,
+        has_literal_pct: false,
+        dense_ids: true,
+        min_static_len: NO_ROUTE,
+        max_static_len: 0,
+        max_probe_len: 0,
+        worst_visits: 0,
+        nodes: Vec.new(),
+        leaves: Vec.new(),
+        policies: Vec.new(),
+        prefixes: Vec.new(),
+        edge_bytes: Vec.new(),
+        edge_children: Vec.new(),
+        affixes: Vec.new(),
+        allow_buf: "",
+        options_allow_buf: "OPTIONS",
+        pattern_buf: "",
+        static_linear: Vec.new(),
+        static_slots: Vec.new(),
+        static_paths: Vec.new(),
+        param_names_buf: "",
+        param_spans: Vec.new(),
+        route_param_off: Vec.new(),
+        route_param_len: Vec.new(),
+        route_leaf: Vec.new(),
+        route_policy_idx: Vec.new(),
+        id_to_slot: Vec.new(),
+    }
+}
+
+priv fn compile_entries(entries: [BuilderEntry]) -> Router fails { RouteConflict } {
+    let n: u64 = entries.len()
+    if n == 0 {
+        return empty_router()
+    }
+    if n >= NO_ROUTE.to_u64() {
+        fail RouteConflict.InvalidPattern { index: n - 1, path: "", reason: "too many routes" }
+    }
+    let build_nodes: Vec<BuildNode> = Vec.new()
+    build_nodes.push(new_build_node(NO_TRIE_NODE, 0, 0, NODE_LITERAL, "", NO_ROUTE))
+    let leaves: Vec<Leaf> = Vec.new()
+    let leaf_slots: Vec<[u32; 10]> = Vec.new()
+    let prefixes: Vec<u8> = Vec.new()
+    let pattern_buf: str = ""
+    let norm_ids: Map<str, u32> = Map.with_capacity(n)
+    let norm_methods: Vec<[u32; 10]> = Vec.new()
+    let static_entries: Vec<StaticEntry> = Vec.new()
+    let static_paths: Vec<u8> = Vec.new()
+    let param_names_buf: str = ""
+    let param_spans: Vec<std.bytes.Span> = Vec.new()
+    let route_param_off: Vec<u32> = Vec.with_capacity(n)
+    let route_param_len: Vec<u8> = Vec.with_capacity(n)
+    let route_leaf: Vec<u32> = Vec.with_capacity(n)
+    let has_dynamic: bool = false
+    let has_encoded_param: bool = false
+    let dense_ids: bool = true
+    let min_static_len: u32 = NO_ROUTE
+    let max_static_len: u32 = 0
+    let captures: [CaptureSpec; 16] = [EMPTY_CAPTURE; 16]
+
+    for i in 0..n {
+        let m: Method = entries[i].method
+        let m_idx: u64 = method_index(m)
+        let route_id: u32 = entries[i].id
+        if route_id.to_u64() != i {
+            dense_ids = false
+        }
+        let (cap_count, norm): (u64, str) = parse_pattern(entries[i].path, i, mut captures)?
+        if norm_ids.lookup_str(norm) is .Some(nid) {
+            let prev: u32 = norm_methods[nid.to_u64()][m_idx]
+            if prev != NO_ROUTE {
+                fail RouteConflict.Duplicate {
+                    method: m,
+                    first: prev.to_u64(),
+                    second: i,
+                    path: entries[i].path.clone(),
+                }
+            }
+            norm_methods[nid.to_u64()][m_idx] = i.to_u32()
+        } else {
+            let nid: u32 = norm_methods.len().to_u32()
+            let row: [u32; 10] = [NO_ROUTE; 10]
+            row[m_idx] = i.to_u32()
+            norm_methods.push(row)
+            let _ = norm_ids.put(move norm, nid)
+        }
+
+        let pat: [u8] = entries[i].path
+        let plen: u64 = pat.len()
+        if prefixes.len() > MAX_U32 - plen {
+            fail RouteConflict.InvalidPattern { index: i, path: entries[i].path.clone(), reason: "prefix arena exceeds maximum size" }
+        }
+        if cap_count > 0 {
+            has_dynamic = true
+        }
+        let entry_policy: RoutePolicy = entries[i].policy
+        let wants_encoded_policy: bool = entry_policy.encoding is ParamEncoding.Encoded
+        let has_param_cap: bool = false
+        let cur: u32 = 0
+        let lit_start: u64 = 0
+        for k in 0..cap_count {
+            let cap: CaptureSpec = captures[k]
+            let seg_start: u64 = cap.seg_start.to_u64()
+            if seg_start > lit_start {
+                cur = insert_literal(mut build_nodes, mut prefixes, cur, pat, lit_start, seg_start)
+            }
+            let n0: u64 = cap.name_start.to_u64()
+            let n1: u64 = cap.name_end.to_u64()
+            if cap.kind == CAP_PARAM {
+                has_param_cap = true
+                cur = insert_param(mut build_nodes, cur, pat[n0..n1], entries[i].path[n0..n1], i, entries)?
+                if wants_encoded_policy {
+                    build_nodes[cur.to_u64()].flags = build_nodes[cur.to_u64()].flags | NODE_FLAG_ENCODED_PARAM
+                }
+            } else if cap.kind == CAP_AFFIX {
+                let pfx: [u8] = pat[seg_start..n0 - 1]
+                let sfx: [u8] = pat[n1 + 1..cap.seg_end.to_u64()]
+                cur = insert_affix(
+                    mut build_nodes,
+                    mut prefixes,
+                    cur,
+                    pfx,
+                    sfx,
+                    pat[n0..n1],
+                    entries[i].path[n0..n1],
+                    i,
+                    entries,
+                )?
+            } else {
+                cur = insert_wildcard(mut build_nodes, cur, pat[n0..n1], entries[i].path[n0..n1], i, entries)?
+            }
+            lit_start = cap.seg_end.to_u64()
+        }
+        if lit_start < plen {
+            cur = insert_literal(mut build_nodes, mut prefixes, cur, pat, lit_start, plen)
+        }
+
+        let wants_encoded: bool = wants_encoded_policy && has_param_cap
+        if wants_encoded {
+            has_encoded_param = true
+        }
+        let ci: u64 = cur.to_u64()
+        let li_u32: u32 = build_nodes[ci].leaf_idx
+        if li_u32 == NO_LEAF {
+            if leaves.len() >= NO_LEAF.to_u64() {
+                fail RouteConflict.InvalidPattern { index: i, path: entries[i].path.clone(), reason: "too many route leaves" }
+            }
+            if pattern_buf.len() > MAX_U32 - plen {
+                fail RouteConflict.InvalidPattern { index: i, path: entries[i].path.clone(), reason: "pattern arena exceeds maximum size" }
+            }
+            li_u32 = leaves.len().to_u32()
+            let pat_off: u32 = pattern_buf.len().to_u32()
+            pattern_buf.push(entries[i].path)
+            leaves.push(Leaf {
+                routes: [NO_ROUTE; 10],
+                pattern_off: pat_off,
+                pattern_len: plen.to_u32(),
+                allow_off: 0,
+                policy_off: 0,
+                allow_len: 0,
+                method_mask: 0,
+                allow_head: false,
+                allow_encoded_slash: wants_encoded,
+            })
+            leaf_slots.push([NO_ROUTE; 10])
+            build_nodes[ci].leaf_idx = li_u32
+        } else if has_param_cap && leaves[li_u32.to_u64()].allow_encoded_slash != wants_encoded {
+            fail RouteConflict.InvalidPattern {
+                index: i,
+                path: entries[i].path.clone(),
+                reason: "all methods on the same path must share the same ParamEncoding",
+            }
+        }
+        let li: u64 = li_u32.to_u64()
+        let bit: u16 = 1u16 << m_idx.to_u16()
+        leaves[li].method_mask = leaves[li].method_mask | bit
+        leaves[li].routes[m_idx] = route_id
+        leaf_slots[li][m_idx] = i.to_u32()
+        if m is Method.Get {
+            leaves[li].allow_head = entry_policy.route_kind is RouteKind.Reply
+        }
+        route_leaf.push(li_u32)
+
+        if cap_count == 0 && !build_nodes[ci].in_static {
+            if static_paths.len() > MAX_U32 - plen {
+                fail RouteConflict.InvalidPattern { index: i, path: entries[i].path.clone(), reason: "static path arena exceeds maximum size" }
+            }
+            build_nodes[ci].in_static = true
+            let s_off: u32 = static_paths.len().to_u32()
+            let plen_u32: u32 = plen.to_u32()
+            static_paths.push_bytes(pat)
+            static_entries.push(StaticEntry {
+                leaf_idx: li_u32,
+                path_off: s_off,
+                path_len: plen_u32,
+                first_byte: pat[0],
+                last_byte: pat[plen - 1],
+            })
+            if plen_u32 < min_static_len { min_static_len = plen_u32 }
+            if plen_u32 > max_static_len { max_static_len = plen_u32 }
+        }
+
+        route_param_off.push(param_spans.len().to_u32())
+        route_param_len.push(cap_count.to_u8())
+        for k in 0..cap_count {
+            let n0: u64 = captures[k].name_start.to_u64()
+            let n1: u64 = captures[k].name_end.to_u64()
+            let nlen: u64 = n1 - n0
+            if param_names_buf.len() > MAX_U32 - nlen {
+                fail RouteConflict.InvalidPattern { index: i, path: entries[i].path.clone(), reason: "parameter name arena exceeds maximum size" }
+            }
+            let off: u32 = param_names_buf.len().to_u32()
+            param_names_buf.push(entries[i].path[n0..n1])
+            param_spans.push(std.bytes.Span { off, len: nlen.to_u32() })
+        }
+    }
+
+    let allow_map: Map<u16, std.bytes.Span> = Map.new()
+    let allow_buf: str = ""
+    let policies: Vec<PolicySummary> = Vec.with_capacity(n)
+    let route_policy_idx: Vec<u32> = Vec.filled(n, 0)
+    let all_allow_mask: u16 = 0
+    for li in 0..leaves.len() {
+        let mask: u16 = leaves[li].method_mask
+        let allow_mask: u16 = if (mask & 1u16) != 0 && leaves[li].allow_head {
+            mask | 2u16
+        } else {
+            mask
+        }
+        all_allow_mask = all_allow_mask | allow_mask
+        let sp: std.bytes.Span = intern_allow_mask(allow_mask, mut allow_map, mut allow_buf)
+        leaves[li].allow_off = sp.off
+        leaves[li].allow_len = sp.len.to_u16()
+        leaves[li].policy_off = policies.len().to_u32()
+        let pat_span: std.bytes.Span = std.bytes.Span {
+            off: leaves[li].pattern_off,
+            len: leaves[li].pattern_len,
+        }
+        for m_idx in 0..METHOD_COUNT {
+            let bit: u16 = 1u16 << m_idx.to_u16()
+            if (mask & bit) != 0 {
+                let slot: u64 = leaf_slots[li][m_idx].to_u64()
+                let p: RoutePolicy = entries[slot].policy
+                route_policy_idx[slot] = policies.len().to_u32()
+                policies.push(PolicySummary {
+                    route_kind: p.route_kind,
+                    max_body: p.max_body,
+                    encoding: p.encoding,
+                    body_plan: p.body_plan,
+                    pattern_span: pat_span,
+                })
+            }
+        }
+    }
+    let options_allow_buf: str = ""
+    let options_bit: u16 = 1u16 << method_index(Method.Options).to_u16()
+    format_allow_mask_into(all_allow_mask | options_bit, mut options_allow_buf)
+
+    let node_count: u64 = build_nodes.len()
+    let nodes: Vec<TrieNode> = Vec.with_capacity(node_count)
+    let edge_bytes: Vec<u8> = Vec.new()
+    let edge_children: Vec<u32> = Vec.new()
+    let affixes: Vec<AffixChild> = Vec.new()
+    for i in 0..node_count {
+        let e_off: u32 = edge_bytes.len().to_u32()
+        let e_len: u64 = build_nodes[i].edges.len()
+        for j in 0..e_len {
+            let e: BuildEdge = build_nodes[i].edges[j]
+            edge_bytes.push(e.first_byte)
+            edge_children.push(e.child)
+        }
+        let a_off: u32 = affixes.len().to_u32()
+        let a_len: u64 = build_nodes[i].affixes.len()
+        for j in 0..a_len {
+            affixes.push(build_nodes[i].affixes[j])
+        }
+        nodes.push(TrieNode {
+            parent: build_nodes[i].parent,
+            prefix_off: build_nodes[i].prefix_off,
+            edge_off: e_off,
+            affix_off: a_off,
+            param_child: build_nodes[i].param_child,
+            wildcard_child: build_nodes[i].wildcard_child,
+            leaf_idx: build_nodes[i].leaf_idx,
+            prefix_len: build_nodes[i].prefix_len,
+            edge_len: e_len.to_u16(),
+            affix_len: a_len.to_u16(),
+            kind: build_nodes[i].kind,
+            flags: build_nodes[i].flags,
+        })
+    }
+    for i in 0..affixes.len() {
+        let child_idx: u64 = affixes[i].child.to_u64()
+        nodes[child_idx].prefix_off = i.to_u32()
+    }
+
+    let worst_visits: u64 = if has_dynamic {
+        let w: u64 = compute_worst_visits(nodes, edge_bytes, edge_children, affixes)
+        if w > MAX_BACKTRACK_VISITS {
+            fail RouteConflict.BacktrackLimitExceeded { worst_visits: w, limit: MAX_BACKTRACK_VISITS }
+        }
+        w
+    } else {
+        0
+    }
+
+    let static_linear: Vec<StaticEntry> = Vec.new()
+    let static_slots: Vec<StaticSlot> = Vec.new()
+    let max_probe_len: u32 = 0
+    if static_entries.len() <= STATIC_LINEAR_MAX {
+        static_linear = move static_entries
+    } else {
+        let (slots, probes): (Vec<StaticSlot>, u32) = build_static_table(static_entries, static_paths)
+        static_slots = move slots
+        max_probe_len = probes
+    }
+
+    let id_to_slot: Vec<RouteIdSlot> = Vec.new()
+    if !dense_ids {
+        id_to_slot.reserve(n)
+        for i in 0..n {
+            id_to_slot.push(RouteIdSlot { id: entries[i].id, slot: i.to_u32() })
+        }
+        id_to_slot.sort_by(|a: RouteIdSlot, b: RouteIdSlot| -> Ordering {
+            if a.id == b.id { a.slot.cmp(b.slot) } else { a.id.cmp(b.id) }
+        })
+        for i in 1..id_to_slot.len() {
+            if id_to_slot[i].id == id_to_slot[i - 1].id {
+                fail RouteConflict.DuplicateRouteId { id: id_to_slot[i].id }
+            }
+        }
+    }
+
+    let has_literal_pct: bool = std.bytes.find_byte(static_paths.view_of(), 0, static_paths.len(), 37) < static_paths.len()
+        || std.bytes.find_byte(prefixes.view_of(), 0, prefixes.len(), 37) < prefixes.len()
+
+    Router {
+        route_count: n,
+        has_dynamic,
+        has_encoded_param,
+        has_literal_pct,
+        dense_ids,
+        min_static_len,
+        max_static_len,
+        max_probe_len,
+        worst_visits,
+        nodes,
+        leaves,
+        policies,
+        prefixes,
+        edge_bytes,
+        edge_children,
+        affixes,
+        allow_buf,
+        options_allow_buf,
+        pattern_buf,
+        static_linear,
+        static_slots,
+        static_paths,
+        param_names_buf,
+        param_spans,
+        route_param_off,
+        route_param_len,
+        route_leaf,
+        route_policy_idx,
+        id_to_slot,
+    }
+}
+
+/// Compiles `routes` into a flat radix/prefix trie and static fast-path table, assigning each
+/// endpoint its slice index (`0..routes.len()`) as its route ID, `auto_head: true`, and each
+/// endpoint's `max_body` in its [[RoutePolicy]].
+///
+/// Rejects malformed or multi-parameter-per-segment patterns ([[RouteConflict.InvalidPattern]]),
+/// duplicate `(method, normalized_path)` registrations ([[RouteConflict.Duplicate]]), conflicting
+/// parameter names at the same slot ([[RouteConflict.AmbiguousParam]]), overlapping inline affixes
+/// ([[RouteConflict.AmbiguousAffix]]), and tries whose static worst-case visit bound exceeds 1,024
+/// ([[RouteConflict.BacktrackLimitExceeded]]).
+pub fn Router.compile(routes: [Endpoint]) -> Router fails { RouteConflict } {
+    let n: u64 = routes.len()
+    if n == 0 {
+        return empty_router()
+    }
+    if n >= NO_ROUTE.to_u64() {
+        fail RouteConflict.InvalidPattern { index: n - 1, path: "", reason: "too many routes" }
+    }
+    let entries: Vec<BuilderEntry> = Vec.with_capacity(n)
+    for i in 0..n {
+        entries.push(BuilderEntry {
+            method: routes[i].method,
+            path: routes[i].path.clone(),
+            id: i.to_u32(),
+            policy: RoutePolicy { max_body: routes[i].max_body, ..DEFAULT_POLICY },
+        })
+    }
+    compile_entries(entries)?
+}
+
+/// Number of endpoints compiled into `r`.
+pub fn Router.len(r: Router) -> u64 {
+    r.route_count
+}
+
+@inline
+priv fn find_route_slot(r: Router, route_id: u64) -> Option<u64> {
+    if r.dense_ids {
+        if route_id < r.route_count {
+            return .Some(route_id)
+        }
+        return .None
+    }
+    if route_id > MAX_U32 || r.id_to_slot.len() == 0 {
+        return .None
+    }
+    let target: u32 = route_id.to_u32()
+    let lo: u64 = 0
+    let hi: u64 = r.id_to_slot.len()
+    while lo < hi {
+        let mid: u64 = lo + ((hi - lo) >> 1)
+        if r.id_to_slot[mid].id < target {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo < r.id_to_slot.len() && r.id_to_slot[lo].id == target {
+        .Some(r.id_to_slot[lo].slot.to_u64())
+    } else {
+        .None
+    }
+}
+
+/// Canonical registered route template for `route_id` (e.g. `"/todos/{id}"`), or `.None` when
+/// `route_id` is absent. Borrows directly from `r` with zero heap allocation.
+pub fn Router.route_pattern(r: Router, route_id: u32) -> Option<view str> from { r } {
+    let .Some(slot) = find_route_slot(r, route_id.to_u64()) else {
+        return Option<view str>.None
+    }
+    let leaf: Leaf = r.leaves[r.route_leaf[slot].to_u64()]
+    let off: u64 = leaf.pattern_off.to_u64()
+    let len: u64 = leaf.pattern_len.to_u64()
+    Option<view str>.Some(r.pattern_buf[off..off + len])
+}
+
+/// Flattened [[PolicySummary]] for `route_id`, or `.None` when `route_id` is absent. Executes in
+/// O(1) for dense route IDs (binary search for sparse IDs) with zero heap allocation.
+@budget(max_heap_allocs: 0)
+pub fn Router.policy(r: Router, route_id: u32) -> Option<PolicySummary> {
+    let .Some(slot) = find_route_slot(r, route_id.to_u64()) else {
+        return Option<PolicySummary>.None
+    }
+    .Some(r.policies[r.route_policy_idx[slot].to_u64()])
+}
+
+@inline
+priv fn is_utf8_boundary(bs: [u8], pos: u64) -> bool {
+    pos == 0 || pos == bs.len() || (bs[pos] & 0xC0u8) != 0x80u8
+}
+
+/// Borrows the canonical route template identified by `span` (from [[PolicySummary.pattern_span]]),
+/// or `.None` if `span` is out of bounds or splits a UTF-8 scalar value.
+@budget(max_heap_allocs: 0)
+pub fn Router.pattern_slice(r: Router, span: std.bytes.Span) -> Option<view str> from { r } {
+    let pb: [u8] = r.pattern_buf
+    let off: u64 = span.off.to_u64()
+    let len: u64 = span.len.to_u64()
+    if off > pb.len() || len > pb.len() - off {
+        return Option<view str>.None
+    }
+    let end: u64 = off + len
+    if !is_utf8_boundary(pb, off) || !is_utf8_boundary(pb, end) {
+        return Option<view str>.None
+    }
+    Option<view str>.Some(r.pattern_buf[off..end])
+}
+
+/// Canonical `Allow` header value advertised for server-wide `OPTIONS *` (RFC 9110 §9.3.7): the
+/// union of every registered leaf's permitted methods (including implicit `HEAD` only for
+/// `RouteKind.Reply` `GET` leaves) plus `OPTIONS`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn Router.options_allow(r: Router) -> view str from { r } {
+    r.options_allow_buf[..]
+}
+
+/// Name of parameter `slot` (0-based) for route `route_idx` (or `id`), or `""` when out of bounds.
+pub fn Router.param_name(r: Router, route_idx: u64, slot: u64) -> str {
+    let .Some(reg) = find_route_slot(r, route_idx) else {
+        return ""
+    }
+    if slot >= r.route_param_len[reg].to_u64() {
+        return ""
+    }
+    let sp: std.bytes.Span = r.param_spans[r.route_param_off[reg].to_u64() + slot]
+    let off: u64 = sp.off.to_u64()
+    let name: view str = r.param_names_buf[off..off + sp.len.to_u64()]
+    name.to_owned()
+}
+
+/// Scans `%` escapes across `path[from..to]`, returning `PCT_MALFORMED` on any truncated or
+/// non-hex escape, else `PCT_ENCODED_SLASH` if any `%2F`/`%2f` appears, else `PCT_OK`.
+@inline
+priv fn scan_percent(path: [u8], from: u64, to: u64) -> u8 {
+    let seen_slash: bool = false
+    let i: u64 = std.bytes.find_byte(path, from, to, 37)
+    while i < to {
+        if i + 2 >= to {
+            return PCT_MALFORMED
+        }
+        let hi: u8 = std.num.digit_value(path[i + 1])
+        let lo: u8 = std.num.digit_value(path[i + 2])
+        if hi >= 16u8 || lo >= 16u8 {
+            return PCT_MALFORMED
+        }
+        if hi == 2u8 && lo == 15u8 {
+            seen_slash = true
+        }
+        i = std.bytes.find_byte(path, i + 3, to, 37)
+    }
+    if seen_slash { PCT_ENCODED_SLASH } else { PCT_OK }
+}
+
+/// Checks whether the raw `/`-delimited segment range covering a matched literal edge
+/// `path[from..to]` contains a `%2F`/`%2f` (aligned to segment boundaries so a split radix edge
+/// never stops mid-escape).
+@inline
+priv fn literal_has_encoded_slash(path: [u8], from: u64, to: u64) -> bool {
+    let seg_start: u64 = from
+    if from < to && path[from] != 47 {
+        while seg_start > 0 && path[seg_start - 1] != 47 {
+            seg_start -= 1
+        }
+    }
+    let seg_end: u64 = if to > from && path[to - 1] == 47 {
+        to
+    } else {
+        std.bytes.find_byte(path, to, path.len(), 47)
+    }
+    scan_percent(path, seg_start, seg_end) != PCT_OK
+}
+
+/// Like `takes_segment_bytes`, but permits `%2F`/`%2f` (decoded `/`) inside an opt-in
+/// [[ParamEncoding.Encoded]] `{param}` capture. Each `%2F`-delimited sub-segment must be
+/// non-empty, must not end in `.` or space (blocking `.`, `..`, `%2e`, `%2e%2e`, `foo.`, `foo `),
+/// and must contain no C0 control, DEL, plain `/`, or `\\` (plain or `%5C`).
+priv fn takes_encoded_param_bytes(path: [u8], from: u64, to: u64) -> bool {
+    if from >= to {
+        return false
+    }
+    let seg_len: u64 = 0
+    let last: u8 = 0
+    let i: u64 = from
+    while i < to {
+        let b: u8 = path[i]
+        let step: u64 = 1
+        let was_encoded: bool = false
+        if b == 37 {
+            if i + 2 >= to {
+                return false
+            }
+            let hi: u8 = std.num.digit_value(path[i + 1])
+            let lo: u8 = std.num.digit_value(path[i + 2])
+            if hi >= 16u8 || lo >= 16u8 {
+                return false
+            }
+            b = (hi << 4) | lo
+            step = 3
+            was_encoded = true
+        }
+        if b == 47 {
+            if !was_encoded || seg_len == 0 || segment_end_bad(last) {
+                return false
+            }
+            seg_len = 0
+            last = 0
+            i += step
+            continue
+        }
+        if segment_byte_bad(b) {
+            return false
+        }
+        last = b
+        seg_len += 1
+        i += step
+    }
+    seg_len > 0 && !segment_end_bad(last)
+}
+
+/// Validates a terminal `*catch-all` suffix `path[from..to]`. An empty suffix (e.g. `/assets/`
+/// matching `/assets/*path`) is accepted; every non-empty raw `/`-delimited sub-segment must satisfy
+/// `takes_segment_bytes` so traversal, encoded slashes, null bytes, controls, and trailing dots or
+/// spaces are rejected while empty segments stay uncollapsed (for example `/assets//foo` captures
+/// `"/foo"`, so file-serving callers must normalize or reject a leading `/` before joining paths).
+priv fn takes_catchall_bytes(path: [u8], from: u64, to: u64) -> bool {
+    let at: u64 = from
+    while at < to {
+        let seg_end: u64 = std.bytes.find_byte(path, at, to, 47)
+        if seg_end > at && !takes_segment_bytes(path, at, seg_end) {
+            return false
+        }
+        if seg_end == to {
+            break
+        }
+        at = seg_end + 1
+    }
+    true
+}
+
+// Out-of-line open-addressed FNV-1a lookup; @cold keeps it out of the <= STATIC_LINEAR_MAX
+// fast path since Blood has no @noinline.
+@cold
+priv fn static_lookup_hash(r: Router, path: [u8], plen: u64) -> u32 {
+    let cap: u64 = r.static_slots.len()
+    if cap == 0 {
+        return NO_LEAF
+    }
+    let sp: [u8] = r.static_paths.view_of()
+    let h: u64 = std.hash.fnv1a(path)
+    let mask: u64 = cap - 1
+    let idx: u64 = h & mask
+    for _ in 0..r.max_probe_len.to_u64() {
+        let slot: StaticSlot = r.static_slots[idx]
+        if slot.leaf_idx == NO_LEAF {
+            return NO_LEAF
+        }
+        if slot.hash == h && slot.path_len.to_u64() == plen {
+            let off: u64 = slot.path_off.to_u64()
+            if std.bytes.eq(sp[off..off + plen], path) {
+                return slot.leaf_idx
+            }
+        }
+        idx = (idx + 1) & mask
+    }
+    NO_LEAF
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn static_lookup(r: Router, path: [u8]) -> u32 {
+    let plen: u64 = path.len()
+    if plen < r.min_static_len.to_u64() || plen > r.max_static_len.to_u64() {
+        return NO_LEAF
+    }
+    let linear_len: u64 = r.static_linear.len()
+    if linear_len == 0 {
+        return static_lookup_hash(r, path, plen)
+    }
+    let lin: [StaticEntry] = r.static_linear.view_of()
+    let sp: [u8] = r.static_paths.view_of()
+    let first: u8 = path[0]
+    let last: u8 = path[plen - 1]
+    for i in 0..linear_len {
+        let e: StaticEntry = lin[i]
+        if e.path_len.to_u64() == plen && e.last_byte == last && e.first_byte == first {
+            let off: u64 = e.path_off.to_u64()
+            if plen <= 2 || std.bytes.eq(sp[off..off + plen], path) {
+                return e.leaf_idx
+            }
+        }
+    }
+    NO_LEAF
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn find_edge(edge_bytes: [u8], edge_children: [u32], off: u64, len: u64, target: u8) -> u32 {
+    if len == 0 {
+        return NO_TRIE_NODE
+    }
+    if len <= EDGE_LINEAR_MAX {
+        for i in 0..len {
+            let b: u8 = edge_bytes[off + i]
+            if b == target {
+                return edge_children[off + i]
+            }
+            if b > target {
+                return NO_TRIE_NODE
+            }
+        }
+        return NO_TRIE_NODE
+    }
+    let lo: u64 = 0
+    let hi: u64 = len
+    while lo < hi {
+        let mid: u64 = lo + ((hi - lo) >> 1)
+        let b: u8 = edge_bytes[off + mid]
+        if b < target {
+            lo = mid + 1
+        } else if b > target {
+            hi = mid
+        } else {
+            return edge_children[off + mid]
+        }
+    }
+    NO_TRIE_NODE
+}
+
+@inline
+priv fn leaf_policy_at(r: Router, li: u64, m_idx: u64) -> PolicySummary {
+    let below: u16 = (1u16 << m_idx.to_u16()) - 1u16
+    let rank: u64 = std.u16.popcount(r.leaves[li].method_mask & below).to_u64()
+    r.policies[r.leaves[li].policy_off.to_u64() + rank]
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn dispatch_leaf(r: Router, leaf_idx: u32, method: Method, param_count: u8) -> MatchResult from { r } {
+    let li: u64 = leaf_idx.to_u64()
+    let m_idx: u64 = method_index(method)
+    let direct: u32 = r.leaves[li].routes[m_idx]
+    if direct != NO_ROUTE {
+        return MatchResult.Found { index: direct.to_u64(), param_count }
+    }
+    dispatch_leaf_fallback(r, li, method, param_count)
+}
+
+@cold
+priv fn dispatch_leaf_fallback(r: Router, li: u64, method: Method, param_count: u8) -> MatchResult from { r } {
+    let leaf: Leaf = r.leaves[li]
+    if method is Method.Head && leaf.allow_head {
+        let get_idx: u32 = leaf.routes[0]
+        if get_idx != NO_ROUTE {
+            return MatchResult.Found { index: get_idx.to_u64(), param_count }
+        }
+    }
+    let a_off: u64 = leaf.allow_off.to_u64()
+    let a_len: u64 = leaf.allow_len.to_u64()
+    MatchResult.WrongMethod { allow: r.allow_buf[a_off..a_off + a_len] }
+}
+
+/// Callers with `!r.has_literal_pct` must have already checked `static_lookup(r, path)` and returned on any hit.
+priv fn match_path_leaf(
+    method: Method,
+    r: Router,
+    path: [u8],
+    has_pct: bool,
+    path_has_enc_slash: bool,
+    mut rejected: u32,
+    mut spans: [ParamSpan; 16],
+) -> (u32, u8) {
+    let plen: u64 = path.len()
+    if !path_has_enc_slash && r.has_literal_pct {
+        let static_leaf: u32 = static_lookup(r, path)
+        if static_leaf != NO_LEAF {
+            return (static_leaf, 0)
+        }
+    }
+    if !r.has_dynamic {
+        return (NO_LEAF, 0)
+    }
+    let cur: u32 = 0
+    let pos: u64 = 0
+    let param_count: u64 = 0
+    let encoded_slots: u16 = 0
+    let stage: u8 = STAGE_STATIC
+    while true {
+        let node: TrieNode = r.nodes[cur.to_u64()]
+        if stage <= STAGE_STATIC {
+            if pos < plen && node.edge_len > 0 {
+                let child: u32 = find_edge(
+                    r.edge_bytes,
+                    r.edge_children,
+                    node.edge_off.to_u64(),
+                    node.edge_len.to_u64(),
+                    path[pos],
+                )
+                if child != NO_TRIE_NODE {
+                    let cn: TrieNode = r.nodes[child.to_u64()]
+                    let c_off: u64 = cn.prefix_off.to_u64()
+                    let c_len: u64 = cn.prefix_len.to_u64()
+                    if c_len <= plen - pos
+                        && std.bytes.eq(r.prefixes.view_range(c_off, c_off + c_len), path[pos..pos + c_len])
+                        && (!path_has_enc_slash || !literal_has_encoded_slash(path, pos, pos + c_len))
+                    {
+                        cur = child
+                        pos += c_len
+                        stage = STAGE_STATIC
+                        continue
+                    }
+                }
+            }
+            if pos == plen && node.leaf_idx != NO_LEAF
+                && (encoded_slots == 0u16 || r.leaves[node.leaf_idx.to_u64()].allow_encoded_slash)
+            {
+                return (node.leaf_idx, param_count.to_u8())
+            }
+        }
+        if stage <= STAGE_AFFIX && node.affix_len > 0 && pos < plen && param_count < MAX_ROUTER_PARAMS {
+            let seg_end: u64 = std.bytes.find_byte(path, pos, plen, 47)
+            let seg_len: u64 = seg_end - pos
+            let a_off: u64 = node.affix_off.to_u64()
+            let a_len: u64 = node.affix_len.to_u64()
+            let matched_child: u32 = NO_TRIE_NODE
+            for j in 0..a_len {
+                let a: AffixChild = r.affixes[a_off + j]
+                let p_len: u64 = a.prefix_len.to_u64()
+                let s_len: u64 = a.suffix_len.to_u64()
+                if seg_len < p_len + s_len + 1 {
+                    continue
+                }
+                if p_len > 0 {
+                    let p_off: u64 = a.prefix_off.to_u64()
+                    if !std.bytes.eq(r.prefixes.view_range(p_off, p_off + p_len), path[pos..pos + p_len]) {
+                        continue
+                    }
+                }
+                let mid_end: u64 = seg_end - s_len
+                if s_len > 0 {
+                    let s_off: u64 = a.suffix_off.to_u64()
+                    if !std.bytes.eq(r.prefixes.view_range(s_off, s_off + s_len), path[mid_end..seg_end]) {
+                        continue
+                    }
+                }
+                // Affix children are pairwise disjoint at compile time, so no sibling can match.
+                // Check prefix, middle, and suffix separately so an affix never slices mid-escape
+                // (e.g. `%20` split into `%2` + `0`) and never admits `%2F`/`%2f`.
+                let mid_start: u64 = pos + p_len
+                let pct_ok: bool = !has_pct
+                    || (scan_percent(path, pos, mid_start) == PCT_OK
+                        && scan_percent(path, mid_start, mid_end) == PCT_OK
+                        && scan_percent(path, mid_end, seg_end) == PCT_OK)
+                if pct_ok && takes_segment_bytes(path, mid_start, mid_end) {
+                    spans[param_count] = ParamSpan { off: mid_start.to_u32(), len: (mid_end - mid_start).to_u32() }
+                    matched_child = a.child
+                }
+                break
+            }
+            if matched_child != NO_TRIE_NODE {
+                param_count += 1
+                pos = seg_end
+                cur = matched_child
+                stage = STAGE_STATIC
+                continue
+            }
+        }
+        if stage <= STAGE_PARAM && node.param_child != NO_TRIE_NODE && pos < plen && param_count < MAX_ROUTER_PARAMS {
+            let seg_end: u64 = std.bytes.find_byte(path, pos, plen, 47)
+            let seg_has_enc: bool = path_has_enc_slash && scan_percent(path, pos, seg_end) != PCT_OK
+            let seg_ok: bool = if seg_has_enc {
+                (r.nodes[node.param_child.to_u64()].flags & NODE_FLAG_ENCODED_PARAM) != 0
+                    && takes_encoded_param_bytes(path, pos, seg_end)
+            } else {
+                takes_segment_bytes(path, pos, seg_end)
+            }
+            // Both the body planner and the request decoder use this trie.
+            // Only opted-in terminal identifiers may trim encoded spaces.
+            if !seg_ok && !path_has_enc_slash && seg_end == plen {
+                let leaf = r.nodes[node.param_child.to_u64()].leaf_idx
+                if leaf != NO_LEAF && r.trimmed_tail.contains(r.leaves[leaf.to_u64()].routes[method_index(method)]) {
+                    let end = seg_end
+                    while end >= pos + 3 && path[end - 3] == '%' && path[end - 2] == '2' && path[end - 1] == '0' { end -= 3 }
+                    if end < seg_end { seg_ok = end == pos || takes_segment_bytes(path, pos, end) }
+                }
+            }
+            if !seg_ok && seg_has_enc && seg_end == plen && encoded_slots == 0u16 {
+                let leaf = r.nodes[node.param_child.to_u64()].leaf_idx
+                if leaf != NO_LEAF && r.leaves[leaf.to_u64()].allow_encoded_slash { rejected = leaf }
+            } else if !seg_ok && !path_has_enc_slash && seg_end == plen && blank_encoded_segment(path, pos, seg_end) {
+                rejected = r.nodes[node.param_child.to_u64()].leaf_idx
+            }
+            if seg_ok {
+                let bit: u16 = 1u16 << param_count.to_u16()
+                if seg_has_enc {
+                    encoded_slots = encoded_slots | bit
+                } else {
+                    encoded_slots = encoded_slots & (0xFFFFu16 ^ bit)
+                }
+                spans[param_count] = ParamSpan { off: pos.to_u32(), len: (seg_end - pos).to_u32() }
+                param_count += 1
+                pos = seg_end
+                cur = node.param_child
+                stage = STAGE_STATIC
+                continue
+            }
+        }
+        if stage <= STAGE_WILDCARD && node.wildcard_child != NO_TRIE_NODE && param_count < MAX_ROUTER_PARAMS {
+            let wc_ok: bool = !(path_has_enc_slash && scan_percent(path, pos, plen) != PCT_OK)
+                && takes_catchall_bytes(path, pos, plen)
+            if wc_ok {
+                let wc_leaf: u32 = r.nodes[node.wildcard_child.to_u64()].leaf_idx
+                if wc_leaf != NO_LEAF && (encoded_slots == 0u16 || r.leaves[wc_leaf.to_u64()].allow_encoded_slash) {
+                    spans[param_count] = ParamSpan { off: pos.to_u32(), len: (plen - pos).to_u32() }
+                    return (wc_leaf, (param_count + 1).to_u8())
+                }
+            }
+        }
+        // Dead end: walk back up via parent pointers to the nearest ancestor with an untried stage.
+        let resumed: bool = false
+        while cur != 0 {
+            let leaving: TrieNode = r.nodes[cur.to_u64()]
+            cur = leaving.parent
+            let pnode: TrieNode = r.nodes[cur.to_u64()]
+            if leaving.kind == NODE_WILDCARD {
+                param_count -= 1
+                encoded_slots = encoded_slots & (0xFFFFu16 ^ (1u16 << param_count.to_u16()))
+                pos = spans[param_count].off.to_u64()
+            } else if leaving.kind == NODE_PARAM {
+                param_count -= 1
+                encoded_slots = encoded_slots & (0xFFFFu16 ^ (1u16 << param_count.to_u16()))
+                pos = spans[param_count].off.to_u64()
+                if pnode.wildcard_child != NO_TRIE_NODE {
+                    stage = STAGE_WILDCARD
+                    resumed = true
+                    break
+                }
+            } else if leaving.kind == NODE_AFFIX {
+                param_count -= 1
+                encoded_slots = encoded_slots & (0xFFFFu16 ^ (1u16 << param_count.to_u16()))
+                let a: AffixChild = r.affixes[leaving.prefix_off.to_u64()]
+                pos = spans[param_count].off.to_u64() - a.prefix_len.to_u64()
+                if pnode.param_child != NO_TRIE_NODE || pnode.wildcard_child != NO_TRIE_NODE {
+                    stage = STAGE_PARAM
+                    resumed = true
+                    break
+                }
+            } else {
+                pos -= leaving.prefix_len.to_u64()
+                if pnode.affix_len > 0 || pnode.param_child != NO_TRIE_NODE || pnode.wildcard_child != NO_TRIE_NODE {
+                    stage = STAGE_AFFIX
+                    resumed = true
+                    break
+                }
+            }
+        }
+        if !resumed {
+            return (NO_LEAF, 0)
+        }
+    }
+    (NO_LEAF, 0)
+}
+
+@cold
+/// `first_pct` must be the exact index of the first `%` in `path[0..plen]`, or `plen` if none exists.
+priv fn match_bytes_pct_slow(
+    r: Router,
+    method: Method,
+    path: [u8],
+    first_pct: u64,
+    plen: u64,
+    mut spans: [ParamSpan; 16],
+) -> MatchResult from { r } {
+    let pct_state: u8 = if first_pct < plen { scan_percent(path, first_pct, plen) } else { PCT_OK }
+    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && pct_state == PCT_ENCODED_SLASH) {
+        return MatchResult.NotFound
+    }
+    let ignored = NO_LEAF
+    let (leaf_idx, param_count): (u32, u8) = match_path_leaf(
+        method,
+        r,
+        path,
+        first_pct < plen,
+        pct_state == PCT_ENCODED_SLASH,
+        mut ignored,
+        mut spans,
+    )
+    if leaf_idx == NO_LEAF {
+        return MatchResult.NotFound
+    }
+    dispatch_leaf(r, leaf_idx, method, param_count)
+}
+
+@cold
+@overflow(wrap)
+/// Callers must guarantee `r.route_count > 0`, `1 <= plen <= MAX_U32`, and with `!r.has_literal_pct`
+/// a prior `static_lookup` miss and `r.has_dynamic`.
+priv fn match_bytes_slow(
+    r: Router,
+    method: Method,
+    path: [u8],
+    plen: u64,
+    mut spans: [ParamSpan; 16],
+) -> MatchResult from { r } {
+    if r.has_literal_pct || r.affixes.len() != 0 {
+        let first_pct: u64 = std.bytes.find_byte(path, 0, plen, 37)
+        return match_bytes_pct_slow(r, method, path, first_pct, plen, mut spans)
+    }
+    // With `!r.has_literal_pct` no static prefix contains `%`, param segments bail on any `%`,
+    // and misses return `NotFound` regardless of trailing bytes, so this literal/param walk needs
+    // no upfront percent scan.
+    let nodes: [TrieNode] = r.nodes.view_of()
+    let eb: [u8] = r.edge_bytes.view_of()
+    let ec: [u32] = r.edge_children.view_of()
+    let px: [u8] = r.prefixes.view_of()
+    let cur: u32 = 0
+    let pos: u64 = 0
+    let pc: u64 = 0
+    while true {
+        let elen: u64 = nodes[cur.to_u64()].edge_len.to_u64()
+        if pos < plen && elen > 0 {
+            let child: u32 = find_edge(eb, ec, nodes[cur.to_u64()].edge_off.to_u64(), elen, path[pos])
+            if child != NO_TRIE_NODE {
+                let coff: u64 = nodes[child.to_u64()].prefix_off.to_u64()
+                let clen: u64 = nodes[child.to_u64()].prefix_len.to_u64()
+                if clen <= plen - pos && std.bytes.eq(px[coff..coff + clen], path[pos..pos + clen]) {
+                    if nodes[cur.to_u64()].param_child != NO_TRIE_NODE
+                        || nodes[cur.to_u64()].wildcard_child != NO_TRIE_NODE
+                    {
+                        let first_pct: u64 = std.bytes.find_byte(path, pos + clen, plen, 37)
+                        return match_bytes_pct_slow(r, method, path, first_pct, plen, mut spans)
+                    }
+                    cur = child
+                    pos += clen
+                    continue
+                }
+            }
+        }
+        if pos == plen {
+            let li: u32 = nodes[cur.to_u64()].leaf_idx
+            if li != NO_LEAF {
+                return dispatch_leaf(r, li, method, pc.to_u8())
+            }
+            if nodes[cur.to_u64()].wildcard_child != NO_TRIE_NODE {
+                return match_bytes_pct_slow(r, method, path, plen, plen, mut spans)
+            }
+            return MatchResult.NotFound
+        }
+        let pchild: u32 = nodes[cur.to_u64()].param_child
+        if pchild != NO_TRIE_NODE && pc < MAX_ROUTER_PARAMS {
+            if nodes[cur.to_u64()].wildcard_child != NO_TRIE_NODE {
+                let first_pct: u64 = std.bytes.find_byte(path, pos, plen, 37)
+                return match_bytes_pct_slow(r, method, path, first_pct, plen, mut spans)
+            }
+            let last: u8 = 0
+            let i: u64 = pos
+            while i < plen {
+                let b: u8 = path[i]
+                if b == 47 { break }
+                if b == 37 {
+                    return match_bytes_pct_slow(r, method, path, i, plen, mut spans)
+                }
+                if segment_byte_bad(b) {
+                    return MatchResult.NotFound
+                }
+                last = b
+                i += 1
+            }
+            if i == pos || segment_end_bad(last) {
+                return MatchResult.NotFound
+            }
+            spans[pc] = ParamSpan { off: pos.to_u32(), len: (i - pos).to_u32() }
+            pc += 1
+            pos = i
+            cur = pchild
+            continue
+        }
+        if nodes[cur.to_u64()].wildcard_child != NO_TRIE_NODE {
+            let first_pct: u64 = std.bytes.find_byte(path, pos, plen, 37)
+            return match_bytes_pct_slow(r, method, path, first_pct, plen, mut spans)
+        }
+        return MatchResult.NotFound
+    }
+    MatchResult.NotFound
+}
+
+/// Matches `method` and raw, query-stripped `path` bytes against `r` with zero heap allocations.
+///
+/// Callers must strip any `?query` suffix beforehand; `?` is treated as ordinary path data. For
+/// the full raw request-target pipeline (splitting `?query`, rejecting bare `#`, handling
+/// `OPTIONS *`, rejecting non-`OPTIONS` `*`, and returning the matched [[PolicySummary]]), call
+/// [[Router.match_target_bytes]]. Rejects empty paths, oversized paths, malformed `%` escapes, and
+/// raw `%2F`/`%2f` encoded slashes (unless captured by an opt-in [[ParamEncoding.Encoded]]
+/// `{param}`). Exact static paths resolve via the length-bounded static fast path (linear scan
+/// for `<= 12` distinct static paths, bounded deterministic FNV-1a table otherwise). Dynamic paths
+/// walk the compressed radix trie with strict per-segment precedence
+/// (`static > inline-affix > {param} > *catch-all`) using a 4-stage parent-pointer cursor and no
+/// fixed depth stack. A terminal `*name` catch-all captures zero or more trailing bytes after its
+/// preceding `/` (so `/assets/` captures `""`, `/assets` stays distinct, and `/assets//foo`
+/// captures `"/foo"` — file-serving callers must normalize or reject a leading `/` before joining
+/// filesystem paths). Captured spans are written into `spans[0..param_count]`; slots at or beyond
+/// `param_count` are unspecified scratch. `HEAD` falls back to `GET` on the matched leaf only when
+/// no explicit `HEAD` route is registered and `allow_head` is enabled.
+@inline
+@overflow(wrap)
+@budget(max_heap_allocs: 0)
+pub fn Router.match_bytes(
+    r: Router,
+    method: Method,
+    path: [u8],
+    mut spans: [ParamSpan; 16],
+) -> MatchResult from { r } {
+    let plen: u64 = path.len()
+    if r.route_count == 0 || plen == 0 || plen > MAX_U32 {
+        return MatchResult.NotFound
+    }
+    if !r.has_literal_pct {
+        let static_leaf: u32 = static_lookup(r, path)
+        if static_leaf != NO_LEAF {
+            return dispatch_leaf(r, static_leaf, method, 0)
+        }
+        if !r.has_dynamic {
+            return MatchResult.NotFound
+        }
+    }
+    match_bytes_slow(r, method, path, plen, mut spans)
+}
+
+@inline(always)
+priv fn dispatch_target_leaf(
+    r: Router,
+    leaf_idx: u32,
+    method: Method,
+    param_count: u8,
+    query: ParamSpan,
+    has_query: bool,
+) -> TargetMatch from { r } {
+    let li: u64 = leaf_idx.to_u64()
+    let m_idx: u64 = method_index(method)
+    let direct: u32 = r.leaves[li].routes[m_idx]
+    if direct != NO_ROUTE {
+        return TargetMatch.Found {
+            index: direct.to_u64(),
+            param_count,
+            query,
+            has_query,
+            policy: leaf_policy_at(r, li, m_idx),
+        }
+    }
+    if method is Method.Head && r.leaves[li].allow_head {
+        let get_idx: u32 = r.leaves[li].routes[0]
+        if get_idx != NO_ROUTE {
+            return TargetMatch.Found {
+                index: get_idx.to_u64(),
+                param_count,
+                query,
+                has_query,
+                policy: leaf_policy_at(r, li, 0),
+            }
+        }
+    }
+    let a_off: u64 = r.leaves[li].allow_off.to_u64()
+    let a_len: u64 = r.leaves[li].allow_len.to_u64()
+    TargetMatch.WrongMethod { allow: r.allow_buf[a_off..a_off + a_len] }
+}
+
+/// Runs the explicit raw request-target pipeline against `r` with zero heap allocations:
+/// split query on raw `?`, reject bare `#` anywhere in `target`, handle asterisk-form `OPTIONS *`
+/// (`204` + [[Router.options_allow]]; any other method with `*` or `*?...`, missing leading `/`,
+/// empty/oversized target, malformed `%` escape, or disallowed raw `%2F`/`%2f` returns
+/// [[TargetMatch.BadTarget]]), and match raw path bytes without decoding before splitting on `/`.
+///
+/// On a hit, returns the matched route's flattened [[PolicySummary]] directly from its leaf in O(1).
+@budget(max_heap_allocs: 0)
+pub fn Router.match_target_bytes(
+    r: Router,
+    method: Method,
+    target: [u8],
+    mut spans: [ParamSpan; 16],
+) -> TargetMatch from { r } {
+    let ignored = NO_LEAF
+    match_checked(r, method, target, mut spans, mut ignored)
+}
+
+priv fn match_checked(r: Router, method: Method, target: [u8], mut spans: [ParamSpan; 16], mut rejected: u32) -> TargetMatch from { r } {
+    let tlen: u64 = target.len()
+    if tlen == 0 || tlen > MAX_U32 {
+        return TargetMatch.BadTarget
+    }
+    let stop: u64 = std.bytes.find_byte2(target, 0, tlen, 63u8, 35u8)
+    let path_len: u64 = tlen
+    let has_query: bool = false
+    let query: ParamSpan = EMPTY_PARAM_SPAN
+    if stop < tlen {
+        if target[stop] == 35u8 || std.bytes.find_byte(target, stop + 1, tlen, 35u8) < tlen {
+            return TargetMatch.BadTarget
+        }
+        path_len = stop
+        has_query = true
+        query = ParamSpan { off: (stop + 1).to_u32(), len: (tlen - (stop + 1)).to_u32() }
+    }
+    if path_len == 1 && target[0] == 42u8 {
+        if !has_query && method is Method.Options {
+            return TargetMatch.OptionsStar { allow: r.options_allow() }
+        }
+        return TargetMatch.BadTarget
+    }
+    if path_len == 0 || target[0] != 47u8 {
+        return TargetMatch.BadTarget
+    }
+    let path: [u8] = target[0..path_len]
+    if !r.has_literal_pct {
+        let static_leaf: u32 = static_lookup(r, path)
+        if static_leaf != NO_LEAF {
+            return dispatch_target_leaf(r, static_leaf, method, 0, query, has_query)
+        }
+    }
+    let first_pct: u64 = std.bytes.find_byte(path, 0, path_len, 37)
+    let pct_state: u8 = if first_pct < path_len { scan_percent(path, first_pct, path_len) } else { PCT_OK }
+    if pct_state == PCT_MALFORMED || (!r.has_encoded_param && pct_state == PCT_ENCODED_SLASH) {
+        return TargetMatch.BadTarget
+    }
+    if r.route_count == 0 {
+        return TargetMatch.NotFound
+    }
+    let path_has_enc_slash: bool = pct_state == PCT_ENCODED_SLASH
+    let (leaf_idx, param_count): (u32, u8) = match_path_leaf(method, r, path, first_pct < path_len, path_has_enc_slash, mut rejected, mut spans)
+    if leaf_idx == NO_LEAF {
+        return if path_has_enc_slash { TargetMatch.BadTarget } else { TargetMatch.NotFound }
+    }
+    dispatch_target_leaf(r, leaf_idx, method, param_count, query, has_query)
+}
+
+priv fn bad_target_response(r: Router, method: Method, leaf: u32) -> Response {
+    if leaf != NO_LEAF {
+        let id = r.leaves[leaf.to_u64()].routes[method_index(method)]
+        if id != NO_ROUTE && r.rejection_json.lookup(id) is .Some(body) {
+            return Response { status: 400, content_type: "application/json; charset=utf-8", headers: "Cache-Control: no-store\r\n", body: .Text(body.clone()) }
+        }
+    }
+    Response.status(400)
+}
+
+/// Drop-in wrapper over [[Router.match_bytes]] matching [[http.resolve]]'s contract for filling
+/// `hit` on a hit (and leaving `hit` unchanged on `WrongMethod` or `None`). Callers must pass a
+/// query-stripped `path` (`?` is treated as ordinary path data) and the separate `query` string.
+pub fn Router.resolve(r: Router, method: Method, path: str, query: str, mut hit: Hit) -> Found {
+    let spans: [ParamSpan; 16] = [EMPTY_PARAM_SPAN; 16]
+    match r.match_bytes(method, path, mut spans) {
+        MatchResult.Found { index, param_count } => {
+            let n: u64 = param_count.to_u64()
+            if hit.params.len() > 0 {
+                hit.params.clear()
+            }
+            if n > 0 {
+                let path_bytes: [u8] = path
+                let reg_opt: Option<u64> = find_route_slot(r, index)
+                hit.params.reserve(n)
+                for k in 0..n {
+                    let sp: ParamSpan = spans[k]
+                    let off: u64 = sp.off.to_u64()
+                    let name: str = match reg_opt {
+                        .Some(reg) => if k < r.route_param_len[reg].to_u64() {
+                            let psp: std.bytes.Span = r.param_spans[r.route_param_off[reg].to_u64() + k]
+                            let poff: u64 = psp.off.to_u64()
+                            let nv: view str = r.param_names_buf[poff..poff + psp.len.to_u64()]
+                            nv.to_owned()
+                        } else { "" },
+                        .None => "",
+                    }
+                    let value: str = std.bytes.to_str(path_bytes[off..off + sp.len.to_u64()]) ?? ""
+                    hit.params.push(Param { name, value })
+                }
+            }
+            hit.index = index
+            hit.query = if query.len() == 0 { "" } else { query.clone() }
+            Found.Some { index }
+        },
+        MatchResult.WrongMethod { allow } => Found.WrongMethod { allow: allow.to_owned() },
+        MatchResult.NotFound => Found.None,
+    }
+}

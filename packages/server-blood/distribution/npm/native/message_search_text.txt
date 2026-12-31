@@ -1,0 +1,7 @@
+messageSearch.terms ms_terms call
+messageSearch.match ms_match call
+messageSearch.snippet ms_snippet call
+messageSearch.count ms_count call
+messageSearch.page ms_page call
+messageSearch.cursor ms_cursor call
+messageSearch.filters ms_filters call

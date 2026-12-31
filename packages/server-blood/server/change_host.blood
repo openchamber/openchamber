@@ -1,0 +1,200 @@
+namespace server
+
+priv struct ChangeLease {
+    priv pin: Profile
+    priv grant: ScmGrant
+    priv peer: str
+    priv previous: str
+    priv reserved: str
+    priv key: str
+}
+
+priv fn change_live(lease: ChangeLease, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    if !gl_current(lease.grant,dir,config,meta,pages) ||
+        !writer_stat(dir.fstatat("scm-local.lock",std.os.AT_SYMLINK_NOFOLLOW) ?? return false,lease.pin) { return false }
+    lease.peer.is_empty() || result_raw(dir,"github-peer.json") == .Some(lease.peer.clone())
+}
+
+priv layer ChangeTransport(lease: ChangeLease, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>): ChangePeer
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    fn exchange(index: u64, method: str, path: str, body: std.json.Value, claimed: bool, write: bool) -> Option<std.json.Value> {
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+        defer dir.close_quiet()
+        if index >= 40 || !change_live(lease,dir,config,meta,pages) { return .None }
+        let file = "scm-local-ledger.json"
+        let expected = if claimed { lease.reserved.clone() } else { lease.previous.clone() }
+        if result_raw(dir,file)? != expected { return .None }
+        if write && !claimed {
+            let mine = if lease.grant.binding.provider == "github" { hub_claim_older(config,dir,lease.key,lease.previous,lease.reserved) is .Taken }
+                else { checkpoint(dir,config,file,lease.previous,lease.reserved) }
+            if !mine || !change_live(lease,dir,config,meta,pages) { return .None }
+        }
+        let verb = match method {
+            "GET" => http.Method.Get, "POST" => http.Method.Post, "PUT" => http.Method.Put,
+            "DELETE" => http.Method.Delete, _ => return .None,
+        }
+        if lease.grant.binding.provider == "gitlab" {
+            return gl_call(lease.grant,path,verb,body,dir,config,meta,pages)
+        }
+        let b = lease.grant.binding
+        if b.provider != "github" ||
+            !(path == "/api/graphql" || path.starts_with("/api/v3/repos/${b.owner}/${b.repo}/pulls/")) { return .None }
+        let url = if path == "/api/graphql" { github_graph(b,lease.peer) } else { "${github_base(b,lease.peer)}${path[7..]}" }
+        let request = http.ClientRequest.new(verb,url)
+        if verb != .Get { request = request.with_json_body(std.json.encode(body)) }
+        let reply = so_send(lease.grant,dir,config,request.with_max_response_bytes(262144).with_timeout(http.ClientTimeout {
+            total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+        })) ?? return .None
+        if reply.status < 200 || reply.status >= 300 { return .None }
+        let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+        if !answer_unique(doc) { return .None }
+        .Some(move doc)
+    }
+}
+
+priv fn change_execute(req: http.Request, dir: std.os.DirFd, pin: Profile, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")
+    let denied = scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let busy = scm_error(503,"SOURCE_CONTROL_MUTATIONS_UNAVAILABLE")
+    let mismatch = scm_error(409,"SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH")
+    let unknown = scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    let route = change_route(meta.route_id) ?? return invalid
+    let path = std.text.from_utf8_slice(req.path()) ?? return invalid
+    let provider = if path.starts_with("/api/source-control/github/") { "github" } else { "gitlab" }
+    let g = so_grant(so_input(req,provider) ?? return invalid,dir,config) ?? return denied
+    if !g.ready { return denied }
+    if !g.writable { return scm_error(403,"METHOD_NOT_ALLOWED") }
+    let b = g.binding
+    let pairs = parameters(req) ?? return invalid
+    if req.method() != .Post || path != "/api/source-control/${b.provider}/$route" ||
+        pairs.len() != 1 || pairs[0] != ("instance",b.instance.clone()) { return mismatch }
+    let doc = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid)
+    if !answer_unique(doc) { return invalid }
+    if gl_id(doc,"bindingRevision") != b.bindingRevision { return scm_error(409,"SOURCE_CONTROL_BINDING_STALE") }
+    if field_text(doc,"repositoryId") != b.repositoryId { return scm_error(409,"SOURCE_CONTROL_BINDING_REPOSITORY_MISMATCH") }
+    if !change_valid(g,route,doc) { return invalid }
+    let peer = ""
+    if b.provider == "github" && config.scm_fixture {
+        peer = result_raw(dir,"github-peer.json") ?? return denied
+        let port = gl_number(peer) ?? return denied
+        if port < 1024 || port > 65535 || port == config.port.to_u64() || port == config.upstream.to_u64() { return denied }
+    }
+    let file = "scm-local-ledger.json"
+    let previous = result_raw(dir,file) ?? return busy
+    let ledger = so_ledger(previous) ?? return busy
+    if ledger.len() > 4096 { return busy }
+    let key = fetch_digest(scm_key(field_text(doc,"idempotencyKey")))
+    let expected = change_field(change_field(doc,"target"),"project")
+    let upstream = route == "pr/create" && (field_text(expected,"owner") != b.owner || field_text(expected,"name") != b.repo)
+    let suffix = if upstream { "\0${field_text(expected,"owner")}/${field_text(expected,"name")}" } else { "" }
+    let digest = fetch_digest("${std.json.encode(g)}\0$peer\0$route\0${change_digest_input(doc)}$suffix")
+    if !gl_current(g,dir,config,meta,pages) { return mismatch }
+    for row in ledger {
+        if row.key == key {
+            if scm_refusal(row,digest) is .Some(error) { return error }
+            if upstream { return fw_replay(row,digest) }
+            if row.succeeded && row.digest == "note-failed:$digest" { return gl_ok(change_receipt(g,route,doc,true,true)) }
+            if row.digest != digest { return scm_error(409,"SOURCE_CONTROL_MUTATION_CONFLICT") }
+            if !row.succeeded { return unknown }
+            return gl_ok(change_receipt(g,route,doc,true))
+        }
+    }
+    if b.provider == "github" && hub_known(dir,key) { return scm_error(409,"SOURCE_CONTROL_MUTATION_CONFLICT") }
+    if ledger.len() == 4096 { return busy }
+    ledger.push(ScmRow { key: key.clone(), digest, succeeded: false })
+    let lease = ChangeLease { pin: pin.clone(), grant: g.clone(), peer, previous, reserved: std.json.encode(ledger), key: key.clone() }
+    let run = ChangeRun {}
+    let success = provide { ChangeTransport(lease,config,meta,pages) } {
+        change_run(mut run,g,route,doc)
+    }
+    if !success {
+        // Without its claim in the ledger the write has sent nothing.
+        if run.claimed && b.provider == "github" && result_raw(dir,file) == .Some(lease.previous.clone()) {
+            return if hub_known(dir,key) { scm_error(409,"SOURCE_CONTROL_MUTATION_CONFLICT") } else { busy }
+        }
+        if run.claimed && run.refused != 0 && change_live(lease,dir,config,meta,pages) {
+            return scm_refused(dir,config,lease.reserved,mut ledger,run.refused)
+        }
+        if run.claimed { return unknown }
+        return scm_error(409,"SOURCE_CONTROL_MUTATION_TARGET_INVALID")
+    }
+    if !change_live(lease,dir,config,meta,pages) { return unknown }
+    let last = ledger.len() - 1
+    ledger[last].succeeded = true
+    let target = g.clone()
+    if upstream {
+        if run.parent_id == 0 { return unknown }
+        target.binding.owner = field_text(expected,"owner")
+        target.binding.repo = field_text(expected,"name")
+        target.projectId = run.parent_id
+    }
+    let receipt = gl_ok(change_receipt(target,route,doc,false,run.note_failed))
+    if upstream {
+        ledger[last].digest = std.json.encode(ForgeSaved { digest: ledger[last].digest.clone(), status: 200, json: receipt.json.clone() })
+    }
+    if run.note_failed { ledger[last].digest = "note-failed:${ledger[last].digest}" }
+    let before = if run.claimed { lease.reserved.clone() } else { lease.previous.clone() }
+    if !checkpoint(dir,config,file,before,std.json.encode(ledger)) { return unknown }
+    receipt
+}
+
+priv fn change_http(req: http.Request, meta: http.RequestMeta, original: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    let config = so_scope(original)
+    if !repo_live(config,meta,pages) || !request_header(req,config) { return problem(403,"Repository access denied") }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Profile unavailable")
+    defer dir.close_quiet()
+    let name = "scm-local.lock"
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags | std.os.O_CREAT,0o600) ?? return problem(401,"Account unavailable")
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return problem(503,"Source control busy")
+    let st = fd.fstat() ?? return problem(503,"Profile unavailable")
+    let pin = Profile { path: name.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+    if !writer_stat(st,pin) || !writer_dir(config,dir) ||
+        !writer_stat(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return problem(503,"Profile unavailable"),pin) {
+        return problem(503,"Profile unavailable")
+    }
+    let local = so_local(req,config) || config.scm_fixture
+    let result = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+        change_execute(req,dir,pin,config,meta,pages)
+    }
+    json(result.status.to_u16(),move result.json)
+}
+
+priv fn change_route(id: u32) -> Option<str> {
+    match id {
+        740 => .Some("pr/create"),
+        741 => .Some("pr/update"),
+        742 => .Some("pr/draft"),
+        743 => .Some("pr/ready"),
+        744 => .Some("pr/base"),
+        745 => .Some("pr/merge"),
+        746 => .Some("pr/rebase"),
+        747 => .Some("pr/thread/start"),
+        748 => .Some("pr/thread/reply"),
+        749 => .Some("pr/thread/resolve"),
+        750 => .Some("pr/review"),
+        751 => .Some("pr/review/comment"),
+        752 => .Some("pr/review/comment/update"),
+        753 => .Some("pr/review/comment/delete"),
+        754 => .Some("pr/review/discard"),
+        755 => .Some("pr/review/dismiss"),
+        756 => .Some("pr/update-branch"),
+        757 => .Some("discussions/comment"),
+        758 => .Some("discussions/comment/update"),
+        759 => .Some("discussions/comment/delete"),
+        760 => .Some("discussions/answer"),
+        761 => .Some("discussions/labels"),
+        762 => .Some("discussions/state"),
+        763 => .Some("discussions/update"),
+        _ => .None,
+    }
+}

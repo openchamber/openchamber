@@ -1,0 +1,230 @@
+namespace core
+
+priv fn gls_state(c: Call, discussion: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = forge_field(c, discussion, "notes")?
+    if !fg_plain(c, discussion)? || !core.napi.js_is_array(c.env, rows)? { return c.null() }
+    let count: u64 = 0
+    let resolved = true
+    let first = c.undefined()
+    for row in fg_items(c, rows)? {
+        if !fg_plain(c, row)? { continue }
+        if !git_present(c, first)? && !fg_yes(c, row, "system")? { first = row }
+        if fg_yes(c, row, "resolvable")? {
+            count += 1
+            if !fg_yes(c, row, "resolved")? { resolved = false }
+        }
+    }
+    let out = fg_pick(c, discussion, ["id"])?
+    c.set(out, "resolvable", c.boolean(count > 0))?
+    c.set(out, "resolved", c.boolean(count > 0 && resolved))?
+    c.set(out, "first", first)?
+    out
+}
+
+pub fn gls_thread_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = gls_state(c, c.arg(0))?
+    if !git_present(c, result)? { c.null() } else { c.get(result, "resolved")? }
+}
+
+priv fn gls_outdated(c: Call, position: u64, sha: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = forge_field(c, position, "head_sha")?
+    !fgx_absent(c, sha)? && forge_word(c, position, "position_type")? != "file" && fgx_string(c, old)? &&
+        !core.napi.js_same(c.env, old, sha)?
+}
+
+pub fn gls_notes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, c.arg(0))? { return c.arg(0) }
+    let permissions = c.arg(1)
+    let notes: Vec<u64> = []
+    for discussion in fg_items(c, c.arg(0))? {
+        let state = gls_state(c, discussion)?
+        if !git_present(c, state)? {
+            notes.push(discussion)
+            continue
+        }
+        let rows = fg_items(c, c.get(discussion, "notes")?)?
+        if fg_yes(c, discussion, "individual_note")? || forge_word(c, discussion, "id")?.is_empty() {
+            for row in rows { notes.push(row) }
+            continue
+        }
+        let opener = c.get(state, "first")?
+        let info = fg_pick(c, state, ["id", "resolvable", "resolved"])?
+        if gls_outdated(c, forge_field(c, opener, "position")?, c.arg(2))? { c.set(info, "outdated", c.boolean(true))? }
+        if git_present(c, permissions)? {
+            let allowed = c.method(c.get(permissions, "resolve")?, "get", [c.get(state, "id")?])?
+            if !fgx_absent(c, allowed)? { c.set(info, "canResolve", allowed)? }
+            c.set(info, "canReply", c.get(permissions, "reply")?)?
+        }
+        for row in rows {
+            if !fg_plain(c, row)? || fg_yes(c, row, "system")? {
+                notes.push(row)
+                continue
+            }
+            let copy = fg_copy(c, row)?
+            let thread = fg_copy(c, info)?
+            c.set(thread, "first", c.boolean(core.napi.js_same(c.env, row, opener)?))?
+            c.set(copy, "discussionThread", thread)?
+            notes.push(copy)
+        }
+    }
+    core.napi.js_list(c.env, notes)?
+}
+
+pub fn gls_permissions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = forge_field(c, c.arg(0), "data")?
+    let request = forge_field(c, forge_field(c, data, "project")?, "mergeRequest")?
+    let nodes = forge_field(c, forge_field(c, request, "discussions")?, "nodes")?
+    if !fg_plain(c, request)? || !core.napi.js_is_array(c.env, nodes)? { return c.null() }
+    let resolve = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for node in fg_items(c, nodes)? {
+        let name = forge_word(c, node, "id")?
+        let id = git_replace(c, c.string(name)?, "^.*/", "", c.string("")?)?
+        let notes = forge_field(c, forge_field(c, node, "notes")?, "nodes")?
+        let first = forge_field(c, notes, "0")?
+        let allow = forge_field(c, forge_field(c, first, "userPermissions")?, "resolveNote")?
+        if core.napi.js_truthy(c.env, id)? && (core.napi.js_is_true(c.env, allow)? || core.napi.js_same(c.env, allow, c.boolean(false))?) {
+            let _ = c.method(resolve, "set", [id, allow])?
+        }
+    }
+    let create = forge_field(c, c.get(request, "userPermissions")?, "createNote")?
+    let out = c.object()?
+    c.set(out, "reply", c.boolean(!fg_yes(c, request, "discussionLocked")? && !core.napi.js_same(c.env, create, c.boolean(false))?))?
+    c.set(out, "resolve", resolve)?
+    out
+}
+
+priv fn gls_at(c: Call, position: u64, outdated: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = forge_field(c, position, "new_path")?
+    if !git_present(c, path)? { path = forge_field(c, position, "old_path")? }
+    let file = forge_word(c, position, "position_type")? == "file"
+    let new_side = file || forge_integer(c, forge_field(c, position, "new_line")?)?
+    let key = if new_side { "new_line" } else { "old_line" }
+    let line = forge_field(c, position, key)?
+    let start = forge_field(c, forge_field(c, forge_field(c, position, "line_range")?, "start")?, key)?
+    let range = !outdated && !file && forge_integer(c, start)? && !core.napi.js_same(c.env, line, start)?
+    let out = c.object()?
+    c.set(out, "path", if git_present(c, path)? { path } else { c.string("")? })?
+    c.set(out, "side", c.string(if new_side { "new" } else { "old" })?)?
+    c.set(out, "line", if !outdated && !file && git_present(c, line)? { line } else { c.null() })?
+    c.set(out, "startLine", if range { start } else { c.null() })?
+    out
+}
+
+pub fn gls_review_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let params = c.arg(0)
+    let viewer = c.get(params, "viewer")?
+    let sha = c.get(params, "headSha")?
+    let permissions = c.get(params, "permissions")?
+    let me = c.call(c.arg(1), c.undefined(), [viewer])?
+    let out = c.object()?
+    let author = forge_field(c, forge_field(c, c.get(params, "raw")?, "author")?, "username")?
+    c.set(out, "connected", c.boolean(true))?
+    c.set(out, "viewerIsAuthor", c.boolean(core.napi.js_same(c.env, author, forge_field(c, viewer, "username")?)?))?
+    c.set(out, "headSha", sha)?
+    let drafts: Vec<u64> = []
+    for note in fg_items(c, c.get(params, "drafts")?)? {
+        let row = gls_at(c, c.get(note, "position")?, false)?
+        c.set(row, "id", c.string(fg_string(c, c.get(note, "id")?)?)?)?
+        c.set(row, "body", c.get(note, "note")?)?
+        c.set(row, "author", me)?
+        drafts.push(row)
+    }
+    let draft = c.null()
+    if drafts.len() > 0 {
+        draft = c.object()?
+        c.set(draft, "id", c.string(fg_string(c, c.get(params, "number")?)?)?)?
+        c.set(draft, "body", c.string("")?)?
+        c.set(draft, "comments", core.napi.js_list(c.env, drafts)?)?
+    }
+    c.set(out, "draft", draft)?
+    let threads: Vec<u64> = []
+    let url = forge_word(c, params, "url")?
+    for discussion in fg_items(c, c.get(params, "discussions")?)? {
+        let state = gls_state(c, discussion)?
+        let first = forge_field(c, state, "first")?
+        let position = forge_field(c, first, "position")?
+        if forge_word(c, first, "type")? != "DiffNote" || !fg_plain(c, position)? { continue }
+        let old = fgx_string(c, sha)? && gls_outdated(c, position, sha)?
+        let row = gls_at(c, position, old)?
+        let id = c.get(state, "id")?
+        c.set(row, "id", id)?
+        c.set(row, "resolved", c.get(state, "resolved")?)?
+        c.set(row, "outdated", c.boolean(old))?
+        c.set(row, "canReply", c.boolean(!old && fg_yes(c, permissions, "reply")?))?
+        let can = git_present(c, permissions)? && core.napi.js_is_true(c.env, c.method(c.get(permissions, "resolve")?, "get", [id])?)?
+        c.set(row, "canResolve", c.boolean(can))?
+        let comments: Vec<u64> = []
+        for note in fg_items(c, c.get(discussion, "notes")?)? {
+            if !fg_plain(c, note)? || fg_yes(c, note, "system")? { continue }
+            let comment = c.object()?
+            let key = fg_string(c, c.get(note, "id")?)?
+            c.set(comment, "id", c.string(key)?)?
+            c.set(comment, "body", c.get(note, "body")?)?
+            c.set(comment, "createdAt", c.get(note, "created_at")?)?
+            c.set(comment, "url", c.string("$url#note_$key")?)?
+            c.set(comment, "author", c.call(c.arg(1), c.undefined(), [c.get(note, "author")?])?)?
+            comments.push(comment)
+        }
+        c.set(row, "comments", core.napi.js_list(c.env, comments)?)?
+        threads.push(row)
+    }
+    c.set(out, "threads", core.napi.js_list(c.env, threads)?)?
+    c.set(out, "truncated", c.boolean(false))?
+    out
+}
+
+priv fn gls_pair(c: Call, line: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let diff = c.get(c.arg(1), "diff")?
+    let side = if forge_word(c, c.arg(0), "side")? == "old" { "old" } else { "new" }
+    let text = if git_present(c, diff)? { fg_string(c, diff)? } else { "" }
+    let pair = c.call(c.arg(3), c.undefined(), [c.string(text)?, c.string(side)?, line])?
+    if !git_present(c, pair)? { fgt_fail(c, "This line is not in the merge request diff", 422.0, "")? }
+    pair
+}
+
+priv fn gls_lines(c: Call, row: u64, pair: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["oldLine", "newLine"] {
+        let number = c.get(pair, key)?
+        c.set(row, key, if git_present(c, number)? { number } else { c.undefined() })?
+    }
+}
+
+priv fn gls_end(c: Call, hash: str, pair: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = c.get(pair, "oldLine")?
+    let new_line = c.get(pair, "newLine")?
+    let a = fg_string(c, if git_present(c, old)? { old } else { new_line })?
+    let b = fg_string(c, if git_present(c, new_line)? { new_line } else { old })?
+    let out = c.object()?
+    c.set(out, "lineCode", c.string("${hash}_${a}_$b")?)?
+    c.set(out, "type", c.string(if core.napi.js_same(c.env, new_line, c.null())? { "old" } else { "new" })?)?
+    gls_lines(c, out, pair)?
+    out
+}
+
+pub fn gls_position(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let refs = c.arg(2)
+    c.set(out, "baseSha", c.get(refs, "base_sha")?)?
+    c.set(out, "startSha", c.get(refs, "start_sha")?)?
+    c.set(out, "headSha", c.get(refs, "head_sha")?)?
+    c.set(out, "oldPath", c.get(c.arg(1), "old_path")?)?
+    let path = c.get(c.arg(1), "new_path")?
+    c.set(out, "newPath", path)?
+    let line = c.get(c.arg(0), "line")?
+    c.set(out, "positionType", c.string(if fgx_absent(c, line)? { "file" } else { "text" })?)?
+    if fgx_absent(c, line)? { return out }
+    let end = gls_pair(c, line)?
+    gls_lines(c, out, end)?
+    let start = c.get(c.arg(0), "startLine")?
+    let range = c.undefined()
+    if !fgx_absent(c, start)? {
+        if !fgx_string(c, path)? { core.napi.js_raise(c.env, "TypeError", "Invalid diff path")? }
+        let pair = gls_pair(c, start)?
+        let hash = c.text(c.call(c.arg(4), c.undefined(), [path])?)?
+        range = c.object()?
+        c.set(range, "start", gls_end(c, hash, pair)?)?
+        c.set(range, "end", gls_end(c, hash, end)?)?
+    }
+    c.set(out, "lineRange", range)?
+    out
+}

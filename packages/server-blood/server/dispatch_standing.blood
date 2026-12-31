@@ -1,0 +1,72 @@
+namespace server
+
+priv struct StandingRead {
+    members: Set<str>
+    projection: std.json.Value
+    checkpoint: str
+    request: str
+}
+
+// Use the read side of result_owner: managed Core need not expose an HTTP
+// upstream. The nonblocking profile lock never crosses a Core exchange.
+priv fn dispatch_standing(config: Access, session: str, members: Set<str>) -> Option<(std.json.Value,str)>
+    needs { std.sys.Fs, std.os.Libc } {
+    if !config.managed || config.server_id.is_empty() || !lead_id(session) { return .None }
+    let owner = read_result_owner(config) ?? return .None
+    defer release_results(move owner)
+    if (owner.original.is_empty() && owner.receipts.is_empty()) || owner.file.fork_pending || !owner.file.quarantined.is_empty() { return .None }
+    let projection = owner.file.journal.standing(session,members)?
+    if !valid_profile_dir(config,owner.dir) { return .None }
+    let checkpoint = std.enc.hex_32(std.crypto.sha256(owner.original))
+    if !owner.receipts.is_empty() { checkpoint.push(std.enc.hex_32(std.crypto.sha256(owner.receipts))) }
+    .Some((move projection,move checkpoint))
+}
+
+priv fn roster_continue(config: Access, instance: str, generation: str, session: str, initial: std.json.Value)
+    -> Option<StandingRead> needs { std.sys.Fs, std.os.Libc } {
+    if !initial.is_object() || initial.len() != 6 || !answer_unique(initial) ||
+        field_text(initial,"instance") != instance || field_text(initial,"generation") != generation ||
+        field_text(initial,"owner") != session { return .None }
+    let slot = (initial.get("slot") ?? .Null).as_u64()?
+    let nonce = field_text(initial,"nonce")
+    let ids = initial.get("members") ?? return .None
+    if slot == 0 || slot > 4294967295 || nonce.len() != 36 || !safe_id(nonce) ||
+        !ids.is_array() || ids.len() >= 5000 { return .None }
+    let members: Set<str> = Set.new()
+    for i in 0..ids.len() {
+        let id = ids.at_view(i)?.as_str()?
+        if !lead_id(id) || id == session || !members.insert(id) { return .None }
+    }
+    let (projection,checkpoint) = dispatch_standing(config,session,members)?
+    let packet = std.json.object()
+    packet.push("kind",.Str("Roster"))
+    packet.push("instance",.Str(instance.clone()))
+    packet.push("generation",.Str(generation.clone()))
+    packet.push("session",.Str(session.clone()))
+    packet.push("slot",std.json.Value.from_u64(slot))
+    packet.push("nonce",.Str(nonce))
+    packet.push("members",ids)
+    packet.push("profile",.Str(config.profile.path.clone()))
+    packet.push("standing",projection)
+    let request = packet.finish().encode()
+    if request.len() >= 1048000 { return .None }
+    .Some(StandingRead { members, projection, checkpoint, request })
+}
+
+priv fn roster_confirm(config: Access, session: str, read: StandingRead, snapshot: std.json.Value) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if (snapshot.get("waits") ?? .Null) != (read.projection.get("waits") ?? .Null) { return false }
+    let workers = snapshot.get("workers") ?? return false
+    if !workers.is_array() || workers.len() > 5000 { return false }
+    let count: u64 = 0
+    for i in 0..workers.len() {
+        let .Some(row) = workers.at_view(i) else { return false }
+        if field_text(row,"kind") != "operator-child" || field_text(row,"parentID") != session ||
+            (row.get("archived") ?? .Null) != .Bool(false) { continue }
+        if !read.members.contains(field_text(row,"id")) { return false }
+        count += 1
+    }
+    if count != read.members.len() { return false }
+    let .Some((current,checkpoint)) = dispatch_standing(config,session,read.members) else { return false }
+    current == read.projection && checkpoint == read.checkpoint
+}

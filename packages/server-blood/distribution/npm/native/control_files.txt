@@ -1,0 +1,9 @@
+control.openPath ctl_open_path call
+control.slug ctl_slug call
+control.shotName ctl_shot_name call
+control.imagePlan ctl_image_plan call
+control.imageTarget ctl_image_target call
+control.imageFailure ctl_image_failure call
+control.imageOutput ctl_image_output call
+control.imagePaths ctl_image_paths call
+control.imageMime ctl_image_mime call

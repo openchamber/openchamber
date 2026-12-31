@@ -1,0 +1,224 @@
+namespace server
+
+priv fn model_image_mime(bytes: [u8]) -> str {
+    if bytes.len() >= 8 && bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 { return "image/png" }
+    if bytes.len() >= 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255 { return "image/jpeg" }
+    if bytes.len() >= 6 && bytes[0] == 71 && bytes[1] == 73 && bytes[2] == 70 && bytes[3] == 56 &&
+        (bytes[4] == 55 || bytes[4] == 57) && bytes[5] == 97 { return "image/gif" }
+    if bytes.len() >= 12 && bytes[0] == 82 && bytes[1] == 73 && bytes[2] == 70 && bytes[3] == 70 &&
+        bytes[8] == 87 && bytes[9] == 69 && bytes[10] == 66 && bytes[11] == 80 { return "image/webp" }
+    ""
+}
+
+priv fn image_digits(value: str) -> bool {
+    if value.is_empty() { return false }
+    for c in value.chars() { if c < 48 || c > 57 { return false } }
+    true
+}
+
+priv fn image_aspect(value: str) -> bool {
+    let parts = value.split(":")
+    if parts.len() != 2 { return false }
+    for part in parts {
+        let digits = part.split(".")
+        if digits.len() > 2 { return false }
+        for item in digits { if !image_digits(item) { return false } }
+    }
+    true
+}
+
+priv fn image_resolution(value: str) -> bool {
+    if value.len() > 8 { return false }
+    for c in value.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122) { return false }
+    }
+    true
+}
+
+priv fn image_sources(input: std.json.Value) -> Option<Vec<str>> {
+    let paths: Vec<str> = []
+    let .Some(value) = input.get_view("images") else { return .Some(paths) }
+    if value.is_str() { paths.push((value.as_str() ?? "").trim()) }
+    else {
+        if !value.is_array() || value.len() > 8 { return .None }
+        for i in 0..value.len() {
+            let item = value.at_view(i) ?? return .None
+            paths.push((item.as_str() ?? return .None).trim())
+        }
+    }
+    if paths.contains("") { return .None }
+    .Some(paths)
+}
+
+priv fn image_path(root: str, raw: str) -> Option<str> {
+    if raw.contains("\0") || raw.is_empty() { return .None }
+    let path = ocdirlock.joined(root, raw)
+    if !path.starts_with("$root/") { return .None }
+    .Some(path)
+}
+
+// Where images go when no path was requested. "" when Windows has no Temp folder.
+priv fn image_home() -> str {
+    if !(std.os.target() is .Windows) { return "/tmp/opencode/generated-images" }
+    let temp = ocdirlock.temporary()
+    if temp.is_empty() { "" } else { "$temp/opencode/generated-images" }
+}
+
+priv fn image_target(requested: str, stamp: str, index: u64, count: u64, mime: str) -> Option<str> {
+    let ext = match mime { "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", _ => "png" }
+    let suffix = if index > 0 || (requested.is_empty() && count > 1) { "-${index + 1}" } else { "" }
+    if requested.is_empty() {
+        let home = image_home()
+        return if home.is_empty() { .None } else { .Some("$home/image-$stamp$suffix.$ext") }
+    }
+    let name = std.path.file_name(requested) ?? return .None
+    let parts = name.split(".")
+    let last = parts[parts.len() - 1]
+    if parts.len() == 1 || last.len() + 1 == name.len() { return .Some("$requested$suffix.$ext") }
+    let base = requested[0..requested.len() - last.len() - 1]
+    .Some("$base$suffix.$last")
+}
+
+priv fn image_save(path: str, bytes: [u8]) -> bool needs { std.os.Libc, std.sys.Fs } {
+    let stage = agent_stage(path) ?? return false
+    let dir = agent_dir(std.path.parent(path) ?? return false) ?? return false
+    defer dir.close_quiet()
+    defer agent_discard(dir,stage)
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(stage.temp),flags,0o600) ?? return false
+    defer std.os.close_quiet(move fd)
+    stage.next = std.sys.stat_ino(fd.fstat() ?? return false)
+    std.os.write_all(fd,bytes) ?? return false
+    std.os.sync(fd) ?? return false
+    if !agent_owned(dir,stage.temp,stage.next) { return false }
+    ocdirlock.rename_at(dir, stage.temp, dir, stage.name) ?? return false
+    true
+}
+
+priv fn image_failure(call: occaller.Call, name: str, reply: std.json.Value) -> http.Response {
+    let message = field_text(reply,"message").trim()
+    if message.is_empty() { message = "Image generation failed" }
+    match field_text(reply,"_tag") {
+        "ModelNotFoundError" => {
+            while message.ends_with(".") { message = message[0..message.len() - 1].trim() }
+            call_error(call,409,"$message. If this keeps happening, ask the user to choose another image model in Settings > General > OpenChamber Tools")
+        },
+        "UnsupportedModelError" => call_error(call,409,"$name cannot generate images. Ask the user to choose an image model in Settings > General > OpenChamber Tools"),
+        "ProviderRequestError" => call_error(call,502,"The provider refused: $message"),
+        "InvalidRequestError" => call_error(call,400,message),
+        "ServiceUnavailableError" => call_error(call,503,message),
+        _ => call_error(call,502,message),
+    }
+}
+
+priv fn image_publish(call: occaller.Call, name: str, requested: str, reply: std.json.Value) -> http.Response
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let images = reply.get("images") ?? .Null
+    if images.len() == 0 { return call_error(call,502,"$name returned no image") }
+    let invalid = call_error(call,502,"Invalid image response")
+    if images.len() > 4 { return invalid }
+    let stamp = (context_iso(machine_time().to_f64()) ?? return invalid).replace(":","-").replace(".","-").replace("Z","")
+    let saved: Vec<std.json.Value> = []
+    let data: Vec<Vec<u8>> = []
+    for i in 0..images.len() {
+        let item = images.at_view(i) ?? return invalid
+        let mime = field_text(item,"mime")
+        let bytes = std.enc.base64_decode_vec(field_text(item,"data"),.Standard) ?? return invalid
+        if mime.is_empty() || model_image_mime(bytes) != mime { return invalid }
+        let file = image_target(requested,stamp,i,images.len(),mime) ?? return invalid
+        let info = std.json.object()
+        info.push("path",.Str(file))
+        info.push("mime",.Str(mime))
+        saved.push(info.finish())
+        data.push(move bytes)
+    }
+    for i in 0..saved.len() {
+        if !image_save(field_text(saved[i],"path"),data[i]) { return call_error(call,500,"Could not save generated image") }
+    }
+    let output = std.json.object()
+    output.push("model",.Str(name.clone()))
+    output.push("images",.List { items: saved.items })
+    let cost = reply.get("cost") ?? .Null
+    if cost.as_f64().is_some() { output.push("cost",cost) }
+    let tokens = reply.get("tokens") ?? .Null
+    let counts = std.json.object()
+    for key in ["input","output"] {
+        let count = tokens.get(key) ?? .Null
+        if count.as_u64().is_some() { counts.push(key,count) }
+    }
+    let usage = counts.finish()
+    if usage.len() > 0 { output.push("tokens",usage) }
+    call_data(call,output.finish())
+}
+
+priv fn model_image(call: occaller.Call, config: Access, settings: std.json.Value, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { http.Client, std.sys.Clock, std.os.Libc, std.sys.Fs } {
+    if (settings.get("agentImageToolEnabled") ?? .Null) != .Bool(true) { return call_error(call,403,"The image tool is turned off in OpenChamber settings") }
+    let name = field_text(settings,"agentImageModel").trim()
+    let choice = model_ref(name,"","settings")
+    if choice.id.is_empty() { return call_error(call,409,"No image model is chosen. Ask the user to pick one in Settings > General > OpenChamber Tools > Image model") }
+    let prompt = field_text(call.input,"prompt").trim()
+    if prompt.is_empty() { return call_error(call,400,"prompt is required") }
+    if action_units(prompt) > 8000 { return call_error(call,400,"prompt is longer than 8000 characters") }
+    let raw = call.input.get("count") ?? std.json.Value.from_u64(1)
+    let count = if raw.is_str() && image_digits(raw.as_str() ?? "") { std.num.parse_u64(raw.as_str() ?? "") ?? 0 } else { raw.as_u64() ?? 0 }
+    if count < 1 || count > 4 { return call_error(call,400,"count must be a whole number from 1 to 4") }
+    let aspect = field_text(call.input,"aspect").trim()
+    if !aspect.is_empty() && !image_aspect(aspect) { return call_error(call,400,"aspect is width:height, such as 16:9") }
+    let resolution = field_text(call.input,"resolution").trim()
+    if !image_resolution(resolution) { return call_error(call,400,"resolution is a size tier such as 1K, 2K or 4K") }
+    let paths = image_sources(call.input) ?? return call_error(call,400,"images is a list of at most 8 image file paths")
+    let requested = field_text(call.input,"path").trim()
+    let denied = call_error(call,403,"Directory not authorized")
+    if !requested.is_empty() { requested = image_path(config.root,requested) ?? return denied }
+    // Refuse before the paid request, not after it.
+    if requested.is_empty() && image_home().is_empty() { return call_error(call,500,"No temporary folder for generated images. Pass a path") }
+    let sources: Vec<std.json.Value> = []
+    for path in paths {
+        let file = image_path(config.root,path) ?? return denied
+        let bytes = ocfiles.read(config.root,file,10485760) catch { error => {
+            if error == ocfiles.Error.Missing { return call_error(call,400,"Image not found: $file") }
+            if error == ocfiles.Error.TooLarge { return call_error(call,400,"$file is larger than 10 MB") }
+            if error == ocfiles.Error.NotFile { return call_error(call,400,"Not a file: $file") }
+            return call_error(call,400,"Could not read $file")
+        } }
+        let mime = model_image_mime(bytes)
+        if mime.is_empty() { return call_error(call,400,"$file is not a PNG, JPEG, GIF or WebP image") }
+        let source = std.json.object()
+        source.push("mime",.Str(mime))
+        source.push("name",.Str(std.path.file_name(file) ?? return denied))
+        source.push("data",.Str(std.enc.base64_str(bytes,.Standard)))
+        sources.push(source.finish())
+    }
+    let request = std.json.object()
+    let model = std.json.object()
+    model.push("providerID",.Str(choice.provider.clone()))
+    model.push("id",.Str(choice.id.clone()))
+    request.push("model",model.finish())
+    request.push("prompt",.Str(prompt))
+    if !sources.is_empty() { request.push("images",.List { items: sources.items }) }
+    if count > 1 { request.push("n",std.json.Value.from_u64(count)) }
+    if !aspect.is_empty() { request.push("aspect",.Str(aspect)) }
+    if !resolution.is_empty() { request.push("resolution",.Str(resolution)) }
+    let body = request.finish().encode()
+    let until = std.sys.Clock.now() / 1000000 + 300000
+    let delays: Vec<u64> = [500,1000,2000,4000]
+    let attempt: u64 = 0
+    loop {
+        if !agent_live(config,meta,pages) || model_settings(config,reader) != .Some(settings.clone()) { return denied }
+        let now = std.sys.Clock.now() / 1000000
+        if now >= until { return call_error(call,504,"$name did not finish within 5 minutes") }
+        let (status,reply) = model_wire(config,"/api/experimental/generate/image",.Some(body.clone()),until - now)
+        let after = std.sys.Clock.now() / 1000000
+        if after >= until { return call_error(call,504,"$name did not finish within 5 minutes") }
+        if status == 200 {
+            if !agent_live(config,meta,pages) || model_settings(config,reader) != .Some(settings.clone()) { return denied }
+            return image_publish(call,name,requested,reply)
+        }
+        if status == 403 { return denied }
+        if field_text(reply,"_tag") != "ModelNotFoundError" || attempt >= delays.len() { return image_failure(call,name,reply) }
+        std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(until - after,delays[attempt]).to_i64() * 1000000 })
+        attempt += 1
+    }
+}

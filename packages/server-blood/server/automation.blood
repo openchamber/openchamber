@@ -1,0 +1,996 @@
+namespace server
+
+priv shareable extern service AutomationVM {
+    fn run(input: [u8], mut out: [u8]) -> u64 = "ocautomation_run"
+}
+
+priv fn automation_vm(request: str) -> Option<str> needs { AutomationVM } {
+    if request.is_empty() || request.len() > 33554432 { return .None }
+    let b = std.bytes.Bytes.zeroed(33554432)
+    let n = AutomationVM.run(request,mut b.slice_mut(0,33554432))
+    if n == 0 || n > b.len() { return .None }
+    try std.text.from_utf8_slice(b.view_of()[0..n])
+}
+
+priv fn automation_live(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    stopping: bool = false) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    let project = workflow_project(config)
+    automation_owner(project) && flow_guard(meta,config,pages).is_none() && (stopping || automation_enabled(project))
+}
+
+priv fn automation_owner(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    config.supervised.is_none() && config.managed && config.move_session.is_empty() && !config.token.is_empty() &&
+        !config.automation_root.path.is_empty() && fork_root(config.root) == config.automation_root
+}
+
+// Disabling execution must not prevent cancellation by a current owner.
+priv fn automation_enabled(config: Access) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let .Some(env) = config.policy else { return false }
+    let admin = env.policy()
+    if admin.policyError.is_some() || !admin.workflows.enabled { return false }
+    // Do not retain Reader's last accepted document across requests.
+    let reader = ocsettings.Reader.new(config.profile.path)
+    let snapshot = reader.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    if snapshot.settings != ocsettings.Status.Valid || (snapshot.preferences != ocsettings.Status.Missing &&
+        snapshot.preferences != ocsettings.Status.Valid) { return false }
+    let settings = std.json.Value.parse(snapshot.json) ?? return false
+    (settings.get("agentWorkflowToolEnabled") ?? .Null) == .Bool(true)
+}
+
+priv fn automation_visible(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    id: str, stopping: bool, existing: bool = true) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client } {
+    if !work_id(id) || config.upstream == 0 || config.upstream_auth.is_empty() || !work_clean(config.profile.path) { return false }
+    let pinned = config.clone()
+    if !workflow_tree(config) { pinned.session_work_root = config.automation_root.clone() }
+    provide { SessionWorkGate(pinned,meta,pages) } {
+        if workflow_tree(config) {
+            if !existing || id != config.watch_owner { return false }
+            if !stopping { return workflow_current(pinned,id) && automation_live(config,pages,meta) }
+        }
+        let response = work_read(pinned,id,if existing { "workflow.run" } else { "" })
+        if response.status != 200 || !dispatch_allowed(pinned) { return false }
+        let row = std.json.Value.parse(response.body) ?? return false
+        if workflow_tree(config) && field_text(squad_link(row),"kind") != "scheduled" { return false }
+        let time = row.get("time") ?? return false
+        if !(time.get("archived") ?? .Null).is_null() { return false }
+    }
+    automation_live(config,pages,meta,stopping)
+}
+
+priv fn automation_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45 && i > 0) { return false }
+    }
+    true
+}
+
+// Resolve each component from the pinned root. Never follow a script link,
+// a substituted parent directory or a hard link outside the checkout.
+priv fn automation_script(config: Access, name: str) -> Option<str> needs { std.os.Libc } {
+    if !automation_name(name) { return .None }
+    let root = std.os.DirFd.open_dir(config.root) ?? return .None
+    defer root.close_quiet()
+    let st = root.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if std.sys.stat_dev(st) != config.automation_root.dev || std.sys.stat_ino(st) != config.automation_root.inode { return .None }
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK
+    let first = root.open_at_bytes(std.bytes.of_str(".openchamber"),flags | std.os.o_directory(),0) ?? return .None
+    let parent = std.os.DirFd.from_raw(std.os.into_raw(move first))
+    defer parent.close_quiet()
+    let second = parent.open_at_bytes(std.bytes.of_str("workflows"),flags | std.os.o_directory(),0) ?? return .None
+    let folder = std.os.DirFd.from_raw(std.os.into_raw(move second))
+    defer folder.close_quiet()
+    automation_text(folder,"$name.js")
+}
+
+priv fn automation_text(folder: std.os.DirFd, file: str) -> Option<str> needs { std.os.Libc } {
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK
+    let fd = folder.open_at_bytes(std.bytes.of_str(file),flags,0) ?? return .None
+    defer std.os.close_quiet(move fd)
+    let stat = fd.fstat() ?? return .None
+    let info = std.sys.stat_meta(stat)
+    if info.kind != .File || info.len == 0 || info.len > 1048576 || std.sys.stat_nlink(stat) != 1 { return .None }
+    let bytes = std.bytes.Bytes.zeroed(info.len+1)
+    let n: u64 = 0
+    while n <= info.len {
+        let got = fd.read(mut bytes.slice_mut(n,info.len+1)) ?? return .None
+        if got == 0 { break }
+        n += got
+    }
+    if n != info.len { return .None }
+    try std.text.from_utf8_slice(bytes.view_of()[0..n])
+}
+
+// Only diagnose the local origin. A matching remote grants no write access.
+priv fn automation_github_origin(config: Access) -> bool needs { std.os.Libc } {
+    let root = std.os.DirFd.open_dir(config.root) ?? return false
+    defer root.close_quiet()
+    let st = root.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    if std.sys.stat_dev(st) != config.automation_root.dev || std.sys.stat_ino(st) != config.automation_root.inode { return false }
+    let admin = root.open_dir_at_nofollow(".git") ?? return false
+    defer admin.close_quiet()
+    let raw = automation_text(admin,"config") ?? return false
+    let urls = fetch_config(raw) ?? return false
+    let url = urls.lookup("origin") ?? return false
+    let parts = url.split("/")
+    if !url.starts_with("https://github.com/") || parts.len() != 5 || !scm_project_part(parts[3]) { return false }
+    let repo = parts[4]
+    if repo.ends_with(".git") { return scm_project_part(repo[0..repo.len()-4]) }
+    scm_project_part(repo)
+}
+
+priv fn automation_run(config: Access, id: str) -> Option<std.json.Value> needs { std.os.Libc } {
+    if !safe_id(id) || !id.starts_with("wf_") || id.len() < 11 || id.len() > 43 { return .None }
+    let dir = std.os.DirFd.open_dir("${config.profile.path}/workflow-runs-native") ?? return .None
+    defer dir.close_quiet()
+    let row = std.json.Value.parse(result_raw(dir,"$id.json")?) ?? return .None
+    if field_text(row,"id") != id || field_text(row,"format") != "ocflow-2" ||
+        field_text(row,"directory") != config.root || !work_id(field_text(row,"owner")) { return .None }
+    .Some(move row)
+}
+
+// Only the live session mutation that committed this message may send it.
+// Direct deliveries have no parent; a journal read is never a send grant.
+priv fn automation_report(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    scope: ocflow.Scope, id: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client } {
+    if scope.trusted || scope.worker || scope.lead || scope.directory != config.root || !work_id(scope.session) ||
+        scope.saved_name == "" || scope.source == "" || !scope.message.starts_with("msg_") { return }
+    let host = scope.clone()
+    host.caller = "host"
+    let request = std.json.object()
+    request.push("runId",.Str(id.clone()))
+    let post = ocflow.complete(config.profile.path,host,"report",request.finish(),ocflow.Frame {})
+    if post.status != 200 { return }
+    let doc = std.json.Value.parse(post.body) ?? return
+    if field_text(doc,"id") != scope.message || !automation_visible(config,pages,meta,scope.session,false) ||
+        (automation_script(config,scope.saved_name) ?? return) != scope.source { return }
+    let sent = execute(config,"/api/session/${scope.session}/synthetic",.Some(move post.body)) ?? return
+    if sent.status == 409 {
+        if !timer_history(config,scope.session,scope.message,"synthetic",doc) { return }
+    } else if sent.status < 200 || sent.status >= 300 { return }
+    let ack = std.json.object()
+    ack.push("runId",.Str(id.clone()))
+    ack.push("id",.Str(scope.message.clone()))
+    ack.push("status",std.json.Value.from_u64(sent.status.to_u64()))
+    let _ = ocflow.complete(config.profile.path,host,"ack",ack.finish(),ocflow.Frame {})
+}
+
+priv layer OwnerFlows(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta): FlowHost
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client, AutomationVM } {
+    fn resolve(action: str, run: str, session: str, name: str) -> Option<ocflow.Scope> {
+        let stopping = action == "stop"
+        if action == "webhook" || !automation_live(config,pages,meta,stopping) { return .None }
+        let owner = session.clone()
+        let saved = name.clone()
+        let source = ""
+        if action != "list" && action != "start" {
+            let .Some(row) = automation_run(config,run) else {
+                if workflow_tree(config) || session != "" || (action != "answer" && action != "tick" && action != "detail" &&
+                    action != "agent" && action != "stop") { return .None }
+                let event = event_continuation(config,run,true)?
+                return .Some(ocflow.Scope { caller:if action == "tick" { "host" } else { "ui" },
+                    directory:config.root.clone(),session:"",allowed:true,enabled:!stopping,policy:!stopping,
+                    auto:"never",worker:false,lead:false,now:0,fresh:run.clone(),message:"",trusted:true,
+                    saved_name:field_text(event,"saved"),source:field_text(event,"script"),catalog:"[]",approvals:[],machines:[] })
+            }
+            owner = field_text(row,"owner")
+            saved = field_text(row,"saved")
+            if workflow_tree(config) && !workflow_bound(config,row) { return .None }
+            if session != "" && session != owner { return .None }
+            if !stopping && action != "delete" {
+                source = field_text(row,"script")
+                if saved == "" {
+                    if !ocflow.inline_round(row) && !workflow_bound(config,row) { return .None }
+                } else if workflow_script(config,saved)? != source { return .None }
+            }
+        }
+        if (action != "list" || owner != "") && !automation_visible(config,pages,meta,owner,stopping,action != "start") { return .None }
+        if action == "start" { source = automation_script(config,saved)? }
+        .Some(ocflow.Scope { caller: if action == "tick" { "host" } else { "ui" },
+            directory: config.root.clone(), session: move owner, allowed: true, enabled: !stopping, policy: !stopping,
+            auto: "never", worker: false, lead: false, now: 0, fresh: "", message: "", saved_name: move saved,
+            source: move source, catalog: "[]", approvals: [], machines: [] })
+    }
+    fn interpret(request: str) -> Option<str> {
+        if !automation_live(config,pages,meta) { return .None }
+        automation_vm(request)
+    }
+    fn committed(scope: ocflow.Scope, action: str, id: str, event: str) {
+        if action == "delete" {
+            let runs = std.os.DirFd.open_dir("${config.profile.path}/workflow-runs-native") ?? return
+            defer runs.close_quiet()
+            runs.unlink_at("$id.pending",0) ?? ()
+            runs.unlink_at("$id.done",0) ?? ()
+        }
+        if action == "start" || action == "rerun" || action == "approve" || action == "resume" {
+            let _ = workflow_admit(config,id,scope.session)
+        }
+        if event != "" { local_page_events(pages,[event.clone()]) }
+        if !workflow_tree(config) && (action == "tick" || action == "answer") {
+            automation_report(config,pages,meta,scope,id)
+        }
+        if action == "webhook" && meta.route_id == 331 && scope.fresh == id && event != "" {
+            provide { DeliveryLease(config,pages,meta), ClockVM } {
+                let next = automation_consume(config,scope,id,event)
+                if next != "" { local_page_events(pages,[next]) }
+            }
+        }
+    }
+}
+
+// Only a live scheduled session or a locally admitted journal can select a
+// checkout. A directory supplied by the browser never grants tree access.
+priv fn workflow_card_tree(project:Access,req:http.Request) -> Option<Access>
+    needs { std.sys.Fs,std.os.Libc,http.Client } {
+    let action = flow_action(req)
+    if action == "list" {
+        let query = std.text.from_utf8_slice(req.query()) ?? return .None
+        let pairs = request_query(query) ?? return .None
+        for (key,value) in pairs {
+            if key != "sessionId" { continue }
+            let id = value.trim()
+            if !id.starts_with("ses_") || !loop_tree_leaf(id[4..id.len()]) { return .None }
+            let session = move_read(project,"/$id")?
+            if field_text(session,"id") != id || field_text(squad_link(session),"kind") != "scheduled" { return .None }
+            return workflow_checkout(project,id,field_text(queue_value(session,"location"),"directory"))
+        }
+        return .None
+    }
+    if action == "start" || action == "" { return .None }
+    let id = req.param(0) ?? return .None
+    if !workflow_file_id(id) { return .None }
+    let runs = std.os.DirFd.open_dir("${project.profile.path}/workflow-runs-native") ?? return .None
+    defer runs.close_quiet()
+    let row = std.json.Value.parse(result_raw(runs,"$id.json")?) ?? return .None
+    let path = field_text(row,"directory")
+    if path == project.root || field_text(row,"id") != id { return .None }
+    let child = workflow_checkout(project,field_text(row,"owner"),path)?
+    if !workflow_bound(child,row) { return .None }
+    .Some(child)
+}
+
+priv fn automation_http(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, flows: std.sync.Mutex<FlowOwner>, mut channel: HookOwner, zone: str)
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client, AutomationVM } {
+    if config.supervised.is_some() { return problem(404,"Not found") }
+    let denied = problem(403,"Workflow access denied")
+    let stopping = flow_action(req) == "stop"
+    if !automation_live(config,pages,meta,stopping) { return denied }
+    let failure = problem(503,"Workflow profile unavailable")
+    let pinned = ocdirlock.pin(config.profile.path) ?? return failure
+    // A worker can finish while its card is loading. Let the UI read the
+    // committed state instead of failing a concurrent refresh with 503.
+    let held = ocdirlock.hold(move pinned,flow_route(meta.route_id)) ?? return failure
+    defer held.close_quiet()
+    let st = held.dir.borrow().fstat() ?? return failure
+    if std.sys.stat_dev(st) != config.profile.dev || std.sys.stat_ino(st) != config.profile.inode { return failure }
+    if meta.route_id == 331 {
+        let response: Option<http.Response> = provide { OwnerFlows(config,pages,meta) } {
+            flows.with { mut owner =>
+                if owner.profile != "" && owner.profile != config.profile.path { return .None }
+                owner.profile = config.profile.path.clone()
+                automation_delivery(req,config,pages,meta,mut channel)
+            }
+        }
+        let .Some(reply) = response else { return denied }
+        if !automation_live(config,pages,meta) || (reply.status < 300 && automation_blocked(config)) { return denied }
+        return move reply
+    }
+    if flow_route(meta.route_id) {
+        let journal = "${config.profile.path}/workflow-runs-native"
+        if !(std.sys.Fs.exists(journal) ?? return failure) {
+            if meta.route_id != 327 && meta.route_id != 321 &&
+                private_directory("${config.profile.path}/workflow-runs").path == "" { return problem(404,"No workflow run") }
+            std.sys.Fs.create_dir_mode(journal,0o700) ?? return failure
+        }
+        if private_directory(journal).path == "" { return failure }
+        if workflow_card_tree(config,req) is .Some(tree) {
+            provide { OwnerFlows(tree,pages,meta) } {
+                let response = flows.with { mut owner => flow_request(req,meta,tree,pages,mut owner) }
+                if !automation_live(tree,pages,meta,stopping) { return denied }
+                return move response
+            }
+        }
+        if !stopping && meta.route_id != 327 {
+            if flow_input(req,flow_action(req),config.root) is .Ok(query) {
+                if workflow_pauses(config,pages,meta,query) is .Some(response) { return move response }
+            }
+        }
+    }
+    let local_clock = if meta.route_id == 332 && config.writer_pin.path == "schedule.lock" && writer_current(config) {
+        let fields = request_headers(req) ?? return denied
+        let owner = authorized(fields,config.token) && fields.get("cookie").is_none()
+        let browser = config.web_session && fields.get("authorization").is_none() && fields.get("cookie").is_some()
+        (owner || browser) && config.satellite.is_empty()
+    } else { false }
+    provide { OwnerFlows(config,pages,meta), OwnerHooks(config,pages,meta,zone,local_clock) } {
+        let response = if hook_route(meta.route_id) { hook_request(req,meta,config,pages,flows,mut channel) }
+            else { flows.with { mut owner => flow_request(req,meta,config,pages,mut owner) } }
+        if !automation_live(config,pages,meta,stopping) { return denied }
+        move response
+    }
+}
+
+priv struct AutomationFile {
+    directory: str
+    name: str
+    fingerprint: str
+    catalog: std.json.Value
+}
+
+// The public policy omits the private allowWebhooks override.
+priv fn automation_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    let .Some(env) = config.policy else { return true }
+    let policy = env.policy()
+    policy.enterpriseMode || policy.policyError.is_some() || !config.satellite.is_empty()
+}
+
+priv fn automation_delivery(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    meta: http.RequestMeta, mut channel: HookOwner)
+    -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, FlowHost } {
+    if req.query().len != 0 { return .None }
+    let id = req.param(0) ?? return .None
+    let headers = request_headers(req)?
+    if (std.text.from_utf8_slice(req.path()) ?? "") != "/api/hooks/$id" { return .None }
+    automation_accept(id,headers,req.body_bytes(),false,machine_time(),config,pages,meta,mut channel)
+}
+
+// Direct and collected deliveries share every check. A collected one stops
+// before the start effect and leaves the hook log to its own journal.
+priv fn automation_accept(id: str, headers: http.ClientHeaders, bytes: [u8], collected: bool, received_at: u64, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta, mut channel: HookOwner)
+    -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, FlowHost } {
+    if channel.retired { return .None }
+    for h in headers.entries() {
+        if headers.get_all(h.name).len() != 1 { return .None }
+    }
+    let scope = ochook.Scope { caller: "direct", directory: "", allowed: true, enabled: true,
+        blocked: automation_blocked(config), ready: true }
+    let evidence = std.json.object()
+    evidence.push("length",std.json.Value.from_u64(bytes.len))
+    if scope.blocked || id.len() != 22 || bytes.len > 1048576 { return automation_outcome(scope,move evidence) }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .None }
+    let raw = result_raw(dir,"workflow-webhooks.json")?
+    if raw == "" { return automation_outcome(scope,move evidence) }
+    let rows = automation_store(raw,"hooks")?
+    let name = ""
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        if !std.crypto.ct_eq(field_text(row,"id"),id) { continue }
+        if name != "" || field_text(row,"directory") != config.root { return .None }
+        name = field_text(row,"name")
+    }
+    if name == "" { return automation_outcome(scope,move evidence) }
+    if !automation_name(name) { return .None }
+    let p = AutomationFile { directory: config.root.clone(), name: name.clone(), fingerprint: "", catalog: .Null }
+    let hook = automation_row(raw,"hooks",p)?
+    if !std.crypto.ct_eq(field_text(hook,"id"),id) { return automation_outcome(scope,move evidence) }
+    let now = machine_time()
+    let count = webhook_count(mut channel,id,now)
+    evidence.push("known",.Bool(true))
+    evidence.push("count",std.json.Value.from_u64(count))
+    if count > 60 { return automation_answer(config,dir,raw,hook,collected,scope,move evidence,now) }
+    let approvals = result_raw(dir,"workflow-triggers.json")?
+    let rule_row = automation_row(approvals,"workflows",p)?
+    if !automation_direct_rule(rule_row) { return .None }
+    let approved = field_text(rule_row,"approved")
+    if approved == "" { return automation_answer(config,dir,raw,hook,collected,scope,move evidence,now) }
+    evidence.push("approved",.Str(approved.clone()))
+    let script = automation_script(config,name) ?? ""
+    if script == "" || approved != std.enc.hex_32(std.crypto.sha256(script)) {
+        return automation_answer(config,dir,raw,hook,collected,scope,move evidence,now)
+    }
+    evidence.push("script",.Str(script.clone()))
+    let file = automation_file(config,name,true)?
+    if file.name != name || file.fingerprint != approved ||
+        result_raw(dir,"workflow-webhooks.json")? != raw ||
+        result_raw(dir,"workflow-triggers.json")? != approvals ||
+        !automation_live(config,pages,meta) || automation_blocked(config) { return .None }
+    let rules = file.catalog.get("triggers") ?? return .None
+    let .Some(index) = webhook_index(rules) else {
+        evidence.push("verified",.Bool(false))
+        return automation_answer(config,dir,raw,hook,collected,scope,move evidence,now)
+    }
+    let rule = rules.at(index) ?? return .None
+    let provider = field_text(rule,"webhook")
+    let body = webhook_body(headers,bytes)?
+    let refusal = webhook_verify(provider,field_text(hook,"secret"),headers,bytes,body,received_at)
+    evidence.push("provider",.Bool(true))
+    evidence.push("verified",.Bool(refusal == ""))
+    if refusal != "" {
+        evidence.push("refusal",.Str(move refusal))
+        return automation_answer(config,dir,raw,hook,collected,scope,move evidence,now)
+    }
+    let info = webhook_facts(rule,headers,body)
+    if info.ping {
+        evidence.push("ping",.Bool(true))
+        return automation_answer(config,dir,raw,hook,collected,scope,move evidence,now,info)
+    }
+    let event = info.event
+    let action = info.action
+    let delivery = info.delivery
+    let events = rule.get("events") ?? .Null
+    let matched = events.len() == 0
+    for i in 0..events.len() {
+        let label = (events.at(i) ?? return .None).as_str()?
+        if event != "" && (label == event || (action != "" && label == "$event.$action")) { matched = true }
+    }
+    // Rotation starts a new deduplication window. Never expose the address
+    // or an invented provider delivery ID to the script.
+    let receipt = if delivery == "" { "local:${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}" }
+        else { ocflow.delivery_key(id,delivery) }
+    let grant = ocflow.Scope { caller: "host", session: "", directory: config.root.clone(), allowed: true,
+        enabled: true, policy: true, auto: "never", lead: false, worker: false, now,
+        fresh: "wf_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}", message: "",
+        saved_name: name.clone(), source: script.clone(), catalog: "[]", approvals: [], machines: [],
+        trusted: true, delivery_id: move receipt }
+    let journal = "${config.profile.path}/workflow-runs-native"
+    if !(std.sys.Fs.exists(journal) ?? return .None) {
+        dir.mkdir_at_bytes(std.bytes.of_str("workflow-runs-native"),0o700) ?? return .None
+        dir.sync() ?? return .None
+    }
+    if private_directory(journal).path == "" { return .None }
+    let slot = ocflow.trigger_slot(config.profile.path,grant)?
+    if slot.notification != "" && !collected {
+        let pending = grant.clone()
+        pending.delivery_id = slot.delivery.clone()
+        if !automation_live(config,pages,meta) || automation_blocked(config) ||
+            automation_script(config,name)? != script || result_raw(dir,"workflow-webhooks.json")? != raw ||
+            result_raw(dir,"workflow-triggers.json")? != approvals ||
+            !automation_offer(config,dir,pending,slot.pending,slot.notification) { return .None }
+        slot = ocflow.trigger_slot(config.profile.path,grant)?
+    }
+    let waiting = automation_queue(rule_row)?
+    let queued = false
+    for item in waiting {
+        let id_key = field_text(item,"id")
+        if id_key == grant.delivery_id || (delivery != "" && id_key == delivery) { queued = true }
+    }
+    let prior = ((hook.get("seen") ?? .Null).get(delivery) ?? .Null).as_u64() ?? 0
+    evidence.push("seen",.Bool(slot.id != "" || queued || (prior > 0 && prior > now - 604800000)))
+    evidence.push("matches",.Bool(matched))
+    evidence.push("own",.Bool(info.own))
+    let facts = evidence.finish()
+    let reply = ochook.apply(scope,"direct",facts,ocflow.Frame {})
+    if reply.effect == "fire" {
+        if collected { return .Some(json(503,r#"{"ok":false,"outcome":"held"}"#)) }
+        let payload = automation_payload(grant,headers,body,info,provider)?
+        let start = webhook_input(config,grant,rule,payload,field_text(hook,"key"),index)?
+        let limit = queue_value(file.catalog,"concurrency").as_u64() ?? 1
+        let slots = HeldSlots { open: event_open(config,name)?, limit }
+        let fired = std.json.Value.Null
+        if slots.open < slots.limit {
+            let saved: ocflow.Reply = provide { DeliveryLease(config,pages,meta), ClockVM } {
+                webhook_start(config,dir,raw,approvals,grant,start)?
+            }
+            if saved.status != 200 || !automation_offer(config,dir,grant,grant.fresh,saved.event) { return .None }
+            fired = squad_fields([("outcome",.Str("started")),("runId",.Str(grant.fresh.clone()))])
+        } else {
+            if !automation_live(config,pages,meta) || automation_blocked(config) ||
+                automation_script(config,name)? != script || result_raw(dir,"workflow-webhooks.json")? != raw { return .None }
+            fired = webhook_queue(config,dir,approvals,rule_row,grant,payload,index,slots)?
+        }
+        reply = ochook.apply(scope,"direct",service_replace(facts,"fired",.Some(move fired)),ocflow.Frame {})
+    }
+    if reply.effect != "" { return .None }
+    if !collected {
+        let response = std.json.Value.parse(reply.body) ?? return .None
+        let outcome = field_text(response,"outcome")
+        let next = automation_record(raw,hook,now,info,response)?
+        if !checkpoint(dir,config,"workflow-webhooks.json",raw,next) && outcome == "filtered" { return .None }
+        if outcome == "started" {
+            let fire = service_replace(service_replace(response,"ok",.None),"index",.Some(std.json.Value.from_u64(index)))
+            fire = service_replace(fire,"at",.Some(std.json.Value.from_u64(now)))
+            let updated = service_replace(rule_row,"lastFire",.Some(move fire))
+            if automation_upsert(approvals,"workflows",updated) is .Some(state) {
+                let _ = checkpoint(dir,config,"workflow-triggers.json",approvals,state)
+            }
+        }
+    }
+    .Some(json(reply.status,move reply.body))
+}
+
+priv fn automation_payload(s: ocflow.Scope, headers: http.ClientHeaders, body: std.json.Value, info: WebhookFacts,
+    provider: str) -> Option<std.json.Value> {
+    let clean = std.json.object()
+    for h in headers.entries() {
+        let name = std.text.ascii_lower_str(h.name)
+        if name.contains("signature") || name.contains("token") || name.contains("secret") ||
+            name.contains("authorization") || name.contains("cookie") || name.contains("api-key") || name.contains("password") { continue }
+        if headers.get_all(name).len() != 1 { return .None }
+        clean.push(name,.Str((headers.get(name) ?? return .None).clone()))
+    }
+    let payload = std.json.object()
+    payload.push("kind",.Str("webhook"))
+    payload.push("provider",.Str(provider.clone()))
+    payload.push("via",.Str("direct"))
+    payload.push("event",if info.event == "" { .Null } else { .Str(info.event.clone()) })
+    payload.push("action",if info.action == "" { .Null } else { .Str(info.action.clone()) })
+    payload.push("deliveryId",if info.delivery == "" { .Null } else { .Str(info.delivery.clone()) })
+    payload.push("receivedAt",.Str(context_iso(s.now.to_f64())?))
+    payload.push("headers",clean.finish())
+    payload.push("body",body)
+    .Some(payload.finish())
+}
+
+// The approved rule or the administrator's policy limits the agents, never
+// the delivery itself. A missing policy reader counts as the stricter answer.
+priv fn webhook_read_only(config: Access, rule: std.json.Value) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    let .Some(env) = config.policy else { return true }
+    queue_flag(rule,"readOnly") || env.policy().workflows.webhooksReadOnly
+}
+
+priv fn webhook_input(config: Access, s: ocflow.Scope, rule: std.json.Value, payload: std.json.Value, key: str, index: u64)
+    -> Option<std.json.Value> needs { std.sys.Fs, occapabilities.Idna } {
+    let trigger = std.json.Value.parse("{\"kind\":\"webhook\",\"index\":$index,\"key\":${std.json.encode(key)}}") ?? return .None
+    .Some(squad_fields([("args",squad_fields([("trigger",payload.clone())])),("directory",.Str(s.directory.clone())),
+        ("savedName",.Str(s.saved_name.clone())),("script",.Str(s.source.clone())),
+        ("readOnly",.Bool(webhook_read_only(config,rule))),("argsLimit",std.json.Value.from_u64(3000000)),("trigger",trigger)]))
+}
+
+// The local executor cannot infer authority from a newer record shape or
+// jump a queue it cannot read.
+priv fn automation_direct_rule(row: std.json.Value) -> bool {
+    let extra: u64 = if row.get_view("localClock").is_some() { 1 } else { 0 }
+    if row.get_view("lastFire").is_some() { extra += 1 }
+    row.len() == 0 || (row.len() == 5 + extra && automation_queue(row).is_some())
+}
+
+priv fn automation_generation(hook: std.json.Value, grant: ocflow.Scope) -> str {
+    let identity: Vec<str> = [grant.directory.clone(),grant.saved_name.clone(),grant.delivery_id.clone(),
+        field_text(hook,"id"),field_text(hook,"secret"),(hook.get("createdAt") ?? .Null).encode()]
+    std.enc.hex_32(std.crypto.sha256(std.json.encode(identity)))
+}
+
+priv fn automation_seal(config: Access, hook: std.json.Value, grant: ocflow.Scope, digest: str) -> str {
+    let pins = "${config.profile.dev}:${config.profile.inode}:${config.automation_root.dev}:${config.automation_root.inode}"
+    let message = "ocflow-start-v2:$pins:${automation_generation(hook,grant)}:$digest"
+    let mac = std.bytes.Bytes.zeroed(32)
+    let secret = field_text(hook,"secret")
+    std.crypto.hmac_sha256_into(if secret == "" { field_text(hook,"id") } else { secret },message,mut mac.slice_mut(0,32))
+    "v2:${std.enc.hex_str(mac.view_of())}"
+}
+
+// An offer is only a wakeup. The claim fences the uncertain interval
+// between starting the interpreter and committing its terminal result.
+priv fn automation_offer(config: Access, dir: std.os.DirFd, grant: ocflow.Scope, id: str, notification: str)
+    -> bool needs { std.sys.Fs, std.os.Libc, FlowHost } {
+    let runs = dir.open_dir_at_nofollow("workflow-runs-native") ?? return false
+    defer runs.close_quiet()
+    let marker = "$id.offer"
+    let prior = result_raw(runs,marker) ?? return false
+    if prior != "" && prior != id { return false }
+    let claim = result_raw(runs,"$id.claim") ?? return false
+    if claim != "" { return claim == id }
+    let fd = runs.open_at_bytes(std.bytes.of_str("$id.json"),std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(),0) ?? return false
+    defer std.os.close_quiet(move fd)
+    std.os.sync(fd) ?? return false
+    runs.sync() ?? return false
+    dir.sync() ?? return false
+    if prior == "" && !checkpoint(runs,config,marker,"",id) { return false }
+    let original = grant.clone()
+    original.fresh = id.clone()
+    FlowHost.committed(original,"webhook",id,notification)
+    true
+}
+
+priv fn automation_answer(config: Access, dir: std.os.DirFd, raw: str, hook: std.json.Value, collected: bool,
+    scope: ochook.Scope, move evidence: std.json.ObjectBuilder, now: u64, info: WebhookFacts = WebhookFacts {})
+    -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
+    let reply = ochook.apply(scope,"direct",evidence.finish(),ocflow.Frame {})
+    if reply.effect != "" { return .None }
+    if !collected {
+        let next = automation_record(raw,hook,now,info,std.json.Value.parse(reply.body) ?? return .None)?
+        let _ = checkpoint(dir,config,"workflow-webhooks.json",raw,next)
+    }
+    .Some(json(reply.status,move reply.body))
+}
+
+priv fn automation_record(raw: str, hook: std.json.Value, now: u64, info: WebhookFacts, reply: std.json.Value) -> Option<str> {
+    let outcome = field_text(reply,"outcome")
+    let mark = if outcome == "started" || outcome == "queued" || outcome == "filtered" { info.delivery.clone() } else { "" }
+    let .Object { keys, values } = hook.get("seen") ?? .Null else { return .None }
+    let seen = std.json.object()
+    for i in 0..keys.len() {
+        let at = values.get(i).as_u64()?
+        if keys.get(i) != mark && i + 9999 >= keys.len() && at > now - 604800000 {
+            seen.push(keys.get(i),values.get(i))
+        }
+    }
+    if mark != "" { seen.push(mark,std.json.Value.from_u64(now)) }
+    let log = hook.get("log") ?? return .None
+    let rows: Vec<str> = []
+    for i in 0..log.len() {
+        if i + 19 >= log.len() { rows.push((log.at(i) ?? return .None).encode()) }
+    }
+    let entry = std.json.object()
+    entry.push("at",std.json.Value.from_u64(now))
+    entry.push("via",.Str("direct"))
+    if info.event != "" { entry.push("event",.Str(if info.action == "" { info.event.clone() } else { "${info.event}.${info.action}" })) }
+    if info.delivery != "" { entry.push("deliveryId",.Str(info.delivery.clone())) }
+    for key in ["outcome","runId","reason"] {
+        if reply.get_view(key) is .Some(v) { entry.push(key,v.clone()) }
+    }
+    rows.push(entry.finish().encode())
+    let history = std.json.Value.parse("[${std.text.join(rows,",")}]") ?? return .None
+    let next = service_replace(service_replace(hook,"seen",.Some(seen.finish())),"log",.Some(move history))
+    automation_upsert(raw,"hooks",next)
+}
+
+priv fn automation_outcome(scope: ochook.Scope, move evidence: std.json.ObjectBuilder)
+    -> Option<http.Response> needs { std.sys.Fs } {
+    let reply = ochook.apply(scope,"direct",evidence.finish(),ocflow.Frame {})
+    if reply.effect != "" { return .None }
+    .Some(json(reply.status,move reply.body))
+}
+
+priv fn automation_names(config: Access) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let path = "${config.root}/.openchamber/workflows"
+    for folder in ["${config.root}/.openchamber",path.clone()] {
+        let info = std.sys.Fs.lstat(folder) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return .Some([]),
+            std.sys.IoError { .. } => return .None,
+        }
+        if !(info.kind is .Dir) { return .None }
+    }
+    let files: Vec<str> = []
+    for entry in (std.sys.Fs.list(path) ?? return .None) {
+        if entry.name.ends_with(".js") && entry.name.len() > 3 &&
+            automation_name(entry.name[0..entry.name.len()-3]) { files.push(entry.name.clone()) }
+    }
+    // saved.list sorts filenames before stripping the extension.
+    files.sort()
+    .Some(move files)
+}
+
+priv fn automation_file(config: Access, name: str, listing: bool = false) -> Option<AutomationFile> needs { std.os.Libc, AutomationVM } {
+    let source = automation_script(config,name)?
+    let raw = automation_vm("{\"op\":\"check\",\"script\":${std.json.encode(source)}}")?
+    let catalog = std.json.Value.parse(raw) ?? return .None
+    if field_text(catalog,"kind") != "compiled" || field_text(catalog,"name") != name ||
+        automation_script(config,name)? != source { return .None }
+    let rules = catalog.get("triggers") ?? return .None
+    if !rules.is_array() || (rules.len() == 0 && !listing) { return .None }
+    if !listing && webhook_index(rules).is_none() { return .None }
+    .Some(AutomationFile { directory: config.root.clone(), name: name.clone(),
+        fingerprint: std.enc.hex_32(std.crypto.sha256(source)), catalog: move catalog })
+}
+
+priv layer OwnerHooks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta, zone: str, local_clock: bool): HookHost
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM } {
+    fn exchange(request: str) -> Option<str> {
+        let message = std.json.Value.parse(request) ?? return .None
+        let action = field_text(message,"action")
+        let live = automation_live(config,pages,meta)
+        if action != "" {
+            let scope = ochook.Scope { caller: "ui", directory: config.root.clone(), allowed: live && action != "direct",
+                enabled: live, blocked: automation_blocked(config), ready: live }
+            return .Some(std.json.encode(HookEvidence { scope, input: std.json.object().finish() }))
+        }
+        let decision = std.json.decode<ochook.Reply>(request) ?? return .None
+        if !live { return automation_denied() }
+        if decision.status != 0 { return automation_reply(decision.status,decision.body) }
+        if decision.effect == "github" {
+            let body = std.json.Value.parse(decision.body) ?? return automation_denied()
+            let name = field_text(body,"name")
+            if automation_blocked(config) || !automation_name(name) ||
+                field_text(body,"directory") != config.root { return automation_denied() }
+            let dir = std.os.DirFd.open_dir(config.profile.path) ?? return automation_denied()
+            defer dir.close_quiet()
+            if !writer_dir(config,dir) { return automation_denied() }
+            let raw = result_raw(dir,"workflow-webhooks.json") ?? return automation_denied()
+            if raw == "" {
+                let reason = "$name has no webhook on this machine yet: turn it on in the Workflows panel first"
+                return automation_reply(404,"{\"error\":${std.json.encode(reason)}}")
+            }
+        }
+        let body = std.json.Value.parse(decision.body) ?? return automation_denied()
+        if decision.effect == "saved" {
+            if automation_saved(config,pages,meta,body,zone) is .Some(result) { return .Some(move result) }
+            return automation_denied()
+        }
+        let name = field_text(body,"name")
+        if !automation_name(name) { return automation_denied() }
+        let disabling = decision.effect == "triggers" && (body.get("enabled") ?? .Null) == .Bool(false)
+        // Revocation cannot depend on recompiling a changed or deleted file.
+        let file = if disabling {
+            AutomationFile { directory: config.root.clone(), name, fingerprint: "", catalog: .Null }
+        } else { automation_file(config,name,local_clock && decision.effect == "triggers") ?? return automation_denied() }
+        if !local_clock && decision.effect == "triggers" && !disabling &&
+            (file.catalog.get("triggers") ?? .Null).len() > 1 { return automation_denied() }
+        if !automation_live(config,pages,meta) { return automation_denied() }
+        if automation_effect(config,pages,meta,file,decision,zone) is .Some(result) { return .Some(move result) }
+        automation_denied()
+    }
+}
+
+priv fn automation_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    admitted: ocflow.Scope, id: str) needs { FlowHost, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let frame = ocflow.Frame {}
+    let input = std.json.Value.parse("{\"runId\":${std.json.encode(id)}}") ?? return
+    for _ in 0..2 {
+        let .Some(s) = FlowHost.resolve("tick",id,admitted.session,"") else { return }
+        if s.caller != "host" || !s.allowed || !s.enabled || !s.policy || s.worker || s.lead || s.trusted ||
+            s.directory != config.root || s.session != admitted.session || s.source != admitted.source ||
+            flow_guard(meta,config,pages).is_some() { return }
+        s.now = machine_time()
+        s.message = admitted.message.clone()
+        let result = ocflow.complete(config.profile.path,s,"tick",input,frame)
+        if result.vm == "" {
+            if result.status == 200 { FlowHost.committed(s,"tick",id,result.event) }
+            return
+        }
+        if frame.request != "" { return }
+        let .Some(response) = FlowHost.interpret(result.vm) else { return }
+        frame = ocflow.Frame { request: move result.vm, response: move response }
+    }
+}
+
+priv fn automation_reply(status: u16, body: str) -> Option<str> {
+    let doc = std.json.Value.parse(body) ?? return .None
+    .Some(std.json.encode(HookResult { status, body: move doc }))
+}
+
+priv fn automation_denied() -> Option<str> {
+    automation_reply(403,r#"{"error":"Workflow access denied"}"#)
+}
+
+// Index by the persisted identity. No directory in a row is ever used to open a file.
+priv fn automation_store(raw: str, table: str) -> Option<std.json.Value> {
+    if raw == "" { return try std.json.Value.parse("[]") }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let rows = doc.get(table) ?? return .None
+    if !rows.is_array() || doc.len() != 2 || (doc.get("version") ?? .Null).as_u64() != .Some(1) { return .None }
+    let keys: Set<str> = Set.new()
+    let ids: Set<str> = Set.new()
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .None }
+        let directory = field_text(row,"directory")
+        let name = field_text(row,"name")
+        let digest = std.enc.hex_32(std.crypto.sha256("$directory\0$name"))
+        if directory.is_empty() || directory.contains("\0") || !automation_name(name) ||
+            field_text(row,"key") != digest[0..24] || !keys.insert(move digest) { return .None }
+        if table == "hooks" {
+            let id = field_text(row,"id")
+            if id.len() != 22 || !ids.insert(move id) { return .None }
+        }
+    }
+    .Some(move rows)
+}
+
+priv fn automation_upsert(raw: str, table: str, next: std.json.Value) -> Option<str> {
+    let rows = automation_store(raw,table)?
+    let items: Vec<str> = []
+    let found = false
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .None }
+        if field_text(row,"key") == field_text(next,"key") {
+            if field_text(row,"name") != field_text(next,"name") ||
+                field_text(row,"directory") != field_text(next,"directory") { return .None }
+            found = true
+            items.push(next.encode())
+        } else { items.push(row.encode()) }
+    }
+    if !found { items.push(next.encode()) }
+    let result = "{\"version\":1,\"$table\":[${std.text.join(items,",")}]}"
+    let _ = automation_store(result,table)?
+    .Some(move result)
+}
+
+priv fn automation_row(raw: str, table: str, p: AutomationFile) -> Option<std.json.Value> {
+    automation_match(automation_store(raw,table)?,table,p)
+}
+
+priv fn automation_match(rows: std.json.Value, table: str, p: AutomationFile) -> Option<std.json.Value> {
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .None }
+        if field_text(row,"name") == p.name && field_text(row,"directory") == p.directory {
+            return automation_checked(row,table)
+        }
+    }
+    .Some(std.json.object().finish())
+}
+
+priv fn automation_checked(row: std.json.Value, table: str) -> Option<std.json.Value> {
+    if table == "hooks" {
+        let log = row.get("log") ?? return .None
+        let seen = row.get("seen") ?? return .None
+        let secret = row.get("secret") ?? return .None
+        if row.get_view("github") is .Some(github) {
+            if row.len() != 9 || field_text(github,"owner") == "" || field_text(github,"repo") == "" ||
+                field_text(github,"host") == "" || (github.get("hookId") ?? .Null).as_u64().is_none() { return .None }
+        } else if row.len() != 8 { return .None }
+        if field_text(row,"id").len() != 22 || (!secret.is_null() && field_text(row,"secret").len() < 8) ||
+            (row.get("createdAt") ?? .Null).as_u64().is_none() || !log.is_array() || log.len() > 20 ||
+            !seen.is_object() || seen.len() > 10000 { return .None }
+    } else {
+        let queue = row.get("queue") ?? return .None
+        let approved = row.get("approved") ?? return .None
+        if !queue.is_array() ||
+            (!approved.is_null() && !approved.is_str()) { return .None }
+    }
+    .Some(row.clone())
+}
+
+priv fn automation_effect(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    p: AutomationFile, decision: ochook.Reply, zone: str) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    if decision.status != 0 { return automation_reply(decision.status,decision.body) }
+    let action = decision.effect
+    let body = std.json.Value.parse(decision.body) ?? return .None
+    if !automation_live(config,pages,meta) || field_text(body,"directory") != config.root ||
+        field_text(body,"name") != p.name { return automation_denied() }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .None }
+    let hooks = "workflow-webhooks.json"
+    let triggers = "workflow-triggers.json"
+    let original = result_raw(dir,hooks)?
+    let approvals = result_raw(dir,triggers)?
+    let digest = std.enc.hex_32(std.crypto.sha256("${p.directory}\0${p.name}"))
+    let hook = if original == "" { std.json.object().finish() } else { automation_row(original,"hooks",p)? }
+    let entry = if approvals == "" { std.json.object().finish() } else { automation_row(approvals,"workflows",p)? }
+    let disabling = action == "triggers" && (body.get("enabled") ?? .Null) == .Bool(false)
+    let rules = p.catalog.get("triggers") ?? .Null
+    let provider = if webhook_index(rules) is .Some(i) { field_text(rules.at(i) ?? .Null,"webhook") } else { "" }
+    if action == "github" {
+        if automation_blocked(config) { return automation_denied() }
+        if hook.len() == 0 { return automation_denied() }
+        if provider != "github" {
+            return automation_reply(400,"{\"error\":${std.json.encode("${p.name} has no github webhook trigger")}}")
+        }
+        if !automation_github_origin(config) {
+            return automation_reply(500,r#"{"error":"This folder has no GitHub remote named origin"}"#)
+        }
+        if repo_missing("${config.profile.path}/github-auth.json") && repo_missing("${config.profile.path}/scm-local-account.json") {
+            return automation_reply(500,r#"{"error":"Connect a GitHub account for github.com in Settings first"}"#)
+        }
+        // Only a synchronized mailbox can supply the callback URL and hook identity.
+        return automation_reply(409,r#"{"error":"The relay is not available on this machine, so GitHub has no address to send to"}"#)
+    }
+    if hook.len() == 0 && action != "triggers" {
+        return automation_reply(404,r#"{"error":"Enable the workflow first"}"#)
+    }
+    let source = if disabling { "" } else { automation_script(config,p.name)? }
+    if !disabling && std.enc.hex_32(std.crypto.sha256(source)) != p.fingerprint { return automation_denied() }
+    let name = std.json.encode(p.name)
+    let key = std.json.encode(digest[0..24])
+    let pair = "\"directory\":${std.json.encode(config.root)},\"name\":$name,\"key\":$key"
+    let id = field_text(hook,"id")
+    let secret = hook.get("secret") ?? .Null
+    let history = hook.get("log") ?? .Null
+    let log: Vec<str> = []
+    for i in 0..history.len() {
+        if action == "rotate" && history.len() == 20 && i == 0 { continue }
+        log.push((history.at(i) ?? return .None).encode())
+    }
+    if !hook_live(config,pages,meta) || !automation_live(config,pages,meta) ||
+        (!disabling && automation_script(config,p.name)? != source) { return automation_denied() }
+    if action == "triggers" {
+        let enabled = (body.get("enabled") ?? .Null).as_bool() ?? return .None
+        if enabled && field_text(body,"fingerprint") != p.fingerprint { return automation_denied() }
+        if enabled && rules.len() == 0 {
+            return automation_reply(400,"{\"error\":${std.json.encode("${p.name} has no meta.triggers, so it has nothing to start it")}}")
+        }
+        let timers: Vec<AutomationTimer> = if enabled { automation_arm(p,zone)? } else { [] }
+        let updated = if entry.len() == 0 {
+            std.json.Value.parse("{$pair,\"queue\":[]}") ?? return .None
+        } else { entry.clone() }
+        if !enabled {
+            updated = service_replace(updated,"queue",.Some(std.json.Value.parse("[]") ?? return .None))
+        }
+        let approved: std.json.Value = if enabled { .Str(p.fingerprint.clone()) } else { .Null }
+        updated = service_replace(updated,"approved",.Some(move approved))
+        if enabled && provider != "" && hook.len() == 0 {
+            id = std.enc.base64_str(std.sys.Random.bytes(16) ?? return .None,.UrlNoPad)
+            secret = webhook_secret(provider)
+            if webhook_generates(provider) && secret.is_null() { return .None }
+            let record = std.json.Value.parse("{$pair,\"id\":${std.json.encode(id)},\"secret\":${secret.encode()},\"createdAt\":${machine_time()},\"seen\":{},\"log\":[]}") ?? return .None
+            let created = automation_upsert(original,"hooks",record)?
+            if !automation_live(config,pages,meta) || automation_script(config,p.name)? != source ||
+                !checkpoint(dir,config,hooks,original,created) { return .None }
+        }
+        if !clock_commit(config,dir,pages,p,approvals,updated,timers,enabled) { return .None }
+        if !enabled {
+            for item in automation_queue(entry) ?? [] { webhook_release(dir,item) }
+        }
+        let state = if enabled { "on" } else { "off" }
+        return automation_reply(200,"{\"name\":$name,\"approval\":\"$state\"}")
+    }
+    if action == "rotate" {
+        id = std.enc.base64_str(std.sys.Random.bytes(16) ?? return .None,.UrlNoPad)
+        secret = webhook_secret(provider)
+        if webhook_generates(provider) && secret.is_null() { return .None }
+        log.push("{\"at\":${machine_time()},\"outcome\":\"off\",\"reason\":\"The address and secret were replaced; the old ones no longer work\"}")
+    } else if action == "secret" {
+        secret = .Str(field_text(body,"secret"))
+    } else { return automation_denied() }
+    let updated = service_replace(hook,"secret",.Some(move secret))
+    if action == "rotate" {
+        updated = service_replace(updated,"id",.Some(.Str(move id)))
+        updated = service_replace(updated,"seen",.Some(std.json.object().finish()))
+        let entries = std.json.Value.parse("[${std.text.join(log,",")}]") ?? return .None
+        updated = service_replace(updated,"log",.Some(move entries))
+    }
+    let next = automation_upsert(original,"hooks",updated)?
+    if !checkpoint(dir,config,hooks,original,next) { return .None }
+    if action == "rotate" { return automation_reply(200,r#"{"ok":true,"githubError":null}"#) }
+    automation_reply(200,r#"{"ok":true}"#)
+}
+
+
+// A calendar preview neither arms a worker nor authorizes a webhook.
+priv fn automation_calendar(rules: std.json.Value, zone: str, now: u64) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let rows: Vec<str> = []
+    for i in 0..rules.len() {
+        let rule = rules.at(i) ?? return .None
+        if field_text(rule,"cron") == "" {
+            rows.push(rule.encode())
+            continue
+        }
+        let name = field_text(rule,"timezone")
+        let local = name == "" || name == "system" || name == "default" || name == "local"
+        let next = ocschedule.WorkflowClock.arm(field_text(rule,"cron"),if local { zone } else { name },now)
+        let due = if next is .Some(clock) { std.json.Value.from_u64(clock.due) } else { std.json.Value.Null }
+        rows.push(service_replace(rule,"nextFireAt",.Some(move due)).encode())
+    }
+    try std.json.Value.parse("[${std.text.join(rows,",")}]")
+}
+
+priv fn automation_saved(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    body: std.json.Value, zone: str) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, AutomationVM } {
+    if field_text(body,"directory") != config.root { return .None }
+    let result = automation_catalog(config,zone)?
+    if !automation_live(config,pages,meta) { return .None }
+    automation_reply(200,result)
+}
+
+priv fn automation_catalog(config: Access, zone: str) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, AutomationVM, occapabilities.Idna } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .None }
+    let original = result_raw(dir,"workflow-webhooks.json")?
+    let approvals = result_raw(dir,"workflow-triggers.json")?
+    let hooks = automation_store(original,"hooks")?
+    let entries = automation_store(approvals,"workflows")?
+    let items: Vec<str> = []
+    for filename in automation_names(config)? {
+        let p = automation_file(config,filename[0..filename.len()-3].clone(),true) ?? continue
+        // A supervised catalog has no direct webhook endpoint or secret grant.
+        let hook = if config.supervised.is_some() { std.json.object().finish() } else { automation_match(hooks,"hooks",p)? }
+        let entry = automation_match(entries,"workflows",p)?
+        let history = hook.get("log") ?? .Null
+        let log: Vec<str> = []
+        for i in 0..history.len() {
+            log.push((history.at(history.len()-1-i) ?? return .None).encode())
+        }
+        let name = std.json.encode(p.name)
+        let id = field_text(hook,"id")
+        let secret = (hook.get("secret") ?? .Null).encode()
+        let description = std.json.encode(field_text(p.catalog,"description"))
+        let phases = p.catalog.get("phases") ?? return .None
+        let rules = p.catalog.get("triggers") ?? return .None
+        if !phases.is_array() { return .None }
+        let state = if field_text(entry,"approved") == p.fingerprint { "on" } else if field_text(entry,"approved") == "" { "off" } else { "outdated" }
+        if state == "on" { rules = automation_calendar(rules,zone,machine_time())? }
+        let provider = if webhook_index(rules) is .Some(i) { field_text(rules.at(i) ?? .Null,"webhook") } else { "" }
+        let external = provider != "" && provider != "generic" && !webhook_generates(provider)
+        let github = if hook.get_view("github") is .Some(remote) {
+            std.json.encode("${field_text(remote,"owner")}/${field_text(remote,"repo")}")
+        } else { "null" }
+        let limited = provider != "" && webhook_read_only(config,rules.at(webhook_index(rules) ?? 0) ?? .Null)
+        let webhook = if provider == "" || hook.len() == 0 { "null" } else { "{\"provider\":${std.json.encode(provider)},\"relayUrl\":null,\"directPath\":${std.json.encode("/api/hooks/$id")},\"secret\":$secret,\"secretFromService\":$external,\"readOnly\":$limited,\"github\":$github,\"blocked\":${automation_blocked(config)},\"relayError\":null,\"log\":[${std.text.join(log,",")}]}" }
+        let last = (entry.get("lastFire") ?? .Null).encode()
+        let queued = (entry.get("queue") ?? .Null).len()
+        items.push("{\"name\":$name,\"description\":$description,\"phases\":${phases.encode()},\"triggers\":${rules.encode()},\"fingerprint\":${std.json.encode(p.fingerprint)},\"approval\":\"$state\",\"lastFire\":$last,\"queued\":$queued,\"webhook\":$webhook}")
+    }
+    if !writer_dir(config,dir) ||
+        result_raw(dir,"workflow-webhooks.json")? != original ||
+        result_raw(dir,"workflow-triggers.json")? != approvals { return .None }
+    .Some("{\"workflows\":[${std.text.join(items,",")}]}")
+}

@@ -1,0 +1,85 @@
+namespace core
+
+priv fn calendar_time(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, raw)? != .Text { return c.null() }
+    let text = c.method(raw, "trim", [])?
+    let pattern = wf_pattern(c, r"^([01]\d|2[0-3]):([0-5]\d)$")?
+    if core.napi.js_is_true(c.env, c.method(pattern, "test", [text])?)? { text } else { c.null() }
+}
+
+priv fn calendar_add_times(c: Call, times: u64, items: u64, strict: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, items)? { return }
+    for i in 0..core.napi.js_len(c.env, items)?.to_u64() {
+        let time = calendar_time(c, core.napi.js_at(c.env, items, i.to_u32())?)?
+        if core.napi.js_truthy(c.env, time)? {
+            let _ = c.method(times, "add", [time])?
+        } else if strict {
+            core.napi.js_raise(c.env, "Error", "schedule.times is invalid: every entry must be HH:mm")?
+        }
+    }
+}
+
+priv fn calendar_sorted(c: Call, values: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let array = c.method(core.napi.js_global(c.env, "Array")?, "from", [values])?
+    c.method(array, "sort", [])?
+}
+
+priv fn calendar_days(c: Call, days: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = "schedule.weekdays is invalid: a weekly schedule needs values from 0 to 6"
+    if !core.napi.js_is_array(c.env, days)? || core.napi.js_len(c.env, days)? == 0 { core.napi.js_raise(c.env, "Error", message)? }
+    let result = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..core.napi.js_len(c.env, days)?.to_u64() {
+        let day = core.napi.js_at(c.env, days, i.to_u32())?
+        if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [day])?)? ||
+            core.napi.js_f64(c.env, day)? < 0.0 || core.napi.js_f64(c.env, day)? > 6.0 { core.napi.js_raise(c.env, "Error", message)? }
+        let _ = c.method(result, "add", [day])?
+    }
+    calendar_sorted(c, result)?
+}
+
+pub fn calendar_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    if core.napi.js_type(c.env, source)? != .Object { core.napi.js_raise(c.env, "Error", "schedule is required")? }
+    let kind = schedule_text(c, source, "kind", 0)?
+    let daily = core.napi.js_is(c.env, kind, "daily")?
+    let weekly = core.napi.js_is(c.env, kind, "weekly")?
+    let once = core.napi.js_is(c.env, kind, "once")?
+    if !daily && !weekly && !once && !core.napi.js_is(c.env, kind, "cron")? {
+        core.napi.js_raise(c.env, "Error", "schedule.kind is invalid: use daily, weekly, once, or cron")?
+    }
+    let zone = c.call(c.arg(2), c.undefined(), [schedule_text(c, source, "timezone", 0)?, spaces_optional(c, c.arg(1), "timezone")?])?
+    if !core.napi.js_truthy(c.env, zone)? { core.napi.js_raise(c.env, "Error", "schedule.timezone is invalid: use an IANA timezone name")? }
+    let result = c.object()?
+    c.set(result, "kind", kind)?
+    if daily || weekly {
+        let times = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+        calendar_add_times(c, times, c.get(source, "times")?, true)?
+        let time = calendar_time(c, c.get(source, "time")?)?
+        if core.napi.js_truthy(c.env, time)? { let _ = c.method(times, "add", [time])? }
+        if spaces_num(c, times, "size")? == 0.0 { calendar_add_times(c, times, spaces_optional(c, c.arg(1), "times")?, false)? }
+        if spaces_num(c, times, "size")? == 0.0 {
+            let name = c.text(kind)?
+            core.napi.js_raise(c.env, "Error", "schedule.times is invalid: a $name schedule needs at least one HH:mm value")?
+        }
+        c.set(result, "times", calendar_sorted(c, times)?)?
+        if weekly { c.set(result, "weekdays", calendar_days(c, c.get(source, "weekdays")?)?)? }
+    } else if once {
+        let date = schedule_text(c, source, "date", 0)?
+        if !core.napi.js_truthy(c.env, date)? || !core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [date])?)? {
+            core.napi.js_raise(c.env, "Error", "schedule.date is invalid: a once schedule needs YYYY-MM-DD")?
+        }
+        let time = calendar_time(c, c.get(source, "time")?)?
+        if !core.napi.js_truthy(c.env, time)? { core.napi.js_raise(c.env, "Error", "schedule.time is invalid: a once schedule needs HH:mm")? }
+        c.set(result, "date", date)?
+        c.set(result, "time", time)?
+    } else {
+        let expression = schedule_text(c, source, "cron", c.number(200.0)?)?
+        if !core.napi.js_truthy(c.env, expression)? { core.napi.js_raise(c.env, "Error", "schedule.cron is required for cron schedule")? }
+        if !core.napi.js_is_true(c.env, c.call(c.arg(4), c.undefined(), [expression, zone])?)? {
+            core.napi.js_raise(c.env, "Error", "schedule.cron is invalid")?
+        }
+        c.set(result, "cron", expression)?
+    }
+    c.set(result, "timezone", zone)?
+    result
+}

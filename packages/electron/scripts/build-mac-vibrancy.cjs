@@ -11,8 +11,9 @@ module.exports = function buildMacVibrancy(directory, arch) {
   fs.mkdirSync(directory, { recursive: true });
   const temporary = `${output}.${process.pid}`;
   try {
-    execFileSync('/usr/bin/xcrun', [
-      'clang++', '-std=c++17', '-O2', '-fobjc-arc', '-bundle', '-undefined', 'dynamic_lookup',
+    const clang = process.env.OC_NIX_CLANGXX;
+    execFileSync(clang || '/usr/bin/xcrun', [
+      ...(clang ? [] : ['clang++']), '-std=c++17', '-O2', '-fobjc-arc', '-bundle', '-undefined', 'dynamic_lookup',
       '-framework', 'Cocoa', '-arch', target, '-mmacosx-version-min=12.0',
       '-I', include, source, '-o', temporary,
     ], { stdio: 'inherit' });

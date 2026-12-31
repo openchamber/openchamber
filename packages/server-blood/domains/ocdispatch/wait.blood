@@ -1,0 +1,103 @@
+namespace ocdispatch
+
+// Work that shares nothing with the last wait starts a new clock.
+priv fn new_work(previous: std.json.Value, ids: Vec<str>) -> bool {
+    let before = previous.get("waitingOn") ?? .Null
+    if !before.is_array() || before.len() == 0 || ids.is_empty() { return false }
+    for i in 0..before.len() { if ids.contains(text(before.at(i) ?? .Null,"id")) { return false } }
+    true
+}
+
+// Metadata is merged, so an absent estimate must remove the previous one.
+priv fn next_episode(s: Scope, state: str, minutes: u64, ended: bool, ids: Vec<str>) -> str {
+    if state == "done" || state == "failed" { return "null" }
+    let estimate = if minutes > 0 { "$minutes" } else { "null" }
+    let fresh = "{\"since\":${s.now},\"first\":$estimate,\"reports\":1}"
+    if state == "waiting" && new_work(s.previous_report,ids) { return fresh }
+    let before = s.previous_report.get("episode") ?? .Null
+    if !ended && before.is_object() {
+        if state == "needs-decision" { return before.encode() }
+        let count = (before.get("reports") ?? .Null).as_u64() ?? 0
+        if count >= 9007199254740991 { return "null" }
+        let since = (before.get("since") ?? .Null).as_u64() ?? s.now
+        let first = before.get("first") ?? .Null
+        return "{\"since\":$since,\"first\":${first.encode()},\"reports\":${count + 1}}"
+    }
+    if state != "waiting" || (!ended && text(s.previous_report, "state") == "waiting") { return "null" }
+    fresh
+}
+
+priv struct Binding {
+    items: str = "null",
+    ids: Vec<str> = [],
+    labels: Vec<str> = [],
+    reason: str = "",
+    invalid: bool = false,
+}
+
+priv fn words(input: str, comma: bool) -> Vec<str> {
+    let output: Vec<str> = []
+    let pos: u64 = 0
+    let start: u64 = 0
+    for c in input.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c == 65279 || (c != 133 && std.text.is_whitespace(c)) || (comma && c == 44) {
+            if pos > start { output.push(input[start..pos].clone()) }
+            start = next
+        }
+        pos = next
+    }
+    if start < pos { output.push(input[start..pos].clone()) }
+    move output
+}
+
+priv fn bind(request: std.json.Value, work: std.json.Value) -> Binding {
+    let invalid = "waitingOn is a list of the ids of what will wake this session"
+    let ids: Vec<str> = []
+    if request.is_array() {
+        for i in 0..request.len() {
+            let id = trim((request.at(i) ?? .Null).as_str() ?? "")
+            if id == "" { return Binding { reason: invalid.clone(), invalid: true } }
+            ids.push(move id)
+        }
+    } else if request.as_str() is .Some(value) { ids = words(value, true) }
+    else if !request.is_null() { return Binding { reason: invalid.clone(), invalid: true } }
+    if !work.is_array() { return Binding {} }
+    let items: Vec<str> = []
+    let labels: Vec<str> = []
+    let keys: Vec<str> = []
+    let chosen: Vec<str> = []
+    let available: Vec<str> = []
+    let descriptions: Vec<str> = []
+    for i in 0..work.len() {
+        let item = work.at(i) ?? .Null
+        let kind = text(item,"kind")
+        let id = text(item,"id")
+        let alias = text(item,"alias")
+        let label = std.text.join(words(text(item,"label"), false), " ")
+        let desc = if label == "" { "$kind $id" } else { "$kind $id ($label)" }
+        descriptions.push(desc.clone())
+        available.push(id.clone())
+        if alias != "" { available.push(alias.clone()) }
+        if !ids.is_empty() && !ids.contains(id) && !ids.contains(alias) { continue }
+        if keys.contains("$kind:$id") { continue }
+        keys.push("$kind:$id")
+        let bound = std.json.object()
+        for key in ["kind","id","label","file","directory"] {
+            if key == "label" || text(item,key) != "" { bound.push(key, item.get(key) ?? .Str("")) }
+        }
+        let output = item.get("lastOutputAt") ?? .Null
+        if output.as_u64().is_some() { bound.push("lastOutputAt",output) }
+        labels.push(move desc)
+        chosen.push(id.clone())
+        items.push(bound.finish().encode())
+    }
+    let missing = ids.filter { id => !available.contains(id) }
+    if !missing.is_empty() {
+        let prefix = "waitingOn names what is not running now: ${std.text.join(missing,", ")}. "
+        let note = if work.len() == 0 { "Nothing you started is running now, so nothing would wake this session. Start what you wait for so that it wakes you: a background shell command, a subagent, a session you send with returnResult or create with ownWork, a wait (wait.start) or a workflow run. Then report waiting again; waitingOn takes its id. If nothing is left to wait for, report done, needs-decision or failed." }
+            else { "What you run now: ${std.text.join(descriptions,"; ")}. Pass those ids in waitingOn, or leave waitingOn out to wait on all of them." }
+        return Binding { reason: "$prefix$note" }
+    }
+    Binding { items: "[${std.text.join(items,",")}]", ids: move chosen, labels: move labels }
+}

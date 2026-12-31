@@ -1,0 +1,60 @@
+namespace ocknowledge
+
+// Sync may only address a unique, settled, portable identity. Never use
+// the local path fallback or read repository-managed notes as personal.
+pub fn sync_scope(src: Sources) -> str needs { std.sys.Fs } {
+    portable_scope(src,false)
+}
+
+pub fn checkout_id(root: str) -> str { stem(project_id(root)) }
+
+priv fn portable_scope(src: Sources, repository: bool) -> str needs { std.sys.Fs } {
+    let id = project_id(src.root)
+    let key = storage_key(src,id) ?? return ""
+    if !git_id(key) { return "" }
+    let loaded = json_file("${src.profile}/project-identities.json") ?? return ""
+    let registry = loaded ?? return ""
+    let projects = get_field(registry,"projects")
+    let mine = get_field(projects,id)
+    if mine.get_view("pendingFrom").is_some() || mine.get_view("pendingStep").is_some() { return "" }
+    let identity = get_field(mine,"identity")
+    let url = text(get_field(identity,"remote"),"url")
+    let subpath = text(identity,"subpath")
+    let pair: Vec<str> = [url.clone(),subpath.clone()]
+    let digest = std.enc.hex_32(std.crypto.sha256(std.json.encode(pair)))
+    if key != "git_${digest[0..32]}" { return "" }
+    if projects is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != id && text(get_field(values.get(i),"identity"),"id") == key { return "" }
+        }
+    }
+    let config = json_file("${src.profile}/projects/${stem(id)}.json") ?? return ""
+    if config is .Some(data) {
+        if !repository && data.get_view("notesTodosInRepository").is_some() &&
+            get_field(data,"notesTodosInRepository").as_bool() != .Some(false) { return "" }
+        if data.get_view("projectNotes").is_some() || data.get_view("projectTodos").is_some() { return "" }
+    }
+    key
+}
+
+// A damaged or transitioning identity must not select a new, empty store.
+pub fn personal_scope(src: Sources) -> str needs { std.sys.Fs } {
+    let id = project_id(src.root)
+    let registry = json_file("${src.profile}/project-identities.json") ?? return ""
+    if registry is .Some(data) {
+        let projects = get_field(data,"projects")
+        if get_field(data,"version").as_u64() != .Some(1) || !projects.is_object() { return "" }
+        if projects.get_view(id).is_some() {
+            let record = get_field(projects,id)
+            let identity = get_field(record,"identity")
+            if record.get_view("pendingFrom").is_some() || record.get_view("pendingStep").is_some() { return "" }
+            if text(identity,"kind") == "git" { return portable_scope(src,true) }
+            if text(identity,"kind") != "path" || text(identity,"id") != id { return "" }
+        }
+    }
+    let config = json_file("${src.profile}/projects/${stem(id)}.json") ?? return ""
+    if config is .Some(data) {
+        if data.get_view("projectNotes").is_some() || data.get_view("projectTodos").is_some() { return "" }
+    }
+    stem(id)
+}

@@ -1,0 +1,238 @@
+namespace occaller
+
+@derive(Copy)
+pub enum Route { Agent, Control, Node }
+pub enum Authority { Denied, Cli(str), Human(str), Hub(str), Plugin(Invocation) }
+pub enum Caller { Cli(str), Human(str), Hub(str), Agent, Worker }
+
+/// From the live invocation and session metadata, independent of the callback.
+pub struct Invocation {
+    pub session: str
+    pub message: str
+    pub call_id: str
+    pub directory: str
+    pub tool: str
+    pub worker: bool = false
+    pub fence: str = ""
+    pub squad: str = ""
+    pub subagent: bool = false
+    pub denied: bool = false
+}
+
+pub struct Access {
+    pub authority: Authority
+    pub child_token: str = ""
+    pub authorization: str = ""
+    pub same_machine: bool = false
+    pub allow_remote: bool = false
+    pub allow_files: bool = false
+    pub allow_agents: bool = false
+    pub cancelled: bool = false
+}
+
+pub struct Call {
+    pub caller: Caller
+    pub action: str
+    pub input: std.json.Value
+    pub directory: str
+    pub session: str = ""
+    pub message: str = ""
+    pub call_id: str = ""
+    pub tool: str = ""
+    pub squad: str = ""
+}
+
+pub struct Reply {
+    pub status: u16
+    pub body: str
+}
+
+pub struct Failure {
+    pub status: u16
+    pub message: str
+    pub code: str = ""
+    pub partial_action: str = ""
+    pub session: str = ""
+    pub directory: str = ""
+}
+
+pub enum Outcome { Success(std.json.Value), Error(Failure) }
+
+priv fn put(mut obj: std.json.ObjectBuilder, key: str, value: str) {
+    if !value.is_empty() { obj.push(key, .Str(value.clone())) }
+}
+
+priv fn response(agent: bool, action: str, outcome: Outcome) -> Reply {
+    let result = std.json.object()
+    if agent {
+        result.push("schemaVersion", std.json.decode<std.json.Value>("1") ?? .Null)
+        result.push("ok", .Bool(outcome is .Success(_)))
+        result.push("action", .Str(if action.is_empty() { "unknown" } else { action.clone() }))
+    }
+    let status: u16 = 200
+    match outcome {
+        .Success(data) => {
+            if !agent { return Reply { status, body: std.json.encode(data) } }
+            result.push("data", data)
+        },
+        .Error(e) => {
+            if !e.partial_action.is_empty() {
+                let part = std.json.object()
+                part.push("partial", .Bool(true))
+                put(mut part, "partialAction", e.partial_action)
+                put(mut part, "sessionId", e.session)
+                put(mut part, "directory", e.directory)
+                if agent { result.push("data", part.finish()) } else { result = part }
+            }
+            if agent {
+                let error = std.json.object()
+                error.push("message", .Str(e.message.clone()))
+                put(mut error, "code", e.code)
+                error.push("kind", .Str(if e.status >= 400 && e.status < 499 { "usage" } else { "runtime" }))
+                result.push("error", error.finish())
+            } else {
+                status = e.status
+                result.push("error", .Str(e.message.clone()))
+                put(mut result, "code", e.code)
+            }
+        },
+    }
+    Reply { status, body: std.json.encode(result.finish()) }
+}
+
+pub fn finish(call: Call, outcome: Outcome) -> Reply {
+    response(call.caller is .Agent || call.caller is .Worker, call.action, outcome)
+}
+
+priv fn refuse(status: u16, message: str, code: str) -> Result<Call, Reply> {
+    .Err(response(false, "", .Error(Failure { status, message: message.clone(), code: code.clone() })))
+}
+
+priv fn usage(action: str, message: str) -> Result<Call, Reply> {
+    .Err(response(true, action, .Error(Failure { status: 400, message: message.clone() })))
+}
+
+// ECMAScript String.trim includes the BOM and excludes NEXT LINE.
+priv fn blank(c: std.text.Char) -> bool {
+    c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c))
+}
+
+priv fn trim(value: str) -> str {
+    let start: u64 = 0
+    let end = value.len()
+    while start < end {
+        let next = std.text.decode_char(value, start)
+        if !blank(next.c) { break }
+        start += next.len
+    }
+    while start < end {
+        let last = value.floor_char_boundary(end - 1)
+        if !blank(std.text.decode_char(value, last).c) { break }
+        end = last
+    }
+    value[start..end].clone()
+}
+
+priv fn text(obj: std.json.Value, key: str) -> str {
+    let .Str(value) = obj.get(key) ?? .Null else { return "" }
+    trim(value)
+}
+
+priv fn listed(key: str, action: str) -> bool {
+    !action.is_empty() && actions(key).split(" ").contains(action)
+}
+
+pub const AUTO_ERROR: str = "Automatic machine choice is not available to agents. Name the machine or leave target out to run here."
+
+pub enum Target { Omitted, Local, Node(str) }
+
+/// Where the caller asked an action to run. The message names the accepted form.
+pub fn target(input: std.json.Value) -> Result<Target, str> {
+    let value = input.get("target") ?? .Null
+    if value is .Null { return .Ok(.Omitted) }
+    if automatic(value) { return .Err(AUTO_ERROR) }
+    let .Str(kind) = value.get("kind") ?? .Null else {
+        return .Err(r#"target is an object: { kind: "local" } or { kind: "node", node: "<machine id or name>" }"#)
+    }
+    if kind == "local" { return .Ok(.Local) }
+    if kind != "node" { return .Err("target.kind ${std.json.encode(kind)} is unknown: use local or node") }
+    let node = text(value, "node")
+    if node.is_empty() {
+        return .Err(r#"target { kind: "node" } names the machine: { kind: "node", node: "<machine id or name>" }; machines.list lists them"#)
+    }
+    .Ok(.Node(node))
+}
+
+pub fn automatic(target: std.json.Value) -> bool { (target.get("kind") ?? .Null) == .Str("auto") }
+
+priv fn control(node: bool, access: Access, body: std.json.Value, input: std.json.Value) -> Result<Call, Reply> {
+    let caller = match access.authority {
+        .Cli(id) if !trim(id).is_empty() => Caller.Cli(id.clone()),
+        .Human(id) if !trim(id).is_empty() => Caller.Human(id.clone()),
+        .Hub(id) if !trim(id).is_empty() => Caller.Hub(id.clone()),
+        _ => return refuse(401, "Unauthorized", ""),
+    }
+    let hub = caller is .Hub(_)
+    let action = if (body.get("action") ?? .Null) is .Str(name) { name } else { "" }
+    for tool in ["openchamber_terminal", "openchamber_actions"] {
+        if listed(tool, action) { return refuse(403, "$action is available only to agents through the $tool tool", "") }
+    }
+    if hub && !access.allow_files && action == "lead.poolDetails" && (try input.get("artifactId")).is_ok() {
+        return refuse(403, "The administrator turned off sharing squad attachments between machines.", "enterprise_mode")
+    }
+    let place = input.get("target") ?? .Null
+    if automatic(place) { return refuse(400, AUTO_ERROR, "") }
+    if !hub && listed("openchamber_schedule", action) {
+        match target(input) {
+            .Err(reason) => return refuse(400, reason, ""),
+            .Ok(.Node(_)) => return refuse(403, "Only the agent scheduler tool can schedule on another machine.", ""),
+            _ => {},
+        }
+    }
+    let peer = listed("@peer", action)
+    if node && (!hub || !peer) { return refuse(403, "This route accepts paired hub agent actions only.", "") }
+    if !node && hub && peer { return refuse(403, "Use the paired hub agent route for this action.", "") }
+    if hub && !access.allow_remote {
+        return refuse(403, "The administrator turned off other machines for this computer: it does not connect to other OpenChamber servers and they do not connect to it as a hub.", "enterprise_mode")
+    }
+    if node {
+        let directory = text(input, "directory").replace("\\", "/")
+        if !(place is .Null) || !((body.get("contextDirectory") ?? .Null) is .Null)
+            || directory == "/nodes" || directory.starts_with("/nodes/") || directory == "/spaces" || directory.starts_with("/spaces/") {
+            return refuse(400, "A paired hub can act only on this machine.", "no_transit")
+        }
+    }
+    if hub && (peer || action == "session.status" || action == "session.create" || action == "models.search") && action != "usage.read" && !access.allow_agents {
+        return refuse(403, "This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user.", "refused_by_policy")
+    }
+    if !listed("@control", action) {
+        let name = if action.is_empty() { "missing" } else { action.clone() }
+        return refuse(400, "Unsupported OpenChamber action: $name", "")
+    }
+    .Ok(Call { caller, action, input: input.clone(), directory: text(body, "contextDirectory") })
+}
+
+pub fn admit(route: Route, access: Access, body: str) -> Result<Call, Reply> {
+    if route is .Agent {
+        if !(access.authority is .Plugin(_)) || !access.same_machine || access.child_token.is_empty()
+            || !std.crypto.ct_eq(trim(access.authorization), "Bearer ${access.child_token}") {
+            return refuse(401, "Unauthorized", "")
+        }
+    } else {
+        if access.authority is .Denied || access.authority is .Plugin(_) { return refuse(401, "Unauthorized", "") }
+    }
+    if access.cancelled { return refuse(499, "Request cancelled", "") }
+    if body.len() > 1048576 { return refuse(413, "Request entity too large", "") }
+    let payload = std.json.decode<std.json.Value>(body) ?? .Null
+    if !(payload is .Object { .. }) { return refuse(400, "Invalid request body", "") }
+    let input = payload.get("input") ?? .Null
+    if !(input is .Object { .. }) { input = std.json.object().finish() }
+    if access.authority is .Plugin(invocation) {
+        let result = plugin(invocation, payload, input)
+        if result is .Ok(call) {
+            if automatic(input.get("target") ?? .Null) { return usage(call.action, AUTO_ERROR) }
+        }
+        return result
+    }
+    control(route is .Node, access, payload, input)
+}

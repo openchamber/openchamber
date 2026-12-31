@@ -1,0 +1,7 @@
+quota.settings quota_settings call
+quota.label quota_label call
+quota.normalize quota_normalize call
+quota.status quota_status call
+quota.filename quota_filename call
+quota.attach quota_attach call
+quota.list quota_list call

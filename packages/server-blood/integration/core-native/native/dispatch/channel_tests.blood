@@ -1,0 +1,82 @@
+namespace core.dispatch
+
+test "a roster needs one observed call and a reply resolves it only once" {
+    let ch = channel_new(Host { directory: "/p", machine: "m", instance: "i", generation: "g", runtime: "r", pid: 7 })
+    let ex = Execution { session: "ses_a", message: "msg_a", id: "c", tool: "openchamber",
+        action: "lead.team", execution: "x", directory: "/p", machine: "m", generation: "g", json: r#"{"id":"c"}"# }
+    let event = Event { kind: "Next", instance: "i", generation: "g", execution: "x",
+        session: "ses_a", call: "c", count: 4, result: true }
+    let next = event.clone()
+    let first = propose(mut ch, ex, true, "user")
+    assert first != 0
+    assert accept(mut ch, next, true, "", .None).reply.contains("Dispatch")
+    event.kind = "Roster"
+    assert roster_slot(ch, event) == 0
+    event.kind = "Observe"
+    assert accept(mut ch, event, true, "user", .None).reply.contains("userMessageID")
+    event.kind = "Roster"
+    assert roster_current(ch, event, first, "user")
+    ex.execution = "y"
+    let second = propose(mut ch, ex, true, "user")
+    assert accept(mut ch, next, true, "", .None).reply.contains("Dispatch")
+    assert roster_slot(ch, event) == 0
+    assert retire(mut ch, second)
+    assert accept(mut ch, next, true, "", .None).reply.contains("\"Cancel\"")
+    assert roster_current(ch, event, first, "user")
+    event.kind = "Reply"
+    event.count = 5
+    assert accept(mut ch, event, true, "user", .None).effect == .None
+    event.kind = "Before"
+    event.count = 4
+    assert accept(mut ch, event, true, "user", .None).reply == "\"Accepted\""
+    event.kind = "Reply"
+    event.count = 5
+    // Interleaved stale replies must neither resolve nor consume the live call.
+    let stale = event.clone()
+    stale.execution = "y"
+    assert accept(mut ch, stale, true, "user", .None).effect == .None
+    assert accept(mut ch, event, true, "other", .None).effect == .None
+    assert accept(mut ch, event, true, "user", .None).effect == .Resolve(first)
+    assert accept(mut ch, event, true, "user", .None).effect == .None
+    assert !retire(mut ch, first)
+    assert accept(mut ch, next, true, "", .None).reply.contains("\"End\"")
+    assert accept(mut ch, next, true, "", .None).reply == "null"
+}
+
+test "a persisted busy marker cannot revive a worker or mask a changing roster" {
+    let snapshot = Observation { database: 1,
+        live: RosterLive { connected: true, activity: 3, active: [], held: [], jobs: [] },
+        waits: RosterWaits { complete: true, revision: 1, waits: [] } }
+    let owner = LocalRow { id: "ses_a", parent: .None, kind: .None, lead: true, unavailable: false,
+        archived: false, suspended: false, title: .None, model: .None, tokens: 0, cost: 0.0, idle: .None, busy: .Some(72) }
+    let read = RosterRead { instance: "i", generation: "g", directory: "/p", slot: 1, owner: "ses_a",
+        revision: 4, rows: [owner], before: snapshot.clone(), after: snapshot }
+    assert (roster_projection(read) ?? "").contains("\"live\":null")
+    read.after.live.active.push("ses_a")
+    assert roster_projection(read).is_none()
+    read.before = read.after.clone()
+    assert (roster_projection(read) ?? "").contains("\"live\":72")
+    read.after.waits.revision += 1
+    assert roster_projection(read).is_none()
+}
+
+test "a delivery receipt needs matching content and a still active session" {
+    let facts = r#""launch":{"root":"/p","instance":"i","generation":"g","projectID":"p"},"req":{"action":"submit-lookup","instance":"i","generation":"g","directory":"/p","session":"ses_a","message":"msg_0123456789abcdef0123456789abcdef0123456789abcdef","body":"{\"text\":\"hello\"}"}"#
+    let row = r#""id":"msg_0123456789abcdef0123456789abcdef0123456789abcdef","type":"user","delivery":"queue","sessionID":"ses_a""#
+    let session = r#""id":"ses_a","projectID":"p","location":{"directory":"/p"}"#
+    let queued = std.json.Value.parse("{$facts,\"value\":[{$row,\"text\":\"hello\"}]}") ?? .Null
+    assert lookup("inbox", queued) == "again"
+    let changed = std.json.Value.parse("{$facts,\"value\":[{$row,\"text\":\"hello\",\"files\":[{}]}]}") ?? .Null
+    assert lookup("inbox", changed) == "deny"
+    let history = std.json.Value.parse("{$facts,\"value\":{$row,\"payload\":{\"text\":\"hello\"}}}") ?? .Null
+    assert lookup("message", history) == "again"
+    assert lookup("again", std.json.Value.parse("{$facts,\"value\":{$session}}") ?? .Null) == "confirmed"
+    assert lookup("again", std.json.Value.parse("{$facts,\"value\":{$session,\"time\":{\"archived\":1}}}") ?? .Null) == "deny"
+}
+
+test "an answer frame may span reads but cannot share a read with the next frame" {
+    assert scan_frame(std.bytes.of_str("{"), 0) == 0
+    assert scan_frame(std.bytes.of_str("{}\n"), 1) == 1
+    assert scan_frame(std.bytes.of_str("{}\n{"), 1) == -1
+    assert scan_frame([255, 10], 0) == -1
+}

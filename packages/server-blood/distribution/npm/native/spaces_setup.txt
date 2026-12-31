@@ -1,0 +1,5 @@
+spaces.setupCommands setup_commands call
+spaces.setupActions setup_actions call
+spaces.setupStarters setup_starters call
+spaces.setupIDs setup_ids call
+spaces.setupPlans setup_plans call

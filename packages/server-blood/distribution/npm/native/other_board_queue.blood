@@ -1,0 +1,188 @@
+namespace core
+
+priv fn board_tally(c: Call, team: u64, own: u64, key: u64, text: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for map in [team, own] {
+        let current = c.method(map, "get", [key])?
+        let count = board_num(c, pref_get(c, current, "count")?)? + 1.0
+        let entry = c.object()?
+        c.set(entry, "text", text)?
+        c.set(entry, "count", c.number(count)?)?
+        let _ = c.method(map, "set", [key, entry])?
+    }
+}
+
+priv fn board_common(c: Call, map: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = track_array(c, c.method(map, "values", [])?)?
+    let count: u64 = 0
+    let text = c.string("")?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let n = board_num(c, c.get(row, "count")?)?.to_u64()
+        if n > count { text = c.get(row, "text")?; count = n }
+    }
+    if count == 0 { return text }
+    if core.napi.js_is_true(c.env, c.method(text, "startsWith", [c.string("Waiting for ")?])?)? {
+        let verb = if count == 1 { "waits" } else { "wait" }
+        return dispatch_line(c, " · $count $verb for ", c.method(text, "slice", [c.number(12.0)?])?)?
+    }
+    dispatch_line(c, " · $count blocked: ", text)?
+}
+
+priv fn board_blockers(c: Call, team: u64, pool: u64, status: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let own = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let manager = pref_get(c, c.method(c.arg(1), "coordinatorTask", [pool])?, "key")?
+    let tasks = c.get(status, "tasks")?
+    for i in 0..other_length(c, tasks)? {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        if dispatch_flag(c, task, "replyTo")? || core.napi.js_same(c.env, c.get(task, "key")?, manager)? { continue }
+        if dispatch_flag(c, task, "parked")? {
+            let line = report_replace(c, c.get(task, "parked")?, "parked, ", "", "")?
+            let text = board_clip(c, report_replace(c, line, r" \(\d+ min\)$", "", "")?, 220.0)?
+            board_tally(c, team, own, text, text)?
+        }
+        if !pool_is(c, task, "state", "queued")? { continue }
+        let reasons = c.get(task, "reasons")?
+        let waits = c.get(task, "waitingFor")?
+        let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+        for j in 0..board_size(c, reasons)? {
+            if j >= board_size(c, waits)? { break }
+            let blocker = core.napi.js_at(c.env, waits, j.to_u32())?
+            if !core.napi.js_truthy(c.env, blocker)? { continue }
+            let reason = core.napi.js_at(c.env, reasons, j.to_u32())?
+            let resource = pool_is(c, blocker, "reason", "resource")?
+            let name = c.get(blocker, "name")?
+            let key = if resource { dispatch_line(c, "resource:", name)? } else {
+                board_join(c, [c.get(pool, "poolId")?, c.get(blocker, "reason")?, board_or(c, blocker, "key", c.get(reason, "name")?)?], ":")?
+            }
+            if track_has(c, seen, key)? { continue }
+            let _ = c.method(seen, "add", [key])?
+            let text = c.get(reason, "text")?
+            if resource {
+                let quoted = board_cat(c, [c.string("\"")?, name, c.string("\"")?])?
+                let prefix = board_cat(c, [quoted, c.string(" held by ")?])?
+                if core.napi.js_is_true(c.env, c.method(text, "startsWith", [prefix])?)? {
+                    let tail = c.method(text, "slice", [c.get(quoted, "length")?])?
+                    text = board_cat(c, [c.string("Waiting for ")?, quoted, c.string(",")?, tail])?
+                }
+            }
+            board_tally(c, team, own, key, board_clip(c, text, 220.0)?)?
+        }
+    }
+    board_common(c, own)?
+}
+
+priv fn board_alert(c: Call, list: u64, age: f64, text: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    c.set(row, "age", c.number(age)?)?
+    c.set(row, "text", text)?
+    let _ = c.method(list, "push", [row])?
+}
+
+priv fn board_oldest(c: Call, list: u64, comparator: u64, mut lines: Vec<u64>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sorted = c.method(list, "sort", [comparator])?
+    for i in 0..other_length(c, sorted)? {
+        if i >= 3 { break }
+        lines.push(c.get(core.napi.js_at(c.env, sorted, i.to_u32())?, "text")?)
+    }
+}
+
+priv fn board_alerts(c: Call, task: u64, title: u64, now: f64, messages: u64, silent: u64, pending: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.get(task, "key")?
+    let name = board_cat(c, [c.string("\"")?, board_or(c, task, "title", key)?, c.string("\" in ")?, title])?
+    let attempt = c.get(task, "attempt")?
+    let since = pref_get(c, attempt, "waitSince")?
+    let idle = pref_get(c, attempt, "idleSince")?
+    if core.napi.js_truthy(c.env, c.method(c.arg(1), "parked", [attempt])?)? && core.napi.js_type(c.env, since)? != .Undefined {
+        let age = now - board_num(c, since)?
+        if age > 600000.0 {
+            let latest = pool_last(c, c.get(attempt, "updates")?)?
+            let summary = board_clip(c, board_or(c, latest, "summary", c.string("")?)?, 80.0)?
+            let text = board_cat(c, [c.string("Parked: ")?, name, c.string(" has needed \"")?, summary, c.string("\" for ${(age / 60000.0).to_u64()} min")?])?
+            board_alert(c, silent, age, text)?
+        }
+    } else if core.napi.js_type(c.env, idle)? != .Undefined && !dispatch_flag(c, attempt, "jobRunning")? {
+        let age = now - board_num(c, idle)?
+        if age > 600000.0 {
+            let text = board_cat(c, [c.string("Silent: ")?, name, c.string(" has an open assignment and no turn for ${(age / 60000.0).to_u64()} min")?])?
+            board_alert(c, silent, age, text)?
+        }
+    }
+    let count: u64 = 0
+    let oldest: f64 = 0.0
+    for j in 0..board_size(c, messages)? {
+        let message = core.napi.js_at(c.env, messages, j.to_u32())?
+        if !core.napi.js_is_true(c.env, c.method(c.get(message, "pending")?, "includes", [key])?)? { continue }
+        let age = now - board_num(c, c.get(message, "at")?)?
+        if count == 0 || age > oldest { oldest = age }
+        count += 1
+    }
+    if count > 0 {
+        let seconds = oldest < 60000.0
+        let time = c.method(core.napi.js_global(c.env, "Math")?, "floor", [c.number(oldest / if seconds { 1000.0 } else { 60000.0 })?])?
+        let text = board_cat(c, [c.string("Undelivered: $count messages to ")?, name, c.string(", oldest ")?, time, c.string(if seconds { " s" } else { " min" })?])?
+        board_alert(c, pending, oldest, text)?
+    }
+}
+
+priv fn board_stopped(c: Call, stopped: Vec<u64>, tasks: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if stopped.is_empty() { return c.string("")? }
+    let prefix = "$tasks tasks in ${stopped.len()} stopped squads: "
+    let suffix = if stopped.len() > 3 { ", and ${stopped.len() - 3} more" } else { "" }
+    let room: u64 = (296 - prefix.len() - suffix.len()) / 3
+    let names: Vec<u64> = []
+    for title in stopped {
+        if names.len() == 3 { break }
+        names.push(board_clip(c, title, room.to_f64())?)
+    }
+    board_cat(c, [c.string(prefix)?, board_join(c, names, ", ")?, c.string(suffix)?])?
+}
+
+pub fn board_queue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let squads = c.arg(0)
+    let team = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let silent = core.napi.js_list(c.env, [])?
+    let pending = core.napi.js_list(c.env, [])?
+    let stopped: Vec<u64> = []
+    let lines: Vec<u64> = []
+    let tasks: u64 = 0
+    let working: u64 = 0
+    let waiting: u64 = 0
+    for i in 0..other_length(c, squads)? {
+        let squad = core.napi.js_at(c.env, squads, i.to_u32())?
+        let pool = c.get(squad, "pool")?
+        if pool_is(c, pool, "state", "done")? { continue }
+        let title = board_clip(c, board_or(c, pool, "title", c.get(pool, "goal")?)?, 90.0)?
+        let members = c.method(c.arg(1), "members", [pool])?
+        if pool_is(c, pool, "state", "stopped")? {
+            stopped.push(title)
+            tasks += other_length(c, members)?
+            continue
+        }
+        let status = c.get(squad, "status")?
+        let now = board_num(c, c.get(status, "now")?)?
+        for j in 0..other_length(c, members)? {
+            board_alerts(c, core.napi.js_at(c.env, members, j.to_u32())?, title, now, c.get(pool, "messages")?, silent, pending)?
+        }
+        let active = board_num(c, c.get(status, "running")?)?.to_u64()
+        let queued = board_num(c, c.get(status, "queued")?)?.to_u64()
+        working += active
+        waiting += queued
+        lines.push(board_cat(c, [title, c.string(": $active working, $queued waiting")?, board_blockers(c, team, pool, status)?])?)
+    }
+    let result: Vec<u64> = []
+    if !lines.is_empty() || !stopped.is_empty() {
+        result.push(dispatch_line(c, "$working working, $waiting waiting", board_common(c, team)?)?)
+        for list in [silent, pending] { board_oldest(c, list, c.get(c.arg(1), "oldest")?, mut result)? }
+        let room: u64 = 1800
+        for i in 0..lines.len() {
+            let length = other_length(c, lines[i])?
+            if length > room { result.push(c.string("… ${lines.len() - i} more squads")?); break }
+            result.push(lines[i])
+            room = if room > length { room - length - 1 } else { 0 }
+        }
+    }
+    let out = c.object()?
+    c.set(out, "header", board_join(c, result, "\n")?)?
+    c.set(out, "footer", board_stopped(c, stopped, tasks)?)?
+    out
+}

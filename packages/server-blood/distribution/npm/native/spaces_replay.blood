@@ -1,0 +1,117 @@
+namespace core
+
+priv fn terminal_result(c: Call, visible: u64, pending: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "visible", visible)?
+    c.set(result, "pending", pending)?
+    result
+}
+
+priv fn replay_kind(code: u64) -> str {
+    match code {
+        91 | 155 => "csi",
+        93 | 157 => "osc",
+        80 | 94 | 95 | 144 | 158 | 159 => "string",
+        _ => "escape",
+    }
+}
+
+priv fn replay_append(c: Call, state: u64, part: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let chunks = c.get(state, "chunks")?
+    if !core.napi.js_truthy(c.env, chunks)? || !core.napi.js_truthy(c.env, part)? { return }
+    let size = spaces_num(c, state, "length")? + spaces_num(c, part, "length")?
+    if size > 8192.0 {
+        c.set(state, "chunks", c.null())?
+        c.set(state, "length", c.number(0.0)?)?
+    } else {
+        let _ = c.method(chunks, "push", [part])?
+        c.set(state, "length", c.number(size)?)?
+    }
+}
+
+priv fn replay_end(c: Call, kind: str, data: u64, at: f64, escaped: bool) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = if kind == "csi" { r"[\x40-\x7e]" }
+        else if kind == "escape" { r"[\x20-\x2f]*(?:[\x30-\x7e]|(?=[^\x20-\x7e]))" }
+        else if escaped { r"^\\|[\x07\x9c]|\x1b\\" }
+        else { r"[\x07\x9c]|\x1b\\" }
+    let expression = wf_pattern(c, pattern, if kind == "escape" { "y" } else { "g" })?
+    c.set(expression, "lastIndex", c.number(at)?)?
+    if !core.napi.js_truthy(c.env, c.method(expression, "test", [data])?)? { return -1.0 }
+    spaces_num(c, expression, "lastIndex")?
+}
+
+priv fn replay_keep(c: Call, kind: str, full: u64, prefix: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = if kind == "csi" {
+        r"^(?:[^]*n|[0-9;?]*R|[>0-9;?]*c|\?2031(?:;[0-9]+)?\$[py]|\?2031[hl])$"
+    } else if kind == "osc" {
+        r"^1[012];(?:\?|rgb:)"
+    } else { return true }
+    let body = c.method(full, "slice", [c.number(prefix)?])?
+    !core.napi.js_truthy(c.env, c.method(wf_pattern(c, pattern)?, "test", [body])?)?
+}
+
+pub fn terminal_history(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let empty = c.string("")?
+    let state = c.arg(0)
+    let data = c.arg(1)
+    if !core.napi.js_truthy(c.env, data)? { return terminal_result(c, empty, state)? }
+    let pieces: Vec<u64> = []
+    let offset: f64 = 0.0
+    let esc = c.string("\x1b")?
+    if core.napi.js_truthy(c.env, state)? {
+        let kind = c.text(c.get(state, "kind")?)?
+        if kind == "introducer" {
+            data = c.method(esc, "concat", [data])?
+        } else {
+            let end = replay_end(c, kind, data, 0.0, core.napi.js_is_true(c.env, c.get(state, "escaped")?)?)?
+            if end < 0.0 {
+                replay_append(c, state, data)?
+                c.set(state, "escaped", c.method(data, "endsWith", [esc])?)?
+                return terminal_result(c, empty, state)?
+            }
+            replay_append(c, state, wf_slice(c, data, 0.0, end)?)?
+            let chunks = c.get(state, "chunks")?
+            if core.napi.js_truthy(c.env, chunks)? {
+                let full = c.method(chunks, "join", [empty])?
+                if replay_keep(c, kind, full, spaces_num(c, state, "prefixLength")?)? { pieces.push(full) }
+            }
+            offset = end
+        }
+    }
+    let total = spaces_num(c, data, "length")?
+    let intro = wf_pattern(c, r"[\x1b\x90\x9b\x9d\x9e\x9f]", "g")?
+    let pending = empty
+    while offset < total {
+        c.set(intro, "lastIndex", c.number(offset)?)?
+        let hit = c.method(intro, "exec", [data])?
+        if !core.napi.js_truthy(c.env, hit)? {
+            pieces.push(wf_slice(c, data, offset, total)?)
+            break
+        }
+        let start = spaces_num(c, hit, "index")?
+        if start > offset { pieces.push(wf_slice(c, data, offset, start)?) }
+        let escape = core.napi.js_same(c.env, core.napi.js_at(c.env, hit, 0)?, esc)?
+        let next = if escape { start + 1.0 } else { start }
+        let kind = if next == total { "introducer" } else {
+            replay_kind(core.napi.js_f64(c.env, c.method(data, "charCodeAt", [c.number(next)?])?)?.to_u64())
+        }
+        let prefix: f64 = if escape && kind != "escape" && kind != "introducer" { 2.0 } else { 1.0 }
+        let end: f64 = if kind == "introducer" { -1.0 } else { replay_end(c, kind, data, start + prefix, false)? }
+        if end < 0.0 {
+            pending = c.object()?
+            c.set(pending, "kind", c.string(kind)?)?
+            c.set(pending, "prefixLength", c.number(prefix)?)?
+            c.set(pending, "chunks", core.napi.js_list(c.env, [])?)?
+            c.set(pending, "length", c.number(0.0)?)?
+            c.set(pending, "escaped", c.method(data, "endsWith", [esc])?)?
+            replay_append(c, pending, wf_slice(c, data, start, total)?)?
+            break
+        }
+        if end - start <= 8192.0 {
+            let full = wf_slice(c, data, start, end)?
+            if replay_keep(c, kind, full, prefix)? { pieces.push(full) }
+        }
+        offset = end
+    }
+    terminal_result(c, c.method(core.napi.js_list(c.env, pieces)?, "join", [empty])?, pending)?
+}

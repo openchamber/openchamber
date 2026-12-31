@@ -55,9 +55,6 @@ export const createSampleQueue = (capacity: number) => {
       offset = 0;
       queued = 0;
     },
-    get size(): number {
-      return queued - offset;
-    },
   };
 };
 

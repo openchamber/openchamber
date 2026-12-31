@@ -7,6 +7,7 @@ interface DiffViewFileSelectionOptions {
     isTreeMode: boolean;
     unreviewedOnly: boolean;
     changedFiles: FileEntry[];
+    commentedPaths: ReadonlySet<string>;
     displayFile: string | null;
     expandedFiles: Set<string>;
     expandStackedFile: (path: string) => void;
@@ -27,7 +28,7 @@ interface DiffViewFileSelectionOptions {
 }
 
 export function useDiffViewFileSelection({
-    isTreeMode, unreviewedOnly, changedFiles, displayFile, expandedFiles, expandStackedFile, cancelPendingScrollAlignment,
+    isTreeMode, unreviewedOnly, changedFiles, commentedPaths, displayFile, expandedFiles, expandStackedFile, cancelPendingScrollAlignment,
     setDisplayFile, setDisplayFileStaged, diffScrollRef, rootRef, shouldPinAfterAlignRef, pendingScrollTargetRef,
     setScrollRequestNonce, scrollToFile, visible, forcedStaged, displayFileStaged, reviewedPaths, toggleReviewed,
 }: DiffViewFileSelectionOptions) {
@@ -46,7 +47,7 @@ export function useDiffViewFileSelection({
     const navigationFiles = isTreeMode ? treeFileOrder : changedFiles;
     const treeSelectedFile = isTreeMode
         ? (treeFileOrder.find((file) => file.path === displayFile)
-            ?? (unreviewedOnly && displayFile && reviewedPaths.has(displayFile) ? null : treeFileOrder[0] ?? null))
+            ?? (unreviewedOnly && displayFile && reviewedPaths.has(displayFile) ? null : treeFileOrder.find((file) => commentedPaths.has(file.path)) ?? treeFileOrder[0] ?? null))
         : null;
     const treeSelectedPath = treeSelectedFile?.path ?? null;
     React.useEffect(() => {

@@ -1,0 +1,69 @@
+namespace core
+
+priv fn git_log_stats(c: Call, lines: str, parents: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stats = c.object()?
+    let patterns = [r"(\d+)\s+files?\s+changed", r"(\d+)\s+insertions?\(\+\)", r"(\d+)\s+deletions?\(-\)"]
+    let keys = ["filesChanged", "insertions", "deletions"]
+    for i in 0..3 {
+        let hit = gs_match(c, c.string(lines)?, patterns[i])?
+        let value = if git_present(c, hit)? { std.num.parse_u64(c.text(core.napi.js_at(c.env, hit, 1)?)?) ?? 0 } else { 0u64 }
+        c.set(stats, keys[i], c.number(value.to_f64())?)?
+    }
+    let refs: Vec<u64> = []
+    for ref in parents.trim().split(" ") {
+        if !ref.is_empty() { refs.push(c.string(ref)?) }
+    }
+    c.set(stats, "parents", core.napi.js_list(c.env, refs)?)?
+    stats
+}
+
+pub fn git_log_history(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let base = c.arg(1)
+    let all = !git_present(c, base)?
+    let stats: Map<str, u64> = Map.new()
+    let entries: Vec<u64> = []
+    let keys = ["hash", "date", "message", "refs", "body", "author_name", "author_email"]
+    let counts = ["filesChanged", "insertions", "deletions", "parents"]
+    for raw in c.text(c.arg(0))?.split("\x1e") {
+        let record = raw.trim()
+        if record.is_empty() { continue }
+        let end = record.find("\n") ?? record.len()
+        let fields = record[0..end].clone().split("\x1f")
+        if fields[0].is_empty() { continue }
+        let parents = if fields.len() > 1 { fields[1].clone() } else { "" }
+        let info = git_log_stats(c, record[end..record.len()].clone(), parents)?
+        if all {
+            let item = c.object()?
+            let indices = [0u64, 4u64, 5u64, 6u64, 7u64, 2u64, 3u64]
+            for i in 0..keys.len() {
+                let at = indices[i]
+                let text = if at >= fields.len() || i == 4 { "" } else if i == 3 { fields[at].trim().clone() } else { fields[at].clone() }
+                c.set(item, keys[i], c.string(text)?)?
+            }
+            git_copy(c, item, info, counts)?
+            entries.push(item)
+        } else { stats.insert(fields[0].clone(), info) }
+    }
+    if !all {
+        let list = c.get(base, "all")?
+        for i in 0..core.napi.js_len(c.env, list)? {
+            let row = core.napi.js_at(c.env, list, i)?
+            let item = c.object()?
+            for key in keys {
+                let value = c.get(row, key)?
+                if (key == "refs" || key == "body") && !core.napi.js_truthy(c.env, value)? { value = c.string("")? }
+                c.set(item, key, value)?
+            }
+            let hash = c.text(c.get(item, "hash")?)?
+            let info = stats.lookup(hash) ?? c.undefined()
+            if !git_present(c, info)? { info = git_log_stats(c, "", "")? }
+            git_copy(c, item, info, counts)?
+            entries.push(item)
+        }
+    }
+    let out = c.object()?
+    c.set(out, "all", core.napi.js_list(c.env, entries)?)?
+    c.set(out, "latest", if entries.len() > 0 { entries[0] } else { c.null() })?
+    c.set(out, "total", if all { c.number(entries.len().to_f64())? } else { c.get(base, "total")? })?
+    out
+}

@@ -1,0 +1,138 @@
+namespace core
+
+priv fn theme_zip_error(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+priv fn theme_zip_int(c: Call, pos: u64, wide: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let method = if wide { "readUInt32LE" } else { "readUInt16LE" }
+    core.napi.js_f64(c.env, c.method(c.arg(0), method, [c.number(pos.to_f64())?])?)?.to_u64()
+}
+
+priv fn theme_zip_name(c: Call, start: u64, length: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.arg(0), "toString", [c.string("utf8")?, c.number(start.to_f64())?, c.number((start + length).to_f64())?])?
+}
+
+pub fn theme_zip_directory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bytes = c.arg(0)
+    let length = other_length(c, bytes)?
+    if length < 22 { return theme_zip_error(c, "Invalid archive directory")? }
+    let end = length - 22
+    let lower: u64 = if end > 65535 { end - 65535 } else { 0 }
+    let signature = c.arg(2)
+    loop {
+        let found = core.napi.js_f64(c.env, c.method(bytes, "lastIndexOf", [signature, c.number(end.to_f64())?])?)?
+        if found < lower.to_f64() { return theme_zip_error(c, "Invalid archive directory")? }
+        end = found.to_u64()
+        if end + 22 + theme_zip_int(c, end + 20, false)? == length { break }
+        if end == lower { return theme_zip_error(c, "Invalid archive directory")? }
+        end -= 1
+    }
+    let count = theme_zip_int(c, end + 10, false)?
+    let cursor = theme_zip_int(c, end + 16, true)?
+    if count.to_f64() > small_number(c, c.get(c.arg(1), "maxEntries")?)? || theme_zip_int(c, end + 4, true)? != 0 ||
+        theme_zip_int(c, end + 8, false)? != count || cursor + theme_zip_int(c, end + 12, true)? != end {
+        return theme_zip_error(c, "Unsupported archive directory")?
+    }
+    let entries = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let total: u64 = 0
+    for _ in 0..count {
+        if cursor + 46 > end || theme_zip_int(c, cursor, true)? != 0x02014b50 { return theme_zip_error(c, "Invalid archive entry")? }
+        let flags = theme_zip_int(c, cursor + 8, false)?
+        let method = theme_zip_int(c, cursor + 10, false)?
+        let size = theme_zip_int(c, cursor + 24, true)?
+        let len = theme_zip_int(c, cursor + 28, false)?
+        let next = cursor + 46 + len + theme_zip_int(c, cursor + 30, false)? + theme_zip_int(c, cursor + 32, false)?
+        if next > end || len > 1024 || flags % 2 != 0 || (method != 0 && method != 8) { return theme_zip_error(c, "Unsupported archive entry")? }
+        let name = theme_zip_name(c, cursor + 46, len)?
+        let text = c.text(name)?
+        if text.is_empty() || origin_test(c, text, r"(^/|//|[\\\x00:]|(?:^|/)\.{1,2}(?:/|$))")? ||
+            core.napi.js_is_true(c.env, c.method(entries, "has", [name])?)? { return theme_zip_error(c, "Unsafe archive path")? }
+        total += size
+        if total.to_f64() > small_number(c, c.get(c.arg(1), "maxTotalBytes")?)? { return theme_zip_error(c, "Archive contents too large")? }
+        let entry = c.object()?
+        c.set(entry, "size", c.number(size.to_f64())?)?
+        c.set(entry, "method", c.number(method.to_f64())?)?
+        c.set(entry, "offset", c.number(theme_zip_int(c, cursor + 42, true)?.to_f64())?)?
+        c.set(entry, "compressed", c.number(theme_zip_int(c, cursor + 20, true)?.to_f64())?)?
+        let _ = c.method(entries, "set", [name, entry])?
+        cursor = next
+    }
+    if cursor != end { return theme_zip_error(c, "Invalid archive directory size")? }
+    entries
+}
+
+pub fn theme_zip_extract(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(1)
+    if !core.napi.js_truthy(c.env, entry)? || small_number(c, c.get(entry, "size")?)? > small_number(c, c.arg(3))? {
+        return theme_zip_error(c, "Archive file missing or too large")?
+    }
+    let offset = small_number(c, c.get(entry, "offset")?)?.to_u64()
+    let length = other_length(c, c.arg(0))?
+    if offset + 30 > length || theme_zip_int(c, offset, true)? != 0x04034b50 ||
+        theme_zip_int(c, offset + 8, false)?.to_f64() != small_number(c, c.get(entry, "method")?)? {
+        return theme_zip_error(c, "Invalid archive file")?
+    }
+    let len = theme_zip_int(c, offset + 26, false)?
+    let start = offset + 30 + len + theme_zip_int(c, offset + 28, false)?
+    let stop = start + small_number(c, c.get(entry, "compressed")?)?.to_u64()
+    if stop > length || !core.napi.js_same(c.env, theme_zip_name(c, offset + 30, len)?, c.arg(2))? {
+        return theme_zip_error(c, "Invalid archive file bounds")?
+    }
+    c.method(c.arg(0), "subarray", [c.number(start.to_f64())?, c.number(stop.to_f64())?])?
+}
+
+priv fn theme_zip_put(c: Call, bytes: u64, pos: u64, value: u64, wide: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let method = if wide { "writeUInt32LE" } else { "writeUInt16LE" }
+    let _ = c.method(bytes, method, [c.number(value.to_f64())?, c.number(pos.to_f64())?])?
+}
+
+pub fn theme_zip_store(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let buffer = c.arg(1)
+    let count = other_length(c, c.arg(0))?
+    let offset: u64 = 0
+    let local: Vec<u64> = []
+    let directory: Vec<u64> = []
+    for i in 0..count {
+        let file = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        let name = c.method(buffer, "from", [c.get(file, "name")?, c.string("utf8")?])?
+        let data = c.get(file, "data")?
+        let crc = core.napi.js_f64(c.env, c.call(c.arg(2), c.undefined(), [data])?)?.to_u64()
+        let len = other_length(c, name)?
+        let size = other_length(c, data)?
+        for central in [false, true] {
+            let header = c.method(buffer, "alloc", [c.number(if central { 46.0 } else { 30.0 })?])?
+            let base: u64 = if central { 2 } else { 0 }
+            theme_zip_put(c, header, 0, if central { 0x02014b50 } else { 0x04034b50 }, true)?
+            theme_zip_put(c, header, 4, 20, false)?
+            theme_zip_put(c, header, base + 6, 2048, false)?
+            theme_zip_put(c, header, base + 14, crc, true)?
+            theme_zip_put(c, header, base + 18, size, true)?
+            theme_zip_put(c, header, base + 22, size, true)?
+            theme_zip_put(c, header, base + 26, len, false)?
+            if central {
+                theme_zip_put(c, header, 6, 20, false)?
+                theme_zip_put(c, header, 42, offset, true)?
+                directory.push(header)
+                directory.push(name)
+            } else {
+                local.push(header)
+                local.push(name)
+                local.push(data)
+            }
+        }
+        offset += 30 + size + len
+    }
+    let table = c.method(buffer, "concat", [core.napi.js_list(c.env, directory)?])?
+    let end = c.method(buffer, "alloc", [c.number(22.0)?])?
+    theme_zip_put(c, end, 0, 0x06054b50, true)?
+    theme_zip_put(c, end, 8, count, false)?
+    theme_zip_put(c, end, 10, count, false)?
+    theme_zip_put(c, end, 12, other_length(c, table)?, true)?
+    theme_zip_put(c, end, 16, offset, true)?
+    local.push(table)
+    local.push(end)
+    c.method(buffer, "concat", [core.napi.js_list(c.env, local)?])?
+}

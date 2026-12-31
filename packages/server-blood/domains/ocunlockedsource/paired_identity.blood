@@ -1,0 +1,6 @@
+namespace ocunlockedsource
+
+priv fn valid_unlock(row: Observation) -> bool {
+    row.instance == row.unlocked.launch_instance && !row.unlocked.account_instance.is_empty()
+        && row.unlocked.access_epoch <= 9007199254740991
+}

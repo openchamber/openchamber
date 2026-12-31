@@ -1,0 +1,102 @@
+namespace core
+
+pub fn lead_summary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for key in ["summaryFacts", "publishedText", "summaryChanges", "summaryPrompt", "proseLanguage", "summaryLeak", "userLanguage"] { c.set(out, key, c.closure("lead.summary.$key", c.arg(0))?)? }
+    out
+}
+
+priv fn summary_matches(c: Call, key: str, text: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_truth(c.method(c.get(c.receiver(), key)?, "test", [text])?)?
+}
+
+priv fn summary_replace(c: Call, text: u64, key: str, replacement: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(text, "replace", [c.get(c.receiver(), key)?, c.string(replacement)?])?
+}
+
+pub fn lead_summary_facts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.receiver()
+    let lead = c.lead_invoke(api, "readLead", [c.arg(0)])?
+    let parsed = c.method(c.get(api, "publications")?, "safeParse", [c.arg(0)])?
+    let marked = event_field(c, event_field(c, c.get(parsed, "data")?, "openchamber")?, "leadPublished")?
+    let ids = Vec.new<u64>()
+    if c.lead_truth(marked)? {
+        for id in folder_rows(c, c.method(core.napi.js_global(c.env, "Object")?, "keys", [marked])?)? {
+            if c.lead_same(c.get(marked, c.text(id)?)?, c.boolean(true))? { ids.push(id) }
+        }
+    }
+    let digest = if c.lead_truth(lead)? { c.lead_invoke(api, "openDigest", [lead])? } else { c.undefined() }
+    let questions = index_default(c, event_field(c, digest, "questions")?, core.napi.js_list(c.env, [])?)?
+    let published = c.method(core.napi.js_list(c.env, ids)?, "slice", [c.number(-4.0)?])?
+    c.lead_dict(["board", "squads", "questions", "published"], [c.arg(1), index_default(c, c.arg(2), core.napi.js_list(c.env, [])?)?, questions, published])?
+}
+
+pub fn lead_summary_published(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reply = c.method(c.get(c.receiver(), "reply")?, "parse", [c.arg(1)])?
+    if !c.lead_same(c.get(reply, "id")?, c.arg(0))? { core.napi.js_raise(c.env, "Error", "Unexpected published reply")? }
+    let parts = Vec.new<u64>()
+    for part in draft_items(c, reply, "content")? { if lead_kind(c, part, "type", "text")? { parts.push(c.get(part, "text")?) } }
+    c.lead_dict(["at", "text"], [c.get(c.get(reply, "time")?, "completed")?, c.method(core.napi.js_list(c.env, parts)?, "join", [c.string("\n")?])?])?
+}
+
+priv fn summary_language(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.receiver()
+    let raw = summary_replace(c, summary_replace(c, summary_replace(c, text, "attachmentTags", " ")?, "markup", " ")?, "fromSession", "")?
+    let lines = Vec.new<u64>()
+    for line in folder_rows(c, c.method(raw, "split", [c.get(api, "lines")?])?)? {
+        if !summary_matches(c, "logLine", line)? && !summary_matches(c, "attached", line)? { lines.push(line) }
+    }
+    let prose = c.method(c.method(core.napi.js_list(c.env, lines)?, "join", [c.string(" ")?])?, "trim", [])?
+    if !summary_matches(c, "letters", prose)? || summary_matches(c, "short", prose)? { return c.undefined() }
+    let detected = c.lead_invoke(api, "detectTextLanguage", [prose])?
+    if lead_kind(c, detected, "script", "latin")? {
+        let evidence = c.get(detected, "latinEvidence")?
+        if !c.lead_truth(evidence)? || c.lead_num(evidence, "words")? < 3.0 { return c.undefined() }
+        let need: f64 = if summary_matches(c, "punctuated", prose)? { 1.0 } else { 2.0 }
+        if !c.lead_flag(evidence, "marked")? && c.lead_num(evidence, "matches")? < need { return c.undefined() }
+    }
+    let language = match c.lead_str(detected, "language")? { "zh" => c.string("zh-CN")?, "pt" => c.string("pt-BR")?, _ => c.get(detected, "language")? }
+    let resolved = c.lead_invoke(api, "resolveLanguage", [language])?
+    if c.lead_flag(resolved, "fallback")? { return c.undefined() }
+    c.get(resolved, "language")?
+}
+
+pub fn lead_summary_language(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    summary_language(c, c.arg(0))?
+}
+
+pub fn lead_summary_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.lead_dict(["sessionID", "type", "order", "limit"], [c.arg(1), c.string("user")?, c.string("desc")?, c.number(12.0)?])?
+    let signal = sleep_signal(c, c.arg(2), chat_signal(c)?)?
+    let result = c.method(c.get(c.arg(0), "message")?, "list", [query, c.lead_dict(["signal"], [signal])?])?
+    let promise = c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [result])?
+    c.method(promise, "then", [c.closure("lead.summary.messages", c.receiver())?])?
+}
+
+pub fn lead_summary_messages(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.receiver()
+    for message in draft_items(c, c.arg(0), "data")? {
+        if !lead_kind(c, message, "type", "user")? || !c.lead_truth(c.lead_invoke(api, "isFromUser", [message])?)? || summary_matches(c, "synthetic", c.get(message, "text")?)? { continue }
+        let parsed = c.method(c.get(api, "attachment")?, "safeParse", [c.get(message, "metadata")?])?
+        let text = if c.lead_flag(parsed, "success")? { index_default(c, c.get(c.get(c.get(parsed, "data")?, "openchamberContext")?, "text")?, c.string("")?)? } else { c.get(message, "text")? }
+        let language = summary_language(c, text)?
+        if c.lead_truth(language)? { return language }
+    }
+    c.undefined()
+}
+
+priv fn summary_leak(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_f64(c.env, c.method(text, "search", [c.get(c.receiver(), "identifiers")?])?)? >= 0.0 { return c.string("an internal ID")? }
+    if summary_matches(c, "toolSyntax", text)? { return c.string("tool words")? }
+    if summary_matches(c, "jsonLiteral", text)? { return c.string("JSON brackets")? }
+    if summary_matches(c, "path", text)? { return c.string("a file path")? }
+    c.null()
+}
+
+pub fn lead_summary_leak(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    summary_leak(c, c.arg(0))?
+}
+
+pub fn lead_summary_remove_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if summary_matches(c, "path", c.arg(0))? { c.string(" ")? } else { c.arg(0) }
+}

@@ -1,0 +1,265 @@
+namespace ocsettings
+
+// Scope applies before the public projection. Only the scalar rules below
+// and explicit nested projections can add fields to a response.
+priv fn profile_key(k: str) -> bool {
+    match k {
+        "lastDirectory" | "homeDirectory" | "opencodeBinary" | "outboundProxyUrl" | "useGlobalOpenCodeService"
+        | "serverUpdateChannel" | "projects" | "activeProjectId" | "projectRemovalVersions" | "collapsedProjects"
+        | "securityScopedBookmarks" | "pinnedDirectories" | "githubClientId" | "githubScopes" | "gitlabClientId"
+        | "skillCatalogs" | "defaultGitIdentityId" | "permissionAutoAccept" | "permissionDefaultMode"
+        | "messageSearchEnabled" | "browserProvider" | "leadsAutoCompact" | "isolatedSpacesEnabled"
+        | "isolatedSpacesIdleStop" | "isolatedSpacesSshHost" | "openCodeUpdateToastDismissedVersion"
+        | "autoDeleteEnabled" | "autoDeleteAfterDays" | "autoIncludesLocal"
+        | "nodeProjectsRoot" | "nodeIcon" | "machinePreviewDomain" | "sessionRetentionOnlyArchived" | "sessionRetentionIncludeInWork"
+        | "sessionRetentionAction" | "mergedWorktreeCleanupEnabled" | "worktreeArchiveOnDoneEnabled"
+        | "terminalShell" | "terminalLoginShells" | "openInAppId" | "suppressMobilePushWhileDesktopActive"
+        | "pwaAppName" | "pwaOrientation" | "mobileKeyboardMode" | "inputBarOffset" => false,
+        "agentBrowserSharesLogins" | "sttLanguage" | "sttPrompt" | "sttCorrectTranscript" => true,
+        _ => !k.starts_with("agent") && !k.starts_with("desktop") && !k.starts_with("stt")
+            && !k.starts_with("tunnel") && !k.starts_with("managed") && !k.starts_with("namedTunnel"),
+    }
+}
+
+priv fn switch_key(k: str) -> bool {
+    match k {
+        "agentControlToolEnabled" | "agentScheduleToolEnabled" | "agentMemoryToolEnabled" | "agentMemoryDreamingEnabled"
+        | "agentKnowledgeToolEnabled" | "agentWorkflowToolEnabled" | "agentWorkflowAutoApprove" | "agentWorkflowAutoApproveLeads"
+        | "agentNotifyToolEnabled" | "agentRenderToolEnabled" | "agentImageToolEnabled" | "agentSecretToolEnabled"
+        | "agentUsageToolEnabled" | "agentTerminalToolEnabled" | "agentActionsToolEnabled" | "leadsAutoCompact"
+        | "leadModelApprovalEnabled" | "useSystemTheme" | "workStatusPanelEnabled" | "workStatusHiddenSectionsExplicit"
+        | "workStatusSectionOrderExplicit" | "desktopLanAccessEnabled" | "desktopKeepAwakeEnabled"
+        | "desktopMinimizeToTrayEnabled" | "desktopMacMenuBarEnabled" | "desktopLinuxNativeFrame" | "messageSearchEnabled"
+        | "sidebarKeepWorkInPlace" | "sidebarKeepPinnedInPlace" | "sidebarSplitByComputer" | "sidebarShowChatsSection"
+        | "sidebarShowWorkSection" | "sidebarShowPinnedSection" | "sidebarDetailedZoneRows" | "sidebarShowSubagentSessions"
+        | "sidebarShowOtherMachines" | "sidebarGroupWorktreeSessions" | "sidebarWorktreeNameByBranch"
+        | "draftStartersVisible" | "draftStartersCraftGoalAdded" | "draftStartersScheduleTaskAdded"
+        | "showReasoningTraces" | "expandReasoningWhileStreaming" | "codeBlockLineWrap" | "tableCellWrap"
+        | "copyMessagesAsPlainText" | "autoSaveEnabled" | "fileEditorWrapLines" | "fileEditorLineBlame" | "confirmFileTreeMove" | "layoutAnimations"
+        | "sidebarEdgePeekEnabled" | "openLinksInBrowserPanel" | "agentBrowserSharesLogins" | "openTrackerLinksOnBoard"
+        | "diffWrapLines" | "diffHideWhitespace" | "allowPromptingSubagentSessions" | "referencePreviewNewestFirst"
+        | "referencePreviewCollapseDescription" | "snippetPickerEnabled" | "keepModelOnAgentSwitch" | "sessionTabsEnabled"
+        | "sessionTabsPerWorkspace" | "terminalCloseOnExit" | "terminalOpenOnProjectAction" | "sessionRecapEnabled"
+        | "sessionSuggestionEnabled" | "sessionWorkEnabled" | "sessionWorkIncludesPinned" | "sessionDoneHintEnabled"
+        | "sessionReviewOfferEnabled" | "sessionGoalEnabled" | "sessionGoalDefaultBudgetEnabled" | "sessionCostAlertsEnabled"
+        | "collapsibleThinkingBlocks" | "showTextJustificationActivity" | "showDeletionDialog" | "nativeNotificationsEnabled"
+        | "suppressMobilePushWhileDesktopActive" | "notifyOnSubtasks" | "notifyOnCompletion" | "notifyOnWorkDone"
+        | "notifyOnWaitingOnYou" | "notifyOnPullRequests" | "notifyOnError" | "notifyOnSubagentErrors" | "notifyOnQuestion"
+        | "summarizeLastMessage" | "autoDeleteEnabled" | "sessionRetentionOnlyArchived" | "sessionRetentionIncludeInWork"
+        | "mergedWorktreeCleanupEnabled" | "worktreeArchiveOnDoneEnabled" | "smallModelUseDefault" | "autoCreateWorktree"
+        | "gitmojiEnabled" | "defaultFileViewerPreview" | "inputSpellcheckEnabled" | "enterToSend" | "enterToSendConfigured"
+        | "mobileReturnKeySends" | "showOpenCodeUpdateNotifications" | "useGlobalOpenCodeService" | "agentWebToolEnabled"
+        | "isolatedSpacesEnabled" | "autoIncludesLocal" | "showToolFileIcons" | "mcpSwitchRuntimeOnly" | "showTurnChangedFiles"
+        | "keepEarlierReplies" | "keepStepNotes" | "expandAllSteps" | "collapsibleUserMessages" | "stickyUserHeader"
+        | "promptNavigatorEnabled" | "wideChatLayoutEnabled" | "showSplitAssistantMessageActions" | "directoryShowHidden"
+        | "filesViewShowGitignored" | "reportUsage" | "responseStyleEnabled" | "dictationEnabled" | "dictationAutoSend"
+        | "sttCorrectTranscript" | "gitChangesViewModeExplicit" => true,
+        _ => false,
+    }
+}
+
+pub fn machine_icon(value: std.json.Value) -> Option<str> {
+    if valid("nodeIcon", value) { value.as_str() } else { .None }
+}
+
+priv fn choices(key: str) -> str {
+    match key {
+        "nodeIcon" => "laptop monitor tower mini server cloud cpu terminal container globe apple windows linux raspberry-pi docker",
+        "locale" => "en de fr nl zh-CN zh-TW uk es pt-BR ko pl ja tr ar he it gl",
+        "themeVariant" => "light dark",
+        "inputHistoryScope" => "session global",
+        "permissionDefaultMode" => "ask safety auto",
+        "desktopUpdateChannel" | "serverUpdateChannel" => "stable canary",
+        "gitChangesViewMode" => "tree flat",
+        "notificationMode" => "always hidden-only",
+        "attachmentSaveMode" => "none pasted-images all",
+        "uiFontWeight" => "regular balanced strong",
+        "terminalShell" => "auto bash zsh sh fish pwsh powershell cmd dash ksh nu",
+        "sidebarProjectDisplayMode" => "all single",
+        "sidebarViewMode" => "projects timeline",
+        "sidebarListSessionGrouping" | "sidebarGrouping" => "project time",
+        "sidebarProjectSortOrder" => "manual a-z z-a date-added recent",
+        "sessionRetentionAction" => "archive delete",
+        "timeFormatPreference" => "auto 12h 24h",
+        "weekStartPreference" => "auto sunday monday",
+        "chatRenderMode" => "sorted live",
+        "chatWidth" => "default wider full",
+        "activityRenderMode" => "collapsed text grouped summary",
+        "messageStreamTransport" => "auto ws sse",
+        "mermaidRenderingMode" => "svg ascii",
+        "userMessageRenderingMode" => "markdown plain",
+        "diffLayoutPreference" => "dynamic inline side-by-side",
+        "toolJsonViewMode" => "summary formatted raw",
+        "largeTextPasteBehavior" => "ask attach inline inline-double-paste",
+        "documentAttachBehavior" => "ask save convert",
+        "imageExportTarget" => "file clipboard both",
+        "fileEditorKeymap" => "default vim",
+        "fileTreeSide" => "left right",
+        "sttProvider" => "local openai-compatible opencode browser wasm server",
+        "usageDisplayMode" => "usage remaining",
+        "usageResetDisplay" => "absolute relative",
+        "sessionGoalChecker" => "classifier small-model",
+        "sessionGoalAuditTimeout" => "default custom",
+        "responseStylePreset" => "concise detailed mentor pushback noFiller matchEnergy warmPeer custom",
+        "desktopWindowControlsStyle" => "classic traffic-lights",
+        "desktopWindowControlsPosition" => "left right auto",
+        _ => "",
+    }
+}
+
+priv fn strings(key: str) -> bool {
+    match key {
+        "workStatusHiddenSections" | "workStatusSectionOrder" | "securityScopedBookmarks" | "pinnedDirectories"
+        | "providerOrder" | "usageDropdownProviders" | "accountSwitchProviders" | "collapsedModelProviders"
+        | "recentAgents" | "favoriteAgents" => true,
+        _ => false,
+    }
+}
+
+priv fn bounds(key: str) -> Option<(u64, u64)> {
+    match key {
+        "fontSize" | "chatFontSize" | "padding" => .Some((50, 200)),
+        "chatLineHeight" => .Some((75, 150)),
+        "terminalFontSize" => .Some((9, 52)),
+        "editorFontSize" => .Some((9, 32)),
+        "cornerRadius" => .Some((0, 32)),
+        "inputBarOffset" => .Some((0, 100)),
+        "autoDeleteAfterDays" => .Some((1, 365)),
+        "sidebarSessionBatchSize" => .Some((3, 50)),
+        "summaryLength" | "maxLastMessageLength" => .Some((10, 9007199254740991)),
+        "summaryThreshold" => .Some((0, 9007199254740991)),
+        "tunnelBootstrapTtlMs" => .Some((60000, 86400000)),
+        "tunnelSessionTtlMs" => .Some((300000, 2592000000)),
+        _ => .None,
+    }
+}
+
+priv fn trimmed_key(k: str) -> bool {
+    match k {
+        "defaultModel" | "defaultVariant" | "defaultAgent" | "smallModelOverride" | "smallModelVariant"
+        | "walkthroughModelOverride" | "walkthroughModelVariant" | "titleModelOverride" | "titleModelVariant"
+        | "fallbackModel" | "fallbackVariant" | "defaultGitIdentityId" | "zenModel" | "chatsDefaultModel"
+        | "chatsDefaultVariant" | "chatsDefaultAgent" | "lastSelectedModel" | "agentMemoryDreamingModel"
+        | "agentMemoryDreamingVariant" | "openInAppId" | "githubClientId" | "githubScopes" | "gitlabClientId"
+        | "agentImageModel" | "browserProvider" | "isolatedSpacesSshHost" => true,
+        _ => false,
+    }
+}
+
+// Older VS Code extensions stored a budget such as 0.5. Refusing the file would
+// hide its projects and block every save. Reads omit it, saves leave it alone.
+priv fn fractional_budget(key: str, value: std.json.Value) -> bool {
+    let n = value.as_f64() ?? 0.0
+    key == "sessionGoalDefaultBudget" && n > 0.0 && n < 1.0
+}
+
+priv fn valid(key: str, value: std.json.Value) -> bool {
+    if switch_key(key) || key == "queueModeEnabled" { return value.is_bool() }
+    if key == "tunnelBootstrapTtlMs" && value.is_null() { return true }
+    if strings(key) { return value.is_array() }
+    if bounds(key).is_some() { return value.as_f64().is_some() }
+    let allowed = choices(key)
+    if !allowed.is_empty() { return allowed.split(" ").contains(choice(key, value)) }
+    if trimmed_key(key) {
+        if key == "smallModelVariant" || key == "walkthroughModelVariant" { return true }
+        let .Some(s) = value.as_str() else { return false }
+        let t = trim(s)
+        match key {
+            "lastSelectedModel" => return !t.is_empty() && fits(t, 512),
+            "agentMemoryDreamingModel" | "agentImageModel" => {
+                if key == "agentMemoryDreamingModel" && t.is_empty() { return true }
+                let sep = t.find("/") ?? 0
+                if sep == 0 || sep + 1 >= t.len() { return false }
+                for c in t.chars() { if js_space(c) { return false } }
+            },
+            "isolatedSpacesSshHost" => return ssh_destination(t),
+            "browserProvider" | "openInAppId" | "githubClientId" | "githubScopes" | "gitlabClientId" => return !t.is_empty(),
+            _ => (),
+        }
+        return true
+    }
+    if string_limit(key) is .Some(limit) {
+        let .Some(s) = value.as_str() else { return false }
+        return fits(limited_text(key, s), limit)
+    }
+    if record_key(key) { return records(key, value).is_some() }
+    let n = value.as_f64() ?? -1.0
+    match key {
+        "inputHistoryLimit" => integer(n, 1, 100),
+        "sessionWorkAutoDoneDays" => integer(n, 0, 365),
+        "liveBrowserTabLimit" => integer(n, 1, 20),
+        "tunnelHttpsPort" => integer(n, 1, 65535),
+        "sessionGoalMaxAutoTurns" => integer(n, 1, 200),
+        "sessionGoalAuditTimeoutSeconds" => integer(n, 1, 3600),
+        "sessionGoalDefaultBudget" => n >= 1.0,
+        "sessionCostWarnThreshold" | "sessionCostCriticalThreshold" => n > 0.0,
+        "outboundProxyUrl" => value.is_str() && proxy_origin(value.as_str() ?? "").is_some(),
+        "isolatedSpacesIdleStop" => value.is_object() && value.len() == 2 && field(value, "enabled").is_bool()
+            && integer(field(value, "hours").as_f64() ?? 0.0, 1, 168),
+        "managedLocalTunnelConfigPath" => value.is_str() || value.is_null(),
+        "managedRemoteTunnelHostname" | "managedRemoteTunnelSelectedPresetId" | "tunnelMode" | "tunnelProvider"
+        | "openCodeUpdateToastDismissedVersion" | "selectionApprovalText" => value.is_str(),
+        "themeId" | "lightThemeId" | "darkThemeId" | "uiFont" | "monoFont" => !(value.as_str() ?? "").is_empty(),
+        "mobileKeyboardMode" => {
+            let mode = trim(value.as_str() ?? "")
+            mode == "native" || mode == "resize-content"
+        },
+        "projects" | "favoriteModels" | "recentModels" | "hiddenModels" | "terminalLoginShells" | "managedRemoteTunnelPresets"
+        | "sidebarPageOrder" | "sidebarHiddenPages" | "sidebarHiddenSections" => value.is_array(),
+        "notificationTemplates" => value.is_object() || value.is_array(),
+        "permissionAutoAccept" => value.is_object(),
+        "activeProjectId" => !(value.as_str() ?? "").is_empty(),
+        "homeDirectory" => !trim(value.as_str() ?? "").is_empty(),
+        "lastDirectory" | "opencodeBinary" | "pwaAppName" | "pwaOrientation" | "followUpBehavior"
+        | "customUiFont" | "customMonoFont" | "fileEditorVimMappings" => value.is_str(),
+        _ => true,
+    }
+}
+
+priv fn choice(key: str, value: std.json.Value) -> str {
+    let raw = value.as_str() ?? ""
+    match key {
+        "nodeIcon" | "locale" | "themeVariant" | "inputHistoryScope" | "permissionDefaultMode" | "attachmentSaveMode"
+        | "desktopUpdateChannel" | "serverUpdateChannel" | "sessionRetentionAction" | "responseStylePreset"
+        | "chatWidth" | "uiFontWeight" | "sidebarProjectDisplayMode" | "sidebarViewMode" | "sidebarListSessionGrouping"
+        | "sidebarGrouping" | "sidebarProjectSortOrder" | "fileTreeSide" | "usageDisplayMode" | "usageResetDisplay"
+        | "sessionGoalChecker" | "sessionGoalAuditTimeout" => raw,
+        "terminalShell" => std.text.ascii_lower_str(trim(raw)),
+        _ => trim(raw),
+    }
+}
+
+priv fn string_limit(key: str) -> Option<u64> {
+    match key {
+        "globalBehaviorPrompt" => .Some(1048576),
+        "responseStyleCustomInstructions" => .Some(50000),
+        "sttLanguage" => .Some(64),
+        "sttModel" | "sttLocalModel" | "sttOpencodeModel" | "sttKeyProvider" => .Some(256),
+        "machinePreviewDomain" => .Some(512),
+        "sttEndpointPath" => .Some(1024),
+        "sttServerUrl" => .Some(2048),
+        "nodeProjectsRoot" | "sttPrompt" => .Some(4096),
+        _ => .None,
+    }
+}
+
+priv fn limited_text(key: str, raw: str) -> str {
+    match key {
+        "sttPrompt" | "globalBehaviorPrompt" | "responseStyleCustomInstructions" => raw.clone(),
+        _ => trim(raw),
+    }
+}
+
+priv fn fits(s: str, limit: u64) -> bool {
+    if s.len() <= limit { return true }
+    let units: u64 = 0
+    for c in s.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { return false }
+    }
+    true
+}
+
+priv fn integer(n: f64, low: u64, high: u64) -> bool {
+    n >= low.to_f64() && n <= high.to_f64() && n.to_u64().to_f64() == n
+}

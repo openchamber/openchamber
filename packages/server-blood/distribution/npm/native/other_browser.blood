@@ -1,0 +1,110 @@
+namespace core
+
+pub fn browser_unreachable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? == .Number && core.napi.js_f64(c.env, c.arg(0))? == 0.0 {
+        return c.string("No OpenChamber window is connected here. Reading and interacting with a page works when OpenChamber runs as its desktop application with its window open. Nothing was changed. Mention this to the user only if it affects what they asked for.")?
+    }
+    c.string("No OpenChamber client connected here can control a page. Reading and interacting with a page works when OpenChamber runs as its desktop application; a web browser tab can display a page but cannot be driven. Nothing was changed. Mention this to the user only if it affects what they asked for.")?
+}
+
+// Says what the agent may assume about the page after its provider failed.
+pub fn browser_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = c.text(c.arg(1))?
+    let outcome = " Nothing was changed."
+    let status: f64 = 503.0
+    match code {
+        "RESPONSE_TOO_LARGE" => {
+            outcome = " The action ran, but its answer was too large to read; read the page before repeating it."
+            status = 502.0
+        }
+        "REQUEST_FAILED" | "CANCELLED" => {
+            outcome = " The action was sent but no answer came back, so it may or may not have run; read the page before repeating it."
+            if code == "REQUEST_FAILED" { status = 504.0 }
+        }
+        _ => {}
+    }
+    let result = c.object()?
+    c.set(result, "status", c.number(status)?)?
+    c.set(result, "message", c.method(c.string("The browser provider \"")?, "concat",
+        [c.arg(0), c.string("\" could not complete this action (")?, c.arg(1), c.string("): ")?, c.arg(2), c.string(outcome)?])?)?
+    result
+}
+
+priv fn work_reads(c: Call, rows: u64, key: str, value: str, active: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for id in pref_keys(c, rows)? {
+        if core.napi.js_is(c.env, c.get(c.get(rows, id)?, key)?, value)? { let _ = c.method(active, "add", [c.string(id)?])? }
+    }
+}
+
+// Null when the state of any session is not known.
+pub fn work_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let states = c.arg(0)
+    let pending = c.arg(2)
+    let active = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    work_reads(c, c.arg(1), "type", "busy", active)?
+    for id in pref_keys(c, pending)? {
+        let row = c.get(pending, id)?
+        let waits = other_length(c, c.get(row, "permissions")?)? > 0 || other_length(c, c.get(row, "forms")?)? > 0
+        let pages = c.get(row, "pages")?
+        for i in 0..other_length(c, pages)? {
+            if waits { break }
+            let page = c.get(core.napi.js_at(c.env, pages, i.to_u32())?, "id")?
+            waits = !core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [page])?)?
+        }
+        if waits { let _ = c.method(active, "add", [c.string(id)?])? }
+    }
+    for id in pref_keys(c, states)? {
+        let status = c.get(c.get(states, id)?, "status")?
+        let name = c.string(id)?
+        if core.napi.js_is(c.env, status, "busy")? || core.napi.js_is(c.env, status, "retry")? { let _ = c.method(active, "add", [name])? }
+        else if !core.napi.js_is(c.env, status, "idle")? && !core.napi.js_is_true(c.env, c.method(active, "has", [name])?)? { return c.null() }
+    }
+    active
+}
+
+// Undefined when background jobs still have to be read.
+pub fn work_idle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sessions = c.arg(0)
+    let terminals = c.arg(1)
+    if !core.napi.js_truthy(c.env, terminals)? { return c.string("unknown")? }
+    if !core.napi.js_is(c.env, sessions, "idle")? { return sessions }
+    let running = false
+    for i in 0..other_length(c, terminals)? {
+        let row = core.napi.js_at(c.env, terminals, i.to_u32())?
+        if !core.napi.js_is(c.env, c.get(row, "status")?, "running")? { continue }
+        running = true
+        let mode = c.get(row, "mode")?
+        if core.napi.js_truthy(c.env, mode)? && !core.napi.js_is(c.env, mode, "command")? && !core.napi.js_is(c.env, mode, "interactive")? {
+            return c.string("unknown")?
+        }
+    }
+    if running { return c.string("busy")? }
+    let busy = false
+    for key in ["runningScheduledTasksCount", "queuedScheduledTasksCount"] {
+        let count = c.get(c.arg(2), key)?
+        if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [count])?)? { return c.string("unknown")? }
+        if core.napi.js_f64(c.env, count)? > 0.0 { busy = true }
+    }
+    for i in 0..other_length(c, c.arg(3))? {
+        if core.napi.js_truthy(c.env, core.napi.js_at(c.env, c.arg(3), i.to_u32())?)? { busy = true }
+    }
+    if busy { c.string("busy")? } else { c.undefined() }
+}
+
+pub fn claude_sign_in(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let home = c.arg(0)
+    let windows = core.napi.js_is_true(c.env, c.arg(1))?
+    let own = core.napi.js_type(c.env, home)? == .Null
+    let result = c.object()?
+    if !own && core.napi.js_is_true(c.env, c.method(tunnel_pattern(c, r"['\u2018-\u201b\p{Cc}]", "u")?, "test", [home])?)? {
+        c.set(result, "command", c.null())?
+        return result
+    }
+    let value = if own { c.string(if windows { "$$null" } else { "-u CLAUDE_CONFIG_DIR" })? } else {
+        c.method(c.string(if windows { "'" } else { "CLAUDE_CONFIG_DIR='" })?, "concat", [home, c.string("'")?])?
+    }
+    let start = c.string(if windows { "$$env:CLAUDE_CONFIG_DIR = " } else { "env " })?
+    c.set(result, "command", c.method(start, "concat", [value, c.string(if windows { "; claude auth login" } else { " claude auth login" })?])?)?
+    if windows { c.set(result, "shell", c.string("powershell")?)? }
+    result
+}

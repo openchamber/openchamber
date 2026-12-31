@@ -1,0 +1,37 @@
+namespace server
+
+test "preview merges proc socket rows after lsof and excludes app listeners even on wildcard binds" {
+    let rows = Map.new<u64,PreviewListener>()
+    preview_lsof(mut rows,"p11\ncnode\nn*:5173\nn127.0.0.1:9229\np12\ncbun\nn[::1]:3010\np13\ncbun\nnlocalhost:4096\np14\nctool\nn192.0.2.1:8080\nn127.0.0.1:80->127.0.0.1:90\np15\ncself\nn*:9999\n")
+    preview_proc(mut rows,"0: 00000000:1435 00000000:0000 0A\n1: 0100007F:1436 00000000:0000 0A\n2: 00000000:1437 00000000:0000 01\n3: 00000000:1438 00000000:0000 0A\n")
+    let listed = preview_select(rows,"p11\nn/project/demo\nn/other","12 node /app/@openchamber/web/build/bin/cli.js serve\n13 opencode serve",5176,4096,15)
+    assert listed.len() == 2
+    assert listed[0].port == 5173 && listed[0].pid == .Some(11) && listed[0].directory == "/project/demo"
+    assert listed[1].port == 5174 && listed[1].pid.is_none() && listed[1].directory.is_empty()
+}
+
+test "preview does not reuse metadata after a process change or conflate pending and non-page" {
+    let s = PreviewState {}
+    let rows: Vec<PreviewListener> = [PreviewListener { port: 4000, pid: .Some(111) }]
+    preview_store(mut s,rows,100)
+    assert !preview_render(rows,s.answers).contains("\"page\"")
+    s.answers.insert(preview_key(rows[0]),PreviewAnswer { at: 101, json: "null" })
+    assert preview_render(rows,s.answers).contains("\"page\":null")
+    preview_store(mut s,[PreviewListener { port: 4000, pid: .Some(112) }],4000000000)
+    assert s.answers.len() == 0
+}
+
+test "preview confines icon and redirect paths and decodes HTML metadata" {
+    assert preview_path(3000,"/app/home","../logo.png") == .Some("/logo.png")
+    assert preview_path(3000,"/app/home","я.png") == .Some("/app/%D1%8F.png")
+    assert preview_path(3000,"/app/home","я.png?name=é %26#icon") == .Some("/app/%D1%8F.png?name=%C3%A9%20%26")
+    assert preview_path(3000,"/","http://localhost:3000/home?x=1") == .Some("/home?x=1")
+    for path in ["//localhost:4000/","https://localhost:3000/","http://localhost:3000@other/","/\r\nX: bad"] {
+        assert preview_path(3000,"/",path).is_none()
+    }
+    let (title,href) = preview_markup("<!--<title>bad</title>--><style><title>bad</title></style><title>  Test &#65; &amp; B </title><link href='Test.png' rel='shortcut ICON'>")
+    assert title == .Some("Test A & B") && href == "Test.png"
+    let ico: Vec<u8> = [0,0,1,0,1,0,32,32,0,0,0,0,0,0,8,0,0,0,22,0,0,0,137,80,78,71,13,10,26,10]
+    assert preview_icon("image/x-icon",ico) == .Some("data:image/png;base64,iVBORw0KGgo=")
+    assert preview_icon("image/x-icon",ico.view_of()[0..29]).is_none()
+}

@@ -32,6 +32,9 @@ on:
         type: boolean
   workflow_call:
     inputs:
+      runtime:
+        description: Runtime selected by the release producer.
+        type: string
       shared_web:
         description: Reuse the caller's verified shared web artifact.
         type: boolean
@@ -88,6 +91,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  OPENCHAMBER_RUNTIME: ${{ inputs.runtime || 'auto' }}
   MOBILE_PACKAGE_DIR: packages/mobile
   IOS_PROJECT_DIR: packages/mobile/ios/App
   ANDROID_PROJECT_DIR: packages/mobile/android
@@ -167,10 +171,7 @@ jobs:
         env:
           APP_VERSION: ${{ inputs.app_version }}
         run: |
-          npm pkg set version="$APP_VERSION" \
-            --workspace @openchamber/web \
-            --workspace @openchamber/ui \
-            --include-workspace-root
+          bash scripts/set-artifact-version.sh "$APP_VERSION" mobile
 
       - name: Restore shared web assets
         if: inputs.shared_web
@@ -178,6 +179,10 @@ jobs:
         with:
           artifact_id: ${{ inputs.shared_web_artifact_id }}
           web_digest: ${{ inputs.shared_web_digest }}
+
+      - name: Build local Blood UI
+        if: ${{ !inputs.shared_web && (env.OPENCHAMBER_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == '') }}
+        run: bun run build:blood:ui
 
       - name: Prepare Android keystore
         shell: bash
@@ -300,10 +305,11 @@ jobs:
         env:
           APP_VERSION: ${{ inputs.app_version }}
         run: |
-          npm pkg set version="$APP_VERSION" \
-            --workspace @openchamber/web \
-            --workspace @openchamber/ui \
-            --include-workspace-root
+          bash scripts/set-artifact-version.sh "$APP_VERSION" mobile
+
+      - name: Build local Blood UI
+        if: env.OPENCHAMBER_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == ''
+        run: bun run build:blood:ui
 
       - name: Install Apple signing assets
         shell: bash

@@ -1,0 +1,327 @@
+namespace server
+
+// A hub window shows what an agent does on a paired machine. The machine
+// streams the agent's requests, and the hub brings the window's answers back.
+priv const TOOL_PLAN: u32 = 2130
+priv const NODE_VERSION: u32 = 2131
+priv const PLAN_GRANT_NS: u64 = 60000000000
+
+// One read of one plan. It lives in the stream that was told about the plan,
+// so another hub, another session or a closed stream cannot use it.
+priv struct PlanGrant {
+    key: str,
+    project: str,
+    plan: str,
+    until: u64,
+}
+
+// A window's stream on this hub. It ends with the pairing or the policy.
+priv struct NodeView {
+    conn: http.ConnId,
+    id: str,
+    binding: str,
+}
+
+priv fn view_route(id: u32) -> bool {
+    id == 290 || id == 410 || (id >= 651 && id <= 654) || id == TOOL_PLAN || id == NODE_VERSION
+}
+
+priv fn view_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    // A hub waits for the machine here, so these never run on the reactor.
+    b.add_with_plan(http.Method.Post, "/api/browser-control/claim", 651, .Worker { max_bytes: .Some(4096) })?
+    b.add_with_plan(http.Method.Post, "/api/browser-control/result", 652, .Worker { max_bytes: .Some(2097152) })?
+    b.add_with_plan(http.Method.Post, "/api/browser-control/capture-result", 653, .Worker { max_bytes: .Some(50331648) })?
+    b.add_with_plan(http.Method.Get, "/api/browser-control/uploads/{token}/{index}", 654, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/tool-plan", 2130, .Worker { max_bytes: .Some(1024) })?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/node/version", 2131, read)?
+    b.add(http.Method.Options, "/api/openchamber/sessions/{id}/tool-events", 2132)?
+    b.add(http.Method.Options, "/api/openchamber/sessions/{id}/tool-plan", 2133)?
+    b.add(http.Method.Options, "/api/openchamber/node/version", 2134)?
+    b.add(http.Method.Options, "/api/openchamber/render/later", 2135)?
+    b.add(http.Method.Options, "/api/browser-control/active", 2136)?
+    b.add(http.Method.Options, "/api/browser-control/claim", 2138)?
+    b.add(http.Method.Options, "/api/browser-control/result", 2139)?
+    b.add(http.Method.Options, "/api/browser-control/capture-result", 2142)?
+    b.add(http.Method.Options, "/api/browser-control/uploads/{token}/{index}", 2137)?
+}
+
+// The machine side.
+
+// Which waiting pages the hub window should show. None while OpenCode is
+// away: an empty list would claim that nothing waits.
+priv fn tool_pages(pages: std.sync.Shared<std.sync.Mutex<Pages>>, session: str) -> Option<std.json.Value> needs { std.sys.Clock } {
+    let raw = pages.with_mutex { mut p =>
+        if !p.connected { return "" }
+        p.activity.sessions_json(machine_time(),ocsync.Query { connected: true })
+    }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let rows = queue_value(queue_value(queue_value(doc,"pending"),session),"pages")
+    let out: Vec<std.json.Value> = []
+    if rows.is_array() {
+        for i in 0..rows.len() {
+            let row = rows.at_view(i) ?? continue
+            out.push(squad_fields([("id",.Str(field_text(row,"id"))),("title",.Str(field_text(row,"title")))]))
+        }
+    }
+    .Some(.List { items: out.items })
+}
+
+// The open project that holds this session. A hidden one is not shown.
+priv fn tool_home(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, session: str) -> Result<Access,http.Response>
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let away = problem(503,"OpenCode unavailable")
+    chat_ask(config,pages,session)
+    let roots = project_roots(config)
+    let home = pages.with_mutex { mut p =>
+        if p.places.roots != roots { p.places.roots = roots.clone() }
+        chat_home(p.places,config,roots,session,std.sys.Clock.now())
+    }
+    let scope = match home {
+        .In(root) => project_scoped(config,root),
+        .Unknown => return .Err(away),
+        .Absent | .Foreign => return .Err(tool_refusal()),
+    }
+    let reply = execute(scope,"/api/session/$session",.None) ?? return .Err(away)
+    let row = queue_value(std.json.Value.parse_bytes(reply.body) ?? .Null,"data")
+    if reply.status != 200 || field_text(row,"id") != session || queue_flag(queue_value(row,"metadata"),"hidden") { return .Err(tool_refusal()) }
+    .Ok(scope)
+}
+
+// Viewers of a session answer its browser requests next to local windows.
+priv fn view_drivers(streams: Map<u64,ToolStream>, mut windows: Vec<ocbrowser.Client>) {
+    streams.for_each { _, stream =>
+        windows.push(ocbrowser.Client { id: stream.connection.clone(), capable: stream.capable, view: .Some(stream.session.clone()) })
+    }
+}
+
+// Drop a slow reader. Its next pull aborts and the hub connects again.
+priv fn view_send(mut streams: Map<u64,ToolStream>, id: u64, event: str) -> bool {
+    let .Some(stream) = streams.remove(id) else { return false }
+    let frame = "data: $event\n\n"
+    if stream.pending.len() + frame.len() > TOOL_BACKLOG { return false }
+    stream.pending.push_str(frame)
+    streams.insert(id,move stream)
+    true
+}
+
+priv fn view_deliver(mut streams: Map<u64,ToolStream>, mail: Vec<(str,str)>) {
+    for (connection,event) in mail {
+        let found: Option<u64> = .None
+        streams.for_each { id, stream => if stream.connection == connection { found = .Some(id) } }
+        if found is .Some(id) { let _ = view_send(mut streams,id,event) }
+    }
+}
+
+// Each viewer gets a grant of its own. A newer plan replaces the older grant.
+priv fn plan_show(mut streams: Map<u64,ToolStream>, session: str, plan: std.json.Value, now: u64) -> u64 needs { std.sys.Random } {
+    if session.is_empty() { return 0 }
+    let ids: Vec<u64> = []
+    streams.for_each { id, stream => if stream.session == session { ids.push(id) } }
+    let count: u64 = 0
+    for id in ids {
+        let key = std.enc.hex_str(std.sys.Random.bytes(16) ?? return count)
+        let .Some(stream) = streams.remove(id) else { continue }
+        stream.plan = .Some(PlanGrant { key: key.clone(), project: field_text(plan,"projectId"), plan: field_text(plan,"planId"),
+            until: now + PLAN_GRANT_NS })
+        streams.insert(id,move stream)
+        let event = squad_fields([("type",.Str("openchamber:plan-open-request")),("properties",push_change(plan,"grant",.Str(key)))])
+        if view_send(mut streams,id,event.encode()) { count += 1 }
+    }
+    count
+}
+
+priv fn plan_take(mut streams: Map<u64,ToolStream>, client: str, session: str, key: str, now: u64) -> Option<PlanGrant> {
+    if key.is_empty() { return .None }
+    let found: Option<u64> = .None
+    streams.for_each { id, stream =>
+        if stream.client == client && stream.session == session && stream.plan is .Some(grant) &&
+            std.crypto.ct_eq(grant.key,key) && now < grant.until { found = .Some(id) }
+    }
+    let id = found?
+    let stream = streams.remove(id)?
+    let grant = std.mem.replace(mut stream.plan,.None)
+    streams.insert(id,move stream)
+    grant
+}
+
+// The saved text of a plan, read the way the plan panel reads it.
+priv fn plan_text(launch: Access, grant: PlanGrant) -> Option<str> needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+    let folder = knowledge_folder(launch,grant.project)?
+    let config = project_scoped(launch,folder)
+    let scope = project_context_scope(config)
+    if scope.is_empty() { return .None }
+    let pin = std.os.lstat(config.root) ?? return .None
+    let input = std.json.encode(ProjectCall { route: 1259, profile: config.profile.path.clone(), root: config.root.clone(),
+        rootDev: std.sys.stat_dev(pin), rootInode: std.sys.stat_ino(pin), writable: false, checkout: ocknowledge.checkout_id(config.root),
+        verifiedSession: "", dev: config.profile.dev, inode: config.profile.inode, scope: scope.clone(), item: grant.plan.clone(), body: "" })
+    let size: u64 = 16777216
+    let out = std.bytes.Bytes.zeroed(size)
+    let result = ProjectFiles.apply(input,mut out.slice_mut(0,size))
+    let count = result % 100000000
+    if result % 1000000000000 / 100000000 != 200 || count == 0 || count > size || project_context_scope(config) != scope { return .None }
+    let doc = std.json.Value.parse_bytes(out.slice_mut(0,count)) ?? return .None
+    (doc.get("raw") ?? .Null).as_str()
+}
+
+priv fn plan_read(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { ProjectFiles, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let denied = problem(403,"This session has no grant for that plan.")
+    let identity = tool_hub(req.header("authorization") ?? "",config,relayed(req,config)) ?? return problem(401,"Authentication required")
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"A JSON body is required")
+    let session = req.param(0) ?? return denied
+    let key = field_text(doc,"grant")
+    let now = std.sys.Clock.now()
+    let grant = pages.with_mutex { mut p => plan_take(mut p.tool_streams,identity.client_id,session,key,now) } ?? return denied
+    let raw = plan_text(config,grant) ?? return problem(404,"Plan not found.")
+    json(200,squad_fields([("raw",.Str(raw))]).encode())
+}
+
+/// A paired hub's own requests to this machine. None leaves the request to
+/// the admission of local windows.
+priv fn view_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, restricted: bool) -> Option<http.ExchangeHeadVerdict>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = req.route_id
+    if id != TOOL_PLAN && !(id >= 651 && id <= 654) { return .None }
+    if valid || restricted {
+        return if id == TOOL_PLAN { .Some(.Reply(problem(403,"This session has no grant for that plan."))) } else { .None }
+    }
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Some(.Reply(problem(404,"Not found"))) }
+    let .Some(identity) = tool_hub(fields.get("authorization") ?? "",config,relayed(req,config)) else { return .Some(.Reply(problem(401,"Authentication required"))) }
+    if fields.get("cookie").is_some() || fields.get("origin").is_some() || directory_present(req) || req.query().len != 0 { return .Some(.Reply(transit())) }
+    identity.guard(std.text.from_utf8_slice(req.path()) ?? "",[config.root.clone()]) ?? return .Some(.Reply(transit()))
+    if req.method() == .Post && !session_project_json(req) { return .Some(.Reply(problem(415,"Expected application/json"))) }
+    .Some(.Proceed)
+}
+
+/// The same routes on the server that owns the session.
+priv fn view_here(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { ProjectFiles, http.SseHub, http.Client, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if meta.route_id == TOOL_PLAN { return .Reply(plan_read(req,config,pages)) }
+    if meta.route_id == 410 {
+        return match tool_home(config,pages,req.param(0) ?? "") {
+            .Ok(scope) => tool_open(req,meta,scope,pages),
+            .Err(answer) => .Reply(answer),
+        }
+    }
+    let config = config.clone()
+    desktop_refresh(mut config,pages)
+    if authorized(request_headers(req) ?? return .Reply(problem(400,"Invalid headers")),config.token) { return browser_callbacks(meta,req,config,pages) }
+    // The pairing can end while the answer waits for a worker.
+    if tool_hub(req.header("authorization") ?? "",config,relayed(req,config)).is_none() { return .Reply(problem(401,"Authentication required")) }
+    browser_callbacks(meta,req,config,pages,.Hub(node_save_allowed(config)))
+}
+
+// The hub side.
+
+priv fn node_view(req: http.Request) -> bool { view_route(req.route_id) && request_folder(req).starts_with("/nodes/") }
+
+// The folder only selects the machine. It never travels further, because the
+// machine finds the session's folder itself.
+priv fn view_query(route: u32, folder: str, pairs: Vec<(str,str)>) -> Option<str> {
+    let query = ""
+    for (key,value) in pairs {
+        if key == "directory" || key == "location[directory]" {
+            if value != folder { return .None }
+            continue
+        }
+        if !((route == 410 && (key == "heartbeat" || key == "browser")) || (route == 290 && key == "sessionId")) { return .None }
+        query.push(if query.is_empty() { "?" } else { "&" })
+        query.push("$key=${ocproxy.encode_directory(value,false)}")
+    }
+    .Some(query)
+}
+
+priv fn node_view_scope(req: http.Request, fields: http.ClientHeaders) -> bool {
+    let folder = request_folder(req)
+    if folder.len() < 19 || !folder.is_char_boundary(19) || !ph_hex(folder[7..19],12) { return false }
+    if folder.len() > 19 && (folder.byte(19) != 47 || node_local_path(folder[7..19],folder).is_none()) { return false }
+    let marker = fields.get("x-opencode-directory-encoding")
+    if marker.is_some() && marker != .Some("uri") { return false }
+    if fields.get("x-opencode-directory") is .Some(header) {
+        if !(marker.is_none() && header == folder) && header != ocproxy.encode_directory(folder,false) { return false }
+    } else if marker.is_some() { return false }
+    view_query(req.route_id,folder,parameters(req) ?? return false).is_some()
+}
+
+priv fn view_files(route: u32) -> bool { route == 653 || route == 654 }
+
+priv fn view_refused() -> http.Response {
+    // The machine's 401 is about the hub's key. Passed on, it would sign the person out here.
+    node_failure(502,"node_refused","The machine no longer accepts the hub's token; add it again.")
+}
+
+priv fn node_view_send(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if machine_action_guard(req,config) is .Some(answer) { return .Reply(answer) }
+    let route = meta.route_id
+    if view_files(route) && !node_save_allowed(config) {
+        return .Reply(node_failure(403,"enterprise_mode","The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on."))
+    }
+    if !node_view_scope(req,request_headers(req) ?? return .Reply(transit())) { return .Reply(transit()) }
+    let folder = request_folder(req)
+    let id = folder[7..19].clone()
+    let path = if route == NODE_VERSION { "/api/version" } else { std.text.from_utf8_slice(req.path()) ?? return .Reply(problem(400,"Invalid path")) }
+    path.push(view_query(route,folder,parameters(req) ?? return .Reply(transit())) ?? return .Reply(transit()))
+    let away = node_failure(503,"node_unreachable","The machine cannot be reached right now.")
+    let book = machine_book(config) ?? return .Reply(away)
+    if machine_named(book.rows,id).is_none() { return .Reply(node_failure(404,"node_not_found","There is no such machine.")) }
+    let binding = machine_binding(book,id) ?? return .Reply(away)
+    let peer = verified_machine(config,id) ?? return .Reply(away)
+    if !machine_current(config,book) { return .Reply(away) }
+    let body: Option<str> = if req.method() == .Post { .Some(std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))) } else { .None }
+    if peer.port == 0 {
+        if route == 410 || route == 654 { return .Reply(node_failure(503,"node_unreachable","Direct connection required")) }
+        let reply = machine_request(config,0,peer.relay,peer.server_id,peer.token,path,body) ?? return .Reply(away)
+        if reply.status == 401 { return .Reply(view_refused()) }
+        if reply.status < 200 || (reply.status >= 300 && reply.status < 400) || reply.status > 599 { return .Reply(node_failure(502,"node_redirected","The machine sent an unusable answer.")) }
+        return .Reply(json(reply.status.to_u16(),reply.data.encode()))
+    }
+    let url = "http://127.0.0.1:${peer.port}$path"
+    let call = if body is .Some(text) { http.ClientRequest.post(url).with_json_body(text) } else { http.ClientRequest.get(url) }
+    call = call.with_header("Authorization","Bearer ${peer.token}") ?? return .Reply(away)
+    call = call.with_header("accept-encoding","identity") ?? return .Reply(away)
+    if route == 410 {
+        call = call.with_header("accept","text/event-stream") ?? return .Reply(away)
+        call = call.with_timeout(http.ClientTimeout { connect_ms: 1000, headers_ms: 15000, idle_ms: 45000, total_ms: 0 })
+            .with_max_response_bytes(1073741824)
+        let kept = pages.with_mutex { mut p =>
+            let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+            if p.admission.closed || ticket.id != meta.request_id { return false }
+            p.node_events.views.insert(meta.request_id,NodeView { conn: meta.conn_id, id: id.clone(), binding: binding.clone() })
+            true
+        }
+        if !kept { return .Abort }
+        return .Pipe { upstream: move call, flight: http.FlightId.new(1) }
+    }
+    let total: u64 = if view_files(route) { 60000 } else { 15000 }
+    let reply = http.Client.execute(call.with_max_response_bytes(33554432).with_timeout(http.ClientTimeout { total_ms: total }))
+        ?? return .Reply(away)
+    if !machine_current(config,book) { return .Reply(away) }
+    if reply.status == 401 { return .Reply(view_refused()) }
+    if reply.status < 200 || (reply.status >= 300 && reply.status < 400) { return .Reply(node_failure(502,"node_redirected","The machine sent an unusable answer.")) }
+    upstream_response(move reply)
+}
+
+// The stream has no answer body to replace. Only its status could sign out.
+priv fn view_head(mut p: Pages, meta: http.RequestMeta, mut head: http.ResponseHead) {
+    if meta.route_id == 410 && head.status == 401 && p.node_events.views.contains(meta.request_id) { head.status = 502 }
+}
+
+/// Ends the streams of a removed machine or a forbidden connection.
+priv fn view_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if pages.with_mutex({ mut p => p.node_events.views.is_empty() }) { return }
+    let book = machine_book(config)
+    pages.with_mutex { mut p => view_end(mut p,book) }
+}
+
+priv fn view_end(mut p: Pages, book: Option<MachineBook>) {
+    let ended: Vec<u64> = []
+    p.node_events.views.for_each { key, view =>
+        let live = if book is .Some(known) { machine_binding(known,view.id) == .Some(view.binding.clone()) } else { false }
+        if !live { ended.push(key) }
+    }
+    for key in ended {
+        if p.node_events.views.remove(key) is .Some(view) { p.revoked.insert(view.conn.raw(),view.conn) }
+    }
+}

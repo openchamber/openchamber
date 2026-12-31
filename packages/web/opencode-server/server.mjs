@@ -84,7 +84,11 @@ const serve = Effect.fnUntraced(function* (options) {
     },
     windows: { gitbash: process.env.OPENCODE_GIT_BASH_PATH },
     fs: {
-      filewatcher: !truthy(process.env.OPENCODE_FILEWATCHER_DISABLE ?? process.env.OPENCODE_DISABLE_FILEWATCHER),
+      filewatcher: !truthy(
+        process.env.OPENCODE_FILEWATCHER_DISABLE
+          ?? process.env.OPENCODE_DISABLE_FILEWATCHER
+          ?? process.env.OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER,
+      ),
       fff: process.env.OPENCODE_DISABLE_FFF === undefined ? process.platform !== 'win32' : !truthy(process.env.OPENCODE_DISABLE_FFF),
     },
   });

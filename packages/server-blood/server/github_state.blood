@@ -1,0 +1,698 @@
+namespace server
+
+// Pure GitHub pull request DTOs. A `.Null` payload is a failed read. Comments
+// and files are required, while checks, reviews and the stack may be partial.
+priv struct HubRows {
+    priv id: u64
+    priv rows: std.json.Value
+}
+
+priv struct HubContext {
+    priv pull: std.json.Value
+    priv issue_comments: std.json.Value
+    priv review_comments: std.json.Value
+    priv files: std.json.Value
+    priv runs: std.json.Value
+    priv statuses: std.json.Value
+    priv reviews: std.json.Value
+    priv stack: std.json.Value
+    priv diff: str
+    priv details: bool
+    priv jobs: Vec<HubRows>
+    priv annotations: Vec<HubRows>
+    priv fetched: u64
+}
+
+priv struct HubChecks {
+    priv runs: Vec<std.json.Value>
+    priv statuses: Vec<std.json.Value>
+    priv complete: bool
+}
+
+@derive(Copy)
+priv struct HubJob { priv run: u64, priv job: u64 }
+
+priv fn hub_identity(b: ScmBinding) -> std.json.ObjectBuilder {
+    let obj = std.json.object()
+    obj.push("provider",.Str("github"))
+    obj.push("instance",.Str(b.instance.clone()))
+    obj
+}
+
+priv fn hub_time(value: str) -> i64 {
+    let stamp = std.time.parse_rfc3339(value) ?? return 0
+    stamp.ns / 1000000
+}
+
+priv fn hub_link(mut obj: std.json.ObjectBuilder, row: std.json.Value, key: str, name: str) {
+    let url = field_text(row,key)
+    if url.starts_with("https://") || url.starts_with("http://") { obj.push(name,.Str(url)) }
+}
+
+priv fn hub_text(row: std.json.Value, key: str) -> std.json.Value {
+    let text = field_text(row,key)
+    if text.is_empty() { .Null } else { .Str(text) }
+}
+
+// A rerun keeps the place of the check it replaces.
+priv fn hub_runs(rows: std.json.Value) -> Option<Vec<std.json.Value>> {
+    if !rows.is_array() { return .None }
+    let latest = Map.new<str,std.json.Value>()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let id = gl_id(row,"id")
+        let name = field_text(row,"name")
+        if id == 0 || scm_key(name).is_empty() || scm_key(field_text(row,"status")).is_empty() { return .None }
+        let app = change_field(row,"app")
+        let owner = gl_id(app,"id")
+        let key = if owner > 0 { "${owner}::$name" } else { "${field_text(app,"slug")}::$name" }
+        if latest.get_view(key) is .Some(old) {
+            let before = hub_time(field_text(old,"started_at"))
+            let now = hub_time(field_text(row,"started_at"))
+            if now < before || (now == before && id <= gl_id(old,"id")) { continue }
+        }
+        latest.insert(key,row)
+    }
+    let result: Vec<std.json.Value> = []
+    for key in latest.keys_view() { result.push(latest.lookup(key)?) }
+    .Some(move result)
+}
+
+priv fn hub_statuses(rows: std.json.Value) -> Option<Vec<std.json.Value>> {
+    if !rows.is_array() { return .None }
+    let result: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        match field_text(row,"state") {
+            "error" | "failure" | "pending" | "success" => { result.push(row) },
+            _ => return .None,
+        }
+    }
+    .Some(move result)
+}
+
+priv fn hub_checks(runs: std.json.Value, statuses: std.json.Value) -> HubChecks {
+    let result = HubChecks { runs: [], statuses: [], complete: true }
+    match hub_runs(change_field(runs,"check_runs")) {
+        .Some(rows) => { result.runs = rows.clone() },
+        .None => { result.complete = false },
+    }
+    match hub_statuses(change_field(statuses,"statuses")) {
+        .Some(rows) => { result.statuses = rows.clone() },
+        .None => { result.complete = false },
+    }
+    result
+}
+
+// Half an answer can prove a failure or a wait. It cannot prove success.
+priv fn hub_summary(checks: HubChecks) -> std.json.Value {
+    let c = CardCounts {}
+    for run in checks.runs {
+        let status = field_text(run,"status")
+        let conclusion = field_text(run,"conclusion")
+        if status == "in_progress" {
+            c.pending += 1
+            c.running += 1
+            let start = field_text(run,"started_at")
+            if !start.is_empty() && (c.started.is_empty() || start < c.started) { c.started = move start }
+        } else if status == "queued" {
+            c.pending += 1
+            c.queued += 1
+        } else if conclusion.is_empty() { c.pending += 1 }
+        else if hub_passed(conclusion) { c.passed += 1 }
+        else { c.failed += 1 }
+    }
+    for status in checks.statuses {
+        match field_text(status,"state") {
+            "success" => { c.passed += 1 },
+            "pending" => { c.pending += 1; c.running += 1 },
+            _ => { c.failed += 1 },
+        }
+    }
+    let summary = card_counts(c,true)
+    if checks.complete || c.failed > 0 || c.pending > 0 { return summary }
+    if c.passed == 0 { return .Null }
+    let partial = std.json.object()
+    partial.push("state",.Str("unknown"))
+    for key in ["total","success","failure","pending","inProgress","queued"] { partial.push(key,change_field(summary,key)) }
+    partial.finish()
+}
+
+priv fn hub_passed(conclusion: str) -> bool {
+    conclusion == "success" || conclusion == "neutral" || conclusion == "skipped"
+}
+
+priv fn hub_digits(value: str) -> u64 {
+    let end: u64 = 0
+    while end < value.len() && value.byte(end) >= 48 && value.byte(end) <= 57 { end += 1 }
+    end
+}
+
+priv fn hub_job(url: str) -> HubJob {
+    let none = HubJob { run: 0, job: 0 }
+    let mark = "/actions/runs/"
+    let at = url.find(mark) ?? return none
+    let tail = url[at + mark.len()..].clone()
+    let end = hub_digits(tail)
+    if end == 0 { return none }
+    let run = std.num.parse_u64(tail[0..end]) ?? return none
+    if run > 9007199254740991 { return none }
+    let rest = tail[end..].clone()
+    if !rest.starts_with("/job/") { return HubJob { run, job: 0 } }
+    let digits = rest[5..].clone()
+    let size = hub_digits(digits)
+    let job: u64 = 0
+    if size > 0 { job = std.num.parse_u64(digits[0..size]) ?? 0 }
+    HubJob { run, job }
+}
+
+priv fn hub_rows(sets: Vec<HubRows>, id: u64) -> std.json.Value {
+    for set in sets { if set.id == id { return set.rows.clone() } }
+    .Null
+}
+
+priv fn hub_steps(rows: std.json.Value) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row,"name").is_empty() { continue }
+        let step = std.json.object()
+        step.push("name",.Str(field_text(row,"name")))
+        gl_copy(mut step,row,"status","status")
+        step.push("conclusion",hub_text(row,"conclusion"))
+        if change_field(row,"number").as_u64() is .Some(number) { step.push("number",std.json.Value.from_u64(number)) }
+        gl_copy(mut step,row,"started_at","startedAt")
+        gl_copy(mut step,row,"completed_at","completedAt")
+        items.push(step.finish())
+    }
+    .List { items }
+}
+
+// Match the job by its id, then by name. Without either, link to the run.
+priv fn hub_workflow(ids: HubJob, name: str, url: str, rows: std.json.Value) -> std.json.Value {
+    let found = std.json.Value.Null
+    let named = std.json.Value.Null
+    if rows.is_array() {
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? .Null
+            if gl_id(row,"id") == 0 || scm_key(field_text(row,"name")).is_empty() {
+                found = .Null
+                named = .Null
+                break
+            }
+            if ids.job > 0 && found.is_null() && gl_id(row,"id") == ids.job { found = row.clone() }
+            if named.is_null() && field_text(row,"name") == name { named = row.clone() }
+        }
+    }
+    let job = if found.is_null() { named } else { found }
+    let obj = std.json.object()
+    obj.push("runId",.Str("${ids.run}"))
+    if job.is_null() {
+        if ids.job > 0 { obj.push("jobId",.Str("${ids.job}")) }
+        if url.starts_with("https://") || url.starts_with("http://") { obj.push("url",.Str(url.clone())) }
+        return obj.finish()
+    }
+    obj.push("jobId",.Str("${gl_id(job,"id")}"))
+    hub_link(mut obj,job,"html_url","url")
+    obj.push("name",.Str(field_text(job,"name")))
+    gl_copy(mut obj,job,"workflow_name","workflowName")
+    obj.push("conclusion",hub_text(job,"conclusion"))
+    let steps = change_field(job,"steps")
+    if steps.is_array() { obj.push("steps",hub_steps(steps)) }
+    obj.finish()
+}
+
+priv fn hub_annotations(rows: std.json.Value) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let message = field_text(row,"message")
+        if message.is_empty() { continue }
+        let obj = std.json.object()
+        gl_copy(mut obj,row,"path","path")
+        if change_field(row,"start_line").as_u64() is .Some(start) { obj.push("startLine",std.json.Value.from_u64(start)) }
+        if change_field(row,"end_line").as_u64() is .Some(end) { obj.push("endLine",std.json.Value.from_u64(end)) }
+        gl_copy(mut obj,row,"annotation_level","level")
+        obj.push("message",.Str(message))
+        gl_copy(mut obj,row,"title","title")
+        gl_copy(mut obj,row,"raw_details","rawDetails")
+        items.push(obj.finish())
+    }
+    .List { items }
+}
+
+priv fn hub_run(b: ScmBinding, run: std.json.Value, c: HubContext) -> std.json.Value {
+    let obj = hub_identity(b)
+    let id = gl_id(run,"id")
+    let name = field_text(run,"name")
+    let conclusion = field_text(run,"conclusion")
+    obj.push("id",.Str("$id"))
+    obj.push("name",.Str(name.clone()))
+    obj.push("status",.Str(field_text(run,"status")))
+    gl_copy(mut obj,run,"started_at","startedAt")
+    gl_copy(mut obj,run,"completed_at","completedAt")
+    if run.get_view("conclusion").is_some() { obj.push("conclusion",hub_text(run,"conclusion")) }
+    hub_link(mut obj,run,"details_url","detailsUrl")
+    let app = change_field(run,"app")
+    if app.is_object() {
+        let source = std.json.object()
+        gl_copy(mut source,app,"name","name")
+        gl_copy(mut source,app,"slug","slug")
+        obj.push("application",source.finish())
+    }
+    let output = change_field(run,"output")
+    if output.is_object() {
+        let report = std.json.object()
+        for key in ["title","summary","text"] { gl_copy(mut report,output,key,key) }
+        obj.push("output",report.finish())
+    }
+    if c.details {
+        let url = field_text(run,"details_url")
+        let ids = hub_job(url)
+        if ids.run > 0 { obj.push("job",hub_workflow(ids,name,url,hub_rows(c.jobs,ids.run))) }
+        let notes = hub_rows(c.annotations,id)
+        if !conclusion.is_empty() && !hub_passed(std.text.ascii_lower_str(conclusion)) && notes.is_array() && notes.len() > 0 {
+            obj.push("annotations",hub_annotations(notes))
+        }
+    }
+    obj.finish()
+}
+
+priv fn hub_status(b: ScmBinding, status: std.json.Value) -> std.json.Value {
+    let obj = hub_identity(b)
+    let name = field_text(status,"context")
+    if name.is_empty() { name = "default" }
+    let state = field_text(status,"state")
+    let pending = state == "pending"
+    obj.push("id",.Str("status:$name"))
+    obj.push("name",.Str(name))
+    obj.push("status",.Str(if pending { "in_progress" } else { "completed" }))
+    gl_copy(mut obj,status,"created_at","startedAt")
+    if !pending {
+        obj.push("conclusion",.Str(if state == "error" { "failure" } else { state }))
+        gl_copy(mut obj,status,"updated_at","completedAt")
+    }
+    hub_link(mut obj,status,"target_url","detailsUrl")
+    let description = field_text(status,"description")
+    if !description.is_empty() {
+        let output = std.json.object()
+        output.push("summary",.Str(description))
+        obj.push("output",output.finish())
+    }
+    obj.finish()
+}
+
+priv fn hub_ci(b: ScmBinding, c: HubContext) -> std.json.Value {
+    let checks = hub_checks(c.runs,c.statuses)
+    let summary = hub_summary(checks)
+    if summary.is_null() { return .Null }
+    let obj = std.json.object()
+    obj.push("summary",summary)
+    if checks.runs.len() + checks.statuses.len() > 0 {
+        let runs: buf<std.json.Value> = std.buf.new()
+        for run in checks.runs { runs.push(hub_run(b,run,c)) }
+        for status in checks.statuses { runs.push(hub_status(b,status)) }
+        obj.push("runs",.List { items: runs })
+    }
+    obj.finish()
+}
+
+priv fn hub_files(rows: std.json.Value) -> Option<std.json.Value> {
+    if !rows.is_array() { return .None }
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let path = field_text(row,"filename")
+        let status = field_text(row,"status")
+        if scm_key(path).is_empty() || scm_key(status).is_empty() { return .None }
+        let obj = std.json.object()
+        obj.push("path",.Str(path))
+        obj.push("status",.Str(status))
+        for key in ["additions","deletions","changes"] {
+            let count = change_field(row,key).as_u64()?
+            if count > 9007199254740991 { return .None }
+            obj.push(key,std.json.Value.from_u64(count))
+        }
+        let patch = change_field(row,"patch")
+        if !patch.is_null() && !patch.is_str() { return .None }
+        gl_copy(mut obj,row,"patch","patch")
+        items.push(obj.finish())
+    }
+    .Some(.List { items })
+}
+
+priv fn hub_comments(b: ScmBinding, rows: std.json.Value, review: bool) -> Option<std.json.Value> {
+    if !rows.is_array() { return .None }
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let text = github_item(b,row,false,true)?
+        if review {
+            let path = field_text(row,"path")
+            if scm_key(path).is_empty() { return .None }
+            let open = text[0..text.len() - 1].clone()
+            open.push(",\"path\":${std.json.encode(path)}")
+            for key in ["line","position"] {
+                let value = change_field(row,key).as_u64()
+                if value is .Some(number) { open.push(",\"$key\":$number") } else { open.push(",\"$key\":null") }
+            }
+            open.push("}")
+            text = open
+        }
+        items.push(std.json.Value.parse(text) ?? return .None)
+    }
+    .Some(.List { items })
+}
+
+priv struct HubReview {
+    priv id: u64
+    priv state: str
+    priv login: str
+    priv avatar: str
+    priv at: str
+    priv time: i64
+    priv index: u64
+}
+
+// GitHub answers with the latest hundred reviews and one per person. If the
+// per-person lists have another page, an older approval may be missing.
+// `unnamed` keeps reviews without an id, which only the preview can show.
+priv fn hub_reviews(pull: std.json.Value, unnamed: bool = false) -> Option<Vec<HubReview>> {
+    let result: Vec<HubReview> = []
+    let answered: u64 = 0
+    for name in ["reviews","latestOpinionatedReviews","latestReviews"] {
+        let group = change_field(pull,name)
+        let nodes = change_field(group,"nodes")
+        if !nodes.is_array() { return .None }
+        if name != "reviews" && change_field(change_field(group,"pageInfo"),"hasNextPage") != .Bool(false) { return .None }
+        answered += nodes.len()
+        for i in 0..nodes.len() {
+            let node = nodes.at(i) ?? return .None
+            let state = match field_text(node,"state") {
+                "APPROVED" => "approved",
+                "CHANGES_REQUESTED" => "changes_requested",
+                "COMMENTED" => "commented",
+                "PENDING" => "pending",
+                "DISMISSED" => "dismissed",
+                _ => continue,
+            }
+            let author = change_field(node,"author")
+            let id = gl_id(node,"databaseId")
+            if (id == 0 && !(unnamed && change_field(node,"databaseId").is_null())) || !change_field(node,"body").is_str() || !change_field(node,"url").is_str() ||
+                (!author.is_null() && field_text(author,"login").is_empty()) { continue }
+            let known = false
+            for old in result { if id > 0 && old.id == id { known = true } }
+            if known { continue }
+            let at = field_text(node,"createdAt")
+            let index = result.len()
+            result.push(HubReview { id, state, login: field_text(author,"login"), avatar: field_text(author,"avatarUrl"),
+                time: hub_time(at), at, index })
+        }
+    }
+    if result.is_empty() && answered > 0 { return .None }
+    .Some(move result)
+}
+
+priv struct HubTrack {
+    priv login: str
+    priv avatar: str
+    priv opinion: str
+    priv latest: str
+}
+
+priv fn hub_reviewer(b: ScmBinding, login: str, avatar: str) -> std.json.Value {
+    let obj = hub_identity(b)
+    obj.push("id",.Str(login.clone()))
+    obj.push("username",.Str(login.clone()))
+    if !avatar.is_empty() { obj.push("avatarUrl",.Str(avatar.clone())) }
+    obj.finish()
+}
+
+// A comment after an approval leaves the approval in force. A dismissal does not.
+priv fn hub_tracks(mut reviews: Vec<HubReview>) -> Vec<HubTrack> {
+    reviews.sort_by { a, b =>
+        if a.time < b.time { .Less } else if a.time > b.time { .Greater } else { a.index.cmp(b.index) }
+    }
+    let tracks: Vec<HubTrack> = []
+    for review in reviews {
+        if review.login.is_empty() || review.state == "pending" { continue }
+        let at = tracks.len()
+        for i in 0..tracks.len() { if tracks[i].login == review.login { at = i } }
+        if at == tracks.len() {
+            tracks.push(HubTrack { login: review.login.clone(), avatar: "", opinion: "", latest: "" })
+        }
+        if !review.avatar.is_empty() { tracks[at].avatar = review.avatar.clone() }
+        if review.state == "dismissed" {
+            tracks[at].opinion = ""
+            tracks[at].latest = "pending"
+        } else {
+            tracks[at].latest = review.state.clone()
+            if review.state != "commented" { tracks[at].opinion = review.state.clone() }
+        }
+    }
+    tracks
+}
+
+// Newest first.
+priv fn hub_review_rows(mut reviews: Vec<HubReview>) -> std.json.Value {
+    reviews.sort_by { a, b =>
+        if a.time > b.time { .Less } else if a.time < b.time { .Greater } else { a.index.cmp(b.index) }
+    }
+    let items: buf<std.json.Value> = std.buf.new()
+    for review in reviews {
+        let row = std.json.object()
+        if review.id > 0 { row.push("id",.Str("${review.id}")) }
+        row.push("state",.Str(review.state.clone()))
+        if review.login.is_empty() { row.push("author",.Null) }
+        else {
+            let author = std.json.object()
+            author.push("login",.Str(review.login.clone()))
+            if !review.avatar.is_empty() { author.push("avatarUrl",.Str(review.avatar.clone())) }
+            row.push("author",author.finish())
+        }
+        row.push("submittedAt",if review.at.is_empty() { .Null } else { .Str(review.at.clone()) })
+        items.push(row.finish())
+    }
+    .List { items }
+}
+
+priv fn hub_review_fields(mut obj: std.json.ObjectBuilder, b: ScmBinding, pull: std.json.Value, source: std.json.Value) {
+    let requested = change_field(pull,"requested_reviewers")
+    let reviewers: buf<std.json.Value> = std.buf.new()
+    let names: Vec<str> = []
+    let avatars: Vec<str> = []
+    if requested.is_array() {
+        for i in 0..requested.len() {
+            let row = requested.at(i) ?? .Null
+            let login = field_text(row,"login")
+            if login.is_empty() { continue }
+            let avatar = field_text(row,"avatar_url")
+            reviewers.push(hub_reviewer(b,login,avatar))
+            names.push(login.clone())
+            avatars.push(avatar.clone())
+        }
+    }
+    obj.push("reviewers",.List { items: reviewers })
+    let .Some(found) = hub_reviews(source) else { return }
+    let reviews = found.clone()
+    let states: buf<std.json.Value> = std.buf.new()
+    let known: Vec<str> = []
+    for track in hub_tracks(mut reviews) {
+        let state = std.json.object()
+        state.push("user",hub_reviewer(b,track.login,track.avatar))
+        state.push("state",.Str(if track.opinion.is_empty() { track.latest.clone() } else { track.opinion.clone() }))
+        states.push(state.finish())
+        known.push(track.login.clone())
+    }
+    for i in 0..names.len() {
+        if known.contains(names[i]) { continue }
+        known.push(names[i].clone())
+        let state = std.json.object()
+        state.push("user",hub_reviewer(b,names[i],avatars[i]))
+        state.push("state",.Str("pending"))
+        states.push(state.finish())
+    }
+    obj.push("reviews",hub_review_rows(mut reviews))
+    obj.push("reviewerStates",.List { items: states })
+}
+
+// `.None` means an unreadable stack, which is left out. `.Null` means no stack.
+priv fn hub_stack(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() || value.get_view("stack").is_none() { return .None }
+    let stack = change_field(value,"stack")
+    if stack.is_null() { return .Some(.Null) }
+    let nodes = change_field(change_field(stack,"entries"),"nodes")
+    let number = change_field(stack,"number").as_u64()?
+    let base = change_field(stack,"baseRefName").as_str()?
+    if !nodes.is_array() || nodes.len() > 50 { return .None }
+    let places: Vec<(u64,u64)> = []
+    for i in 0..nodes.len() {
+        let node = nodes.at(i) ?? return .None
+        places.push((change_field(node,"position").as_u64()?,i))
+    }
+    places.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    let layers: buf<std.json.Value> = std.buf.new()
+    for place in places {
+        let pull = change_field(nodes.at(place.1) ?? return .None,"pullRequest")
+        if pull.is_null() { continue }
+        let state = match field_text(pull,"state") {
+            "OPEN" => "open",
+            "CLOSED" => "closed",
+            "MERGED" => "merged",
+            _ => return .None,
+        }
+        let layer = std.json.object()
+        layer.push("number",std.json.Value.from_u64(change_field(pull,"number").as_u64()?))
+        layer.push("title",.Str(change_field(pull,"title").as_str()?))
+        layer.push("url",.Str(change_field(pull,"url").as_str()?))
+        layer.push("state",.Str(state))
+        layer.push("draft",.Bool(change_field(pull,"isDraft").as_bool()?))
+        layer.push("head",.Str(change_field(pull,"headRefName").as_str()?))
+        layers.push(layer.finish())
+    }
+    let obj = std.json.object()
+    obj.push("number",std.json.Value.from_u64(number))
+    obj.push("base",.Str(base))
+    obj.push("layers",.List { items: layers })
+    .Some(obj.finish())
+}
+
+priv fn hub_context(b: ScmBinding, number: u64, c: HubContext) -> Option<std.json.Value> {
+    if github_number(c.pull,"number")? != number { return .None }
+    let change = std.json.Value.parse(github_item(b,c.pull,true,false)?) ?? return .None
+    let obj = std.json.object()
+    obj.push("identity",hub_identity(b).finish())
+    obj.push("fetchedAt",std.json.Value.from_u64(c.fetched))
+    obj.push("project",change_field(change,"project"))
+    obj.push("ci",if field_text(change,"headSha").is_empty() { .Null } else { hub_ci(b,c) })
+    obj.push("changeRequest",change)
+    obj.push("issueComments",hub_comments(b,c.issue_comments,false)?)
+    obj.push("reviewComments",hub_comments(b,c.review_comments,true)?)
+    obj.push("files",hub_files(c.files)?)
+    hub_review_fields(mut obj,b,c.pull,c.reviews)
+    if !c.diff.is_empty() { obj.push("diff",.Str(c.diff.clone())) }
+    if change_field(c.pull,"stack").is_object() {
+        if hub_stack(c.stack) is .Some(stack) { obj.push("stack",stack) }
+    }
+    .Some(obj.finish())
+}
+
+priv fn hub_author(value: std.json.Value) -> std.json.Value {
+    let login = field_text(value,"login")
+    if login.is_empty() { return .Null }
+    let obj = std.json.object()
+    obj.push("login",.Str(login))
+    gl_copy(mut obj,value,"avatarUrl","avatarUrl")
+    obj.finish()
+}
+
+priv fn hub_line(row: std.json.Value, key: str) -> std.json.Value {
+    let line = gl_id(row,key)
+    if line == 0 || (key == "line" && field_text(row,"subjectType") == "FILE") { .Null } else { std.json.Value.from_u64(line) }
+}
+
+priv fn hub_thread(row: std.json.Value) -> Option<std.json.Value> {
+    let resolved = change_field(row,"isResolved").as_bool()?
+    let side = match field_text(row,"diffSide") { "LEFT" => "old", "RIGHT" => "new", _ => return .None }
+    let nodes = change_field(change_field(row,"comments"),"nodes")
+    if !nodes.is_array() { return .None }
+    let comments: buf<std.json.Value> = std.buf.new()
+    let shown: u64 = 0
+    for i in 0..nodes.len() {
+        let node = nodes.at(i) ?? return .None
+        if node.is_null() || field_text(node,"state") == "PENDING" { continue }
+        let comment = std.json.object()
+        for key in ["id","body","createdAt","url"] { comment.push(key,.Str(change_field(node,key).as_str()?)) }
+        comment.push("author",hub_author(change_field(node,"author")))
+        comments.push(comment.finish())
+        shown += 1
+    }
+    if shown == 0 { return .Some(.Null) }
+    let obj = std.json.object()
+    obj.push("id",.Str(change_field(row,"id").as_str()?))
+    obj.push("path",.Str(change_field(row,"path").as_str()?))
+    obj.push("side",.Str(side))
+    obj.push("line",hub_line(row,"line"))
+    obj.push("startLine",hub_line(row,"startLine"))
+    obj.push("resolved",.Bool(resolved))
+    obj.push("outdated",.Bool(change_field(row,"isOutdated").as_bool()?))
+    obj.push("canReply",.Bool(change_field(row,"viewerCanReply").as_bool()?))
+    obj.push("canResolve",.Bool(change_field(row,if resolved { "viewerCanUnresolve" } else { "viewerCanResolve" }).as_bool()?))
+    obj.push("comments",.List { items: comments })
+    .Some(obj.finish())
+}
+
+// Each page is the pullRequest object of one GraphQL answer. Ten pages is the
+// read limit. A shorter list that still has a next page is an unfinished read.
+priv fn hub_review_state(pages: Vec<std.json.Value>) -> Option<std.json.Value> {
+    if pages.is_empty() || pages.len() > 10 { return .None }
+    let threads: buf<std.json.Value> = std.buf.new()
+    let sides = Map.new<str,str>()
+    let truncated = false
+    for p in 0..pages.len() {
+        let group = change_field(pages[p],"reviewThreads")
+        let nodes = change_field(group,"nodes")
+        let more = change_field(change_field(group,"pageInfo"),"hasNextPage").as_bool()?
+        if !nodes.is_array() || (p + 1 < pages.len() && !more) { return .None }
+        if p + 1 == pages.len() && more {
+            if pages.len() < 10 { return .None }
+            truncated = true
+        }
+        for i in 0..nodes.len() {
+            let row = nodes.at(i) ?? return .None
+            if row.is_null() { continue }
+            let thread = hub_thread(row)?
+            let notes = change_field(change_field(row,"comments"),"nodes")
+            let side = if field_text(row,"diffSide") == "LEFT" { "old" } else { "new" }
+            for j in 0..notes.len() {
+                let id = field_text(notes.at(j) ?? .Null,"id")
+                if !id.is_empty() { sides.insert(id,side.clone()) }
+            }
+            if !thread.is_null() { threads.push(thread) }
+        }
+    }
+    let first = pages[0].clone()
+    let head = field_text(first,"headRefOid")
+    let reviews = change_field(change_field(first,"reviews"),"nodes")
+    if head.is_empty() || !reviews.is_array() { return .None }
+    let draft = std.json.Value.Null
+    for i in 0..reviews.len() {
+        let review = reviews.at(i) ?? return .None
+        if change_field(review,"viewerDidAuthor") != .Bool(true) { continue }
+        draft = hub_draft(review,sides)?
+        break
+    }
+    let obj = std.json.object()
+    obj.push("connected",.Bool(true))
+    obj.push("viewerIsAuthor",.Bool(change_field(first,"viewerDidAuthor").as_bool()?))
+    obj.push("headSha",.Str(head))
+    obj.push("draft",draft)
+    obj.push("threads",.List { items: threads })
+    obj.push("truncated",.Bool(truncated))
+    .Some(obj.finish())
+}
+
+priv fn hub_draft(review: std.json.Value, sides: Map<str,str>) -> Option<std.json.Value> {
+    let nodes = change_field(change_field(review,"comments"),"nodes")
+    if !nodes.is_array() { return .None }
+    let comments: buf<std.json.Value> = std.buf.new()
+    for i in 0..nodes.len() {
+        let node = nodes.at(i) ?? return .None
+        if node.is_null() { continue }
+        let id = change_field(node,"id").as_str()?
+        let comment = std.json.object()
+        comment.push("side",.Str(sides.lookup(id) ?? "new"))
+        comment.push("id",.Str(id))
+        comment.push("path",.Str(change_field(node,"path").as_str()?))
+        comment.push("line",hub_line(node,"line"))
+        comment.push("startLine",hub_line(node,"startLine"))
+        comment.push("body",.Str(change_field(node,"body").as_str()?))
+        comment.push("author",hub_author(change_field(node,"author")))
+        comments.push(comment.finish())
+    }
+    let obj = std.json.object()
+    obj.push("id",.Str(change_field(review,"id").as_str()?))
+    obj.push("body",.Str(change_field(review,"body").as_str()?))
+    obj.push("comments",.List { items: comments })
+    .Some(obj.finish())
+}

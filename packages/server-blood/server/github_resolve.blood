@@ -1,0 +1,316 @@
+namespace server
+
+// One request to GitHub. A status of 0 means that no answer came back.
+priv struct HubAnswer {
+    priv status: u64 = 0
+    priv doc: std.json.Value = .Null
+    // Milliseconds to wait. Only a rate limit sets it.
+    priv limited: u64 = 0
+}
+
+priv service HubWire {
+    fn send(method: str, path: str, body: std.json.Value) -> HubAnswer;
+}
+
+@derive(Copy)
+priv enum HubGraph { Read, Loose, Write, Plain }
+
+// Where a write goes, after GitHub has confirmed it.
+priv struct HubAim {
+    priv owner: str = ""
+    priv name: str = ""
+    priv number: u64 = 0
+    priv head: str = ""
+    priv base: str = ""
+    priv sha: str = ""
+    priv from_owner: str = ""
+    priv from_name: str = ""
+    priv node: str = ""
+    priv review: str = ""
+    priv already: bool = false
+}
+
+priv fn hub_detail(doc: std.json.Value) -> str {
+    let first = change_field(doc,"errors").at(0) ?? .Null
+    for text in [first.as_str() ?? "",field_text(first,"message"),field_text(doc,"message")] {
+        if !scm_key(text).is_empty() { return text.clone() }
+    }
+    "GitHub refused the change"
+}
+
+// `plain` is a call that web leaves outside its own refusal wrapper. The answer
+// is the same, only the code kept for a replay differs.
+priv fn hub_refused(answer: HubAnswer, plain: bool = false) -> HubFail {
+    let code = "GITHUB_MUTATION_REJECTED"
+    match answer.status {
+        403 | 404 | 405 | 409 | 422 => {
+            let fail_with = hub_bad(hub_detail(answer.doc),HUB_REJECTED,answer.status)
+            if plain { fail_with.kept = code }
+            return fail_with
+        },
+        _ => {},
+    }
+    if answer.status >= 400 && answer.status < 500 {
+        return HubFail { status: answer.status, code: code.clone(), kept: code,
+            message: if answer.status == 401 { "GitHub account is unavailable" } else { "GitHub mutation failed" } }
+    }
+    let fail_with = hub_broken()
+    if answer.status > 500 && answer.status < 600 { fail_with.status = answer.status }
+    fail_with
+}
+
+priv fn hub_send(method: str, path: str, body: std.json.Value = .Null, plain: bool = false) -> std.json.Value
+    needs { HubWire } fails { HubFail } {
+    let answer = HubWire.send(method,path,body)
+    if answer.status < 200 || answer.status >= 300 { fail hub_refused(answer,plain) }
+    answer.doc.clone()
+}
+
+// GitHub reports a refused GraphQL write in `errors` with HTTP 200.
+priv fn hub_graphql(query: str, values: std.json.ObjectBuilder, mode: HubGraph) -> std.json.Value
+    needs { HubWire } fails { HubFail } {
+    let packet = std.json.object()
+    packet.push("query",.Str(query.clone()))
+    packet.push("variables",values.clone().finish())
+    let doc = hub_send("POST","/api/graphql",packet.finish(),mode is .Plain)?
+    let errors = change_field(doc,"errors")
+    if !errors.is_null() && !(mode is .Loose) {
+        if mode is .Write {
+            for i in 0..errors.len() {
+                if change_field(errors.at(i) ?? .Null,"message").as_str() is .Some(message) {
+                    if !message.is_empty() { fail hub_bad(message,HUB_REJECTED,422) }
+                    break
+                }
+            }
+        }
+        fail hub_broken()
+    }
+    change_field(doc,"data")
+}
+
+priv fn hub_vars(aim: HubAim, name: str) -> std.json.ObjectBuilder {
+    let vars = std.json.object()
+    vars.push("owner",.Str(aim.owner.clone()))
+    vars.push(name,.Str(aim.name.clone()))
+    vars.push("number",std.json.Value.from_u64(aim.number))
+    vars
+}
+
+priv fn hub_repo(aim: HubAim) -> str { "/api/v3/repos/${aim.owner}/${aim.name}" }
+
+priv fn hub_named(repo: std.json.Value, owner: str, name: str) -> bool {
+    field_text(change_field(repo,"owner"),"login") == owner && field_text(repo,"name") == name
+}
+
+priv fn hub_alike(repo: std.json.Value, aim: HubAim) -> bool {
+    field_text(change_field(repo,"owner"),"login").eq_ignore_ascii_case(aim.owner) &&
+        field_text(repo,"name").eq_ignore_ascii_case(aim.name)
+}
+
+priv fn hub_home(repo: std.json.Value, instance: str) -> bool {
+    let owner = field_text(change_field(repo,"owner"),"login")
+    let name = field_text(repo,"name")
+    scm_project_part(owner) && scm_project_part(name) &&
+        up_on(field_text(repo,"html_url"),"https://$instance",std.text.ascii_lower_str("$owner/$name"))
+}
+
+priv fn hub_pull(doc: std.json.Value, instance: str) -> std.json.Value fails { HubFail } {
+    let base = change_field(doc,"base")
+    let head = change_field(doc,"head")
+    let source = change_field(head,"repo")
+    let user = change_field(doc,"user")
+    let state = field_text(doc,"state")
+    if gl_id(doc,"number") == 0 || !change_field(doc,"title").is_str() || scm_key(field_text(doc,"html_url")).is_empty() ||
+        (state != "open" && state != "closed") || scm_key(field_text(base,"ref")).is_empty() ||
+        scm_key(field_text(head,"ref")).is_empty() || scm_key(field_text(head,"sha")).is_empty() ||
+        change_field(doc,"draft").as_bool().is_none() || change_field(doc,"merged").as_bool().is_none() ||
+        !hub_home(change_field(base,"repo"),instance) || (!source.is_null() && !hub_home(source,instance)) ||
+        (!user.is_null() && (gl_id(user,"id") == 0 || scm_key(field_text(user,"login")).is_empty())) { fail hub_malformed() }
+    doc.clone()
+}
+
+priv fn hub_same_pull(pull: std.json.Value, target: std.json.Value, aim: HubAim) -> bool {
+    let base = change_field(pull,"base")
+    let head = change_field(pull,"head")
+    if gl_id(pull,"number") != aim.number || !hub_named(change_field(base,"repo"),aim.owner,aim.name) { return false }
+    (!hub_given(target,"head") || field_text(target,"head") == field_text(head,"ref")) &&
+        (!hub_given(target,"base") || field_text(target,"base") == field_text(base,"ref")) &&
+        (!hub_given(target,"headSha") || field_text(target,"headSha") == field_text(head,"sha"))
+}
+
+// The bound repository needs no question. Another project must be the parent
+// or the source of this fork, or the new name of a renamed repository.
+priv fn hub_network(mut aim: HubAim, b: ScmBinding) needs { HubWire } fails { HubFail } {
+    aim.from_owner = b.owner.clone()
+    aim.from_name = b.repo.clone()
+    if aim.owner == b.owner && aim.name == b.repo { return }
+    let doc = hub_send("GET","/api/v3/repos/${b.owner}/${b.repo}")?
+    let fork = change_field(doc,"fork").as_bool()
+    if fork.is_none() { fail hub_broken() }
+    let related = false
+    let member = false
+    for key in ["parent","source"] {
+        let row = change_field(doc,key)
+        if row.is_null() { continue }
+        let .Some(item) = up_related(row) else { fail hub_broken() }
+        related = true
+        if item.owner == aim.owner && item.name == aim.name { member = true }
+    }
+    if fork == .Some(true) && !related { fail hub_broken() }
+    if up_related(doc) is .Some(own) {
+        aim.from_owner = own.owner.clone()
+        aim.from_name = own.name.clone()
+        if own.owner == aim.owner && own.name == aim.name { member = true }
+    }
+    if !member { fail hub_bad("GitHub mutation target is outside the bound repository network",HUB_TARGET,409) }
+}
+
+// `/repos/OWNER/NAME/issues/N`, `/OWNER/NAME/issues/N` or `/OWNER/NAME/pull/N`.
+priv fn hub_on_item(url: str, aim: HubAim) -> bool {
+    let path = url.split("?")[0].split("#")[0].clone()
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let parts = path.split("/")
+    let n = parts.len()
+    if n < 7 || !path.contains("://") { return false }
+    (parts[n - 2] == "issues" || parts[n - 2] == "pull") && parts[n - 1] == "${aim.number}" &&
+        parts[n - 4].eq_ignore_ascii_case(aim.owner) && parts[n - 3].eq_ignore_ascii_case(aim.name)
+}
+
+priv fn hub_comment_path(aim: HubAim, input: std.json.Value) -> str {
+    "${hub_repo(aim)}/issues/comments/${gl_id(input,"commentId")}"
+}
+
+priv fn hub_own_comment(aim: HubAim, input: std.json.Value) needs { HubWire } fails { HubFail } {
+    let comment = hub_send("GET",hub_comment_path(aim,input))?
+    if !change_field(comment,"body").is_str() { fail hub_malformed() }
+    if !hub_on_item(field_text(comment,"issue_url"),aim) && !hub_on_item(field_text(comment,"html_url"),aim) {
+        fail hub_bad("Comment is not on this issue or pull request",HUB_TARGET,409)
+    }
+}
+
+priv fn hub_thread_node(aim: HubAim, input: std.json.Value) -> std.json.Value needs { HubWire } fails { HubFail } {
+    let vars = std.json.object()
+    vars.push("id",change_field(input,"threadId"))
+    let data = hub_graphql(r"query($id: ID!) { node(id: $id) { __typename ... on PullRequestReviewThread { isResolved pullRequest { number repository { name owner { login } } } } } }",vars,.Loose)?
+    let node = change_field(data,"node")
+    let pull = change_field(node,"pullRequest")
+    if field_text(node,"__typename") != "PullRequestReviewThread" || gl_id(pull,"number") != aim.number ||
+        !hub_alike(change_field(pull,"repository"),aim) {
+        fail hub_bad("Review thread is not on this pull request",HUB_TARGET,409)
+    }
+    node
+}
+
+priv fn hub_own_draft(aim: HubAim, input: std.json.Value) needs { HubWire } fails { HubFail } {
+    let vars = std.json.object()
+    vars.push("id",change_field(input,"commentId"))
+    let data = hub_graphql(r"query($id: ID!) { node(id: $id) { __typename ... on PullRequestReviewComment { state viewerDidAuthor pullRequest { number repository { name owner { login } } } } } }",vars,.Loose)?
+    let node = change_field(data,"node")
+    let pull = change_field(node,"pullRequest")
+    if field_text(node,"__typename") != "PullRequestReviewComment" || field_text(node,"state") != "PENDING" ||
+        change_field(node,"viewerDidAuthor") != .Bool(true) || gl_id(pull,"number") != aim.number ||
+        !hub_alike(change_field(pull,"repository"),aim) {
+        fail hub_bad("Review comment is not a draft of yours on this pull request",HUB_TARGET,409)
+    }
+}
+
+// The viewer's unsent review and the commit it was started on.
+priv fn hub_pending(aim: HubAim) -> (str,str) needs { HubWire } fails { HubFail } {
+    let data = hub_graphql(r"query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviews(states: [PENDING], first: 5) { nodes { id viewerDidAuthor commit { oid } } } } } }",hub_vars(aim,"repo"),.Read)?
+    let rows = change_field(change_field(change_field(change_field(data,"repository"),"pullRequest"),"reviews"),"nodes")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if change_field(row,"viewerDidAuthor") == .Bool(true) {
+            return (field_text(row,"id"),field_text(change_field(row,"commit"),"oid"))
+        }
+    }
+    ("","")
+}
+
+priv fn hub_review_path(aim: HubAim, input: std.json.Value) -> str {
+    "${hub_repo(aim)}/pulls/${aim.number}/reviews/${gl_id(input,"reviewId")}"
+}
+
+priv fn hub_own_review(aim: HubAim, input: std.json.Value) needs { HubWire } fails { HubFail } {
+    let foreign = hub_bad("Review is not on this pull request",HUB_TARGET,409)
+    let answer = HubWire.send("GET",hub_review_path(aim,input),.Null)
+    if answer.status == 404 { fail foreign }
+    if answer.status < 200 || answer.status >= 300 { fail hub_refused(answer) }
+    if gl_id(answer.doc,"id") != gl_id(input,"reviewId") { fail foreign }
+}
+
+priv fn hub_resolve_create(mut aim: HubAim, b: ScmBinding, input: std.json.Value) fails { HubFail } {
+    // A supported checkout has only the remote `origin`.
+    if hub_given(input,"remote") && (field_text(input,"remote") != b.primaryRemote || aim.owner != aim.from_owner || aim.name != aim.from_name) {
+        fail hub_bad("remote does not match the mutation target",HUB_TARGET,409)
+    }
+    if field_text(input,"headRemote") != b.primaryRemote {
+        fail hub_bad("GitHub mutation source is outside the bound repository network",HUB_TARGET,409)
+    }
+}
+
+priv fn hub_resolve_item(aim: HubAim, route: str, target: std.json.Value, input: std.json.Value) needs { HubWire } fails { HubFail } {
+    for name in ["head","base","headSha"] { if hub_given(target,name) { fail hub_bad("Issue target is invalid") } }
+    let issue = hub_send("GET","${hub_repo(aim)}/issues/${aim.number}")?
+    if gl_id(issue,"number") != aim.number { fail hub_malformed() }
+    if !change_field(issue,"pull_request").is_null() { fail hub_bad("GitHub issue is a pull request",HUB_TARGET,409) }
+    if route.contains("/comment/") { hub_own_comment(aim,input)? }
+}
+
+priv fn hub_resolve_review(mut aim: HubAim, route: str, input: std.json.Value) needs { HubWire } fails { HubFail } {
+    let (review,commit) = hub_pending(aim)?
+    if route == "pr/review/discard" && review.is_empty() {
+        fail hub_bad("There is no review draft on this pull request",HUB_TARGET,409)
+    }
+    if route == "pr/review" && field_text(input,"verdict") != "comment" && !review.is_empty() && commit != aim.sha {
+        fail hub_bad("This review draft was started on an older commit. Send it as a comment, then give your verdict.",HUB_REJECTED,409)
+    }
+    aim.review = review
+}
+
+priv fn hub_resolve_node(mut aim: HubAim, route: str, pull: std.json.Value) fails { HubFail } {
+    if hub_given(pull,"node_id") {
+        aim.node = scm_key(field_text(pull,"node_id"))
+        if aim.node.is_empty() { fail hub_bad("pull request node id is invalid") }
+    }
+    aim.already = route == "pr/ready" && change_field(pull,"draft") == .Bool(false) ||
+        route == "pr/draft" && change_field(pull,"draft") == .Bool(true)
+    if aim.node.is_empty() && !aim.already { fail if route == "pr/rebase" { hub_broken() } else { hub_malformed() } }
+}
+
+// Only reads. Nothing here can change the pull request.
+priv fn hub_resolve(b: ScmBinding, route: str, target: std.json.Value, input: std.json.Value) -> HubAim
+    needs { HubWire } fails { HubFail } {
+    let aim = HubAim { owner: field_text(target,"owner"), name: field_text(target,"name"), number: gl_id(target,"number") }
+    hub_network(mut aim,b)?
+    if route == "pr/create" {
+        hub_resolve_create(mut aim,b,input)?
+        aim.head = field_text(target,"head")
+        aim.base = field_text(target,"base")
+        return aim
+    }
+    if route.starts_with("issues/") {
+        hub_resolve_item(aim,route,target,input)?
+        return aim
+    }
+    let pull = hub_pull(hub_send("GET","${hub_repo(aim)}/pulls/${aim.number}")?,b.instance)?
+    if !hub_same_pull(pull,target,aim) {
+        fail hub_bad("GitHub pull request no longer matches the mutation target","SOURCE_CONTROL_MUTATION_TARGET_CHANGED",409)
+    }
+    let head = change_field(pull,"head")
+    aim.head = field_text(head,"ref")
+    aim.sha = field_text(head,"sha")
+    aim.base = field_text(change_field(pull,"base"),"ref")
+    match route {
+        "pr/thread/reply" | "pr/thread/resolve" => { let _ = hub_thread_node(aim,input)? },
+        "pr/review/dismiss" => hub_own_review(aim,input)?,
+        "pr/review/comment/update" | "pr/review/comment/delete" => hub_own_draft(aim,input)?,
+        "pr/comment/update" | "pr/comment/delete" => hub_own_comment(aim,input)?,
+        "pr/review" | "pr/review/comment" | "pr/review/discard" => hub_resolve_review(mut aim,route,input)?,
+        "pr/ready" | "pr/draft" | "pr/rebase" => hub_resolve_node(mut aim,route,pull)?,
+        _ => {},
+    }
+    // GraphQL wants the node of the pull request to start a review on it.
+    if route == "pr/review/comment" { aim.node = field_text(pull,"node_id") }
+    aim
+}

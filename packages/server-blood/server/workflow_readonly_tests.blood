@@ -1,0 +1,30 @@
+namespace server
+
+// OpenCode applies session rules after the agent's own. The last match wins.
+priv fn read_only_effect(agent:std.json.Value,session:std.json.Value,action:str,resource:str) -> str {
+    let effect = "ask"
+    for rules in [queue_value(agent,"permissions"),session.clone()] {
+        for i in 0..rules.len() {
+            let rule = rules.at(i) ?? .Null
+            if ocplugins.matches(action,field_text(rule,"action")) && ocplugins.matches(resource,field_text(rule,"resource")) {
+                effect = field_text(rule,"effect")
+            }
+        }
+    }
+    effect
+}
+
+test "a read-only webhook agent keeps the agent's read limits and gets no other tool" {
+    let agent = std.json.Value.parse(r#"{"permissions":[{"action":"*","resource":"*","effect":"allow"},{"action":"read","resource":"*","effect":"allow"},{"action":"read","resource":"*.env","effect":"ask"},{"action":"read","resource":"*.env.*","effect":"ask"},{"action":"read","resource":"*.env.example","effect":"allow"},{"action":"*","resource":"secrets/*","effect":"deny"}]}"#)?
+    let rules = read_only_rules(agent,false) ?? fail std.NotFound {}
+    for (action,resource,effect) in [("read","src/app.ts","allow"),("grep","src","allow"),("glob","src/a","allow"),
+        ("read",".env","deny"),("read",".env.local","deny"),("read",".env.example","allow"),("grep","secrets/key.pem","deny"),
+        ("edit","a","deny"),("shell","ls","deny"),("webfetch","x","deny"),("subagent","x","deny"),("question","x","deny"),
+        ("openchamber","x","deny"),("openchamber_workflow_answer","x","deny")] {
+        assert read_only_effect(agent,rules,action,resource) == effect
+    }
+    let answering = read_only_rules(agent,true) ?? fail std.NotFound {}
+    assert read_only_effect(agent,answering,"openchamber_workflow_answer","x") == "allow"
+    assert read_only_effect(agent,answering,"shell","ls") == "deny"
+    assert read_only_rules(.Null,false).is_none()
+}

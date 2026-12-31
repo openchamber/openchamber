@@ -1,0 +1,84 @@
+namespace ocwatch
+
+priv fn remote_report(db: ocorchestrator.Db, ctx: Context, id: str, fields: str)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let post = ocdispatch.Post { parent:ctx.owner.clone(),child:"ses_child",turn:"turn",message:id.clone(),
+        json:"{\"id\":\"$id\",\"text\":\"report $id\",\"metadata\":{\"sessionID\":\"ses_child\",\"state\":\"completed\",\"origin\":{\"id\":\"node\"},$fields}}" }
+    assert(accept(db,ctx,post,true)? is .Deferred)
+    assert(accept(db,ctx,post,true)? is .Replay)
+}
+
+priv fn lead_admission() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("wake-admission")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let ctx = Context { owner:"ses_owner",state:.Active,lead:.Some(true),now:1000,nonce:"first",messages:["msg_stop"] }
+    let child = "node:ses_child"
+    let entry = Assignment { key:child.clone(),choice:std.json.object().finish() }
+    remote_report(db,ctx,"old",r#""status":"done""#)?
+    let seq = cursor(db,ctx.owner)?
+    remote_report(db,ctx,"working",r#""cause":"works","status":"failed""#)?
+    remote_report(db,ctx,"legacy",r#""cause":"reply""#)?
+    remote_report(db,ctx,"fresh",r#""status":"failed""#)?
+    assert(deliveries(db,ctx,"")?.is_empty())
+    assert(started(db,ctx.owner,"",[entry.clone()],"receipt",.Some(seq))? == "")
+    let alarms = deliveries(db,ctx,"")?
+    assert(alarms.len() == 1 && text(alarms[0],"text").contains("node:ses_child\nreport fresh"))
+    assert(started(db,ctx.owner,"",[entry],"second")? == "")
+    remote_report(db,ctx,"question",r#""status":"needs-decision""#)?
+    assert(enabled_wakes(db,ctx.owner)?.contains(child))
+    assert(started(db,ctx.owner,"",[Assignment { key:child.clone(),choice:.Bool(false) }],"continue")? == "")
+    assert(enabled_wakes(db,ctx.owner)?.is_empty())
+    remote_report(db,ctx,"quiet",r#""oneShot":true"#)?
+    assert(deliveries(db,ctx,"")?.len() == 2 && attention(db,ctx.owner)?.requests.is_empty())
+    remote_report(db,ctx,"missing",r#""oneShot":false"#)?
+    stopped(db,ctx)?
+    let sent = deliveries(db,ctx,"")?
+    assert(sent.len() == 3 && text(sent[1],"text").contains("Child needs a decision."))
+    assert(text(sent[2],"text").contains("Child stopped without a result (completed)."))
+    assert(db.scalar("SELECT count(*) FROM watch_events WHERE deferred=1 AND pending=0 AND watch='lead-default'")? == 7)
+    assert(db.scalar("SELECT count(*) FROM watch_subscriptions")? == 0)
+}
+
+test "remote Lead reports beat the receipt, keep questions armed and honor muted continuations" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try lead_admission()
+        assert(result.is_some())
+    }
+}
+
+priv fn stored_group() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("wake-group")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let ctx = Context { owner:"ses_owner",state:.Active,lead:.Some(true),now:1000 }
+    let choice = std.json.Value.parse(r#"{"group":"release","total":2,"note":"Compare both"}"#) ?? fail .Invalid
+    let entry = Assignment { key:"ses_other",choice:choice.clone() }
+    let _ = {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        assert(validate_group(db,ctx.owner,choice)?.contains("true, false"))
+        assert(started(db,ctx.owner,"",[entry.clone()],"invalid")? != "")
+        let old = Attention { revision:"old",armed:true,covered:false,last:"",requests:[member("squad_1/build",choice,"old",true)] }
+        save_attention(old,db,ctx.owner)?
+        let mismatch = std.json.Value.parse(r#"{"group":"release","total":3}"#) ?? fail .Invalid
+        assert(validate_group(db,ctx.owner,mismatch)?.contains("expects 2"))
+        assert(started(db,ctx.owner,"",[entry],"join")? == "")
+        assert(validate_group(db,ctx.owner,choice)?.contains("expects 2"))
+    }
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    change_wake(db,ctx.owner,"ses_other",.Bool(false),"remove")?
+    change_wake(db,ctx.owner,"ses_other",.Bool(false),"again")?
+    let alerts = deliveries(db,ctx,"")?
+    assert(alerts.len() == 1 && text(alerts[0],"text") == "Your remaining assignments finished. Read lead.board.")
+    assert(attention(db,ctx.owner)?.requests.is_empty())
+}
+
+test "only saved groups accept new members and removing the last unfinished member wakes once" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try stored_group()
+        assert(result.is_some())
+    }
+}

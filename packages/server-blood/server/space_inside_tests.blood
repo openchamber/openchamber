@@ -1,0 +1,271 @@
+namespace server
+
+priv const INSIDE_ID: str = "a1b2c3d4e5f6"
+
+priv fn inside_json(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+priv fn inside_files(dir: str) -> SpaceInside {
+    SpaceInside { idle: "$dir/idle-stop.json", permission: "$dir/permission-default.json",
+        agent_title: "$dir/task-title.json", user_title: "$dir/user-task-title.json" }
+}
+
+priv fn inside_access(dir: str) -> Access {
+    Access { port: 4321, token: "owner", root: "/spaces/$INSIDE_ID/app", upstream: 4099, upstream_auth: "Basic core", managed: true,
+        inside: inside_files(dir) }
+}
+
+// Core with one chat that changes when it is written. The write is kept, or
+// lost to another writer as many times as asked.
+priv layer InsideCore(writes: std.sync.Shared<std.sync.Mutex<Vec<str>>>, lost: u64): http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if req.method == .Patch {
+            let sent = match req.body { .Json(raw) => raw.clone(), .Text(raw) => raw.clone(), .Bytes(raw) => std.text.from_utf8_slice(raw) ?? "", .Empty => "" }
+            writes.with_mutex { mut all => all.push(sent.clone()) }
+        }
+        if req.method == .Get && req.url.ends_with("/ses_chat") && writes.with_mutex({ mut all => all.len() }) > lost {
+            let next = req.clone()
+            next.url.push("/after")
+            return http.Client.open(next)?
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } { http.Client.read_body(mut handle,max_bytes)? }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse,http.ClientError>> { http.Client.execute_all(reqs,max_in_flight) }
+}
+
+// What was written to the chat, and whether its mode is settled.
+priv fn inside_settle(dir: str, metadata: str, chat: SpaceChat, parent: str = "null", lost: u64 = 0) -> (Vec<str>,bool)
+    needs { std.sys.Fs } {
+    let none: Vec<str> = []
+    let writes = std.sync.Shared.new_mutex(move none)
+    defer writes.release_mutex()
+    let row = "{\"data\":{\"id\":\"ses_chat\",\"parentID\":$parent,\"metadata\":$metadata}}"
+    let settled = r#"{"data":{"id":"ses_chat","parentID":null,"metadata":{"permissions":{"mode":"auto"}}}}"#
+    let above = r#"{"data":{"id":"ses_above","parentID":"ses_top","metadata":{}}}"#
+    let top = r#"{"data":{"id":"ses_top","parentID":null,"metadata":{"permissions":{"mode":"safety"}}}}"#
+    let done = provide { http.Client.Stub(http.ClientStubConfig { routes: [
+        http.StubRoute.text(.Get,.Exact { path: "/api/session/ses_chat" },200,row),
+        http.StubRoute.text(.Get,.Exact { path: "/api/session/ses_chat/after" },200,settled),
+        http.StubRoute.text(.Get,.Exact { path: "/api/session/ses_above" },200,above),
+        http.StubRoute.text(.Get,.Exact { path: "/api/session/ses_top" },200,top),
+        http.StubRoute.text(.Patch,.Exact { path: "/api/session/ses_chat" },204,""),
+    ] }) } { provide { InsideCore(writes,lost) } { space_chat_mode(inside_access(dir),chat) } }
+    (writes.with_mutex({ mut all => all.clone() }),done)
+}
+
+test "a working session keeps a space running and one that waits for the person does not" {
+    let hour: u64 = 3600000
+    let start = 1000 * hour
+    let one = inside_json(r#"{"enabled":true,"hours":1}"#)
+    let busy = inside_json("{\"sessions\":{\"ses_a\":{\"status\":\"busy\",\"lastUpdateAt\":$start}},\"pending\":{}}")
+    let now = start + 5 * hour
+    // Five hours into one turn, with no event since it began.
+    assert !space_idle_over(one,space_idle_since(busy,start,now),now)
+    let retry = inside_json("{\"sessions\":{\"ses_a\":{\"status\":\"retry\",\"lastUpdateAt\":$start}},\"pending\":{}}")
+    assert !space_idle_over(one,space_idle_since(retry,start,now),now)
+    for kind in ["permissions","forms","pages"] {
+        let waits = inside_json("{\"sessions\":{\"ses_a\":{\"status\":\"busy\",\"lastUpdateAt\":$start}},\"pending\":{\"ses_a\":{\"$kind\":[{\"id\":\"x\"}]}}}")
+        assert space_idle_since(waits,start,now) == start && space_idle_over(one,start,now)
+    }
+    // A turn that began and ended between two checks counts from its end.
+    let ended = inside_json("{\"sessions\":{\"ses_a\":{\"status\":\"idle\",\"lastUpdateAt\":${now - hour / 2}}},\"pending\":{}}")
+    assert !space_idle_over(one,space_idle_since(ended,start,now),now)
+    // A clock from the future cannot hold the space for longer than now.
+    let ahead = inside_json("{\"sessions\":{\"ses_a\":{\"status\":\"idle\",\"lastUpdateAt\":${now + 90 * hour}}},\"pending\":{}}")
+    assert space_idle_since(ahead,start,now) == now
+    let empty = inside_json(r#"{"sessions":{},"pending":{}}"#)
+    assert !space_idle_over(one,space_idle_since(empty,start,start + hour - 1),start + hour - 1)
+    assert space_idle_over(one,space_idle_since(empty,start,start + hour),start + hour)
+}
+
+test "a missing, linked, large or malformed setting never stops a space" {
+    provide { std.sys.Host, std.os.Libc } {
+        let home = std.r#test.TempDir.with_prefix("inside-idle")?
+        defer home.close_quiet()
+        let path = "${home.path()}/idle-stop.json"
+        assert space_idle_hours(space_setting(path)).is_none()
+        for raw in ["","null","[]","{","{}",r#"{"enabled":true}"#,r#"{"enabled":false,"hours":1}"#,r#"{"enabled":"true","hours":1}"#,
+            r#"{"enabled":true,"hours":0}"#,r#"{"enabled":true,"hours":169}"#,r#"{"enabled":true,"hours":1.5}"#,r#"{"enabled":true,"hours":"1"}"#,
+            r#"{"enabled":true,"hours":-1}"#,r#"{"enabled":true,"hours":1,"more":1}"#,"{\"enabled\":true,\"hours\":1}${" ".repeat(1024)}"] {
+            std.sys.write_text(path,raw)?
+            assert space_idle_hours(space_setting(path)).is_none()
+        }
+        // The host changes the file while the space runs.
+        std.sys.write_text(path,r#"{"enabled":true,"hours":168}"#)?
+        assert space_idle_hours(space_setting(path)) == .Some(168)
+        std.sys.write_text(path,r#"{"enabled":true,"hours":2}"#)?
+        assert space_idle_hours(space_setting(path)) == .Some(2)
+        std.sys.Fs.symlink(path,"${home.path()}/link.json")?
+        assert space_idle_hours(space_setting("${home.path()}/link.json")).is_none()
+        assert space_idle_hours(space_setting(home.path())).is_none()
+        assert space_idle_hours(space_setting("")).is_none()
+    }
+}
+
+test "a new chat in a space starts in the mode of the file and only a whole file counts" {
+    provide { std.sys.Host, std.os.Libc } {
+        let home = std.r#test.TempDir.with_prefix("inside-mode")?
+        defer home.close_quiet()
+        let path = "${home.path()}/permission-default.json"
+        let chat = SpaceChat { id: "ses_chat" }
+        let (quiet,known) = inside_settle(home.path(),"{}",chat)
+        assert quiet.is_empty() && known
+        for raw in ["{",r#"{"mode":"root"}"#,r#"{"mode":"auto","more":1}"#,r#"{"mode":"auto","permissionModes":[]}"#,r#"{"mode":"ask"}"#] {
+            std.sys.write_text(path,raw)?
+            let (sent,_) = inside_settle(home.path(),"{}",chat)
+            assert sent.is_empty()
+        }
+        std.sys.write_text(path,r#"{"mode":"auto"}"#)?
+        let (sent,done) = inside_settle(home.path(),r#"{"openchamber":{"kind":"x"},"permissions":{}}"#,chat)
+        assert done && sent == [r#"{"metadata":{"openchamber":{"kind":"x"},"permissions":{"mode":"auto"}}}"#]
+        // Another writer replaced the metadata first.
+        let (again,kept) = inside_settle(home.path(),"{}",chat,"null",1)
+        assert again.len() == 2 && kept
+        // A mode the person already chose stays.
+        let (own,_) = inside_settle(home.path(),r#"{"permissions":{"mode":"ask"}}"#,chat)
+        assert own.is_empty()
+        std.sys.write_text(path,r#"{"mode":"safety"}"#)?
+        let (next,_) = inside_settle(home.path(),"{}",chat)
+        assert next == [r#"{"metadata":{"permissions":{"mode":"safety"}}}"#]
+    }
+}
+
+test "a subagent follows its parent and a fork takes the mode it came from" {
+    provide { std.sys.Host, std.os.Libc } {
+        let home = std.r#test.TempDir.with_prefix("inside-child")?
+        defer home.close_quiet()
+        std.sys.write_text("${home.path()}/permission-default.json",r#"{"mode":"auto"}"#)?
+        let chat = SpaceChat { id: "ses_chat" }
+        let (child,_) = inside_settle(home.path(),"{}",chat,"\"ses_top\"")
+        assert child.is_empty()
+        let (copied,_) = inside_settle(home.path(),r#"{"a":1,"permissions":{"mode":"safety"}}"#,chat,"\"ses_top\"",9)
+        assert copied[0] == r#"{"metadata":{"a":1}}"#
+        let (other,_) = inside_settle(home.path(),r#"{"permissions":{"mode":"ask"}}"#,chat,"\"ses_top\"")
+        assert other.is_empty()
+        let (fork,_) = inside_settle(home.path(),"{}",SpaceChat { id: "ses_chat", source: "ses_above" })
+        assert fork[0] == r#"{"metadata":{"permissions":{"mode":"safety"}}}"#
+    }
+}
+
+test "only chats that appear are settled, and only inside a space" {
+    provide { std.sys.Host } {
+        let p = pages_new()
+        for raw in [r#"{"type":"session.created","data":{"sessionID":"ses_new","info":{"id":"ses_new"}}}"#,
+            r#"{"type":"session.forked","data":{"sessionID":"ses_fork","parentID":"ses_new"}}"#,
+            r#"{"type":"session.forked","data":{"sessionID":"ses_fork"}}"#,
+            r#"{"type":"session.updated","data":{"sessionID":"ses_new"}}"#,r#"{"type":"permission.asked","data":{"sessionID":"ses_new"}}"#] {
+            space_chat_seen(mut p,inside_json(raw))
+        }
+        assert p.space_chats.len() == 2
+        assert p.space_chats[0].id == "ses_new" && p.space_chats[0].source.is_empty()
+        assert p.space_chats[1].id == "ses_fork" && p.space_chats[1].source == "ses_new"
+        let plain = Access { port: 4321, token: "owner", root: "/work", upstream: 0 }
+        assert !space_here(plain) && !space_named(plain)
+        assert space_title_reply(plain).status == 404
+        assert space_secrets_refused(plain,r#"{"secrets":{"A":"b"}}"#).is_none()
+        let env = std.sys.EnvMap.empty().set("OPENCHAMBER_LOCAL_SPACES","docker-place")?
+        provide { std.sys.Env.Fixed(move env) } { assert space_inside().idle.is_empty() && space_inside().permission.is_empty() }
+    }
+}
+
+test "the limits in the file narrow the policy and a broken file allows Ask only" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let home = std.r#test.TempDir.with_prefix("inside-limits")?
+        defer home.close_quiet()
+        let path = "${home.path()}/permission-default.json"
+        let config = inside_access(home.path())
+        config.policy = .Some(occapabilities.PolicyEnv.capture())
+        assert permission_policy(config).limit(.Auto) == ocpermissions.Mode.Auto
+        std.sys.write_text(path,r#"{"mode":"auto"}"#)?
+        assert permission_policy(config).limit(.Auto) == ocpermissions.Mode.Auto
+        std.sys.write_text(path,r#"{"mode":"ask","permissionModes":["ask","safety"]}"#)?
+        assert permission_policy(config).limit(.Auto) == ocpermissions.Mode.Ask && permission_policy(config).limit(.Safety) == ocpermissions.Mode.Safety
+        assert space_limits(config,.Some(["ask","auto"])) == .Ok(.Some(["ask"]))
+        for raw in ["{",r#"{"permissionModes":[]}"#,r#"{"permissionModes":"auto"}"#,r#"{"permissionModes":["root"]}"#] {
+            std.sys.write_text(path,raw)?
+            assert permission_policy(config).limit(.Auto) == ocpermissions.Mode.Ask && permission_policy(config).limit(.Safety) == ocpermissions.Mode.Ask
+        }
+    }
+}
+
+test "the person's task name wins and the agent's is saved, cleaned and announced" {
+    provide { std.sys.Host, std.os.Libc } {
+        let home = std.r#test.TempDir.with_prefix("inside-title")?
+        defer home.close_quiet()
+        let config = inside_access(home.path())
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        for folder in ["/work/app","/spaces/$INSIDE_ID-x","/spaces/A1b2c3d4e5f6/app","/spaces/a1b2"] { assert space_work_name(config,pages,folder,"Fix").is_none() }
+        assert space_work_name(config,pages,config.root," \n") == .Some(.Err("title is required"))
+        let .Some(.Ok(named)) = space_work_name(config,pages,config.root,"  Fix \u{202e}\"login\"\nsecond line") else { assert false; return }
+        assert named.encode() == r#"{"task":"space","title":"Fix \"login\"","named":true}"#
+        assert std.sys.Fs.read_text(config.inside.agent_title)? == "{\"title\":\"Fix \\\"login\\\"\"}\n"
+        assert std.sys.stat_mode(std.os.lstat(config.inside.agent_title)?) & 0o777 == 0o600
+        let events = pages.with_mutex { mut p => std.mem.take(mut p.routing_events) }
+        assert events == ["{\"type\":\"openchamber:space-task-title.updated\",\"properties\":{\"spaceId\":\"$INSIDE_ID\",\"title\":\"Fix \\\"login\\\"\"}}"]
+        std.sys.write_text(config.inside.user_title,r#"{"title":"Mine"}"#)?
+        let .Some(.Ok(kept)) = space_work_name(config,pages,config.root,"Other") else { assert false; return }
+        assert field_text(kept,"title") == "Mine" && (kept.get("named") ?? .Null) == .Bool(false)
+        assert pages.with_mutex({ mut p => p.routing_events.is_empty() })
+        // A name the person took back lets the agent name the task again.
+        std.sys.write_text(config.inside.user_title,r#"{"title":""}"#)?
+        assert space_work_name(config,pages,config.root,"Other").is_some()
+        assert space_title_file(config.inside.agent_title) == "Other"
+        for raw in ["{",r#"{"title":7}"#,"{\"title\":\"${"x".repeat(121)}\"}","{\"title\":\"x\",\"pad\":\"${"y".repeat(1024)}\"}"] {
+            std.sys.write_text(config.inside.agent_title,raw)?
+            assert space_title_file(config.inside.agent_title) == ""
+        }
+    }
+}
+
+priv layer InsideApp(config: Access): http.Exchange needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let sessions: std.sync.Mutex<BrowserSession> = browser_sessions(false)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Get,"/api/openchamber/space-task-title",SPACE_TITLE)? }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        sessions.with { mut current =>
+            if request_headers(req) is .Some(fields) { restore_device(fields,config,mut current) }
+            admission(req,config,current)
+        }
+    }
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome { .Reply(space_title_reply(config)) }
+}
+
+test "the title is read only by a caller that signed in" {
+    provide { std.sys.Host, std.os.Libc, ocuisecret.Native, occapabilities.Idna, ocpairing.Native } {
+        let home = std.r#test.TempDir.with_prefix("inside-route")?
+        defer home.close_quiet()
+        let config = inside_access(home.path())
+        std.sys.write_text(config.inside.agent_title,r#"{"title":" Fix login "}"#)?
+        let ask = http.TestReq.get("/api/openchamber/space-task-title").host("localhost:4321")
+        provide { InsideApp(config) } {
+            let app = http.TestServer.new()?
+            for auth in ["","wrong","oc_client_unknown"] {
+                let call = http.TestReq.get("/api/openchamber/space-task-title").host("localhost:4321")
+                let answer = app.call(if auth.is_empty() { call } else { call.bearer(auth) })
+                assert answer.status == 401 && !(std.text.from_utf8_slice(answer.body)?).contains("Fix")
+            }
+            let owner = app.call(ask.clone().bearer("owner"))
+            assert owner.status == 200 && std.text.from_utf8_slice(owner.body)? == r#"{"title":"Fix login"}"#
+        }
+        let plain = config.clone()
+        plain.inside = SpaceInside {}
+        provide { InsideApp(plain) } {
+            let app = http.TestServer.new()?
+            assert app.call(ask.clone()).status == 401
+            assert app.call(ask.clone().bearer("owner")).status == 404
+        }
+    }
+}
+
+test "a space saves no secrets and offers none of its own waits" {
+    let config = inside_access("/tmp")
+    assert space_secrets_refused(config,r#"{"variables":{"A":"b"}}"#).is_none()
+    for body in [r#"{"secrets":{"A":"b"}}"#,r#"{"variables":{},"secrets":{}}"#] {
+        let refused = space_secrets_refused(config,body)
+        assert refused is .Some(answer) && answer.status == 400
+    }
+    let listed = ocdispatch.Reply { status: 200, json: r#"{"waiting":[{"waitId":"w"}],"sources":[{"source":"timer"}]}"# }
+    assert space_waits(config,listed).json == r#"{"waiting":[{"waitId":"w"}],"sources":[]}"#
+    assert space_waits(Access { port: 1, token: "", root: "/w", upstream: 0 },listed).json == listed.json
+}

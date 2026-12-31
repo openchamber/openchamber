@@ -1,0 +1,111 @@
+namespace core
+
+priv fn folder_combine(c: Call, old: u64, incoming: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, old)? || activity_size(c, old)? == 0 { return incoming }
+    if missing_value(c, incoming)? || activity_size(c, incoming)? == 0 { return old }
+    let map = core.napi.js_global(c.env, "Map")?
+    let by_name = core.napi.js_new(c.env, map, [])?
+    let by_id = core.napi.js_new(c.env, map, [])?
+    for row in folder_rows(c, old)? {
+        let id = c.get(row, "id")?
+        let name = c.method(c.get(row, "name")?, "toLowerCase", [])?
+        let _ = c.method(by_name, "set", [name, id])?
+        let _ = c.method(by_id, "set", [id, row])?
+    }
+    for row in folder_rows(c, incoming)? {
+        let id = c.get(row, "id")?
+        let name = c.method(c.get(row, "name")?, "toLowerCase", [])?
+        let twin_id = c.method(by_name, "get", [name])?
+        let twin = c.method(by_id, "get", [twin_id])?
+        let value = row
+        if !missing_value(c, twin)? && !core.napi.js_same(c.env, id, twin_id)? {
+            let _ = c.method(by_id, "delete", [twin_id])?
+            value = folder_join(c, twin, row, row)?
+        }
+        let _ = c.method(by_id, "set", [id, value])?
+    }
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(by_id, "values", [])?])?
+}
+
+priv fn folder_version(c: Call, row: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    stream_number(c, c.get(row, "updatedAt")?, 0.0)?
+}
+
+pub fn core_folder_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = c.arg(0)
+    let incoming = c.arg(1)
+    let deleted = folder_dict(c)?
+    for snapshot in [old, incoming] { folder_recent(c, deleted, c.get(snapshot, "deletedFolderIds")?, true)? }
+    let before = c.get(old, "foldersMap")?
+    let source = c.get(incoming, "foldersMap")?
+    let combined = folder_object(c, "assign", [folder_dict(c)?, before, source])?
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for key in folder_keys(c, combined)? {
+        let scope = c.text(key)?
+        let rows = c.get(source, scope)?
+        for item in folder_rows(c, rows)? { let _ = c.method(seen, "add", [c.get(item, "id")?])? }
+        let kept = folder_prune(c, folder_combine(c, c.get(before, scope)?, rows)?, deleted)?
+        if activity_size(c, kept)? == 0 { folder_drop(c, combined, key)? }
+        else { c.set(combined, scope, kept)? }
+    }
+    let collapsed = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for snapshot in [incoming, old] {
+        for id in folder_rows(c, c.get(snapshot, "collapsedFolderIds")?)? {
+            if core.napi.js_same(c.env, old, snapshot)? && folder_has(c, seen, id)? { continue }
+            if missing_value(c, c.get(deleted, c.text(id)?)?)? { let _ = c.method(collapsed, "add", [id])? }
+        }
+    }
+    let changed = !core.napi.js_same(c.env, folder_json(c, before)?, folder_json(c, combined)?)?
+    let version = std.num.max(folder_version(c, old)?, folder_version(c, incoming)?)
+    if changed {
+        let now = c.call(c.arg(3), c.undefined(), [])?
+        version = std.num.max(version, std.num.max(core.napi.js_f64(c.env, now)?, folder_version(c, old)? + 1.0))
+    }
+    let row = folder_object(c, "assign", [c.object()?, old])?
+    c.set(row, "foldersMap", folder_object(c, "fromEntries", [folder_object(c, "entries", [combined])?])?)?
+    c.set(row, "collapsedFolderIds", c.method(core.napi.js_global(c.env, "Array")?, "from", [collapsed])?)?
+    c.set(row, "deletedFolderIds", folder_object(c, "fromEntries", [folder_object(c, "entries", [deleted])?])?)?
+    c.set(row, "updatedAt", c.number(version)?)?
+    let result = c.object()?
+    c.set(result, "snapshot", row)?
+    c.set(result, "changed", c.boolean(changed))?
+    result
+}
+
+pub fn core_folder_cache(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let action = c.text(c.arg(1))?
+    let owner = c.arg(2)
+    let active = c.get(state, "cache")?
+    let current = core.napi.js_same(c.env, active, owner)?
+    if action == "read" { return if current { c.get(owner, "reports")? } else { c.object()? } }
+    if action == "open" {
+        c.set(state, "cache", owner)?
+        if missing_value(c, active)? || folder_keys(c, c.get(active, "reports")?)?.is_empty() { return c.undefined() }
+    } else {
+        if !current { return c.undefined() }
+        let reports = c.get(owner, "reports")?
+        if action == "close" {
+            c.set(state, "cache", c.null())?
+            if folder_keys(c, reports)?.is_empty() { return c.undefined() }
+        } else {
+            if core.napi.js_same(c.env, reports, c.arg(3))? { return c.undefined() }
+            c.set(owner, "reports", c.arg(3))?
+        }
+    }
+    let now = c.call(c.get(state, "now")?, c.undefined(), [])?
+    let revision = std.num.max(core.napi.js_f64(c.env, now)?, 1.0 + std.num.max(delta_count(c, state, "fileRevision")?, delta_count(c, state, "cacheRevision")?))
+    c.set(state, "cacheRevision", c.number(revision)?)?
+    let _ = c.call(c.get(state, "changed")?, c.undefined(), [c.number(revision)?])?
+    c.undefined()
+}
+
+pub fn core_folder_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let revision = delta_count(c, c.arg(0), "cacheRevision")?
+    let row = c.arg(1)
+    if revision == 0.0 && core.napi.js_type(c.env, c.get(row, "machineSessions")?)? is .Undefined { return row }
+    let result = folder_object(c, "assign", [c.object()?, row])?
+    if revision > 0.0 { c.set(result, "updatedAt", c.number(std.num.max(revision, folder_version(c, row)?))?)? }
+    c.set(result, "machineSessions", event_field(c, c.get(c.arg(0), "cache")?, "reports")?)?
+    result
+}

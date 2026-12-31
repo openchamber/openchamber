@@ -1,0 +1,62 @@
+namespace ocfiles
+
+pub struct Text {
+    pub text: str,
+    pub encoding: str,
+}
+
+// Letter categories for the Windows-1252 repertoire, including the C1 substitutions.
+priv fn letter(c: u32) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+        c == 170 || c == 181 || c == 186 ||
+        (c >= 192 && c <= 255 && c != 215 && c != 247) ||
+        c == 0x192 || c == 0x2c6 || c == 0x160 || c == 0x161 ||
+        c == 0x152 || c == 0x153 || c == 0x17d || c == 0x17e || c == 0x178
+}
+
+// Windows-1252 bytes 80 to 9F. Zero marks an unassigned byte.
+priv const C1: [u32; 32] = [
+    0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021,
+    0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0,
+    0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+    0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178,
+]
+
+priv fn windows(bytes: [u8]) -> Option<str> {
+    let text = ""
+    let previous_letter = false
+    let run: u64 = 0
+    for b in bytes {
+        if b < 32 && !(b >= 9 && b <= 13) && b != 26 && b != 27 { return .None }
+        let c = if b >= 128 && b < 160 { C1[b.to_u64() - 128] } else { b.to_u32() }
+        if c == 0 { return .None }
+        if previous_letter && (c == 163 || c == 165 || c == 175 || c == 179 || c == 185 || c == 191) {
+            return .None
+        }
+        previous_letter = letter(c)
+        run = if previous_letter && c >= 128 { run + 1 } else { 0 }
+        if run == 3 { return .None }
+        std.text.push_scalar(mut text, c)
+    }
+    .Some(text)
+}
+
+pub fn decode(bytes: [u8]) -> Text {
+    let utf8 = try std.text.from_utf8_slice(bytes)
+    if utf8 is .Ok(text) { return Text { text, encoding: "utf-8" } }
+    if windows(bytes) is .Some(text) { return Text { text, encoding: "windows-1252" } }
+    Text { text: std.text.from_utf8_lossy(bytes), encoding: "unknown" }
+}
+
+pub fn read_text(root: str, path: str, max_bytes: u64) -> Text
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    let meta = stat(root, path)?
+    let bytes = read(root, meta.path, max_bytes)?
+    for attempt in 1..=3 {
+        if !bytes.is_empty() || meta.size == 0 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 * attempt.to_i64() })
+        bytes = read(root, meta.path, max_bytes)?
+    }
+    decode(bytes)
+}

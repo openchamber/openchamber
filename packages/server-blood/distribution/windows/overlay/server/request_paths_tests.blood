@@ -1,0 +1,29 @@
+namespace server
+
+test "a request folder keeps its spelling outside Windows" {
+    if std.os.target() is .Windows { return }
+    for path in ["/a/b", "c:\\a\\b", " /a ", "", "\\a\\b"] { assert request_path(path) == path }
+    let pairs = request_query("directory=c%3A%5Ca&location%5Bdirectory%5D=%2Fa&q=x")?
+    assert pairs == [("directory", "c:\\a"), ("location[directory]", "/a"), ("q", "x")]
+    let body = std.json.Value.parse(r#"{"directory":"c:\\a","cwd":"/a","n":1}"#)?
+    assert request_body(body.clone()) == body
+    assert encoded_absolute("%2Fa") && !encoded_absolute("c%3A%5Ca")
+}
+
+test "a request folder on Windows gets the server spelling" {
+    if !(std.os.target() is .Windows) { return }
+    for path in ["C:/dir/name", "c:/dir/name", "C:\\dir\\name", "c:\\dir\\name"] {
+        assert request_path(path) == "C:/dir/name" && request_path(" $path ") == " C:/dir/name "
+        let query = "x=c%3A%5Ca"
+        for key in ["directory", "location%5Bdirectory%5D"] {
+            query.push("&$key=")
+            std.enc.push_percent(mut query, path, .Component)
+        }
+        let pairs = request_query(query)?
+        assert pairs == [("x", "c:\\a"), ("directory", "C:/dir/name"), ("location[directory]", "C:/dir/name")]
+        let text = std.json.encode(path)
+        let body = request_body(std.json.Value.parse("{\"directory\":$text,\"text\":$text,\"n\":1.50,\"in\":{\"directory\":$text},\"directory\":2}")?)
+        assert body.encode() == "{\"directory\":\"C:/dir/name\",\"text\":$text,\"n\":1.50,\"in\":{\"directory\":$text},\"directory\":2}"
+    }
+    for path in ["\\\\srv\\share", "//srv/share", "dir\\name", "\\dir"] { assert request_path(path) == path }
+}

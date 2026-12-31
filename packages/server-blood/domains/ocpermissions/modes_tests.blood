@@ -1,0 +1,154 @@
+namespace ocpermissions
+
+priv fn json(s: str) -> std.json.Value {
+    std.json.decode<std.json.Value>(s) ?? .Null
+}
+
+priv fn open_policy() -> Policy { Policy.new(.None, .None) }
+
+test "policy limits the view but keeps the stored mode" {
+    let rt = Runtime.new()
+    let p = Policy.new(.Some(["ask"]), .None)
+    let row = Session { id: "s", directory: "/one", mode: .Some(.Auto) }
+    assert(rt.get(.Some([row]), p, 1).body == r#"{"sessions":{"s":false},"modes":{"s":"ask"},"revision":1}"#)
+}
+
+test "legacy writes validate the target and prefer mode, then enabled" {
+    let rt = Runtime.new()
+    let row = Session { id: "s", directory: "/one", mode: .Some(.Auto) }
+    let .Ok(put) = rt.put(" s ", r#"{"mode":"ask","enabled":true,"directory":"/one"}"#) else { assert(false); return }
+    let .Ok(action) = put.change(row) else { assert(false); return }
+    assert(action.patch == .Some(r#"{"permissions":{"mode":"ask"}}"#))
+    assert(put.change(Session { id: "s", directory: "/two" }).is_err())
+    assert(put.change(Session { id: "other", directory: "/one" }).is_err())
+    assert(rt.saved(put, .Some([row]), open_policy(), 7).body == r#"{"sessions":{"s":false},"modes":{"s":"ask"},"revision":7}"#)
+    let .Ok(on) = rt.put("s", r#"{"enabled":true}"#) else { assert(false); return }
+    assert(on.mode == .Auto)
+    assert(rt.saved(on, .Some([]), Policy.closed(), 4).body == r#"{"sessions":{"s":false},"modes":{"s":"ask"},"revision":8}"#)
+    for bad in ["{}", "[]", "{", r#"{"mode":"always","enabled":true}"#, r#"{"enabled":1}"#] {
+        let .Err(err) = rt.put("s", bad) else { assert(false); return }
+        assert(err.status == 400)
+    }
+    assert(rt.put(" ", r#"{"mode":"ask"}"#).is_err())
+    let duplicate = rt.put("s", r#"{"mode":"auto","mode":"ask"}"#)
+    if duplicate is .Ok(parsed) { assert(parsed.mode == .Ask) }
+    let oversized = " "
+    for _ in 0..15 { oversized.push(oversized.clone()) }
+    let .Err(large) = rt.put("s", oversized) else { assert(false); return }
+    assert(large.status == 413)
+}
+
+test "ambiguous lineage and inconsistent creation never issue a grant" {
+    let rt = Runtime.new()
+    let row = Session { id: "s", directory: "/one", parent: "a" }
+    let parent = Session { id: "a", directory: "/one", mode: .Some(.Auto) }
+    let duplicated = Session { id: "a", directory: "/two", mode: .Some(.Ask) }
+    let rows: Vec<Session> = [row.clone(), parent, duplicated]
+    assert(effective(rows, "/one", "s", open_policy()) == .Ask)
+    assert(rt.get(.Some(rows), open_policy(), 100).status == 503)
+    let event = json(r#"{"type":"session.created","properties":{"info":{"id":"s"}}}"#)
+    assert(rt.background(rt.stream(), "/one", event, [row.clone()], open_policy(), .Auto).is_none())
+    row.linked = true
+    assert(rt.background(rt.stream(), "/one", event, [row], open_policy(), .Safety).is_some())
+}
+
+test "failed index, partial PUT and recovery after reconnect preserve monotone revision" {
+    let rt = Runtime.new()
+    let p = open_policy()
+    let old = rt.stream()
+    assert(rt.get(.None, p, 50).status == 503)
+    let .Ok(put) = rt.put("a", r#"{"mode":"safety"}"#) else { assert(false); return }
+    assert(rt.saved(put, .None, p, 50).body == r#"{"sessions":{"a":true},"modes":{"a":"safety"}}"#)
+    let stream = rt.reconnect()
+    assert(!rt.due(5049) && rt.due(5050))
+    assert(rt.announce(old, .Some([]), p, 5050).is_none() && rt.due(5050))
+    assert(rt.announce(stream, .None, p, 5050).is_none() && !rt.due(5051))
+    let index: Vec<Session> = [Session { id: "a", directory: "/one", mode: .Some(.Safety) }]
+    let first = rt.announce(stream, .Some(index.clone()), p, 10050) ?? ""
+    assert(first.contains("permission-auto-accept.updated") && first.contains("\"revision\":10050"))
+    assert(!rt.due(10051) && rt.announce(stream, .Some(index.clone()), p, 10051).is_none())
+    let revoked = rt.announce(stream, .Some(index.clone()), Policy.closed(), 2) ?? ""
+    assert(revoked.contains("\"revision\":10051") && revoked.contains("\"a\":\"ask\""))
+    assert(rt.get(.Some([]), p, 0).body == r#"{"sessions":{},"modes":{},"revision":10052}"#)
+}
+
+test "wire permission cards wait for the user even in Auto and do not cross streams" {
+    let rt = Runtime.new()
+    let old = rt.stream()
+    let event = json(r#"{"type":"permission.asked","data":{"id":"p","sessionID":"s"}}"#)
+    let rows: Vec<Session> = [Session { id: "s", directory: "/one", mode: .Some(.Auto) }]
+    assert(rt.observe(old, "/one", false, event) is .Ignore)
+    assert(rt.get(.Some(rows.clone()), open_policy(), 1).status == 200)
+    let stream = rt.reconnect()
+    assert(rt.observe(old, "/one", false, event) is .Ignore)
+    assert(rt.observe(stream, "/one", true, event) is .Ignore)
+    assert(rt.background(stream, "/one", event, rows, open_policy(), .Auto).is_none())
+    let .Broadcast(card) = rt.observe(stream, "global", false, event) else { assert(false); return }
+    assert(card == r#"{"type":"openchamber:permission-auto-accept.left-for-user","properties":{"permissionId":"p","sessionId":"s","directory":null}}"#)
+    let .Touch(id) = rt.observe(stream, "/one", false, json(r#"{"type":"session.deleted","data":{"sessionID":"s"}}"#)) else { assert(false); return }
+    assert(id == "s")
+}
+
+test "creation respects policy, existing Ask and stale events without a UI" {
+    let rt = Runtime.new()
+    let old = rt.stream()
+    let stream = rt.reconnect()
+    let created = json(r#"{"type":"session.created","properties":{"info":{"id":"s"}}}"#)
+    let rows: Vec<Session> = [Session { id: "s", directory: "/one" }]
+    assert(rt.background(old, "/one", created, rows, open_policy(), .Auto).is_none())
+    assert(rt.background(stream, "/two", created, rows, open_policy(), .Auto).is_none())
+    assert(rt.background(stream, "/one", created, rows, Policy.closed(), .Auto).is_none())
+    let p = Policy.new(.Some(["safety"]), .Some("safety"))
+    let .Some(action) = rt.background(stream, "/one", created, rows, p, .Auto) else { assert(false); return }
+    assert(action.patch == .Some(r#"{"permissions":{"mode":"safety"}}"#))
+    let ask: Vec<Session> = [Session { id: "s", directory: "/one", mode: .Some(.Ask), stored: .Some(.Auto) }]
+    assert(rt.background(stream, "/one", created, ask, p, .Auto).is_none())
+    assert(effective(ask, "/one", "s", open_policy()) == .Ask)
+}
+
+test "subagents follow revocation, forks copy a point in time and cannot cross directories" {
+    let rt = Runtime.new()
+    let stream = rt.stream()
+    let p = open_policy()
+    let created = json(r#"{"type":"session.created","properties":{"info":{"id":"c","parentID":"s","metadata":{"permissions":{"mode":"auto"}}}}}"#)
+    let parent = Session { id: "s", directory: "/one", mode: .Some(.Auto) }
+    let child = Session { id: "c", directory: "/one", parent: "s", mode: .Some(.Auto) }
+    let .Some(drop) = rt.background(stream, "/one", created, [parent.clone(), child.clone()], p, .Ask) else { assert(false); return }
+    assert(drop.patch == .Some(r#"{"permissions":null}"#))
+    child.mode = .Some(.Ask)
+    assert(rt.background(stream, "/one", created, [parent.clone(), child.clone()], p, .Auto).is_none())
+    child.mode = .None
+    let fork = json(r#"{"type":"session.forked","properties":{"sessionID":"f","parentID":"c"}}"#)
+    let target = Session { id: "f", directory: "/one" }
+    let rows: Vec<Session> = [parent.clone(), child.clone(), target.clone()]
+    let .Some(copy) = rt.background(stream, "/one", fork, rows, p, .Ask) else { assert(false); return }
+    assert(copy.patch == .Some(r#"{"permissions":{"mode":"auto"}}"#))
+    assert(effective(rows, "/one", "c", p) == .Auto)
+    assert(effective(rows, "/one", "c", Policy.new(.Some(["auto", "bad"]), .None)) == .Ask)
+    parent.directory = "/two"
+    assert(rt.background(stream, "/one", fork, [parent.clone(), child.clone(), target], p, .Ask).is_none())
+    parent.directory = "/one"
+    parent.mode = .Some(.Ask)
+    assert(effective([parent, child], "/one", "c", p) == .Ask)
+}
+
+test "stored settings move only after a turn and a successful write" {
+    let settings = Stored.load(json(r#"{"sessions":{"s":true,"old":false,"bad":"always"},"revision":4}"#), .Safety)
+    assert(settings.pending() == .Some(r#"{"permissionAutoAccept":{"sessions":{"s":"safety","old":"ask"},"revision":5}}"#))
+    settings.persisted()
+    let rt = Runtime.new()
+    let rows: Vec<Session> = [Session { id: "s", directory: "/one", stored: settings.mode("s") }, Session { id: "c", parent: "s", directory: "/one" }]
+    for body in [
+        r#"{"type":"message.updated","properties":{"sessionID":"c","info":{"role":"user"}}}"#,
+        r#"{"type":"session.status","properties":{"sessionID":"c","status":{"type":"busy"}}}"#,
+        r#"{"type":"session.status","properties":{"sessionID":"c","status":{"type":"retry"}}}"#,
+    ] {
+        let .Some(action) = rt.background(rt.stream(), "/one", json(body), rows, open_policy(), .Ask) else { assert(false); return }
+        assert(action.id == "s" && action.migrate && action.patch == .Some(r#"{"permissions":{"mode":"safety"}}"#))
+        assert(settings.pending().is_none())
+    }
+    let idle = json(r#"{"type":"session.status","properties":{"sessionID":"c","status":{"type":"idle"}}}"#)
+    assert(rt.background(rt.stream(), "/one", idle, rows, open_policy(), .Ask).is_none())
+    settings.forget("s")
+    assert(settings.pending() == .Some(r#"{"permissionAutoAccept":{"sessions":{"old":"ask"},"revision":6}}"#))
+}

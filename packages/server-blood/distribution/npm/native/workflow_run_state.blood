@@ -1,0 +1,233 @@
+namespace core
+
+priv fn wr_static(c: Call, owner: str, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, owner)?, name, args)?
+}
+
+priv fn wr_spread(c: Call, source: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    wr_static(c, "Object", "assign", [c.object()?, source])?
+}
+
+priv fn wr_drop(c: Call, target: u64, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys { let _ = wr_static(c, "Reflect", "deleteProperty", [target, c.string(key)?])? }
+}
+
+priv fn wr_list(c: Call, rows: Vec<u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_list(c.env, rows)? }
+priv fn wr_push(c: Call, list: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } { let _ = c.method(list, "push", [value])? }
+priv fn wr_missing(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_type(c.env, value)? == .Undefined }
+priv fn wr_state(c: Call, row: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } { c.text(c.get(row, "state")?)? }
+
+priv fn wr_index(c: Call, rows: Vec<u64>, key: u64) -> Option<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..rows.len() {
+        if core.napi.js_same(c.env, c.get(rows[i], "key")?, key)? { return .Some(i) }
+    }
+    .None
+}
+
+priv fn wr_reusable(c: Call, field: str, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if field == "questions" { wh_yes(c, c.get(row, "answer")?)? } else { wh_is(c, row, "state", "completed")? }
+}
+
+// A later row replaces an earlier one but keeps its place, like a JavaScript Map.
+priv fn wr_carry(c: Call, run: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for field in ["agents", "steps", "questions"] {
+        let rows = wh_rows(c, wh_opt(c, c.get(run, "carried")?, field)?)?
+        for row in wh_rows(c, c.get(run, field)?)? {
+            if wr_reusable(c, field, row)? { rows.push(row) }
+        }
+        let places: Map<str, u64> = Map.new()
+        let kept: Vec<u64> = []
+        for row in rows {
+            let key = c.text(c.get(row, "key")?)?
+            match places.lookup(key) {
+                .Some(i) => { kept[i] = row }
+                .None => {
+                    places.insert(key, kept.len())
+                    kept.push(row)
+                }
+            }
+        }
+        c.set(out, field, wr_list(c, kept)?)?
+    }
+    out
+}
+
+pub fn workflow_run_carried(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let field = c.text(c.arg(1))?
+    let list = wh_opt(c, c.get(c.arg(0), "carried")?, field)?
+    let rows = wh_rows(c, list)?
+    for i in 0..rows.len() {
+        if !core.napi.js_same(c.env, c.get(rows[i], "key")?, c.arg(2))? { continue }
+        if field != "steps" && !wr_reusable(c, field, rows[i])? { continue }
+        if wh_yes(c, c.arg(3))? { let _ = c.method(list, "splice", [c.number(i.to_f64())?, c.number(1.0)?])? }
+        return rows[i]
+    }
+    c.undefined()
+}
+
+pub fn workflow_run_file(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let carried = c.get(run, "carried")?
+    if !wh_yes(c, carried)? { return c.undefined() }
+    for field in ["agents", "steps", "questions"] {
+        let target = c.get(run, field)?
+        for row in wh_rows(c, c.get(carried, field)?)? { wr_push(c, target, row)? }
+    }
+    wr_drop(c, run, ["carried"])?
+    c.undefined()
+}
+
+pub fn workflow_run_journal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = wh_rows(c, c.get(c.arg(0), "steps")?)?
+    for row in wh_rows(c, wh_opt(c, c.get(c.arg(0), "carried")?, "steps")?)? { rows.push(row) }
+    let entries: Vec<u64> = []
+    for row in rows {
+        if !wh_is(c, row, "state", "completed")? { continue }
+        let result = c.get(row, "result")?
+        let value = c.call(c.arg(1), c.undefined(), [if wr_missing(c, result)? { c.null() } else { result }])?
+        entries.push(core.napi.js_list(c.env, [c.get(row, "key")?, value])?)
+    }
+    wr_static(c, "Object", "fromEntries", [wr_list(c, entries)?])?
+}
+
+pub fn workflow_run_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let step = wr_spread(c, c.arg(1))?
+    let failed = !wr_missing(c, c.get(step, "error")?)?
+    c.set(step, "state", c.string(if failed { "failed" } else { "completed" })?)?
+    let steps = c.get(c.arg(0), "steps")?
+    match wr_index(c, wh_rows(c, steps)?, c.get(step, "key")?)? {
+        .Some(i) => { let _ = c.method(steps, "splice", [c.number(i.to_f64())?, c.number(1.0)?, step])? }
+        .None => wr_push(c, steps, step)?,
+    }
+    c.boolean(failed)
+}
+
+pub fn workflow_run_attempt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let carried = wr_carry(c, run)?
+    c.set(run, "version", c.arg(1))?
+    c.set(run, "state", c.string("running")?)?
+    c.set(run, "attempt", c.number(wh_num(c, c.get(run, "attempt")?)? + 1.0)?)?
+    c.set(run, "startedAt", c.arg(2))?
+    for field in ["agents", "steps", "questions"] { c.set(run, field, core.napi.js_list(c.env, [])?)? }
+    c.set(run, "carried", carried)?
+    c.set(run, "logs", c.method(c.get(run, "logs")?, "slice", [])?)?
+    c.set(run, "currentPhase", c.null())?
+    c.set(run, "ownerPid", c.arg(3))?
+    wr_drop(c, run, ["endedAt", "error", "result", "report"])?
+    c.get(c.get(carried, "agents")?, "length")?
+}
+
+pub fn workflow_run_parkable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let execution = c.arg(0)
+    if wh_yes(c, c.get(execution, "parkAs")?)? || wh_yes(c, c.get(execution, "stopReason")?)? { return c.boolean(false) }
+    if core.napi.js_is(c.env, c.arg(1), "running")? { return c.boolean(true) }
+    let asked = wh_num(c, c.get(c.get(execution, "askWaiters")?, "size")?)?
+    let busy = wh_num(c, c.get(c.get(execution, "inflight")?, "size")?)?
+    c.boolean(asked > 0.0 && busy == 0.0)
+}
+
+pub fn workflow_run_runnable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for execution in wh_rows(c, c.arg(0))? {
+        for key in ["runnable", "parkAs", "stopReason"] {
+            if wh_yes(c, c.get(execution, key)?)? { return c.boolean(true) }
+        }
+        for call in wh_rows(c, wr_static(c, "Array", "from", [c.get(execution, "callWork")?])?)? {
+            let state = c.get(call, "state")?
+            if core.napi.js_is(c.env, state, "local")? { return c.boolean(true) }
+            if core.napi.js_is(c.env, state, "blocked")? { continue }
+            if wh_yes(c, c.call(c.arg(1), c.undefined(), [c.get(state, "localSessionId")?])?)? { return c.boolean(true) }
+        }
+    }
+    c.boolean(false)
+}
+
+// A remote receipt may already have admitted the prompt, so only a local call
+// without a known turn can forget its session and start again.
+pub fn workflow_run_recover(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let state = wr_state(c, record)?
+    if state == "completed" { return c.string("completed")? }
+    if state == "failed" || state == "stopped" { return c.string("ended")? }
+    let running = state == "running"
+    if running && wh_yes(c, c.get(record, "sessionId")?)? {
+        if !wr_missing(c, c.get(record, "afterIdleId")?)? { return c.string("reattach")? }
+        if wh_yes(c, c.arg(1))? { return c.string("receipt")? }
+    }
+    wr_drop(c, record, ["sessionId", "afterIdleId", "submitted", "turnAttempt"])?
+    c.set(record, "state", c.string("queued")?)?
+    c.string(if running { "restart" } else { "queued" })?
+}
+
+pub fn workflow_run_finish(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let turn = c.arg(1)
+    let state = wr_state(c, turn)?
+    c.set(record, "endedAt", c.arg(3))?
+    if state == "completed" {
+        c.set(record, "state", c.string("completed")?)?
+        c.set(record, "result", c.arg(2))?
+        return c.boolean(true)
+    }
+    let stopped = state == "cancelled"
+    let error = c.get(turn, "errorMessage")?
+    c.set(record, "state", c.string(if stopped { "stopped" } else { "failed" })?)?
+    c.set(record, "error", if wh_yes(c, error)? { error } else { c.string(if stopped { "The agent was stopped" } else { "The agent failed" })? })?
+    c.boolean(false)
+}
+
+priv fn wr_refusal(c: Call, status: f64, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "status", c.number(status)?)?
+    c.set(out, "message", c.string(message)?)?
+    out
+}
+
+pub fn workflow_run_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let action = c.text(c.arg(1))?
+    let state = wr_state(c, run)?
+    let live = state == "running" || state == "waiting"
+    let open = live || state == "awaiting-approval"
+    if (action == "approve" || action == "decline") && state != "awaiting-approval" { return wr_refusal(c, 409.0, "The run is $state, not waiting for approval")? }
+    if action == "remove" && open { return wr_refusal(c, 409.0, "Stop or decline the run before deleting it")? }
+    if action == "answer" {
+        if !live { return wr_refusal(c, 409.0, "The run is $state; its questions are closed")? }
+        if wh_yes(c, c.arg(2))? { return wr_refusal(c, 409.0, "The run is stopping; its questions are closed")? }
+    }
+    if action == "rerun" {
+        if wh_yes(c, c.get(run, "round")?)? { return wr_refusal(c, 409.0, "Start a new round from the coordinator")? }
+        if open { return wr_refusal(c, 409.0, "The run is still open; stop it before running it again")? }
+    }
+    if action == "resume" {
+        if live || wh_yes(c, c.arg(2))? { return wr_refusal(c, 409.0, "The run is already running")? }
+        if state != "failed" && state != "stopped" {
+            return wr_refusal(c, 409.0, "The run is $state; only a failed or stopped run resumes. Propose a new one with workflow.run")?
+        }
+        if wh_num(c, c.get(run, "version")?)? == 1.0 {
+            return wr_refusal(c, 409.0, "An earlier version of OpenChamber made this run, so it cannot be resumed: run the workflow again")?
+        }
+    }
+    c.null()
+}
+
+pub fn workflow_run_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let choices = c.get(c.arg(0), "choices")?
+    let choice = c.arg(1)
+    let note = c.arg(2)
+    let length = wh_num(c, c.get(note, "length")?)?
+    let chosen = core.napi.js_type(c.env, choice)? != .Null
+    if length > 5000.0 { return c.string("The note is ${length.to_u64()} characters; the limit is 5000")? }
+    if wh_yes(c, choices)? {
+        if chosen && !wh_yes(c, c.method(choices, "includes", [choice])?)? { return c.string("choice must be one of the question's choices")? }
+        if !chosen && length == 0.0 { return c.string("Pick a choice or write a note")? }
+    } else {
+        if chosen { return c.string("This question has no choices; answer it with a note")? }
+        if length == 0.0 { return c.string("Write an answer")? }
+    }
+    let out = c.object()?
+    c.set(out, "choice", choice)?
+    c.set(out, "note", note)?
+    out
+}

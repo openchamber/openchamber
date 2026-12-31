@@ -11,6 +11,7 @@ const APP_FILES = [
   'dist-bundle/entry.mjs',
   'dist-bundle/main.mjs',
   'dist-bundle/early-startup.mjs',
+  'dist-bundle/linux-window-blur-start.mjs',
   'dist-bundle/service.mjs',
   'dist-bundle/agent.mjs',
   'dist-bundle/server-build.json',
@@ -143,8 +144,8 @@ const verifyPackagedAppContents = (resourcesPath, target, readBinaryArchitecture
     const actual = readBinaryArchitecture(addonPath, platform);
     if (actual !== arch) problems.push(`${addon} is ${actual}, expected ${arch}`);
     if (addon === conptyPath(arch)) {
-      const { verifyBinding } = require('../../web/server/lib/terminal/conpty/loader.cjs');
-      verifyBinding(addonPath, arch, require('../../web/package.json').dependencies['node-pty']);
+      const { verifyBinding } = require('../../host-shared/lib/terminal/conpty/loader.cjs');
+      verifyBinding(addonPath, arch, require('../../../package.json').dependencies['node-pty']);
     }
   }
   const ripgrep = path.join(resourcesPath, 'ripgrep', RIPGREP_BINARY);

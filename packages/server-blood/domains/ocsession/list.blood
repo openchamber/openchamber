@@ -1,0 +1,99 @@
+namespace ocsession
+
+pub fn listed_session(row: std.json.Value, work: Work, lead: bool) -> std.json.Value {
+    listed(row, work, lead && parent(row, field(field(row, "metadata"), "openchamber")) == "", .Null, .Null)
+}
+
+priv fn listed(row: std.json.Value, work: Work, lead: bool, report: std.json.Value, status: std.json.Value) -> std.json.Value {
+    let result = std.json.object()
+    let oc = field(field(row, "metadata"), "openchamber")
+    let time = field(row, "time")
+    for key in ["id", "title", "agent"] {
+        let value = text(row, key)
+        if value != "" { result.push(key, .Str(value)) }
+    }
+    for key in ["model", "outcome"] {
+        let value = field(row, key)
+        if !value.is_null() { result.push(key, value) }
+    }
+    for key in ["updated", "archived"] {
+        let value = field(time, key)
+        if !value.is_null() { result.push(key, value) }
+    }
+    let dir = text(field(row, "location"), "directory")
+    if dir == "" { dir = text(row, "directory") }
+    if dir != "" { result.push("directory", .Str(dir)) }
+    let owner = parent(row, oc)
+    if owner != "" { result.push("parentID", .Str(owner)) }
+    if lead { result.push("lead", .Bool(true)) }
+    if work.enabled {
+        let member = in_work(row, work)
+        result.push("inWork", .Bool(member))
+        let at = field(field(oc, "work"), "suggestDoneAt").as_f64()
+        result.push("doneSuggested", .Bool(work.done_hint && member && at.is_some() && (at ?? 0.0) >= (field(time, "idle").as_f64() ?? 0.0)))
+    }
+    if report.is_object() { result.push("report", report) }
+    if status.is_object() { result.push("status", status) }
+    result.finish()
+}
+
+priv fn listing(p: Pending, snapshot: std.json.Value) -> Step {
+    let rows = field(snapshot, "data")
+    if !rows.is_array() { return error(502, "Invalid sessions page") }
+    let mine = flag(p.data, "mine")
+    let peers = flag(p.data, "peers")
+    let owner = if peers { text(snapshot, "parentID") } else { p.input.caller.clone() }
+    if peers && owner == "" { return error(400, "peers needs a session another agent on this machine runs; this one has no such owner") }
+    let busy = flag(p.data, "busy")
+    let work_only = flag(p.data, "inWork")
+    let leads = flag(p.data, "leads")
+    let filtered = mine || peers || busy || work_only || leads
+    let n = count(p.data, if filtered { 0 } else { 10 })
+    let include = flag(p.data, "all")
+    let words = ""
+    for c in std.text.lower(text(p.data, "query")).chars() {
+        if c == 65279 || (c != 133 && std.text.is_whitespace(c)) { words.push(" ") }
+        else { std.text.push_char(mut words, c) }
+    }
+    let query = std.text.split_whitespace(words)
+    let want = busy || mine || peers || flag(p.data, "withStatus")
+    let active = field(snapshot, "active")
+    if busy && !active.is_object() { return error(503, "Could not read which sessions are running") }
+    let sessions: Vec<std.json.Value> = []
+    let seen: Vec<str> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let id = text(row, "id")
+        if id == "" || seen.contains(id) { continue }
+        let oc = field(field(row, "metadata"), "openchamber")
+        let parent_id = parent(row, oc)
+        if mine || peers {
+            if field(oc, "kind").as_str() != .Some("operator-child") || parent_id != owner ||
+                !field(oc, "remoteOwner").is_null() || (peers && id == p.input.caller) { continue }
+        } else if !flag(p.data, "children") && parent_id != "" { continue }
+        seen.push(id.clone())
+        if !include && (field(field(row, "time"), "archived").as_f64() ?? 0.0) != 0.0 { continue }
+        if busy && field(active, id).is_null() { continue }
+        let lead = parent_id == "" && flag(field(snapshot, "leads"), id)
+        if leads && !lead { continue }
+        let title = std.text.lower(text(row, "title"))
+        let matches = for term in query {
+            if term != "" && !title.contains(term) { break false }
+        } else { true }
+        if !matches { continue }
+        let settings = p.input.work
+        settings.chat = settings.chat || flag(field(snapshot, "chats"), id)
+        if work_only && !in_work(row, settings) { continue }
+        let status: std.json.Value = .Null
+        if want {
+            status = if active.is_object() { live(snapshot, id) } else { std.json.Value.parse(r#"{"type":"unknown"}"#) ?? .Null }
+        }
+        let report: std.json.Value = if mine { field(field(snapshot, "reports"), id) } else { .Null }
+        sessions.push(listed(row, settings, lead, report, status))
+        if n > 0 && sessions.len() == n { break }
+    }
+    let directory = if p.input.directory == "" { "null" } else { std.json.encode(p.input.directory) }
+    let limit = if n == 0 { "null" } else { "$n" }
+    let archived = if include { "included" } else { "excluded" }
+    done("{\"sessions\":${std.json.encode(sessions)},\"directory\":$directory,\"limit\":$limit,\"archived\":\"$archived\"}")
+}

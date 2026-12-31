@@ -1,0 +1,337 @@
+namespace ocspaces
+
+// The host's record of one space, in the file format web writes:
+// <data>/spaces/records/<id>.json. A person who moves between the two servers
+// keeps the same spaces, so an unknown record is left alone, never rewritten.
+
+pub struct Refusal {
+    pub code: str
+    pub message: str
+}
+
+pub struct Create {
+    pub place: str
+    pub directory: str
+    pub name: str
+    pub start: str
+    pub network: std.json.Value
+    pub commands: Vec<str>
+    pub grants: std.json.Value
+}
+
+priv fn given(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found: Option<std.json.Value> = try value.get(key)
+    move found
+}
+
+priv fn letter(c: u32) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+priv fn digit(c: u32) -> bool { c >= '0' && c <= '9' }
+
+// web: /^[A-Za-z0-9._-]{1,64}$/
+pub fn grant_id(value: str) -> bool {
+    if value.is_empty() || value.len() > 64 { return false }
+    for c in value.chars() { if !letter(c) && !digit(c) && c != '.' && c != '_' && c != '-' { return false } }
+    true
+}
+
+pub fn domain(value: str) -> bool {
+    if value.is_empty() || value.len() > 253 { return false }
+    let labels = value.split(".")
+    if labels.len() < 2 { return false }
+    for i in 0..labels.len() {
+        let label = labels[i]
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+        for c in label.chars() { if !(c >= 'a' && c <= 'z') && !digit(c) && c != '-' { return false } }
+        if i + 1 == labels.len() && (label.len() < 2 || digit(label.byte(0).to_u32())) { return false }
+    }
+    true
+}
+
+pub fn http_url(value: str) -> bool {
+    let rest = if value.starts_with("https://") { value[8..value.len()].clone() }
+        else if value.starts_with("http://") { value[7..value.len()].clone() } else { return false }
+    if rest.is_empty() || value.len() > 4096 { return false }
+    for c in value.chars() { if c <= 32 || c == 127 || c == '\\' { return false } }
+    let host = rest.split("/")[0].clone()
+    !host.is_empty() && !host.starts_with(":") && !host.starts_with("?") && !host.starts_with("#")
+}
+
+// Returns the normalized {mode,domains} or nothing.
+pub fn network(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let mode = (value.get("mode") ?? .Null).as_str() ?? return .None
+    if mode != "allowlist" && mode != "open" { return .None }
+    let rows: Vec<str> = []
+    if given(value,"domains") is .Some(list) {
+        if !list.is_array() || list.len() > 200 { return .None }
+        for i in 0..list.len() {
+            let name = (list.at(i) ?? .Null).as_str() ?? return .None
+            if !domain(name) { return .None }
+            rows.push(std.json.encode(name))
+        }
+    }
+    .Some(std.json.Value.parse("{\"mode\":\"$mode\",\"domains\":[${std.text.join(rows,",")}]}") ?? return .None)
+}
+
+priv fn only(value: std.json.Value, keys: Vec<str>) -> bool {
+    if !value.is_object() || value.len() != keys.len() { return false }
+    for key in keys { if value.get_view(key).is_none() { return false } }
+    true
+}
+
+priv fn text_of(value: std.json.Value, key: str) -> str { (value.get(key) ?? .Null).as_str() ?? "" }
+
+priv fn header_name(value: str, digits: bool = true) -> bool {
+    if value.is_empty() || value.len() > 64 { return false }
+    for c in value.chars() { if !(c >= 'a' && c <= 'z') && !(digits && digit(c)) && c != '-' { return false } }
+    true
+}
+
+pub fn env_name(value: str) -> bool {
+    if value.is_empty() || value.len() > 256 || digit(value.byte(0).to_u32()) { return false }
+    for c in value.chars() { if !letter(c) && !digit(c) && c != '_' { return false } }
+    true
+}
+
+// A saved grant names where a secret comes from and never holds one.
+pub fn grant(value: std.json.Value) -> bool {
+    let kind = text_of(value,"kind")
+    if !grant_id(text_of(value,"id")) { return false }
+    if kind == "domain" { return only(value,["kind","id","upstream"]) && http_url(text_of(value,"upstream")) }
+    if !grant_id(text_of(value,"provider")) { return false }
+    if kind == "custom" { return only(value,["kind","id","provider"]) }
+    if kind == "login" { return only(value,["kind","id","provider","method"]) && header_name(text_of(value,"method")) }
+    if kind != "model" || !only(value,["kind","id","provider","upstream","header","source"]) ||
+        !http_url(text_of(value,"upstream")) || !header_name(text_of(value,"header")) { return false }
+    let source = value.get("source") ?? .Null
+    let from = text_of(source,"kind")
+    from == "typed" && source.len() == 1 ||
+        from == "env" && only(source,["kind","name"]) && env_name(text_of(source,"name")) ||
+        from == "stored" && only(source,["kind","integration"]) && grant_id(text_of(source,"integration"))
+}
+
+priv fn task_title(value: std.json.Value) -> bool {
+    let by = text_of(value,"by")
+    only(value,["title","by"]) && !text_of(value,"title").is_empty() && (by == "user" || by == "agent")
+}
+
+priv fn oid(value: str) -> bool { hex(value,40) || hex(value,64) }
+
+// Reads one record. Unreadable grants and titles are left out, as web does.
+pub fn record(text: str) -> Option<std.json.Value> {
+    let raw = std.json.Value.parse(text) ?? return .None
+    if !raw.is_object() || (raw.get("version") ?? .Null).as_u64() != .Some(1) { return .None }
+    let net = network(raw.get("network") ?? .Null)?
+    let place = (raw.get("placeId") ?? .Str("docker")).as_str() ?? return .None
+    if place.is_empty() { return .None }
+    let out = std.json.object()
+    out.push("version",.from_u64(1))
+    out.push("placeId",.Str(place))
+    out.push("name",nullable(raw,"name",false)?)
+    let title = raw.get("taskTitle") ?? .Null
+    out.push("taskTitle",if task_title(title) { title } else { .Null })
+    out.push("created",nullable(raw,"created",false)?)
+    out.push("network",net)
+    for key in ["repository","spacePath","projectPath"] { out.push(key,nullable(raw,key,true)?) }
+    let base = nullable(raw,"base",true)?
+    if base.as_str() is .Some(id) && !oid(id) { return .None }
+    out.push("base",base)
+    let history = (raw.get("history") ?? .Str("pending")).as_str() ?? return .None
+    let states: Vec<str> = ["pending","sent","already_complete","host_shallow","failed"]
+    if !states.contains(history) { return .None }
+    out.push("history",.Str(history))
+    let grants: Vec<str> = []
+    if given(raw,"grants") is .Some(rows) {
+        if !rows.is_array() { return .None }
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? return .None
+            if grant(row) { grants.push(row.encode()) }
+        }
+        if grants.len() > 100 { return .None }
+    }
+    out.push("grants",std.json.Value.parse("[${std.text.join(grants,",")}]") ?? return .None)
+    let setup = raw.get("setup") ?? .Null
+    out.push("setup",if setup.is_object() { setup } else { .Null })
+    .Some(out.finish())
+}
+
+priv fn nullable(raw: std.json.Value, key: str, filled: bool) -> Option<std.json.Value> {
+    let value = raw.get(key) ?? .Null
+    if value.is_null() { return .Some(.Null) }
+    let text = value.as_str() ?? return .None
+    if filled && text.is_empty() { return .None }
+    .Some(.Str(text))
+}
+
+pub fn with_field(row: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = row else { return row.clone() }
+    let out = std.json.object()
+    let next: Option<std.json.Value> = .Some(value.clone())
+    for i in 0..keys.len() {
+        let name = keys.get(i)
+        if name != key { out.push(name,values.get(i)) }
+        else if std.mem.replace(mut next,.None) is .Some(own) { out.push(name,own) }
+    }
+    if std.mem.replace(mut next,.None) is .Some(own) { out.push(key,own) }
+    out.finish()
+}
+
+priv fn utf16(value: str) -> u64 {
+    let units: u64 = 0
+    for c in value.chars() { units += if c > 65535 { 2 } else { 1 } }
+    units
+}
+
+// web: normalizeSpaceName
+pub fn space_name(raw: str) -> Option<str> {
+    let name = raw.trim()
+    if name.is_empty() || utf16(name) > 100 { return .None }
+    for c in name.chars() { if c <= 31 || c == 127 || c == 133 || c == 8232 || c == 8233 { return .None } }
+    .Some(name.clone())
+}
+
+pub fn project_hash(directory: str) -> str { std.enc.hex_32(std.crypto.sha256(directory))[0..16].clone() }
+
+pub fn workspace(id: str, directory: str) -> str { "/spaces/$id/${folder(directory)}" }
+
+priv fn refuse(code: str, message: str) -> Result<Create,Refusal> {
+    .Err(Refusal { code: code.clone(), message: message.clone() })
+}
+
+// The checks and their order are those of web's createRequestSchema. The
+// project must still be one the caller registered: this reads text only.
+pub fn create_request(body: std.json.Value) -> Result<Create,Refusal> {
+    let place = if given(body,"placeId") is .Some(value) {
+        let id = value.as_str() ?? ""
+        if id.is_empty() { return refuse("place_not_found","A space is made on one of the configured places.") }
+        id
+    } else { "docker" }
+    let directory = text_of(body,"projectDirectory")
+    if directory.is_empty() {
+        return refuse("project_not_registered","A space is made for a project this OpenChamber knows. Add the project first, then create the space.")
+    }
+    let raw = text_of(body,"name")
+    if raw.trim().is_empty() { return refuse("invalid_space_name","A space needs a name.") }
+    let start = if given(body,"start") is .Some(value) { value.as_str() ?? "" } else { "uncommitted" }
+    if start != "clean" && start != "uncommitted" {
+        return refuse("invalid_snapshot_mode","A space starts from a clean commit or with the uncommitted changes.")
+    }
+    let asked = body.get("network") ?? (std.json.Value.parse(r#"{"mode":"allowlist","domains":[]}"#) ?? .Null)
+    let .Some(net) = network(asked) else {
+        return refuse("invalid_network","The network of a space is allowlist or open, with a list of domain names for the allowlist.")
+    }
+    let commands: Vec<str> = []
+    if given(body,"setupCommands") is .Some(value) {
+        let .Some(rows) = setup_commands(value) else {
+            return refuse("invalid_setup_commands","The setup commands are a list of at most 100 commands of at most 4000 characters each.")
+        }
+        commands = move rows
+    }
+    let grants = body.get("grants") ?? (std.json.Value.parse("[]") ?? .Null)
+    if !creation_grants(grants) {
+        return refuse("invalid_grant_request","The model access of a new space is a list of model keys, the host's own logins and providers of your own.")
+    }
+    let .Some(name) = space_name(raw) else {
+        return refuse("invalid_space_name","A space name is 1 to 100 characters on one line")
+    }
+    .Ok(Create { place, directory, name, start, network: net, commands, grants })
+}
+
+priv fn creation_grants(rows: std.json.Value) -> bool {
+    if !rows.is_array() || rows.len() > 16 { return false }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return false
+        if text_of(row,"kind") == "domain" || !grant_request(row) { return false }
+    }
+    true
+}
+
+// What a person may ask to give. A typed secret is valid here and is never saved.
+pub fn grant_request(row: std.json.Value) -> bool {
+    let kind = text_of(row,"kind")
+    if kind == "domain" { return only(row,["kind","upstream"]) && http_url(text_of(row,"upstream")) }
+    if !grant_id(text_of(row,"provider")) { return false }
+    if kind == "login" || kind == "custom" { return only(row,["kind","provider"]) }
+    if kind != "model" { return false }
+    let upstream = given(row,"upstream")
+    if upstream is .Some(value) && !http_url(value.as_str() ?? "") { return false }
+    if row.len() != (if upstream.is_some() { 4 } else { 3 }) { return false }
+    let secret = row.get("secret") ?? .Null
+    let from = text_of(secret,"kind")
+    let value = text_of(secret,"value")
+    from == "stored" && secret.len() == 1 ||
+        from == "env" && only(secret,["kind","name"]) && env_name(text_of(secret,"name")) ||
+        from == "typed" && only(secret,["kind","value"]) && !value.is_empty() && utf16(value) <= 8192
+}
+
+// One space as Docker reports it, before the record is laid over it.
+pub struct Listed {
+    pub id: str
+    pub name: str
+    pub project: str
+    pub created: str
+    pub state: str
+    pub idle: bool
+    pub gatekeeper: bool
+    pub missing: Vec<str>
+    pub orphans: Vec<(str,str)>
+}
+
+priv struct Resource { kind: str, name: str, role: str, labels: std.json.Value, row: std.json.Value }
+
+priv fn running(row: std.json.Value) -> bool { ((row.get("State") ?? .Null).get("Running") ?? .Null).as_bool() == .Some(true) }
+
+// Rows are the inspect output of containers, volumes and networks. A label is
+// text anyone on the machine can write, so the owner and the id shape decide.
+pub fn listed(owner: str, containers: std.json.Value, volumes: std.json.Value, networks: std.json.Value) -> Option<Vec<Listed>> {
+    let order: Vec<str> = []
+    let groups: Map<str,Vec<Resource>> = Map.new()
+    for (kind, rows) in [("container",containers.clone()),("volume",volumes.clone()),("network",networks.clone())] {
+        if !rows.is_array() { return .None }
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? return .None
+            let labels = if kind == "container" { (row.get("Config") ?? .Null).get("Labels") ?? .Null } else { row.get("Labels") ?? .Null }
+            let id = text_of(labels,"openchamber.space.id")
+            let role = text_of(labels,"openchamber.space.role")
+            let roles: Vec<str> = ["space","setup","network","volume","gatekeeper","outer-network"]
+            if text_of(labels,"openchamber.space") != "true" || text_of(labels,"openchamber.space.owner") != owner ||
+                !hex(id,12) || !roles.contains(role) { continue }
+            let raw = text_of(row,"Name")
+            let name = if raw.starts_with("/") { raw[1..raw.len()].clone() } else { raw }
+            let group = groups.lookup(id) ?? []
+            if group.is_empty() { order.push(id.clone()) }
+            group.push(Resource { kind: kind.clone(), name, role, labels, row })
+            groups.insert(id,group)
+        }
+    }
+    let out: Vec<Listed> = []
+    for id in order {
+        let group = groups.lookup(id) ?? return .None
+        let prefix = "openchamber-space-$id-"
+        let space: Option<Resource> = .None
+        let guard: Option<Resource> = .None
+        for item in group {
+            if item.role == "space" && (space.is_none() || item.name == "${prefix}space") { space = .Some(item.clone()) }
+            if item.role == "gatekeeper" && guard.is_none() { guard = .Some(item.clone()) }
+        }
+        let labels = if space is .Some(item) { item.labels.clone() } else { group[0].labels.clone() }
+        let state = "missing"
+        let missing: Vec<str> = []
+        let orphans: Vec<(str,str)> = []
+        let idle = false
+        let guarded = if guard is .Some(item) { running(item.row) } else { false }
+        if space is .Some(item) {
+            state = if running(item.row) { "running" } else { "exited" }
+            idle = state == "exited" && ((item.row.get("State") ?? .Null).get("ExitCode") ?? .Null).as_u64() == .Some(75)
+            for wanted in ["network","outer-network","volume-work","volume-home"] {
+                let found = false
+                for other in group { if other.name == "$prefix$wanted" { found = true } }
+                if !found { missing.push("$prefix$wanted") }
+            }
+            if guard.is_none() || state == "running" && !guarded { missing.push("${prefix}gatekeeper") }
+        } else { for item in group { orphans.push((item.kind.clone(),item.name.clone())) } }
+        out.push(Listed { id: id.clone(), name: text_of(labels,"openchamber.space.name"), project: text_of(labels,"openchamber.space.project"),
+            created: text_of(labels,"openchamber.space.created"), state, idle, gatekeeper: guarded, missing, orphans })
+    }
+    .Some(move out)
+}

@@ -1,0 +1,349 @@
+namespace server
+
+priv fn tree_config_file(path: str, common: i32) -> i32 needs { IndexProcess, std.sys.Fs, std.os.Libc } {
+    if repo_missing(path) { return 1 }
+    let .Some(text) = repo_text(path) else { return 0 }
+    provide { std.mem.Arena } {
+        let value = std.ffi.CStr.from_str(text) ?? return 0
+        IndexProcess.tree_config(value, common)
+    }
+}
+
+// Tree commands disable system and global config. Only an enabled
+// extensions.worktreeConfig adds the selected checkout's own file.
+priv fn tree_config_safe(common: str, admin: str) -> bool needs { IndexProcess, std.sys.Fs, std.os.Libc } {
+    let mode = tree_config_file("$common/config", 1)
+    mode == 1 || (mode == 2 && tree_config_file("$admin/config.worktree", 0) == 1)
+}
+
+priv fn tree_safe(run: TreeRun, co: ocrepo.Checkout, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock } {
+    ocrepo.current(run.scope.origin) && refs_peer(config, co) && tree_pinned(run.scope, config, co) &&
+        repo_live(config, meta, pages) && repo_bind(co.root) == .Some(co.clone()) &&
+        std.sys.Clock.now() < run.deadline && tree_config_safe(co.common_dir, co.git_dir) &&
+        call_live(pages, meta) && std.sys.Clock.now() < run.deadline
+}
+
+priv fn tree_clean(run: TreeRun, co: ocrepo.Checkout, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, allow_changes: bool, allow_ignored: bool = false) -> bool
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env } {
+    let cmd = octree.Command { root: co.root.clone(),
+        args: ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignored", "-z"] }
+    let .Some(out) = tree_git(run, co, cmd, config, meta, pages) else { return false }
+    if out.code != 0 || (!allow_changes && !out.out.is_empty()) { return false }
+    if !allow_ignored {
+        for row in out.out.split("\0") { if row.starts_with("!! ") { return false } }
+    }
+    !run.scope.contents.is_empty() && tree_contents(co) == run.scope.contents
+}
+
+// Move the exact checkout away from the public name before the final
+// comparison. A late writer at the old name cannot feed Git's recursive
+// removal, and OpenCode rejects a session move to a missing directory. Keep
+// the private copy if the old name becomes occupied.
+priv fn tree_remove(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<octree.Output>
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env, http.Client } {
+    let scope = run.scope
+    let .Some(co) = scope.target else { return .None }
+    let refused = octree.Output { code: 1, out: "" }
+    if (!run.session_hold && (!config.git_empty || config.upstream != 0 || config.managed)) || cmd.args.is_empty() ||
+        cmd.args[cmd.args.len()-1] != co.root || tree_owned(scope, co.root) != scope.target { return .Some(refused) }
+    let force = cmd.args.contains("--force")
+    // An archive also removes with --force, but never saves ignored files.
+    let discard = force && (meta.route_id == 285 || meta.route_id == 286)
+    if run.session_hold && !pages.with_mutex({ mut p => p.tree_releasing }) { return .Some(refused) }
+    if !tree_idle(co.root, run.deadline) || !tree_clean(run, co, config, meta, pages, force, discard) { return .Some(refused) }
+    let .Some(pointer) = repo_text("${co.root}/.git") else { return .Some(refused) }
+    let .Some(back) = repo_text("${co.git_dir}/gitdir") else { return .Some(refused) }
+    let (pid, nonce) = std.sys.Fs.temp_seed(co.root)
+    let parked = "${config.profile.path}/removal-$pid-$nonce"
+    if !repo_missing(parked) { return .Some(refused) }
+    let relocate = octree.Command { root: scope.query.root.clone(), args: ["worktree", "move", "--", co.root.clone(), parked.clone()] }
+    if tree_git(run, scope.query, relocate, config, meta, pages) is .Some(moved) && moved.code == 0 {
+        if tree_remove_parked(run, co, parked, cmd, force, discard, config, meta, pages) is .Some(done) { return .Some(done) }
+    }
+    // An interrupted move may have happened, a refused one has not.
+    if repo_missing(parked) { return if repo_missing(co.root) { .None } else { .Some(refused) } }
+    if tree_unpark(co, parked, pointer, back) { .Some(refused) } else { .None }
+}
+
+// Contents were pinned at admission as head, branch and digest. Delete the
+// branch only while it still names that commit.
+priv fn tree_drop_branch(run: TreeRun, co: ocrepo.Checkout, name: str, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<octree.Output>
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock } {
+    let parts = run.scope.contents.split(":")
+    if parts.len() != 3 || parts[1] != name { return .Some(octree.Output { code: 1, out: "" }) }
+    if !tree_safe(run, co, config, meta, pages) { return .None }
+    let dropped = ocrepo.drop_branch(co, name, parts[0])
+    .Some(octree.Output { code: if dropped { 0 } else { 1 }, out: "" })
+}
+
+priv fn tree_run(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut extra: Vec<RefTicket>, pending: str = "") -> Option<octree.Output>
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env, http.Client, std.sys.Process, std.sys.Random } {
+    let scope = run.scope
+    if !repo_live(config, meta, pages) || !ocrepo.current(scope.origin) { return .None }
+    let .Some(co) = tree_owned(scope, cmd.root) else { return .None }
+    if !tree_pinned(scope,config,co) { return .None }
+    if co != scope.origin && !refs_begin(mut extra, co) { return .None }
+    if cmd.kind == "trust" {
+        let (inspection,setup) = contributor_inspection(scope,config)?
+        if co != scope.query || cmd.args != [inspection.digest.clone()] || !tree_safe(run,co,config,meta,pages) {
+            return .Some(octree.Output { code: 409, out: "" })
+        }
+        let supported = inspection.actions.len() == 1 && inspection.actions[0].kind == "setup-command"
+        let code = if supported { tree_condition(co.root,setup) } else { 501 }
+        let reply = if code == 501 {
+            ocrepo.Reply { status: 501, body: r#"{"code":"RUNTIME_UNSUPPORTED","error":"Checkout action unavailable"}"# }
+        } else if code != 0 {
+            ocrepo.Reply { status: 409, body: r#"{"error":"Worktree setup failed"}"# }
+        } else { ocrepo.Reply { status: 200, body: r#"{"state":"completed"}"# } }
+        return .Some(octree.Output { code: 0, out: std.json.encode(reply) })
+    }
+    if cmd.kind == "setup" {
+        let .Some(row) = tree_registration(co) else { return .None }
+        if cmd.args.len() < 2 || row.head != cmd.args[0] || !refs_peer(config, co) { return .None }
+        let status = octree.Command { root: co.root.clone(), args: ["status", "--porcelain", "-z"] }
+        let .Some(result) = tree_git(run, co, status, config, meta, pages) else { return .None }
+        if !result.out.is_empty() { return .None }
+        if result.code != 0 { return .Some(result) }
+        let (remote,url) = checkout_source(scope.query.root,cmd.args)
+        if !tree_safe(run,co,config,meta,pages) || checkout_head(co.root) != .Some(row.head.clone()) { return .None }
+        let parts = checkout_hydrate(config,co.root,remote,url)
+        let failure = ocgitnet.hydration_error(parts)
+        if !failure.is_empty() {
+            let code = failure.clone()
+            if url.is_empty() && failure == "AUTHENTICATION_REQUIRED" {
+                code = "LFS_SOURCE_LOCAL"
+                for item in parts {
+                    if item.kind == "submodule" && !item.code.is_empty() { code = "SUBMODULE_SOURCE_LOCAL" }
+                }
+            }
+            let detail = "{\"errorCode\":${std.json.encode(code)},\"hydration\":${ocgitnet.hydration_json(parts)}}"
+            return .Some(octree.Output { code: 422, out: detail })
+        }
+        let .Some(current) = tree_registration(co) else { return .None }
+        if current.head != row.head || current.branch != row.branch || !repo_live(config,meta,pages) ||
+            tree_owned(scope,co.root) != .Some(co.clone()) || !tree_pinned(scope,config,co) || !refs_peer(config,co) { return .None }
+        if cmd.args[1].trim().is_empty() { return .Some(result) }
+        // Like web, a nonzero start command is advisory after hydration.
+        // Refusing an unsupported command is not a completed attempt.
+        let code = tree_condition(co.root,cmd.args[1])
+        return .Some(octree.Output { code: if code == 501 { 501 } else { 0 }, out: "" })
+    }
+    if cmd.kind == "teardown" {
+        if scope.target != .Some(co.clone()) || scope.target_pin.revision != 0 ||
+            co == scope.origin || cmd.args.len() != 1 || !refs_peer(config,co) { return .None }
+        return .Some(octree.Output { code: tree_condition(co.root,cmd.args[0]), out: "" })
+    }
+    if cmd.kind != "git" { return .Some(octree.Output { code: 501, out: "" }) }
+    if meta.route_id == 282 && (cmd.args.contains("-u") || cmd.args.contains("stash") || cmd.args.contains("cherry-pick")) &&
+        !tree_clean(run, co, config, meta, pages, false) { return .None }
+    if (meta.route_id == 285 || meta.route_id == 286) && cmd.args.len() == 4 &&
+        cmd.args[0] == "branch" && cmd.args[1] == "-D" {
+        return tree_drop_branch(run, co, cmd.args[3], config, meta, pages)
+    }
+    let worktree = cmd.args.get_cloned(0) == .Some("worktree")
+    if worktree && cmd.args.get_cloned(1) == .Some("remove") { return tree_remove(run, cmd, config, meta, pages) }
+    if worktree && cmd.args.get_cloned(1) == .Some("add") {
+        if cmd.args.len() < 4 { return .None }
+        let path = cmd.args[cmd.args.len()-2].clone()
+        let marker = tree_marker(scope, path)
+        if (std.path.parent(path) ?? "") != scope.root || directory(scope.root).is_empty() ||
+            !repo_missing(path) || !repo_missing(marker) { return .None }
+        let .Some(out) = tree_git(run, co, cmd, config, meta, pages) else { return .None }
+        if out.code != 0 { return .Some(out) }
+        let .Some(created) = repo_bind(path) else { return .None }
+        let stamp = refs_stamp(created)
+        if stamp.is_empty() || created.common_dir != co.common_dir || created.git_dir == co.common_dir ||
+            tree_registration(created).is_none() || !repo_missing(marker) { return .None }
+        // A pending marker cannot pass tree_owned. Persist the exact checkout
+        // before any further read of the independently locked provenance store.
+        if !pending.is_empty() { std.sys.Fs.write_atomic(marker, "${scope.owner}:$stamp:$pending") ?? return .None }
+        if contributor_checkout(config,created) != .Some(ContributorPin {}) || !refs_begin(mut extra, created) { return .None }
+        if pending.is_empty() { std.sys.Fs.write_atomic(marker, "${scope.owner}:$stamp") ?? return .None }
+        return .Some(out)
+    }
+    tree_git(run, co, cmd, config, meta, pages)
+}
+
+// Read-only POSIX predicates on literal checkout entries. Never interpolate
+// the request into a shell or resolve a program through the checkout.
+priv fn tree_condition(root: str, command: str) -> i32 needs { std.os.Libc } {
+    let text = command.trim()
+    if text == ":" || text == "true" { return 0 }
+    if text == "false" { return 1 }
+    if text.len() > 270 { return 501 }
+    let words = text.split(" ")
+    if words.len() != 3 || words[0] != "test" ||
+        !(words[1] == "-f" || words[1] == "-d" || words[1] == "-e") { return 501 }
+    let name = words[2]
+    if name.is_empty() || name == "." || name == ".." || name.eq_ignore_ascii_case(".git") { return 501 }
+    for c in name.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+            c == '_' || c == '-' || c == '.') { return 501 }
+    }
+    let st = std.os.lstat("$root/$name") catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { 1 } else { 501 },
+    }
+    let kind = std.sys.stat_meta(st).kind
+    if kind != .File && kind != .Dir { return 501 }
+    if words[1] == "-f" && kind != .File || words[1] == "-d" && kind != .Dir { return 1 }
+    0
+}
+
+priv fn tree_dispatch(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, extra: std.sync.Mutex<Vec<RefTicket>>) -> Option<octree.Output>
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env, http.Client, std.sys.Process, std.sys.Random } {
+    extra.with { mut items => tree_run(run, cmd, config, meta, pages, mut items) }
+}
+
+priv fn tree_finish(mut items: Vec<RefTicket>) -> bool needs { std.sys.Fs, std.sys.Env, std.os.Libc, ocrepo.Native } {
+    let stable = true
+    for item in mut items {
+        let co = item.co.clone()
+        if !(repo_missing(co.root) && repo_missing(co.git_dir)) &&
+            (!ocrepo.current(co) || ocgit.status(co.root, false).code != 200) { stable = false }
+        else if !item.queue.finish(item.ticket) { stable = false }
+    }
+    stable
+}
+
+priv fn tree_execute(run: TreeRun, ctx: octree.Context, op: octree.Operation, body: std.json.Value,
+    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, extra: std.sync.Mutex<Vec<RefTicket>>, mut pin: str)
+    -> http.Response needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    let denied = problem(403, "Worktree not authorized")
+    if ctx.checkout != run.scope.origin && !extra.with({ mut items => refs_begin(mut items, ctx.checkout) }) { return denied }
+    if !(op is .Status || op is .Trust || op is .Decide) && !tree_safe(run, ctx.checkout, config, meta, pages) { return denied }
+    if op is .Restore && !tree_clean(run, ctx.checkout, config, meta, pages, false) {
+        return json(409, r#"{"error":"The worktree has uncommitted changes. The archive is kept.","code":"WORKTREE_ARCHIVE_NOT_APPLIED"}"#)
+    }
+    if op is .Drop || op is .Restore {
+        // Archive refs are visible repository-wide. Only consume records
+        // created inside this owner's managed root and native journal.
+        let listing = octree.apply(ctx, .Archives, body) { cmd => tree_dispatch(run, cmd, config, meta, pages, extra) }
+        if listing.status != 200 { return repo_result(move listing) }
+        let doc = std.json.Value.parse(listing.body) ?? return denied
+        let .List(rows) = doc.get("archives") ?? .Null else { return denied }
+        for i in 0..rows.len() {
+            let item = rows[i]
+            if field_text(item, "id") == field_text(body, "id").trim() &&
+                ((std.path.parent(field_text(item, "path")) ?? "") != ctx.worktree_root || repo_missing(ctx.journal)) {
+                return denied
+            }
+        }
+    }
+    if ctx.target is .Some(target) {
+        if !extra.with({ mut items => refs_begin(mut items, target) }) || !tree_safe(run, target, config, meta, pages) { return denied }
+        if ctx.release_allowed && (op is .Archive || op is .Remove || op is .Checked) {
+            let force = op is .Archive || (body.get("discardChanges") ?? .Null) == .Bool(true)
+            if !tree_clean(run, target, config, meta, pages, force, force && !(op is .Archive)) { return problem(500, "Worktree contains changes. Its files were kept.") }
+        }
+    }
+    if (op is .Create || op is .Validate) && !(body.get("changeRequestSource") ?? .Null).is_null() &&
+        config.git_store {
+        let context = (body.get("changeRequestSource") ?? .Null).get("context") ?? .Null
+        let local = config.scm_fixture || field_text(context,"instance").starts_with("http://127.0.0.1:")
+        return provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
+            allow_http: local, allow_private_ips: local
+        }) } {
+            contributor_create(run,ctx,op,body,config,meta,pages,extra,mut pin)
+        }
+    }
+    let reply = octree.apply(ctx, op, body) { cmd =>
+        if cmd.kind == "remote-check" || cmd.kind == "remote-apply" {
+            return tree_remote(run,cmd,config,meta,pages,mut pin)
+        }
+        tree_dispatch(run, cmd, config, meta, pages, extra)
+    }
+    repo_result(move reply)
+}
+
+// Provisioning never contacts a peer. Use the verified contributor endpoint
+// or the startup grant. Recheck the checkout before publishing
+// both sections together under the same config lock as push and removal.
+priv fn tree_remote(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, verified: str = "") -> Option<octree.Output>
+    needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    let denied = octree.Output { code: 403, out: "" }
+    let done = octree.Output { code: 0, out: "" }
+    let apply = cmd.kind == "remote-apply"
+    let co = run.scope.origin
+    let url = if verified.is_empty() { config.git_live.url.clone() } else { verified.clone() }
+    if !config.git_writes || !git_current(config) || !fetch_endpoint(url) || cmd.root != config.root ||
+        run.scope.query != co || co.git_dir != "${config.root}/.git" || co.common_dir != co.git_dir ||
+        run.scope.origin_pin.revision != 0 || !tree_safe(run,co,config,meta,pages) ||
+        (meta.route_id != 270 && meta.route_id != 272) || (apply && meta.route_id != 272) ||
+        cmd.args.len() != (if apply { 7 } else { 5 }) { return .Some(denied) }
+    let args = cmd.args
+    let name = args[0]
+    let remote = args[2]
+    let branch = args[3]
+    let local = args[4]
+    let raw = repo_text("${co.common_dir}/config") ?? return .Some(denied)
+    let urls = fetch_config(raw) ?? return .Some(denied)
+    let next = raw.clone()
+    if !name.is_empty() {
+        if !ocgitnet.valid_id(name) || name.contains("/") || !tracking_branch("refs/heads/$name") || args[1] != url {
+            return .Some(denied)
+        }
+        if urls.lookup(name) is .Some(old) {
+            if old != url { return .Some(octree.Output { code: 409, out: "" }) }
+        } else {
+            next.push("\n[remote \"$name\"]\n\turl = $url\n\tfetch = +refs/heads/*:refs/remotes/$name/*\n")
+            urls.insert(name.clone(),url.clone())
+        }
+    }
+    if !remote.is_empty() {
+        if !urls.contains(remote) { return .Some(octree.Output { code: 404, out: "" }) }
+        if urls.lookup(remote) != .Some(url.clone()) || !tracking_branch("refs/heads/$branch") ||
+            (!local.is_empty() && !tracking_branch("refs/heads/$local")) { return .Some(denied) }
+        let ref = octree.Command { root: co.root.clone(), args: ["rev-parse","--verify","--quiet","--end-of-options",
+            "refs/remotes/$remote/$branch^{commit}"] }
+        let result = tree_git(run,co,ref,config,meta,pages) ?? return .None
+        if result.code != 0 && result.code != 1 { return .Some(denied) }
+        // Like web, skip tracking when the peer branch is not present locally.
+        if result.code == 0 && !local.is_empty() {
+            let header = "[branch \"$local\"]"
+            let section = ""
+            let found = false
+            let tracked = false
+            let merged = false
+            for row in raw.lines() {
+                let line = row.trim()
+                if line.starts_with("[") {
+                    section = line.clone()
+                    if section == header {
+                        if found { return .Some(denied) }
+                        found = true
+                    }
+                } else if section == header && !line.is_empty() {
+                    if line == "remote = $remote" && !tracked { tracked = true }
+                    else if line == "merge = refs/heads/$branch" && !merged { merged = true }
+                    else { return .Some(denied) }
+                }
+            }
+            if found && !(tracked && merged) { return .Some(denied) }
+            if !found { next.push("\n$header\n\tremote = $remote\n\tmerge = refs/heads/$branch\n") }
+        }
+    }
+    if next.len() > 1048576 || std.text.ascii_lower_str(next).contains("include") || fetch_config(next) != .Some(urls) ||
+        !git_current(config) { return .Some(denied) }
+    if !apply { return .Some(done) }
+    let created = tree_owned(run.scope,args[5]) ?? return .None
+    let row = tree_registration(created) ?? return .None
+    if row.head != args[6] || row.branch != local || !tree_safe(run,created,config,meta,pages) { return .None }
+    if raw != next {
+        let updated = commit_git_config(config,co.common_dir,raw,next,false) { _ =>
+            let current = tree_registration(created) ?? return false
+            current.head == row.head && current.branch == row.branch && git_current(config) &&
+                tree_safe(run,created,config,meta,pages) && tree_owned(run.scope,args[5]) == .Some(created.clone())
+        }
+        pin = updated ?? return .None
+    }
+    .Some(done)
+}

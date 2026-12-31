@@ -2,6 +2,26 @@ import { strict as assert } from "node:assert"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { history } from "./history.mjs"
+import { desktopSettings, seedSettings } from "./preferences.mjs"
+
+test("replay mirrors only effective desktop preferences and keeps instance projects", () => {
+  const instance = { projects: [], themeId: "stale", fontSize: 13 }
+  const fields = {
+    projects: { value: ["untrusted"] },
+    themeId: { value: "shared", surfaces: { desktop: { value: "nord" }, web: { value: "web" } } },
+    useSystemTheme: { value: true, surfaces: { desktop: { value: false } } },
+    locale: { value: "uk" },
+    fontSize: { surfaces: { mobile: { value: 18 } } },
+    defaultModel: { value: "irrelevant" },
+  }
+  const settings = desktopSettings(instance, { version: 1, fields })
+  assert.deepEqual(settings, { projects: [], themeId: "nord", useSystemTheme: false, locale: "uk" })
+  const seed = seedSettings(settings)
+  assert.deepEqual(desktopSettings(seed["settings.json"], seed["preferences.json"]), settings)
+  assert.deepEqual(Object.keys(seed["preferences.json"].fields).sort(), ["locale", "themeId", "useSystemTheme"])
+  assert.throws(() => desktopSettings(instance, { version: 2, fields }))
+  assert.throws(() => desktopSettings(instance, { version: 1, fields: { themeId: { surfaces: { desktop: {} } } } }))
+})
 
 test("old inline parts follow ordinal parts, and unfinished content stays out of the initial snapshot", t => {
   const db = new DatabaseSync(":memory:")

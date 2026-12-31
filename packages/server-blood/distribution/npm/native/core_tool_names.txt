@@ -1,0 +1,4 @@
+core.cardTool core_card_tool call
+core.toolNamespaces core_tool_namespaces call
+core.toolNames core_tool_names call
+core.squadNames core_squad_names call

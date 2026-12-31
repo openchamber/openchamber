@@ -1,0 +1,76 @@
+namespace core
+
+priv fn machine_copy(c: Call, source: u64, target: u64, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        let value = c.get(source, key)?
+        if core.napi.js_type(c.env, value)? != .Undefined { c.set(target, key, value)? }
+    }
+}
+
+pub fn spaces_machine_unread(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let unread = c.get(c.arg(0), "identityUnread")?
+    if !config_missing(c, unread)? { return unread }
+    c.boolean(core.napi.js_type(c.env, c.get(c.arg(0), "identity")?)? == .Null)
+}
+
+// Args: projects, a key callback that gives null for an unusable path, a callback naming the hub's folders
+// of the same project, and the folders this machine keeps ready.
+pub fn spaces_machine_projects(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let list = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let project = core.napi.js_at(c.env, rows, i.to_u32())?
+        let path = c.get(project, "directory")?
+        let directory = c.call(c.arg(1), c.undefined(), [path])?
+        if config_missing(c, directory)? { continue }
+        let item = c.object()?
+        c.set(item, "directory", directory)?
+        c.set(item, "path", path)?
+        for key in ["name", "icon", "color", "identity"] { c.set(item, key, c.get(project, key)?)? }
+        machine_copy(c, project, item, ["prefix"])?
+        let id = c.get(project, "projectId")?
+        if core.napi.js_truthy(c.env, id)? { c.set(item, "projectId", id)? }
+        let unread = c.get(project, "identityUnread")?
+        let missing = config_missing(c, unread)? && core.napi.js_type(c.env, c.get(project, "identity")?)? == .Null
+        if missing || core.napi.js_truthy(c.env, unread)? { c.set(item, "identityUnread", c.boolean(true))? }
+        let folders = c.call(c.arg(2), c.undefined(), [project])?
+        c.set(item, "hubProjectDirectory", if core.napi.js_len(c.env, folders)? > 0 { core.napi.js_at(c.env, folders, 0)? } else { c.null() })?
+        c.set(item, "hubProjectDirectories", folders)?
+        if core.napi.js_is_true(c.env, c.method(c.arg(3), "has", [path])?)? { c.set(item, "startsInWorktree", c.boolean(true))? }
+        let details = core.napi.js_list(c.env, [])?
+        let keys = core.napi.js_list(c.env, [])?
+        let trees = c.get(project, "worktrees")?
+        for j in 0..core.napi.js_len(c.env, trees)?.to_u64() {
+            let tree = core.napi.js_at(c.env, trees, j.to_u32())?
+            let key = c.call(c.arg(1), c.undefined(), [c.get(tree, "directory")?])?
+            if config_missing(c, key)? { continue }
+            let detail = c.object()?
+            machine_copy(c, tree, detail, ["branch", "title", "pinnedAt", "pinList"])?
+            c.set(detail, "directory", key)?
+            let _ = c.method(details, "push", [detail])?
+            let _ = c.method(keys, "push", [key])?
+        }
+        c.set(item, "worktreeDetails", details)?
+        c.set(item, "worktrees", keys)?
+        let _ = c.method(list, "push", [item])?
+    }
+    list
+}
+
+// Args: the listing request, the machine's session, its status and whether the machine refused to answer.
+pub fn spaces_machine_listed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let asked = c.arg(0)
+    let session = c.arg(1)
+    let refused = core.napi.js_is_true(c.env, c.arg(3))?
+    let known = !config_missing(c, session)?
+    if core.napi.js_is_true(c.env, c.get(asked, "busy")?)? && !refused {
+        let state = c.text(c.get(c.arg(2), "type")?)?
+        if state != "busy" && state != "waiting" { return c.boolean(false) }
+    }
+    if known && !core.napi.js_is_true(c.env, c.get(asked, "all")?)? && core.napi.js_truthy(c.env, c.get(session, "archived")?)? { return c.boolean(false) }
+    for pair in [("leads", "lead"), ("inWork", "inWork")] {
+        if !core.napi.js_is_true(c.env, c.get(asked, pair.0)?)? || refused { continue }
+        if !known || !core.napi.js_is_true(c.env, c.get(session, pair.1)?)? { return c.boolean(false) }
+    }
+    c.boolean(true)
+}

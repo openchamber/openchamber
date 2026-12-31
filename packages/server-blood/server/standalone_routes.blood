@@ -1,0 +1,219 @@
+namespace server
+
+// Standalone only. The supervised router owns 405..415 independently.
+priv fn guest_route(id: u32) -> bool { (id >= 340 && id <= 355) || id == 359 }
+
+priv fn extension_route(id: u32) -> bool {
+    guest_route(id) || service_route(id) || flow_route(id) || hook_route(id)
+}
+
+priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    local_page_routes(mut b)?
+    native_account_routes(mut b)?
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    b.add_with_plan(http.Method.Get, "/api/source-control/providers", 680, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/instances", 681, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/repository-context", 682, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/binding", 683, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/auth/accounts", 684, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/auth/status", 685, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/me", 686, read)?
+    b.add_with_plan(http.Method.Delete, "/api/source-control/{provider}/auth", 687, read)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/auth/activate", 688, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/auth/cli", 689, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/auth/complete", 690, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/auth/ssh-url", 691, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/auth/start", 692, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/auth/token", 693, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/instances/aliases", 694, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/binding/provider", 695, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/binding/reset", 696, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/binding/transport", 697, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/binding/transport/remove", 698, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Post, "/api/source-control/binding/auxiliary", 699, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/repo/branches", 450, read)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/issues/comment", 451, .Worker { max_bytes: .Some(262144) })?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/repo/upstream", 452, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/issues/list", 2500, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/issues/get", 2501, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/issues/comments", 2502, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/pulls/list", 2503, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/pulls/context", 2504, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/pr/status", 2505, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/pr/review/state", 2506, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/references/labels", 2507, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/{provider}/references/reviewers", 2508, read)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/references/across", 2509, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/issues/update", 2530, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/update", 2531, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/review", 2532, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/merge", 2533, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/review/dismiss", 2534, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/issues/comment/update", 2535, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/comment/update", 2536, write)?
+    let action = http.BodyPlan.Worker { max_bytes: .Some(262144) }
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/create", 2537, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/ready", 2538, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/draft", 2539, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/base", 2540, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/update-branch", 2541, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/review/comment", 2542, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/review/comment/update", 2543, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/review/comment/delete", 2544, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/review/discard", 2545, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/comment", 2546, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/comment/delete", 2547, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/issues/comment/delete", 2548, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/state", 2549, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/issues/state", 2550, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/labels", 2551, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/issues/labels", 2552, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/reviewers", 2553, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/issues/assignees", 2554, action)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/{provider}/pr/thread/reply", 2555, action)?
+    b.add_with_plan(http.Method.Get, "/api/projects/{project}/identity", 453, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/issues/list", 500, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/issues/get", 501, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/issues/comments", 502, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/pulls/list", 503, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/references/labels", 504, read)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/update", 505, .Worker { max_bytes: .Some(262144) })?
+    image_sync_routes(mut b)?
+    let small_flow = http.BodyPlan.Worker { max_bytes: .Some(4096) }
+    let program = http.BodyPlan.Worker { max_bytes: .Some(65536) }
+    if MAGIC_PROMPTS {
+        let magic_body = http.BodyPlan.Worker { max_bytes: .Some(2097152) }
+        b.add_with_plan(http.Method.Get, "/api/magic-prompts", 821, read)?
+        b.add_with_plan(http.Method.Put, "/api/magic-prompts/{id}", 822, magic_body)?
+        b.add_with_plan(http.Method.Delete, "/api/magic-prompts/{id}", 823, magic_body)?
+        b.add_with_plan(http.Method.Delete, "/api/magic-prompts", 824, magic_body)?
+        b.trim_encoded_spaces(822)
+        b.trim_encoded_spaces(823)
+    }
+    b.add_with_plan(http.Method.Delete, "/api/openchamber/workflows/{id}", 320, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/workflows", 321, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/{id}", 322, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/{id}/agents/{key}", 323, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/{action}", 324, small_flow)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/create", 740, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/update", 741, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/draft", 742, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/ready", 743, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/base", 744, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/merge", 745, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/rebase", 746, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/thread/start", 747, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/thread/reply", 748, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/thread/resolve", 749, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/review", 750, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/review/comment", 751, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/review/comment/update", 752, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/review/comment/delete", 753, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/review/discard", 754, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/review/dismiss", 755, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/update-branch", 756, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/comment", 757, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/comment/update", 758, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/comment/delete", 759, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/answer", 760, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/labels", 761, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/state", 762, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/discussions/update", 763, write)?
+    hub_routes(mut b)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/answer", 325, .Worker { max_bytes: .Some(32768) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/rerun", 326, program)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/start", 327, program)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/repo/upstream", 530, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/issues/list", 531, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/issues/get", 532, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/issues/comments", 533, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/pulls/list", 534, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/pulls/context", 535, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/pr/status", 710, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/pr/review/state", 711, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/references", 712, read)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/references/across", 714, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/references/status", 715, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/pulls/context", 717, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/pr/review/state", 718, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/uploads/{secret}/{filename}", 716, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/references/labels", 536, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/gitlab/references/reviewers", 537, read)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/issues/comment/update", 538, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/issues/comment/delete", 539, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/issues/update", 540, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/issues/state", 541, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/issues/labels", 542, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/issues/assignees", 543, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/comment", 544, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/comment/update", 545, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/comment/delete", 546, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/state", 547, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/labels", 548, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/gitlab/pr/reviewers", 549, write)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/saved", 330, read)?
+    b.add_with_plan(http.Method.Post, "/api/hooks/{id}", 331, write)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/triggers", 332, small_flow)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/github", 333, small_flow)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/rotate", 334, small_flow)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/secret", 335, small_flow)?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/workflow-reads", 359, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Delete, "/api/guests/{id}", 340, read)?
+    b.add_with_plan(http.Method.Get, "/api/guest-files/{grant}/*filePath", 341, read)?
+    b.add_with_plan(http.Method.Get, "/api/guests", 342, read)?
+    b.add_with_plan(http.Method.Get, "/api/guests/{id}/*filePath", 343, read)?
+    b.add_with_plan(http.Method.Get, "/api/guests/sync-removals", 344, read)?
+    b.add_with_plan(http.Method.Post, "/api/guests", 345, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/frame-grant", 346, read)?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/sync-removal/keep", 347, read)?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/update", 348, read)?
+    b.add_with_plan(http.Method.Post, "/api/guests/updates/check", 349, .Worker { max_bytes: .Some(16384) })?
+    b.add(http.Method.Post, "/api/guests/upload", 350, http.RoutePolicy { max_body: .Some(52428800), body_plan: .Worker { max_bytes: .Some(52428800) } })?
+    b.add_with_plan(http.Method.Put, "/api/guests/{id}/capabilities", 351, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Put, "/api/guests/{id}/enabled", 352, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Put, "/api/guests/{id}/folders", 353, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Put, "/api/guests/{id}/notify-enabled", 354, .Worker { max_bytes: .Some(16384) })?
+    b.add(http.Method.Post, "/api/guests/{id}/storage", 355, http.RoutePolicy { max_body: .Some(81920), body_plan: .Worker { max_bytes: .Some(81920) } })?
+    b.add_with_plan(http.Method.Delete, "/api/guests/{id}/oauth", 360, read)?
+    b.add_with_plan(http.Method.Get, "/api/guests/marks", 361, read)?
+    b.add_with_plan(http.Method.Get, "/api/guests/{id}/oauth/callback", 362, read)?
+    b.add_with_plan(http.Method.Get, "/api/guests/{id}/oauth/status", 363, read)?
+    b.add_with_plan(http.Method.Get, "/api/guests/{id}/opencode-plugin/options", 364, read)?
+    b.add_with_plan(http.Method.Get, "/api/guests/{id}/service/failure", 365, read)?
+    b.add_with_plan(http.Method.Get, "/api/guests/{id}/service/status", 366, read)?
+    b.add_with_plan(http.Method.Patch, "/api/guests/{id}/settings", 367, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/files", 368, .Worker { max_bytes: .Some(12582912) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/generate", 369, .Worker { max_bytes: .Some(524288) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/mentions/resolve", 370, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/notify", 371, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/oauth/start", 372, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/opencode-plugin/global-config", 373, .Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/request", 374, .Worker { max_bytes: .Some(81920) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/service/request", 375, .Worker { max_bytes: .Some(1048576) })?
+    b.add(http.Method.Post, "/api/guests/{id}/service/transfer", 376, http.RoutePolicy { max_body: .Some(67371012), body_plan: .Worker { max_bytes: .Some(67371012) } })?
+    b.add_with_plan(http.Method.Post, "/api/guests/mentions/search", 377, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Put, "/api/guests/{id}/oauth/client", 378, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Put, "/api/guests/{id}/opencode-plugin/options", 379, .Worker { max_bytes: .Some(98304) })?
+    b.add_with_plan(http.Method.Put, "/api/guests/{id}/service/sockets", 380, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Put, "/api/guests/{id}/settings", 381, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Put, "/api/guests/{id}/token", 382, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/inline-widgets/content", 383, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Post, "/api/guests/{id}/inline-widgets/action", 384, .Worker { max_bytes: .Some(16384) })?
+    let net = http.BodyPlan.Worker { max_bytes: .Some(65536) }
+    b.add_with_plan(http.Method.Delete, "/api/git/remote-branches", 390, net)?
+    b.add_with_plan(http.Method.Delete, "/api/git/remotes", 391, net)?
+    b.add_with_plan(http.Method.Get, "/api/git/contributor-destinations", 392, read)?
+    b.add_with_plan(http.Method.Get, "/api/git/network-operations/{id}", 393, read)?
+    b.add_with_plan(http.Method.Post, "/api/git/branch-push-status", 394, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/contributor-destinations", 395, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/fetch", 396, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/managed-ssh-credentials", 397, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/network-operations", 398, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/network-operations/{id}/cancel", 399, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/network-operations/{id}/execute", 400, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/pull", 401, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/push", 402, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/refresh-remote-ref", 403, net)?
+    b.add_with_plan(http.Method.Post, "/api/git/repository-credential", 404, net)?
+}

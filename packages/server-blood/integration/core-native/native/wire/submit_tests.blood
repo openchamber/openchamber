@@ -1,0 +1,45 @@
+namespace core.wire
+
+test "paired launch pins the original root and confirms membership before watching" {
+    let gen = "0123456789abcdef0123456789abcdef"
+    assert launch_plan("/profile", "/p", gen, "", "standalone", 1, "id").is_none()
+    assert launch_plan("/profile", "p", gen, "", "paired-core", 1, "id").is_none()
+    let .Some(plan) = launch_plan("/profile", "/p/", gen, "account-endpoint", "paired-core", 1, "id") else {
+        assert false
+        return
+    }
+    assert plan.project == "path_L3Av" && plan.marker == "N"
+    assert plan.steps == ["install","resolve","status","register","activate","attach","submit","delivery","confirm","watch"]
+}
+
+test "interrupt only consumes the delivery observed before taking the lock" {
+    let delivery = std.json.Value.parse(r#"{"aggregate":"s","sessionID":"s","name":"session.inbox.delivered","id":"m","seq":7}"#) ?? .Null
+    let read = std.json.Value.parse(r#"{"kind":"Current","sessionID":"s","active":"s"}"#) ?? .Null
+    let stop = std.json.Value.parse(r#"{"kind":"Interrupt","sessionID":"s","id":"m","seq":7,"active":"s","resume":true,"busy":true}"#) ?? .Null
+    for replaced in [false, true] {
+        let book = Promotions { live: [], revision: 0, observed: .None, checking: .None }
+        observe(mut book, delivery)
+        assert submit_step(mut book, stop, "begin") == "null"
+        assert submit_step(mut book, read, "begin") == "active"
+        assert submit_step(mut book, read, "active").contains("\"id\":\"m\"")
+        assert submit_step(mut book, stop, "begin") == "active"
+        assert submit_step(mut book, stop, "active") == "transaction"
+        // Even a replay with identical IDs belongs to a newer revision.
+        if replaced { observe(mut book, delivery) }
+        let command = submit_step(mut book, stop, "locked")
+        assert command == (if replaced { "false" } else { "interrupt" })
+        assert current(book, "s").is_some() == replaced
+        assert submit_step(mut book, stop, "begin") == "null"
+    }
+}
+
+test "a partial packet or lost acknowledgement cannot be treated as delivery" {
+    let bytes = std.bytes.of_str("\u{feff}{}")
+    assert delivery_packet(mut bytes.slice_mut(0, 5), 2) == -1
+    assert delivery_packet(mut bytes.slice_mut(0, 5), 5) == 3
+    assert bytes[0] == 123 && bytes[1] == 125
+    assert prompt_ack(2, 2, []) == 1
+    assert prompt_ack(2, 1, []) == 0
+    assert prompt_ack(2, -1, std.bytes.of_str("EPIPE")) == 0
+    assert prompt_ack(2, -1, std.bytes.of_str("EIO")) == -1
+}

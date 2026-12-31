@@ -1,0 +1,19 @@
+namespace server
+
+test "LFS install admits canonical filters but rejects shadowed commands and extra sections" {
+    provide { std.sys.Host, std.os.Libc } {
+        let home = std.r#test.TempDir.with_prefix("lfs-profile")?
+        defer home.close_quiet()
+        let path = "${home.path()}/.gitconfig"
+        let section = "[filter \"lfs\"]\n"
+        let filters = "\tprocess = git-lfs filter-process\n\trequired = true\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n"
+        std.sys.write_text(path,"$section$filters")?
+        assert git_lfs_profile(path)
+        std.sys.write_text(path,"$section$filters$filters")?
+        assert git_lfs_profile(path)
+        for extra in ["process = other","smudge = other","clean = other","required = false","[include]\npath = more"] {
+            std.sys.write_text(path,"$section$extra\n$filters")?
+            assert !git_lfs_profile(path)
+        }
+    }
+}

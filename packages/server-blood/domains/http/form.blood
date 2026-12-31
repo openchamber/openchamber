@@ -1,0 +1,243 @@
+/// form: `application/x-www-form-urlencoded` bodies, RFC 6265 cookies, and a session cookie
+/// signed with keyed BLAKE3. A body or a header is plain text, so no socket is needed (`form_tests.blood`).
+namespace http;
+
+/// Form-body decoding helpers grouped under `http.Form`.
+@derive(std.Eq, std.Show, Copy)
+pub struct Form {}
+
+/// The `SameSite` cookie attribute (RFC 6265bis §4.1.2.7).
+@derive(std.Eq, std.Show, Copy)
+pub enum http.SameSite {
+    Strict,
+    Lax,
+    None,
+}
+
+/// Cookie helpers grouped under `http.Cookie`.
+@derive(std.Eq, std.Show, Copy)
+pub struct Cookie {}
+
+/// How `Cookie.format` writes a cookie: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Max-Age`.
+pub struct http.CookieOptions {
+    pub http_only: bool = true,
+    pub secure: bool = true,
+    pub same_site: SameSite = SameSite.Lax,
+    pub path: str = "/",
+    pub max_age: Option<u64> = Option.None,
+}
+
+@inline(always)
+priv fn form_decode_fast(s: view str) -> str {
+    let sb: [u8] = s
+    let n: u64 = sb.len
+    if n == 0u64 { return "" }
+    if std.bytes.find_byte2(sb, 0u64, n, 37u8, 43u8) == n { return s.to_owned() }
+    let out: str = ""
+    form_decode(s, mut out)
+    out
+}
+
+/// The decoded `(key, value)` fields of an `application/x-www-form-urlencoded` body: `+` is a
+/// space and `%XX` its byte, an empty field is skipped, no `=` is an empty value, and a field
+/// whose escapes are malformed or not UTF-8 is kept exactly as sent.
+pub fn http.Form.parse(body: view str) -> Vec<(str, str)> {
+    let bb: [u8] = body
+    let n: u64 = bb.len
+    if n == 0u64 { return Vec.new() }
+    let out: Vec<(str, str)> = Vec.with_capacity(std.num.min<u64>(16u64, n / 4u64 + 1u64))
+    let at: u64 = 0u64
+    loop {
+        let amp: u64 = scan_byte_inner(bb, at, n, 38u8)
+        if amp > at {
+            let eq: u64 = scan_byte_inner(bb, at, amp, 61u8)
+            let key: str = form_decode_fast(body[at..eq])
+            let value: str = if eq < amp { form_decode_fast(body[eq + 1u64..amp]) } else { "" }
+            out.push((key, value))
+        }
+        if amp >= n { break }
+        at = amp + 1u64
+    }
+    out
+}
+
+/// The value of the first field named `key` in `pairs` (`Form.parse`'s output), as a view
+/// into `pairs`, or `None`: zero-copy, borrowing `pairs` and cloning nothing.
+pub fn http.Form.get_view(pairs: [(str, str)], key: str) -> Option<view str> {
+    for (k, v): (str, str) in pairs {
+        if k == key {
+            break Option<view str>.Some { value: v }
+        }
+    } else {
+        Option<view str>.None
+    }
+}
+
+/// The value of the first field named `key` in `Form.parse`'s `pairs`, or `None`, cloned from
+/// `Form.get_view`'s view. `pairs` is borrowed, not consumed, so one parse answers any number of
+/// `Form.get_cloned` and `Form.get_view` calls.
+pub fn http.Form.get_cloned(pairs: [(str, str)], key: str) -> Option<str> {
+    match http.Form.get_view(pairs, key) {
+        Option.Some { value } => Option.Some(value.to_owned()),
+        Option.None => Option.None,
+    }
+}
+
+/// Appends `s`, decoded as a form field, to `out`, or `s` as sent when an escape is malformed:
+/// the one decoder, so a query and a body read an escape the same way.
+priv fn form_decode(s: view str, mut out: str) {
+    try {
+        std.url.decode_component(s, mut out)?
+    } catch {
+        std.Malformed { at: _ } => out.push(s),
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn cookie_trim_bounds(hb: [u8], from: u64, to: u64, mut a: u64, mut b: u64) -> bool {
+    a = from
+    while a < to && (hb[a] == 32u8 || hb[a] == 9u8) { a += 1u64 }
+    b = to
+    while b > a && (hb[b - 1u64] == 32u8 || hb[b - 1u64] == 9u8) { b -= 1u64 }
+    !(a < b && (hb[a] < 32u8 || hb[a] >= 127u8 || hb[b - 1u64] < 32u8 || hb[b - 1u64] >= 127u8))
+}
+
+/// The value of cookie `name` in a `Cookie` header (`a=1; sid=abc`), trimmed and unquoted
+/// (RFC 6265 §5.4), or `None`.
+@overflow(wrap)
+pub fn http.Cookie.get(header: view str, name: view str) -> Option<str> {
+    let hb: [u8] = header
+    let hn: u64 = hb.len
+    let nb: [u8] = name
+    let nn: u64 = nb.len
+    let at: u64 = 0u64
+    loop {
+        let semi: u64 = scan_byte_inner(hb, at, hn, 59u8)
+        let eq: u64 = scan_byte_inner(hb, at, semi, 61u8)
+        if eq < semi {
+            let k0: u64 = 0u64; let k1: u64 = 0u64
+            let matched: bool = if cookie_trim_bounds(hb, at, eq, mut k0, mut k1) {
+                k1 - k0 == nn && (nn == 0u64 || std.bytes.eq(hb[k0..k1], nb))
+            } else {
+                std.text.trim_view(header[k0..k1]) == name
+            }
+            if matched {
+                let v0: u64 = 0u64; let v1: u64 = 0u64
+                if cookie_trim_bounds(hb, eq + 1u64, semi, mut v0, mut v1) {
+                    if v1 - v0 >= 2u64 && hb[v0] == 34u8 && hb[v1 - 1u64] == 34u8 { v0 += 1u64; v1 -= 1u64 }
+                    return Option.Some(header[v0..v1].clone())
+                }
+                return Option.Some(unquoted(std.text.trim_view(header[v0..v1])).to_owned())
+            }
+        }
+        if semi >= hn { break Option.None }
+        at = semi + 1u64
+    }
+}
+
+/// `value` without one pair of surrounding double quotes, as RFC 6265 §5.4 reads a cookie value.
+priv fn unquoted(value: view str) -> view str {
+    if value.len >= 2 && value.byte(0) == 34 && value.byte(value.len - 1) == 34 {
+        value[1..value.len - 1]
+    } else {
+        value
+    }
+}
+
+/// `name=value` as a `Set-Cookie` value with `attrs`' attributes, or `None` when the name, value
+/// or path is not one RFC 6265 allows (a `;`, CR or LF in any of them refuses the cookie, never
+/// an injected attribute or header line), or when `attrs.same_site` is `SameSite.None` without
+/// `attrs.secure` (RFC 6265bis §4.1.2.7).
+pub fn http.Cookie.format(name: view str, value: view str, attrs: http.CookieOptions) -> Option<str> {
+    let named: bool = name.len > 0 && http.token_end(name, 0u64, name.len) == name.len
+    if !named || !cookie_safe(value) || !(attrs.path.len > 0 && attrs.path.byte(0) == 47 && cookie_safe(attrs.path)) {
+        return Option.None
+    }
+    if attrs.same_site is http.SameSite.None && !attrs.secure {
+        return Option.None
+    }
+    let site: str = match attrs.same_site {
+        http.SameSite.Strict => "Strict",
+        http.SameSite.Lax => "Lax",
+        http.SameSite.None => "None",
+    }
+    let out: str = std.text.with_capacity(name.len + value.len + attrs.path.len + 64u64)
+    out.push(name)
+    out.push("=")
+    out.push(value)
+    out.push("; Path=")
+    out.push(attrs.path)
+    if attrs.max_age is Option.Some(age) {
+        out.push("; Max-Age=")
+        out.push_u64(age)
+    }
+    out.push("; SameSite=")
+    out.push(site)
+    if attrs.secure { out.push("; Secure") }
+    if attrs.http_only { out.push("; HttpOnly") }
+    Option.Some(out)
+}
+
+/// RFC 6265 cookie-octet bitmap: `0x21`, `0x23..=0x2B`, `0x2D..=0x3A`, `0x3C..=0x5B`, `0x5D..=0x7E`
+/// (visible ASCII excluding `"`, `,`, `;`, and `\\`; 90 bytes).
+priv const COOKIE_OCTETS: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([0xf7ffeffa00000000u64, 0x7fffffffefffffffu64, 0u64, 0u64])
+
+/// Whether `s` is RFC 6265's cookie-octet text: visible ASCII without `;`, `"`, `,` or `\\`.
+priv fn cookie_safe(s: view str) -> bool {
+    COOKIE_OCTETS.find_first_not(s, 0u64) is Option.None
+}
+
+/// Internal `@derive(http.Api)` runtime helper: returns the byte index of the first non-RFC-6265
+/// `cookie-octet` in `s`, or `None` when every byte is valid.
+@inline
+pub fn http.internal.cookie_value_first_invalid(s: view str) -> Option<u64> {
+    COOKIE_OCTETS.find_first_not(s, 0u64)
+}
+
+/// The context `Cookie.sign` derives its key for; change it with the cookie format, since every
+/// cookie signed under the old one then verifies as `None`.
+priv const http.COOKIE_SIGN_CONTEXT: str = "blood http cookie sign v1";
+
+/// `payload` signed for a session cookie: its hex, a `.`, then a keyed BLAKE3 tag over its
+/// bytes as 64 hex digits, the key derived from `secret`. That is `cookie-octet` text, so it is
+/// a `Set-Cookie` value as it stands. An empty `secret` gives `""`: no one can guess such a key.
+pub fn http.Cookie.sign(secret: [u8], payload: view str) -> str {
+    if secret.len == 0 { return "" }
+    let key: [u8; 32] = std.hash.blake3_derive_key(COOKIE_SIGN_CONTEXT, secret)
+    defer std.mem.volatile_zero(mut key)
+    let raw: [u8] = payload
+    let tag: [u8; 32] = std.hash.blake3_keyed(key, raw)
+    defer std.mem.volatile_zero(mut tag)
+    let out: str = std.text.with_capacity(raw.len * 2u64 + 65u64)
+    std.enc.push_hex(mut out, raw, raw.len)
+    out.push(".")
+    std.enc.push_hex(mut out, tag, 32u64)
+    out
+}
+
+/// The payload `Cookie.sign` signed into `signed`, or `None` when the tag does not match under
+/// `secret` or the text is not valid hex of the expected shape: a changed decoded byte, length, or secret answers `None` (hex decoding accepts either case).
+pub fn http.Cookie.verify(secret: [u8], signed: view str) -> Option<str> {
+    let dot: u64 = std.text.find_byte_in(signed, 0, signed.len, 46)
+    if secret.len == 0 || dot == signed.len || dot % 2 != 0 || signed.len - dot - 1 != 64 { return Option.None }
+    let body_len: u64 = dot / 2
+    let body: std.bytes.Bytes = std.bytes.Bytes.with_capacity(body_len)
+    body.resize(body_len, 0u8)
+    let ok: bool = provide { Arena } {
+        let body_sl: [u8] = body.slice_mut(0, body_len)
+        let tag: [u8] = std.slice.new<u8>(32, 0u8)
+        defer std.mem.volatile_zero(mut tag)
+        let hex_ok: bool = try {
+            std.enc.hex_decode(signed[0..dot], mut body_sl)? == body_len
+                && std.enc.hex_decode(signed[dot + 1..signed.len], mut tag)? == 32
+        } catch { std.Malformed { at: _ } => false }
+        let key: [u8; 32] = std.hash.blake3_derive_key(COOKIE_SIGN_CONTEXT, secret)
+        defer std.mem.volatile_zero(mut key)
+        let want: [u8; 32] = std.hash.blake3_keyed(key, body_sl)
+        defer std.mem.volatile_zero(mut want)
+        hex_ok && std.crypto.ct_eq(tag, want)
+    }
+    if !ok { return Option.None }
+    try { Option.Some((body).to_str()?) } catch { std.Malformed { at: _ } => Option.None }
+}

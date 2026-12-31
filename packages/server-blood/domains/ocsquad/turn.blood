@@ -1,0 +1,288 @@
+namespace ocsquad
+
+priv const AUTO_ERROR: str = "Automatic machine choice is not available to agents. Name the machine or leave target out to run here."
+
+pub fn role_refusal(profile: std.json.Value) -> str {
+    if text(get(profile,"target"),"kind") != "auto" { return "" }
+    "$AUTO_ERROR Change target for role ${text(profile,"name")} with squad.configure."
+}
+
+// The chat of an attempt that continues no earlier one. The claim fixes its ID
+// before the chat exists, so a launcher that crashed creates the same chat again.
+priv fn chat_id(a: std.json.Value) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256("${text(a,"fence")}:chat"))
+    "ses_${digest[0..26]}"
+}
+priv fn ticket(p: std.json.Value, t: std.json.Value) -> std.json.Value {
+    let a = get(t,"attempt")
+    let out = pick(a,"sessionId admitted placed")
+    let target = get(get(a,"profile"),"target")
+    if text(target,"kind") == "node" { put(mut out,"node",text(target,"node")) }
+    if has(p,"requests") && text(t,"key") == "coordinator" { put(mut out,"coordinator",true) }
+    if coordinator_wait(p,t) { put(mut out,"coordinatorWait",true) }
+    else if parked(a) { put(mut out,"parked",true) }
+    else if has(a,"waitSince") && !has(a,"report") && !(has(p,"requests") && text(t,"key") == "coordinator") {
+        let last = latest_entry(a,"updates")
+        if text(last,"state") == "waiting" { put(mut out,"jobWait",strings(last,"waitingOn")) }
+    }
+    put(mut out,"runId",text(p,"poolId"))
+    put(mut out,"agentKey",text(t,"key"))
+    put(mut out,"requestId",text(a,"fence"))
+    if !has(a,"sessionId") { put(mut out,"createId",chat_id(a)) }
+    put(mut out,"afterIdleId",get(a,"afterIdleId"))
+    put(mut out,"readOnly",has(t,"replyTo"))
+    put(mut out,"stopping",text(p,"state") == "stopping" || has(a,"resolution"))
+    out
+}
+priv fn reserve(db: ocorchestrator.Db, s: Scope, pools: Vec<std.json.Value>, collect: bool) -> Response needs { ocorchestrator.Native, Files } fails { ocorchestrator.Error } {
+    let due:u64 = 0
+    let choices: Vec<Candidate> = []
+    let indices: Vec<u64> = []
+    let names: Vec<str> = []
+    let held: Vec<str> = []
+    for i in 0..pools.len() {
+        let p = pools[i]
+        for t in items(p,"tasks") {
+            if has(t,"attempt") { for r in resources(t) { add(mut held,r) } }
+            if !scheduled_here(p,s) || elsewhere(p,s) || text(t,"state") != "queued" || !blockers(p,t,[],true).is_empty() { continue }
+            if collect && has(p,"requests") && text(t,"key") == "coordinator" && num(t,"attempts") > 0 {
+                let ready = std.num.min(num(t,"queuedAt"),9007199254740991)+250
+                if s.now < ready {
+                    if due == 0 || ready < due { due = ready }
+                    continue
+                }
+            }
+            choices.push(Candidate { queued: num(t,"queuedAt"), resources: resources(t) })
+            indices.push(i)
+            names.push(text(t,"key"))
+        }
+    }
+    // A task that cannot be placed now must not hold up the ones behind it.
+    let refusal = ok(.Null)
+    loop {
+        let .Some(index) = choose(choices,held) else {
+            if due != 0 {
+                let timer = obj()
+                put(mut timer,"collectAt",due)
+                return ok(timer)
+            }
+            return refusal
+        }
+        if place(db,s,pools[indices[index]],names[index])? is .Some(response) { return response }
+        refusal = error(403,"Squad placement refused")
+        let _ = choices.remove(index) ?? return refusal
+        let _ = indices.remove(index) ?? return refusal
+        let _ = names.remove(index) ?? return refusal
+    }
+}
+// Nothing when the stored role, model or folder does not fit this machine.
+priv fn place(db: ocorchestrator.Db, s: Scope, pool: std.json.Value, key: str) -> Option<Response> needs { ocorchestrator.Native, Files } fails { ocorchestrator.Error } {
+    let p = pool.clone()
+    let t = task(p,key)
+    let run = text(p,"poolId")
+    let profile = find(items(p,"roles"),"name",text(t,"role"))
+    let directory = text(p,"directory")
+    let refused = role_refusal(profile) != ""
+    let remote = text(get(profile,"target"),"kind") == "node"
+    if directory != s.directory || !refused && !remote && has(profile,"target") && text(get(profile,"target"),"kind") != "local" { return .None }
+    let approvals: Vec<ocplacement.Approval> = []
+    for model in strings(p,"approvedModels") { approvals.push(ocplacement.Approval { model: model.clone(), target: "local" }) }
+    let scope = ocplacement.Scope { owner: text(p,"owner"), run: run.clone(), key: key.clone(), request_id: s.nonce.clone(),
+        directory: directory.clone(), identity: "", allowed: s.enabled, remote: false, approvals }
+    let request = ocplacement.Request { run: run.clone(), key: key.clone(), request_id: s.nonce.clone(), model: text(profile,"model"), target: "local" }
+    if !refused && !remote {
+        let .Some(machine) = s.machine else { return .None }
+        if !local(scope,request,machine) { return .None }
+    }
+    let a = json(r#"{"admitted":false,"reportRequired":true}"#)
+    put(mut a,"profile",profile)
+    put(mut a,"fence",s.nonce)
+    put(mut a,"claimedAt",s.now)
+    let recent = facts(db,run,obj(),true)?
+    put(mut a,"knowledgeAfter",num(recent,"newest"))
+    let worker = named(t,profile)
+    if worker != "" { put(mut a,"worker",worker) }
+    let prior = find(items(p,"bindings"),"name",binding(t,worker))
+    let named_worker = if has(t,"worker") { text(t,"worker") } else { text(profile,"worker") }
+    let reuse = worker != "" || text(t,"providerRetry") == "resume" || flag(t,"continueAfterQuestion") || num(t,"phaseIndex") > 0 ||
+        num(t,"reworks") > 0 && !has(t,"verifies") && !flag(t,"legacyVerify") && named_worker != "fresh"
+    if !refused && !has(t,"replyTo") && reuse && !prior.is_null() && text(prior,"model") == text(profile,"model") &&
+        get(prior,"target").encode() == get(profile,"target").encode() {
+        if has(prior,"placed") != remote { return .None }
+        a = merge(a,pick(prior,"sessionId baseline placed"))
+        put(mut a,"afterIdleId",text(prior,"idleId"))
+    }
+    if has(p,"requests") && key == "coordinator" {
+        begin_pass(mut p)
+        p = omit(p,"changedInstructions")
+    } else if has(p,"requests") && !has(t,"replyTo") { manager_progress(mut p) }
+    if refused {
+        put(mut a,"prompt","")
+    } else if text(t,"providerRetry") == "resume" && has(a,"sessionId") {
+        let mail = correspondence(mut p,t)
+        put(mut a,"prompt","Your model step was interrupted. Continue from where you left off. $PRECAUTION\n$mail\n${artifact_prompt(s.nonce)}")
+    } else {
+        let resumed = has(a,"sessionId")
+        put(mut a,"prompt",assignment(mut p,t,profile,recent,s.nonce,s.now,resumed)?)
+    }
+    append_team(db,mut p,t,mut a,s.now)?
+    let history = items(t,"history")
+    // The decision on a help request belongs to this attempt only.
+    if !history.is_empty() && flag(history[history.len()-1],"requestedHelp") { t = omit(t,"answer") }
+    t = omit(t,"continueAfterQuestion continuation")
+    put(mut t,"state","running")
+    put(mut t,"attempt",a)
+    let count = num(t,"attempts")+1
+    put(mut t,"attempts",count)
+    if !has(t,"startedAt") { put(mut t,"startedAt",s.now) }
+    save_task(mut p,t)
+    put(mut p,"pid",s.pid)
+    let response = ok(ticket(p,t))
+    persist(db,mut p,mut response)?
+    .Some(response)
+}
+// A local scheduler runs under one owner's grant. Keep reservations from
+// other owners visible to placement without consuming their tickets or notes.
+priv fn scheduled_here(p: std.json.Value, s: Scope) -> bool {
+    s.session.is_empty() || (text(p,"owner") == s.session && text(p,"directory") == s.directory)
+}
+
+priv fn transition(db: ocorchestrator.Db, s: Scope, action: str, input: std.json.Value) -> Response needs { ocorchestrator.Native, Files } fails { ocorchestrator.Error } {
+    let no = ok(val(false))
+    let p = load(db,text(input,"runId"))?
+    if p.is_null() || !scheduled_here(p,s) || elsewhere(p,s) { return no }
+    if action == "ack" {
+        let id = text(input,"id")
+        let kept: Vec<std.json.Value> = []
+        for n in items(p,"outbox") { if text(n,"id") != id { kept.push(n.clone()) } }
+        if kept.len() == get(p,"outbox").len() { return no }
+        put(mut p,"outbox",kept)
+    } else {
+        let t = task(p,text(input,"agentKey"))
+        let a = get(t,"attempt")
+        let session = text(a,"sessionId")
+        let stopping = text(p,"state") == "stopping" || has(a,"resolution")
+        if !has(a,"fence") || text(a,"fence") != text(input,"requestId") { return no }
+        if action == "place" || action == "remote" {
+            let target = get(get(a,"profile"),"target")
+            let placed = get(input,"placed")
+            if text(target,"kind") != "node" || text(target,"node") != text(input,"node") ||
+                flag(a,"admitted") || stopping || text(placed,"nodeId") == "" || text(placed,"directory") == "" ||
+                has(a,"placed") && get(a,"placed") != placed { return no }
+            if action == "place" {
+                put(mut a,"placed",placed)
+            } else {
+                let id = text(input,"sessionId")
+                if !has(a,"placed") || !id.starts_with("ses_") || session != "" && session != id { return no }
+                put(mut a,"sessionId",id)
+                put(mut a,"admitted",true)
+                put(mut a,"progressAt",s.now)
+                if text(input,"afterIdleId") != "" { put(mut a,"afterIdleId",text(input,"afterIdleId")) }
+            }
+            put(mut t,"attempt",a)
+            save_task(mut p,t)
+        } else if has(a,"placed") && (action == "session" || action == "admitted") { return no }
+        else if action == "observe" {
+            if stopping || !flag(a,"admitted") || has(a,"report") || has(a,"delivered") ||
+                session == "" || text(input,"sessionId") != session { return no }
+            if has(input,"activity") {
+                if num(input,"updates") != get(a,"updates").len() || flag(input,"parked") != parked(a) ||
+                    !observe_member(mut a,text(input,"activity"),s.now) { return no }
+            } else if has(input,"providerStall") {
+                if text(p,"state") != "running" || num(input,"progressAt") != num(a,"progressAt") { return no }
+                if has(a,"providerStall") { return ok(val(true)) }
+                put(mut a,"providerStall",get(input,"providerStall"))
+            } else {
+                if !record_output(mut a,text(input,"jobId"),num(input,"at")) { return no }
+            }
+            put(mut t,"attempt",a)
+            save_task(mut p,t)
+        } else if action == "notice" || action == "delivered" {
+            let delivery = pending(db,p,t,text(input,"kind"))?
+            if action == "notice" { return peer_notice(db,mut p,delivery,s)? }
+            if delivery.is_null() || text(delivery,"id") != text(input,"id") { return no }
+            // A new wait can be reported while Core accepts the preceding
+            // message. Acknowledge the message without clearing that wait.
+            if text(delivery,"kind") == "message" { put(mut delivery,"updates",num(input,"updates")) }
+            acknowledge(mut p,mut t,delivery)
+        } else if action == "session" {
+            let created = text(input,"session")
+            if session != "" { return ok(val(created == session)) }
+            if created != chat_id(a) { return no }
+            put(mut a,"sessionId",created)
+            put(mut t,"attempt",a)
+            save_task(mut p,t)
+        } else if action == "admitted" {
+            let verified = text(input,"session")
+            if verified == "" || flag(a,"admitted") || stopping || session != "" && session != verified || verified == text(p,"owner") { return no }
+            put(mut a,"admitted",true)
+            put(mut a,"sessionId",verified)
+            put(mut a,"progressAt",s.now)
+            put(mut t,"attempt",a)
+            save_task(mut p,t)
+        } else if action == "end" {
+            if parked(a) && !stopping && text(input,"failure") == "" { return no }
+            let boundary = std.json.decode<Boundary>(get(input,"boundary").encode()) ?? return no
+            let claim = Claim { session: session.clone(), fence: text(a,"fence"), stopping, reported: has(a,"report") || coordinator_wait(p,t) }
+            // A cut turn left no idle record of its own. The scheduler saw the chat gone or without work for a whole grace period.
+            if !release(boundary,claim) || !flag(input,"cut") && has(a,"afterIdleId") && (text(input,"idleId") == "" || text(input,"idleId") == text(a,"afterIdleId")) { return no }
+            settle(db,mut p,mut t,s,input)?
+            if has(p,"requests") && text(t,"key") == "coordinator" {
+                finish_peer_mail(mut p,text(input,"failure") == "" && !flag(input,"cut"))
+            }
+            reconcile_manager(mut p,s)
+        } else { return bad("Unknown scheduler action") }
+    }
+    put(mut p,"pid",s.pid)
+    let response = ok(val(true))
+    persist(db,mut p,mut response)?
+    response
+}
+priv fn schedule(db: ocorchestrator.Db, s: Scope, action: str, input: std.json.Value) -> Response needs { ocorchestrator.Native, Files } fails { ocorchestrator.Error } {
+    if !s.enabled && action != "shutdown" && action != "end" { return error(403,"Squad disabled") }
+    if "place remote session admitted end ack notice delivered observe".split(" ").contains(action) { return transition(db,s,action,input)? }
+    let pools = active(db)?
+    if action == "next" { return reserve(db,s,pools,flag(input,"collect"))? }
+    if action != "shutdown" && action != "reconnect" { return bad("Unknown scheduler action") }
+    let response = ok(obj())
+    let tickets: Vec<std.json.Value> = []
+    let notes: Vec<std.json.Value> = []
+    let ready: Vec<str> = []
+    let held = held_by(pools)
+    for p in mut pools {
+        if !scheduled_here(p,s) || elsewhere(p,s) { continue }
+        if action == "shutdown" {
+            if num(p,"pid") == s.pid {
+                p = omit(p,"pid")
+                persist(db,mut p,mut response)?
+            }
+            continue
+        }
+        if num(p,"pid") != s.pid {
+            put(mut p,"pid",s.pid)
+            persist(db,mut p,mut response)?
+        }
+        let changed = has(input,"seen") && supervise(mut p,s,items(input,"seen"))
+        if has(p,"requests") {
+            let prior = pick(p,"tasks outbox state result changedInstructions requests")
+            reconcile_manager(mut p,s)
+            if prior != pick(p,"tasks outbox state result changedInstructions requests") { changed = true }
+        }
+        let run = text(p,"poolId")
+        if !startable(p,held).is_empty() { ready.push(run.clone()) }
+        if has(input,"waiting") && !strings(input,"waiting").contains(run) && drop_stall(mut p,"") { changed = true }
+        if strings(input,"unplaced").contains(run) && unplaced(mut p,held) { changed = true }
+        if changed { persist(db,mut p,mut response)? }
+        for t in items(p,"tasks") {
+            if has(t,"attempt") { tickets.push(ticket(p,t)) }
+        }
+        for n in items(p,"outbox") {
+            if has(n,"stoppingSquad") && text(load(db,text(n,"stoppingSquad"))?,"state") == "stopping" { continue }
+            notes.push(merge(n,pick(p,"poolId owner")))
+        }
+    }
+    put(mut response.body,"tickets",tickets)
+    put(mut response.body,"notes",notes)
+    put(mut response.body,"ready",ready)
+    response
+}

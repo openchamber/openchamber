@@ -1,0 +1,245 @@
+namespace core
+
+pub fn Call.cs_has(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !(core.napi.js_type(c.env, c.get(obj, key)?)? is .Undefined)
+}
+
+pub fn Call.cs_true(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.cs_optional(obj, key)?)?
+}
+
+pub fn Call.cs_or(c: Call, first: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_truth(first)? { first } else { fallback }
+}
+
+pub fn Call.cs_then(c: Call, f: u64, pending: u64, step: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let next = c.lead_dict(["frame", "step"], [f, c.string(step)?])?
+    c.lead_await(next, pending, "controlService.next", "")?
+}
+
+pub fn Call.cs_put_text(c: Call, out: u64, key: str, value: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !value.is_empty() { c.set(out, key, c.string(value)?)? }
+}
+
+pub fn Call.cs_length(c: Call, text: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(c.string(text)?, "length")?)?
+}
+
+pub fn cs_projects(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.arg(0)
+    let path = c.get(d, "path")?
+    let rows = c.cs_or(c.cs_optional(c.arg(1), "projects")?, core.napi.js_list(c.env, [])?)?
+    let projects: Vec<u64> = []
+    for project in c.cs_items(c.lead_invoke(d, "sanitizeProjects", [rows])?)? {
+        let dir = c.get(project, "path")?
+        let resolved = c.method(path, "resolve", [dir])?
+        let label = c.cs_string(c.cs_read(project, "label")?)?
+        if !c.lead_truth(label)? { label = c.cs_or(c.method(path, "basename", [dir])?, dir)? }
+        projects.push(c.lead_dict(["id", "path", "label"], [c.get(project, "id")?, resolved, label])?)
+    }
+    let chats = c.get(d, "chatsScope")?
+    if c.lead_truth(chats)? { projects.push(c.lead_dict(["id", "path", "label"], [c.get(d, "CHATS_SCOPE_PUBLIC_ID")?, c.get(chats, "root")?, c.string("Chats")?])?) }
+    if c.lead_truth(c.arg(2))? {
+        for project in projects { if c.lead_same(c.get(project, "id")?, c.arg(2))? { return c.get(project, "path")? } }
+        return c.cs_error(d, "Project not found: ${c.text(c.arg(2))?}", 404.0)?
+    }
+    c.lead_dict(["projects"], [core.napi.js_list(c.env, projects)?])?
+}
+
+pub fn cs_single_scope(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    cs_check_scope(c, c.arg(0), c.arg(1))?
+    c.undefined()
+}
+
+pub fn cs_check_scope(c: Call, d: u64, input: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.cs_read(input, "projectId")?.is_empty() && !c.cs_read(input, "directory")?.is_empty() { let _ = c.cs_error(d, "Provide only one of projectId or directory", 400.0)? }
+}
+
+pub fn cs_run(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.arg(0)
+    let action = c.arg(1)
+    let opts = c.arg(4)
+    if !c.lead_truth(c.method(c.get(d, "actions")?, "has", [action])?)? {
+        let label = c.text(c.cs_or(action, c.string("missing")?)?)?
+        return c.cs_error(d, "Unsupported OpenChamber action: $label", 400.0)?
+    }
+    let f = c.lead_dict(["deps", "action", "input", "context", "options", "auto", "directory", "sessionId", "signal"], [d, action, c.arg(2), c.arg(3), opts, c.arg(5), c.cs_string(c.cs_trim(c.arg(3))?)?, c.cs_string(c.cs_read(opts, "contextSessionId")?)?, c.get(opts, "signal")?])?
+    if c.lead_truth(c.get(opts, "hubCaller")?)? && !core.napi.js_is(c.env, action, "usage.read")? && (core.napi.js_is(c.env, action, "session.status")? || c.lead_truth(c.method(c.get(d, "TARGETED_AGENT_ACTIONS")?, "has", [action])?)? || c.lead_truth(c.method(c.get(d, "HOLDER_AGENT_ACTIONS")?, "has", [action])?)?) {
+        return c.cs_then(f, c.method(c.get(d, "agentTools")?, "assertOn", [action])?, "remote")?
+    }
+    cs_remote(c, d, f)?
+}
+
+priv fn cs_remote(c: Call, d: u64, f: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.method(c.get(d, "remoteChildren")?, "run", [c.get(f, "action")?, c.get(f, "input")?, c.get(c.get(f, "options")?, "hubCaller")?, c.closure("controlService.remoteCreate", f)?])?
+    c.cs_then(f, run, "local")?
+}
+
+priv fn cs_required(c: Call, d: u64, key: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(d, key)?
+    if !c.lead_truth(api)? { return c.cs_error(d, message, 503.0)? }
+    api
+}
+
+priv fn cs_local(c: Call, d: u64, f: u64, action: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let a = c.get(f, "action")?
+    let input = c.get(f, "input")?
+    let opts = c.get(f, "options")?
+    let ctx = c.get(f, "context")?
+    let sid = c.get(f, "sessionId")?
+    let dir = c.get(f, "directory")?
+    let signal = c.get(f, "signal")?
+    let caller = c.get(opts, "contextSessionId")?
+    if c.lead_truth(c.method(c.get(d, "OPENCHAMBER_KNOWLEDGE_ACTIONS")?, "includes", [a])?)? { return c.method(c.get(d, "knowledgeActions")?, "execute", [a, input, ctx, caller])? }
+    if action.starts_with("memory.") { return c.method(cs_required(c, d, "agentMemoryActions", "Agent memory is not available on this server")?, "execute", [a, input, ctx, c.cs_or(sid, c.undefined())?])? }
+    if action.starts_with("browser.") {
+        let _ = cs_required(c, d, "browserControl", "The in-app browser is not available on this server")?
+        return cs_browser(c, d, f, action, input)?
+    }
+    if action == "notify.send" {
+        let notify = cs_required(c, d, "notifyUser", "Notifications are not available on this server")?
+        let data = c.cs_copy(input, ["title", "body", "showWhenFocused"])?
+        c.set(data, "sessionId", c.cs_or(sid, c.undefined())?)?
+        c.set(data, "directory", c.cs_or(dir, c.undefined())?)?
+        return c.cs_then(f, c.call(notify, c.undefined(), [data])?, "notify")?
+    }
+    let fence = c.get(opts, "contextPoolFence")?
+    if action == "report.send" && c.lead_truth(fence)? { return c.method(c.get(d, "worker")?, "report", [input, opts])? }
+    if action.starts_with("squad.") {
+        let api = cs_required(c, d, "poolRuntime", "Squads are unavailable on this server")?
+        let args: Vec<u64> = [a, c.cs_merge(input, c.lead_dict(["poolFence"], [fence])?)?, sid]
+        let wake = c.get(opts, "bindWake")?
+        if c.lead_truth(wake)? { args.push(wake) }
+        return c.method(api, "executeAction", args)?
+    }
+    if action.starts_with("workflow.") { return c.method(cs_required(c, d, "workflowRuntime", "Workflows are not available on this server")?, "executeAction", [a, input, c.cs_copy(f, ["sessionId", "directory"])?])? }
+    if action == "render.page" || action.starts_with("secret.") {
+        let context = c.cs_copy(f, ["sessionId", "directory", "signal"])?
+        c.set(context, "callId", c.cs_string(c.cs_read(opts, "contextCallId")?)?)?
+        if action == "render.page" {
+            c.set(context, "onAccepted", c.get(opts, "onAccepted")?)?
+            return c.lead_invoke(d, "renderPage", [input, context])?
+        }
+        c.set(context, "authorized", c.boolean(c.cs_true(opts, "secretRunAuthorized")?))?
+        return c.method(c.get(d, "secretRequests")?, "execute", [a, input, context])?
+    }
+    if action == "image.generate" { return c.lead_invoke(d, "generateImage", [input, c.cs_copy(f, ["directory", "signal"])?])? }
+    if action == "usage.read" { return c.call(cs_required(c, d, "readUsage", "Usage is not available on this server")?, c.undefined(), [input, c.cs_copy(f, ["signal"])?])? }
+    if action.starts_with("terminal.") { return c.lead_invoke(d, "readTerminal", [a, input, ctx])? }
+    if action == "file.open" {
+        let api = cs_required(c, d, "fileOpen", "The file viewer is not available on this server")?
+        return c.method(api, "request", [c.lead_dict(["path", "directory", "sessionId"], [c.cs_string(c.cs_read(input, "path")?)?, c.cs_or(c.cs_string(c.cs_read(input, "directory")?)?, dir)?, sid])?])?
+    }
+    if action == "projects.list" { return c.lead_invoke(d, "projects", [])? }
+    if action == "models.list" { return c.cs_then(f, c.lead_invoke(d, "readSettingsFromDiskMigrated", [])?, "models")? }
+    if action == "models.search" { return c.lead_invoke(d, "searchModels", [input, ctx])? }
+    if action == "schedule.status" { return c.method(c.get(d, "scheduledTaskService")?, "status", [])? }
+    if action.starts_with("schedule.") {
+        let task = c.cs_string(c.cs_read(input, "taskId")?)?
+        if c.cs_nil(task)? && !cs_one(["schedule.list", "schedule.create"], action) { return c.cs_error(d, "taskId is required", 400.0)? }
+        c.set(f, "task", task)?
+        return c.cs_then(f, c.lead_invoke(d, "scheduleProject", [c.get(d, "scheduledTaskService")?, task, input, ctx])?, "scheduled")?
+    }
+    if action.starts_with("watch.") {
+        let api = cs_required(c, d, "watchRuntime", "Watch is unavailable on this server")?
+        if !c.lead_truth(sid)? || c.lead_truth(c.get(opts, "hubCaller")?)? { return c.cs_error(d, "Use Watch from the session receiving the reports", 400.0)? }
+        return c.lead_invoke(d, "dispatchWatch", [api, sid, a, input, c.get(d, "readUsage")?, signal])?
+    }
+    if cs_one(["pr.watch", "pr.unwatch", "wait.list", "wait.start", "wait.stop"], action) {
+        return c.lead_invoke(d, "dispatchWait", [c.lead_dict(["action", "input", "sessionID", "extensionWaits", "prWatch", "resolveDirectory"], [a, input, c.cs_or(sid, c.string("")?)?, c.get(d, "extensionWaits")?, c.get(d, "prWatch")?, c.closure("controlService.waitDirectory", f)?])?])?
+    }
+    if action == "work.name" {
+        let api = cs_required(c, d, "workNamer", "Naming tasks is not available on this server")?
+        let data = c.cs_copy(input, ["title", "branch"])?
+        c.set(data, "sessionId", c.cs_or(c.cs_string(c.cs_read(input, "sessionId")?)?, sid)?)?
+        return c.method(api, "name", [data])?
+    }
+    if action.starts_with("folder.") { return c.method(cs_required(c, d, "sessionFolderActions", "Sidebar folders are not available on this server")?, "execute", [a, input, ctx, caller])? }
+    if cs_one(["session.list", "session.archive", "session.stop", "report.send"], action) { return c.method(c.get(d, "ownSessions")?, "execute", [a, input, ctx, caller])? }
+    if action.starts_with("lead.") { return c.method(cs_required(c, d, "leadActions", "Leads are not available on this server")?, "execute", [a, input, sid, c.get(opts, "contextMessageId")?, c.cs_optional(c.get(d, "watchRuntime")?, "wakes")?])? }
+    if cs_one(["session.create", "session.send", "session.fork"], action) { return cs_start_session(c, d, f, c.null(), false)? }
+    if action.starts_with("session.") { return cs_session_read(c, d, f, action)? }
+    c.cs_error(d, "Unsupported OpenChamber action: $action", 400.0)?
+}
+
+pub fn cs_wait_directory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.receiver()
+    c.cs_then(f, c.lead_invoke(c.get(f, "deps")?, "resolveSessionDirectory", [c.cs_or(c.get(f, "sessionId")?, c.string("")?)?])?, "waitDirectory")?
+}
+
+priv fn cs_schedule(c: Call, d: u64, f: u64, step: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(d, "scheduledTaskService")?
+    let opts = c.get(f, "options")?
+    let input = c.get(f, "input")?
+    let task = c.get(f, "task")?
+    let hub = c.lead_truth(c.get(opts, "hubCaller")?)?
+    if step == "scheduled" {
+        c.set(f, "project", value)?
+        if hub { return c.cs_then(f, c.method(api, "assertPeerAccess", [value, task, c.get(input, "targetSessionId")?, c.get(d, "isOpenCodeDirectoryTrusted")?])?, "access")? }
+    }
+    let project = c.get(f, "project")?
+    let action = c.cs_read(f, "action")?
+    if step == "scheduler" {
+        c.set(f, "scheduler", value)?
+        return c.cs_then(f, c.method(api, "list", [project])?, "tasks")?
+    }
+    if step == "tasks" { return c.lead_dict(["scheduler", "tasks"], [c.get(f, "scheduler")?, value])? }
+    if step == "created" { return c.cs_copy(value, ["task", "created"])? }
+    if step == "updated" { return c.lead_dict(["task", "updated"], [c.get(value, "task")?, c.boolean(true)])? }
+    if step == "deleted" { return c.lead_dict(["deleted", "tasks"], [c.boolean(true), value])? }
+    if step == "toggled" { return c.lead_dict(["task", "enabled"], [value, c.boolean(c.cs_true(value, "enabled")?)])? }
+    if action == "schedule.list" {
+        if hub && c.lead_truth(task)? { return c.lead_dict(["projectId", "taskId"], [project, task])? }
+        return c.cs_then(f, c.method(api, "status", [])?, "scheduler")?
+    }
+    if action == "schedule.update" && step != "existing" { return c.cs_then(f, c.method(api, "list", [project])?, "existing")? }
+    let data = c.null()
+    let based = c.null()
+    if step == "existing" {
+        for row in c.cs_items(value)? { if c.lead_same(c.get(row, "id")?, task)? { based = row
+            break } }
+        if c.cs_nil(based)? { return c.cs_error(d, "Scheduled task not found: ${c.text(task)?}", 404.0)? }
+        data = c.lead_invoke(d, "patchScheduledTask", [based, input])?
+    }
+    if action == "schedule.create" { data = c.lead_invoke(d, "buildScheduledTask", [input])? }
+    let disabled = c.get(input, "disabled")?
+    if action == "schedule.toggle" && !(core.napi.js_type(c.env, disabled)? is .Bool) { return c.cs_error(d, "disabled is required for schedule.toggle", 400.0)? }
+    let save = c.method(c.get(d, "agentTools")?, "hubSave", [c.get(f, "action")?, opts])?
+    if action == "schedule.run" { return c.method(api, "run", [project, task, save])? }
+    if action == "schedule.delete" { return c.cs_then(f, c.method(api, "remove", [project, task, save])?, "deleted")? }
+    if action == "schedule.toggle" { return c.cs_then(f, c.method(api, "setEnabled", [project, task, c.boolean(!c.lead_truth(disabled)?), save])?, "toggled")? }
+    if step == "existing" { save = c.cs_merge(c.lead_dict(["basedOn"], [based])?, save)? }
+    c.cs_then(f, c.method(api, "upsert", [project, data, save])?, if step == "existing" { "updated" } else { "created" })?
+}
+
+pub fn cs_next(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let step = c.cs_read(c.receiver(), "step")?
+    let f = c.get(c.receiver(), "frame")?
+    let d = c.get(f, "deps")?
+    let value = c.arg(0)
+    let action = c.cs_read(f, "action")?
+    if step == "remote" { return cs_remote(c, d, f)? }
+    if step == "local" {
+        if !c.lead_same(value, c.get(d, "NOT_REMOTE")?)? { return value }
+        return cs_local(c, d, f, action)?
+    }
+    if step == "models" { return c.lead_invoke(d, "modelPreferences", [value])? }
+    if step == "waitDirectory" { return c.cs_or(value, c.get(f, "directory")?)? }
+    if step == "notify" {
+        let body = c.get(value, "body")?
+        let status = c.get(value, "status")?
+        if !c.lead_same(status, c.number(200.0)?)? {
+            core.napi.js_throw(c.env, core.napi.js_new(c.env, c.get(d, "OpenChamberControlError")?, [c.get(body, "error")?, status])?)?
+        }
+        return body
+    }
+    if action.starts_with("browser.") { return cs_browser_next(c, d, f, step, value)? }
+    if action.starts_with("schedule.") { return cs_schedule(c, d, f, step, value)? }
+    if cs_one(["session.create", "session.send", "session.fork"], action) { return cs_session_next(c, d, f, step, value)? }
+    cs_read_next(c, d, f, step, value)?
+}
+
+pub fn cs_one(choices: [str], value: str) -> bool {
+    for item in choices { if item == value { return true } }
+    false
+}

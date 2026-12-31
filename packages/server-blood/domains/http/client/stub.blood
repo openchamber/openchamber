@@ -1,0 +1,677 @@
+/// Pure deterministic in-memory `http.Client` stub layer for offline tests.
+///
+/// Each `provide { Client.Stub(move config) }` allocates fresh isolated state initialized from
+/// `config` with its own [[next_client_issuer]] capability and enforces both issuer and per-slot
+/// generation checks on every `read_body` and `close_body`.
+namespace http
+
+/// How a `StubRoute` matches an incoming request's URL.
+@derive(std.Eq)
+pub enum StubMatch {
+    /// Matches the parsed request path (before `?`) exactly.
+    Exact { path: str },
+    /// Matches when the parsed request path (before `?`) starts with `prefix`.
+    Prefix { prefix: str },
+    /// Matches the parsed request target (`path` plus `?query` when present) exactly.
+    Target { target: str },
+    /// Matches the full raw `req.url` string exactly.
+    Url { url: str },
+    /// Matches any valid URL.
+    Any,
+}
+
+/// Planned outcome returned by a matched `StubRoute` or `ClientStubConfig.default_reply`.
+@derive(std.Eq)
+pub enum StubReply {
+    /// Succeeds at `open` with `status`, `headers`, and `body` streamed via `read_body`.
+    Ok {
+        status: u16,
+        headers: ClientHeaders = ClientHeaders.new(),
+        body: Vec<u8> = [],
+    },
+    /// Fails at `open` with `ClientError.Request` carrying the request's method and URL.
+    Err {
+        kind: RequestError,
+    },
+    /// Succeeds at `open` with `status` and `headers`, streams `prefix`, and then fails the
+    /// subsequent `read_body` call with `kind` (for testing mid-stream body failures).
+    BodyErr {
+        status: u16 = 200u16,
+        headers: ClientHeaders = ClientHeaders.new(),
+        prefix: Vec<u8> = [],
+        kind: RequestError,
+    },
+}
+
+/// One deterministic route evaluated in registration order by `Client.Stub`.
+/// `method: Option.None` matches any HTTP method.
+@derive(std.Eq)
+pub struct StubRoute {
+    pub method: Option<Method> = Option.None,
+    pub matcher: StubMatch,
+    pub reply: StubReply,
+}
+
+/// Builds a `StubRoute` returning a raw-byte `StubReply.Ok` for `method` and `matcher`.
+pub fn StubRoute.ok(
+    method: Method,
+    move matcher: StubMatch,
+    status: u16,
+    move headers: ClientHeaders,
+    move body: Vec<u8>,
+) -> StubRoute {
+    StubRoute {
+        method: Option.Some(method),
+        matcher,
+        reply: StubReply.Ok { status, headers, body },
+    }
+}
+
+/// Builds a `StubRoute` returning a UTF-8 text `StubReply.Ok` with empty headers.
+pub fn StubRoute.text(method: Method, move matcher: StubMatch, status: u16, body: str) -> StubRoute {
+    StubRoute {
+        method: Option.Some(method),
+        matcher,
+        reply: StubReply.Ok {
+            status,
+            headers: ClientHeaders.new(),
+            body: std.bytes.of_str(body),
+        },
+    }
+}
+
+/// Builds a `StubRoute` that fails `open` with `ClientError.Request` carrying `kind`.
+pub fn StubRoute.err(method: Method, move matcher: StubMatch, move kind: RequestError) -> StubRoute {
+    StubRoute {
+        method: Option.Some(method),
+        matcher,
+        reply: StubReply.Err { kind },
+    }
+}
+
+/// Builds a `StubRoute` matching any HTTP method on `matcher`.
+pub fn StubRoute.any(move matcher: StubMatch, move reply: StubReply) -> StubRoute {
+    StubRoute {
+        method: Option.None,
+        matcher,
+        reply,
+    }
+}
+
+/// Declarative configuration bundle passed to `provide { Client.Stub(move config) }`.
+@derive(std.Eq)
+pub struct ClientStubConfig {
+    pub routes: Vec<StubRoute> = [],
+    /// Maximum bytes yielded per `read_body` call (`0` yields up to the caller's `max_bytes`).
+    pub chunk_size: u64 = 0u64,
+    /// Optional fallback when no route matches (`None` fails with `RequestError.Transport`).
+    pub default_reply: Option<StubReply> = Option.None,
+}
+
+/// An empty `ClientStubConfig` with no routes, unbounded chunk reads, and no default reply.
+pub fn ClientStubConfig.empty() -> ClientStubConfig {
+    ClientStubConfig {}
+}
+
+/// Appends `route` to `config`.
+pub fn ClientStubConfig.with_route(move config: ClientStubConfig, move route: StubRoute) -> ClientStubConfig {
+    let ClientStubConfig { routes, chunk_size, default_reply } = move config
+    routes.push(move route)
+    ClientStubConfig { routes, chunk_size, default_reply }
+}
+
+/// Sets the per-`read_body` chunk ceiling on `config` (`0` disables artificial chunking).
+pub fn ClientStubConfig.with_chunk_size(move config: ClientStubConfig, chunk_size: u64) -> ClientStubConfig {
+    let ClientStubConfig { routes, chunk_size: _, default_reply } = move config
+    ClientStubConfig { routes, chunk_size, default_reply }
+}
+
+/// Sets the fallback reply used when no route matches in `config`.
+pub fn ClientStubConfig.with_default_reply(move config: ClientStubConfig, move reply: StubReply) -> ClientStubConfig {
+    let ClientStubConfig { routes, chunk_size, default_reply: _ } = move config
+    ClientStubConfig { routes, chunk_size, default_reply: Option.Some(move reply) }
+}
+
+/// Control and inspection service paired with `Client.Stub` inside `provide { Client.Stub(move config) }`.
+/// Synchronized by `Client.Stub`'s internal mutex so concurrent worker tasks and wrapper layers can share it.
+pub shareable service ClientStubCtrl {
+    /// Appends one route to the active stub's routing table.
+    fn add_route(route: StubRoute);
+    /// Removes all registered routes and resets `default_reply` to `None`.
+    fn clear_routes();
+    /// Caps bytes returned per `read_body` call (`0` disables the cap).
+    fn set_chunk_size(bytes: u64);
+    /// Sets or clears the fallback reply for unmatched valid URLs.
+    fn set_default_reply(reply: Option<StubReply>);
+    /// Returns cloned copies of all requests passed to `Client.open`, in call order.
+    fn requests() -> Vec<ClientRequest>;
+    /// Number of requests passed to `Client.open` since creation or `clear_requests`.
+    fn request_count() -> u64;
+    /// Clears the recorded request log.
+    fn clear_requests();
+    /// Number of response body handles currently open under this stub instance.
+    fn open_body_count() -> u64;
+    /// The unique non-zero issuer ID minted for this stub instance.
+    fn issuer_id() -> u64;
+}
+
+/// Registers a UTF-8 text route for `method` and `matcher`.
+pub fn ClientStubCtrl.on(method: Method, move matcher: StubMatch, status: u16, body: str) needs { ClientStubCtrl } {
+    let route: StubRoute = StubRoute.text(method, move matcher, status, body)
+    ClientStubCtrl.add_route(route)
+}
+
+/// Registers a raw-byte route with empty headers for `method` and `matcher`.
+pub fn ClientStubCtrl.on_bytes(
+    method: Method,
+    move matcher: StubMatch,
+    status: u16,
+    move body: Vec<u8>,
+) needs { ClientStubCtrl } {
+    let route: StubRoute = StubRoute.ok(method, move matcher, status, ClientHeaders.new(), move body)
+    ClientStubCtrl.add_route(route)
+}
+
+/// Registers an exact-path `GET` text route.
+pub fn ClientStubCtrl.on_get(path: str, status: u16, body: str) needs { ClientStubCtrl } {
+    ClientStubCtrl.on(Method.Get, StubMatch.Exact { path: path.clone() }, status, body)
+}
+
+/// Registers an exact-path `POST` text route.
+pub fn ClientStubCtrl.on_post(path: str, status: u16, body: str) needs { ClientStubCtrl } {
+    ClientStubCtrl.on(Method.Post, StubMatch.Exact { path: path.clone() }, status, body)
+}
+
+/// Registers an exact-path `PUT` text route.
+pub fn ClientStubCtrl.on_put(path: str, status: u16, body: str) needs { ClientStubCtrl } {
+    ClientStubCtrl.on(Method.Put, StubMatch.Exact { path: path.clone() }, status, body)
+}
+
+/// Registers an exact-path `PATCH` text route.
+pub fn ClientStubCtrl.on_patch(path: str, status: u16, body: str) needs { ClientStubCtrl } {
+    ClientStubCtrl.on(Method.Patch, StubMatch.Exact { path: path.clone() }, status, body)
+}
+
+/// Registers an exact-path `DELETE` text route.
+pub fn ClientStubCtrl.on_delete(path: str, status: u16, body: str) needs { ClientStubCtrl } {
+    ClientStubCtrl.on(Method.Delete, StubMatch.Exact { path: path.clone() }, status, body)
+}
+
+/// Registers an exact-path `HEAD` route with an empty body.
+pub fn ClientStubCtrl.on_head(path: str, status: u16) needs { ClientStubCtrl } {
+    ClientStubCtrl.on(Method.Head, StubMatch.Exact { path: path.clone() }, status, "")
+}
+
+/// Registers an exact-path route for `method` with `value` JSON-encoded as the response body and
+/// `Content-Type: application/json`.
+pub fn ClientStubCtrl.on_json<T: std.Json>(method: Method, path: str, status: u16, value: T) needs { ClientStubCtrl } {
+    let headers: ClientHeaders = ClientHeaders.new()
+    headers.set("Content-Type", "application/json") ?? ()
+    let encoded: str = std.json.encode<T>(value)
+    let body: Vec<u8> = std.bytes.of_str(encoded)
+    let route: StubRoute = StubRoute.ok(method, StubMatch.Exact { path: path.clone() }, status, move headers, move body)
+    ClientStubCtrl.add_route(route)
+}
+
+/// Registers a route that fails `Client.open` with `kind`.
+pub fn ClientStubCtrl.on_error(method: Method, move matcher: StubMatch, move kind: RequestError) needs { ClientStubCtrl } {
+    let route: StubRoute = StubRoute.err(method, move matcher, move kind)
+    ClientStubCtrl.add_route(route)
+}
+
+priv struct StubBodySlot {
+    priv live: bool,
+    priv gen: u32,
+    priv method: Method,
+    priv url: str,
+    priv body: Vec<u8>,
+    priv cursor: u64,
+    priv body_err: Option<RequestError>,
+}
+
+priv struct ClientStubState {
+    priv cap: BodyMintCap,
+    priv routes: Vec<StubRoute>,
+    priv chunk_size: u64,
+    priv default_reply: Option<StubReply>,
+    priv recorded: Vec<ClientRequest>,
+    priv slots: Vec<StubBodySlot>,
+    priv free_list: Vec<u32>,
+    priv open_count: u64,
+}
+
+priv struct StubOpenOk {
+    priv status: u16,
+    priv headers: ClientHeaders,
+    priv cap: BodyMintCap,
+    priv slot: u32,
+    priv gen: u32,
+}
+
+priv fn stub_state_new(move config: ClientStubConfig) -> ClientStubState {
+    let ClientStubConfig { routes, chunk_size, default_reply } = move config
+    ClientStubState {
+        cap: next_client_issuer(),
+        routes,
+        chunk_size,
+        default_reply,
+        recorded: [],
+        slots: [],
+        free_list: [],
+        open_count: 0u64,
+    }
+}
+
+priv fn stub_store_new(move config: ClientStubConfig) -> std.sync.Shared<std.sync.Mutex<ClientStubState>> {
+    std.sync.Shared.new_mutex<ClientStubState>(stub_state_new(move config))
+}
+
+priv fn stub_cap(store: std.sync.Shared<std.sync.Mutex<ClientStubState>>) -> BodyMintCap {
+    std.sync.Shared.with_mutex<ClientStubState, BodyMintCap>(store, |mut st: ClientStubState| -> BodyMintCap { st.cap })
+}
+
+priv fn stub_extract_target(url: str) -> Option<str> {
+    if url.len() > 0u64 && url.byte(0u64) == '/' {
+        return .Some(url.clone())
+    }
+    try {
+        let parsed: Url = http.parse_url(url)?
+        Option.Some(move parsed.target)
+    } catch {
+        BadUrl { .. } => Option.None,
+    }
+}
+
+priv fn stub_path_without_query(target: str) -> view str {
+    let n: u64 = target.len()
+    for i in 0..n {
+        if target.byte(i) == '?' {
+            if i == 0u64 {
+                return ""
+            }
+            return target[0..i]
+        }
+    }
+    target
+}
+
+priv fn stub_route_matches(route: StubRoute, method: Method, url: str, target: str, path: view str) -> bool {
+    let method_ok: bool = match route.method {
+        .None => true,
+        .Some(want) => want == method,
+    }
+    if !method_ok {
+        return false
+    }
+    match route.matcher {
+        StubMatch.Exact { path: want } => path == want,
+        StubMatch.Prefix { prefix } => path.starts_with(prefix),
+        StubMatch.Target { target: want } => target == want,
+        StubMatch.Url { url: want } => url == want,
+        StubMatch.Any => true,
+    }
+}
+
+priv fn stub_alloc_slot(
+    mut st: ClientStubState,
+    method: Method,
+    url: str,
+    move body: Vec<u8>,
+    move body_err: Option<RequestError>,
+) -> Option<(BodyMintCap, u32, u32)> {
+    let reused: Option<u32> = if st.free_list.len() > 0u64 {
+        try {
+            Option.Some(st.free_list.pop()?)
+        } catch {
+            NotFound {} => Option.None,
+        }
+    } else {
+        Option.None
+    }
+    let (slot_u32, gen, reuse): (u32, u32, bool) = match reused {
+        .Some(s) => (s, st.slots[s.to_u64()].gen, true),
+        .None => {
+            let idx: u64 = st.slots.len()
+            if idx >= std.u32.MAX.to_u64() {
+                return .None
+            }
+            (idx.to_u32(), 1u32, false)
+        },
+    }
+    let entry: StubBodySlot = StubBodySlot {
+        live: true,
+        gen,
+        method,
+        url: url.clone(),
+        body,
+        cursor: 0u64,
+        body_err,
+    }
+    if reuse {
+        st.slots.set(slot_u32.to_u64(), move entry) ?? ()
+    } else {
+        st.slots.push(move entry)
+    }
+    st.open_count += 1u64
+    Option.Some((st.cap, slot_u32, gen))
+}
+
+priv fn stub_open_slot_result(
+    mut st: ClientStubState,
+    req: ClientRequest,
+    status: u16,
+    move headers: ClientHeaders,
+    move body: Vec<u8>,
+    move body_err: Option<RequestError>,
+) -> Result<StubOpenOk, ClientError> {
+    match stub_alloc_slot(mut st, req.method, req.url, move body, move body_err) {
+        .Some((cap, slot, gen)) => Result<StubOpenOk, ClientError>.Ok {
+            value: StubOpenOk { status, headers, cap, slot, gen },
+        },
+        .None => Result<StubOpenOk, ClientError>.Err {
+            error: ClientError.Request {
+                method: req.method,
+                url: req.url.clone(),
+                kind: RequestError.Transport { detail: "stub body slot table exhausted" },
+            },
+        },
+    }
+}
+
+priv fn stub_open_locked(mut st: ClientStubState, req: ClientRequest) -> Result<StubOpenOk, ClientError> {
+    st.recorded.push(req.clone())
+    let target: str = match stub_extract_target(req.url) {
+        .Some(t) => t,
+        .None => return Result<StubOpenOk, ClientError>.Err {
+            error: ClientError.Request {
+                method: req.method,
+                url: req.url.clone(),
+                kind: RequestError.InvalidUrl { detail: "URL must be http(s)://... or start with /" },
+            },
+        },
+    }
+    let path: view str = stub_path_without_query(target)
+    let matched: Option<StubReply> = .None
+    for i in 0..st.routes.len() {
+        if stub_route_matches(st.routes[i], req.method, req.url, target, path) {
+            matched = Option.Some(st.routes[i].reply.clone())
+            break
+        }
+    }
+    let reply: StubReply = match matched {
+        .Some(r) => r,
+        .None => match st.default_reply.clone() {
+            .Some(r) => r,
+            .None => return Result<StubOpenOk, ClientError>.Err {
+                error: ClientError.Request {
+                    method: req.method,
+                    url: req.url.clone(),
+                    kind: RequestError.Transport { detail: "no stub route matched" },
+                },
+            },
+        },
+    }
+    match reply {
+        StubReply.Err { kind } => Result<StubOpenOk, ClientError>.Err {
+            error: ClientError.Request {
+                method: req.method,
+                url: req.url.clone(),
+                kind,
+            },
+        },
+        StubReply.Ok { status, headers, body } => {
+            stub_open_slot_result(mut st, req, status, move headers, move body, Option.None)
+        },
+        StubReply.BodyErr { status, headers, prefix, kind } => {
+            stub_open_slot_result(mut st, req, status, move headers, move prefix, Option.Some(kind))
+        },
+    }
+}
+
+priv fn stub_resolve_slot(
+    st: ClientStubState,
+    issuer: u64,
+    slot: u32,
+    gen: u32,
+) -> Result<u64, ClientError> {
+    if issuer == 0u64 || issuer != st.cap.id() {
+        return Result<u64, ClientError>.Err {
+            error: invalid_body_handle_error(Method.Get, "", "body handle belongs to a different http.Client provider"),
+        }
+    }
+    let idx: u64 = slot.to_u64()
+    if idx >= st.slots.len() || !st.slots[idx].live || st.slots[idx].gen != gen {
+        return Result<u64, ClientError>.Err {
+            error: invalid_body_handle_error(Method.Get, "", "body handle is invalid or already closed"),
+        }
+    }
+    Result<u64, ClientError>.Ok { value: idx }
+}
+
+priv fn stub_read_locked(
+    mut st: ClientStubState,
+    issuer: u64,
+    slot: u32,
+    gen: u32,
+    max_bytes: u64,
+) -> Result<ClientBodyChunk, ClientError> {
+    let idx: u64 = match stub_resolve_slot(st, issuer, slot, gen) {
+        .Ok(i) => i,
+        .Err(error) => return Result<ClientBodyChunk, ClientError>.Err { error },
+    }
+    let cap: u64 = if st.chunk_size > 0u64 && st.chunk_size < max_bytes { st.chunk_size } else { max_bytes }
+    let total: u64 = st.slots[idx].body.len()
+    let cur: u64 = st.slots[idx].cursor
+    let rem: u64 = if cur < total { total - cur } else { 0u64 }
+    let take: u64 = if cap < rem { cap } else { rem }
+    if take > 0u64 {
+        let data: Vec<u8> = Vec.with_capacity_u8(take)
+        data.push_bytes(st.slots[idx].body.view_of()[cur..cur + take])
+        let next_cur: u64 = cur + take
+        st.slots[idx].cursor = next_cur
+        let done: bool = next_cur >= total && !st.slots[idx].body_err.is_some()
+        return Result<ClientBodyChunk, ClientError>.Ok {
+            value: ClientBodyChunk { data, done },
+        }
+    }
+    if cur >= total {
+        match st.slots[idx].body_err.clone() {
+            .Some(kind) => Result<ClientBodyChunk, ClientError>.Err {
+                error: ClientError.Request {
+                    method: st.slots[idx].method,
+                    url: st.slots[idx].url.clone(),
+                    kind,
+                },
+            },
+            .None => Result<ClientBodyChunk, ClientError>.Ok {
+                value: ClientBodyChunk { data: [], done: true },
+            },
+        }
+    } else {
+        Result<ClientBodyChunk, ClientError>.Ok {
+            value: ClientBodyChunk { data: [], done: false },
+        }
+    }
+}
+
+priv fn stub_close_locked(mut st: ClientStubState, issuer: u64, slot: u32, gen: u32) -> Option<ClientError> {
+    let idx: u64 = match stub_resolve_slot(st, issuer, slot, gen) {
+        .Ok(i) => i,
+        .Err(error) => return .Some(error),
+    }
+    let next_gen: u32 = if st.slots[idx].gen == std.u32.MAX { 1u32 } else { st.slots[idx].gen + 1u32 }
+    let cleared: StubBodySlot = StubBodySlot {
+        live: false,
+        gen: next_gen,
+        method: Method.Get,
+        url: "",
+        body: [],
+        cursor: 0u64,
+        body_err: Option.None,
+    }
+    st.slots.set(idx, move cleared) ?? ()
+    st.free_list.push(slot)
+    if st.open_count > 0u64 {
+        st.open_count -= 1u64
+    }
+    .None
+}
+
+priv fn stub_open(
+    store: std.sync.Shared<std.sync.Mutex<ClientStubState>>,
+    req: ClientRequest,
+) -> OpenedResponse fails { ClientError } {
+    let outcome: Result<StubOpenOk, ClientError> = Result<StubOpenOk, ClientError>.Err {
+        error: invalid_body_handle_error(req.method, req.url, "stub open did not run"),
+    }
+    std.sync.Shared.with_mutex<ClientStubState, ()>(store, |mut st: ClientStubState| {
+        outcome = stub_open_locked(mut st, req)
+    })
+    match outcome {
+        .Ok(value) => {
+            let StubOpenOk { status, headers, cap, slot, gen } = move value
+            OpenedResponse.new(status, move headers, BodyHandle.mint(cap, slot, gen))
+        },
+        .Err(error) => fail error,
+    }
+}
+
+priv fn stub_read(
+    store: std.sync.Shared<std.sync.Mutex<ClientStubState>>,
+    issuer: u64,
+    slot: u32,
+    gen: u32,
+    max_bytes: u64,
+) -> ClientBodyChunk fails { ClientError } {
+    let outcome: Result<ClientBodyChunk, ClientError> = Result<ClientBodyChunk, ClientError>.Ok {
+        value: ClientBodyChunk { data: [], done: true },
+    }
+    std.sync.Shared.with_mutex<ClientStubState, ()>(store, |mut st: ClientStubState| {
+        outcome = stub_read_locked(mut st, issuer, slot, gen, max_bytes)
+    })
+    match outcome {
+        .Ok(value) => value,
+        .Err(error) => fail error,
+    }
+}
+
+priv fn stub_close(
+    store: std.sync.Shared<std.sync.Mutex<ClientStubState>>,
+    cap: BodyMintCap,
+    move handle: BodyHandle,
+) fails { ClientError } {
+    let .Some((slot, gen)) = BodyHandle.unpack(cap, move handle) else {
+        fail invalid_body_handle_error(Method.Get, "", "body handle belongs to a different http.Client provider")
+    }
+    let err_opt: Option<ClientError> = .None
+    std.sync.Shared.with_mutex<ClientStubState, ()>(store, |mut st: ClientStubState| {
+        err_opt = stub_close_locked(mut st, cap.id(), slot, gen)
+    })
+    match err_opt {
+        .None => (),
+        .Some(err) => fail err,
+    }
+}
+
+priv fn stub_execute_one(
+    store: std.sync.Shared<std.sync.Mutex<ClientStubState>>,
+    cap: BodyMintCap,
+    req: ClientRequest,
+    kept_bytes: u64,
+) -> ClientResponse fails { ClientError } {
+    let opened: OpenedResponse = stub_open(store, req)?
+    client_batch_drain_opened(
+        req,
+        move opened,
+        kept_bytes,
+        |slot, gen, ask| try stub_read(store, cap.id(), slot, gen, ask),
+        |move body| { stub_close(store, cap, move body) ?? () },
+    )?
+}
+
+/// Runs the batch one request at a time, so routes match and `requests()` records in input order.
+priv fn stub_execute_all(
+    store: std.sync.Shared<std.sync.Mutex<ClientStubState>>,
+    reqs: [ClientRequest],
+) -> Vec<Result<ClientResponse, ClientError>> {
+    let cap: BodyMintCap = stub_cap(store)
+    client_batch_run_seq(reqs, |req, kept_bytes| try stub_execute_one(store, cap, req, kept_bytes))
+}
+
+/// Deterministic in-memory `http.Client` and `ClientStubCtrl` layer.
+/// Each `provide { Client.Stub(move config) }` creates isolated state synchronized behind a single
+/// mutex and initialized from `config` with a unique non-zero issuer ID, safe to share across
+/// concurrent worker tasks and released automatically when the `provide` scope exits.
+pub layer http.Client.Stub(move config: ClientStubConfig): Client, ClientStubCtrl {
+    let store: std.sync.Shared<std.sync.Mutex<ClientStubState>> = stub_store_new(move config)
+
+    fn open(req: ClientRequest) -> OpenedResponse fails { ClientError } {
+        stub_open(store, req)?
+    }
+    fn read_body(mut handle: BodyHandle, max_bytes: u64) -> ClientBodyChunk fails { ClientError } {
+        let cap: BodyMintCap = stub_cap(store)
+        let .Some((slot, gen)) = BodyHandle.parts(cap, handle) else {
+            fail invalid_body_handle_error(Method.Get, "", "body handle belongs to a different http.Client provider")
+        }
+        stub_read(store, cap.id(), slot, gen, max_bytes)?
+    }
+    fn close_body(move handle: BodyHandle) fails { ClientError } {
+        let cap: BodyMintCap = stub_cap(store)
+        stub_close(store, cap, move handle)?
+    }
+    fn execute_all(reqs: [ClientRequest], max_in_flight: u64) -> Vec<Result<ClientResponse, ClientError>> {
+        let _ = max_in_flight
+        stub_execute_all(store, reqs)
+    }
+
+    fn add_route(route: StubRoute) {
+        std.sync.Shared.with_mutex<ClientStubState, ()>(store, |mut st: ClientStubState| {
+            st.routes.push(route.clone())
+        })
+    }
+    fn clear_routes() {
+        std.sync.Shared.with_mutex<ClientStubState, ()>(store, |mut st: ClientStubState| {
+            st.routes.clear()
+            st.default_reply = Option.None
+        })
+    }
+    fn set_chunk_size(bytes: u64) {
+        std.sync.Shared.with_mutex<ClientStubState, ()>(store, |mut st: ClientStubState| {
+            st.chunk_size = bytes
+        })
+    }
+    fn set_default_reply(reply: Option<StubReply>) {
+        std.sync.Shared.with_mutex<ClientStubState, ()>(store, |mut st: ClientStubState| {
+            st.default_reply = reply.clone()
+        })
+    }
+    fn requests() -> Vec<ClientRequest> {
+        let out: Vec<ClientRequest> = []
+        std.sync.Shared.with_mutex<ClientStubState, ()>(store, |mut st: ClientStubState| {
+            for i in 0..st.recorded.len() {
+                out.push(st.recorded[i].clone())
+            }
+        })
+        out
+    }
+    fn request_count() -> u64 {
+        std.sync.Shared.with_mutex<ClientStubState, u64>(store, |mut st: ClientStubState| -> u64 {
+            st.recorded.len()
+        })
+    }
+    fn clear_requests() {
+        std.sync.Shared.with_mutex<ClientStubState, ()>(store, |mut st: ClientStubState| {
+            st.recorded.clear()
+        })
+    }
+    fn open_body_count() -> u64 {
+        std.sync.Shared.with_mutex<ClientStubState, u64>(store, |mut st: ClientStubState| -> u64 {
+            st.open_count
+        })
+    }
+    fn issuer_id() -> u64 {
+        std.sync.Shared.with_mutex<ClientStubState, u64>(store, |mut st: ClientStubState| -> u64 {
+            st.cap.id()
+        })
+    }
+}

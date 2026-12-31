@@ -1,0 +1,77 @@
+namespace core
+
+pub fn guest_plugin_delivery(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(0)
+    if !core.napi.js_truthy(c.env, c.get(options, "external")?)? {
+        return c.string(if core.napi.js_truthy(c.env, c.get(options, "ownsConfigFile")?)? { "file" } else { "restart" })?
+    }
+    let origin = c.get(options, "origin")?
+    if !core.napi.js_truthy(c.env, origin)? { return c.string("none")? }
+    let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [origin])?
+    if core.napi.js_truthy(c.env, url)? {
+        let host = c.method(c.get(url, "hostname")?, "toLowerCase", [])?
+        if remote_test(c, host, r"^(?:localhost|127\.0\.0\.1|::1|\[::1\])$")? { return c.string("none")? }
+    }
+    c.string("remote")?
+}
+
+priv fn plugin_export_file(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? == .Text { return value }
+    if core.napi.js_type(c.env, value)? != .Object { return c.null() }
+    let keys = store_keys(c, value)?
+    for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+        let key = c.text(core.napi.js_at(c.env, keys, i.to_u32())?)?
+        if key != "bun" && key != "node" && key != "import" && key != "default" { continue }
+        let file = plugin_export_file(c, c.get(value, key)?)?
+        if core.napi.js_truthy(c.env, file)? { return file }
+    }
+    c.null()
+}
+
+pub fn guest_plugin_entries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let manifest = c.arg(0)
+    let items: Vec<u64> = []
+    let exports = spaces_optional(c, manifest, "exports")?
+    if core.napi.js_type(c.env, spaces_optional(c, manifest, "name")?)? != .Text || core.napi.js_type(c.env, exports)? == .Undefined {
+        for stem in ["server", "index"] {
+            for ext in ["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"] {
+                items.push(c.string("${stem}.${ext}")?)
+            }
+        }
+    } else {
+        let keyed = false
+        if core.napi.js_type(c.env, exports)? == .Object {
+            let keys = store_keys(c, exports)?
+            for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+                if remote_test(c, core.napi.js_at(c.env, keys, i.to_u32())?, r"^\.")? { keyed = true }
+            }
+        }
+        if keyed {
+            for key in ["./server", "."] {
+                let file = plugin_export_file(c, c.get(exports, key)?)?
+                if core.napi.js_truthy(c.env, file)? { items.push(file) }
+            }
+        } else {
+            let file = plugin_export_file(c, exports)?
+            if core.napi.js_truthy(c.env, file)? { items.push(file) }
+        }
+    }
+    core.napi.js_list(c.env, items)?
+}
+
+pub fn guest_pin_owners(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owners = c.arg(0)
+    let claims = c.arg(1)
+    let entries = c.method(core.napi.js_global(c.env, "Object")?, "values", [owners])?
+    let reserved = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [entries])?
+    let pairs = c.method(core.napi.js_global(c.env, "Array")?, "from", [claims])?
+    for i in 0..core.napi.js_len(c.env, pairs)?.to_u64() {
+        let row = core.napi.js_at(c.env, pairs, i.to_u32())?
+        let id = core.napi.js_at(c.env, row, 0)?
+        let roots = core.napi.js_at(c.env, row, 1)?
+        if core.napi.js_len(c.env, roots)? != 1 || core.napi.js_is_true(c.env, c.method(reserved, "has", [id])?)? { continue }
+        let root = core.napi.js_at(c.env, roots, 0)?
+        if core.napi.js_truthy(c.env, root)? { c.set(owners, c.text(root)?, id)? }
+    }
+    c.boolean(core.napi.js_len(c.env, store_keys(c, owners)?)? > core.napi.js_len(c.env, store_keys(c, c.arg(2))?)?)
+}

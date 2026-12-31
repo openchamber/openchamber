@@ -1,0 +1,7 @@
+quota.credit quota_credit call
+quota.envelope quota_envelope call
+quota.amounts quota_amounts call
+quota.gift quota_gift call
+quota.team quota_team call
+quota.scope quota_scope call
+quota.zhipuKey quota_zhipu_key call

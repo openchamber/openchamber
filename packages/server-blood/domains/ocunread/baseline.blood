@@ -1,0 +1,67 @@
+namespace ocunread
+
+@derive(Eq, Copy)
+pub enum Status { Stored, Volatile, Corrupt, Retry }
+
+@derive(Eq, Copy)
+pub struct Reading {
+    pub since: Option<u64>,
+    pub status: Status,
+}
+
+pub struct Baseline {
+    priv dir: str,
+    priv cached: Option<Reading>,
+}
+
+pub fn Baseline.new(data_dir: str) -> Baseline {
+    Baseline { dir: data_dir.clone(), cached: .None }
+}
+
+priv fn timestamp(n: f64) -> Option<u64> {
+    if n < 0.0 || n > 9007199254740991.0 || n.to_u64().to_f64() != n { return .None }
+    .Some(n.to_u64())
+}
+
+priv fn stored(bytes: [u8]) -> Option<u64> {
+    let doc = std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { max_depth: bytes.len() }) catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let fields = root.fields()
+    let since: Option<u64> = .None
+    while fields.next(root) is .Some(field) {
+        if field.key_str() == "since" {
+            let value = std.json.Value.parse_bytes(field.value.raw_bytes()) ?? .Null
+            since = timestamp(value.as_f64() ?? 0.0)
+        }
+    }
+    if since == .Some(0) { return .None }
+    since
+}
+
+priv fn load(dir: str, now_ms: u64) -> Reading needs { std.sys.Fs } {
+    let retry = Reading { status: .Retry, since: .None }
+    if !ocdirlock.accepted(dir) { return retry }
+    let path = std.path.join(dir, "sessions-unread.json")
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            if now_ms == 0 || now_ms > 9007199254740991 { return retry }
+            let saved = (try std.sys.Fs.make_dir_all(dir)).is_ok() &&
+                (try std.sys.write_text(path, "{\"since\":$now_ms}")).is_ok()
+            return Reading { status: if saved { .Stored } else { .Volatile }, since: .Some(now_ms) }
+        },
+        std.sys.IoError { .. } => return retry,
+    }
+    let since = stored(bytes.view_of())
+    Reading { status: if since.is_some() { .Stored } else { .Corrupt }, since }
+}
+
+/// One serialized owner per private profile. Retry only transient read failures.
+pub fn Baseline.get(mut b: Baseline, now_ms: u64) -> Reading needs { std.sys.Fs } {
+    if b.cached is .Some(value) { return value }
+    let result = load(b.dir, now_ms)
+    if result.status != .Retry { b.cached = .Some(result) }
+    result
+}

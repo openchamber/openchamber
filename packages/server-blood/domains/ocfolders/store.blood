@@ -1,0 +1,78 @@
+namespace ocfolders
+
+priv fn filename(dir: str) -> str {
+    std.path.join(dir, "sessions-directories.json")
+}
+
+priv fn empty() -> State fails { Error } {
+    state(r#"{"version":1,"foldersMap":{},"collapsedFolderIds":[],"updatedAt":0}"#)?
+}
+
+priv fn load(dir: str, repair: bool) -> Option<State> needs { std.sys.Fs } fails { Error } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(filename(dir), std.u64.MAX) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        std.sys.IoError { .. } => { fail .Io },
+    }
+    let text = bytes.to_str() catch { std.Malformed { .. } => { fail .Corrupt } }
+    if (try state(text)) is .Ok(parsed) { return .Some(parsed) }
+    if repair {
+        // A valid document outside the native decoder's limits is not a
+        // broken file. A legacy merge must not silently replace it.
+        if (try std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: text.len() })) is .Ok(_) {
+            if (try validate_text(text)).is_err() { fail .Corrupt }
+        }
+        return .None
+    }
+    fail .Corrupt
+}
+
+pub fn read(data_dir: str) -> Snapshot needs { std.sys.Fs } fails { Error } {
+    let .Some(s) = load(data_dir, false)? else {
+        return Snapshot { exists: false, changed: false, json: r#"{"version":1}"# }
+    }
+    if s.revision <= 0.0 { fail .Corrupt }
+    Snapshot { exists: true, changed: false, json: std.json.encode(s.fields) }
+}
+
+priv fn pretty(text: str) -> str fails { Error } {
+    std.json.format_pretty(text) catch { std.json.Bad { .. } => { fail .Invalid } }
+}
+
+priv fn save(dir: str, mut s: State, patch: bool, changed: bool) -> Snapshot needs { std.sys.Fs } fails { Error } {
+    let folders = map_value(s)
+    s.fields.insert("foldersMap", move folders)
+    s.fields.insert("collapsedFolderIds", value(s.collapsed))
+    s.fields.insert("deletedFolderIds", value(s.deleted))
+    s.fields.insert("updatedAt", value(s.revision))
+    if patch {
+        s.fields.insert("removedMemberIds", value(s.removed))
+        if s.fields.contains("folderOrder") { s.fields.insert("folderOrder", value(s.order)) }
+    }
+    let json = std.json.encode(s.fields)
+    if patch && json.len() > 4194304 { fail .TooLarge }
+    let output = pretty(json)?
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => { fail .Io } }
+    std.sys.write_text(filename(dir), output) catch { std.sys.IoError { .. } => { fail .Io } }
+    Snapshot { exists: true, changed, json }
+}
+
+/// Serialize read-modify-write calls for each private data directory.
+pub fn apply(data_dir: str, batch: Batch, now_ms: u64, retained: Vec<str>) -> Snapshot needs { std.sys.Fs } fails { Error } {
+    let current = load(data_dir, false)?
+    let exists = current.is_some()
+    let s = current ?? empty()?
+    if !apply_batch(mut s, batch, retained, now_ms.to_f64()) {
+        return Snapshot { exists, changed: false, json: std.json.encode(s.fields) }
+    }
+    save(data_dir, mut s, true, true)?
+}
+
+/// Only a validated whole copy can repair malformed data.
+pub fn merge(data_dir: str, body: str, now_ms: u64) -> Snapshot needs { std.sys.Fs } fails { Error } {
+    let incoming = state(body)?
+    if pretty(body)?.len() > 4194304 { fail .TooLarge }
+    if incoming.revision <= 0.0 { fail .Invalid }
+    let s = load(data_dir, true)? ?? empty()?
+    let changed = merge_copy(mut s, incoming, now_ms.to_f64())
+    save(data_dir, mut s, false, changed)?
+}

@@ -1,0 +1,124 @@
+namespace server
+
+test "managed Core plugin uses the current role, protects other sessions and routes peer messages" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("oc-lead-policy")?
+        defer home.close_quiet()
+        let setup = r###"
+import assert from 'node:assert/strict'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { createHmac } from 'node:crypto'
+const entries = {}, initialSecret = false, initialWorkflow = false, usageEnabled = false, renderEnabled = false, terminalEnabled = true
+const profilePath = '.', actions = ['session.messages','session.status','session.send','squad.status','squad.message','squad.knowledge','projects.list']
+const frames = []
+const peer = createServer(socket => {
+  createInterface({input:socket}).on('line', line => {
+    const frame = JSON.parse(line)
+    if (frame.hello) return socket.write(JSON.stringify({hello:createHmac('sha256',
+      JSON.parse(readFileSync('openchamber-tools.json')).key).update(frame.hello).digest('hex')})+'\n')
+    if (frame.input) frames.push(frame.input)
+    if (frame.leadCompaction) {
+      const summary = frame.sessionID === 'ses_slept' ? 'Open cards' : null
+      return socket.write(JSON.stringify({summary}) + '\n')
+    }
+    socket.write('{"ok":false,"error":{"message":"Nothing was saved."}}\n')
+  })
+})
+peer.listen(0,'127.0.0.1')
+await once(peer,'listening')
+const channel = {host:'127.0.0.1',port:peer.address().port}
+"###
+        let verify = r###"
+const session = {metadata:{}}
+const link = {kind:'operator-child',parentID:'ses_owner'}
+const hooks = {}, tools = {}
+let evaluate
+await globalThis[Symbol.for('openchamber.managed.setup')]({
+  session: {get: async ({sessionID}) => sessionID === 'ses_owned' ? {metadata:{openchamber:link}} : {data:session},
+    hook: (name, fn) => { hooks[name] = fn }},
+  tool: {transform: fn => fn({add: t => { tools[t.name] = t }})},
+  permission: {hook: (name, fn) => { assert.equal(name,'evaluate'); evaluate = fn }}
+})
+const check = async (action, resource, body) => {
+  const event = {sessionID:'ses_a',effect:'allow',action,resources:[resource],metadata:{input:{body}}}
+  await evaluate(event)
+  return event.effect
+}
+const creation = [['opencode_session_create','/repo'],['opencode_session_fork','ses_a'],
+  ['opencode_api','POST /api/session'],['opencode_api','POST /api/session/ses_a/fork']]
+for (const [lead, child] of [[false,false],[true,false],[true,true]]) {
+  session.parentID = child ? 'ses_parent' : null
+  session.metadata = lead ? {openchamber:{lead:{at:1}}} : {}
+  for (const [action, resource] of creation) {
+    const protectedFork = action === 'opencode_api' && lead && resource.endsWith('/fork')
+    assert.equal(await check(action,resource), (lead && !child || protectedFork) ? 'deny' : 'allow')
+  }
+  for (const name of ['context','compaction','generate']) {
+    const draft = {sessionID:'ses_a',tools:{opencode_session_create:{},opencode_session_fork:{},openchamber_report:{}}}
+    await hooks[name](draft)
+    assert.equal(!!draft.tools.opencode_session_create,!lead || child)
+    assert.equal(!!draft.tools.opencode_session_fork,!lead || child)
+    assert.equal(!!draft.tools.openchamber_report,!child)
+  }
+}
+for (const [name, sessionID, summary] of [['compaction','ses_slept','Open cards'],['compaction','ses_a',undefined],['context','ses_slept',undefined]]) {
+  const draft = {sessionID}
+  await hooks[name](draft)
+  assert.equal(draft.result?.summary,summary)
+}
+const decided = {sessionID:'ses_slept',result:{summary:'Another plugin'}}
+await hooks.compaction(decided)
+assert.equal(decided.result.summary,'Another plugin')
+session.parentID = null
+session.metadata = {openchamber:{kind:'workflow-agent',poolId:'pool_test',poolFence:'current'}}
+const draft = {sessionID:'ses_a',tools:{openchamber_report:{},openchamber:{},opencode_worktree_remove:{}}}
+await hooks.context(draft)
+assert.equal(draft.tools.opencode_worktree_remove,undefined)
+assert.deepEqual(draft.tools.openchamber.input.properties.action.enum,
+  ['squad.status','squad.result','squad.knowledge','squad.message','squad.messages'])
+for (const body of ['{"metadata":{}}','<120 bytes>','{"title":"…']) {
+  assert.equal(await check('opencode_api','PATCH /api/session/ses_owned',body),'deny')
+}
+assert.equal(await check('opencode_api','PATCH /api/session/ses_owned',JSON.stringify({metadata:{openchamber:link,custom:1}})),'allow')
+assert.equal(await check('opencode_api','POST /api/session','{"parentID":"ses_owned"}'),'deny')
+const call = (action,parameters,codemode=false) => tools.openchamber.execute({action,parameters},
+  {sessionID:'ses_a',signal:new AbortController().signal,codemode})
+const controlSchema = tools.openchamber.input.properties
+assert.equal(controlSchema.action.enum,undefined)
+assert.match(controlSchema.action.description,/session.messages:/)
+assert.doesNotMatch(controlSchema.action.description,/undefined|schedule\./)
+for (const legacy of ['last','lastAssistant','answerNow']) assert.equal(controlSchema.parameters.properties[legacy],undefined)
+await call('status',{sessionId:'ses_other'})
+assert.deepEqual(frames.pop(),{action:'session.status',sessionId:'ses_other'})
+await call('send',{sessionId:'ses_other',answerNow:'true',prompt:'Continue'})
+assert.equal(frames.pop().action,'session.send')
+await assert.rejects(call('status',{}),/Unsupported action/)
+await call('squad.message',{squad:{squadId:'Peer',text:'Question'}})
+assert.deepEqual(frames.pop(),{action:'squad.message',squadId:'Peer',squad:{text:'Question'}})
+await call('session.messages',{lastAssistant:true,last:5})
+assert.deepEqual(frames.pop(),{action:'session.messages',lastAssistant:true})
+await assert.rejects(call('projects.list',{},true),/projects.list was refused: Nothing was saved/)
+await call('session.messages',{lastAssistant:'true',last:3})
+assert.deepEqual(frames.pop(),{action:'session.messages',lastAssistant:true})
+const panel = tools.openchamber_terminal
+assert.equal(panel.options.codemode,true)
+assert.equal(panel.input.properties.parameters.properties.maxBytes.maximum,262144)
+const read = codemode => panel.execute({action:'terminal.read',parameters:{terminalId:'term-1'}},
+  {sessionID:'ses_a',signal:new AbortController().signal,codemode})
+await assert.rejects(read(true),/terminal.read was refused: Nothing was saved/)
+assert.equal(JSON.parse((await read(false)).content).ok,false)
+assert.deepEqual(frames.pop(),{action:'terminal.read',terminalId:'term-1'})
+writeFileSync('verified','ok')
+process.exit(0)
+"###
+        std.sys.write_text("${home.path()}/verify.mjs","$setup\n$SECRET_PRELOAD\n$TEAM_PRELOAD\n$verify")?
+        let cmd = std.sys.command(std.sys.Env.var("OC_TEST_NODE") ?? "node")
+        cmd.cwd = home.path().clone()
+        cmd.args = ["verify.mjs"]
+        let _ = std.sys.Process.run(cmd)?
+        assert std.sys.Fs.read_text("${home.path()}/verified")? == "ok"
+    }
+}

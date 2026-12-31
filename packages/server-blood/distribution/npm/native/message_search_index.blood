@@ -1,0 +1,209 @@
+namespace core
+
+priv fn ms_entries(c: Call, map: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    folder_rows(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [map])?)?
+}
+
+// A deletion stays recorded while a snapshot read before it can still arrive.
+priv fn ms_forget_deleted(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deleted = c.get(state, "deleted")?
+    let readers = ms_entries(c, c.get(state, "readers")?)?
+    for entry in ms_entries(c, deleted)? {
+        let id = core.napi.js_at(c.env, entry, 0)?
+        let at = core.napi.js_f64(c.env, core.napi.js_at(c.env, entry, 1)?)?
+        let older = for reader in readers {
+            if core.napi.js_f64(c.env, core.napi.js_at(c.env, reader, 0)?)? < at { break true }
+        } else { false }
+        if older { continue }
+        let _ = c.method(c.get(state, "mutations")?, "delete", [id])?
+        let _ = c.method(deleted, "delete", [id])?
+    }
+}
+
+priv fn ms_advance(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let revision = c.number(delta_count(c, state, "revision")? + 1.0)?
+    c.set(state, "revision", revision)?
+    revision
+}
+
+pub fn ms_deleted(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let _ = c.method(c.get(state, "deleted")?, "set", [c.arg(1), ms_advance(c, state)?])?
+    ms_forget_deleted(c, state)?
+    c.undefined()
+}
+
+priv fn ms_reader(c: Call, state: u64, revision: u64, change: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let readers = c.get(state, "readers")?
+    let count = ms_number(c, c.method(readers, "get", [revision])?)? + change
+    if count > 0.0 { let _ = c.method(readers, "set", [revision, c.number(count)?])? }
+    else { let _ = c.method(readers, "delete", [revision])? }
+}
+
+pub fn ms_read_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let revision = c.get(c.arg(0), "revision")?
+    ms_reader(c, c.arg(0), revision, 1.0)?
+    revision
+}
+
+pub fn ms_read_end(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ms_reader(c, c.arg(0), c.arg(1), -1.0)?
+    ms_forget_deleted(c, c.arg(0))?
+    c.undefined()
+}
+
+pub fn ms_was_deleted(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let at = ms_number(c, c.method(c.get(c.arg(0), "deleted")?, "get", [c.arg(1)])?)?
+    c.boolean(at > core.napi.js_f64(c.env, c.arg(2))?)
+}
+
+priv fn ms_finite(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?)?
+}
+
+priv fn ms_archived(c: Call, session: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let at = event_field(c, event_field(c, session, "time")?, "archived")?
+    if ms_finite(c, at)? { at } else { c.null() }
+}
+
+priv fn ms_mutation(c: Call, state: u64, id: u64, revision: u64, at: u64, known: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mutation = c.object()?
+    c.set(mutation, "revision", revision)?
+    c.set(mutation, "archivedAt", at)?
+    c.set(mutation, "lifecycleKnown", c.boolean(known))?
+    let _ = c.method(c.get(state, "mutations")?, "set", [id, mutation])?
+}
+
+priv fn ms_timed(c: Call, session: u64, at: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let time = folder_object(c, "assign", [c.object()?, c.get(session, "time")?])?
+    if ms_finite(c, at)? { c.set(time, "archived", at)? } else { folder_drop(c, time, c.string("archived")?)? }
+    let result = folder_object(c, "assign", [c.object()?, session])?
+    c.set(result, "time", time)?
+    result
+}
+
+pub fn ms_archive_time(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ms_timed(c, c.arg(0), c.arg(1))?
+}
+
+// An archive event that arrived after the snapshot began wins over it.
+pub fn ms_snapshot(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let session = c.arg(1)
+    let id = c.get(session, "id")?
+    let mutation = c.method(c.get(state, "mutations")?, "get", [id])?
+    if missing_value(c, mutation)? { return session }
+    if delta_count(c, mutation, "revision")? <= core.napi.js_f64(c.env, c.arg(2))? {
+        ms_mutation(c, state, id, c.get(mutation, "revision")?, ms_archived(c, session)?, true)?
+        return session
+    }
+    if !core.napi.js_is_true(c.env, c.get(mutation, "lifecycleKnown")?)? { return session }
+    ms_timed(c, session, c.get(mutation, "archivedAt")?)?
+}
+
+pub fn ms_event_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ms_advance(c, c.arg(0))?
+}
+
+pub fn ms_event_known(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(3)
+    let known = core.napi.js_same(c.env, event_field(c, row, "lifecycle_known")?, c.number(1.0)?)?
+    ms_mutation(c, c.arg(0), c.arg(1), c.arg(2), if known { c.get(row, "archived_at")? } else { c.null() }, known)?
+    c.undefined()
+}
+
+pub fn ms_event_end(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let current = c.method(c.get(c.arg(0), "mutations")?, "get", [c.arg(1)])?
+    if !core.napi.js_same(c.env, event_field(c, current, "revision")?, c.arg(2))? { return c.undefined() }
+    let at = ms_archived(c, c.arg(3))?
+    ms_mutation(c, c.arg(0), c.arg(1), c.arg(2), at, true)?
+    at
+}
+
+priv fn ms_optional(c: Call, value: u64, kind: core.napi.JsType) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    missing_value(c, value)? || core.napi.js_type(c.env, value)? == kind
+}
+
+priv fn ms_user_text(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, text)? { return c.string("")? }
+    let context = ms_regex(c, r"\n*<terminal_context>\n[\s\S]*?\n<\/terminal_context>\s*$", "")?
+    c.method(c.method(text, "replace", [context, c.string("")?])?, "trim", [])?
+}
+
+priv fn ms_reply_text(c: Call, content: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let blocks = Vec.new<u64>()
+    for part in folder_rows(c, content)? {
+        if !core.napi.js_is(c.env, event_field(c, part, "type")?, "text")? { continue }
+        let text = wire_trim(c, part, "text")?
+        if core.napi.js_truthy(c.env, text)? { blocks.push(text) }
+    }
+    c.method(core.napi.js_list(c.env, blocks)?, "join", [c.string("\n\n")?])?
+}
+
+// Stop at the first unfinished or reverted message: a cursor past it would skip it for good.
+pub fn ms_rows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let records = folder_rows(c, c.arg(0))?
+    let cutoff = core.napi.js_f64(c.env, c.arg(3))?
+    let rows = Vec.new<u64>()
+    let complete = true
+    for record in records {
+        let id = event_field(c, record, "id")?
+        let time = event_field(c, record, "time")?
+        let created = event_field(c, time, "created")?
+        if !event_text(c, id)? || !ms_finite(c, created)? { continue }
+        let kind = sr_text(c, record, "type")?
+        let text = c.string("")?
+        if kind == "user" {
+            let source = c.get(record, "text")?
+            if !ms_optional(c, source, .Text)? { continue }
+            text = ms_user_text(c, source)?
+        } else if kind == "assistant" {
+            let content = c.get(record, "content")?
+            let completed = c.get(time, "completed")?
+            if !missing_value(c, content)? && !core.napi.js_is_array(c.env, content)? { continue }
+            if !missing_value(c, completed)? && !ms_finite(c, completed)? { continue }
+            if missing_value(c, completed)? { complete = false }
+            text = ms_reply_text(c, content)?
+        } else { continue }
+        if core.napi.js_f64(c.env, created)? >= cutoff { complete = false }
+        if !complete { break }
+        if !core.napi.js_truthy(c.env, text)? { continue }
+        let row = c.object()?
+        c.set(row, "id", id)?
+        c.set(row, "sessionId", c.arg(1))?
+        c.set(row, "role", c.arg(2))?
+        c.set(row, "createdAt", created)?
+        c.set(row, "text", text)?
+        rows.push(row)
+    }
+    let page = c.object()?
+    c.set(page, "rows", core.napi.js_list(c.env, rows)?)?
+    c.set(page, "complete", c.boolean(complete))?
+    let last = if records.is_empty() { c.undefined() } else { event_field(c, records[records.len() - 1], "id")? }
+    c.set(page, "last", if event_text(c, last)? { last } else { c.null() })?
+    page
+}
+
+pub fn ms_fresh(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let synced = event_field(c, c.arg(0), "synced_updated_at")?
+    if missing_value(c, synced)? || missing_value(c, c.arg(1))? { return c.boolean(false) }
+    c.boolean(ms_number(c, synced)? >= core.napi.js_f64(c.env, c.arg(1))?)
+}
+
+pub fn ms_next_job(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let backfill = c.arg(1)
+    for queue in [c.arg(0), backfill] {
+        let first = c.method(c.method(queue, "entries", [])?, "next", [])?
+        if core.napi.js_truthy(c.env, c.get(first, "done")?)? { continue }
+        let entry = c.get(first, "value")?
+        let id = core.napi.js_at(c.env, entry, 0)?
+        let _ = c.method(queue, "delete", [id])?
+        let _ = c.method(backfill, "delete", [id])?
+        let job = c.object()?
+        c.set(job, "sessionId", id)?
+        c.set(job, "directory", core.napi.js_at(c.env, entry, 1)?)?
+        c.set(job, "fromBackfill", c.boolean(core.napi.js_same(c.env, queue, backfill)?))?
+        return job
+    }
+    c.null()
+}

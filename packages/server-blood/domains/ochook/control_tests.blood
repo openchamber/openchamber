@@ -1,0 +1,17 @@
+namespace ochook
+
+test "delivery identity cannot grant panel access" {
+    provide { std.sys.MemFs } {
+        let scope = Scope { caller: "direct", allowed: true, directory: "/project", enabled: true, blocked: false, ready: true }
+        assert apply(scope,"saved",.Null,ocflow.Frame {}).status == 403
+        let evidence = std.json.Value.parse(r#"{"length":1,"count":1,"known":true,"approved":"old","script":"new","verified":true}"#) ?? .Null
+        assert direct(scope,evidence).status == 503
+    }
+}
+
+test "a rejected delivery cannot become a duplicate or start a run" {
+    let scope = Scope { caller: "direct", allowed: true, directory: "", enabled: true, blocked: false, ready: true }
+    let hash = std.enc.hex_32(std.crypto.sha256("source"))
+    let evidence = std.json.Value.parse("{\"length\":1,\"count\":1,\"known\":true,\"approved\":\"$hash\",\"script\":\"source\",\"provider\":true,\"verified\":false,\"seen\":true}") ?? .Null
+    assert direct(scope,evidence).status == 401
+}

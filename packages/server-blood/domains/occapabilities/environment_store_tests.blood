@@ -1,0 +1,64 @@
+namespace occapabilities
+
+priv fn list(pairs: Vec<(str, str)>) -> Vec<Variable> {
+    let out: Vec<Variable> = []
+    for (name, value) in pairs { out.push(Variable { name: name.clone(), value: value.clone() }) }
+    out
+}
+
+test "command output in every form web reads" {
+    let nix = command_output(r#"{"variables":{"PATH":{"type":"exported","value":"/nix/go/bin"},"IFS":{"type":"var","value":" "},"hooks":{"type":"array","value":["a"]},"HOME":{"type":"exported","value":"/homeless-shelter"},"NIX_BUILD_TOP":{"type":"exported","value":"/build"},"TMPDIR":{"type":"exported","value":"/build"},"TMP":{"type":"exported","value":"/elsewhere"}}}"#, [])
+    assert(nix == .Some(list([("PATH", "/nix/go/bin"), ("TMP", "/elsewhere")])))
+    assert(command_output(r#"{"DATABASE_URL":"postgres://x","OLD":null,"N":4}"#, []) == .Some(list([("DATABASE_URL", "postgres://x")])))
+    let lines = "# comment\nexport TOOLS=\"/opt/tools\"\r\nNAME='plain value'\nPATH=$$TOOLS/bin:$${PATH}\nPRICE=\\$$5\nWIN=C:\\Tools\nUNKNOWN=$$NOPE\n1BAD=x\nexported=1\nLAST=$$"
+    assert(command_output(lines, list([("PATH", "/usr/bin")])) == .Some(list([("TOOLS", "/opt/tools"), ("NAME", "plain value"),
+        ("PATH", "/opt/tools/bin:/usr/bin"), ("PRICE", "$$5"), ("WIN", "C:\\Tools"), ("UNKNOWN", "$$NOPE"), ("exported", "1"), ("LAST", "$$")])))
+    assert(command_output("A=1\0B=two words\0", []) == .Some(list([("A", "1"), ("B", "two words")])))
+    for bad in ["", "direnv: error .envrc is blocked", r#"{"variables":{"IFS":{"type":"var","value":" "}}}"#, "[1,2]", "{}"] {
+        assert(command_output(bad, []).is_none())
+    }
+}
+
+test "an overlay extends lists and replaces the rest" {
+    let base = list([("PATH", "/usr/bin:/bin"), ("HOME", "/home/u")])
+    assert(overlay(base, list([("PATH", "/tools:/usr/bin"), ("HOME", "/other"), ("GOPATH", "/go")])) ==
+        list([("PATH", "/tools:/usr/bin:/bin"), ("HOME", "/other"), ("GOPATH", "/go")]))
+}
+
+priv fn refused(body: str) -> str {
+    let file = environment_file(r#"{"version":1,"projects":{"p":{"secrets":{"OLD":"kept"}}}}"#) catch { error => return error.json() }
+    let _ = file.patch("p", body) catch { error => return error.json() }
+    ""
+}
+
+test "a change keeps every other entry and the file stays readable" {
+    let raw = r#"{"version":1,"user":{"variables":{"U":"1"},"secrets":{"S":"2"}},"projects":{"other":{"agents":false},"p":{"variables":{"A":"1","B":"2"},"secrets":{"OLD":"kept"}}}}"#
+    let file = environment_file(raw) catch { _ => { assert false; return } }
+    assert(file.patch("p", r#"{"variables":{"A":null,"C":"3"},"command":" run ","agents":false}"#)?)
+    let text = file.text() ?? ""
+    let again = environment_file(text) catch { _ => { assert false; return } }
+    let entry = again.project("p")
+    assert(entry.variables == list([("B", "2"), ("C", "3")]) && entry.secrets == list([("OLD", "kept")]))
+    assert(entry.command == .Some("run") && !entry.agents && !again.project("other").agents)
+    assert(again.user.variables == list([("U", "1")]) && again.user.secrets == list([("S", "2")]))
+    assert(text.starts_with("{\n  \"version\": 1,\n  \"user\": {"))
+    assert(again.patch("p", r#"{"variables":{"B":null,"C":null},"secrets":{"OLD":null},"command":null,"agents":true}"#)?)
+    assert(!(again.text() ?? "").contains("\"p\""))
+}
+
+test "refusals say what web says" {
+    let invalid = r#"{"error":"Invalid environment update"}"#
+    for body in ["", "[]", "{\"x\":1}", r#"{"variables":{"1A":"x"}}"#, r#"{"variables":{"A":1}}"#, r#"{"command":"  "}"#,
+        r#"{"variables":{"__proto__":"x"}}"#, r#"{"secrets":{"__proto__":"x"}}"#, r#"{"agents":null}"#] { assert(refused(body) == invalid) }
+    for body in [r#"{"secrets":{"A":" "}}"#, r#"{"secrets":{"A":1},"x":1}"#, r#"{"secrets":["v"]}"#] { assert(refused(body).contains("16,000")) }
+    assert(refused(r#"{"secrets":{"OLD":"new","N":"1"},"onlyNewSecrets":true}"#) == r#"{"error":"OLD is already saved. Replace its value instead of adding it.","code":"secret_exists"}"#)
+    assert(refused(r#"{"secrets":{"OLD":null},"onlyNewSecrets":true}"#).is_empty())
+}
+
+test "an agent command gets only what changes and only on this machine" {
+    let ask = shell_request(r#"{"directory":"sub","base":"/work","env":{"PATH":"/bin","A":"1"}}"#, "/home/u") ?? ShellRequest { directory: "", env: [] }
+    assert(ask.directory == "/work/sub")
+    assert(shell_changes(ask, list([("A", "1"), ("PATH", "/tools"), ("B", "2")])) == r#"{"env":{"PATH":"/tools:/bin","B":"2"}}"#)
+    assert(shell_request(r#"{"directory":"/work","env":{"A":"1"}}"#, "/home/u") is .Some(far) && far.directory.is_empty())
+    assert(shell_request(r#"{"directory":"","env":{}}"#, "/h").is_none() && shell_request(r#"{"directory":"/w","env":{"A":1}}"#, "/h").is_none())
+}

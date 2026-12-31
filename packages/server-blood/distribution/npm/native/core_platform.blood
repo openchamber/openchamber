@@ -1,0 +1,16 @@
+namespace core
+
+pub fn core_action_platform(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match c.text(c.arg(0))? {
+        "darwin" => c.string("macos")?,
+        "win32" => c.string("windows")?,
+        "linux" => c.arg(0),
+        _ => c.undefined(),
+    }
+}
+
+pub fn core_action_allowed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = c.get(c.arg(0), "platforms")?
+    if missing_value(c, list)? || activity_size(c, list)? == 0 { return c.boolean(true) }
+    c.boolean(core.napi.js_type(c.env, c.arg(1))? != .Undefined && lead_contains(c, list, c.arg(1))?)
+}

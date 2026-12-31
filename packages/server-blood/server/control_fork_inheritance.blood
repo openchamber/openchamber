@@ -1,0 +1,121 @@
+namespace server
+
+priv fn fork_replace(row: std.json.Value, name: str, value: std.json.Value) -> std.json.Value {
+    let result = std.json.object()
+    if row is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == name { result.push(name, value) }
+            else { result.push(keys.get(i), values.get(i)) }
+        }
+    }
+    if row.get_view(name).is_none() { result.push(name, value) }
+    result.finish()
+}
+
+priv struct ForkMessages {
+    priv keys: Map<str, str>,
+    priv ids: Map<str, str>,
+}
+
+// Forked messages get new IDs. Only a unique (role, creation time) pair
+// identifies the same message on both sides of the cut.
+priv fn fork_messages(config: Access, id: str) -> Option<ForkMessages>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let rows = dispatch_history(config, id, "") ?? return .None
+    let index = ForkMessages { keys: Map.new(), ids: Map.new() }
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? return .None
+        let role = field_text(row, "type")
+        if role != "user" && role != "assistant" { continue }
+        let message = field_text(row, "id")
+        let created = ((row.get("time") ?? .Null).get("created") ?? .Null).as_u64() ?? return .None
+        if !history_scope(row, config.root, id) || !safe_id(message) || index.keys.contains(message) { return .None }
+        let key = "$role:$created"
+        index.keys.insert(message.clone(), key.clone())
+        let repeated = index.ids.contains(key)
+        index.ids.insert(key, if repeated { "" } else { message.clone() })
+    }
+    .Some(move index)
+}
+
+priv fn fork_pin(pin: std.json.Value) -> bool {
+    let role = field_text(pin, "role")
+    (role == "user" || role == "assistant") && (pin.get("id") ?? .Null).is_str() &&
+        (pin.get("createdAt") ?? .Null).is_number() && (pin.get("sessionID") ?? .Str("")).is_str()
+}
+
+priv fn fork_pins(config: Access, source: str, id: str, pins: std.json.Value, row: std.json.Value) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let pinned: Set<str> = Set.new()
+    let local = false
+    for i in 0..pins.len() {
+        let pin = pins.at_view(i) ?? return .None
+        if !fork_pin(pin) { continue }
+        let session = field_text(pin, "sessionID")
+        if session.is_empty() || session == source { local = true }
+    }
+    if !local { return .Some(pins.clone()) }
+    // Missing history is not proof that the cut excluded a pin.
+    let originals = fork_messages(config, source) ?? return .Some(pins.clone())
+    let copies = fork_messages(config, id) ?? return .Some(pins.clone())
+    let fresh = dispatch_session(config, id) ?? return .None
+    if fresh.archived || !fresh.parent.is_empty() { return .None }
+    let metadata = fresh.row.get("metadata") ?? .Null
+    let namespace_data = metadata.get("openchamber") ?? .Null
+    let current = namespace_data.get("context_obligatory_messages") ?? return .None
+    let prior = fork_replace(namespace_data, "context_obligatory_messages", pins)
+    if !current.is_array() || fork_replace(metadata, "openchamber", prior) != (row.get("metadata") ?? .Null) ||
+        (fresh.row.get("permissions") ?? .Null) != (row.get("permissions") ?? .Null) { return .None }
+    for i in 0..current.len() {
+        let pin = current.at_view(i) ?? return .None
+        if fork_pin(pin) { let _ = pinned.insert(field_text(pin, "id")) }
+    }
+    let result: Vec<std.json.Value> = []
+    for i in 0..current.len() {
+        let pin = current.at_view(i) ?? return .None
+        let session = field_text(pin, "sessionID")
+        let message = field_text(pin, "id")
+        let key = originals.keys.lookup(message) ?? ""
+        if !fork_pin(pin) || (!session.is_empty() && session != source) || key.is_empty() ||
+            originals.ids.lookup(key) != .Some(message.clone()) || copies.ids.lookup(key) == .Some("") {
+            result.push(pin.to_owned())
+            continue
+        }
+        let .Some(target) = copies.ids.lookup(key) else { continue }
+        if pinned.insert(target.clone()) {
+            result.push(fork_replace(fork_replace(pin, "id", .Str(target.clone())), "sessionID", .Str(id.clone())))
+        }
+    }
+    .Some(.List { items: result.items })
+}
+
+priv fn fork_inheritance(config: Access, source: str, id: str, oc: std.json.Value, row: std.json.Value) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let result = oc.clone()
+    let pins = oc.get("context_obligatory_messages") ?? .Null
+    if pins.is_array() && pins.len() > 0 {
+        let updated = fork_pins(config, source, id, pins, row) ?? return .None
+        result = fork_replace(result, "context_obligatory_messages", updated)
+    }
+    let goal = oc.get("goal") ?? .Null
+    if !goal.is_object() { return .Some(move result) }
+    if field_text(goal, "status") == "active" {
+        goal = fork_replace(goal, "status", .Str("paused"))
+        goal = fork_replace(goal, "statusReason", .Str("paused in fork"))
+    }
+    if (goal.get("objectiveFile") ?? .Null) == .Bool(true) && !field_text(goal, "id").is_empty() {
+        if !dispatch_allowed(config) { return .None }
+        let store = ocgoals.Store.new(config.profile.path)
+        let content = store.read(source) ?? ""
+        if !content.is_empty() {
+            let body = std.json.object()
+            body.push("content", .Str(content.clone()))
+            if !dispatch_allowed(config) { return .None }
+            if store.put(id, body.finish(), .None).status != 200 {
+                goal = fork_replace(goal, "objective", .Str(content))
+                goal = fork_replace(goal, "objectiveFile", .Bool(false))
+            }
+        }
+    }
+    .Some(fork_replace(result, "goal", goal))
+}

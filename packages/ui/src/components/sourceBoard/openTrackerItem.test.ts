@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
-import { createWebAPIs } from '../../../../web/src/api/index';
+import { createWebAPIs } from '../../../browser/src/api/index';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useGuestDialogStore } from '@/lib/guests/dialog-store';
 import { useGuestScopeStore } from '@/lib/guests/folders';

@@ -1,0 +1,5 @@
+tunnel.tailStatus tunnel_tail_status call
+tunnel.tailOutput tunnel_tail_output call
+tunnel.ngrokOutput tunnel_ngrok_output call
+tunnel.ngrokPort tunnel_ngrok_port call
+tunnel.ngrokSummary tunnel_ngrok_summary call

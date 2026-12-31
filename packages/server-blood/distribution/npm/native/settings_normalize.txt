@@ -1,0 +1,15 @@
+settings.normalization settings_normalization call
+settings.directoryPath settings_directory_path call 1
+settings.persistedPath settings_persisted_path call 1
+settings.normalizePaths settings_normalize_paths call 1
+settings.refreshPaths settings_refresh_paths call
+settings.bootstrapTtl settings_bootstrap_ttl call 1
+settings.sessionTtl settings_session_ttl call 1
+settings.hostname settings_hostname call 1
+settings.presets settings_presets call 1
+settings.presetTokens settings_preset_tokens call 1
+settings.unsafeSkillPath settings_unsafe_skill_path call 1
+settings.strings settings_strings call 1
+settings.modelRefs settings_model_refs call 2
+settings.skillCatalogs settings_skill_catalogs call 1
+settings.projects settings_projects call 1

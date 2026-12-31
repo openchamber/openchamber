@@ -1,0 +1,6 @@
+catalog.key catalog_key call
+catalog.entry catalog_entry call
+catalog.read catalog_read call
+catalog.save catalog_save call
+catalog.drain catalog_drain call
+catalog.meta catalog_meta call

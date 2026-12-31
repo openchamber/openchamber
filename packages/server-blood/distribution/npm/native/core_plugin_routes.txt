@@ -1,0 +1,7 @@
+core.pluginSource core_plugin_source call
+core.pluginRoute core_plugin_route call
+core.pluginSwitched core_plugin_switched call
+core.pluginFailure core_plugin_failure call
+core.pluginSpecs core_plugin_specs call
+core.pluginLookup core_plugin_lookup call
+core.pluginRegistry core_plugin_registry call

@@ -1,0 +1,178 @@
+namespace ocgit
+
+@derive(std.Json, Copy)
+priv struct Counts {
+    pub insertions: u64 = 0
+    pub deletions: u64 = 0
+}
+
+priv struct Stats {
+    staged: Map<str, Counts> = Map.new()
+    working: Map<str, Counts> = Map.new()
+    estimated: u64 = 0
+}
+
+priv fn count(before: [u8], after: [u8]) -> Counts {
+    let diff = git.diff.diff_blobs(before, after, 0)
+    Counts { insertions: diff.stats.added, deletions: diff.stats.deleted }
+}
+
+priv fn blob(mut store: git.object.Store, id: Option<git.Oid>) -> Vec<u8> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    if id is .Some(oid) { return store.read_blob(oid)? }
+    []
+}
+
+priv fn indexed(ix: git.index.Index, path: str, stage: u8) -> Option<git.Oid> {
+    let .Some(first) = ix.find(path) else { return .None }
+    for i in first..ix.len() {
+        let .Some(e) = ix.entry(i) else { break }
+        if !std.bytes.eq(e.path(ix), path) { break }
+        if e.stage == stage { return ix.entry_oid(i) }
+    }
+    .None
+}
+
+priv fn disk(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.lstat(path)?
+    if st.kind is .Symlink { return std.bytes.of_str(std.sys.Fs.read_link(path)?) }
+    let raw = std.sys.Fs.read_regular_bounded(path, 67108864)?
+    std.bytes.Bytes.into_vec(move raw)
+}
+
+priv fn new_lines(bytes: [u8]) -> u64 {
+    let lines: u64 = 0
+    for b in bytes {
+        if b == 0 { return 0 }
+        if b == '\n' { lines += 1 }
+    }
+    if bytes.len > 0 && bytes[bytes.len - 1] != '\n' { lines += 1 }
+    lines
+}
+
+priv fn record(repo: git.Repo, ix: git.index.Index, entry: git.status.Entry, old: Option<git.Oid>, mut store: git.object.Store, mut stats: Stats) needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let path = entry.path.clone()
+    let abs = std.path.join(repo.root, path)
+    if entry.worktree is .Untracked {
+        if stats.estimated >= 200 { return }
+        let st = std.sys.Fs.lstat(abs) catch { std.sys.IoError { .. } => return }
+        if !(st.kind is .File) { return }
+        let data = std.sys.Fs.read_regular_bounded(abs, 1048576) catch { std.sys.IoError { .. } => return }
+        stats.working.insert(path, Counts { insertions: new_lines(data.view_of()) })
+        stats.estimated += 1
+        return
+    }
+    // diff-files reports an unmerged marker plus the difference from stage 2 (ours).
+    if !(entry.conflict is .None) {
+        stats.staged.insert(path.clone(), Counts {})
+        let ours = indexed(ix, path, 2)
+        let data = disk(abs) ?? []
+        let counts = if ours.is_some() { count(blob(mut store, ours)?, data) } else { Counts {} }
+        stats.working.insert(path, counts)
+        return
+    }
+    let id = indexed(ix, path, 0)
+    let staged = blob(mut store, id)?
+    if !(entry.index is .Unchanged) {
+        let previous = blob(mut store, old)?
+        stats.staged.insert(path.clone(), count(previous, staged))
+    }
+    if !(entry.worktree is .Unchanged) {
+        let data: Vec<u8> = if entry.worktree is .Deleted { [] } else { disk(abs)? }
+        stats.working.insert(path, count(staged, data))
+    }
+}
+
+// The web service expands each untracked directory only up to 1000 paths.
+// The library returns the expanded paths in byte order, so each group is contiguous.
+priv fn untracked_dir(ix: git.index.Index, path: str) -> str {
+    for i in 0..path.len() {
+        if path.byte(i) == '/' && !ix.has_dir_prefix(path[0..i]) {
+            return path[0..i + 1].clone()
+        }
+    }
+    ""
+}
+
+priv fn ordered(entries: Vec<git.status.Entry>, ix: git.index.Index, old: Map<str, git.Oid>) -> Vec<git.status.Entry> {
+    let files: Vec<git.status.Entry> = []
+    let first: u64 = 0
+    let resort = false
+    for e in entries {
+        if !(e.worktree is .Untracked) {
+            files.push(e.clone())
+            first += 1
+        } else if old.contains(e.path) {
+            // The library keys by path. `git rm --cached` also needs the staged deletion.
+            files.push(git.status.Entry { path: e.path.clone(), index: .Deleted, worktree: .Unchanged, conflict: .None })
+            resort = true
+        }
+    }
+    if resort { files.sort_by { a, b => a.path.cmp(b.path) } }
+    let limit: u64 = 1000
+    let i = first
+    while i < entries.len() {
+        let dir = if i + limit < entries.len() { untracked_dir(ix, entries[i].path) } else { "" }
+        if !dir.is_empty() && entries[i + limit].path.starts_with(dir) {
+            while i < entries.len() && entries[i].path.starts_with(dir) { i += 1 }
+            files.push(git.status.Entry { path: dir, index: .Unchanged, worktree: .Untracked, conflict: .None })
+        } else {
+            files.push(entries[i].clone())
+            i += 1
+        }
+    }
+    files
+}
+
+priv fn changes(repo: git.Repo, entries: Vec<git.status.Entry>, head: Option<git.Oid>, light: bool, mut store: git.object.Store, mut w: std.json.Writer) needs { std.sys.Fs } fails { git.Error, std.sys.IoError, git.index.Error } {
+    let ix = if entries.is_empty() { git.index.Index.empty() } else {
+        git.index.read_with(repo.git_dir, git.index.Options.all_with_oids())?
+    }
+    let stats = Stats {}
+    let deleted: Map<git.Oid, str> = Map.new()
+    let old: Map<str, git.Oid> = Map.new()
+    let renamed: Map<str, str> = Map.new()
+    let skip: Set<str> = Set.new()
+    if head is .Some(id) && !entries.is_empty() {
+        let tree = store.peel_to_tree(id)?
+        for delta in git.diff.diff_tree_to_index(mut store, .Some(tree), ix, git.diff.TreeDiffOptions.default())? {
+            if delta.old_oid is .Some(oid) {
+                old.insert(delta.path.clone(), oid)
+                if delta.kind is .Deleted && ix.find(delta.path).is_none() { deleted.insert(oid, delta.path.clone()) }
+            }
+        }
+        for e in entries {
+            if !(e.index is .Added) { continue }
+            let .Some(oid) = indexed(ix, e.path, 0) else { continue }
+            if deleted.remove(oid) is .Some(from) {
+                renamed.insert(e.path.clone(), from.clone())
+                let _ = skip.insert(from)
+                old.insert(e.path.clone(), oid)
+            }
+        }
+    }
+    w.key("files")
+    w.begin_array()
+    for entry in ordered(entries, ix, old) {
+        if skip.contains(entry.path) && entry.index is .Deleted { continue }
+        let xy = entry.xy()
+        w.begin_object()
+        w.field_str("path", entry.path)
+        if renamed.get_view(entry.path) is .Some(from) {
+            w.field_str("index", "R")
+            w.field_str("previousPath", from)
+        } else {
+            w.field_str("index", xy[0..1])
+        }
+        w.field_str("working_dir", xy[1..2])
+        w.end_object()
+        if !light { record(repo, ix, entry, old.get_cloned(entry.path), mut store, mut stats)? }
+    }
+    w.end_array()
+    if !light {
+        w.key("diffStats")
+        w.begin_object()
+        w.field("staged", stats.staged)
+        w.field("working", stats.working)
+        w.end_object()
+    }
+}

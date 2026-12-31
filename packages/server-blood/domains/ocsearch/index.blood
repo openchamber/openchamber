@@ -1,0 +1,204 @@
+namespace ocsearch
+
+@derive(Copy, Eq)
+pub enum Role { User, Assistant }
+
+pub fn Role.name(role: Role) -> str {
+    if role == .User { "user" } else { "assistant" }
+}
+
+pub struct Session {
+    pub id: str
+    pub directory: str
+    pub title: str = ""
+    pub created: i64 = 0
+    pub archived: Option<i64> = .None
+    pub lifecycle_known: bool = true
+    pub revert: Option<str> = .None
+    pub cutoff: Option<i64> = .None
+}
+
+pub struct Message {
+    pub id: str
+    pub created: i64
+    pub text: str = ""
+    pub text_parts: Vec<str> = []
+    pub completed: Option<i64> = .None
+}
+
+pub struct Batch {
+    pub role: Role = .User
+    pub records: Vec<Message> = []
+    pub next: str = ""
+    pub reset: bool = false
+    pub synced: Option<i64> = .None
+}
+
+pub struct Checkpoint {
+    pub user_cursor: Option<str>
+    pub assistant_cursor: Option<str>
+    pub user_anchor: Option<str>
+    pub assistant_anchor: Option<str>
+    pub revert: Option<str>
+    pub synced: Option<i64>
+}
+
+@derive(Copy, std.Json)
+pub struct Counts {
+    pub messages: i64
+    pub sessions: i64
+    pub lifecycleComplete: bool
+}
+
+pub fn Store.counts(store: Store) -> Counts needs { Native } fails { Error } {
+    let db = connect(store.path, 0)?
+    defer db.close()
+    db.exec("BEGIN")?
+    Counts {
+        messages: db.scalar("SELECT count(*) FROM messages")?,
+        sessions: db.scalar("SELECT count(*) FROM sessions")?,
+        lifecycleComplete: db.scalar("SELECT EXISTS(SELECT 1 FROM meta WHERE key='lifecycle_complete' AND value='1')")? == 1,
+    }
+}
+
+priv fn Db.read(db: Db, id: str) -> Option<Checkpoint> needs { Native } fails { Error } {
+    let row = db.query("SELECT user_cursor,assistant_cursor,user_anchor,assistant_anchor,revert_id,synced_updated_at FROM sessions WHERE id=?", [id.clone()])?
+    defer row.close()
+    if !row.next()? { return .None }
+    .Some(Checkpoint {
+        user_cursor: row.optional(0)?, assistant_cursor: row.optional(1)?,
+        user_anchor: row.optional(2)?, assistant_anchor: row.optional(3)?,
+        revert: row.optional(4)?,
+        synced: if Native.kind(row.handle, 5) == 5 { .None } else { .Some(row.number(5)?) },
+    })
+}
+
+pub fn Store.checkpoint(store: Store, id: str) -> Option<Checkpoint> needs { Native } fails { Error } {
+    let db = connect(store.path, 0)?
+    defer db.close()
+    db.read(id)?
+}
+
+priv fn sql_number(value: Option<i64>) -> str {
+    if value is .Some(n) { return "$n" }
+    "NULL"
+}
+
+priv fn Db.upsert(db: Db, s: Session) needs { Native } fails { Error } {
+    if s.id.is_empty() { fail .InvalidParameters }
+    let known = if s.lifecycle_known { "1" } else { "0" }
+    db.run("""
+        INSERT INTO sessions(id,directory,title,created_at,archived_at,lifecycle_known)
+        VALUES(?,?,?,${s.created},${sql_number(s.archived)},$known)
+        ON CONFLICT(id) DO UPDATE SET directory=excluded.directory,title=excluded.title,
+        archived_at=CASE WHEN excluded.lifecycle_known THEN excluded.archived_at ELSE sessions.archived_at END,
+        lifecycle_known=max(sessions.lifecycle_known,excluded.lifecycle_known)
+        """, [s.id.clone(), s.directory.clone(), s.title.clone()])?
+}
+
+priv fn body(record: Message, role: Role) -> str {
+    if role == .User {
+        let text = record.text.trim()
+        if text.ends_with("\n</terminal_context>") {
+            let start = text.find("<terminal_context>\n") ?? text.len()
+            return text[0..start].trim()
+        }
+        return text
+    }
+    let parts: Vec<str> = []
+    for part in record.text_parts {
+        let clean = part.trim()
+        if !clean.is_empty() { parts.push(move clean) }
+    }
+    std.text.join(parts, "\n\n")
+}
+
+priv fn Db.put(db: Db, id: str, record: Message, role: Role) needs { Native } fails { Error } {
+    let text = body(record, role)
+    if text.is_empty() { return }
+    // A duplicated row key must never move text into another conversation.
+    let rows = db.query("""
+        INSERT INTO messages(id,message_id,session_id,role,created_at,text) VALUES(?1,?1,?2,?3,${record.created},?4)
+        ON CONFLICT(id) DO UPDATE SET text=excluded.text
+        WHERE messages.session_id=excluded.session_id AND messages.role=excluded.role AND messages.text<>excluded.text
+        """, [record.id.clone(), id.clone(), role.name(), move text])?
+    defer rows.close()
+    if rows.next()? { fail .Database }
+    if Native.changes(db.handle) == 0 {
+        let existing = db.query("SELECT 1 FROM messages WHERE id=? AND session_id=? AND role=?", [record.id.clone(), id.clone(), role.name()])?
+        defer existing.close()
+        if !existing.next()? { fail .Conflict }
+    }
+}
+
+pub fn Store.sync(store: Store, session: Session, batch: Batch) needs { Native } fails { Error } {
+    let db = connect(store.path, 0)?
+    defer db.close()
+    db.exec("BEGIN")?
+    db.upsert(session)?
+    let .Some(old) = db.read(session.id)? else { fail .Database }
+    if batch.reset || old.revert != session.revert || (session.revert.is_some() && session.cutoff.is_none()) {
+        db.run("DELETE FROM messages WHERE session_id=?", [session.id.clone()])?
+        db.run("""
+            UPDATE sessions SET revert_id=nullif(?,''),user_cursor=NULL,assistant_cursor=NULL,
+            user_anchor=NULL,assistant_anchor=NULL,synced_updated_at=NULL WHERE id=?
+            """, [(session.revert ?? "").clone(), session.id.clone()])?
+    }
+    let complete = for record in batch.records {
+        if record.id.is_empty() { continue }
+        if (session.revert.is_some() && (session.cutoff.is_none() || record.created >= (session.cutoff ?? 0))) ||
+            (batch.role == .Assistant && record.completed.is_none()) {
+            break false
+        }
+        db.put(session.id, record, batch.role)?
+    } else { true }
+    if complete && session.revert.is_none() && !batch.next.is_empty() && !batch.records.is_empty() {
+        let last = batch.records[batch.records.len() - 1].id
+        if !last.is_empty() {
+            let role = batch.role.name()
+            db.run("UPDATE sessions SET ${role}_cursor=?,${role}_anchor=? WHERE id=?", [batch.next.clone(), last.clone(), session.id.clone()])?
+        }
+    }
+    if batch.synced is .Some(time) {
+        db.run("UPDATE sessions SET synced_updated_at=$time WHERE id=?", [session.id.clone()])?
+    }
+    db.exec("COMMIT")?
+}
+
+pub fn Store.remove(store: Store, session_id: str, message_id: str) needs { Native } fails { Error } {
+    let db = connect(store.path, 0)?
+    defer db.close()
+    db.exec("BEGIN")?
+    db.run("DELETE FROM messages WHERE session_id=? AND message_id=?", [session_id.clone(), message_id.clone()])?
+    db.run("""
+        UPDATE sessions SET user_cursor=NULL,assistant_cursor=NULL,user_anchor=NULL,assistant_anchor=NULL,synced_updated_at=NULL
+        WHERE id=?1 AND (user_anchor=?2 OR assistant_anchor=?2)
+        """, [session_id.clone(), message_id.clone()])?
+    db.exec("COMMIT")?
+}
+
+pub fn Store.delete(store: Store, id: str) needs { Native } fails { Error } {
+    let db = connect(store.path, 0)?
+    defer db.close()
+    db.exec("BEGIN")?
+    db.run("DELETE FROM messages WHERE session_id=?", [id.clone()])?
+    db.run("DELETE FROM sessions WHERE id=?", [id.clone()])?
+    db.exec("COMMIT")?
+}
+
+// Only a successful, complete, unscoped root-session walk authorizes pruning.
+pub fn Store.reconcile(store: Store, snapshot: Option<Vec<Session>>) needs { Native } fails { Error } {
+    let .Some(sessions) = snapshot else { return }
+    let db = connect(store.path, 0)?
+    defer db.close()
+    db.exec("BEGIN; CREATE TEMP TABLE live(id TEXT PRIMARY KEY)")?
+    for session in sessions {
+        db.upsert(session)?
+        db.run("INSERT OR IGNORE INTO live VALUES(?)", [session.id.clone()])?
+    }
+    db.exec("DELETE FROM messages WHERE session_id NOT IN (SELECT id FROM live); DELETE FROM sessions WHERE id NOT IN (SELECT id FROM live)")?
+    if Native.changes(db.handle) > 0 {
+        db.exec("INSERT INTO messages_fts(messages_fts) VALUES('optimize')")?
+    }
+    db.exec("INSERT OR REPLACE INTO meta VALUES('lifecycle_complete','1'); COMMIT")?
+}

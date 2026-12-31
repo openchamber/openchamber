@@ -1,0 +1,152 @@
+namespace ocprojects
+
+/// None denotes a completed scan with no findings, never a failed scan.
+pub struct Assessment {
+    pub location: Location
+    pub repository: str
+    pub opening: Option<str>
+    pub activation: Option<str>
+    pub recorded: Option<str> = .None
+}
+
+pub struct Approvals {
+    pub repository: str
+    pub fingerprints: Vec<str>
+}
+
+pub struct Trust {
+    pub opening: bool
+    pub activation: bool
+    pub renew: Option<str> = .None
+}
+
+priv fn approved(answers: Approvals, fingerprint: str) -> bool {
+    return !fingerprint.is_empty() && !answers.fingerprints.contains("") && answers.fingerprints.contains(fingerprint)
+}
+
+priv fn valid(scan: Assessment, answers: Approvals) -> bool {
+    if scan.repository != answers.repository || scan.repository.is_empty()
+        || !absolute(scan.location.requested) || !absolute(scan.location.canonical) { return false }
+    if scan.opening is .Some(open) {
+        if open.is_empty() || scan.activation.is_none() { return false }
+    }
+    if scan.activation is .Some(key) {
+        if key.is_empty() { return false }
+    }
+    return true
+}
+
+priv fn own_folder(scan: Assessment, chats: Vec<str>) -> bool {
+    let path = scan.location.requested
+    if scan.repository != path || path != scan.location.canonical { return false }
+    for root in chats {
+        if root == path || !inside(root, path) { continue }
+        if !path.starts_with("$root/..") && !(root == "/" && path.starts_with("/..")) { return true }
+    }
+    return false
+}
+
+pub fn evaluate(target: Location, assessment: Option<Assessment>, answers: Approvals, chats: Vec<str>) -> Trust {
+    let denied = Trust { opening: false, activation: false }
+    let .Some(scan) = assessment else { return denied }
+    if !valid(scan, answers) || target.requested != scan.location.requested
+        || target.canonical != scan.location.canonical { return denied }
+    let activation = own_folder(scan, chats)
+    let renew: Option<str> = .None
+    if scan.activation is .Some(key) {
+        activation = activation || approved(answers, key)
+        if !activation {
+            if scan.recorded is .Some(old) {
+                if approved(answers, old) {
+                    activation = true
+                    renew = .Some(key.clone())
+                }
+            }
+        }
+    } else {
+        activation = true
+    }
+    let opening = true
+    if scan.opening is .Some(key) {
+        opening = activation || approved(answers, key)
+    }
+    return Trust { opening, activation, renew }
+}
+
+/// The caller commits the returned change to the existing trust store.
+pub fn revoke(answers: Approvals, fingerprint: str) -> Approvals {
+    let fingerprints: Vec<str> = []
+    for key in answers.fingerprints {
+        if key != fingerprint { fingerprints.push(key.clone()) }
+    }
+    return Approvals { repository: answers.repository.clone(), fingerprints }
+}
+
+priv fn record(answers: Approvals, fingerprint: str) -> Approvals {
+    let fingerprints: Vec<str> = [fingerprint.clone()]
+    if answers.fingerprints.contains("") { return Approvals { repository: answers.repository.clone(), fingerprints } }
+    for key in answers.fingerprints {
+        if fingerprints.len() == 20 { break }
+        if key != fingerprint { fingerprints.push(key.clone()) }
+    }
+    return Approvals { repository: answers.repository.clone(), fingerprints }
+}
+
+pub fn approve(scan: Assessment, shown: Option<str>, activation: bool, answers: Approvals, chats: Vec<str>) -> Option<Approvals> {
+    if !valid(scan, answers) { return .None }
+    let trust = evaluate(scan.location, .Some(scan.clone()), answers, chats)
+    let expected = scan.opening.clone()
+    let trusted = trust.opening
+    if activation {
+        expected = scan.activation.clone()
+        trusted = trust.activation
+    }
+    if expected != shown { return .None }
+    if trust.renew is .Some(key) { return .Some(record(answers, key)) }
+    if trusted { return .Some(answers.clone()) }
+    let .Some(key) = expected else { return .None }
+    if activation {
+        if scan.opening is .Some(open) {
+            return .Some(record(record(answers, open), key))
+        }
+    }
+    return .Some(record(answers, key))
+}
+
+/// Remove every approval that can cover this configuration, including legacy ones.
+pub fn withdraw(scan: Assessment, answers: Approvals) -> Approvals {
+    let result = answers.clone()
+    if scan.repository != answers.repository { return result }
+    if scan.opening is .Some(key) { result = revoke(result, key) }
+    if scan.activation is .Some(key) { result = revoke(result, key) }
+    if scan.recorded is .Some(key) { result = revoke(result, key) }
+    return result
+}
+
+pub struct Evidence {
+    pub root: Location
+    pub requested: str
+    pub paths: Vec<Location>
+    pub checkout: Option<Worktree> = .None
+    pub canonical_scan: Assessment
+    pub alias_scan: Option<Assessment> = .None
+    pub answers: Approvals
+    pub chats: Vec<str> = []
+}
+
+/// Opening an existing project requires both current membership and current trust.
+pub fn admit(settings: Settings, evidence: Evidence) -> Option<Match> {
+    let .Some(target) = confined(evidence.root, evidence.requested, evidence.paths) else { return .None }
+    let .Some(owner) = identify(settings, target.canonical, evidence.checkout) else { return .None }
+    if owner.root != evidence.root.canonical { return .None }
+    if owner.linked {
+        let .Some(tree) = evidence.checkout else { return .None }
+        if tree.repository != evidence.canonical_scan.repository { return .None }
+    }
+    let real = Location { requested: target.canonical.clone(), canonical: target.canonical.clone() }
+    if !evaluate(real, .Some(evidence.canonical_scan.clone()), evidence.answers, evidence.chats).opening { return .None }
+    if target.requested != target.canonical {
+        if !evaluate(target, evidence.alias_scan, evidence.answers, evidence.chats).opening { return .None }
+    }
+    return .Some(owner)
+}

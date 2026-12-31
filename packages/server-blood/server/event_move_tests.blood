@@ -1,0 +1,316 @@
+namespace server
+
+test "a chat moved into a worktree keeps its events, a foreign checkout stays out" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        provide { std.sys.Env.Fixed(move env) } {
+            let home = std.r#test.TempDir.with_prefix("oc-profile-events")?
+            defer home.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+            std.sys.Fs.rename(home.path(), path)?
+            defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(), 0o700)?
+            let checkout = std.r#test.TempDir.with_prefix("oc-events")?
+            defer checkout.close_quiet()
+            let parent = std.sys.Fs.resolve(checkout.path())?
+            let root = "$parent/open"
+            let target = "$path/worktrees/key/reader"
+            let stray = "$path/worktrees/key/stray"
+            let cmd = std.sys.command("/bin/sh")
+            cmd.cwd = parent.clone()
+            cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$path", "GIT_CONFIG_NOSYSTEM=1",
+                "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid"])
+            cmd.args = ["-ec", "umask 077; mkdir -p \"$path/worktrees/key\"; for r in open closed; do git init -q -b main $$r; git -C $$r commit -q --allow-empty -m fixture; done; git -C open worktree add -q -b reader \"$target\"; git -C closed worktree add -q -b stray \"$stray\""]
+            let _ = std.sys.Process.run(cmd)?
+            let config = Access { port: 0, token: "", root: root.clone(), upstream: 0, managed: true, profile: profile(path, root) }
+            assert valid_profile(config)
+            let state = pages_new(root)
+            state.places.roots = [root.clone()]
+            chat_learn(mut state.places, "ses_reader", root, "")
+            let pages = std.sync.Shared.new_mutex(move state)
+            defer pages.release_mutex()
+            let todos = std.sync.Shared.new_mutex(todos_init(config))
+            defer todos.release_mutex()
+            let queue = std.sync.Shared.new_mutex(queue_init(config))
+            defer queue.release_mutex()
+            let links = std.sync.Shared.new_mutex(children_init(config))
+            defer links.release_mutex()
+            let core = http.ClientReactorCore.open(http.ClientReactorConfig.default())?
+            let events = new_events(move core, "move-test", root)
+            defer close_events(move events)
+            let now = 4 * PROJECT_LOOK
+            let .Some(before) = event_roots(config, pages, now) else { assert false; return }
+            assert before == [root.clone()]
+            events.hub.folders(before)
+            events.gate.folders(before)
+            let start = events.hub.cursor()
+            let moved = "data: {\"id\":\"evt_moved\",\"type\":\"session.moved\",\"location\":{\"directory\":\"$root\"},\"data\":{\"sessionID\":\"ses_reader\",\"location\":{\"directory\":\"$target\"}}}"
+            let renamed = "data: {\"id\":\"evt_renamed\",\"type\":\"session.renamed\",\"location\":{\"directory\":\"$target\"},\"data\":{\"sessionID\":\"ses_reader\",\"title\":\"Reader title\"}}"
+            // Within one look at the folders, as in a real move.
+            events_late(mut events, [moved.clone(), renamed.clone()], config, pages, todos, queue, links, now + 1)
+            let seen = events.hub.resume(start, false)
+            assert seen.frames.len() == 2
+            assert seen.frames[0].contains("evt_moved") && seen.frames[1].contains("Reader title")
+            assert events.hub.directory_resume(root, "evt_moved").frames.is_empty()
+            for blocked in [
+                moved.replace("ses_reader", "ses_stray").replace(target, stray),
+                renamed.replace("ses_reader", "ses_stray").replace(target, stray),
+                renamed.replace(target, stray),
+                renamed.replace(target, "$target/sub"),
+            ] { events_late(mut events, [blocked.clone()], config, pages, todos, queue, links, now + 2) }
+            assert events.hub.resume(start, false).frames.len() == 2
+            // The regular look keeps the worktree and its replay.
+            let .Some(after) = event_roots(config, pages, now + 2 * PROJECT_LOOK) else { assert false; return }
+            assert after == [root.clone(), target.clone()]
+            events.hub.folders(after)
+            assert events.hub.resume(start, false).frames.len() == 2
+        }
+    }
+}
+
+// What the open clients of a server got since it started, as event names in order.
+priv struct MoveSeen { all: str = "", root: str = "", tree: str = "", replay: str = "" }
+
+// Two open projects with a worktree each in this profile, and a closed project with one.
+priv struct MoveBench { config: Access, tree: str, second: str, other: str, trees: str, parent: str }
+
+priv fn move_bench(work: MoveBench -> () fails E) needs { std.sys.Host, std.os.Libc }
+    fails { E, std.sys.IoError, std.os.Errno } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix()) ?? std.sys.EnvMap.empty()
+    let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-gaps")? }
+    defer home.close_quiet()
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path()) ?? "gaps"}"
+    std.sys.Fs.rename(home.path(), path)?
+    defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+    let dir = std.os.DirFd.open_dir(path)?
+    defer dir.close_quiet()
+    std.os.fchmod(dir.raw_fd(), 0o700)?
+    let checkout = std.r#test.TempDir.with_prefix("oc-gaps")?
+    defer checkout.close_quiet()
+    let parent = std.sys.Fs.resolve(checkout.path())?
+    let trees = "$path/worktrees/key"
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = parent.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$path", "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid"])
+    cmd.args = ["-ec", "umask 077; mkdir -p \"$trees/plain\"; for r in open second closed; do git init -q -b main $$r; git -C $$r commit -q --allow-empty -m fixture; git -C $$r worktree add -q -b tree \"$trees/$$r\"; mkdir \"$trees/$$r/sub\"; done; git -C open worktree add -q -b cut \"$trees/cut\"; echo gitdir: /nowhere > \"$trees/cut/.git\""]
+    let made: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    assert(made.is_some())
+    let root = "$parent/open"
+    let second = "$parent/second"
+    let own = folder_pin(path) ?? FolderPin {}
+    let pin = folder_pin(second) ?? FolderPin {}
+    assert(project_save(dir, std.json.encode(ProjectGrants { profile: own, projects: [pin] })))
+    let config = Access { port: 0, token: "", root: root.clone(), upstream: 0, managed: true, profile: profile(path, root) }
+    assert(valid_profile(config) && project_roots(config) == [root.clone(), second.clone()])
+    work(MoveBench { config, tree: "$trees/open", second, other: "$trees/second", trees, parent })?
+}
+
+priv fn event_names(raw: str) -> str {
+    let names: Vec<str> = []
+    let parts = raw.split("\"eventId\":\"evt_")
+    for i in 1..parts.len() { names.push(parts[i].split("\"")[0].clone()) }
+    std.text.join(names, " ")
+}
+
+// Each call is a server after a restart that knows only the rows Core listed. Core answers `late` after the
+// events have come. With `closed` the person revokes every folder grant before those events.
+priv fn after_restart(config: Access, tree: str, rows: Vec<(str, str)>, blocks: Vec<str>, late: Vec<(str, str)>, closed: Vec<str>) -> MoveSeen
+    needs { std.sys.Host, std.os.Libc } {
+    let failed = MoveSeen { all: "no server" }
+    let core = http.ClientReactorCore.open(http.ClientReactorConfig.default()) ?? return failed
+    let events = new_events(move core, "restart-test", config.root)
+    defer close_events(move events)
+    let pages = std.sync.Shared.new_mutex(pages_new(config.root))
+    defer pages.release_mutex()
+    let todos = std.sync.Shared.new_mutex(todos_init(config))
+    defer todos.release_mutex()
+    let queue = std.sync.Shared.new_mutex(queue_init(config))
+    defer queue.release_mutex()
+    let links = std.sync.Shared.new_mutex(children_init(config))
+    defer links.release_mutex()
+    let now = 4 * PROJECT_LOOK
+    let roots = event_roots(config, pages, now) ?? return failed
+    assert(roots == project_roots(config))
+    events.hub.folders(roots)
+    events.gate.folders(roots)
+    pages.with_mutex { mut p => for (id, folder) in rows { chat_learn(mut p.places, id, folder, "") } }
+    let start = events.hub.cursor()
+    // The owner, a client of the launch folder, one of the worktree and a device that is revoked.
+    let seats: Vec<(u64, str)> = [(1, ""), (2, config.root.clone()), (3, tree.clone()), (4, "")]
+    for (browser, folder) in seats {
+        let fd = std.sys.Fs.open("/dev/null", .Read) ?? return failed
+        events.sockets.push_linear(Peer { fd, client: 0, rx: std.bytes.Bytes.new(), browser, folder: folder.clone(), ready: true })
+    }
+    revoke_browser(mut events, 4)
+    events_late(mut events, blocks, config, pages, todos, queue, links, now + 1)
+    let due = pages.with_mutex { mut p =>
+        for (id, folder) in late { chat_learn(mut p.places, id, folder, "") }
+        event_released(mut p.places, mut events.held, config, now + 2)
+    }
+    events_late(mut events, due, config, pages, todos, queue, links, now + 2)
+    if !closed.is_empty() {
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return failed
+        defer dir.close_quiet()
+        assert(project_save(dir, std.json.encode(ProjectGrants {})))
+        let left = event_roots(config, pages, now + 2 * PROJECT_LOOK) ?? return failed
+        assert(left == [config.root.clone()])
+        events.hub.folders(left)
+        events.gate.folders(left)
+        events_late(mut events, closed, config, pages, todos, queue, links, now + 2 * PROJECT_LOOK + 1)
+    }
+    let seen = MoveSeen {}
+    for peer in events.sockets {
+        let got = event_names(std.text.from_utf8_lossy(peer.tx.view_of()))
+        if peer.browser == 1 { seen.all = got }
+        else if peer.browser == 2 { seen.root = got }
+        else if peer.browser == 3 { seen.tree = got }
+        else { seen.all = "a revoked device got $got" }
+    }
+    // A client that comes back with the cursor it had before the first event.
+    seen.replay = event_names(std.text.join(events.hub.resume(start, false).frames, "\n"))
+    seen
+}
+
+priv fn moved_event(name: str, id: str, from: str, to: str) -> str {
+    "data: {\"id\":\"evt_$name\",\"type\":\"session.moved\",\"location\":{\"directory\":\"$from\"},\"data\":{\"sessionID\":\"$id\",\"location\":{\"directory\":\"$to\"}}}"
+}
+
+priv fn titled_event(name: str, id: str, folder: str) -> str {
+    "data: {\"id\":\"evt_$name\",\"type\":\"session.renamed\",\"location\":{\"directory\":\"$folder\"},\"data\":{\"sessionID\":\"$id\",\"title\":\"$name\"}}"
+}
+
+test "after a restart a move back reaches the open chat once and in order" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc } {
+        move_bench() { b =>
+            let config = b.config
+            let root = config.root.clone()
+            let tree = b.tree.clone()
+            let none: Vec<(str, str)> = []
+            let there: Vec<(str, str)> = [("ses_a", tree.clone())]
+            let here: Vec<(str, str)> = [("ses_a", root.clone())]
+            let back = moved_event("back", "ses_a", tree, root)
+            let titled = titled_event("home", "ses_a", root)
+            // Core listed the chat before the move, after it, or not at all.
+            for rows in [there.clone(), here.clone(), none.clone()] {
+                let seen = after_restart(config, tree, rows, [back.clone(), titled.clone()], none, [])
+                assert seen.all == "back home"
+                assert seen.replay == "back home"
+                assert seen.root == "home"
+                assert seen.tree == "back"
+            }
+            // An event from before the move waits for Core and still comes first.
+            let held = after_restart(config, tree, none, [titled_event("early", "ses_a", tree), back.clone(), titled.clone()], none, [])
+            assert held.all == "early back home"
+            assert held.replay == "early back home"
+            // There again, with the restart before either move.
+            let again: Vec<str> = [moved_event("again", "ses_a", root, tree), titled_event("there", "ses_a", tree)]
+            assert after_restart(config, tree, there, [back.clone(), again[0].clone(), again[1].clone()], none, []).all == "back again there"
+            assert after_restart(config, tree, here, again, none, []).all == "again there"
+            // After a finished move only Core can tell where the chat is.
+            assert after_restart(config, tree, none, [again[1].clone()], there, []).all == "there"
+        }?
+    }
+}
+
+test "a worktree of a second open project gets its events until the project is closed" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc } {
+        move_bench() { b =>
+            let config = b.config
+            let none: Vec<(str, str)> = []
+            let placed: Vec<(str, str)> = [("ses_b", b.second.clone())]
+            let go = moved_event("moved", "ses_b", b.second, b.other)
+            let titled = titled_event("there", "ses_b", b.other)
+            let back = moved_event("back", "ses_b", b.other, b.second)
+            let seen = after_restart(config, b.other, placed, [go.clone(), titled.clone(), back.clone()], none, [])
+            assert seen.all == "moved there back"
+            assert seen.replay == "moved there back"
+            assert seen.root == ""
+            assert seen.tree == "there back"
+            assert after_restart(config, b.other, none, [titled.clone()], [("ses_b", b.other.clone())], []).all == "there"
+            assert after_restart(config, b.other, none, [back.clone()], none, []).all == "back"
+            // An event without a chat names only its folder.
+            let vcs = "data: {\"id\":\"evt_vcs\",\"type\":\"vcs.branch.updated\",\"location\":{\"directory\":\"${b.other}\"},\"data\":{}}"
+            let shut = after_restart(config, b.other, placed, [go.clone(), vcs.clone()], none,
+                [vcs.replace("evt_vcs", "evt_later"), titled.clone(), moved_event("exit", "ses_b", b.other, config.root)])
+            assert shut.all == "moved vcs"
+            assert shut.replay == ""
+        }?
+    }
+}
+
+test "a chat outside the worktrees of open projects stays silent, before and after its move" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc } {
+        move_bench() { b =>
+            let config = b.config
+            let root = config.root.clone()
+            let none: Vec<(str, str)> = []
+            for folder in ["${b.trees}/closed", "${b.trees}/plain", "${b.trees}/cut", "${b.trees}/ghost", "${b.other}/sub", "${b.tree}/sub",
+                "${b.trees}/../key/second", b.trees.clone(), "${b.parent}/closed", config.profile.path.clone()] {
+                let seen = after_restart(config, folder, [("ses_x", root.clone())],
+                    [moved_event("in", "ses_x", root, folder), titled_event("at", "ses_x", folder), moved_event("out", "ses_y", folder, root)], none, [])
+                assert seen.all == "" && seen.replay == "" && seen.root == "" && seen.tree == ""
+            }
+            // Core has not moved the chat: MOVE is unfinished or was refused.
+            assert after_restart(config, b.tree, [("ses_a", root.clone())], [titled_event("claim", "ses_a", b.tree)], none, []).all == ""
+            assert after_restart(config, b.other, [("ses_b", b.second.clone())], [titled_event("claim", "ses_b", b.other)], none, []).all == ""
+        }?
+    }
+}
+
+priv layer EventDoor(config: Access): http.App needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/global/event/ws", 41)?
+        b.add(http.Method.Get, "/api/event/ws", 2041)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        match admission(req, project_access(req, config), BrowserSession {}) {
+            .Proceed => http.Response.text(200, "open"),
+            .Reply(answer) => answer,
+            _ => problem(500, "Unexpected verdict"),
+        }
+    }
+}
+
+priv fn door(path: str, key: str) -> u16 needs { http.App } {
+    let req = http.TestReq.get(path).host("localhost:4321")
+    if !key.is_empty() { req = req.bearer(key) }
+    http.call_req(req).status
+}
+
+test "event sockets open for the owner alone, not for a stranger or a paired machine" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        let config = file_fixture("event-sockets")?
+        config.managed = true
+        config.upstream = 1
+        config.server_id = "server-peer-b-identity"
+        config.policy = .Some(occapabilities.PolicyEnv.capture())
+        let store = store_for(config)
+        let invite = store.issue(ocpairing.Options {})?
+        let grant = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?
+        let hub = grant.clientToken.clone()
+        provide { EventDoor(config) } {
+            for path in ["/api/event/ws", "/api/global/event/ws"] {
+                assert door(path, TEST_TOKEN) == 200
+                for key in ["", "wrong", hub.clone()] {
+                    let status = door(path, key)
+                    assert status == 401 || status == 403
+                }
+            }
+            assert store.revoke(store.authenticate(hub, false)?.client_id)?
+            for path in ["/api/event/ws", "/api/global/event/ws"] {
+                let status = door(path, hub)
+                assert status == 401 || status == 403
+            }
+        }
+    }
+}

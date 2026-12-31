@@ -1,0 +1,142 @@
+namespace core
+
+pub fn ctl_boxed_text(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let proto = c.get(c.cg("Object")?, "prototype")?
+    c.cis(c.call(c.get(proto, "toString")?, value, [])?, "[object String]")?
+}
+
+pub fn ctl_agent_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let caller = c.copt(c.copt(c.copt(c.arg(0), "openchamber")?, "promptedBy")?, "sessionID")?
+    let schedule = c.copt(c.copt(c.arg(0), "schedule")?, "id")?
+    for item in [caller, schedule] {
+        if ctl_boxed_text(c, item)? && c.ct(c.method(item, "trim", [])?)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn ctl_blank(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.cfield(obj, key)?
+    if c.ct(text)? { text } else { c.string("")? }
+}
+
+priv fn ctl_ids(c: Call, x: u64, required: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = ctl_blank(c, x, "sessionId")?
+    let call = ctl_blank(c, x, "callId")?
+    if required && (!c.ct(session)? || !c.ct(call)?) { return c.cerr(c.arg(0), 400.0, "sessionId and callId are required")? }
+    c.co(["sessionId", "callId"], [session, call])?
+}
+
+pub fn ctl_card_ids(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ctl_ids(c, c.arg(1), c.ct(c.arg(2))?)?
+}
+
+pub fn ctl_page_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let x = c.arg(1)
+    let out = ctl_ids(c, x, true)?
+    let answer = c.co(["answered"], [c.boolean(false)])?
+    c.set(out, "answer", answer)?
+    let messages = c.get(x, "notDrawn")?
+    if core.napi.js_is_array(c.env, messages)? {
+        let errors: Vec<u64> = []
+        for item in c.citems(messages)? {
+            if core.napi.js_type(c.env, item)? is .Text {
+                errors.push(c.method(item, "slice", [c.number(0.0)?, c.number(500.0)?])?)
+                if errors.len() == 20 { break }
+            }
+        }
+        c.set(answer, "reason", c.string("ui-not-drawn")?)?
+        c.set(answer, "errors", core.napi.js_list(c.env, errors)?)?
+    } else if c.cflag(x, "declined")? {
+        c.set(answer, "reason", c.string("declined")?)?
+    } else {
+        let summary = c.cfield(x, "summary")?
+        if !c.ct(summary)? { return c.cerr(c.arg(0), 400.0, "summary is required: what the user chose, in a few words")? }
+        let length = c.clen(summary)?
+        if length > 500 { return c.cerr(c.arg(0), 400.0, "summary is $length characters; the limit is 500")? }
+        let data = c.get(x, "data")?
+        if !c.cgiven(data)? { data = c.null() }
+        let size = c.clen(c.method(c.cg("JSON")?, "stringify", [data])?)?
+        if size > 16000 { return c.cerr(c.arg(0), 413.0, "data is $size characters as JSON; the limit is 16000")? }
+        c.set(answer, "answered", c.boolean(true))?
+        c.set(answer, "summary", summary)?
+        c.set(answer, "data", data)?
+    }
+    out
+}
+
+pub fn ctl_record(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? is .Object && !core.napi.js_is_array(c.env, value)?
+}
+
+pub fn ctl_carries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let x = c.arg(0)
+    if c.cgiven(c.get(x, "value")?)? { return c.boolean(true) }
+    let values = c.get(x, "values")?
+    c.boolean(c.cgiven(values)? && (!ctl_record(c, values)? || c.clen(c.method(c.cg("Object")?, "keys", [values])?)? != 0))
+}
+
+pub fn ctl_secret_label(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let x = c.arg(1)
+    let label = ctl_blank(c, x, "label")?
+    let reason = ctl_blank(c, x, "reason")?
+    let placeholder = ctl_blank(c, x, "placeholder")?
+    if !c.ct(label)? || !c.ct(reason)? {
+        return c.cerr(c.arg(0), 400.0, "label and reason are required: what the secret is, and what you will do with it")?
+    }
+    let fields = ["label", "reason", "placeholder"]
+    let limits: [u64; 3] = [120, 1000, 80]
+    let values = [label, reason, placeholder]
+    for i in 0..3 {
+        let length = c.clen(values[i])?
+        if length > limits[i] { return c.cerr(c.arg(0), 400.0, "${fields[i]} is $length characters; the limit is ${limits[i]}")? }
+    }
+    if !c.ct(c.arg(2))? || !c.ct(c.arg(3))? { return c.cerr(c.arg(0), 400.0, "This connection cannot wait for a secret")? }
+    label
+}
+
+pub fn ctl_secret_value(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(1)
+    if !c.ct(ctl_trim(c, value)?)? { return c.cerr(c.arg(0), 400.0, "value is required")? }
+    let size = c.clen(value)?
+    let limit = core.napi.js_f64(c.env, c.arg(2))?.to_u64()
+    if size > limit { return c.cerr(c.arg(0), 413.0, "The secret is $size characters; the limit is $limit")? }
+    value
+}
+
+pub fn ctl_secret_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let answer = c.arg(0)
+    let file = c.copt(c.copt(answer, "data")?, "file")?
+    let result = c.object()?
+    let note = ""
+    if !c.ct(answer)? {
+        c.set(result, "answered", c.boolean(false))?
+        c.set(result, "reason", c.string("chat-sent-earlier")?)?
+        note = "The card did not wait: the user had already written in the chat before it appeared, and that message follows this result. Continue from that message; ask for the secret again only if it still fits."
+    } else if c.cis(c.get(answer, "summary")?, "saved")? && core.napi.js_type(c.env, file)? is .Text && c.ct(file)? {
+        c.set(result, "status", c.string("saved")?)?
+        c.set(result, "file", file)?
+        note = r#"The user saved the secret to file, which only this user can read. Read it inside the command that needs it, such as TOKEN="$(cat <file>)" some-cli ...; never print, echo or log it, and never copy it into the project. The file is deleted 24 hours after it was saved."#
+    } else {
+        c.set(result, "status", c.string("declined")?)?
+        note = "The user declined to give this secret. Continue without it or say what it blocks; ask again only if they want to."
+    }
+    c.co(["answer", "note"], [result, c.string(note)?])?
+}
+
+pub fn ctl_secret_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let stored = c.arg(0)
+    for scope in ["project", "global"] {
+        let names = core.napi.js_list(c.env, [])?
+        if c.ct(stored)? {
+            let keys = c.method(c.cg("Object")?, "keys", [c.get(stored, scope)?])?
+            names = c.method(keys, "filter", [c.arg(1)])?
+        }
+        c.set(out, scope, c.method(names, "sort", [])?)?
+    }
+    let note = if c.ct(stored)? {
+        "Names only, never values: project holds the ones saved for this session's project, global the ones saved for all projects. Before asking for a secret, look here and reuse the exact name as the env of a secret.run input: the card offers a saved value only for an exact name match, and the user still confirms every use on it."
+    } else { "This session runs in an isolated space, which keeps no saved secrets, so secret.run asks the user for every value." }
+    c.set(out, "note", c.string(note)?)?
+    out
+}

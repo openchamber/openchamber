@@ -1,0 +1,117 @@
+namespace server
+
+// One task per voice, so a large download never delays another. The caller
+// cancels this at shutdown, which also ends a download from a silent server.
+priv fn voice_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
+    let ready = std.sync.Channel.new<str>(3)
+    defer ready.release()
+    scope {
+        let one = fork { voice_loop(config, pages, ready) }
+        let two = fork { voice_loop(config, pages, ready) }
+        let three = fork { voice_loop(config, pages, ready) }
+        while (try std.tasks.sleep(std.time.Duration { ns: 1000000000 })).is_ok() { voice_files_tick(pages, ready) }
+        ready.close()
+        std.tasks.Task.cancel(move one)
+        std.tasks.Task.cancel(move two)
+        std.tasks.Task.cancel(move three)
+    }
+}
+
+priv fn voice_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, ready: std.sync.Channel<str>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
+    loop {
+        let id = ready.recv() ?? break
+        let .Some(tree) = voice_tree(id) else { continue }
+        let error = provide { http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } {
+            voice_install(voice_root(config), tree, { done => pages.with_mutex { mut p =>
+                if p.voice_files.jobs.lookup(id) is .Some(job) {
+                    p.voice_files.jobs.insert(id.clone(), VoiceJob { running: true, done, total: job.total })
+                }
+            } })
+        }
+        pages.with_mutex { mut p =>
+            if error.is_empty() { let _ = p.voice_files.jobs.remove(id) }
+            else { p.voice_files.jobs.insert(id.clone(), VoiceJob { error }) }
+        }
+    }
+}
+
+// Hands accepted downloads to their own tasks and stops engines nobody used
+// for five minutes. A full channel keeps the rest for the next pass.
+priv fn voice_files_tick(pages: std.sync.Shared<std.sync.Mutex<Pages>>, ready: std.sync.Channel<str>) needs { VoiceProcs, std.sys.Clock, std.sys.Process } {
+    let waiting = pages.with_mutex { mut p => std.mem.take(mut p.voice_files.waiting) }
+    for id in waiting {
+        if ready.try_send(id.clone()) is .Ok(_) { continue }
+        pages.with_mutex { mut p => p.voice_files.waiting.push(id.clone()) }
+    }
+    voice_engines_rest(pages, std.sys.Clock.now())
+}
+
+// Returns the message for Voice settings, empty when the voice is installed.
+// Everything arrives in a private folder beside the final one. The tree module
+// checks it again and renames it into place in one step, so a download cut
+// short at any point leaves no half of a voice behind.
+priv fn voice_install(root: str, tree: SpeechTree, seen: (u64) -> ()) -> str
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let stage = ".staging-${tree.dir}-${std.sys.Clock.wall().ns / 1000000}"
+    if !voice_private(root, stage) { return "The models folder is not available" }
+    defer { let _ = voice_clear(root, stage) }
+    let done: u64 = 0
+    for asset in tree.assets {
+        let error = voice_fetch("$root/$stage", asset, { bytes => seen(done + bytes) })
+        if !error.is_empty() { return error }
+        done += asset.bytes
+    }
+    if tree.digest.is_empty() {
+        // Data only: every file above already matched its pin.
+        let moved = voice_clear(root, tree.dir) && (try std.sys.Fs.rename("$root/$stage", "$root/${tree.dir}")).is_ok()
+        return if moved { "" } else { "The voice could not be saved" }
+    }
+    try { speech_tree_install(tree, "$root/$stage", "$root/${tree.dir}")? } catch { e => return speech_tree_message(e) }
+    ""
+}
+
+// The models folder holds code the server runs. Only its owner may enter it,
+// and a link in its place is refused.
+priv fn voice_private(root: str, stage: str) -> bool needs { std.os.Libc } {
+    let parent = std.path.parent(root) ?? return false
+    let profile = std.os.DirFd.open_dir_nofollow(parent) ?? return false
+    defer profile.close_quiet()
+    let leaf = std.bytes.of_str(std.path.file_name(root) ?? return false)
+    profile.mkdir_at_bytes(leaf, 0o700) ?? ()
+    let models = profile.open_dir_at_nofollow_bytes(leaf) ?? return false
+    defer models.close_quiet()
+    if (try std.os.fchmod(models.raw_fd(), 0o700)).is_err() { return false }
+    (try models.mkdir_at_bytes(std.bytes.of_str(stage), 0o700)).is_ok()
+}
+
+priv fn voice_fetch(stage: str, asset: SpeechAsset, seen: (u64) -> ()) -> str
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let path = "$stage/${asset.name}"
+    let lost = "Failed to download ${asset.url}"
+    let wrong = "${asset.name} does not match its checksum. Retry the download."
+    if (try std.sys.Fs.make_dir_all(std.path.parent(path) ?? stage)).is_err() { return "Not enough access to save ${asset.name}" }
+    // A stalled connection ends after a minute. A slow one may take hours.
+    let request = http.ClientRequest.get(asset.url).with_max_response_bytes(asset.bytes + 1)
+        .with_timeout(http.ClientTimeout { connect_ms: 30000, headers_ms: 60000, idle_ms: 60000, total_ms: 0 })
+    let opened = http.Client.open(request) catch { e => return "$lost: ${e.describe()}" }
+    let (status, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move body)
+    if status < 200 || status >= 300 { return "$lost: $status" }
+    let file = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { std.sys.IoError { .. } => return "${asset.name} could not be saved" }
+    defer std.sys.Fs.close_quiet(move file)
+    let hash = std.crypto.Sha256.new()
+    let size: u64 = 0
+    loop {
+        let http.ClientBodyChunk { data, done } = http.Client.read_body(mut body, 262144) catch { e => return "$lost: ${e.describe()}" }
+        size += data.len()
+        if size > asset.bytes { return wrong }
+        hash.update(data)
+        std.os.write_all(file, data) catch { std.os.Errno { .. } => return "${asset.name} could not be saved. Check the free disk space." }
+        seen(size)
+        if done { break }
+    }
+    if size != asset.bytes || std.enc.hex_32(hash.finish()) != asset.sha256 { return wrong }
+    ""
+}

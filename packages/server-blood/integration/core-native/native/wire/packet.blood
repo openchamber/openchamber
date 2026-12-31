@@ -1,0 +1,44 @@
+namespace core.wire
+
+pub extern service PromptPacket {
+    fn receive(fd: i32, mut packet: [u8]) -> i32 = "oc_wire_recv_packet"
+    fn send(fd: i32, packet: [u8]) -> i32 = "oc_wire_send_packet"
+}
+
+pub const PROMPT_LIMIT: u64 = 131072
+
+pub fn prompt_ready(signal: [u8]) -> i32 {
+    if signal.len() == 1 && signal[0] == 1 { return 1 }
+    0
+}
+
+// One nonblocking read per notification. A truncated datagram must never
+// become a valid request just because its prefix happened to be valid JSON.
+// Zero retires the reader. A negative result is a fatal decoding error.
+pub fn prompt_receive(mut packet: [u8]) -> i32 needs { PromptPacket } {
+    if packet.len() <= PROMPT_LIMIT { return 0 }
+    let n = PromptPacket.receive(8, mut packet)
+    if n <= 0 || n.to_u64() > PROMPT_LIMIT { return 0 }
+    decode_packet(mut packet,n.to_u64())
+}
+
+priv fn decode_packet(mut packet: [u8], size: u64) -> i32 {
+    let text = std.text.from_utf8_slice(packet[0..size]) ?? return -1
+    let n = size.to_i32()
+    // TextDecoder removes one leading BOM. A BOM alone is still an invalid
+    // JSON packet, distinct from EOF. Return length plus one to preserve it.
+    if text.starts_with("\u{feff}") {
+        for i in 3..text.len() { packet[i-3] = text.byte(i) }
+        return n - 2
+    }
+    n + 1
+}
+
+// Never replay an uncertain write. Preserve the original Bun exception for
+// failures other than a peer that retired during an outstanding request.
+pub fn prompt_ack(expected: u64, written: i64, error: [u8]) -> i32 {
+    if written >= 0 { return if written.to_u64() == expected { 1 } else { 0 } }
+    let code = std.text.from_utf8_slice(error) ?? return -1
+    if code == "EPIPE" || code == "ECONNRESET" { return 0 }
+    -1
+}

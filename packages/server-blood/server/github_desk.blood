@@ -1,0 +1,313 @@
+namespace server
+
+// GitHub can take twenty seconds to finish a merge, and a silent GitHub holds
+// every request for eight. These requests run in tasks of their own, never in
+// the pools that answer the page or run Git, and never under the repository
+// mutex. Whoever only waits keeps no task: a merge between two looks, and a
+// repeated key whose first request is still running.
+priv const HUB_TASKS: u64 = 6
+// Looks at unfinished merges leave half of the tasks to everything else.
+priv const HUB_LOOKS: u64 = 3
+priv const HUB_TWINS: u64 = 64
+priv const HUB_TWIN_NS: u64 = 60000000000
+priv const HUB_LOOK_NS: u64 = 1000000000
+
+@derive(Copy, Eq)
+priv enum HubStage { Ready, Running, Look, Twin, Done }
+
+priv struct HubTurn {
+    conn: http.ConnId
+    meta: http.RequestMeta
+    stage: HubStage = .Ready
+    req: Option<http.Request> = .None
+    // The key this job holds, or waits for as a twin.
+    flight: str = ""
+    owner: bool = false
+    due: u64 = 0
+    until: u64 = 0
+    step: HubStep = HubStep {}
+    reply: Option<http.Response> = .None
+}
+
+priv struct HubDesk {
+    jobs: Map<u64,HubTurn> = Map.new()
+    flights: Set<str> = Set.new()
+    // Jobs that have a task or are about to get one.
+    busy: u64 = 0
+    looks: u64 = 0
+    // The server is stopping: nothing new goes to GitHub.
+    stop: bool = false
+    saved: Map<str,HubSaved> = Map.new()
+    epoch: u64 = 0
+    limited: u64 = 0
+    // Requests of the older routes that can change a pull request.
+    older: Set<u64> = Set.new()
+    // The lock file of this server, once it has written something.
+    server: str = ""
+}
+
+priv fn hub_desk_stopped(desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> bool { desk.with_mutex { mut d => d.stop } }
+
+priv fn hub_wipe(move req: Option<http.Request>) {
+    if req is .Some(kept) { let rx = kept.clone().into_rx(); rx.zeroize() }
+}
+
+priv fn hub_answer(mut d: HubDesk, id: u64, move reply: http.Response) {
+    let .Some(job) = d.jobs.remove(id) else { return }
+    if job.owner { let _ = d.flights.remove(job.flight) }
+    job.stage = .Done
+    job.owner = false
+    job.req = .None
+    job.reply = .Some(move reply)
+    d.jobs.insert(id,job)
+}
+
+// What may run now: a look whose second is over, a twin whose key is free.
+priv fn hub_wake(mut d: HubDesk, now: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let late: Vec<u64> = []
+    let taken: Vec<str> = []
+    for id in d.jobs.keys_view() {
+        let .Some(job) = d.jobs.get_view(id) else { continue }
+        if job.stage == .Look && now >= job.due && d.looks < HUB_LOOKS {
+            d.looks += 1
+            found.push(id)
+        }
+        if job.stage == .Twin {
+            if !d.flights.contains(job.flight) && !taken.contains(job.flight) {
+                taken.push(job.flight.clone())
+                found.push(id)
+            } else if now >= job.until { late.push(id) }
+        }
+    }
+    for id in late { hub_answer(mut d,id,wait_refusal("Server busy")) }
+    for id in found {
+        let .Some(job) = d.jobs.remove(id) else { continue }
+        job.stage = .Ready
+        d.jobs.insert(id,job)
+        d.busy += 1
+    }
+    found
+}
+
+// Nobody may be left without an answer. GitHub has a waiting merge already, so
+// its client hears that. A twin and an unstarted request sent nothing.
+priv fn hub_dismiss(mut d: HubDesk) -> Vec<u64> {
+    let looks: Vec<u64> = []
+    let rest: Vec<u64> = []
+    for id in d.jobs.keys_view() {
+        let .Some(job) = d.jobs.get_view(id) else { continue }
+        if job.stage == .Look { looks.push(id) }
+        if job.stage == .Twin { rest.push(id) }
+    }
+    for id in rest { hub_answer(mut d,id,wait_refusal("Server stopping")) }
+    for id in looks {
+        let .Some(job) = d.jobs.remove(id) else { continue }
+        job.stage = .Ready
+        job.step.last = true
+        d.jobs.insert(id,job)
+        d.busy += 1
+        d.looks += 1
+    }
+    looks
+}
+
+priv fn hub_park(mut d: HubDesk, id: u64, move job: HubTurn) { d.jobs.insert(id,move job) }
+
+// One turn of one job. A write that is not over goes back to the desk.
+priv fn hub_turn(id: u64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>,
+    changes: std.sync.Channel<u8>)
+    needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, std.tasks.Tasks } {
+    let taken = desk.with_mutex { mut d =>
+        let .Some(job) = d.jobs.remove(id) else { return Option<HubTurn>.None }
+        let req = std.mem.replace(mut job.req,.None)
+        let mine = HubTurn { conn: job.conn, meta: job.meta, stage: .Running, req: move req, flight: job.flight.clone(), owner: job.owner,
+            until: job.until, step: job.step.clone() }
+        job.stage = .Running
+        d.jobs.insert(id,job)
+        .Some(move mine)
+    }
+    let .Some(job) = move taken else { return }
+    let look = !job.step.uuid.is_empty()
+    defer { desk.with_mutex { mut d =>
+        d.busy -= 1
+        if look { d.looks -= 1 }
+    } }
+    let .Some(req) = std.mem.replace(mut job.req,.None) else { return }
+    let meta = job.meta
+    // A look belongs to a write that has begun. It goes on without its client.
+    if !look && !call_live(pages,meta) {
+        desk.with_mutex { mut d => hub_answer(mut d,id,problem(401,"Authentication required")) }
+        return
+    }
+    let reply = problem(404,"Not found")
+    if hub_status_route(meta.route_id) { reply = hub_read_http(req,meta,config,pages,desk) }
+    else {
+        if !look {
+            let flight = hub_flight(req)
+            let first = desk.with_mutex { mut d =>
+                if d.flights.insert(flight.clone()) {
+                    if d.jobs.remove(id) is .Some(held) {
+                        let kept = held.clone()
+                        kept.flight = flight.clone()
+                        kept.owner = true
+                        d.jobs.insert(id,kept)
+                    }
+                    return true
+                }
+                false
+            }
+            if !first {
+                let until = if job.until == 0 { std.sys.Clock.now() + HUB_TWIN_NS } else { job.until }
+                let back = HubTurn { conn: job.conn, meta, stage: .Twin, req: .Some(move req), flight, until }
+                desk.with_mutex { mut d =>
+                    let twins: u64 = 0
+                    for other in d.jobs.keys_view() { if d.jobs.get_view(other) is .Some(row) && row.stage == .Twin { twins += 1 } }
+                    if twins >= HUB_TWINS || d.stop { hub_answer(mut d,id,wait_refusal(if d.stop { "Server stopping" } else { "Server busy" })) }
+                    else { hub_park(mut d,id,move back) }
+                }
+                return
+            }
+            job.flight = flight
+        }
+        let step = hub_write_http(req,meta,job.step,config,pages,desk)
+        if !step.uuid.is_empty() {
+            let back = HubTurn { conn: job.conn, meta, stage: .Look, req: .Some(move req), flight: job.flight.clone(), owner: true,
+                due: std.sys.Clock.now() + HUB_LOOK_NS, step }
+            desk.with_mutex { mut d => hub_park(mut d,id,move back) }
+            return
+        }
+        hub_forget(desk)
+        if meta.route_id == 1842 && step.reply.status == 200 { let _ = changes.try_send(1) }
+        reply = json(step.reply.status.to_u16(),step.reply.json.clone())
+    }
+    if !call_live(pages,meta) { reply = problem(401,"Authentication required") }
+    let rx = req.into_rx()
+    rx.zeroize()
+    desk.with_mutex { mut d => hub_answer(mut d,id,move reply) }
+}
+
+priv fn hub_task(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>,
+    ready: std.sync.Channel<u64>, server: http.ServerHandle, changes: std.sync.Channel<u8>)
+    needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, std.tasks.Tasks } {
+    loop {
+        let id = ready.recv() ?? break
+        hub_turn(id,so_scope(config),pages,desk,changes)
+        server.wake()
+    }
+}
+
+// The forks of a loop live in their own scope, see upload_crew.
+priv fn hub_crew(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>,
+    ready: std.sync.Channel<u64>, server: http.ServerHandle)
+    needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, std.tasks.Tasks } {
+    let changes = std.sync.Channel.new<u8>(1)
+    defer changes.release()
+    scope {
+        let following = fork { hub_follow_loop(config,pages,desk,changes) }
+        let tasks = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+        for _ in 0..HUB_TASKS { tasks.push_linear(fork { hub_task(config,pages,desk,ready,server,changes) }) }
+        tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
+        changes.close()
+        std.tasks.Task.join_ok<()>(move following)
+    }
+}
+
+// Runs until the server has stopped. The requests to GitHub are cut off with
+// the running Git transfer, so that their clients still get an answer.
+priv fn hub_host(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>,
+    ready: std.sync.Channel<u64>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.tasks.Tasks,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    scope {
+        let cut = std.tasks.scope_token()
+        let crew = fork {
+            provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
+                allow_http: config.scm_fixture, allow_private_ips: config.scm_fixture
+            }) } { hub_crew(config,pages,desk,ready,server) }
+        }
+        let sent = false
+        loop {
+            let over = queue.with_mutex { mut q => q.stopped }
+            let now = std.sys.Clock.now()
+            let stop = line.with_mutex { mut l => l.stop }
+            if over || stop != 0 && now >= stop {
+                let last = desk.with_mutex { mut d =>
+                    d.stop = true
+                    hub_dismiss(mut d)
+                }
+                for id in last { let _ = ready.try_send(id) }
+                if !sent && desk.with_mutex({ mut d => d.jobs.len() != 0 }) { server.wake() }
+            } else {
+                let next = desk.with_mutex { mut d => hub_wake(mut d,now) }
+                for id in next { let _ = ready.try_send(id) }
+            }
+            if over || stop != 0 && now >= stop + WAIT_CANCEL_NS {
+                if !sent {
+                    sent = true
+                    ready.close()
+                    cut.cancel()
+                }
+                if over { break }
+            }
+            let quiet = !over && stop == 0 && desk.with_mutex { mut d => d.jobs.is_empty() }
+            bells_rest(bells,.Hub,quiet,20000000)
+        }
+        std.tasks.Task.join_ok<()>(move crew)
+    }
+    hub_server_leave(config,desk)
+}
+
+// Goes under WaitLane like GitLane. What finds no free task waits in its line.
+priv layer HubLane(desk: std.sync.Shared<std.sync.Mutex<HubDesk>>, ready: std.sync.Channel<u64>, bells: std.sync.Shared<Bells>): http.WorkerLane needs { http.WorkerLane } {
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool { http.WorkerLane.claim_reactor(id,move wake) }
+    fn release_reactor(id: u64) { http.WorkerLane.release_reactor(id) }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(), (http.Overloaded, http.Request)> {
+        if git_part(meta.route_id) != .Some(.GitHub) {
+            if meta.route_id == 756 { desk.with_mutex { mut d => let _ = d.older.insert(conn.raw()) } }
+            return http.WorkerLane.try_submit(id,conn,meta,move req,move body)
+        }
+        let kept: Option<http.Request> = .Some(move req)
+        let taken = desk.with_mutex { mut d =>
+            if d.stop || d.busy >= HUB_TASKS { return false }
+            d.busy += 1
+            d.jobs.insert(conn.raw(),HubTurn { conn, meta, req: std.mem.replace(mut kept,.None) })
+            true
+        }
+        if taken {
+            let _ = ready.try_send(conn.raw())
+            bells_ring(bells,.Hub)
+            return .Ok(())
+        }
+        let .Some(back) = move kept else { return .Ok(()) }
+        .Err((http.Overloaded { in_flight: HUB_TASKS, max_in_flight: HUB_TASKS, retry_after_secs: .Some(1) },move back))
+    }
+    fn in_flight() -> u64 { http.WorkerLane.in_flight() + desk.with_mutex { mut d => d.jobs.len() } }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let before = out.len()
+        let count = http.WorkerLane.drain_into(id,mut out)
+        let changed = desk.with_mutex { mut d =>
+            let hit = false
+            for i in before..out.len() { if d.older.remove(out[i].conn.raw()) { hit = true } }
+            hit
+        }
+        if changed { hub_forget(desk) }
+        let done = desk.with_mutex { mut d =>
+            let ids: Vec<u64> = []
+            for key in d.jobs.keys_view() { if d.jobs.get_view(key) is .Some(job) && job.stage == .Done { ids.push(key) } }
+            let found: Vec<HubTurn> = []
+            for key in ids { if d.jobs.remove(key) is .Some(job) { found.push(job.clone()) } }
+            move found
+        }
+        for job in done {
+            out.push(http.OffloadResult { conn: job.conn, value: .Reply(job.reply.clone() ?? problem(500,"No answer")) })
+            count += 1
+        }
+        count
+    }
+}

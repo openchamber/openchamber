@@ -1,0 +1,3 @@
+board.taskDetails board_task_details call
+board.runDetails board_run_details call
+board.sessionDetails board_session_details call

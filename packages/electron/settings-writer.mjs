@@ -1,6 +1,6 @@
-import { withSettingsFileLock } from '@openchamber/web/server/lib/settings/settings-lock.js';
-import { publishSettingsFile } from '@openchamber/web/server/lib/settings/settings-publication.js';
-import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
+import { withSettingsFileLock } from '../host-shared/lib/settings/settings-lock.js';
+import { publishSettingsFile } from '../host-shared/lib/settings/settings-publication.js';
+import { parseJsonFileText } from '../host-shared/lib/shared/json-values.js';
 import { readJsonObjectForUpdate, replaceFileWithRetry } from './windows-file-replace.mjs';
 
 export { parseJsonFileText };

@@ -1,0 +1,151 @@
+namespace ocsync
+
+// A paired machine keeps its own sessions. This host follows its events and
+// reads its state after every connect, because the events of the gap are lost.
+pub struct RemoteRead {
+    stream: Stream
+    revision: u64
+    // What was already asked when the read began.
+    held: Set<str>
+}
+
+pub struct RemoteSession {
+    pub id: str
+    pub busy: bool
+    pub started: Option<u64> = .None
+}
+
+pub struct RemoteState {
+    pub sessions: Vec<RemoteSession>
+    // None when the machine said nothing about its requests.
+    pub pending: Option<Map<str, Pending>> = .None
+    // Every running session is listed, so one that is missing has ended.
+    pub complete: bool = false
+}
+
+pub struct RemoteChange {
+    pub statuses: Vec<Change>
+    pub pending: bool
+}
+
+priv fn request_key(session: str, form: bool, id: str) -> str { "$session/${if form { "f" } else { "p" }}/$id" }
+
+priv fn held_requests(d: Directory) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for session in d.requests.keys_view() {
+        let held = d.requests.get_view(session) ?? continue
+        for id in held.permissions.keys_view() { let _ = out.insert(request_key(session, false, id)) }
+        for id in held.forms.keys_view() { let _ = out.insert(request_key(session, true, id)) }
+    }
+    out
+}
+
+pub fn Directory.session_ids(d: Directory) -> Vec<str> {
+    let ids: Set<str> = Set.new()
+    for id in d.entries.keys_view() { let _ = ids.insert(id.clone()) }
+    for id in d.requests.keys_view() { let _ = ids.insert(id.clone()) }
+    for id in d.context.keys_view() { let _ = ids.insert(id.clone()) }
+    let out: Vec<str> = []
+    for id in ids.items_view() { out.push(id.clone()) }
+    out
+}
+
+pub fn Directory.waiting(d: Directory, id: str) -> bool { d.requests.contains(id) }
+
+pub fn Directory.begin_remote(d: Directory) -> RemoteRead {
+    RemoteRead { stream: d.stream(), revision: d.revision, held: held_requests(d) }
+}
+
+/// `statuses` holds what windows have to hear: a changed status, or one this
+/// host never knew. Newer live events win over the answer. `pending` is true
+/// when the held requests differ from before.
+pub fn Directory.finish_remote(mut d: Directory, read: RemoteRead, state: RemoteState, now_ms: u64) -> RemoteChange {
+    let result = RemoteChange { statuses: [], pending: false }
+    if read.stream != d.source { return result }
+    let now_held = held_requests(d)
+    let listed: Set<str> = Set.new()
+    for row in state.sessions {
+        if row.id.is_empty() || normalized(row.id) != row.id || !listed.insert(row.id.clone()) { continue }
+        remote_status(mut d, read, row, now_ms, mut result.statuses)
+    }
+    if state.complete {
+        let ended: Vec<str> = []
+        for id in d.entries.keys_view() {
+            if !listed.contains(id) && !(d.status(id) is .Idle) { ended.push(id.clone()) }
+        }
+        for id in ended { remote_status(mut d, read, RemoteSession { id: id.clone(), busy: false }, now_ms, mut result.statuses) }
+    }
+    let .Some(pending) = state.pending else { return result }
+    let sessions: Vec<str> = []
+    for id in d.requests.keys_view() { sessions.push(id.clone()) }
+    for id in pending.keys_view() { if !sessions.contains(id) { sessions.push(id.clone()) } }
+    for id in sessions {
+        if id.is_empty() || normalized(id) != id { continue }
+        let held = d.requests.remove(id) ?? Requests { permissions: Map.new(), forms: Map.new(), pages: Map.new() }
+        let empty: Vec<std.json.Value> = []
+        let rows = pending.get_view(id)
+        let permissions = if rows is .Some(r) { r.permissions.clone() } else { empty.clone() }
+        let forms = if rows is .Some(r) { r.forms.clone() } else { empty }
+        if remote_requests(mut held.permissions, read.held, now_held, id, false, permissions) { result.pending = true }
+        if remote_requests(mut held.forms, read.held, now_held, id, true, forms) { result.pending = true }
+        // An entry stays only while something waits.
+        if held.permissions.len() + held.forms.len() + held.pages.len() != 0 { d.requests.insert(id.clone(), move held) }
+    }
+    result
+}
+
+priv fn remote_status(mut d: Directory, read: RemoteRead, row: RemoteSession, now_ms: u64, mut out: Vec<Change>) {
+    let entry = d.entries.lookup(row.id) ?? Entry {}
+    if entry.revision > read.revision { return }
+    let status: Status = if row.busy { .Busy } else { .Idle }
+    if entry.report is .Some(seen) && entry.status == status {
+        // Windows ignore a running session that nobody confirmed for long.
+        let report = seen.clone()
+        report.at = std.num.max(report.at, now_ms)
+        entry.report = .Some(move report)
+        if row.busy && entry.started.is_none() {
+            entry.started = row.started
+            entry.last_start = row.started
+        }
+        d.entries.insert(row.id.clone(), move entry)
+        return
+    }
+    d.revision += 1
+    entry.revision = d.revision
+    entry.turn = d.revision
+    entry.status = status.clone()
+    entry.started = if row.busy { row.started } else { .None }
+    observe(mut entry, now_ms, true)
+    d.entries.insert(row.id.clone(), move entry)
+    if !row.busy { clear_permissions(mut d, row.id) }
+    out.push(Change { id: row.id.clone(), status })
+}
+
+priv fn remote_requests(mut held: Map<str, std.json.Value>, before: Set<str>, now_held: Set<str>, session: str, form: bool,
+    rows: Vec<std.json.Value>) -> bool {
+    let changed = false
+    let listed: Set<str> = Set.new()
+    for row in rows {
+        let id = text(row, "id")
+        let target = text(row, "sessionID")
+        if id.is_empty() || (!target.is_empty() && target != session) { continue }
+        let _ = listed.insert(id.clone())
+        let key = request_key(session, form, id)
+        // Answered after the machine wrote its answer.
+        if before.contains(key) && !now_held.contains(key) { continue }
+        if held.get_view(id) is .Some(old) && std.json.encode(old) == std.json.encode(row) { continue }
+        held.insert(move id, row.clone())
+        changed = true
+    }
+    let answered: Vec<str> = []
+    for id in held.keys_view() {
+        if !listed.contains(id) && before.contains(request_key(session, form, id)) { answered.push(id.clone()) }
+    }
+    for id in answered {
+        let _ = held.shift_remove(id)
+        changed = true
+    }
+    changed
+}
+
+pub fn Stream.folder(stream: Stream) -> str { stream.directory.clone() }

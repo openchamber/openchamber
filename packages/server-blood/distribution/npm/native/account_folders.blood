@@ -1,0 +1,91 @@
+namespace core
+
+pub fn account_folder_members(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let members = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let folders = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, folders)?.to_u64() {
+        let folder = core.napi.js_at(c.env, folders, i.to_u32())?
+        let sessions = c.get(folder, "sessionIds")?
+        for j in 0..core.napi.js_len(c.env, sessions)?.to_u64() {
+            let id = core.napi.js_at(c.env, sessions, j.to_u32())?
+            let device = sync_default(c, c.get(folder, "sessionSources")?, c.text(id)?, c.arg(1))?
+            if core.napi.js_same(c.env, device, c.arg(1))? { let _ = c.method(members, "add", [id])? }
+        }
+    }
+    members
+}
+
+pub fn account_folder_visible(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let visible = core.napi.js_list(c.env, [])?
+    let entries = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let row = core.napi.js_at(c.env, entries, i.to_u32())?
+        if core.napi.js_truthy(c.env, c.get(row, "parentID")?)? || core.napi.js_truthy(c.env, c.get(row, "hidden")?)? { continue }
+        if core.napi.js_same(c.env, c.get(row, "archived")?, c.null())? { let _ = c.method(visible, "push", [row])? }
+    }
+    visible
+}
+
+priv fn folder_contains(c: Call, root: u64, directory: u64, check: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, c.call(check, c.undefined(), [root, directory])?)?
+}
+
+pub fn account_folder_pins(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let row = core.napi.js_at(c.env, entries, i.to_u32())?
+        if !core.napi.js_truthy(c.env, c.get(row, "pin")?)? { continue }
+        let directory = c.get(row, "directory")?
+        if core.napi.js_truthy(c.env, directory)? && !folder_contains(c, c.arg(1), directory, c.arg(2))? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+priv fn folder_pinned(c: Call, root: u64, entry: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let directory = c.get(entry, "directory")?
+    if !core.napi.js_truthy(c.env, directory)? { return false }
+    if folder_contains(c, root, directory, c.arg(4))? { return true }
+    let trees = c.method(c.arg(2), "get", [root])?
+    if account_missing(c, trees)? { return false }
+    for i in 0..core.napi.js_len(c.env, trees)?.to_u64() {
+        if folder_contains(c, core.napi.js_at(c.env, trees, i.to_u32())?, directory, c.arg(4))? { return true }
+    }
+    false
+}
+
+pub fn account_folder_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let members = c.arg(1)
+    let dirs = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(members, "keys", [])?])?
+    let result = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let object = core.napi.js_global(c.env, "Object")?
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let entry = core.napi.js_at(c.env, entries, i.to_u32())?
+        let id = c.get(entry, "id")?
+        let pin = c.get(entry, "pin")?
+        for j in 0..core.napi.js_len(c.env, dirs)?.to_u64() {
+            let root = core.napi.js_at(c.env, dirs, j.to_u32())?
+            let group = c.method(members, "get", [root])?
+            let filed = core.napi.js_truthy(c.env, c.method(group, "has", [id])?)?
+            let pinned = !core.napi.js_same(c.env, c.null(), pin)? && (filed || folder_pinned(c, root, entry)?)
+            if !filed && !pinned { continue }
+            let value = c.method(result, "get", [root])?
+            if account_missing(c, value)? {
+                value = c.object()?
+                c.set(value, "machine", c.arg(3))?
+                c.set(value, "sessions", c.object()?)?
+                let _ = c.method(result, "set", [root, value])?
+            }
+            let row = c.object()?
+            c.set(row, "title", c.get(entry, "title")?)?
+            c.set(row, "pin", if pinned { pin } else { c.null() })?
+            let desc = c.object()?
+            c.set(desc, "value", row)?
+            c.set(desc, "writable", c.boolean(true))?
+            c.set(desc, "enumerable", c.boolean(true))?
+            c.set(desc, "configurable", c.boolean(true))?
+            let _ = c.method(object, "defineProperty", [c.get(value, "sessions")?, id, desc])?
+        }
+    }
+    result
+}

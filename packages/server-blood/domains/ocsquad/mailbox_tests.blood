@@ -1,0 +1,61 @@
+namespace ocsquad
+
+priv fn mailbox_restart() needs { std.sys.Env,std.sys.Fs,ocorchestrator.Native,Files } fails { std.sys.IoError,ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("mailbox")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let s = Scope { enabled:true,session:"owner",scheduler:false,directory:dir.clone(),pid:1,now:10,
+        nonce:"mail",receipt:"",fence:.None,machine:.None,temp:dir.clone() }
+    {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        let create = json(r#"{"squad":{"goal":"Review","approvedModels":["fixture/local"],"roles":[{"name":"execute","target":{"kind":"node","node":"Builder"},"model":"fixture/local"}],"tasks":[{"key":"read","brief":"Read"},{"key":"revise","brief":"Revise","dependsOn":["read"]}]}}"#)
+        assert apply(db,s,"squad.create",create)?.status == 200
+        s.scheduler = true
+        s.nonce = "first"
+        let ticket = apply(db,s,"next",obj())?.body
+        put(mut ticket,"placed",json(r#"{"nodeId":"node1","name":"Builder","directory":"/work","clientId":"hub","serverId":"builder"}"#))
+        assert apply(db,s,"place",ticket)?.body == .Bool(true)
+        put(mut ticket,"sessionId","ses_remote")
+        assert apply(db,s,"remote",ticket)?.body == .Bool(true)
+        s.scheduler = false
+        s.session = "ses_remote"
+        s.fence = .Some("first")
+        let query = json(r#"{"squadId":"squad_mail","squad":{}}"#)
+        assert apply(db,s,"squad.knowledge",query)?.status == 403
+        s.agent_key = "read"
+        s.hub_owner = "owner"
+        s.node = "node2"
+        assert apply(db,s,"squad.knowledge",query)?.status == 403
+        s.node = "node1"
+        s.agent_key = "revise"
+        assert apply(db,s,"squad.knowledge",query)?.status == 403
+        s.agent_key = "read"
+        s.hub_owner = "other"
+        assert apply(db,s,"squad.knowledge",query)?.status == 403
+        s.hub_owner = "owner"
+        assert apply(db,s,"squad.knowledge",query)?.status == 200
+        let message = json(r#"{"squadId":"squad_mail","squad":{"to":{"task":"revise"},"text":"Check the path"}}"#)
+        assert apply(db,s,"squad.message",message)?.status == 200
+        s.receipt = "call_report"
+        let report = json(r#"{"squadId":"squad_mail","squad":{"state":"done","summary":"Read","evidence":["Opened file"],"artifacts":[{"kind":"file","label":"Detail","name":"detail.txt"}]}}"#)
+        assert apply(db,s,"report.send",report)?.status != 200
+        s.captured = ["YWJj"]
+        assert apply(db,s,"report.send",report)?.status == 200
+    }
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let retry = json(r#"{"squadId":"squad_mail","squad":{"state":"done","summary":"Read","evidence":["Opened file"]}}"#)
+    assert flag(apply(db,s,"report.send",retry)?.body,"accepted")
+    assert db.all("SELECT 1 FROM pool_artifacts WHERE content=x'616263'",[])?.len() == 1
+    assert apply(db,s,"squad.knowledge",retry)?.status == 403
+    s.fence = .Some("stale")
+    assert apply(db,s,"report.send",retry)?.status == 403
+}
+
+test "a remote claim binds owner, node, task and fence through report replay after restart" {
+    provide { std.sys.Host,ocorchestrator.Native,Files } {
+        let result:Option<()> = try mailbox_restart()
+        assert result.is_some()
+    }
+}

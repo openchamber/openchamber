@@ -1,0 +1,170 @@
+namespace octerminal
+
+@derive(Copy, std.Eq)
+priv enum Operation { Create, Restart, Appearance }
+
+priv struct Options {
+    id: str = "",
+    cwd: Option<str> = .None,
+    cols: Option<u64> = .None,
+    rows: Option<u64> = .None,
+    shell: str = "auto",
+    login: bool = false,
+    mode: str = "interactive",
+    command: Option<str> = .None,
+    action: str = "",
+    execution: str = "",
+    theme: str = "",
+    background: Option<str> = .None,
+    foreground: Option<str> = .None,
+    // The whole inherited environment, with project variables in it.
+    env: Vec<(str, str)> = [],
+}
+
+priv fn units(s: str) -> u64 {
+    let count: u64 = 0
+    for cp in s.chars() { count += if cp > 65535 { 2 } else { 1 } }
+    count
+}
+
+priv fn purpose(mut args: Options, node: std.json.DocNode) -> bool {
+    if node.is_null() { return true }
+    if !node.is_object() { return false }
+    let fields = node.fields()
+    let names: Vec<str> = []
+    let kind = ""
+    while fields.next(node) is .Some(field) {
+        let name = field.key_str()
+        if names.contains(name) { return false }
+        let text = field.value.as_str() ?? ""
+        if name == "type" { kind = text }
+        else if name == "actionId" { args.action = text.trim() }
+        else if name == "executionId" { args.execution = text.trim() }
+        else if name != "agentSessionId" { return false }
+        names.push(move name)
+    }
+    if kind == "terminal" {
+        args.action = ""
+        args.execution = ""
+        return true
+    }
+    kind == "project-action" && !args.action.is_empty() && !args.execution.is_empty() &&
+        units(args.action) <= 128 && units(args.execution) <= 128
+}
+
+priv fn parse_request(body: [u8], op: Operation) -> Option<Options> {
+    if body.is_empty() && op != .Create { return .Some(Options {}) }
+    let parsed: Option<std.json.Doc> = try std.json.Doc.parse_bytes(body)
+    let .Some(doc) = parsed else { return .None }
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let args = Options {}
+    let fields = root.fields()
+    let names: Vec<str> = []
+    while fields.next(root) is .Some(field) {
+        let name = field.key_str()
+        if names.contains(name) { return .None }
+        let value = field.value
+        if name == "themeMode" { args.theme = value.as_str() ?? "" }
+        else if name == "terminalBackground" { args.background = value.as_str() }
+        else if name == "terminalForeground" { args.foreground = value.as_str() }
+        else if op == .Appearance { return .None }
+        else if name == "cwd" {
+            args.cwd = value.as_str()
+            if args.cwd.is_none() { return .None }
+        } else if name == "cols" {
+            args.cols = .Some(value.as_u64() ?? 0)
+        } else if name == "rows" {
+            args.rows = .Some(value.as_u64() ?? 0)
+        } else if name == "shell" {
+            let raw = value.as_str() ?? ""
+            args.shell = std.text.ascii_lower_str(raw.trim())
+            let supported: Vec<str> = ["auto", "bash", "zsh", "sh", "fish", "pwsh", "powershell", "cmd", "dash", "ksh", "nu"]
+            if !supported.contains(args.shell) { return .None }
+        } else if name == "loginShell" {
+            let .Some(login) = value.as_bool() else { return .None }
+            args.login = login
+        } else if op != .Create { return .None }
+        else if name == "sessionId" {
+            let .Some(id) = value.as_str() else { return .None }
+            args.id = id.trim()
+            if id.contains("/") || id.contains("\0") || units(args.id) > 128 { return .None }
+        } else if name == "mode" {
+            if !value.is_null() { args.mode = value.as_str() ?? "" }
+        } else if name == "command" {
+            if !value.is_null() {
+                let .Some(command) = value.as_str() else { return .None }
+                args.command = .Some(command.trim())
+            }
+        } else if name == "purpose" {
+            if !purpose(mut args, value) { return .None }
+        } else { return .None }
+        names.push(move name)
+    }
+    .Some(args)
+}
+
+// Resolve an omitted restart directory before loading the project's environment.
+// The caller must authorize the result and pass it back as admitted.
+pub fn launch_directory(reg: Registry, body: [u8], id: str) -> Result<str, Reply> {
+    let .Some(args) = parse_request(body, if id.is_empty() { .Create } else { .Restart }) else {
+        return .Err(error_reply(400, "Invalid terminal request"))
+    }
+    if args.cwd is .Some(path) { return .Ok(path.clone()) }
+    if id.is_empty() { return .Err(error_reply(403, "Directory not authorized")) }
+    reg.inner.with_mutex { mut state =>
+        let .Some(i) = state.terminals.find_index { t => t.id == id } else { return .Err(error_reply(404, "Terminal session not found")) }
+        .Ok(client_dir(state, state.terminals[i].cwd))
+    }
+}
+
+pub fn create_request(reg: Registry, body: [u8], env: Vec<(str, str)> = [], admitted: str = "") -> Reply
+    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, ProcessTable } {
+    let .Some(args) = parse_request(body, .Create) else { return error_reply(400, "Invalid terminal request") }
+    if args.cwd.is_none() { return error_reply(403, "Directory not authorized") }
+    args.env = env.clone()
+    if args.mode == "command" {
+        let command = args.command ?? ""
+        if command.is_empty() { return error_reply(400, "Terminal command is required") }
+        if units(command) > 65536 { return error_reply(400, "Terminal command exceeds the input limit") }
+    } else if args.mode != "interactive" { return error_reply(400, "Invalid terminal mode") }
+    else if args.command.is_some() { return error_reply(400, "Interactive terminal create does not accept a command") }
+    start(reg, args, admitted)
+}
+
+pub fn appearance(reg: Registry, id: str, body: [u8]) -> Reply {
+    let .Some(args) = parse_request(body, .Appearance) else { return error_reply(400, "Invalid terminal request") }
+    reg.inner.with_mutex { mut state =>
+        let .Some(i) = state.terminals.find_index { t => t.id == id } else { return error_reply(404, "Terminal session not found") }
+        apply_theme(mut state.terminals[i], args)
+        Reply { status: 200, body: "{\"success\":true}" }
+    }
+}
+
+pub fn restart(reg: Registry, id: str, body: [u8], env: Vec<(str, str)> = [], admitted: str = "") -> Reply
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, ProcessTable } {
+    let .Some(args) = parse_request(body, .Restart) else { return error_reply(400, "Invalid terminal request") }
+    args.env = env.clone()
+    reg.inner.with_mutex { mut state =>
+        let .Some(i) = state.terminals.find_index { t => t.id == id } else { return error_reply(404, "Terminal session not found") }
+        if state.terminals[i].command.is_some() { return error_reply(400, "Command-mode terminal sessions cannot be restarted") }
+        let cwd = if admitted.is_empty() { state.cwd.clone() } else { native_dir(admitted, state.win) }
+        if !same_directory(state, args.cwd ?? state.terminals[i].cwd.clone(), cwd) { return error_reply(403, "Directory not authorized") }
+        let cols = args.cols ?? state.terminals[i].cols
+        let rows = args.rows ?? state.terminals[i].rows
+        if invalid(cols, rows) { return error_reply(400, "Invalid terminal dimensions") }
+        let theme = updated(state.terminals[i].replay.theme, args)
+        let next = launch(state, cwd, id, cols, rows, args, theme) catch {
+            std.sys.IoError { .. } => return error_reply(400, "Failed to restart terminal"),
+        }
+        next.action = state.terminals[i].action.clone()
+        next.execution = state.terminals[i].execution.clone()
+        next.created = state.terminals[i].created
+        next.sequence = state.terminals[i].sequence + 1
+        let old = std.mem.replace(mut state.terminals[i], move next)
+        publish(mut state.clients, id, "{\"t\":\"restarted\",${identity(state.terminals[i])},\"history\":\"\"}")
+        terminate(move old)
+        state.changes += 1
+        Reply { status: 200, body: "{\"sessionId\":${std.json.encode(id)},\"cols\":$cols,\"rows\":$rows,\"status\":\"running\"}" }
+    }
+}

@@ -1,0 +1,113 @@
+namespace server
+
+priv fn session_control_route(route: u32) -> bool {
+    (route >= 1790 && route <= 1794) || (route >= 2220 && route <= 2224) || route == 2226 || session_answer_route(route)
+}
+
+priv fn revert_host(config: Access) -> bool {
+    config.managed && config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty()
+}
+
+// Keep the two protocols separate. In particular, files:false on a stock
+// stage is not a substitute for the transactional conversation-only endpoint.
+priv fn revert_body(route: u32, doc: std.json.Value) -> Option<str> {
+    let message = field_text(doc, "messageID")
+    if !safe_id(message) || !message.starts_with("msg_") || message.len() <= 4 { return .None }
+    let out = std.json.object()
+    out.push("messageID", .Str(message))
+    if route == 1791 {
+        if doc.get_view("expectedMessageID").is_some() {
+            let expected = field_text(doc, "expectedMessageID")
+            if !safe_id(expected) || !expected.starts_with("msg_") || expected.len() <= 4 { return .None }
+            out.push("expectedMessageID", .Str(expected))
+        }
+        if doc.get_view("clear") is .Some(clear) { out.push("clear", .Bool(clear.as_bool()?)) }
+    } else if doc.get_view("files") is .Some(files) {
+        out.push("files", .Bool(files.as_bool()?))
+    }
+    let normalized = out.finish()
+    if normalized.len() != doc.len() { return .None }
+    .Some(normalized.encode())
+}
+
+priv fn session_control(req: http.Request, meta: http.RequestMeta, launch: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = req.param(0) ?? ""
+    let query = std.text.from_utf8_slice(req.query()) ?? "?"
+    if meta.route_id == 2222 || meta.route_id == 2223 {
+        return session_jobs(req, meta, launch, pages, id, query)
+    }
+    if !work_id(id) || (std.text.from_utf8_slice(req.path()) ?? "%").contains("%") ||
+        (!query.is_empty() && (meta.route_id != 1794 || (query != "resume=true" && query != "resume=false"))) {
+        return .Reply(problem(400, "Invalid session request"))
+    }
+    let body: Option<str> = .None
+    let edit: Option<SessionEdit> = .None
+    if meta.route_id == 2226 {
+        if !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
+        edit = session_edit(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
+        if edit.is_none() { return .Reply(problem(400, "Expected a title or permissions")) }
+    } else if meta.route_id == 287 {
+        // The SDK forks a transcript. Only the separate owner launcher accepts a prompt.
+        if !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
+        let invalid = problem(400, "Invalid fork request")
+        let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(invalid)
+        let .Object { keys, .. } = doc else { return .Reply(invalid) }
+        if keys.len() != 0 {
+            let before = field_text(doc, "before")
+            if keys.len() != 1 || !safe_id(before) || !before.starts_with("msg_") || before.len() <= 4 {
+                return .Reply(invalid)
+            }
+        }
+        body = .Some(doc.encode())
+    } else if meta.route_id == 2221 {
+        if !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
+        let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+        // Without resume:false OpenCode starts a turn. Those who may send a prompt here may send this too.
+        let noted = if doc.get_view("resume") is .Some(resume) { resume.as_bool().is_some() } else { true }
+        if field_text(doc, "text").is_empty() || !noted {
+            return .Reply(problem(400, "Expected a session message"))
+        }
+        body = .Some(doc.encode())
+    } else if meta.route_id == 1790 || meta.route_id == 1791 {
+        if !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
+        body = revert_body(meta.route_id, std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
+        if body.is_none() { return .Reply(problem(400, "Invalid revert request")) }
+    } else {
+        if req.body_bytes().len != 0 && (std.json.Value.parse_bytes(req.body_bytes()) ?? .Null) != std.json.object().finish() {
+            return .Reply(problem(400, "Unexpected session request body"))
+        }
+        if meta.route_id == 1792 { body = .Some("{}") }
+        if meta.route_id == 1794 || meta.route_id == 2224 { body = .Some("") }
+    }
+    let config = match chat_scope_now(req, launch, pages) {
+        .Ok(scope) => scope,
+        .Err(answer) => return .Reply(answer),
+    }
+    if trust_guard(req, config) is .Some(answer) { return .Reply(answer) }
+    let current = history_session(config, id)
+    if current.status != 200 { return .Reply(problem(current.status, "Session unavailable")) }
+    if edit is .Some(change) {
+        body = session_edit_body(change, std.json.Value.parse(current.body) ?? .Null)
+        if body.is_none() { return .Reply(problem(403, "Session permissions are protected")) }
+    }
+    if !chat_folder_open(req, launch, config.root) || directory(config.root).is_empty() { return .Reply(chat_foreign()) }
+    if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+    let suffix = match meta.route_id {
+        287 => "/fork",
+        1790 => "/revert/stage",
+        1791 => "/revert/conversation-only",
+        1792 => "/revert/commit",
+        1793 => "/revert",
+        1794 => if query.is_empty() { "/interrupt" } else { "/interrupt?$query" },
+        2220 | 2226 => "",
+        2221 => "/synthetic",
+        2224 => "/background",
+        _ => return .Reply(problem(404, "Not found")),
+    }
+    let .Some(request) = signed_request(config, "/api/session/$id$suffix", body, meta.route_id == 1793 || meta.route_id == 2220, meta.route_id == 2226)
+        else { return .Reply(problem(503, "OpenCode unavailable")) }
+    let reply = http.Client.execute(request.with_max_response_bytes(16777216)) ?? return .Reply(problem(502, "OpenCode request failed"))
+    upstream_response(move reply)
+}

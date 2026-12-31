@@ -1,0 +1,75 @@
+namespace ocgitlive
+
+@derive(Copy)
+pub enum Error { Denied, Unavailable, Read, Cancelled }
+
+pub struct Access {
+    pub trusted: bool
+    pub scope: str
+    pub anonymous: Vec<str>
+}
+
+pub struct Cancel { priv flag: std.sync.Atomic<u32> }
+
+pub fn Cancel.new() -> Cancel { Cancel { flag: std.sync.Atomic.new<u32>(0) } }
+pub fn Cancel.abort(cancel: Cancel) { cancel.flag.store(1, .Release) }
+
+priv fn check(cancel: Cancel) fails { Error } {
+    if cancel.flag.load(.Acquire) != 0 { fail .Cancelled }
+}
+
+pub shareable extern service Native {
+    fn open(root: std.ffi.CStr, scope: std.ffi.CStr) -> std.ffi.MutPtr<u8> = "oclive_open"
+    fn count(request: std.ffi.MutPtr<u8>) -> i32 = "oclive_count"
+    fn allow(request: std.ffi.MutPtr<u8>, url: std.ffi.CStr) = "oclive_allow"
+    fn start(request: std.ffi.MutPtr<u8>) -> i32 = "oclive_start"
+    fn poll(request: std.ffi.MutPtr<u8>) -> i32 = "oclive_poll"
+    fn read(request: std.ffi.MutPtr<u8>, field: i32, mut bytes: [u8]) -> u64 = "oclive_read"
+    fn accept(request: std.ffi.MutPtr<u8>) = "oclive_accept"
+    fn close(request: std.ffi.MutPtr<u8>) = "oclive_close"
+}
+
+priv fn cstr(value: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    std.ffi.CStr.from_str(value) catch { std.Malformed { .. } => { fail .Denied } }
+}
+
+priv fn text(request: std.ffi.MutPtr<u8>, field: i32) -> Option<str> needs { Native } {
+    let empty = std.bytes.Bytes.new()
+    let n = Native.read(request, field, mut empty.slice_mut(0, 0))
+    let bytes = std.bytes.Bytes.zeroed(n)
+    if Native.read(request, field, mut bytes.slice_mut(0, n)) != n { return .None }
+    try bytes.to_str()
+}
+
+/// Only a complete advertisement can prove that a tracking branch disappeared.
+pub fn heads(root: str, access: Access, cancel: Cancel) -> Map<str, Option<Vec<str>>> needs { Native } fails { Error } {
+    check(cancel)?
+    if !access.trusted || access.scope.is_empty() || !ocdirlock.accepted(root) { fail .Denied }
+    let request = provide { std.mem.Arena } { Native.open(cstr(root)?, cstr(access.scope)?) }
+    defer Native.close(request)
+    let count = Native.count(request)
+    if count < 0 { fail .Read }
+    for url in access.anonymous {
+        provide { std.mem.Arena } { Native.allow(request, cstr(url)?) }
+    }
+    check(cancel)?
+    if count > 0 && Native.start(request) == 0 { fail .Unavailable }
+    let result = Map.new<str, Option<Vec<str>>>()
+    while result.len() < count.to_u64() {
+        check(cancel)?
+        let state = Native.poll(request)
+        if state == 0 { continue }
+        let .Some(name) = text(request, 0) else { fail .Read }
+        let names: Option<Vec<str>> = .None
+        if state > 0 {
+            if text(request, 1) is .Some(data) {
+                names = .Some(if data.is_empty() { [] } else { data.split("\n") })
+                check(cancel)?
+                Native.accept(request)
+            }
+        }
+        result.insert(name, names)
+    }
+    check(cancel)?
+    result
+}

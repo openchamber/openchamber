@@ -1,0 +1,260 @@
+namespace server
+
+priv shareable extern service PushWire {
+    fn post(request: std.ffi.CStr) -> i32 = "ocpush_post"
+}
+
+@derive(Copy, std.Json)
+priv struct PushResult {
+    pub sent: bool = false,
+    pub native_sent: bool = false,
+    pub accepted: u64 = 0,
+    pub failed: u64 = 0,
+    pub expired: u64 = 0,
+    pub dropped: u64 = 0,
+}
+
+priv fn push_get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+priv fn push_text(v: std.json.Value, k: str) -> str { push_get(v,k).as_str() ?? "" }
+priv fn push_yes(v: std.json.Value, k: str) -> bool { push_get(v,k).as_bool() == .Some(true) }
+priv fn push_list(v: std.json.Value, k: str) -> Vec<str> {
+    std.json.decode<Vec<str>>(push_get(v,k).encode()) ?? []
+}
+
+priv fn push_title(kind: str) -> str {
+    match kind {
+        "ready" => "Agent response is ready",
+        "error" => "Agent hit an error",
+        "question" => "Agent needs your input",
+        "permission" => "Agent needs permission",
+        "goal_complete" => "Goal complete",
+        "goal_blocked" => "Goal blocked",
+        "goal_budget" => "Goal budget reached",
+        "review" => "Review finished",
+        "pull-request" => "Pull request update",
+        "share-answer" => "A shared page was answered",
+        _ => "Agent update",
+    }
+}
+
+priv fn push_mobile(platform: str) -> bool { platform == "ios" || platform == "android" }
+
+priv struct PushPlan {
+    priv interactive: bool = false,
+    priv visible: bool = false,
+    priv enterprise: bool,
+    priv require_quiet: bool,
+    priv invalid: Vec<str>,
+    priv delivered: Vec<str>,
+}
+
+priv fn push_plan(owner: std.json.Value) -> PushPlan {
+    let plan = PushPlan { enterprise: push_get(owner,"enterprise").as_bool() != .Some(false),
+        require_quiet: push_yes(owner,"requireNoSse"), invalid: push_list(owner,"invalidSessionKeys"),
+        delivered: push_list(owner,"accountDelivered") }
+    let clients = push_get(owner,"clients")
+    let now = push_get(owner,"now").as_u64() ?? 0
+    for i in 0..clients.len() {
+        let client = clients.at(i) ?? continue
+        let updated = push_get(client,"updatedAt").as_u64() ?? continue
+        if now > updated && now - updated > 30000 { continue }
+        let platform = push_text(client,"platform")
+        if push_yes(client,"visible") {
+            plan.visible = true
+            if !push_mobile(platform) { plan.interactive = true }
+        }
+        if platform == "desktop" && push_yes(client,"desktopActive") && push_yes(owner,"suppressMobilePushWhileDesktopActive") {
+            plan.interactive = true
+        }
+    }
+    plan
+}
+
+// Exclude every alias of a token confirmed by the Account transport, even
+// when the confirmation belongs to a different UI session.
+priv fn push_confirmed(records: std.json.Value, by_session: std.json.Value, plan: PushPlan) -> Set<str> {
+    let skip = Set.new<str>()
+    if records is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let session = keys.get(i)
+            let all = plan.delivered.contains(push_text(by_session,session))
+            let rows = push_get(records,session)
+            for j in 0..rows.len() {
+                let row = rows.at(j) ?? continue
+                let done = all
+                for id in push_list(row,"accountDeviceIds") {
+                    if plan.delivered.contains(id) { done = true }
+                }
+                if done { let _ = skip.insert(push_text(row,"deviceToken").trim()) }
+            }
+        }
+    }
+    skip
+}
+
+// Match the web limit in UTF-16 units while retaining complete UTF-8 characters.
+priv fn push_session_name(data: std.json.Value, scenario: bool) -> str {
+    let name = push_text(data,"sessionName").trim()
+    if !scenario || name.len() <= 120 { return name }
+    let units: u64 = 0
+    let end: u64 = 0
+    for c in name.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 120 { return "${name[0..end]}..." }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    name
+}
+
+priv fn push_content(payload: std.json.Value, plan: PushPlan, phone: bool, sealed: bool) -> std.json.Value {
+    let data = push_get(payload,"data")
+    let kind = push_text(data,"type")
+    let scenario = push_get(payload,"scenarioTitle").as_str()
+    let generic = scenario ?? push_title(kind)
+    let tag = push_text(payload,"tag")
+    let clear = push_list(payload,"clear")
+    let out = std.json.object()
+    if !phone {
+        let fields = std.json.object()
+        for key in ["type","sessionId","messageId","nid","url","sessionName"] {
+            let v = push_get(data,key)
+            if v.is_null() || (plan.enterprise && key == "sessionName") { continue }
+            if plan.enterprise && key == "url" && push_text(data,key).starts_with("/?extension=") {
+                fields.push(key,.Str("/"))
+            } else { fields.push(key,v) }
+        }
+        out.push("title",.Str(if plan.enterprise { generic } else { push_text(payload,"title") }))
+        out.push("body",.Str(if plan.enterprise { "" } else { push_text(payload,"body") }))
+        out.push("tag",.Str(tag))
+        out.push("data",fields.finish())
+        if !clear.is_empty() { out.push("clear",push_get(payload,"clear")) }
+        return out.finish()
+    }
+    let name = if plan.enterprise { "" } else { push_session_name(data,!push_text(payload,"scenarioTitle").is_empty()) }
+    let fallback = if plan.enterprise || kind == "pull-request" || (kind == "plugin" && push_text(data,"sessionId").is_empty()) { "" } else { "Session" }
+    let body = if name.is_empty() { fallback } else { name.clone() }
+    let alert = std.json.object()
+    alert.push("title",.Str(generic.clone()))
+    alert.push("body",.Str(if sealed { "" } else { body.clone() }))
+    let aps = std.json.object()
+    aps.push("alert",alert.finish())
+    aps.push("sound",.Str("default"))
+    aps.push("thread-id",.Str(tag.clone()))
+    aps.push("mutable-content",std.json.Value.from_u64(1))
+    if push_get(payload,"badge").as_u64().is_some() { aps.push("badge",push_get(payload,"badge")) }
+    out.push("aps",aps.finish())
+    out.push("tag",.Str(tag))
+    if !clear.is_empty() { out.push("clear",.Str(std.text.join(clear,","))) }
+    for key in ["sessionId","messageId","nid","serverId"] {
+        let value = push_get(data,key)
+        if !value.is_null() { out.push(key,value) }
+    }
+    if sealed {
+        let content = std.json.object()
+        let full = !plan.enterprise && !push_text(payload,"phoneBody").is_empty()
+        content.push("title",.Str(if full && !name.is_empty() { name } else { generic }))
+        content.push("body",.Str(if full { push_text(payload,"phoneBody") } else { body }))
+        if full && !push_text(payload,"phoneUrl").is_empty() { content.push("url",push_get(payload,"phoneUrl")) }
+        out.push("privateContent",content.finish())
+    }
+    out.finish()
+}
+
+priv fn push_channel(dir: i32, owner: std.json.Value, payload: std.json.Value, plan: PushPlan, phone: bool,
+    mut result: PushResult, current: (str,bool) -> bool) -> Set<str> needs { PushDisk, PushWire, std.sys.Clock } {
+    let records = push_get(owner,if phone { "tokensBySession" } else { "subscriptionsBySession" })
+    let seen = if phone { push_confirmed(records,push_get(owner,"accountBySession"),plan) } else { Set.new<str>() }
+    let dead = Set.new<str>()
+    if records is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let session = keys.get(i)
+            if plan.invalid.contains(session) { continue }
+            let rows = push_get(records,session)
+            for j in 0..rows.len() {
+                let row = rows.at(j) ?? continue
+                let id = push_text(row,if phone { "deviceToken" } else { "endpoint" }).trim()
+                if id.is_empty() || (!phone && (push_get(row,"p256dh").as_str().is_none() || push_get(row,"auth").as_str().is_none())) { continue }
+                if !current(session,phone) || !seen.insert(id.clone()) { continue }
+                let mobile = push_mobile(push_text(row,"platform"))
+                let mode = if phone { relay_call(dir,"mode",.Null) } else { std.json.Value.Null }
+                let relay = phone && !push_yes(mode,"direct")
+                if phone && !relay && push_text(row,"platform") == "android" { continue }
+                if !phone && plan.require_quiet && ((mobile && plan.interactive) || (!mobile && plan.visible)) { continue }
+                let status = if relay {
+                    relay_send(dir,mode,row,owner,payload,plan) { => current(session,true) }
+                } else {
+                    let req = std.json.object()
+                    req.push("phone",.Bool(phone))
+                    req.push("target",row)
+                    req.push("config",push_get(owner,if phone { "apnsConfig" } else { "vapidKeys" }))
+                    req.push("deadlineAt",push_get(owner,"deadlineAt"))
+                    if phone && push_yes(owner,"background") {
+                        req.push("background",.Bool(true))
+                        req.push("body",push_clear_body(payload))
+                    } else {
+                        req.push("body",push_content(payload,plan,phone,phone && !push_text(row,"pushKey").is_empty()))
+                    }
+                    provide { std.mem.Arena } {
+                        let frame = std.ffi.CStr.from_str(req.finish().encode()) ?? continue
+                        if !current(session,phone) { continue }
+                        PushWire.post(frame)
+                    }
+                }
+                match status {
+                    1 => { result.sent = true
+                        if phone { result.native_sent = true }
+                        result.accepted += 1 },
+                    2 => { let _ = dead.insert(id)
+                        result.dropped += 1 },
+                    3 => { result.expired += 1 },
+                    4 => {},
+                    _ => { result.failed += 1 },
+                }
+            }
+        }
+    }
+    dead
+}
+
+// Return the pruned snapshots only to the serialized profile writer.
+priv fn push_prune(records: std.json.Value, dead: Set<str>, field: str) -> std.json.Value {
+    if dead.len() == 0 { return records.clone() }
+    let next = std.json.object()
+    if records is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let session = keys.get(i)
+            let rows = push_get(records,session)
+            let kept: Vec<std.json.Value> = []
+            for j in 0..rows.len() {
+                let row = rows.at(j) ?? continue
+                if !dead.contains(push_text(row,field).trim()) { kept.push(row) }
+            }
+            if !kept.is_empty() { next.push(session,std.json.Value.parse(std.json.encode(kept)) ?? .Null) }
+        }
+    }
+    next.finish()
+}
+
+priv struct PushBatch { priv result: PushResult, priv web: std.json.Value, priv phones: std.json.Value }
+
+priv fn push_fanout(config: Access, dir: i32, doc: std.json.Value, owner: std.json.Value, payload: std.json.Value) -> PushBatch
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, ocuisecret.Native, std.sys.Clock, ocpairing.Native, occapabilities.Idna } {
+    push_fanout_guarded(dir,owner,payload) { id,phone => push_authorized(config,doc,id,machine_time(),phone) }
+}
+
+priv fn push_fanout_guarded(dir: i32, owner: std.json.Value, payload: std.json.Value, current: (str,bool) -> bool) -> PushBatch
+    needs { PushDisk, PushWire, std.sys.Clock } {
+    let plan = push_plan(owner)
+    let result = PushResult {}
+    let dead_web = Set.new<str>()
+    let dead_phone = Set.new<str>()
+    if push_yes(owner,"currentClaim") {
+        dead_web = push_channel(dir,owner,payload,plan,false,mut result,current)
+        if !plan.interactive {
+            if !plan.delivered.is_empty() { result.sent = true }
+            dead_phone = push_channel(dir,owner,payload,plan,true,mut result,current)
+        }
+    }
+    PushBatch { result, web: push_prune(push_get(owner,"subscriptionsBySession"),dead_web,"endpoint"),
+        phones: push_prune(push_get(owner,"tokensBySession"),dead_phone,"deviceToken") }
+}

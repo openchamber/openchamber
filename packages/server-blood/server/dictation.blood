@@ -1,0 +1,305 @@
+namespace server
+
+// The stage projects only verified, local installations into the web catalog.
+priv fn dictation_status(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Fs, ModelFiles } {
+    let profile = config.profile.path.clone()
+    let root = "$profile/speech-models"
+    let recognition = installed_model(root, false)
+    let .Some(pairs) = parameters(req) else { return problem(400, "Invalid query") }
+    let compatible = false
+    let model = ""
+    let models: Vec<str> = ["parakeet-tdt-0.6b-v2-int8", "parakeet-tdt-0.6b-v3-int8", "parakeet-ultra-int8", "parakeet-uk-v3-int8", "whisper-large-v3-turbo-int8", "qwen3-asr-0.6b-int8", "whisper-tiny-int8"]
+    for (name, value) in pairs {
+        if name == "provider" { compatible = value == "openai-compatible" }
+        else if name == "localModel" && (models.contains(value) || value == PARAKEET_ASR || value == WHISPER_ASR) { model = value.clone() }
+        else if name != "localModel" { return problem(400, "Invalid query") }
+    }
+    let catalog = r#""models":[{"id":"parakeet-uk-v3-int8","description":"Parakeet Ukrainian v3 by Yurii Ihnatov (Ukrainian and English)","offline":true,"importable":"recognitionInbox","installed":"recognition","downloading":false,"downloadProgress":null,"downloadError":null}],"ttsModels":[]"#
+        .replace(r#""recognition""#, std.json.encode(recognition))
+        .replace(r#""recognitionInbox""#, std.json.encode(installed_model("$profile/speech-inbox", false)))
+    catalog = "${catalog[0..(catalog.len() - 1)]}${voice_catalog(config, pages)}]"
+    let choices: Vec<str> = []
+    let active = ""
+    if ModelFiles.gguf_available() == 1 {
+        for (id, description) in [(PARAKEET_ASR, "NVIDIA Parakeet TDT v3 (GGUF Q8_0)"), (WHISPER_ASR, "Whisper large v3 turbo (GGUF Q8_0)")] {
+            if recognition_file(root,id).is_none() { continue }
+            if active.is_empty() || model == id { active = id.clone() }
+            choices.push("{\"id\":\"$id\",\"description\":\"$description\",\"offline\":true,\"importable\":false,\"installed\":true,\"downloading\":false,\"downloadProgress\":null,\"downloadError\":null}")
+        }
+    }
+    if !choices.is_empty() { catalog = catalog.replace("\"models\":[", "\"models\":[${std.text.join(choices,",")},") }
+    if model.is_empty() { model = if !active.is_empty() { active.clone() } else if recognition { UK_ASR } else { "parakeet-ultra-int8" } }
+    if compatible {
+        return json(200, "{\"provider\":\"openai-compatible\",\"available\":true,$catalog}")
+    }
+    if (recognition && model == UK_ASR) || model == active {
+        return json(200, "{\"provider\":\"local\",\"available\":true,\"activeModel\":${std.json.encode(model)},$catalog}")
+    }
+    json(200, "{\"provider\":\"local\",\"available\":false,\"reasonCode\":\"models_missing\",\"activeModel\":${std.json.encode(model)},$catalog}")
+}
+
+priv struct Dictation {
+    id: str,
+    browser: u64,
+    client: u64,
+    expires: u64,
+    ack: i64 = -1,
+    pending: Map<i64, Vec<u8>> = Map.new(),
+    bytes: u64 = 0,
+    session: AsrSession,
+    decode: Option<AsrSegment> = .None,
+    text: str = "",
+    ready: bool = false,
+    failed: bool = false,
+    finished: bool = false,
+    last: i64 = -2,
+}
+
+priv struct VoiceHost {
+    decoding: bool = false,
+    stopped: bool = false,
+    generation: u64 = 0,
+    streams: Vec<Dictation> = [],
+    serial: u64 = 0,
+    heartbeat: u64 = 0,
+}
+
+priv fn voice_attach(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: std.sync.Mutex<Vec<Peer>>,
+    move conn: http.DetachedConn, browser: u64) needs { std.sys.Net } {
+    let client = host.with_mutex { mut h => h.serial += 1; h.serial }
+    let (fd, rx): (std.os.Fd, std.bytes.Bytes) = conn.into_fd()
+    let pending = Vec.new_linear<Peer>()
+    pending.push_linear(Peer { fd, rx, client, browser })
+    sockets.with { mut list =>
+        if list.len() >= 16 { return }
+        let next: Option<Peer> = try pending.pop_linear()
+        if move next is .Some(peer) {
+            queue(mut peer, r#"{"type":"ready"}"#)
+            list.push_linear(move peer)
+        }
+    }
+    pending.drain_with { move peer => std.sys.Net.close_quiet(move peer.fd) }
+}
+
+priv fn voice_close(move sockets: std.sync.Mutex<Vec<Peer>>) needs { std.sys.Net } {
+    sockets.into_inner().drain_with { move peer => std.sys.Net.close_quiet(move peer.fd) }
+}
+
+priv fn voice_revoke(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: std.sync.Mutex<Vec<Peer>>, browser: u64) needs { std.sys.Net, AsrCancellation } {
+    host.with_mutex { mut h =>
+        for s in mut h.streams { if s.browser == browser { invalidate_asr(mut s) } }
+        h.streams = h.streams.filter { s => s.browser != browser }
+    }
+    sockets.with { mut list =>
+        let old = std.mem.replace(mut list, Vec.new_linear<Peer>())
+        old.drain_with { move peer =>
+            if peer.browser == browser { std.sys.Net.close_quiet(move peer.fd) }
+            else { list.push_linear(move peer) }
+        }
+    }
+}
+
+priv fn voice_error(mut peer: Peer, key: str, message: str, released: bool = false) {
+    let suffix = if released { r#""retryable":true,"reasonCode":"stream_released""# } else { r#""retryable":false"# }
+    queue(mut peer, "{\"type\":\"error\",\"dictationId\":$key,\"error\":${std.json.encode(message)},$suffix}")
+}
+
+priv fn voice_ack(mut peer: Peer, key: str, ack: i64) {
+    queue(mut peer, "{\"type\":\"ack\",\"dictationId\":$key,\"ackSeq\":$ack}")
+}
+
+priv fn voice_final(mut peer: Peer, key: str, text: str) {
+    queue(mut peer, "{\"type\":\"final\",\"dictationId\":$key,\"text\":${std.json.encode(text)}}")
+}
+
+priv fn voice_frame(mut h: VoiceHost, mut peer: Peer, payload: [u8], now: u64) needs { AsrCancellation } {
+    let input = std.json.Value.parse_bytes(payload) ?? return
+    let kind = field_text(input, "type")
+    if kind == "ping" { queue(mut peer, r#"{"type":"pong"}"#); return }
+    let id = field_text(input, "dictationId")
+    if id.is_empty() || id.len() > 128 { return }
+    let key = std.json.encode(id)
+    if kind == "cancel" {
+        for s in mut h.streams { if s.browser == peer.browser && s.id == id { invalidate_asr(mut s) } }
+        h.streams = h.streams.filter { s => s.browser != peer.browser || s.id != id }
+        return
+    }
+    if kind == "start" {
+        let options = input.get("options") ?? .Null
+        let model = field_text(options, "localModel")
+        let language = field_text(options, "language")
+        if field_text(input, "format") != "audio/pcm;rate=16000;bits=16" ||
+            field_text(options, "provider") != "local" || (model != UK_ASR && model != PARAKEET_ASR && model != WHISPER_ASR) ||
+            (options.get("correct") ?? .Bool(false)) != .Bool(false) ||
+            (language != "" && language != "en" && language != "uk" &&
+                (model == UK_ASR || language.len() != 2 || language.byte(0) < 97 || language.byte(0) > 122 ||
+                    language.byte(1) < 97 || language.byte(1) > 122)) {
+            voice_error(mut peer, key, "Unsupported local transcription options")
+            return
+        }
+        for s in mut h.streams {
+            if s.id != id || s.browser != peer.browser { continue }
+            if s.session.language != language || s.session.model != model {
+                invalidate_asr(mut s)
+                s.expires = 0
+                break
+            }
+            if s.finished { voice_final(mut peer, key, s.text); return }
+            s.client = peer.client
+            if s.last == -2 { s.expires = now + 300000000000 }
+            voice_ack(mut peer, key, s.ack)
+            return
+        }
+        voice_expire(mut h, now)
+        if h.streams.len() >= 8 { voice_error(mut peer, key, "Dictation limit reached"); return }
+        h.generation += 1
+        let .Some(session) = asr_open(model, language, 16000, 1, h.generation, 400000) else { return }
+        h.streams.push(Dictation { id, browser: peer.browser, client: peer.client, expires: now + 300000000000, session })
+        voice_ack(mut peer, key, -1)
+        return
+    }
+    if kind != "chunk" && kind != "finish" { return }
+    let name = if kind == "chunk" { "seq" } else { "finalSeq" }
+    let .Some(number) = input.get_view(name) else { return }
+    let .Some(seq) = number.as_i64() else { return }
+    if seq < -1 || seq > 2147483647 { return }
+    for s in mut h.streams {
+        if s.browser != peer.browser || s.id != id || s.finished || s.client != peer.client { continue }
+        if kind == "chunk" {
+            if seq < 0 { return }
+            if !voice_append(mut s, seq, field_text(input, "audio")) {
+                s.expires = 0
+                voice_error(mut peer, key, "Invalid PCM16 or segment limit exceeded")
+                return
+            }
+            if s.last == -2 { s.expires = now + 300000000000 }
+            voice_ack(mut peer, key, s.ack)
+        } else {
+            if s.session.pending.is_some() {
+                queue(mut peer, "{\"type\":\"finish_accepted\",\"dictationId\":$key,\"timeoutMs\":90000}")
+                return
+            }
+            if seq > s.last { s.last = seq }
+            if s.last >= 0 && s.ack < 0 && s.pending.len() == 0 {
+                s.expires = 0
+                queue(mut peer, "{\"type\":\"error\",\"dictationId\":$key,\"error\":\"Dictation finished but no audio chunks were received\",\"retryable\":true}")
+                return
+            }
+            if s.ack < s.last {
+                let timeout = std.num.min(300000, 10000 + (s.last - s.ack).to_u64() * 250)
+                s.expires = now + timeout * 1000000
+                queue(mut peer, "{\"type\":\"finish_accepted\",\"dictationId\":$key,\"timeoutMs\":$timeout}")
+            }
+        }
+        if s.last >= -1 && s.ack >= s.last {
+            if s.session.pending.is_some() { return }
+            if !s.session.pcm.is_empty() {
+                match asr_commit(mut s.session, 0) {
+                    .Decode(job) => {
+                        s.decode = .Some(job.clone())
+                        s.expires = now + 90000000000
+                        queue(mut peer, "{\"type\":\"finish_accepted\",\"dictationId\":$key,\"timeoutMs\":90000}")
+                        return
+                    }
+                    .Silence => (),
+                    _ => { s.expires = 0; voice_error(mut peer, key, "Failed to commit audio"); return },
+                }
+            }
+            s.finished = true
+            s.client = 0
+            s.expires = now + 30000000000
+            s.pending = Map.new()
+            voice_final(mut peer, key, "")
+        }
+        return
+    }
+    voice_error(mut peer, key, "Dictation stream not started", true)
+}
+
+priv fn voice_pump(mut h: VoiceHost, mut peer: Peer, now: u64, ping: bool) -> bool needs { std.sys.Net, AsrCancellation } {
+    if !peer.tx.is_empty() { return flush(mut peer) }
+    if ping { http.ws_encode_frame_into(mut peer.tx, true, 9, b"", .None) }
+    let n = std.sys.Net.recv_upto(peer.fd, mut peer.rx, 65536) catch {
+        std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.WouldBlock { 1 } else { 0 }
+    }
+    if n == 0 || peer.rx.len() - peer.consumed > 589838 { return false }
+    let at = peer.consumed
+    for _ in 0..64 {
+        match http.ws_decode_frame(peer.rx.view_range(at, peer.rx.len()), 524288) {
+            .Incomplete => break,
+            .Frame { frame, consumed } => {
+                if !frame.masked || !frame.fin { return false }
+                at += consumed
+                match frame.opcode {
+                    1 => {
+                        voice_frame(mut h, mut peer, frame.payload, now)
+                        voice_expire(mut h, now)
+                    }
+                    2 => (),
+                    8 => {
+                        http.ws_encode_frame_into(mut peer.tx, true, 8, b"", .None)
+                        peer.closing = true
+                        break
+                    }
+                    9 => http.ws_encode_frame_into(mut peer.tx, true, 10, frame.payload, .None),
+                    10 => (),
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+    peer.consumed = at
+    if at > 0 && at >= peer.rx.len() - at {
+        let left = peer.rx.len() - at
+        peer.rx.copy_within(0, at, left)
+        peer.rx.truncate(left)
+        peer.consumed = 0
+    }
+    flush(mut peer)
+}
+
+priv fn voice_expire(mut h: VoiceHost, now: u64) needs { AsrCancellation } {
+    let expired = for s in h.streams {
+        if s.expires <= now { break true }
+    } else { false }
+    if expired {
+        for s in mut h.streams { if s.expires <= now { invalidate_asr(mut s) } }
+        h.streams = h.streams.filter { s => s.expires > now }
+    }
+}
+
+priv fn voice_tick(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: std.sync.Mutex<Vec<Peer>>, now: u64) needs { std.sys.Net, AsrCancellation } {
+    host.with_mutex { mut h =>
+        let ping = now >= h.heartbeat
+        if ping { h.heartbeat = now + 30000000000 }
+        sockets.with { mut list =>
+            voice_complete(mut h, mut list, now)
+            for s in h.streams {
+                if s.expires > now || s.client == 0 { continue }
+                for peer in mut list {
+                    if peer.client != s.client { continue }
+                    if s.last >= -1 {
+                        queue(mut peer, "{\"type\":\"error\",\"dictationId\":${std.json.encode(s.id)},\"error\":\"Timed out waiting for final transcription\",\"retryable\":true}")
+                    } else {
+                        voice_error(mut peer, std.json.encode(s.id), "Dictation stream received no audio and was released", true)
+                    }
+                }
+            }
+            voice_expire(mut h, now)
+            if list.is_empty() { return }
+            let old = std.mem.replace(mut list, Vec.new_linear<Peer>())
+            old.drain_with { move peer =>
+                if voice_pump(mut h, mut peer, now, ping) { list.push_linear(move peer) }
+                else {
+                    for s in mut h.streams {
+                        if s.client != peer.client { continue }
+                        s.client = 0
+                        s.expires = std.num.min(s.expires, now + 30000000000)
+                    }
+                    std.sys.Net.close_quiet(move peer.fd)
+                }
+            }
+        }
+    }
+}

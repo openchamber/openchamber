@@ -1,0 +1,8 @@
+Package {
+    name: "ocsquad"
+    ffi: Ffi {
+        symbols: ["ocsquad_*", "getpid"]
+        common: Link { c_sources: ["evidence.c"] }
+    }
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }, Dep { name: "ocorchestrator", allow_ffi: true }, Dep { name: "ocplacement" }, Dep { name: "ocwatch", allow_ffi: true }]
+}

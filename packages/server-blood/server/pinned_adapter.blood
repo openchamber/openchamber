@@ -1,0 +1,204 @@
+namespace server
+
+priv const CONTEXT_JOURNAL: str = "pinned-context-v1.json"
+
+@derive(std.Json)
+priv struct ContextIntent {
+    pub root: str
+    pub session: str
+    pub summary: str
+    pub message: str
+    pub digest: str
+}
+
+priv fn context_intents(raw: str) -> Option<Vec<ContextIntent>> {
+    if raw.is_empty() { return .Some([]) }
+    let rows = std.json.decode<Vec<ContextIntent>>(raw) ?? return .None
+    for row in rows {
+        if !work_id(row.session) || !safe_id(row.message) || !row.message.starts_with("msg_") ||
+            row.digest.len() != 64 || row.root.is_empty() || row.summary.is_empty() { return .None }
+    }
+    .Some(move rows)
+}
+
+priv fn context_pending(config: Access) -> Option<Vec<ContextIntent>> needs { std.sys.Fs, std.os.Libc } {
+    let lock = result_owner(config) ?? return .None
+    defer release_results(move lock)
+    let raw = result_raw(lock.dir, CONTEXT_JOURNAL) ?? return .None
+    context_intents(raw)
+}
+
+// Only the process that durably created a new intent can send. An old intent
+// authorizes a history read, never another POST, even on a 404.
+priv fn context_reserve(config: Access, session: str, summary: std.json.Value, text: str) -> Option<str>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let lock = result_owner(config) ?? return .None
+    defer release_results(move lock)
+    if lock.file.fork_pending || lock.file.quarantined.contains(session) { return .None }
+    let raw = result_raw(lock.dir, CONTEXT_JOURNAL) ?? return .None
+    let rows = context_intents(raw) ?? return .None
+    let key = summary.encode()
+    for row in rows {
+        if row.session == session && row.summary == key { return .None }
+    }
+    // Another writer may already have merged and removed the intent between
+    // the initial read and this lock.
+    let fresh = work_read(config, session)
+    if fresh.status != 200 { return .None }
+    let session_row = std.json.Value.parse(fresh.body) ?? return .None
+    let local = context_field(context_field(session_row, "metadata"), "openchamber")
+    if context_field(local, "context_obligatory_last_compaction_message_id") == summary { return .None }
+    let message = "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+    rows.push(ContextIntent { root: config.root.clone(), session: session.clone(), summary: key,
+        message: message.clone(), digest: std.enc.hex_32(std.crypto.sha256(text)) })
+    if !checkpoint(lock.dir, config, CONTEXT_JOURNAL, raw, std.json.encode(rows)) { return .None }
+    .Some(move message)
+}
+
+priv fn context_forget(config: Access, session: str, summary: std.json.Value) needs { std.sys.Fs, std.os.Libc } {
+    let lock = result_owner(config) ?? return
+    defer release_results(move lock)
+    let raw = result_raw(lock.dir, CONTEXT_JOURNAL) ?? return
+    let rows = context_intents(raw) ?? return
+    let keep: Vec<ContextIntent> = []
+    let key = summary.encode()
+    for row in rows {
+        if row.session != session || row.summary != key || row.root != config.root { keep.push(row.clone()) }
+    }
+    if keep.len() != rows.len() {
+        let _ = checkpoint(lock.dir, config, CONTEXT_JOURNAL, raw, std.json.encode(keep))
+    }
+}
+
+priv layer ContextGate(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>):
+    DispatchGate needs { std.sys.Fs, std.os.Libc } {
+    fn current() -> bool {
+        let pin = config.session_work_root
+        let live = fork_root(config.root)
+        !pin.path.is_empty() && pin.path == live.path && pin.dev == live.dev && pin.inode == live.inode &&
+            work_clean(config.profile.path) && !queue.with_mutex({ mut q => q.stopped })
+    }
+}
+
+priv fn context_available(config: Access, id: str) -> bool needs { std.sys.Fs, std.os.Libc, DispatchGate } {
+    if !dispatch_allowed(config) || !work_id(id) { return false }
+    let lock = result_owner(config) ?? return false
+    defer release_results(move lock)
+    !lock.file.fork_pending && !lock.file.quarantined.contains(id)
+}
+
+priv layer SessionContext(config: Access, session: str):
+    ContextStore needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    fn read(path: str) -> Option<std.json.Value> {
+        if !dispatch_allowed(config) { return .None }
+        if path == "/api/session/$session" {
+            if !context_available(config, session) { return .None }
+            let reply = work_read(config, session)
+            if reply.status != 200 { return .None }
+            let doc = std.json.object()
+            doc.push("data", std.json.Value.parse(reply.body) ?? return .None)
+            return .Some(doc.finish())
+        }
+        if !path.starts_with("/api/session/$session/message") { return .None }
+        let .Some(reply) = queue_fetch(config, path, .None) else { return .None }
+        if reply.status < 200 || reply.status >= 300 { return .None }
+        let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+        let location = context_string(context_field(doc, "location"), "directory")
+        if !location.is_empty() && location != config.root { return .None }
+        .Some(move doc)
+    }
+    fn metadata(id: str, row: std.json.Value) -> Option<std.json.Value> {
+        if session != id || context_string(row, "id") != id { return .None }
+        try row.get("metadata")
+    }
+    fn reconcile(summary: std.json.Value) -> ContextEvidence {
+        let .Some(rows) = context_pending(config) else { return .Uncertain }
+        let key = summary.encode()
+        for row in rows {
+            if row.session != session || row.summary != key { continue }
+            if row.root != config.root || !context_available(config, session) { return .Uncertain }
+            // resume:false first persists a pending input. Read the inbox
+            // before history so delivery between the two reads is covered.
+            if queue_read(config, "/api/session/$session/inbox") is .Some(inbox) && inbox.is_array() {
+                for i in 0..inbox.len() {
+                    let .Some(item) = inbox.at_view(i) else { return .Uncertain }
+                    if context_string(item, "id") != row.message { continue }
+                    let text = context_string(context_field(item, "payload"), "text")
+                    if context_string(item, "type") != "synthetic" || context_string(item, "sessionID") != session ||
+                        std.enc.hex_32(std.crypto.sha256(text)) != row.digest { return .Uncertain }
+                    return .Found
+                }
+            }
+            if !context_available(config, session) { return .Uncertain }
+            let .Some(found) = queue_read(config, "/api/session/$session/message/${row.message}") else { return .Uncertain }
+            if context_string(found, "id") != row.message || context_string(found, "type") != "synthetic" ||
+                (found.get_view("sessionID").is_some() && context_string(found, "sessionID") != session) ||
+                std.enc.hex_32(std.crypto.sha256(context_string(found, "text"))) != row.digest { return .Uncertain }
+            return .Found
+        }
+        .Fresh
+    }
+    fn persisted(summary: std.json.Value) { context_forget(config, session, summary) }
+    fn post(path: str, body: str, summary: std.json.Value) -> ContextReceipt {
+        if path != "/api/session/$session/synthetic" || !context_available(config, session) { return ContextReceipt {} }
+        let doc = std.json.Value.parse(body) ?? return ContextReceipt {}
+        let text = context_string(doc, "text")
+        let .Some(message) = context_reserve(config, session, summary, text) else { return ContextReceipt {} }
+        if !dispatch_allowed(config) { return ContextReceipt {} }
+        let send = "{\"id\":\"$message\",\"text\":${std.json.encode(text)},\"resume\":false}"
+        let .Some(reply) = queue_fetch(config, path, .Some(move send)) else { return ContextReceipt {} }
+        ContextReceipt { status: reply.status, mime: reply.headers.get("content-type") ?? "" }
+    }
+    fn merge(id: str, patch: std.json.Value) -> bool {
+        if session != id || !dispatch_allowed(config) { return false }
+        let input = ocsession.Input { op: .SetMetadata, id: id.clone(), directory: config.root.clone(),
+            body: "{\"patch\":${patch.encode()}}", now: machine_time() }
+        work_apply(config, input, .Null).status == 200
+    }
+}
+
+priv fn context_enqueue(mut q: QueueOwner, payload: std.json.Value, hint: str) {
+    if q.stopped { return }
+    let .Some(id) = context_event(payload, hint, q.root) else { return }
+    if work_id(id) { context_add(mut q.context_jobs, id) }
+}
+
+priv fn context_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if config.session_work_root.path.is_empty() { return }
+    let pending: Map<str, std.json.Value> = Map.new()
+    provide { ContextGate(config, queue) } {
+        // A restart need not receive a second compaction event. Recovery
+        // never emits a fresh synthetic, even if a newer summary is visible.
+        if context_pending(config) is .Some(rows) {
+            let checked: Set<str> = Set.new()
+            for row in rows {
+                if row.root != config.root || !checked.insert(row.session.clone()) { continue }
+                if !dispatch_allowed(config) { break }
+                provide { SessionContext(config, row.session) } { context_restore(row.session, mut pending, true) }
+            }
+        }
+        while !queue.with_mutex({ mut q => q.stopped }) {
+            let notices = queue.with_mutex { mut q => std.mem.take(mut q.notices) }
+            for event in notices {
+                let id = context_string(context_field(event,"properties"),"sessionId")
+                if !context_available(config,id) { continue }
+                let .Some(child) = queue_target(config,id) else { continue }
+                if !context_field(child,"parentID").is_null() || !context_field(context_field(child,"time"),"archived").is_null() ||
+                    context_string(context_field(child,"location"),"directory") != config.root { continue }
+                let .Some(notice) = oclimit.owner_notice(event,child) else { continue }
+                let parent = context_string(notice,"sessionID")
+                if !context_available(config,parent) || work_read(config,parent).status != 200 { continue }
+                let body = service_replace(notice,"sessionID",.None)
+                let _ = queue_fetch(config,"/api/session/$parent/synthetic",.Some(body.encode()))
+            }
+            let job = queue.with_mutex { mut q => context_take(mut q.context_jobs) }
+            if job is .Some(id) {
+                provide { SessionContext(config, id) } { context_restore(id, mut pending) }
+                queue.with_mutex { mut q => context_finish(mut q.context_jobs, id) }
+            } else {
+                bells_rest(bells,.Context,!queue.with_mutex({ mut q => context_calls(config,q) }),50000000)
+            }
+        }
+    }
+}

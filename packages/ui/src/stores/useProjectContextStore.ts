@@ -259,6 +259,7 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
 
       const flags = flagsFor(projectId);
       flags.notes = true;
+      let refreshAfterWrite = false;
 
       try {
         const { note, context } = await enqueueWrite(
@@ -266,13 +267,17 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
           'notes',
           () => createProjectNote(project, { ...value, body }),
         );
-        patchEntry(projectId, { notes: context.notes, loaded: true, error: null });
+        patchEntry(projectId, context
+          ? { notes: context.notes, loaded: true, error: null }
+          : { notes: [note, ...currentEntry(projectId).notes.filter((item) => item.id !== note.id)], error: null });
+        refreshAfterWrite = !context;
         return note;
       } catch (error) {
         patchEntry(projectId, { error: errorMessage(error, 'Failed to create note') });
         return null;
       } finally {
         flags.notes = false;
+        if (refreshAfterWrite) void get().load(project, { force: true });
       }
     },
 
@@ -378,16 +383,21 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
 
       const flags = flagsFor(projectId);
       flags.plans = true;
+      let refreshAfterWrite = false;
 
       try {
         const { plan, context } = await enqueueWrite(projectId, 'plans', () => createProjectPlan(project, value));
-        patchEntry(projectId, { ...plansOf(projectId, context), loaded: true, error: null });
+        patchEntry(projectId, context
+          ? { ...plansOf(projectId, context), loaded: true, error: null }
+          : { plans: [plan, ...currentEntry(projectId).plans.filter((item) => item.id !== plan.id)], error: null });
+        refreshAfterWrite = !context;
         return plan;
       } catch (error) {
         patchEntry(projectId, { error: errorMessage(error, 'Failed to create plan') });
         return null;
       } finally {
         flags.plans = false;
+        if (refreshAfterWrite) void get().load(project, { force: true });
       }
     },
 

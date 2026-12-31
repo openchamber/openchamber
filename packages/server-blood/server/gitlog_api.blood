@@ -1,0 +1,218 @@
+namespace server
+
+// The web route uses parseInt, then falls back to 50 for zero or NaN.
+priv fn gitlog_count(raw: str) -> i64 {
+    let text = ocknowledge.clean(raw)
+    let negative = text.starts_with("-")
+    let start: u64 = if negative || text.starts_with("+") { 1 } else { 0 }
+    let radix: i64 = 10
+    if start + 2 <= text.len() && text.byte(start) == 48 && std.text.ascii_lower(text.byte(start + 1)) == 120 {
+        start += 2
+        radix = 16
+    }
+    let count: i64 = 0
+    for i in start..text.len() {
+        let digit = std.num.digit_value(text.byte(i)).to_i64()
+        if digit >= radix { break }
+        if count > (9223372036854775807 - digit) / radix { return 50 }
+        count = count * radix + digit
+    }
+    if count == 0 { return 50 }
+    if negative { -count } else { count }
+}
+
+// Number(context) accepts unsigned radix prefixes. Git rejects fractional
+// -U values after the handler has clamped negatives and defaulted NaN.
+priv fn gitlog_context(raw: str) -> Option<u64> {
+    let text = ocknowledge.clean(raw)
+    if text.is_empty() { return .Some(0) }
+    if text.len() > 2 && text.starts_with("0") {
+        let radix: u8 = match std.text.ascii_lower(text.byte(1)) {
+            'x' => 16,
+            'o' => 8,
+            'b' => 2,
+            _ => 0,
+        }
+        if radix != 0 {
+            if std.num.digit_value(text.byte(2)) >= radix { return .Some(3) }
+            return .Some(std.num.parse_u64_radix(text[2..text.len()], radix) ?? 3)
+        }
+    }
+    let n = std.num.parse_f64(text) ?? return .Some(3)
+    if !n.is_finite() { return .Some(3) }
+    if n <= 0.0 { return .Some(0) }
+    if n > 2147483647.0 { return .None }
+    let count = n.to_u64()
+    if count.to_f64() != n { return .None }
+    .Some(count)
+}
+
+priv fn gitlog_hash(hash: str, max_digits: u64 = 40) -> bool {
+    if hash.len() < 7 || hash.len() > max_digits { return false }
+    for i in 0..hash.len() {
+        if std.num.digit_value(hash.byte(i)) >= 16 { return false }
+    }
+    true
+}
+
+// Git adds a tab after a path containing spaces. Avoid changing diff content
+// that looks like a patch header, or duplicating a tab on a quoted path.
+priv fn gitlog_patch(move patch: ocgitlog.Diff) -> str {
+    let header = false
+    let start: u64 = 0
+    let copied: u64 = 0
+    let output = ""
+    while start < patch.diff.len() {
+        let end = patch.diff.find_from("\n", start) ?? patch.diff.len()
+        let line = patch.diff[start..end]
+        if line.starts_with("diff --git ") { header = true }
+        if line.starts_with("@@ ") { header = false }
+        if header && (line.starts_with("--- ") || line.starts_with("+++ ")) &&
+            !line.ends_with("\t") && line[4..line.len()].contains(" ") {
+            output.push(patch.diff[copied..end])
+            output.push("\t")
+            copied = end
+        }
+        start = end + 1
+    }
+    if copied == 0 { return std.json.encode(patch) }
+    output.push(patch.diff[copied..patch.diff.len()])
+    std.json.encode(ocgitlog.Diff { diff: move output })
+}
+
+priv fn gitlog_read(route: u32, root: str, hash: str, log: ocgitlog.Options, diff: ocgitlog.DiffOptions) -> str
+    needs { ocgitlog.Native } fails { ocgitlog.Error } {
+    match route {
+        90 => std.json.encode(ocgitlog.log(root, log)?),
+        91 => ocgitlog.commit_files(root, hash)?.json(),
+        92 => gitlog_patch(ocgitlog.commit_diff(root, hash, diff)?),
+        _ => std.json.encode(ocgitlog.commit_file_diff(root, hash, diff)?),
+    }
+}
+
+// Only the log endpoint distinguishes an unknown revision from an unreadable
+// repository. Probe on failure so a disk error never becomes a missing SHA.
+priv fn gitlog_missing(root: str, revision: str) -> bool needs { ocgitlog.Native } {
+    let query = ocgitlog.Options { maxCount: 1, to: revision.clone() }
+    (try ocgitlog.log(root, query)) is .Err(.RevisionNotFound(_))
+}
+
+// A linked checkout has a .git file, a bare repository has HEAD at its root.
+priv fn gitlog_nonrepo(root: str) -> Option<http.Response> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("$root/.git") ?? true) && !(std.sys.Fs.exists("$root/HEAD") ?? true) {
+        return .Some(problem(500, "fatal: not a git repository (or any of the parent directories): .git\n"))
+    }
+    .None
+}
+
+priv fn gitlog_failure(root: str, route: u32, hash: str, options: ocgitlog.Options, diff: ocgitlog.DiffOptions) -> http.Response
+    needs { std.sys.Fs, ocgitlog.Native } {
+    if gitlog_nonrepo(root) is .Some(error) { return error }
+    if route == 90 {
+        let base = options.from
+        if !options.all && !base.is_empty() && gitlog_missing(root, base) && gitlog_missing(root, "refs/remotes/origin/$base") {
+            if !options.file.is_empty() { return problem(500, "fatal: bad revision '$base..${options.to}'\n") }
+            return problem(500, "fatal: ambiguous argument '$base..${options.to}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n")
+        }
+        return problem(500, "Failed to get commit log")
+    }
+    if gitlog_missing(root, hash) {
+        if route != 93 { return problem(500, "fatal: Needed a single revision\n") }
+        let parts = std.text.ascii_lower_str(diff.path).split(".")
+        if diff.binary || (parts[parts.len() - 1] is "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp") {
+            return json(200, std.json.encode(ocgitlog.Content { isBinary: true }))
+        }
+        return problem(500, "Invalid file path")
+    }
+    let message = match route {
+        91 => "Failed to get commit files",
+        92 => "Failed to get commit diff",
+        _ => "Failed to get commit file diff",
+    }
+    problem(500, message)
+}
+
+priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { std.sys.Fs, ocgitlog.Native } {
+    let route = req.route_id
+    if route < 90 || route > 93 || (req.method() != http.Method.Get && req.method() != http.Method.Head) {
+        return .Reply(problem(404, "Not found"))
+    }
+    let raw = std.text.from_utf8_slice(req.query()) ?? return .Reply(problem(400, "Invalid query"))
+    let pairs = http.parse_query_pairs(raw) ?? return .Reply(problem(400, "Invalid query"))
+    if pairs.len() > 16 { return .Reply(problem(400, "Invalid query")) }
+    let fields = Map.new<str, str>()
+    let repeated = Set.new<str>()
+    for (name, text) in pairs {
+        let value = git_query_value(name, text)
+        if name == "directory" || name == "location[directory]" {
+            if fields.contains(name) || (value != config.root && (name != "directory" || !value.is_empty())) {
+                return .Reply(problem(403, "Directory not authorized"))
+            }
+        }
+        if fields.contains(name) {
+            let _ = repeated.insert(name.clone())
+        } else {
+            fields.insert(name.clone(), value.clone())
+        }
+    }
+    let dir = fields.lookup("directory") ?? ""
+    let hash = fields.lookup("hash") ?? ""
+    if route == 92 {
+        hash = ocknowledge.clean(hash)
+        if dir.is_empty() || hash.is_empty() { return .Reply(problem(400, "directory and hash are required")) }
+    }
+    if dir.is_empty() { return .Reply(problem(400, "directory parameter is required")) }
+    if route != 90 && (hash.is_empty() || (route == 93 && repeated.contains("hash"))) {
+        return .Reply(problem(400, "hash parameter is required"))
+    }
+    if route == 91 && repeated.contains("hash") { return .Reply(problem(500, "A commit hash is required")) }
+    if route == 93 {
+        if !gitlog_hash(hash) { return .Reply(problem(400, "hash must be a valid commit SHA")) }
+        if repeated.contains("path") || (fields.lookup("path") ?? "").is_empty() {
+            return .Reply(problem(400, "path parameter is required"))
+        }
+    }
+    // Repeated query values become arrays in the web handler. The log
+    // accepts strings only, whereas commit-diff selects the first path.
+    for name in repeated.items_view() {
+        if route == 90 || name == "binary" || name == "context" { let _ = fields.remove(name) }
+    }
+    let options = ocgitlog.Options {
+        maxCount: gitlog_count(fields.lookup("maxCount") ?? ""),
+        from: ocknowledge.clean(fields.lookup("from") ?? ""), to: fields.lookup("to") ?? "",
+        all: (fields.lookup("all") ?? "") == "true", file: fields.lookup("file") ?? "",
+    }
+    let diff = ocgitlog.DiffOptions {
+        path: fields.lookup("path") ?? "", previousPath: fields.lookup("previousPath") ?? "",
+        binary: (fields.lookup("binary") ?? "") == "true",
+    }
+    if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
+    if route == 92 {
+        let .Some(context) = gitlog_context(fields.lookup("context") ?? "3") else {
+            // The web handler resolves the SHA before Git parses -U. An empty
+            // range verifies the revision without materializing a patch.
+            if !gitlog_hash(hash, 64) {
+                return .Reply(gitlog_nonrepo(config.root) ?? problem(500, "A commit hash is required"))
+            }
+            let probe = ocgitlog.Options { from: hash.clone(), to: hash.clone() }
+            let _ = ocgitlog.log(config.root, probe) catch {
+                ocgitlog.Error.RevisionNotFound(_) => return .Reply(problem(500, "fatal: Needed a single revision\n")),
+                ocgitlog.Error.InvalidHash | ocgitlog.Error.InvalidPath | ocgitlog.Error.PathNotFound(_) |
+                ocgitlog.Error.Read | ocgitlog.Error.Limit => return .Reply(gitlog_failure(config.root, route, hash, options, diff)),
+            }
+            return .Reply(problem(500, "error: --unified expects a numerical value\n"))
+        }
+        diff.context = context
+    }
+    let body = gitlog_read(route, config.root, hash, options, diff) catch {
+        ocgitlog.Error.RevisionNotFound(to) => {
+            let message = std.json.encode("Revision '$to' not found")
+            return .Reply(json(404, "{\"error\":$message,\"code\":\"revision_not_found\"}"))
+        },
+        ocgitlog.Error.InvalidHash => return .Reply(problem(500, "A commit hash is required")),
+        ocgitlog.Error.InvalidPath => return .Reply(problem(500, "Invalid file path")),
+        ocgitlog.Error.PathNotFound(path) => return .Reply(problem(500, "Path not found in working tree, index, or HEAD: $path")),
+        ocgitlog.Error.Read | ocgitlog.Error.Limit => return .Reply(gitlog_failure(config.root, route, hash, options, diff)),
+    }
+    .Reply(json(200, move body))
+}

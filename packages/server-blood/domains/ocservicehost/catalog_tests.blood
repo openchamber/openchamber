@@ -1,0 +1,16 @@
+namespace ocservicehost
+
+test "a changed registry cannot supply a catalog under the previous pin" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("service-catalog")?
+        defer temp.close_quiet()
+        let path = std.sys.Fs.resolve(temp.path())?
+        let registry = "$path/extensions.json"
+        std.sys.write_text(registry, "{}")?
+        let authority = Authority { profile: path.clone(), root: path.clone(),
+            store_sha256: std.enc.hex_32(std.crypto.sha256("{}")), installations: [] }
+        assert resolve(authority, 1).is_some()
+        std.sys.write_text(registry, r#"{"paths":[]}"#)?
+        assert resolve(authority, 1).is_none()
+    }
+}

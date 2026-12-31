@@ -1,0 +1,59 @@
+namespace server
+
+// Compaction, session warming and the video model in the user's own OpenCode
+// config. 1735 and 1736 write, 1737 reads and 1738 writes.
+priv fn config_switch_route(id: u32) -> bool { id >= 1735 && id <= 1738 }
+
+priv fn config_switch_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    if behavior_scope(req, config) is .Some(answer) { return answer }
+    let route = req.route_id
+    let body = std.json.object().finish()
+    if req.method() == http.Method.Put && !req.body_bytes().is_empty() {
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    }
+    let enabled = (body.get("enabled") ?? .Null).as_bool()
+    let update: Option<std.json.Value> = match route {
+        1735 => occomposer.compaction_update(body),
+        1738 => occomposer.video_update(body),
+        _ => .None,
+    }
+    if route == 1735 && update.is_none() {
+        return problem(400, "buffer must be a token count, a share such as \"20%\" or null, keepTokens a token count or null, auto and background booleans")
+    }
+    if route == 1736 && enabled.is_none() { return problem(400, "enabled must be a boolean") }
+    if route == 1738 && update.is_none() { return problem(400, "Expected a providerID/modelID or null") }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+
+    let failed = match route {
+        1737 => "Failed to load the video model",
+        1738 => "Failed to save the video model",
+        _ => "",
+    }
+    let .Some(files) = mcp_apps_files(config) else {
+        return problem(500, if failed.is_empty() { "Failed to read OpenCode configuration" } else { failed })
+    }
+    let file = files[if config.options.config_path.is_empty() { 0 } else { files.len() - 1 }]
+    let layer = provider_layer(file)
+    if layer.invalid {
+        return problem(500, if failed.is_empty() { "OpenCode configuration at ${file.path} contains invalid JSONC and cannot be loaded safely" } else { failed })
+    }
+    if route == 1737 { return json(200, occomposer.video_model(layer.doc) ?? return problem(500, failed)) }
+    let edit = match route {
+        1735 => occomposer.set_compaction(layer.doc, update ?? .Null),
+        1736 => occomposer.set_warming(layer.doc, enabled == .Some(true)),
+        _ => occomposer.set_video_model(layer.doc, update ?? .Null),
+    }
+    let doc = match edit {
+        .Unchanged => return json(200, r#"{"success":true,"changed":false}"#),
+        .Refused => return problem(500, failed),
+        .Changed(next) => next.clone(),
+    }
+    if layer.read_only { return problem(500, if failed.is_empty() { "OpenCode configuration at ${file.path} is read-only" } else { failed }) }
+    let broken = problem(500, if failed.is_empty() { "Failed to write OpenCode configuration" } else { failed })
+    let .Some(raw) = occomposer.edit_config(file.raw ?? "", doc) else { return broken }
+    if !agent_publish(config, meta, pages, AgentEdit { before: file.clone(), after: .Some(raw) }, plugin_config_backup(file)) { return broken }
+    json(200, r#"{"success":true,"changed":true}"#)
+}

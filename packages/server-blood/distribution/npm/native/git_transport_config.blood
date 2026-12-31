@@ -1,0 +1,35 @@
+namespace core
+
+pub fn git_transport_revision(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.text(c.arg(0))?
+    if raw.is_empty() { return c.arg(0) }
+    let fields = raw.split("\0")
+    let count = fields.len()
+    if raw.ends_with("\0") { count -= 1 }
+    if count % 3 != 0 { return c.arg(0) }
+    let output: Vec<str> = []
+    let i: u64 = 0
+    while i < count {
+        output.push(fields[i].clone())
+        output.push(fields[i + 1].clone())
+        let entry = fields[i + 2].clone()
+        if fields[i] == "command" && fields[i + 1] == "command line:" {
+            let pos = entry.find("\n") ?? entry.len()
+            if pos < entry.len() {
+                let key = entry[0..pos].clone()
+                let value = entry[pos + 1..entry.len()].clone().lower()
+                if git_test_string(c, c.string(key)?, r"^http(\..+)?\.extraheader$")? {
+                    let header = gs_match(c, c.string(value)?, r"^(traceparent|tracestate)[ \t]*:")?
+                    if git_present(c, header)? {
+                        let name = c.text(core.napi.js_at(c.env, header, 1)?)?
+                        entry = "$key\n$name:"
+                    }
+                }
+            }
+        }
+        output.push(move entry)
+        i += 3
+    }
+    output.push("")
+    c.string(std.text.join(output, "\0"))?
+}

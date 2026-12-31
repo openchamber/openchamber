@@ -1,0 +1,11 @@
+namespace ocorchestrator
+
+// Existing may migrate a legacy store. A control read must never do that,
+// even if another service already holds a writable connection.
+pub fn Host.read<T>(mut host: Host, profile: str, work: Db -> Result<T, Error>) -> T needs { Native } fails { Error } {
+    if host.dir != profile { fail .Invalid }
+    let db = connect("$profile/openchamber.sqlite", 0)?
+    defer db.close()
+    if version(db)? < 9 { fail .Unsupported }
+    work(db)?
+}

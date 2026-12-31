@@ -1,0 +1,132 @@
+namespace core
+
+priv fn gh_text_field(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_text_or(c, gh_field(c, obj, key)?, c.undefined())?
+}
+
+priv fn gh_integer_field(c: Call, obj: u64, key: str, positive: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let n = c.get(obj, key)?
+    if !gh_int(c, n)? || (positive && core.napi.js_f64(c.env, n)? < 0.0) { return c.undefined() }
+    n
+}
+
+priv fn gh_run_fields(c: Call, out: u64, key: str, input: u64, names: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_plain(c, input)? { return }
+    let nested = c.object()?
+    for name in names { c.set(nested, name, gh_text_field(c, input, name)?)? }
+    c.set(out, key, nested)?
+}
+
+pub fn gh_map_check_run(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let out = gh_identity(c, c.arg(2))?
+    c.set(out, "id", c.string(gh_string(c, c.get(run, "id")?)?)?)?
+    gh_copy(c, out, run, ["name", "status"])?
+    gh_optional(c, out, "startedAt", c.get(run, "started_at")?)?
+    gh_optional(c, out, "completedAt", c.get(run, "completed_at")?)?
+    gh_nullable(c, out, "conclusion", c.get(run, "conclusion")?)?
+    gh_optional(c, out, "detailsUrl", gh_http(c, c.get(run, "details_url")?)?)?
+    gh_run_fields(c, out, "application", c.get(run, "app")?, ["name", "slug"])?
+    gh_run_fields(c, out, "output", c.get(run, "output")?, ["title", "summary", "text"])?
+    for key in ["job", "annotations"] {
+        let value = gh_field(c, c.arg(1), key)?
+        if gh_truth(c, value)? { c.set(out, key, value)? }
+    }
+    out
+}
+
+pub fn gh_map_commit_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let out = gh_identity(c, c.arg(1))?
+    let name = gh_text_or(c, c.get(item, "context")?, c.string("default")?)?
+    let state = c.get(item, "state")?
+    let pending = core.napi.js_is(c.env, state, "pending")?
+    c.set(out, "id", c.string("status:${gh_string(c, name)?}")?)?
+    c.set(out, "name", name)?
+    c.set(out, "status", c.string(if pending { "in_progress" } else { "completed" })?)?
+    gh_optional(c, out, "startedAt", c.get(item, "created_at")?)?
+    if !pending {
+        c.set(out, "conclusion", if core.napi.js_is(c.env, state, "error")? { c.string("failure")? } else { state })?
+        gh_optional(c, out, "completedAt", c.get(item, "updated_at")?)?
+    }
+    gh_optional(c, out, "detailsUrl", gh_http(c, c.get(item, "target_url")?)?)?
+    let description = gh_text_field(c, item, "description")?
+    if gh_defined(c, description)? {
+        let output = c.object()?
+        c.set(output, "title", c.undefined())?
+        c.set(output, "summary", description)?
+        c.set(output, "text", c.undefined())?
+        c.set(out, "output", output)?
+    }
+    out
+}
+
+priv fn gh_steps(c: Call, steps: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_array(c, steps)? { return c.undefined() }
+    let rows: Vec<u64> = []
+    for step in gh_values(c, steps)? {
+        let name = gh_text_field(c, step, "name")?
+        if !gh_defined(c, name)? { continue }
+        let row = c.object()?
+        c.set(row, "name", name)?
+        c.set(row, "status", gh_text_field(c, step, "status")?)?
+        c.set(row, "conclusion", gh_text_or(c, c.get(step, "conclusion")?, c.null())?)?
+        c.set(row, "number", gh_integer_field(c, step, "number", true)?)?
+        c.set(row, "startedAt", gh_text_field(c, step, "started_at")?)?
+        c.set(row, "completedAt", gh_text_field(c, step, "completed_at")?)?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn gh_map_workflow_job(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let job = c.get(input, "job")?
+    let out = c.object()?
+    c.set(out, "runId", c.string(gh_string(c, c.get(input, "runId")?)?)?)?
+    if !gh_truth(c, job)? {
+        c.set(out, "url", gh_http(c, c.get(input, "detailsUrl")?)?)?
+        let id = c.get(input, "jobId")?
+        if gh_truth(c, id)? { c.set(out, "jobId", c.string(gh_string(c, id)?)?)? }
+        return out
+    }
+    c.set(out, "jobId", c.string(gh_string(c, c.get(job, "id")?)?)?)?
+    c.set(out, "url", gh_http(c, c.get(job, "html_url")?)?)?
+    c.set(out, "name", c.get(job, "name")?)?
+    c.set(out, "workflowName", gh_text_field(c, job, "workflow_name")?)?
+    c.set(out, "conclusion", gh_text_or(c, c.get(job, "conclusion")?, c.null())?)?
+    c.set(out, "steps", gh_steps(c, c.get(job, "steps")?)?)?
+    out
+}
+
+pub fn gh_map_annotations(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for item in gh_values(c, c.arg(0))? {
+        let message = gh_text_field(c, item, "message")?
+        if !gh_defined(c, message)? { continue }
+        let row = c.object()?
+        c.set(row, "path", gh_text_field(c, item, "path")?)?
+        c.set(row, "startLine", gh_integer_field(c, item, "start_line", false)?)?
+        c.set(row, "endLine", gh_integer_field(c, item, "end_line", false)?)?
+        c.set(row, "level", gh_text_field(c, item, "annotation_level")?)?
+        c.set(row, "message", message)?
+        c.set(row, "title", gh_text_field(c, item, "title")?)?
+        c.set(row, "rawDetails", gh_text_field(c, item, "raw_details")?)?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn gh_map_ci(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, c.arg(0))? { return c.null() }
+    let summary = c.object()?
+    gh_copy(c, summary, c.arg(0), ["state", "total", "success", "failure", "pending"])?
+    for key in ["inProgress", "queued", "startedAt"] {
+        let value = c.get(c.arg(0), key)?
+        if gh_defined(c, value)? && (key != "startedAt" || gh_truth(c, value)?) { c.set(summary, key, value)? }
+    }
+    let out = c.object()?
+    c.set(out, "summary", summary)?
+    if gh_truth(c, c.arg(1))? { c.set(out, "runs", c.arg(1))? }
+    out
+}

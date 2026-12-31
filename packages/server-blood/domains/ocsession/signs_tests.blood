@@ -1,0 +1,50 @@
+namespace ocsession
+
+priv const SIGNED: str = r#"{"id":"s","directory":"/r","metadata":{"openchamber":{"work":{"state":"open","openedAt":1},"turnSigns":{"forMessageID":"msg_a","at":50,"waits_reader":true}}}}"#
+
+priv fn signed_after(op: Op, body: str) -> std.json.Value {
+    let input = Input { op, id: "s", now: 90, directory: "/r", body: body.clone(), work: Work { enabled: true } }
+    let .Call { continuation, .. } = start(input) else { return .Null }
+    let .Call { call, .. } = resume(continuation, Reply { status: 200, body: SIGNED.clone() }) else { return .Null }
+    field(field(std.json.Value.parse(call.body) ?? .Null, "metadata"), "openchamber")
+}
+
+test "Done takes the waiting sign away whoever presses it, and uses this server's time" {
+    let done = r#"{"openchamber":{"work":{"state":"done","doneAt":7}}}"#
+    let expected = field(std.json.Value.parse(SIGNED)?, "metadata").encode()
+    for oc in [
+        signed_after(.SetMetadata, "{\"patch\":$done}"),
+        signed_after(.Compare, "{\"expected\":$expected,\"patch\":$done}"),
+        signed_after(.MarkDone, "{}"),
+    ] {
+        assert text(field(oc, "work"), "state") == "done"
+        assert field(field(oc, "work"), "doneAt").as_u64() == .Some(90)
+        assert oc.get_view("turnSigns").is_none()
+    }
+    let other = signed_after(.SetMetadata, r#"{"patch":{"openchamber":{"pinned":{"at":3}}}}"#)
+    assert waiting_sign(std.json.Value.parse("{\"openchamber\":${other.encode()}}")?).is_some()
+}
+
+priv fn worked(work: str) -> std.json.Value { std.json.Value.parse("{\"openchamber\":{\"work\":$work}}") ?? .Null }
+
+test "a late sign never survives a Done or a new Track, and a new question after Done does" {
+    let open = worked(r#"{"state":"open","openedAt":1}"#)
+    let done = worked(r#"{"state":"done","openedAt":1,"doneAt":40}"#)
+    let again = worked(r#"{"state":"open","openedAt":45}"#)
+    assert waiting_patch(open, open, "msg_a", 30, 60).is_some()
+    assert waiting_patch(std.json.object().finish(), .Null, "msg_a", 30, 60).is_some()
+    assert waiting_patch(done, open, "msg_a", 30, 60).is_none()
+    assert waiting_patch(again, open, "msg_a", 30, 60).is_none()
+    assert waiting_patch(done, done, "msg_a", 30, 60).is_none()
+    assert waiting_patch(done, done, "msg_a", 50, 60).is_some()
+}
+
+test "a compaction renews only the sign it read" {
+    let metadata = field(std.json.Value.parse(SIGNED)?, "metadata")
+    let sign = waiting_sign(metadata) ?? Sign { message: "", at: 0.0 }
+    let renewed = renew_patch(metadata, sign, 99) ?? .Null
+    assert field(field(renewed, "turnSigns"), "at").as_u64() == .Some(99)
+    assert renew_patch(metadata, Sign { message: "msg_a", at: 49.0 }, 99).is_none()
+    assert renew_patch(metadata, Sign { message: "msg_b", at: 50.0 }, 99).is_none()
+    assert waiting_sign(std.json.Value.parse(r#"{"openchamber":{"turnSigns":{"forMessageID":"msg_a","at":50,"waits_reader":false}}}"#)?).is_none()
+}

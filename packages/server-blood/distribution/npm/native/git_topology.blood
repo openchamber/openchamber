@@ -1,0 +1,80 @@
+namespace core
+
+pub fn git_pin_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values = gs_match(c, c.arg(0), r"^\s*(\S+)(?:\s+(\S+))?")?
+    let number = core.napi.js_global(c.env, "Number")?
+    let current = if git_present(c, values)? { c.call(number, c.undefined(), [core.napi.js_at(c.env, values, 1)?])? } else { c.number(0.0)? }
+    let valid = core.napi.js_is_true(c.env, c.method(number, "isFinite", [current])?)? && core.napi.js_f64(c.env, current)? > 0.0
+    if core.napi.js_type(c.env, c.arg(1))? is .Undefined { return c.boolean(valid) }
+    let enabled = core.napi.js_truthy(c.env, c.arg(1))?
+    let list = c.arg(2)
+    if !enabled { return if valid { c.string("")? } else { c.null() } }
+    if valid && core.napi.js_same(c.env, core.napi.js_at(c.env, values, 2)?, if git_present(c, list)? { list } else { c.undefined() })? {
+        return c.null()
+    }
+    let time = c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [if valid { current } else { c.arg(3) }])?)?
+    if core.napi.js_truthy(c.env, list)? {
+        let id = c.text(list)?
+        return c.string("$time $id")?
+    }
+    c.string(time)?
+}
+
+pub fn git_title_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let current = c.arg(0)
+    let by = c.arg(1)
+    let title = c.arg(2)
+    let agent = core.napi.js_is(c.env, by, "agent")?
+    let previous = c.arg(3)
+    let blocked = agent && core.napi.js_truthy(c.env, current)? && !core.napi.js_same(c.env, current, previous)?
+    let plan = c.object()?
+    let out = git_section(c, plan, "result")?
+    c.set(out, "applied", c.boolean(!blocked))?
+    c.set(out, "title", if blocked { current } else { title })?
+    c.set(out, "branch", c.arg(4))?
+    c.set(out, "by", if blocked { c.string("user")? } else { by })?
+    c.set(plan, "write", c.boolean(!blocked && (!core.napi.js_same(c.env, current, title)? || (!agent && core.napi.js_truthy(c.env, previous)?))))?
+    plan
+}
+
+pub fn git_generated_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let requested = c.arg(0)
+    let prefix = c.method(c.arg(1), "replace", [core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+        [c.string("^issue-|-+$")?, c.string("g")?])?, c.string("")?])?
+    let key = c.text(c.method(prefix, "toLowerCase", [])?)?
+    if key.is_empty() || !core.napi.js_truthy(c.env, requested)? { return requested }
+    let regex = core.napi.js_global(c.env, "RegExp")?
+    let escape = core.napi.js_new(c.env, regex, [c.string(r"[.*+?^${}()|[\]\\]")?, c.string("g")?])?
+    let escaped = c.text(c.method(c.string(key)?, "replace", [escape, c.string(r"\$&")?])?)?
+    let pattern = core.napi.js_new(c.env, regex, [c.string("(^|[/-])${escaped}($|[/-])")?, c.string("i")?])?
+    if core.napi.js_is_true(c.env, c.method(pattern, "test", [requested])?)? { return requested }
+    let parts = c.text(requested)?.split("/")
+    let last = parts[parts.len() - 1]
+    let path = parts.slice(0, parts.len() - 1)
+    path.push("$key-$last")
+    c.string(std.text.join(path, "/"))?
+}
+
+pub fn git_track_topology(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.arg(0)
+    let key = c.arg(1)
+    let value = c.arg(2)
+    let repository = !git_present(c, value)?
+    if repository {
+        value = c.method(map, "get", [key])?
+        if !git_present(c, value)? {
+            value = c.object()?
+            c.set(value, "directories", core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?)?
+            c.set(value, "fingerprint", c.null())?
+        }
+        let dirs = c.get(value, "directories")?
+        if core.napi.js_f64(c.env, c.get(dirs, "size")?)? < 100.0 { c.method(dirs, "add", [c.arg(3)])? }
+    }
+    c.method(map, "delete", [key])?
+    c.method(map, "set", [key, value])?
+    if core.napi.js_f64(c.env, c.get(map, "size")?)? > (if repository { 200.0 } else { 500.0 }) {
+        let item = c.method(c.method(map, "keys", [])?, "next", [])?
+        c.method(map, "delete", [c.get(item, "value")?])?
+    }
+    value
+}

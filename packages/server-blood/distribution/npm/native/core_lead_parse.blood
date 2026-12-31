@@ -1,0 +1,137 @@
+namespace core
+
+priv fn lead_limit(c: Call, name: str, text: u64, limit: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, text)? { return c.undefined() }
+    let length = summary_length(c.text(text)?).to_u64()
+    let maximum = if limit == 200 && name.starts_with("An option effect") { 400 } else { limit * 3 / 2 }
+    if length <= maximum { return c.undefined() }
+    let start = c.text(c.method(text, "slice", [c.number(0.0)?, c.number(60.0)?])?)?
+    lead_error(c, "$name is $length characters; the limit is $limit: \"$start…\"")?
+}
+
+priv fn lead_clean(c: Call, item: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.arg(2), c.undefined(), [event_field(c, item, key)?])?
+}
+
+priv fn lead_question(c: Call, input: u64, id: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let title = lead_clean(c, input, "title")?
+    let about = lead_clean(c, input, "about")?
+    let question = lead_clean(c, input, "question")?
+    let rule = "say which part of the product this is about and what is being done, for a reader who was not in this session"
+    if !event_text(c, title)? { return lead_error(c, "Question $id has no title: say in plain words what is being decided")? }
+    let length = summary_length(c.text(about)?).to_u64()
+    if length == 0 { return lead_error(c, "Question $id has no about: $rule")? }
+    if length < 40 { return lead_error(c, "Question $id: its about is $length characters, and it takes at least 40: $rule")? }
+    if !event_text(c, question)? { return lead_error(c, "Question $id has no question: the one sentence the user answers")? }
+    let options = Vec.new<u64>()
+    let labels = core.napi.js_list(c.env, [])?
+    for row in draft_items(c, input, "options")? {
+        let label = lead_clean(c, row, "label")?
+        if !event_text(c, label)? || lead_contains(c, labels, label)? { continue }
+        let _ = c.method(labels, "push", [label])?
+        let option = c.object()?
+        c.set(option, "label", label)?
+        let effect = lead_clean(c, row, "effect")?
+        if event_text(c, effect)? { c.set(option, "effect", effect)? }
+        options.push(option)
+    }
+    if options.len() < 2 && draft_items(c, input, "options")?.len() > 0 { return lead_error(c, "Question $id needs at least 2 options the user can pick, each { label, effect }")? }
+    if options.len() > 5 { return lead_error(c, "Question $id takes at most 5 options")? }
+    for issue in [lead_limit(c, "The title of question $id", title, 120)?, lead_limit(c, "The about of question $id", about, 800)?,
+        lead_limit(c, "The question of question $id", question, 300)?] {
+        if !missing_value(c, issue)? { return issue }
+    }
+    for option in options {
+        let label = lead_limit(c, "An option label of question $id", c.get(option, "label")?, 60)?
+        if !missing_value(c, label)? { return label }
+        let effect = lead_limit(c, "An option effect of question $id", c.get(option, "effect")?, 200)?
+        if !missing_value(c, effect)? { return effect }
+    }
+    let result = draft_pick(c, input, ["id"])?
+    c.set(result, "title", title)?
+    c.set(result, "about", about)?
+    c.set(result, "question", question)?
+    c.set(result, "options", core.napi.js_list(c.env, options)?)?
+    if work_on(c, input, "generated")? { c.set(result, "generated", c.boolean(true))? }
+    let recommended = lead_clean(c, input, "recommended")?
+    if event_text(c, recommended)? {
+        if !lead_contains(c, labels, recommended)? {
+            let start = c.text(c.method(recommended, "slice", [c.number(0.0)?, c.number(40.0)?])?)?
+            return lead_error(c, "Question $id: recommended must be one of its option labels, word for word: \"$start\"")?
+        }
+        c.set(result, "recommended", recommended)?
+    }
+    let direction = c.get(input, "directionId")?
+    if event_text(c, direction)? { c.set(result, "directionId", direction)? }
+    result
+}
+
+priv fn lead_track(c: Call, input: u64, id: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = folder_find(c, c.arg(1), c.get(input, "id")?)?
+    let result = c.object()?
+    if !event_text(c, c.get(input, "title")?)? || !event_text(c, c.get(input, "line")?)? { result = delta_copy(c, old)? }
+    c.set(result, "id", c.get(input, "id")?)?
+    for key in ["title", "line"] {
+        let source = if missing_value(c, c.get(input, key)?)? { old } else { input }
+        let text = lead_clean(c, source, key)?
+        if !event_text(c, text)? {
+            if key == "title" { return lead_error(c, "Track $id has no title: name the work in plain words")? }
+            return lead_error(c, "Track $id has no line: one plain line saying where it stands")?
+        }
+        c.set(result, key, text)?
+    }
+    for key in ["title", "line"] {
+        let issue = lead_limit(c, "The $key of track $id", c.get(result, key)?, if key == "title" { 60 } else { 200 })?
+        if !missing_value(c, issue)? { return issue }
+    }
+    for key in ["goal", "assignmentIds", "reportIds", "sessionIds", "poolIds", "results"] {
+        let value = c.get(input, key)?
+        if !missing_value(c, value)? { c.set(result, key, value)? }
+    }
+    result
+}
+
+pub fn lead_parse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let changes = c.object()?
+    for section in ["questions", "tracks"] {
+        let inputs = c.get(c.arg(0), section)?
+        if missing_value(c, inputs)? {
+            if section == "questions" { return lead_error(c, "questions is a list of { id, title, about, question, options: [{ label, effect }], recommended, sessionId } or { id, close: true }")? }
+            return lead_error(c, "tracks is a list of { id, title, line, sessionId } or { id, close: true }")?
+        }
+        let rows = core.napi.js_list(c.env, [])?
+        for input in folder_rows(c, inputs)? {
+            let value = c.get(input, "id")?
+            if !core.napi.js_is_true(c.env, c.method(c.arg(3), "test", [value])?)? {
+                let start = c.text(c.method(value, "slice", [c.number(0.0)?, c.number(60.0)?])?)?
+                return lead_error(c, "\"$start\" is not an id: use lowercase letters, digits and hyphens, at most 40")?
+            }
+            let id = c.text(value)?
+            if !missing_value(c, folder_find(c, rows, value)?)? { return lead_error(c, "The id $id is named twice in one call")? }
+            let row = input
+            if !work_on(c, input, "close")? {
+                row = if section == "questions" { lead_question(c, input, id)? } else { lead_track(c, input, id)? }
+                if core_has(c, row, "error")? { return row }
+                let session = lead_clean(c, input, "sessionId")?
+                if event_text(c, session)? { c.set(row, "sessionId", session)? }
+            }
+            let _ = c.method(rows, "push", [row])?
+        }
+        c.set(changes, section, rows)?
+    }
+    let suggestions = c.get(c.arg(0), "suggestions")?
+    if core.napi.js_type(c.env, suggestions)? is .Undefined { return lead_error(c, "suggestions must be a list of strings")? }
+    let cleaned = Vec.new<u64>()
+    for value in folder_rows(c, suggestions)? {
+        let line = c.call(c.arg(2), c.undefined(), [value])?
+        if !event_text(c, line)? { continue }
+        let issue = lead_limit(c, "A line of suggestions", line, 300)?
+        if !missing_value(c, issue)? { return issue }
+        cleaned.push(line)
+    }
+    if cleaned.len() > 3 { return lead_error(c, "suggestions takes at most 3 items; keep only what matters most")? }
+    c.set(changes, "suggestions", if missing_value(c, suggestions)? { c.null() } else { core.napi.js_list(c.env, cleaned)? })?
+    c.set(out, "changes", changes)?
+    out
+}

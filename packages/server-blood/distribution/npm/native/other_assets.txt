@@ -1,0 +1,4 @@
+assets.image assets_image call
+assets.font assets_font call
+assets.background assets_background call
+assets.withBackground assets_with_background call

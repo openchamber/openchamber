@@ -1,0 +1,237 @@
+namespace wfhost
+
+// JS parser offsets count UTF-16 units. Blood slices use UTF-8 bytes.
+priv fn width(b: u8) -> u64 {
+    if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+}
+
+priv fn byte_offset(s: str, offset: u64) -> u64 fails { Failure } {
+    let remaining = offset
+    let i: u64 = 0
+    while remaining > 0 {
+        if i >= s.len() { fail .Channel }
+        let n = width(s.byte(i))
+        if n == 4 && remaining == 1 { fail .Channel }
+        remaining -= if n == 4 { 2 } else { 1 }
+        i += n
+    }
+    i
+}
+
+priv fn space(c: u32) -> bool {
+    c == 32 || c >= 9 && c <= 13 || c == 160 || c == 5760 || c >= 8192 && c <= 8202 ||
+        c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279
+}
+
+priv fn spaces(s: str, start: u64) -> u64 {
+    let i = start
+    for c in s[start..s.len()].chars() {
+        if !space(c) { break }
+        i += width(s.byte(i))
+    }
+    i
+}
+
+priv fn line_break(c: u32) -> bool { c == 10 || c == 13 || c == 8232 || c == 8233 }
+
+priv fn trivia(s: str, start: u64) -> u64 fails { Failure } {
+    let i = start
+    loop {
+        i = spaces(s,i)
+        if s[i..s.len()].starts_with("//") {
+            for c in s[i..s.len()].chars() {
+                if line_break(c) { break }
+                i += width(s.byte(i))
+            }
+        } else if s[i..s.len()].starts_with("/*") {
+            let end = s.find_from("*/",i+2) ?? fail .Reject("The script has an unclosed comment")
+            i = end+2
+        } else { return i }
+    }
+}
+
+priv fn declaration(s: str) -> u64 fails { Failure } {
+    let i = trivia(s,0)?
+    let tokens: Vec<str> = ["export","const","meta","="]
+    for token in tokens {
+        let after = i+token.len()
+        if !s[i..s.len()].starts_with(token) {
+            fail .Reject("The script must start with export const meta = { name, description, phases }")
+        }
+        i = spaces(s,after)
+        if i == after && (token == "export" || token == "const") {
+            fail .Reject("The script must start with export const meta = { name, description, phases }")
+        }
+    }
+    i = trivia(s,i)?
+    if i == s.len() || s.byte(i) != 123 { fail .Reject("meta must be a plain object literal") }
+    units(s[0..i])
+}
+
+priv fn word(b: u8) -> bool {
+    b == 95 || b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122
+}
+
+// Keep lexical discovery, including phase calls inside comments and strings.
+priv fn discover(s: str) -> Vec<str> {
+    let result: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let at = s.find_from("phase(",i) ?? break
+        i = at+6
+        if at > 0 && word(s.byte(at-1)) { continue }
+        let open = spaces(s,i)
+        if open == s.len() { break }
+        let quote = s.byte(open)
+        if quote != 34 && quote != 39 && quote != 96 { continue }
+        let end = open+1
+        for c in s[end..s.len()].chars() {
+            if line_break(c) || s.byte(end) == quote { break }
+            end += width(s.byte(end))
+        }
+        if end == open+1 || end == s.len() || s.byte(end) != quote { continue }
+        let close = spaces(s,end+1)
+        if close == s.len() || s.byte(close) != 41 { continue }
+        let title = s[open+1..end].clone()
+        if seen.insert(title.clone()) { result.push(move title) }
+        i = close+1
+    }
+    move result
+}
+
+const INVALID_META: str = "meta must be a plain object literal with static values and fixed keys"
+const MODULE_IMPORT: str = "A workflow cannot import modules; use agent(), ask(), step(), parallel(), pipeline(), phase(), log() and args"
+const UNKNOWN_GLOBAL: str = "Unknown workflow global: "
+const COMPILE_ERROR: str = "The script does not compile: "
+
+priv fn check_diagnostic(reason: str) -> bool {
+    reason == INVALID_META || reason == MODULE_IMPORT || reason.starts_with(UNKNOWN_GLOBAL) || reason.starts_with(COMPILE_ERROR)
+}
+
+priv fn unknown_global(names: str) -> str {
+    "${UNKNOWN_GLOBAL}${names}. Use the workflow helpers or declare it locally."
+}
+
+// compiler.mjs counts UTF-16 code units in the submitted script, including
+// the metadata. CRLF is one line break. A clipped surrogate needs the engine.
+priv fn located(s: str, at: u64, message: str) -> Failure {
+    let start: u64 = 0
+    let line: u64 = 1
+    let cr = false
+    let end: u64 = 0
+    for c in s.chars() {
+        let next = end+width(s.byte(end))
+        if line_break(c) {
+            if end >= at { break }
+            if !cr || c != 10 { line += 1 }
+            start = next
+        }
+        cr = c == 13
+        end = next
+    }
+    let col = units(s[start..at])
+    let from = if col > 120 { col-120 } else { 0 }
+    let size = units(s[start..end])
+    let left = byte_offset(s[start..end],from) ?? return unsupported()
+    let right = byte_offset(s[start..end],std.num.min(from+260,size)) ?? return unsupported()
+    let excerpt = if from == 0 { "" } else { "…" }
+    excerpt.push(s[start+left..start+right].trim())
+    if size > from+260 { excerpt.push("…") }
+    let suffix = if excerpt == "" { "" } else { "\n$line | $excerpt" }
+    .Reject("$message (line $line, column ${col+1})$suffix")
+}
+
+priv fn invalid_literal() -> Failure { .Reject(INVALID_META) }
+
+// Empty encoding denotes JS undefined, distinct from an explicit null.
+priv fn literal(node: std.json.Value) -> str fails { Failure } {
+    if node.is_null() { return "null" }
+    let kind = text(node,"type")
+    if kind == "Literal" { return field(node,"value").encode() }
+    if kind == "Identifier" && text(node,"name") == "undefined" { return "" }
+    if kind == "TemplateLiteral" && field(node,"expressions").as_u64() == .Some(0) && field(node,"value") is .Str(_) {
+        return q(text(node,"value"))
+    }
+    if kind == "UnaryExpression" {
+        let arg = field(node,"argument")
+        let value = field(arg,"value")
+        if text(arg,"type") == "Literal" && value.is_number() {
+            if text(node,"operator") == "+" { return value.encode() }
+            if text(node,"operator") == "-" { return if value.as_f64() == .Some(0.0) { "0" } else { "-${value.encode()}" } }
+        }
+    }
+    let rows: Vec<str> = []
+    if kind == "ArrayExpression" {
+        let items = field(node,"elements")
+        for i in 0..items.len() {
+            let value = literal(items.at(i) ?? .Null)?
+            rows.push(if value == "" { "null" } else { move value })
+        }
+        return list(rows)
+    }
+    if kind == "ObjectExpression" {
+        let fields = field(node,"properties")
+        let values: Map<str,str> = Map.new()
+        for i in 0..fields.len() {
+            let prop = fields.at(i) ?? fail .Channel
+            if text(prop,"type") != "Property" || text(prop,"kind") != "init" ||
+                field(prop,"computed") is .Bool(true) || field(prop,"method") is .Bool(true) ||
+                field(prop,"shorthand") is .Bool(true) { fail invalid_literal() }
+            let key = field(prop,"key")
+            let name = text(key,"name")
+            if text(key,"type") != "Identifier" {
+                let raw = std.json.Value.parse(literal(key)?) ?? fail invalid_literal()
+                name = if raw.is_number() { raw.encode() } else { raw.as_str() ?? fail invalid_literal() }
+            }
+            let value = literal(field(prop,"value"))?
+            if name == "__proto__" { continue }
+            if value == "" { let _ = values.shift_remove(name) }
+            else { values.insert(move name,move value) }
+        }
+        for key in values.keys_view() {
+            let value = values.get(key) ?? fail .Channel
+            rows.push("${q(key)}:$value")
+        }
+        return "{${std.text.join(rows,",")}}"
+    }
+    fail invalid_literal()
+}
+
+priv fn prepare(script: str, mut buffer: std.bytes.Bytes) -> std.json.Value needs { Engine } fails { Failure } {
+    let offset = declaration(script)?
+    let frame = exchange(mut buffer,"{\"script\":${q(script)},\"offset\":$offset}")?
+    if text(frame,"op") != "syntax" { fail .Channel }
+    let ast = field(frame,"data")
+    if field(ast,"imports") is .Bool(true) {
+        fail .Reject(MODULE_IMPORT)
+    }
+    let arg = field(ast,"argument")
+    if text(ast,"head") != "ReturnStatement" || text(arg,"type") != "ObjectExpression" { fail invalid_literal() }
+    let meta = literal(arg)?
+    let end = byte_offset(script,field(ast,"end").as_u64() ?? fail .Channel)?
+    let first = trivia(script,end)?
+    if first < script.len() && script.byte(first) == 59 { first += 1 }
+    let start = units(script[0..first])
+    let prefix = "${guest()} return await (async () => {\n"
+    let suffix = "\n})();"
+    let result = exchange(mut buffer,"{\"prefix\":${q(prefix)},\"suffix\":${q(suffix)},\"start\":$start}")?
+    if text(result,"op") != "compiled" { fail .Channel }
+    let data = field(result,"data")
+    let builtins = std.json.decode<Vec<str>>(field(data,"builtins").encode()) ?? fail .Channel
+    let globals = std.json.decode<Vec<str>>(field(data,"globals").encode()) ?? fail .Channel
+    let unknown: Vec<str> = []
+    for name in globals {
+        if name == "require" || name != "args" && !builtins.contains(name) { unknown.push(name.clone()) }
+        if unknown.len() == 8 { break }
+    }
+    if !unknown.is_empty() {
+        let message = unknown_global(std.text.join(unknown,", "))
+        let _ = exchange(mut buffer,"{\"op\":\"diagnose\",\"name\":${q(unknown[0])},\"message\":${q(message)}}")?
+        fail .Channel
+    }
+    let body = script[first..script.len()].clone()
+    let phases = std.json.encode(discover(body))
+    let source = "$prefix$body$suffix"
+    std.json.Value.parse("{\"meta\":$meta,\"phases\":$phases,\"source\":${q(source)}}") ?? fail invalid_literal()
+}

@@ -1,0 +1,205 @@
+namespace server
+
+priv fn package_error(status: u16, code: str) -> ocguest.Outcome {
+    .Rejected(ocguest.Reply { status, body: "{\"error\":${std.json.encode(code)}}" })
+}
+
+priv fn package_conflict(code: str, id: str) -> ocguest.Outcome {
+    .Rejected(ocguest.Reply { status: 409, body: "{\"error\":${std.json.encode(code)},\"id\":${std.json.encode(id)}}" })
+}
+
+// The launcher authenticates the archive and its unpacked tree as one unit.
+// Never extract client paths or infer a new pin from the supplied bytes.
+priv fn archive_pin(c: LocalCatalog, upload: [u8]) -> Option<LocalPin> needs { std.sys.Fs } {
+    if upload.len < 22 || upload[0] != 80 || upload[1] != 75 || upload[2] != 3 || upload[3] != 4 { return .None }
+    let digest = std.enc.hex_32(std.crypto.sha256(upload))
+    let found: Option<LocalPin> = .None
+    for pin in c.pins {
+        if pin.archive != digest { continue }
+        if found.is_some() { return .None }
+        found = .Some(local_pin(c,pin.directory)?)
+    }
+    move found
+}
+
+priv fn release_parts(version: str) -> Option<Vec<u64>> {
+    let parts: Vec<u64> = []
+    if version.len() > 62 { return .None }
+    for word in version.split(".") {
+        let n = std.num.parse_u64(word) ?? return .None
+        if "$n" != word { return .None }
+        parts.push(n)
+    }
+    if parts.len() != 3 { return .None }
+    .Some(move parts)
+}
+
+// Local git snapshots form an explicit release chain. A path or zip pin
+// cannot nominate a successor, even if its package has the same panel id.
+priv fn release_candidate(c: LocalCatalog, current: LocalPin) -> Option<LocalPin> needs { std.sys.Fs } {
+    if current.origin.is_empty() { return .None }
+    let found: Option<LocalPin> = .None
+    let parents: u64 = 0
+    for pin in c.pins {
+        if pin.id != current.id || pin.origin != current.origin || pin.snapshot != current.snapshot { continue }
+        // The policy names its parent by manifest. Two directories with
+        // identical manifests can still contain different executable bytes.
+        if pin.manifest == current.manifest {
+            if std.json.encode(pin) != std.json.encode(current) { return .None }
+            parents += 1
+        }
+        if pin.previous != current.manifest { continue }
+        if found.is_some() { return .None }
+        let before = release_parts(current.version)?
+        let after = release_parts(pin.version)?
+        let newer = false
+        for i in 0..3 {
+            if before[i] == after[i] { continue }
+            newer = after[i] > before[i]
+            break
+        }
+        if !newer || !pin.allowed { return .None }
+        found = .Some(pin.clone())
+    }
+    if parents != 1 || found.is_none() || local_pin(c,current.directory).is_none() { return .None }
+    move found
+}
+
+priv enum ReleaseLookup { Verified(LocalPin), Missing(LocalPin), Invalid }
+
+// A Git installation follows the commit its own ref selected at the last
+// lookup. Every step up to that commit must be an approved successor.
+priv fn release_target(c: LocalCatalog, item: LocalGuest) -> Option<LocalPin> needs { std.sys.Fs } {
+    if item.source.url.is_empty() || item.pin.snapshot { return release_candidate(c,item.pin) }
+    if item.tip.is_empty() || item.tip == item.pin.commit { return .None }
+    let pin = item.pin.clone()
+    let left = c.pins.len()
+    while left > 0 {
+        let next = release_candidate(c,pin)?
+        if next.commit == item.tip { return .Some(move next) }
+        pin = move next
+        left -= 1
+    }
+    .None
+}
+
+priv fn next_release(c: LocalCatalog, item: LocalGuest) -> ReleaseLookup needs { std.sys.Fs } {
+    let pin = release_target(c,item) ?? return .Invalid
+    let count: u64 = 0
+    for candidate in c.pins {
+        if candidate.directory == pin.directory { count += 1 }
+    }
+    if count != 1 { return .Invalid }
+    if local_check(pin) { return .Verified(move pin) }
+    // Only absence of the entire source is transient. A damaged tree,
+    // a dangling symlink or an unreadable parent is not evidence of absence.
+    let parent = std.path.parent(pin.directory) ?? return .Invalid
+    let entries = std.sys.Fs.list(parent) ?? return .Invalid
+    for entry in entries {
+        if "$parent/${entry.name}" == pin.directory { return .Invalid }
+    }
+    .Missing(move pin)
+}
+
+priv fn offer_key(current: LocalPin, next: LocalPin) -> str {
+    let pins: Vec<LocalPin> = [current.clone(),next.clone()]
+    local_hash(std.json.encode(pins))
+}
+
+priv fn release_summary(pin: LocalPin) -> std.json.Value {
+    let result = std.json.object()
+    result.push("version",.Str(pin.version.clone()))
+    result.finish()
+}
+
+priv fn package_updates(mut c: LocalCatalog) -> ocguest.Outcome needs { std.sys.Fs } {
+    let updates = std.json.object()
+    for i in 0..c.rows.len() {
+        match next_release(c,c.rows[i]) {
+            .Verified(pin) => {
+                c.rows[i].checked_next = offer_key(c.rows[i].pin,pin)
+                updates.push(pin.id,release_summary(pin))
+            }
+            .Missing(pin) if c.rows[i].checked_next == offer_key(c.rows[i].pin,pin) => {
+                updates.push(pin.id,release_summary(pin))
+            }
+            _ => { c.rows[i].checked_next = "" }
+        }
+    }
+    .Updates(updates.finish())
+}
+
+priv fn release_descriptor(c: LocalCatalog, item: LocalGuest, descriptor: std.json.Value)
+    -> std.json.Value needs { std.sys.Fs } {
+    if !item.offered.is_empty() {
+        let summary = std.json.object()
+        summary.push("version",.Str(item.offered.clone()))
+        return service_replace(descriptor,"update",.Some(summary.finish()))
+    }
+    if !item.checked_next.is_empty() {
+        let pin = match next_release(c,item) {
+            .Verified(next) => next.clone(),
+            .Missing(next) => next.clone(),
+            .Invalid => return descriptor.clone(),
+        }
+        if offer_key(item.pin,pin) == item.checked_next {
+            return service_replace(descriptor,"update",.Some(release_summary(pin)))
+        }
+    }
+    descriptor.clone()
+}
+
+// Only the explicit update command selects a replacement. Recheck the
+// approved chain and all package bytes even after a successful check.
+priv fn select_release(c: LocalCatalog, mut item: LocalGuest) -> Option<str> needs { std.sys.Fs } {
+    let pin = match next_release(c,item) {
+        .Verified(next) => next.clone(),
+        .Missing(_) => return .Some("clone-failed"),
+        .Invalid => return .Some("update-failed"),
+    }
+    item.approved = false
+    item.notify_enabled = false
+    item.socket_overrides = Map.new()
+    item.checked_next = ""
+    item.pin = move pin
+    .None
+}
+
+priv fn package_state(config: Access, id: str, remove: bool) -> bool needs { std.sys.Fs, std.os.Libc } {
+    package_entry(config,id,remove,"guest-auth.json") && package_entry(config,id,remove,"guest-plugin-options.json")
+}
+
+priv fn package_entry(config: Access, id: str, remove: bool, name: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let raw = result_raw(dir,name) ?? return false
+    if raw.is_empty() { return true }
+    let doc = std.json.Value.parse(raw) ?? return false
+    let all = doc.get("guests") ?? return false
+    if !all.is_object() || !answer_unique(doc) { return false }
+    if all.get_view(id).is_none() { return true }
+    if !remove { return false }
+    let next = service_replace(doc,"guests",.Some(service_replace(all,id,.None)))
+    checkpoint(dir,config,name,raw,next.encode())
+}
+
+priv fn package_remove(mut c: LocalCatalog, mut host: ocservicehost.Host, id: str) -> ocguest.Outcome
+    needs { GuestFiles, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Random } {
+    let rows = c.rows.filter { row => row.pin.id != id }
+    if rows.len() == c.rows.len() { return package_error(404,"not-found") }
+    let retired = ""
+    for row in c.rows {
+        if row.pin.id == id && !row.original.is_empty() { retired = row.pin.directory.clone() }
+    }
+    // Retire the child and commit revocation before touching private files.
+    // A failed cleanup leaves fresh installation blocked by the orphan checks.
+    if !local_commit(mut c,mut host,move rows,id) { return .Failed }
+    if !retired.is_empty() { package_drop(c.profile,retired) }
+    if !package_state(c.access,id,true) || !ocgueststore.remove(c.profile,id) { return .Failed }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(c.profile) ?? return .Failed
+        let name = std.ffi.CStr.from_str(id) ?? return .Failed
+        if GuestFiles.remove(root,name) != 1 { return .Failed }
+    }
+    .Removed
+}

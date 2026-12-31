@@ -1,1 +1,1 @@
-export const MODEL_REQUEST_HOOKS = ['context', 'compaction', 'generate'] as const;
+export * from '../../../../host-shared/lib/opencode/model-request-hooks.js';

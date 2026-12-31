@@ -1,0 +1,97 @@
+namespace server
+
+// Every request that waits for the network or the repository mutex runs in one
+// of these pools. A transfer holds both while its peer is silent, so a request
+// waiting for them must not keep a worker that answers everything else.
+@derive(Copy, Eq)
+priv enum GitPart {
+    // Not Git: provider usage. One unreachable provider holds a worker for 15
+    // seconds, and a page asks for every configured provider at once.
+    Usage,
+    // One worker: these requests run one at a time, in arrival order.
+    Network,
+    Repository,
+    // A cancel has to reach the running transfer while everyone else waits.
+    Cancel,
+    // Not Git: see github_desk.blood.
+    GitHub,
+    // Not Git, but it too waits for another server, for minutes at worst.
+    Speech,
+}
+
+priv fn git_part(id: u32) -> Option<GitPart> {
+    if hub_route(id) { return .Some(.GitHub) }
+    if id == 399 { return .Some(.Cancel) }
+    if voice_speech_slow(id) || id == 1714 || id == 443 { return .Some(.Speech) }
+    if quota_slow(id) || quota_credential_slow(id) || id == 1299 || id == 1872 { return .Some(.Usage) }
+    if id != 394 && git_net_route(id) || sb_route(id) { return .Some(.Network) }
+    if id == 4 || id == 394 || id == 1709 || repo_route(id) || forge_route(id) || (id >= 450 && id <= 452) || (id >= 500 && id <= 505) ||
+        (id >= 530 && id <= 549) || (id >= 680 && id <= 699) || (id >= 710 && id <= 718) || (id >= 740 && id <= 763) {
+        return .Some(.Repository)
+    }
+    .None
+}
+
+// Goes under WaitLane, where each part waits in its own line. The pool takes only
+// what it can start: a job queued inside it would get no refusal at shutdown.
+priv fn git_pool(workers: u64) -> http.WorkerPool needs { std.tasks.Tasks } fails { http.WorkerLimitExceeded } {
+    http.WorkerPool.new(http.WorkerConfig { workers, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: workers } })?
+}
+
+// A silent peer would hold its request, and every read that waits for the
+// repository, until the connections close. The transfer is cancelled while the
+// server can still send their answers. Nothing else in this task may wait.
+priv fn git_stop_loop(line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>) needs { FetchNative, std.sys.Clock } {
+    let sent = false
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        if server.is_ready() {
+            line.with_mutex { mut l => l.served = true }
+            // StreamEnds rings before the first drain wait. An early exit closes
+            // every channel before joining us. Neither path needs a polling timer.
+            bells.with { b => let _ = b.rings[bell_index(.Drain)].recv() ?? return }
+            continue
+        }
+        if wait_nudge(line, server) && !sent {
+            sent = true
+            FetchNative.git_stop()
+        }
+        // A draining server has no ticks, and its last requests still need the loops.
+        if !server.is_ready() { bells_ring_all(bells) }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+}
+
+priv layer GitLane(own: http.WorkerPool, part: GitPart): http.WorkerLane needs { http.WorkerLane, http.SseHub } {
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool {
+        let second = wake.share()
+        if !http.WorkerLane.claim_reactor(id, move wake) {
+            second.release()
+            return false
+        }
+        if (provide { http.WorkerLane.FromPool(own) } { http.WorkerLane.claim_reactor(id, move second) }) { return true }
+        http.WorkerLane.release_reactor(id)
+        false
+    }
+    fn release_reactor(id: u64) {
+        provide { http.WorkerLane.FromPool(own) } { http.WorkerLane.release_reactor(id) }
+        http.WorkerLane.release_reactor(id)
+    }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(), (http.Overloaded, http.Request)> {
+        if git_part(meta.route_id) == .Some(part) {
+            return provide { http.WorkerLane.FromPool(own) } { http.WorkerLane.try_submit(id, conn, meta, move req, move body) }
+        }
+        http.WorkerLane.try_submit(id, conn, meta, move req, move body)
+    }
+    fn in_flight() -> u64 {
+        http.WorkerLane.in_flight() + (provide { http.WorkerLane.FromPool(own) } { http.WorkerLane.in_flight() })
+    }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let count = http.WorkerLane.drain_into(id, mut out)
+        count + (provide { http.WorkerLane.FromPool(own) } { http.WorkerLane.drain_into(id, mut out) })
+    }
+}

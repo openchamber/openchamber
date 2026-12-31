@@ -1,0 +1,6 @@
+squadPool.markRouted squad_mark_routed call
+squadPool.peerMessage squad_peer_message call
+squadPool.routeToLead squad_route_lead call
+squadPool.appendTeamContext squad_append_context call
+squadPool.updateQuestion squad_update_question call
+squadPool.updateReceipt squad_update_receipt call

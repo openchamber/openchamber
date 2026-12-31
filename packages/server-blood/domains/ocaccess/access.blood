@@ -1,0 +1,98 @@
+namespace ocaccess
+
+pub struct Account {
+    pub id: str
+    pub epoch: i64
+    pub browser: str
+}
+
+pub enum Principal {
+    Local
+    Browser(Account)
+    Client(str)
+}
+
+/// Fresh server evidence for this credential. Never reuse at the next check.
+pub enum Live {
+    Denied
+    Local
+    Member(Account)
+    UsableClient(str)
+}
+
+pub struct Context {
+    pub now_ms: u64
+    pub relay: bool
+    pub live: Live
+}
+
+pub struct Session {
+    pub principal: Principal
+    pub expires_ms: Option<u64>
+}
+
+priv fn current(principal: Principal, context: Context) -> bool {
+    match principal {
+        .Local => return !context.relay && context.live is .Local,
+        .Browser(claim) => {
+            let .Member(member) = context.live else { return false }
+            return !context.relay && !claim.id.is_empty() && !claim.browser.is_empty()
+                && claim.id == member.id && claim.browser == member.browser && claim.epoch >= member.epoch
+        },
+        .Client(id) => {
+            let .UsableClient(active) = context.live else { return false }
+            return !id.is_empty() && id == active
+        },
+    }
+}
+
+pub fn authorized(session: Session, context: Context) -> bool {
+    if session.expires_ms is .Some(end) {
+        if context.now_ms >= end { return false }
+    } else {
+        if !(session.principal is .Client(_)) { return false }
+    }
+    return current(session.principal, context)
+}
+
+pub fn may_register_credential(session: Session, context: Context) -> bool {
+    return authorized(session, context) && !(session.principal is .Browser(_))
+}
+
+pub enum Scope {
+    General
+    Guest(str)
+}
+
+pub struct Grant {
+    priv principal: Principal
+    priv scope: Scope
+    priv end: u64
+    priv revoked: bool
+}
+
+pub fn Grant.expires_ms(grant: Grant) -> u64 {
+    return grant.end
+}
+
+pub fn Grant.revoke(mut grant: Grant) {
+    grant.revoked = true
+}
+
+pub fn issue(session: Session, context: Context, scope: Scope) -> Option<Grant> {
+    if !authorized(session, context) || context.now_ms > std.u64.MAX - 60000 { return .None }
+    if scope is .Guest(id) {
+        if !guest_id(id) { return .None }
+    }
+    return .Some(Grant {
+        principal: session.principal.clone()
+        scope: scope.clone()
+        end: context.now_ms + 60000
+        revoked: false
+    })
+}
+
+pub fn allows(grant: Grant, context: Context, action: Action, pathname: str) -> bool {
+    return !grant.revoked && context.now_ms < grant.end && current(grant.principal, context)
+        && permitted(grant.scope, action, pathname)
+}

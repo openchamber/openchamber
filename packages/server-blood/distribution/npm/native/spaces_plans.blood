@@ -1,0 +1,37 @@
+namespace core
+
+pub fn plans_progress(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.method(c.arg(0), "split", [wf_pattern(c, r"\r\n?|\n")?])?
+    let heading = wf_pattern(c, r"^##\s+steps\s*$", "i")?
+    let section = wf_pattern(c, r"^#{1,2}\s")?
+    let step = wf_pattern(c, r"^\s*[-*+]\s+\[([ xX])\]\s")?
+    let started = false
+    let done: f64 = 0.0
+    let total: f64 = 0.0
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let line = core.napi.js_at(c.env, rows, i.to_u32())?
+        if !started {
+            started = core.napi.js_is_true(c.env, c.method(heading, "test", [line])?)?
+            continue
+        }
+        if core.napi.js_is_true(c.env, c.method(section, "test", [line])?)? { break }
+        let hit = c.method(step, "exec", [line])?
+        if !core.napi.js_truthy(c.env, hit)? { continue }
+        total = total + 1.0
+        if !core.napi.js_is(c.env, core.napi.js_at(c.env, hit, 1)?, " ")? { done = done + 1.0 }
+    }
+    if total == 0.0 { return c.null() }
+    let progress = c.object()?
+    c.set(progress, "done", c.number(done)?)?
+    c.set(progress, "total", c.number(total)?)?
+    progress
+}
+
+pub fn plans_cache_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let saved = c.method(c.arg(0), "get", [c.arg(1)])?
+    if !core.napi.js_truthy(c.env, saved)? { return c.null() }
+    for key in ["mtimeNs", "size", "dev", "ino"] {
+        if !core.napi.js_same(c.env, c.get(saved, key)?, c.get(c.arg(2), key)?)? { return c.null() }
+    }
+    c.get(saved, "summary")?
+}

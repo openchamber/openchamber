@@ -1,0 +1,113 @@
+namespace core
+
+pub fn lead_replies(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.lead_dict(["api", "serialize", "journal", "client", "update", "changed", "error", "broadcast", "notify", "queued", "recovered"], [c.arg(0), c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5), c.arg(6), c.arg(7), c.arg(8), c.arg(9), c.arg(10)])?
+    c.set(state, "deferred", lead_new(c, "Map")?)?
+    let out = c.object()?
+    for key in ["publish", "get", "has", "page", "replay", "deferIdle", "cancelIdle"] {
+        c.set(out, key, c.closure("lead.chat.$key", state)?)?
+    }
+    out
+}
+
+priv fn chat_db(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(state, "journal")?, "database", [])?
+}
+
+priv fn chat_stored(c: Call, api: u64, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(api, "stored")?, "parse", [c.get(row, "body")?])?
+}
+
+pub fn chat_get(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.lead_sql(chat_db(c, c.receiver())?, "get", "SELECT body FROM lead_chat_replies WHERE owner=? AND id=?", [c.arg(0), c.arg(1)])?
+    if c.lead_truth(row)? { return chat_stored(c, c.get(c.receiver(), "api")?, row)? }
+    c.undefined()
+}
+
+pub fn chat_has(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(c.lead_truth(c.lead_sql(chat_db(c, c.receiver())?, "get", "SELECT 1 FROM lead_chat_replies WHERE owner=? LIMIT 1", [c.arg(0)])?)?)
+}
+
+pub fn chat_defer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let publications = c.get(c.get(c.receiver(), "journal")?, "publications")?
+    if !c.lead_truth(c.method(publications, "has", [c.arg(0)])?)? { return c.boolean(false) }
+    let waiting = c.lead_sql(chat_db(c, c.receiver())?, "get", "SELECT 1 FROM lead_publications WHERE owner=? AND anchor LIKE 'reply:%' LIMIT 1", [c.arg(0)])?
+    if !c.lead_truth(waiting)? { return c.boolean(false) }
+    let _ = c.method(c.get(c.receiver(), "deferred")?, "set", [c.arg(0), c.arg(1)])?
+    c.boolean(true)
+}
+
+pub fn chat_cancel(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(c.receiver(), "deferred")?, "delete", [c.arg(0)])?
+}
+
+pub fn chat_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.arg(1)
+    let items = draft_items(c, payload, "data")?
+    let ids = Vec.new<u64>()
+    for row in items {
+        let id = event_field(c, row, "id")?
+        if lead_kind(c, row, "type", "assistant")? && core.napi.js_type(c.env, id)? == .Text { ids.push(id) }
+    }
+    if ids.is_empty() { return payload }
+    let rows = c.lead_sql(chat_db(c, c.receiver())?, "all", "SELECT anchor,body FROM lead_chat_replies WHERE owner=? AND anchor IN (SELECT value FROM json_each(?)) ORDER BY id", [c.arg(0), c.lead_json(core.napi.js_list(c.env, ids)?)?])?
+    if activity_size(c, rows)? == 0 { return payload }
+    let api = c.get(c.receiver(), "api")?
+    let groups = lead_new(c, "Map")?
+    for row in folder_rows(c, rows)? {
+        let anchor = c.method(c.get(api, "text")?, "parse", [c.get(row, "anchor")?])?
+        let list = index_default(c, c.method(groups, "get", [anchor])?, core.napi.js_list(c.env, [])?)?
+        let _ = c.method(list, "push", [chat_stored(c, api, row)?])?
+        let _ = c.method(groups, "set", [anchor, list])?
+    }
+    let cursor = c.get(c.arg(2), "cursor")?
+    let query = if core.napi.js_type(c.env, cursor)? == .Text { c.lead_invoke(api, "decode", [cursor])? } else { c.arg(2) }
+    let asc = lead_kind(c, query, "order", "asc")?
+    let data = Vec.new<u64>()
+    for row in items {
+        let list = c.method(groups, "get", [event_field(c, row, "id")?])?
+        if asc { data.push(row) }
+        if c.lead_truth(list)? {
+            if !asc { let _ = c.method(list, "reverse", [])? }
+            for message in folder_rows(c, list)? { data.push(message) }
+        }
+        if !asc { data.push(row) }
+    }
+    let out = delta_copy(c, payload)?
+    c.set(out, "data", core.napi.js_list(c.env, data)?)?
+    out
+}
+
+priv fn chat_text(c: Call, message: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(core.napi.js_at(c.env, c.get(message, "content")?, 0)?, "text")?
+}
+
+priv fn chat_announce(c: Call, state: u64, owner: u64, dir: u64, message: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(message, "id")?
+    let name = c.text(id)?
+    let created = c.get(c.get(message, "time")?, "created")?
+    let location = c.lead_dict(["directory"], [dir])?
+    for kind in ["start", "text", "end"] {
+        let data = c.lead_dict(["sessionID", "assistantMessageID"], [owner, id])?
+        let event_type = match kind {
+            "start" => {
+                c.set(data, "agent", c.get(message, "agent")?)?
+                c.set(data, "model", c.get(message, "model")?)?
+                c.set(data, "started", created)?
+                "session.step.started"
+            },
+            "text" => {
+                c.set(data, "ordinal", c.number(0.0)?)?
+                c.set(data, "text", chat_text(c, message)?)?
+                "session.text.ended"
+            },
+            _ => {
+                c.set(data, "finish", c.string("stop")?)?
+                "session.step.ended"
+            },
+        }
+        let event = c.lead_dict(["created", "location", "id", "type", "data"], [created, location, c.string("evt_${name}_$kind")?, c.string(event_type)?, data])?
+        let _ = lead_invoke_optional(c, state, "broadcast", [event, c.lead_dict(["directory"], [dir])?])?
+    }
+    let _ = c.lead_invoke(state, "changed", [owner])?
+}

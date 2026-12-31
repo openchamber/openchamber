@@ -1,0 +1,3 @@
+settings.removed settings_removed call
+settings.versions settings_versions call
+settings.mergeProjects settings_merge_projects call

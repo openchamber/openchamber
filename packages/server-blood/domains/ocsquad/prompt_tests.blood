@@ -1,0 +1,68 @@
+namespace ocsquad
+
+priv fn independent_claims() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("squad-launch")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:dir.clone(), pid:1, now:10,
+        nonce:"parallel", receipt:"", fence:.None, machine:.None, temp:dir.clone() }
+    let create = json(r#"{"goal":"Review","approvedModels":["fixture/local"]}"#)
+    let tasks:Vec<std.json.Value> = []
+    for i in 0..9 {
+        let t = json(r#"{"brief":"Check one direction"}"#)
+        put(mut t,"key","part$i")
+        tasks.push(t)
+    }
+    put(mut create,"tasks",tasks)
+    let request = obj()
+    put(mut request,"squad",create)
+    assert(apply(db,s,"squad.create",request)?.status == 200)
+    s.scheduler = true
+    s.machine = .Some(ocplacement.Machine { id:"local",route:"local",identity:"",folders:[],models:["fixture/local"],
+        free:1,online:true,allowed:true,included:true,ready:true,squad:true })
+    let ids = Set.new<str>()
+    for i in 0..8 {
+        s.nonce = "claim$i"
+        let claim = apply(db,s,"next",obj())?.body
+        let id = text(claim,"createId")
+        assert(id.starts_with("ses_") && ids.insert(id.clone()))
+        put(mut claim,"session",id)
+        assert(apply(db,s,"session",claim)?.body == .Bool(true))
+        assert(apply(db,s,"admitted",claim)?.body == .Bool(true))
+    }
+    assert(apply(db,s,"next",obj())?.body.is_null())
+    assert(get(apply(db,s,"reconnect",obj())?.body,"tickets").len() == 8)
+}
+
+test "eight independent members launch together and reconnect before the ninth starts" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try independent_claims()
+        assert(result.is_some())
+    }
+}
+
+test "a member receives its review and mail once without manual planning or reservation names" {
+    let p = json(r#"{"requests":[{}],"goal":"Publish","instructions":["manager only"],"tasks":[{"key":"review","verifies":"code"}],"messages":[{"pending":["code"],"text":"Use staging"}]}"#)
+    let t = json(r#"{"key":"code","brief":"Build","resources":["reserved-host"]}"#)
+    let member = assignment(mut p,t,obj(),obj(),"first")?
+    assert(member.contains("checked by task review") && member.contains("Use staging"))
+    assert(!member.contains("reserved-host") && !member.contains("manager only") && !member.contains("Available roles"))
+    let next = assignment(mut p,t,obj(),obj(),"next")?
+    assert(!next.contains("Use staging") && !next.contains("Shared facts:"))
+    p = omit(p,"requests")
+    let manual = assignment(mut p,t,obj(),obj(),"manual")?
+    assert(manual.contains("manager only") && manual.contains("Available roles"))
+}
+
+test "automatic placement is rejected on edit and an old role names the corrective action" {
+    let p = json(r#"{"approvedModels":["provider/model"],"roles":[{"name":"audit","model":"provider/model","target":{"kind":"auto"}}],"tasks":[]}"#)
+    assert(validate(p).contains("Change target in the squad role."))
+    assert(role_refusal(get(p,"roles").at(0)?).contains("Change target for role audit with squad.configure."))
+    assert(role_refusal(obj()) == "")
+    let t = json(r#"{"key":"coordinator","attempt":{"fence":"first"}}"#)
+    assert(!flag(ticket(p,t),"coordinator"))
+    put(mut p,"requests",json("[{}]"))
+    assert(flag(ticket(p,t),"coordinator"))
+}

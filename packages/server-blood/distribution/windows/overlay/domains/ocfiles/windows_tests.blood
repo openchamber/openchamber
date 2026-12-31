@@ -1,0 +1,23 @@
+namespace ocfiles
+
+test "a slot splits the last name from its folder" {
+    if std.os.target() is .Windows { return }
+    let deep = slot("/r", "/r/a/b") ?? Slot { path: "", parent: "", leaf: "" }
+    assert(deep.parent == "/r/a" && deep.leaf == "b")
+    let top = slot("/", "/a") ?? Slot { path: "", parent: "", leaf: "" }
+    assert(top.parent == "/" && top.leaf == "a")
+}
+
+test "a drive root keeps one separator" {
+    assert((relative("C:/", "C:/a/b") ?? "") == "a/b" && (relative("C:/a", "C:/a/b") ?? "") == "b")
+    assert((relative("/", "/a") ?? "") == "a" && (relative("C:/a", "C:/a") ?? "x").is_empty())
+    assert((try relative("C:/a", "C:/ab")).is_err() && (try relative("C:/a", "D:/a/b")).is_err())
+    assert(std.path.join("C:/", "x") == "C:/x")
+}
+
+test "names Windows cannot store are recognized" {
+    for name in ["NUL", "nul.txt", "Con", "aux .c", "com1", "LPT9.log", "COM¹", "conin$", "a?b", "a*", "a:b", "a|b", "a<b", "a\"b", "a\\b", "a\tb", "a.", "a "] {
+        assert(!windows_storable(name))
+    }
+    for name in ["null", "console", "com", "com0", "com10", "lpt", ".env", "a.nul", "тест.ts", "a b", "..notes"] { assert(windows_storable(name)) }
+}

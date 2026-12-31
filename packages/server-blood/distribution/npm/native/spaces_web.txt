@@ -1,0 +1,2 @@
+spaces.requestOrigin spaces_request_origin call
+spaces.svgColor spaces_svg_color call

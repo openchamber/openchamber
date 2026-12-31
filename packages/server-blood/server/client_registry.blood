@@ -1,0 +1,121 @@
+namespace server
+
+priv fn registry_io(config:Access, op:str, client:str, data:std.json.Value, target:str = "") -> Option<std.json.Value>
+    needs { LaunchImage } {
+    let request = std.json.object()
+    request.push("op",.Str(op.clone()))
+    request.push("profile",.Str(config.profile.path.clone()))
+    request.push("dev",std.json.Value.from_u64(config.profile.dev))
+    request.push("inode",std.json.Value.from_u64(config.profile.inode))
+    request.push("client",.Str(client.clone()))
+    request.push("target",.Str(target.clone()))
+    request.push("grant",.Str(field_text(data,"grant")))
+    let input = data.get("proof") ?? .Null
+    let proof = std.json.object()
+    for k in ["deviceId","nonce","sig","at"] { proof.push(k.clone(),input.get(k) ?? .Null) }
+    request.push("proof",proof.finish())
+    let buf = std.bytes.Bytes.zeroed(65536)
+    let n = LaunchImage.client_registry(request.finish().encode(),mut buf.slice_mut(0,65536))
+    if n == 0 || n >= 65536 { return .None }
+    let doc = std.json.Value.parse_bytes(buf.view_of()[0..n]) ?? return .None
+    if !doc.is_object() || !answer_unique(doc) { return .None }
+    .Some(move doc)
+}
+
+priv fn registry_enabled(config:Access) -> bool needs { std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    let .Some(env) = config.policy else { return false }
+    let policy = env.policy()
+    !config.image.api.is_empty() && !config.image.enterprise && !policy.enterpriseMode && !policy.devicesBlocked &&
+        policy.policyError.is_none() && valid_profile(config)
+}
+
+priv fn registry_http(config:Access, req:http.Request, mut host:OwnedHost, book:std.sync.Shared<std.sync.Mutex<PromptBook>>)
+    -> http.Response needs { LaunchImage, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ochandoff.Channel, ocpairing.Native, ocprincipal.Native, ocruntimebinding.Wire, ocunlockedsource.Wire } {
+    let profile = config.profile
+    if config.image.api.is_empty() { return accounts_unavailable() }
+    if !valid_profile(config) || !ochandoff.has_managed_host() || req.query().len != 0 { return problem(403,"Access denied") }
+    if req.route_id == 646 {
+        let id = req.param(0) ?? ""
+        if !safe_id(id) { return problem(400,"Invalid client") }
+        let actor = ""
+        if !owner_request(req,config) {
+            let token = (req.header("authorization") ?? "").split(" ")
+            if token.len() != 2 || token[0] != "Bearer" || !token[1].starts_with("oc_client_") ||
+                token[1].len() != 53 || !registry_enabled(config) { return problem(403,"Access denied") }
+            actor = agent_digest(token[1])
+            if registry_io(config,"check",actor,.Null,id).is_none() { return problem(403,"Access denied") }
+        }
+        if host.prompt_serial != 0 { prompt_revoke(mut host,book) }
+        let removed = ocpairing.revoke_device(profile.path,profile.dev,profile.inode,id,actor) ?? return problem(403,"Access denied")
+        if removed.len() == 0 { return json(404,r#"{"revoked":false,"error":"Client not found"}"#) }
+        return json(200,"{\"revoked\":true,\"client\":${std.json.encode(removed)}}")
+    }
+    if !registry_enabled(config) { return problem(403,"no_access") }
+    let now = std.sys.Clock.now()
+    if now >= host.grants.until { host.grants.until = now + 300000000000; host.grants.failures = 0 }
+    let invalid = "Invalid or expired connect grant"
+    if host.grants.failures >= 10 { return problem(429,invalid) }
+    host.grants.failures += 1
+    let data = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let grant = field_text(data,"grant")
+    if !data.is_object() || !answer_unique(data) || grant.len() <= 9 || grant.len() > 128 ||
+        !grant.starts_with("oc_grant_") { return problem(400,invalid) }
+    if !field_text(data,"dedupeKey").is_empty() || !field_text(data,"hubServerId").is_empty() {
+        return problem(403,"no_access")
+    }
+    if !ochandoff.has_unlock() { return problem(409,"account_required") }
+    let revision = owned_unlocked_revision() ?? return problem(409,"account_required")
+    let verified = registry_io(config,"verify","",data) ?? return problem(409,"account_required")
+    let error = field_text(verified,"error")
+    if error == "unreachable" { return problem(502,"account_service_unreachable") }
+    if error == "rejected" { return problem(401,invalid) }
+    if !error.is_empty() {
+        return json(403,"{\"error\":\"device_proof_refused\",\"code\":${std.json.encode(error)}}")
+    }
+    let kind = field_text(verified,"kind")
+    let asked = field_text(data,"clientKind")
+    let allowed = provide { OwnedAccountPolicy(config) } { ocprincipal.Policy.allowed_kinds() }
+    if field_text(verified,"access") != "owner" || !allowed.contains(kind) || (!asked.is_empty() && asked != kind) ||
+        !registry_enabled(config) || !ochandoff.live() || std.tasks.scope_cancelled() { return problem(403,"no_access") }
+    let members = provide { OwnedUnlocked } {
+        ocaccountsource.members(profile.path,field_text(verified,"account"))
+    } ?? return problem(409,"account_required")
+    let confirmed = false
+    for member in members.devices {
+        if !member.revoked && member.id == field_text(verified,"device") { confirmed = true }
+    }
+    if !confirmed || owned_unlocked_revision() != .Some(revision) { return problem(403,"no_access") }
+    let device = ocpairing.VerifiedDevice { account:field_text(verified,"account"), device:field_text(verified,"device"),
+        kind, name:field_text(verified,"name"), platform:field_text(verified,"platform") }
+    // The writer serializes admission and grant changes. An active prompt
+    // generation must close before a replacement becomes externally visible.
+    if host.prompt_serial != 0 { prompt_revoke(mut host,book) }
+    let issued = ocpairing.issue_device(profile.path,profile.dev,profile.inode,device) ?? return problem(403,"no_access")
+    let current = registry_io(config,"check",issued.fingerprint,.Null) ?? .Null
+    if owned_unlocked_revision() != .Some(revision) || field_text(current,"generation").is_empty() || field_text(current,"generation") != field_text(verified,"generation") ||
+        !registry_enabled(config) || !ochandoff.live() || std.tasks.scope_cancelled() {
+        let id = (issued.client.get("id") ?? .Null).as_str() ?? ""
+        let _ = ocpairing.revoke_device(profile.path,profile.dev,profile.inode,id,issued.fingerprint) ?? Map.new()
+        return problem(403,"no_access")
+    }
+    host.grants.failures = 0
+    let url = "http://${req.header("host") ?? ""}"
+    json(200,"{\"ok\":true,\"server\":{\"label\":\"Local\",\"url\":${std.json.encode(url)},\"fingerprint\":null},\"client\":${std.json.encode(issued.client)},\"clientToken\":${std.json.encode(issued.clientToken)}}")
+}
+
+priv fn registry_submit(config:Access,mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,
+    session:str,bearer:str,text:str,mut uncertain:bool) -> Option<str>
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !registry_enabled(config) || bearer.len() != 53 || !bearer.starts_with("oc_client_") { return .None }
+    let fingerprint = agent_digest(bearer)
+    let before = registry_io(config,"check",fingerprint,.Null)?
+    if field_text(before,"revision").is_empty() || field_text(before,"generation").is_empty() { return .None }
+    let user = prompt_submit(config,mut host,book,session,bearer,text,mut uncertain)?
+    let after = registry_io(config,"check",fingerprint,.Null) ?? .Null
+    if !registry_enabled(config) || before != after || !ochandoff.live() {
+        prompt_barrier(mut host,book)
+        return .None
+    }
+    .Some(move user)
+}

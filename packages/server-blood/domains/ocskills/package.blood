@@ -1,0 +1,8 @@
+Package {
+    name: "ocskills"
+    ffi: Ffi { symbols: ["renameat2", "renameatx_np"] }
+    deps: [Dep { name: "ocdirlock", allow_ffi: true },
+        Dep { name: "ocfiles", caps: [.Clock], allow_ffi: true }
+        Dep { name: "occomposer", caps: [.Fs] }
+    ]
+}

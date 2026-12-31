@@ -1,0 +1,50 @@
+namespace core
+
+priv fn fg_birth(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?)? &&
+        core.napi.js_f64(c.env, value)? > 0.0
+}
+
+priv fn fg_storage_error(c: Call, invalid: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = if invalid { "Repository identity storage is invalid" } else { "Repository directory identity cannot be verified" }
+    let code = if invalid { "INVALID_REPOSITORY_IDENTITY" } else { "UNVERIFIABLE_REPOSITORY_IDENTITY" }
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "code", c.string(code)?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+pub fn fg_repo_storage(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stats = c.arg(1)
+    let ino = c.string(fg_string(c, c.get(stats, "ino")?)?)?
+    let birth = c.get(stats, "birthtimeMs")?
+    let record = c.arg(2)
+    let exists = !(core.napi.js_type(c.env, record)? is .Undefined)
+    if exists {
+        let version = forge_field(c, record, "version")?
+        let inode = forge_field(c, record, "ino")?
+        let when = forge_field(c, record, "birthtimeMs")?
+        let id = forge_field(c, record, "repositoryId")?
+        if fg_keys(c, record)?.len() != 4 || !core.napi.js_same(c.env, version, c.number(1.0)?)? ||
+            !fg_birth(c, when)? || !(core.napi.js_type(c.env, inode)? is .Text) ||
+            !(core.napi.js_type(c.env, id)? is .Text) || !git_present(c, forge_match(c, inode, r"^\d+$")?)? ||
+            !git_present(c, forge_match(c, id, r"^repo_[\w-]{43}$")?)? { fg_storage_error(c, true)? }
+        if core.napi.js_same(c.env, inode, ino)? && core.napi.js_same(c.env, when, birth)? { return id }
+    }
+    let verified = c.arg(3)
+    if core.napi.js_type(c.env, verified)? is .Undefined && (exists || fg_birth(c, birth)?) { return c.null() }
+    let stable = core.napi.js_is_true(c.env, verified)?
+    if !stable && exists { fg_storage_error(c, false)? }
+    let digest = if exists {
+        c.call(c.arg(4), c.undefined(), [c.string("repository-v3")?, c.arg(0), ino, c.string(fg_string(c, birth)?)?])?
+    } else {
+        c.call(c.arg(4), c.undefined(), [c.arg(0), c.string(fg_string(c, c.get(stats, "dev")?)?)?, ino])?
+    }
+    let id = c.string("repo_${c.text(digest)?}")?
+    if !stable { return id }
+    let out = c.object()?
+    c.set(out, "version", c.number(1.0)?)?
+    c.set(out, "ino", ino)?
+    c.set(out, "birthtimeMs", birth)?
+    c.set(out, "repositoryId", id)?
+    out
+}

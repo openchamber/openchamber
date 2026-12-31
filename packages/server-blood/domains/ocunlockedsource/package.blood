@@ -1,0 +1,11 @@
+Package {
+    name: "ocunlockedsource"
+    deps: [
+        Dep { name: "ocaccountsource", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+        Dep { name: "ocruntimebinding", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["ocunlock_attach", "ocunlock_read", "ocunlock_drop"]
+        common: Link { c_sources: ["client.c"], libs: ["ocgittransport", "pthread"] }
+    }
+}

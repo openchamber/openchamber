@@ -1,0 +1,26 @@
+namespace ocknowledge
+
+priv fn identity_cases(profile: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = "$profile/project-identities.json"
+    let git = r#""identity":{"kind":"git","id":"git_0123456789abcdef0123456789abcdef","remote":{"name":"origin","url":"github.com/team/app","extra":1},"subpath":"web","upstream":"github.com/up/app"},"gitConfig":null,"resolvedAt":1"#
+    let none = r#"{"projectId":"path_a","identity":null,"sharedWith":[]}"#
+    let view = r#"{"projectId":"path_a","identity":{"kind":"git","id":"git_0123456789abcdef0123456789abcdef","remote":{"name":"origin","url":"github.com/team/app"},"subpath":"web","upstream":"github.com/up/app"},"sharedWith":["path_b"]}"#
+    assert(identity_view(profile, "path_a") == .Some(none))
+    // path_c has no resolvedAt, so its record is ignored on its own.
+    std.sys.write_text(file, "{\"version\":1,\"projects\":{\"path_a\":{$git},\"path_b\":{$git,\"pendingFrom\":\"path_b\",\"pendingStep\":2},\"path_c\":{\"identity\":{\"kind\":\"git\"}},\"path_d\":{\"identity\":{\"kind\":\"path\",\"id\":\"path_d\"},\"gitConfig\":null,\"resolvedAt\":2}}}")?
+    assert(identity_view(profile, "path_a") == .Some(view))
+    assert(identity_view(profile, "path_d") == .Some(r#"{"projectId":"path_d","identity":{"kind":"path","id":"path_d"},"sharedWith":[]}"#))
+    assert(identity_view(profile, "path_c") == .Some(r#"{"projectId":"path_c","identity":null,"sharedWith":[]}"#))
+    std.sys.write_text(file, r#"{"version":2,"projects":{}}"#)?
+    assert(identity_view(profile, "path_a").is_none())
+    std.sys.write_text(file, "{")?
+    assert(identity_view(profile, "path_a").is_none())
+}
+
+test "a recorded identity names its sibling checkouts and a damaged registry is not an empty one" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-identity-") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        identity_cases(tmp.path()) catch { std.sys.IoError { .. } => { assert false } }
+    }
+}

@@ -1,0 +1,228 @@
+namespace core
+
+priv fn squad_chunks(c: Call, pool: u64, to: u64, text: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let offset = 0.0
+    let size = core.napi.js_f64(c.env, c.get(text, "length")?)?
+    while offset < size {
+        let chunk = c.method(text, "slice", [c.number(offset)?, c.number(offset + 4000.0)?])?
+        let _ = squad_port(c, "sendMessage", [pool, squad_obj(c, ["to", "text"], [to, chunk])?])?
+        offset += 4000.0
+    }
+}
+
+priv fn squad_helper(c: Call, pool: u64, task: u64, input: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let verdict = squad_read(c, input, "decision")?
+    let message = "declined"
+    if verdict == "approve" {
+        let helper = c.get(input, "helper")?
+        if !squad_truth(c, helper)? {
+            let report = squad_with(c, c.get(task, "attempt")?, "report", squad_report(c, task)?)?
+            let title = squad_with(c, input, "title", pref_get(c, report, "requestedTitle")?)?
+            let brief = squad_with(c, report, "requestedTask", squad_with(c, report, "question", c.get(task, "brief")?)?)?
+            helper = squad_obj(c, ["key", "title", "brief", "role", "resources", "authority"], [c.string("help-${c.text(squad_port(c, "randomUUID", [])?)?}")?, title, brief, c.string("execute")?, c.get(task, "resources")?, c.get(task, "authority")?])?
+        }
+        let key = c.get(helper, "key")?
+        if squad_truth(c, squad_lookup(c, pool, key)?)? { squad_fail(c, "Choose a new helper key")? }
+        squad_add(c, c.get(task, "dependsOn")?, key)?
+        let conditions = squad_assign(c, c.object()?, c.get(task, "dependencyConditions")?)?
+        squad_set_text(c, conditions, c.text(key)?, "result")?
+        c.set(task, "dependencyConditions", conditions)?
+        let row = squad_assign(c, c.object()?, helper)?
+        squad_set_text(c, row, "worker", "fresh")?
+        c.set(row, "dependsOn", squad_array(c)?)?
+        squad_new_tasks(c, pool, core.napi.js_list(c.env, [row])?, c.get(task, "key")?)?
+        message = "approved (see ${c.text(key)?} in Inputs)"
+    }
+    squad_set_text(c, task, "answer", "Help $message: ${squad_read(c, input, "reason")?}")?
+    squad_decision_log(c, task, verdict, c.get(input, "reason")?, c.get(pool, "owner")?)?
+}
+
+priv fn squad_answer(c: Call, pool: u64, input: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.get(input, "key")?
+    let name = c.text(key)?
+    let task = squad_lookup(c, pool, key)?
+    if !squad_truth(c, task)? { squad_fail(c, "Unknown task: $name")? }
+    let manager = squad_same(c, task, squad_manager(c, pool)?)?
+    let attempt = c.get(task, "attempt")?
+    let waiting = pool_is(c, pref_get(c, attempt, "report")?, "state", "needs-decision")?
+    if !pool_is(c, task, "state", "blocked")? && !(dispatch_flag(c, task, "question")? && (manager || waiting)) { squad_fail(c, "$name has no pending question: it is ${squad_read(c, task, "state")?}. To tell its worker something use squad.message with squad:{to:{task:\"$name\"},text:\"...\"}.")? }
+    let help = dispatch_flag(c, task, "continueAfterQuestion")? && dispatch_flag(c, dispatch_default(c, attempt, squad_history(c, task)?)?, "requestedHelp")?
+    let request = squad_pending_request(c, pool)?
+    if squad_truth(c, request)? && manager && pool_is(c, c.get(pool, "result")?, "source", "records")? {
+        squad_put(c, request, "rejected", 0.0)?
+        squad_remove(c, pool, "result")?
+    }
+    let answer = squad_has(c, input, "answer")?
+    if answer {
+        if help { squad_fail(c, "Answer a help request with attempt, decision and reason")? }
+        c.set(task, "answer", c.get(input, "answer")?)?
+    } else {
+        if !help || (squad_has(c, input, "attempt")? && !squad_same(c, c.get(task, "attempts")?, c.get(input, "attempt")?)?) { squad_fail(c, "No pending help request for this attempt")? }
+        squad_helper(c, pool, task, input)?
+    }
+    if !dispatch_flag(c, task, "replyTo")? { squad_progress(c, pool)? }
+    if manager { squad_remove(c, pool, "peerQuestion")? }
+    if squad_truth(c, attempt)? {
+        squad_remove(c, task, "question")?
+        if !manager || !answer || waiting { c.set(attempt, "questionAnswered", c.boolean(true))? }
+        else if dispatch_flag(c, attempt, "report")? || dispatch_flag(c, attempt, "delivered")? { c.set(pool, "changedInstructions", c.boolean(true))? }
+        else {
+            squad_chunks(c, pool, squad_obj(c, ["task"], [key])?, c.get(input, "answer")?)?
+            squad_remove(c, task, "answer")?
+        }
+    } else { squad_requeue(c, task)? }
+    squad_filter_notes(c, pool, [key], false)?
+}
+
+priv fn squad_configure_roles(c: Call, pool: u64, input: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let inherited = c.get(pool, "inheritedRoles")?
+    let models = c.get(input, "approvedModels")?
+    if squad_truth(c, models)? {
+        if !squad_truth(c, inherited)? {
+            inherited = squad_array(c)?
+            let old = core.napi.js_at(c.env, c.get(pool, "approvedModels")?, 0)?
+            for role in squad_rows(c, c.get(pool, "roles")?)? {
+                let name = squad_read(c, role, "name")?
+                if (name == "execute" || name == "discover" || name == "verify" || name == "integrate") && squad_same(c, c.get(role, "model")?, old)? && pref_keys(c, role)?.len() == 2 { squad_add(c, inherited, c.get(role, "name")?)? }
+            }
+        }
+        for role in squad_rows(c, c.get(pool, "roles")?)? {
+            if squad_includes(c, inherited, c.get(role, "name")?)? && other_length(c, models)? > 0 { c.set(role, "model", core.napi.js_at(c.env, models, 0)?)? }
+        }
+        c.set(pool, "approvedModels", models)?
+        c.set(pool, "inheritedRoles", inherited)?
+    }
+    if squad_has(c, input, "title")? {
+        c.set(pool, "title", c.get(input, "title")?)?
+        c.set(pool, "title", squad_title(c, pool, true)?)?
+    }
+    let roles = c.get(input, "roles")?
+    if squad_truth(c, roles)? {
+        let updated: Vec<u64> = []
+        for name in squad_rows(c, inherited)? { if !squad_truth(c, pool_find(c, roles, "name", name)?)? { updated.push(name) } }
+        if squad_truth(c, inherited)? { c.set(pool, "inheritedRoles", core.napi.js_list(c.env, updated)?)? }
+        squad_merge_roles(c, pool, roles)?
+    }
+    if dispatch_flag(c, input, "removeRoles")? {
+        let kept: Vec<u64> = []
+        for role in squad_rows(c, c.get(pool, "roles")?)? { if !squad_includes(c, c.get(input, "removeRoles")?, c.get(role, "name")?)? { kept.push(role) } }
+        c.set(pool, "roles", core.napi.js_list(c.env, kept)?)?
+    }
+}
+
+priv fn squad_configure(c: Call, pool: u64, input: u64, raw: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if squad_has(c, input, "expectedRevision")? && !squad_same(c, c.get(input, "expectedRevision")?, c.get(pool, "revision")?)? { squad_fail(c, "Squad changed. Read squad.status again")? }
+    let request = squad_pending_request(c, pool)?
+    for key in ["outcome", "authority"] {
+        if !dispatch_flag(c, input, key)? { continue }
+        c.set(pool, if key == "outcome" { "goal" } else { key }, c.get(input, key)?)?
+        if squad_truth(c, request)? { c.set(request, key, c.get(input, key)?)? }
+    }
+    if dispatch_flag(c, input, "outcome")? || dispatch_flag(c, input, "authority")? {
+        if squad_truth(c, request)? {
+            c.set(request, "instruction", squad_with(c, input, "outcome", c.get(input, "authority")?)?)?
+            let attempt = pref_get(c, squad_manager(c, pool)?, "attempt")?
+            if !squad_truth(c, attempt)? || dispatch_flag(c, attempt, "report")? { c.set(pool, "changedInstructions", c.boolean(true))? }
+        }
+        let active: Vec<u64> = []
+        for item in squad_items(c, pool)? {
+            let attempt = c.get(item, "attempt")?
+            if squad_truth(c, attempt)? && !dispatch_flag(c, attempt, "report")? && !dispatch_flag(c, attempt, "delivered")? { active.push(c.get(item, "key")?) }
+        }
+        if !active.is_empty() {
+            let suffix = if dispatch_flag(c, pool, "authority")? { "\nAuthority: ${squad_read(c, pool, "authority")?}" } else { "" }
+            let revision = pool_number(c, pool, "revision")?.to_u64() + 1
+            let text = c.string("Updated squad assignment (revision $revision)\nOutcome: ${squad_read(c, pool, "goal")?}$suffix")?
+            squad_chunks(c, pool, squad_obj(c, ["tasks"], [core.napi.js_list(c.env, active)?])?, text)?
+        }
+    }
+    squad_configure_roles(c, pool, input)?
+    for patch in squad_rows(c, c.get(input, "tasks")?)? {
+        let key = c.get(patch, "key")?
+        let task = squad_lookup(c, pool, key)?
+        if !squad_truth(c, task)? || !squad_waiting_item(c, task)? { squad_fail(c, "Only queued or blocked tasks can change: ${c.text(key)?}")? }
+        if squad_same(c, task, squad_manager(c, pool)?)? { squad_fail(c, "Set outcome and authority on the squad.")? }
+        if dispatch_flag(c, task, "attempts")? && squad_has(c, patch, "verifies")? && !squad_same(c, c.get(task, "verifies")?, c.get(patch, "verifies")?)? { squad_fail(c, "Keep the original verification target")? }
+        let derived = squad_same(c, c.get(task, "title")?, squad_derive(c, c.get(task, "brief")?, key, c.undefined())?)?
+        let sent = pool_find(c, c.get(raw, "tasks")?, "key", key)?
+        for field in pref_keys(c, patch)? { if squad_has(c, sent, field)? { c.set(task, field, c.get(patch, field)?)? } }
+        if derived && dispatch_flag(c, patch, "brief")? && !squad_has(c, patch, "title")? { squad_remove(c, task, "title")? }
+        c.set(task, "title", squad_title(c, task, false)?)?
+        let deps = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [c.get(task, "dependsOn")?])?
+        for id in pref_keys(c, squad_with(c, task, "dependencyConditions", c.object()?)?)? { let _ = c.method(deps, "add", [c.string(id)?])? }
+        c.set(task, "dependsOn", c.method(core.napi.js_global(c.env, "Array")?, "from", [deps])?)?
+    }
+    if dispatch_flag(c, input, "limit")? { c.set(pool, "limit", c.get(input, "limit")?)? }
+    squad_validate(c, pool)?
+    if !dispatch_flag(c, input, "tasks")? { return }
+    let all = c.get(pool, "tasks")?
+    for item in squad_items(c, pool)? {
+        if !pool_is(c, item, "state", "done")? || !dispatch_flag(c, item, "question")? || (!pool_is(c, item, "outcome", "fail")? && !pool_is(c, item, "outcome", "partial")?) || !squad_analyzable(c, all, item)? { continue }
+        let key = c.get(item, "key")?
+        let held = for task in squad_items(c, pool)? {
+            if pool_is(c, task, "state", "queued")? && squad_depends(c, task, key)? && !pool_satisfied(c, all, task, key, item)? { break true }
+        } else { false }
+        if !held { squad_clear(c, item, ["question", "escalated"])?
+            squad_filter_notes(c, pool, [key], false)?
+        }
+    }
+}
+
+priv fn squad_apply(c: Call, pool: u64, action: str, raw: u64, extra: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if squad_has(c, pool, "closedAt")? { squad_fail(c, "This squad is permanently closed")? }
+    if action == "squad.close" {
+        if !pool_is(c, pool, "state", "done")? { squad_fail(c, "Finish the squad before closing it, or use squad.stop to cancel running work")? }
+        for item in squad_items(c, pool)? { squad_clear(c, item, ["question", "escalated"])? }
+        c.set(pool, "closedAt", squad_now(c)?)?
+        squad_keep_questions(c, pool)?
+        squad_remove(c, pool, "bindings")?
+        return
+    }
+    if action == "squad.enqueue" {
+        if squad_stopped(c, pool)? { squad_fail(c, "This squad is stopping or stopped")? }
+        let count = squad_items(c, pool)?.len()
+        squad_new_tasks(c, pool, c.get(squad_parse_input(c, action, "enqueueInput", raw)?, "tasks")?, c.undefined())?
+        if pool_is(c, pool, "state", "done")? && squad_items(c, pool)?.len() > count {
+            squad_set_text(c, pool, "state", "running")?
+            squad_filter_notes(c, pool, [], true)?
+        }
+        return
+    }
+    if action == "squad.accept" || action == "squad.rework" || action == "squad.resolve" {
+        squad_verdict(c, pool, action, raw, extra)?
+        return
+    }
+    if action == "squad.resume" && pool_is(c, pool, "state", "stopped")? {
+        let manager = squad_manager(c, pool)?
+        let plan = if pool_is(c, manager, "state", "cancelled")? { squad_report(c, manager)? } else { c.undefined() }
+        let _ = squad_port(c, "resumeStopped", [pool])?
+        for task in squad_team(c, pool)? {
+            if !dispatch_flag(c, task, "question")? || !squad_lead(c, pool, task)? { continue }
+            if pool_is(c, task, "state", "done")? { squad_correction(c, pool, task, pool_is(c, task, "outcome", "pass")?)? } else { squad_ask_blocked(c, pool, task, c.get(task, "question")?)? }
+        }
+        if pool_is(c, plan, "state", "done")? {
+            let added: Vec<u64> = []
+            for row in squad_rows(c, c.get(plan, "tasks")?)? { if !squad_truth(c, squad_lookup(c, pool, c.get(row, "key")?)?)? { added.push(row) } }
+            squad_new_tasks(c, pool, core.napi.js_list(c.env, added)?, c.string("coordinator")?)?
+        }
+        return
+    }
+    if !pool_is(c, pool, "state", "running")? && !pool_is(c, pool, "state", "paused")? { squad_fail(c, "This squad is closing or finished")? }
+    if action == "squad.configure" { squad_configure(c, pool, squad_parse_input(c, action, "changes", raw)?, raw)? }
+    else if action == "squad.answer" { squad_answer(c, pool, squad_parse_input(c, action, "answerInput", raw)?)? }
+    else if action == "squad.pause" { squad_set_text(c, pool, "state", "paused")? }
+    else if action == "squad.resume" { squad_set_text(c, pool, "state", "running")? }
+    else if action == "squad.stop" {
+        for item in squad_items(c, pool)? {
+            let resolution = pref_get(c, c.get(item, "attempt")?, "resolution")?
+            if pool_is(c, resolution, "decision", "cancel")? { squad_cancel_after(c, pool, item, c.get(resolution, "reason")?)? }
+        }
+        let _ = squad_port(c, "stopSquad", [pool])?
+        squad_finish(c, pool)?
+    } else { squad_fail(c, "Unknown squad action")? }
+}
+
+pub fn squad_mutate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_apply(c, c.arg(1), c.text(c.arg(2))?, c.arg(3), squad_truth(c, c.arg(4))?)?
+    c.undefined()
+}

@@ -1,0 +1,6 @@
+tasks.next tasks_next call
+tasks.same tasks_same call
+tasks.due tasks_due call
+tasks.delay tasks_delay call
+tasks.runNow tasks_run_now async
+tasks.pending tasks_pending call

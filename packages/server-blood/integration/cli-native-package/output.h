@@ -1,0 +1,337 @@
+#pragma once
+#include <stdbool.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+typedef struct {
+    int port, pid, to_port;
+    bool password;
+    const char *error;
+} OcInstance;
+
+static struct {
+    bool json, quiet, human, tty, spin, color, plain;
+    const char *notice;
+    char progress[96];
+    long long since;
+    unsigned frames;
+    struct sigaction previous_int, previous_term;
+} oc;
+
+static inline void oc_output_init(bool json, bool quiet) {
+    const char *term = getenv("TERM");
+    const char *force = getenv("FORCE_COLOR");
+    oc.json = json;
+    oc.quiet = quiet && !json;
+    oc.human = !quiet && !json;
+    oc.tty = isatty(1);
+    oc.spin = oc.human && oc.tty && isatty(0);
+    oc.color = force ? strcmp(force, "0") != 0 :
+        oc.tty && term && strcmp(term, "dumb") && !getenv("NO_COLOR");
+}
+
+static inline void oc_plain(void) { oc.plain = true; }
+
+// JSON.stringify uses short escapes and leaves valid non-ASCII text intact.
+static void oc_quote_to(FILE *out, const char *text, size_t len) {
+    const unsigned char *p = (const unsigned char *)text;
+    fputc('"', out);
+    for (size_t i = 0; i < len; ++i) {
+        unsigned c = p[i];
+        switch (c) {
+        case '"': case '\\': fputc('\\', out); fputc(c, out); break;
+        case '\b': fputs("\\b", out); break;
+        case '\f': fputs("\\f", out); break;
+        case '\n': fputs("\\n", out); break;
+        case '\r': fputs("\\r", out); break;
+        case '\t': fputs("\\t", out); break;
+        default:
+            if (c < 32) fprintf(out, "\\u%04x", c);
+            else if (c < 128) fputc(c, out);
+            else {
+                unsigned n = c < 194 || c > 244 ? 0 : c < 224 ? 2 : c < 240 ? 3 : 4;
+                unsigned j = 1;
+                while (j < n && i+j < len && (p[i+j] & 192) == 128) {
+                    if (j == 1 && ((c == 224 && p[i+j] < 160) || (c == 237 && p[i+j] >= 160)
+                        || (c == 240 && p[i+j] < 144) || (c == 244 && p[i+j] >= 144))) break;
+                    ++j;
+                }
+                if (j == n) fwrite(p+i, 1, n, out);
+                else fputs("�", out);
+                i += j-1;
+            }
+        }
+    }
+    fputc('"', out);
+}
+
+static void oc_quote(const char *text, size_t len) { oc_quote_to(stdout, text, len); }
+
+static void oc_symbol(int color, const char *symbol) {
+    if (oc.color) printf("\033[%dm%s\033[39m", color, symbol);
+    else fputs(symbol, stdout);
+}
+
+static void oc_bar(void) {
+    oc_symbol(90, "│");
+    putchar('\n');
+}
+
+static void oc_intro(const char *text) {
+    oc_symbol(90, "┌");
+    printf("  %s\n", text);
+}
+
+static void oc_outro(const char *text) {
+    oc_bar();
+    oc_symbol(90, "└");
+    printf("  %s\n\n", text);
+}
+
+static void oc_log(int color, const char *text, const char *detail) {
+    oc_bar();
+    oc_symbol(color, color == 32 ? "◆" : color == 33 ? "▲" : color == 31 ? "■" : "●");
+    printf("  %s\n", text);
+    if (detail && *detail) {
+        oc_symbol(90, "│");
+        printf("  %s\n", detail);
+    }
+}
+
+static long long oc_clock(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+}
+
+static void oc_cancel_spinner(int sig) {
+    static const char reset[] = "\033[1G\033[J\033[?25h";
+    ssize_t ignored = write(STDOUT_FILENO, reset, sizeof reset - 1);
+    (void)ignored;
+    _exit(128 + sig);
+}
+
+static void oc_spinner(const char *verb, const char *port) {
+    struct sigaction action = {.sa_handler = oc_cancel_spinner};
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGINT, &action, &oc.previous_int);
+    sigaction(SIGTERM, &action, &oc.previous_term);
+    snprintf(oc.progress, sizeof oc.progress, "%s OpenChamber on port %s", verb, port);
+    oc.since = oc_clock();
+    oc.frames = 0;
+    fputs("\033[?25l", stdout);
+    oc_bar();
+    fflush(stdout);
+}
+
+static inline void oc_tick(void) {
+    if (!oc.progress[0] || oc_clock() - oc.since < 80) return;
+    static const char *frames[] = {"◒","◐","◓","◑"};
+    oc.since = oc_clock();
+    if (oc.frames) fputs("\033[1G\033[J", stdout);
+    oc_symbol(35, frames[oc.frames % 4]);
+    printf("  %s%.*s", oc.progress, (int)(oc.frames % 33 / 8), "...");
+    ++oc.frames;
+    fflush(stdout);
+}
+
+static void oc_end_spinner(const char *text, bool failed) {
+    if (!oc.progress[0]) return;
+    if (oc.frames) fputs("\033[1G\033[J", stdout);
+    if (text) {
+        oc_symbol(failed ? 31 : 32, failed ? "▲" : "◇");
+        printf("  %s\n", text);
+    }
+    fputs("\033[?25h", stdout);
+    oc.progress[0] = 0;
+    fflush(stdout);
+    sigaction(SIGINT, &oc.previous_int, NULL);
+    sigaction(SIGTERM, &oc.previous_term, NULL);
+}
+
+static _Noreturn void oc_error(int code, const char *message) {
+    oc_end_spinner("Failed to start OpenChamber", true);
+    if (oc.json) {
+        fputs("{\n  \"status\": \"error\",\n  \"error\": {\n    \"message\": ", stdout);
+        oc_quote(message, strlen(message));
+        puts("\n  }\n}");
+    } else if (oc.tty && !oc.plain) {
+        const char *no = getenv("NO_COLOR");
+        oc_intro(no && !strcmp(no, "1") ? "Error" : "\033[1mError\033[22m");
+        oc_log(31, message, NULL);
+        oc_outro("failed");
+    } else fprintf(stderr, "Error: %s\n", message);
+    exit(code);
+}
+
+static inline _Noreturn void oc_unknown(const char *command, const char *suggestion) {
+    char *message;
+    if (asprintf(&message, "Unknown command '%s'.%s%s%s", command, suggestion ? " Did you mean '" : "",
+                 suggestion ? suggestion : "", suggestion ? "'?" : "") < 0) oc_error(1, "Out of memory");
+    if (oc.json) {
+        fputs("{\n  \"status\": \"error\",\n  \"error\": {\n    \"message\": ", stdout);
+        oc_quote(message, strlen(message));
+        puts("\n  },\n  \"messages\": [\n    {\n      \"level\": \"info\",\n      \"code\": \"USAGE_HELP\","
+             "\n      \"message\": \"Use --help to see available commands\"\n    }\n  ]\n}");
+    } else fprintf(stderr, "Error: %s\nUse --help to see available commands\n", message);
+    exit(2);
+}
+
+static inline void oc_reassigned(bool existing) {
+    oc.notice = existing ? "Port 3000 is used by an existing OpenChamber instance; using a free port"
+                         : "Port 3000 in use; using a free port";
+    if (oc.human) oc_log(33, oc.notice, NULL);
+}
+
+#define OC_PASSWORD_LINE "OPENCHAMBER_UI_PASSWORD is not set"
+#define OC_PASSWORD_DETAIL "browser UI is unsecured. Use --ui-password or OPENCHAMBER_UI_PASSWORD."
+
+static inline void oc_starting(int port, bool password) {
+    if (oc.human && !password) oc_log(33, OC_PASSWORD_LINE, OC_PASSWORD_DETAIL);
+    if (oc.spin) {
+        char number[16];
+        snprintf(number, sizeof number, "%d", port);
+        oc_spinner("Starting", port ? number : "auto");
+    }
+}
+
+static inline void oc_started(int port, int pid, bool password, const char *generated) {
+    oc_end_spinner(NULL, false);
+    if (oc.json) {
+        printf("{\n  \"status\": \"%s\",\n  \"port\": %d,\n  \"pid\": %d,\n"
+               "  \"url\": \"http://127.0.0.1:%d/\",\n  \"logs\": \"openchamber logs -p %d\",\n"
+               "  \"launchMode\": \"daemon\",\n  \"messages\": [\n", !password || oc.notice ? "warning" : "ok", port, pid, port, port);
+        if (oc.notice) printf("    {\n      \"level\": \"warning\",\n      \"code\": \"PORT_REASSIGNED\",\n"
+                              "      \"message\": \"%s\"\n    }%s\n", oc.notice, password ? "" : ",");
+        if (!password) puts("    {\n      \"level\": \"warning\",\n      \"code\": \"UI_PASSWORD_MISSING\",\n"
+             "      \"message\": \"" OC_PASSWORD_LINE "; " OC_PASSWORD_DETAIL "\"\n    }");
+        if (generated) printf("  ],\n  \"password\": \"%s\"\n}\n", generated);
+        else puts("  ]\n}");
+    } else if (oc.quiet && generated) printf("%d pass:%s\n", port, generated);
+    else if (oc.quiet) printf("%d\n", port);
+    else {
+        char text[96];
+        oc_intro("OpenChamber Started");
+        snprintf(text, sizeof text, "port %d (PID: %d)", port, pid);
+        oc_log(32, text, NULL);
+        if (generated) oc_log(32, "UI password", generated);
+        snprintf(text, sizeof text, "visit: http://127.0.0.1:%d/", port);
+        oc_log(34, text, NULL);
+        snprintf(text, sizeof text, "logs: openchamber logs -p %d", port);
+        oc_log(34, text, NULL);
+        oc_outro("daemon running");
+    }
+}
+
+static inline void oc_status(const OcInstance *items, size_t count) {
+    char text[96];
+    if (oc.json) printf("{\n  \"status\": \"ok\",\n  \"state\": \"%s\",\n  \"runningCount\": %zu,\n"
+                        "  \"instances\": [", count ? "running" : "stopped", count);
+    else if (oc.human) oc_intro("OpenChamber Status");
+    for (size_t i = 0; i < count; ++i) {
+        int port = items[i].port, pid = items[i].pid;
+        if (oc.json) printf("%s\n    {\n      \"runtime\": \"cli\",\n      \"port\": %d,\n      \"pid\": %d,\n"
+                            "      \"launchMode\": \"daemon\",\n      \"passwordProtected\": %s,\n"
+                            "      \"bindHost\": \"127.0.0.1\"\n    }", i ? "," : "", port, pid, items[i].password ? "true" : "false");
+        else if (oc.quiet) printf("port %d mode:daemon pass:%s\n", port, items[i].password ? "yes" : "no");
+        else {
+            snprintf(text, sizeof text, "port %d (PID: %d)", port, pid);
+            oc_log(32, text, items[i].password ? "mode: daemon; password: yes" : "mode: daemon; password: no");
+        }
+    }
+    if (oc.json) puts(count ? "\n  ]\n}" : "]\n}");
+    else if (oc.human) {
+        if (!count) oc_log(33, "stopped", NULL);
+        snprintf(text, sizeof text, "%zu running runtime(s)", count);
+        oc_outro(count ? text : "no running instances");
+    } else if (!count) puts("stopped");
+}
+
+static inline void oc_begin(bool restart) {
+    if (oc.human) oc_intro(restart ? "OpenChamber Restart" : "OpenChamber Stop");
+}
+
+static inline void oc_progress(bool restart, int port, int pid) {
+    char text[96];
+    if (oc.spin) {
+        snprintf(text, sizeof text, "%d", port);
+        oc_spinner(restart ? "Restarting" : "Stopping", text);
+    } else if (oc.human) {
+        if (restart) snprintf(text, sizeof text, "restarting port %d", port);
+        else snprintf(text, sizeof text, "stopping port %d (PID: %d)", port, pid);
+        oc_log(34, text, restart ? "mode: daemon" : NULL);
+    }
+}
+
+static inline void oc_result(bool restart, OcInstance item) {
+    char text[96];
+    int port = restart && !item.error ? item.to_port : item.port;
+    if (oc.spin) {
+        const char *verb = item.error ? (restart ? "Failed to restart" : "Failed to stop")
+                                     : (restart ? "Restarted" : "Stopped");
+        snprintf(text, sizeof text, "%s OpenChamber on port %d", verb, port);
+        oc_end_spinner(text, item.error != NULL);
+    }
+    if (oc.human && (!oc.spin || (!restart && item.error))) {
+        if (item.error) snprintf(text, sizeof text, restart ? "failed to restart port %d" : "error stopping port %d", port);
+        else snprintf(text, sizeof text, restart ? "port %d restarted" : "stopped port %d", port);
+        oc_log(item.error ? 31 : 32, text, item.error ? item.error : restart ? "mode: daemon" : NULL);
+    }
+    if (restart && item.error) oc_error(1, item.error);
+}
+
+static inline void oc_finish(bool restart, const OcInstance *items, size_t count, int target, const char *generated) {
+    char text[96];
+    bool missing = !restart && !count && target >= 0;
+    if (oc.human) {
+        if (!count) {
+            snprintf(text, sizeof text, "no OpenChamber instance found on port %d", target);
+            oc_log(34, missing ? text : restart ? "No running OpenChamber instances to restart"
+                                                : "No running OpenChamber instances found", NULL);
+            oc_outro(restart ? "nothing to restart" : "nothing to stop");
+        } else {
+            if (generated) oc_log(32, "UI password", generated);
+            snprintf(text, sizeof text, "%zu instance(s)%s", count, restart ? " restarted" : "");
+            oc_outro(text);
+        }
+        return;
+    }
+    if (oc.quiet) {
+        if (restart && generated) printf("restarted %zu pass:%s\n", count, generated);
+        else if (restart) printf("restarted %zu\n", count);
+        else if (missing) fprintf(stderr, "failed %d not-found\n", target);
+        else if (!count) puts("none");
+        else for (size_t i = 0; i < count; ++i) {
+            if (items[i].error) fprintf(stderr, "failed %d %s\n", items[i].port, items[i].error);
+            else printf("stopped %d\n", items[i].port);
+        }
+        return;
+    }
+    size_t success = 0;
+    for (size_t i = 0; i < count; ++i) if (!items[i].error) ++success;
+    printf("{\n  \"status\": \"%s\",\n  \"%sCount\": %zu,\n  \"results\": [",
+           success == count ? "ok" : "warning", restart ? "restarted" : "stopped", success);
+    if (missing) printf("\n    {\n      \"port\": %d,\n      \"stopped\": false,\n      \"reason\": \"not-found\"\n    }", target);
+    for (size_t i = 0; i < count; ++i) {
+        OcInstance item = items[i];
+        if (i) putchar(',');
+        if (restart) printf("\n    {\n      \"fromPort\": %d,\n      \"toPort\": %d,\n"
+                            "      \"launchMode\": \"daemon\",\n      \"ok\": true\n    }", item.port, item.to_port);
+        else {
+            printf("\n    {\n      \"port\": %d,\n      \"pid\": %d,\n      \"stopped\": ", item.port, item.pid);
+            if (item.error) {
+                fputs("false,\n      \"reason\": ", stdout);
+                oc_quote(item.error, strlen(item.error));
+            } else fputs("true", stdout);
+            fputs("\n    }", stdout);
+        }
+    }
+    if (generated) printf("\n  ],\n  \"password\": \"%s\"\n}\n", generated);
+    else puts(count || missing ? "\n  ]\n}" : "]\n}");
+}
+
+#include "logs.h"

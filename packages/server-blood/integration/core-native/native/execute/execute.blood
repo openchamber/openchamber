@@ -1,0 +1,407 @@
+namespace core.execute
+
+// One plugin instance owns the two managed tools of its process. The hook
+// opens a call, the matching executor commits it once, and the supervisor
+// answers over the channel. JS sees only functions whose captures are private.
+@derive(Copy)
+priv enum State { Pending, Admitted, Ended }
+
+priv struct Call {
+    // JSON of [session, message, id] in Core's own spelling.
+    key: str
+    tool: str
+    execution: str
+    state: State
+    running: bool
+    slot: u32
+    // Reference to { input, sessionID, messageID, id, tool, context, raw, reply }. The input clone never
+    // leaves this module, so nothing can change it.
+    held: u64
+}
+
+priv struct Owner {
+    has_roster: bool
+    waits: Option<core.dispatch.RosterSource>
+    standing: Option<core.dispatch.StandingRequest>
+    directory: str
+    machine: str
+    generation: str
+    turns: u64
+    channel: core.dispatch.Channel
+    // Reference to { Effect, crypto, util, read, page }.
+    modules: u64
+    sink: u64
+    closed: bool
+    attached: bool
+    attempts: u32
+    next: u64
+    claimed: Set<str>
+    active: std.OrderedMap<str, u64>
+    calls: Map<u64, Call>
+    slots: Map<u32, u64>
+}
+
+priv const TOOL: str = "openchamber"
+priv const RENDER: str = "openchamber_render"
+priv const ANSWER: str = "openchamber_workflow_answer"
+priv const ANSWER_SCHEMA: str = r#"{"type":"object","required":["answer"],"additionalProperties":false,"properties":{"answer":{"type":"object","additionalProperties":true}}}"#
+priv const ATTEMPTS: u32 = 65536
+
+// JSON Schema data for the tool definitions.
+priv const READ_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["watch.list","watch.read","lead.decisions","lead.team","squad.list","squad.status","squad.result","squad.messages","squad.knowledge"]},"watchId":{"type":"string"},"cursor":{},"limit":{"type":"integer"},"before":{},"squadId":{"type":"string"},"squad":{"type":"object"}}}"#
+priv const PAGE_SCHEMA: str = r#"{"type":"object","additionalProperties":false,"required":["action","html","share"],"properties":{"action":{"type":"string","enum":["render.page"]},"title":{"type":"string"},"html":{"type":"string"},"share":{"type":"object"}}}"#
+
+pub fn tool_error(env: u64, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = core.napi.js_object(env)?
+    core.napi.js_set(env, fields, "message", core.napi.js_text(env, message)?)?
+    let tool = core.napi.js_dist(env, "@opencode/schema/dist/tool.js")?
+    core.napi.js_new(env, core.napi.js_get(env, tool, "Error")?, [fields])?
+}
+
+priv fn unavailable(env: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(env, tool_error(env, "Managed execution unavailable")?)?
+}
+
+priv fn refuse(env: u64, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_raise(env, "Error", message)?
+}
+
+priv fn module(env: u64, owner: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let o = std.hot.box_take<Owner>(owner)
+    let modules = o.modules
+    std.hot.box_put(owner, move o)
+    core.napi.js_get(env, core.napi.js_held(env, modules)?, name)?
+}
+
+priv fn effect(env: u64, owner: u64, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_method(env, module(env, owner, "Effect")?, name, args)?
+}
+
+priv fn stringify(env: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_method(env, core.napi.js_global(env, "JSON")?, "stringify", [value])?
+}
+
+// An event, a tool context and an execution all name their call the same way.
+priv fn identity(env: u64, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = core.napi.js_list(env, [core.napi.js_get(env, value, "sessionID")?,
+        core.napi.js_get(env, value, "messageID")?, core.napi.js_get(env, value, "id")?])?
+    core.napi.js_str(env, stringify(env, ids)?)?
+}
+
+priv fn filled(env: u64, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(env, value)? == .Text && !core.napi.js_is(env, value, "")?
+}
+
+// The hook half: claim the identity once, before the executor can run.
+priv fn begin(env: u64, owner: u64, event: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = core.napi.js_get(env, event, "tool")?
+    let tool = if core.napi.js_is(env, name, TOOL)? { TOOL } else if core.napi.js_is(env, name, RENDER)? { RENDER }
+        else if core.napi.js_is(env, name, ANSWER)? { ANSWER } else { return }
+    if core.napi.js_truthy(env, core.napi.js_get(env, event, "codemode")?)? { unavailable(env)? }
+    let o = std.hot.box_take<Owner>(owner)
+    let spent = o.attempts >= ATTEMPTS
+    if !spent { o.attempts += 1 }
+    let closed = o.closed
+    std.hot.box_put(owner, move o)
+    if spent { unavailable(env)? }
+    if closed { refuse(env, "Invalid execution")? }
+    for key in ["sessionID", "messageID", "id"] {
+        if !filled(env, core.napi.js_get(env, event, key)?)? { refuse(env, "Invalid execution")? }
+    }
+    let key = identity(env, event)?
+    // Each tool claims its own calls.
+    let claim = "$tool $key"
+    let p = std.hot.box_take<Owner>(owner)
+    let repeated = p.claimed.contains(claim)
+    std.hot.box_put(owner, move p)
+    if repeated { refuse(env, "Repeated execution")? }
+    let record = core.napi.js_object(env)?
+    let global = core.napi.js_global(env, "globalThis")?
+    let input = core.napi.js_method(env, global, "structuredClone", [core.napi.js_get(env, event, "input")?])?
+    core.napi.js_set(env, record, "input", input)?
+    // The frame repeats the identity as Core spelled it.
+    for name in ["sessionID", "messageID", "id"] { core.napi.js_set(env, record, name, core.napi.js_get(env, event, name)?)? }
+    let execution = core.napi.js_str(env, core.napi.js_method(env, module(env, owner, "crypto")?, "randomUUID", [])?)?
+    let held = core.napi.js_hold(env, record)?
+    let q = std.hot.box_take<Owner>(owner)
+    let _ = q.claimed.insert(claim)
+    q.next += 1
+    let serial = q.next
+    q.active.insert(key.clone(), serial)
+    q.calls.insert(serial, Call { key, tool: tool.clone(), execution, state: .Pending, running: false, slot: 0, held })
+    std.hot.box_put(owner, move q)
+}
+
+priv fn active(owner: u64, key: str) -> Option<u64> {
+    let o = std.hot.box_take<Owner>(owner)
+    let serial = o.active.get_cloned(key)
+    std.hot.box_put(owner, move o)
+    serial
+}
+
+// The reply a finished call leaves behind, if any, is rejected last: its
+// continuation may run JS.
+priv fn finish(env: u64, owner: u64, serial: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let o = std.hot.box_take<Owner>(owner)
+    let found = o.calls.lookup(serial)
+    let live = if found is .Some(call) { o.active.get_cloned(call.key) == .Some(serial) } else { false }
+    let reject = false
+    if live && found is .Some(call) {
+        let _ = o.active.remove(call.key)
+        let _ = o.calls.remove(serial)
+        if call.slot != 0 {
+            reject = core.dispatch.retire(mut o.channel, call.slot)
+            let _ = o.slots.remove(call.slot)
+        }
+    }
+    std.hot.box_put(owner, move o)
+    if !live { return }
+    let .Some(call) = found else { return }
+    let record = core.napi.js_held(env, call.held)?
+    core.napi.js_drop(env, call.held)
+    if reject {
+        let reply = core.napi.js_get(env, record, "reply")?
+        let _ = core.napi.js_method(env, reply, "reject", [tool_error(env, "Managed execution unavailable")?])?
+    }
+}
+
+priv fn reset(env: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let o = std.hot.box_take<Owner>(owner)
+    let serials = o.active.values()
+    std.hot.box_put(owner, move o)
+    for serial in serials { finish(env, owner, serial)? }
+}
+
+/// Ends the generation. Nothing can be claimed, committed or answered later.
+pub fn close(env: u64, owner: u64) needs { core.napi.Napi, core.wire.Stream } fails { core.napi.Thrown } {
+    let o = std.hot.box_take<Owner>(owner)
+    let first = !o.closed
+    let sink = o.sink
+    o.closed = true
+    o.standing = .None
+    let waits = std.mem.replace(mut o.waits,.None)
+    o.claimed = Set.new()
+    std.hot.box_put(owner, move o)
+    if waits is .Some(source) {
+        let owned = source.clone()
+        owned.close(env)
+    }
+    if first && sink != 0 { core.dispatch.sink_abort(sink) }
+    reset(env, owner)?
+}
+
+// Whether the executor that committed this call is still entitled to it. The
+// live context and arguments are read again every time.
+priv fn current(env: u64, owner: u64, serial: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let o = std.hot.box_take<Owner>(owner)
+    let closed = o.closed
+    let found = o.calls.lookup(serial)
+    std.hot.box_put(owner, move o)
+    let .Some(call) = found else { return false }
+    if closed || !(call.state is .Admitted) { return false }
+    let record = core.napi.js_held(env, call.held)?
+    let context = core.napi.js_get(env, record, "context")?
+    if !core.napi.js_is(env, core.napi.js_get(env, record, "tool")?, call.tool)? || identity(env, context)? != call.key ||
+        core.napi.js_truthy(env, core.napi.js_get(env, context, "codemode")?)? { return false }
+    let equal = core.napi.js_method(env, module(env, owner, "util")?, "isDeepStrictEqual",
+        [core.napi.js_get(env, record, "raw")?, core.napi.js_get(env, record, "input")?])?
+    core.napi.js_is_true(env, equal)?
+}
+
+priv fn string_at(row: std.json.Value, index: u64) -> str {
+    let .List(items) = row else { return "" }
+    if index >= items.len() { return "" }
+    items[index].as_str() ?? ""
+}
+
+// The executor half. Returns the promise of the answer's JSON text.
+priv fn commit(env: u64, owner: u64, serial: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let o = std.hot.box_take<Owner>(owner)
+    let pending = false
+    let call: Option<Call> = .None
+    if o.calls.remove(serial) is .Some(row) {
+        pending = row.state is .Pending
+        let next = Call { state: if pending { .Admitted } else { row.state }, ..row }
+        call = .Some(next.clone())
+        o.calls.insert(serial, next)
+    }
+    let (turns, directory, machine, generation) = (o.turns, o.directory.clone(), o.machine.clone(), o.generation.clone())
+    std.hot.box_put(owner, move o)
+    let .Some(row) = call else { return never(env, "Inactive execution")? }
+    if !pending { return never(env, "Inactive execution")? }
+    if !current(env, owner, serial)? { return never(env, "Execution changed")? }
+    let record = core.napi.js_held(env, row.held)?
+    let input = core.napi.js_get(env, record, "input")?
+    let named = core.napi.js_get(env, input, "action")?
+    let action = if row.tool == ANSWER { "workflow.answer" } else {
+        if core.napi.js_type(env, named)? != .Text { unavailable(env)? }
+        core.napi.js_str(env, named)?
+    }
+    let ids = std.json.Value.parse(row.key) ?? .Null
+    if ids.is_null() { return never(env, "Invalid managed transition")? }
+    let (session, message, id) = (string_at(ids, 0), string_at(ids, 1), string_at(ids, 2))
+    let frame = core.napi.js_object(env)?
+    for name in ["sessionID", "messageID", "id"] { core.napi.js_set(env, frame, name, core.napi.js_get(env, record, name)?)? }
+    core.napi.js_set(env, frame, "tool", core.napi.js_text(env, row.tool)?)?
+    core.napi.js_set(env, frame, "directory", core.napi.js_text(env, directory)?)?
+    core.napi.js_set(env, frame, "machine", core.napi.js_text(env, machine)?)?
+    core.napi.js_set(env, frame, "generation", core.napi.js_text(env, generation)?)?
+    core.napi.js_set(env, frame, "executionID", core.napi.js_text(env, row.execution)?)?
+    core.napi.js_set(env, frame, "input", input)?
+    let json = core.napi.js_str(env, stringify(env, frame)?)?
+    let reply = core.napi.js_method(env, core.napi.js_global(env, "Promise")?, "withResolvers", [])?
+    core.napi.js_set(env, record, "reply", reply)?
+    let user = core.turns.user(turns, session, message) ?? ""
+    let p = std.hot.box_take<Owner>(owner)
+    let slot = core.dispatch.propose(mut p.channel, core.dispatch.Execution {
+        session, message, id, tool: row.tool.clone(), action, execution: row.execution.clone(),
+        directory, machine, generation, json,
+    }, true, user)
+    if slot != 0 {
+        p.slots.insert(slot, serial)
+        p.calls.insert(serial, Call { state: .Admitted, slot, ..row })
+    }
+    std.hot.box_put(owner, move p)
+    if slot == 0 { unavailable(env)? }
+    core.napi.js_get(env, reply, "promise")?
+}
+
+priv fn never(env: u64, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    refuse(env, message)?
+    0
+}
+
+// The reply settled or the commit failed: the call is spent either way.
+priv fn end(env: u64, owner: u64, serial: u64) needs { core.napi.Napi } {
+    let o = std.hot.box_take<Owner>(owner)
+    let orphan: u64 = 0
+    if o.calls.remove(serial) is .Some(row) {
+        // A later call with the same identity replaced this one.
+        if o.active.get_cloned(row.key) == .Some(serial) { o.calls.insert(serial, Call { state: .Ended, ..row }) }
+        else {
+            orphan = row.held
+            if row.slot != 0 { let _ = o.slots.remove(row.slot) }
+        }
+    }
+    std.hot.box_put(owner, move o)
+    if orphan != 0 { core.napi.js_drop(env, orphan) }
+}
+
+// The read can re-enter close(). Move the journal out for its duration,
+// returning it only to the same live plugin. No hot box stays open in JS.
+priv fn local_read(env: u64, owner: u64, state: u64, session: str, slot: u32,
+    previous: Option<core.dispatch.StandingRequest>, packet: std.json.Value) -> Option<core.dispatch.InventoryStep>
+    needs { core.napi.Napi, core.wire.Channel } {
+    let o = std.hot.box_take<Owner>(owner)
+    let waits = std.mem.replace(mut o.waits,.None)
+    std.hot.box_put(owner,move o)
+    let .Some(bound) = waits else { return .None }
+    let source = bound.clone()
+    let result = try { core.dispatch.local_inventory(env,state,session,slot,mut source,previous,packet)? } catch {
+        core.napi.Thrown {} => {
+            let _ = core.napi.js_catch(env)
+            .None
+        }
+    }
+    let p = std.hot.box_take<Owner>(owner)
+    let closed = p.closed
+    if !closed { p.waits = .Some(source.clone()) }
+    std.hot.box_put(owner,move p)
+    if closed { source.close(env); return .None }
+    result
+}
+
+// Reader failures deny this read without breaking the supervisor stream.
+priv fn read_roster(env: u64, owner: u64, event: core.dispatch.Event, slot: u32,
+    previous: Option<core.dispatch.StandingRequest>, value: u64) -> Option<core.dispatch.InventoryStep>
+    needs { core.napi.Napi, core.wire.Channel } {
+    try {
+        let reader = module(env,owner,"roster")?
+        if core.napi.js_type(env,reader)? == .Object {
+            let packet: std.json.Value = if event.count == 9 {
+                if previous.is_none() { return .None }
+                let json = core.napi.js_method(env,core.napi.js_global(env,"JSON")?,"stringify",[value])?
+                std.json.Value.parse(core.napi.js_str(env,json)?) ?? return .None
+            } else { .Null }
+            return local_read(env,owner,reader,event.session,slot,previous,packet)
+        }
+        if event.count != 4 { return .None }
+        let sample = core.napi.js_call(env,core.napi.js_undefined(env),reader,
+            [core.napi.js_text(env,event.session)?,core.napi.js_number(env,slot.to_f64())?])?
+        if core.napi.js_type(env,sample)? != .Text { return .None }
+        let read = std.json.decode<core.dispatch.RosterRead>(core.napi.js_str(env,sample)?) ?? return .None
+        if read.slot != slot { return .None }
+        .Some(.Complete(read))
+    } catch { core.napi.Thrown {} => {
+        let _ = core.napi.js_catch(env)
+        .None
+    } }
+}
+
+/// Answers one request of the supervisor. `value` is the parsed event.
+pub fn sink_accept(env: u64, owner: u64, event: core.dispatch.Event, value: u64) -> str
+    needs { core.napi.Napi, core.wire.Channel } fails { core.napi.Thrown } {
+    let o = std.hot.box_take<Owner>(owner)
+    let closed = o.closed
+    let turns = o.turns
+    let team = event.kind == "Roster"
+    // Nothing may interleave two halves of a standing read. Consume the
+    // challenge even for malformed, refused and unrelated requests.
+    let previous = std.mem.replace(mut o.standing,.None)
+    let slot = if team { core.dispatch.roster_slot(o.channel,event) } else { core.dispatch.pending_slot(o.channel, event.execution) }
+    let has_roster = o.has_roster
+    let origin = core.dispatch.origin(o.channel, slot)
+    let serial = o.slots.lookup(slot) ?? 0
+    std.hot.box_put(owner, move o)
+    if closed { unavailable(env)? }
+    let live = serial != 0 && current(env, owner, serial)?
+    let user = if origin is .Some(at) { core.turns.user(turns, at.0, at.1) ?? "" } else { "" }
+    let inventory: Option<core.dispatch.RosterRead> = .None
+    if team {
+        if !has_roster { return "null" }
+        let .Some(at) = origin else { return "null" }
+        let check = std.hot.box_take<Owner>(owner)
+        let allowed = live && !check.closed && check.slots.lookup(slot) == .Some(serial) &&
+            core.dispatch.roster_current(check.channel,event,slot,user)
+        std.hot.box_put(owner, move check)
+        if !allowed { return "null" }
+        let .Some(step) = read_roster(env,owner,event,slot,previous,value) else { return "null" }
+        if !current(env,owner,serial)? ||
+            core.turns.user(turns,at.0,at.1) != .Some(user.clone()) { return "null" }
+        match step {
+            .Request(request) => {
+                let state = std.hot.box_take<Owner>(owner)
+                let valid = !state.closed && state.slots.lookup(slot) == .Some(serial) &&
+                    core.dispatch.roster_current(state.channel,event,slot,user)
+                if valid { state.standing = .Some(request.clone()) }
+                std.hot.box_put(owner,move state)
+                return if valid { request.reply.clone() } else { "null" }
+            },
+            .Complete(read) => { inventory = .Some(read.clone()) },
+        }
+    }
+    let p = std.hot.box_take<Owner>(owner)
+    let valid = live && (!team || (!p.closed && p.slots.lookup(slot) == .Some(serial)))
+    let out = core.dispatch.accept(mut p.channel, event, valid, user, inventory)
+    let target = match out.effect {
+        .Finish(at) | .Resolve(at) => p.slots.lookup(at) ?? 0,
+        _ => 0,
+    }
+    let held = if p.calls.get_view(target) is .Some(call) { call.held } else { 0 }
+    std.hot.box_put(owner, move p)
+    match out.effect {
+        .Finish(_) => finish(env, owner, target)?,
+        .Reset => reset(env, owner)?,
+        .Resolve(_) => {
+            let reply = core.napi.js_get(env, core.napi.js_held(env, held)?, "reply")?
+            let text = core.napi.js_text(env, core.dispatch.result_text(env, value)?)?
+            let _ = core.napi.js_method(env, reply, "resolve", [text])?
+        },
+        .None => {},
+    }
+    out.reply
+}
+
+pub fn sink_close(env: u64, owner: u64) needs { core.napi.Napi, core.wire.Stream } fails { core.napi.Thrown } {
+    close(env, owner)?
+}

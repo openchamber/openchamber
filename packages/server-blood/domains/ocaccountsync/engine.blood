@@ -1,0 +1,224 @@
+namespace ocaccountsync
+
+/// Trusted provider snapshot. No tokens or key material cross this boundary.
+@derive(std.Eq)
+pub struct Identity {
+    pub profile: str
+    pub config: str
+    pub account: str
+    pub credential_account: str
+    pub incarnation: str
+    pub device: str
+}
+
+pub struct Access {
+    pub verified: Option<Identity>
+    pub account_sync: bool
+    pub snippets: bool = true
+}
+
+@derive(Copy, std.Eq)
+pub enum Failure {
+    Offline
+    ServerError
+    RateLimited
+    VersionConflict
+    KeysBehind
+    IncarnationChanged
+    Failed
+}
+
+@derive(Copy, std.Eq)
+pub enum State {
+    Stopped
+    BlockedByPolicy
+    Disabled
+    Draining
+    Idle
+    Syncing
+    Dirty
+    Conflict
+    NeedsUpdate
+    Error(Failure)
+}
+
+@derive(Copy)
+pub struct Completed {
+    pub deferred: bool
+    pub conflicts: bool = false
+    pub needs_update: bool = false
+    pub pending: bool = false
+}
+
+@derive(Copy)
+pub enum Outcome {
+    Confirmed(Completed)
+    Failed(Failure)
+    Revoked
+}
+
+@derive(Copy)
+pub struct Status {
+    pub state: State
+    pub last_synced_at: Option<u64>
+    pub deferred: bool
+    pub wake: Option<u64>
+}
+
+pub struct Round {
+    pub binding: ocsnippetsync.Binding
+    serial: u64
+}
+
+pub struct Engine {
+    identity: Option<Identity> = .None
+    generation: u64 = 0
+    serial: u64 = 0
+    running: Option<Round> = .None
+    state: State = .Stopped
+    last: Option<u64> = .None
+    deferred: bool = false
+    scan: u64 = 0
+    pull: Option<u64> = .None
+    dirty: Option<u64> = .None
+    backoff: u64 = 0
+}
+
+pub fn Engine.new() -> Engine { Engine {} }
+
+priv fn valid(i: Identity) -> bool {
+    i.profile.starts_with("/") && i.config.starts_with("/") &&
+        !i.account.trim().is_empty() && i.credential_account == i.account &&
+        !i.incarnation.trim().is_empty() && !i.device.trim().is_empty()
+}
+
+priv fn Engine.reset(mut e: Engine, state: State) {
+    e.identity = .None
+    e.state = state
+    e.last = .None
+    e.deferred = false
+    e.pull = .None
+    e.dirty = .None
+    e.backoff = 0
+}
+
+pub fn Engine.stop(mut e: Engine) { e.reset(.Stopped) }
+
+/// Reconcile the current authoritative snapshot, never a delayed keys event.
+pub fn Engine.update(mut e: Engine, access: Access) {
+    let .Some(i) = access.verified else { e.stop(); return }
+    if !valid(i) { e.stop(); return }
+    if !access.account_sync { e.reset(.BlockedByPolicy); return }
+    if !access.snippets { e.reset(.Disabled); return }
+    if e.identity == access.verified { return }
+    e.reset(.Idle)
+    e.generation += 1
+    e.identity = .Some(i.clone())
+    e.scan = 0
+    if e.running.is_some() { e.state = .Draining }
+}
+
+pub fn Engine.binding(e: Engine) -> Option<ocsnippetsync.Binding> {
+    if e.state == .Draining { return .None }
+    let .Some(i) = e.identity else { return .None }
+    .Some(ocsnippetsync.Binding {
+        profile: i.profile.clone(), config: i.config.clone(),
+        account: i.account.clone(), generation: e.generation
+    })
+}
+
+pub fn Engine.request_pull(mut e: Engine, owner: ocsnippetsync.Binding, now: u64) -> bool {
+    if e.binding() != .Some(owner.clone()) { return false }
+    e.pull = .Some(now)
+    true
+}
+
+pub fn Engine.mark_dirty(mut e: Engine, owner: ocsnippetsync.Binding, now: u64) -> bool {
+    if e.binding() != .Some(owner.clone()) { return false }
+    // File watchers bypass Notice.dispatch, which already requests this pull.
+    if e.deferred && e.pull.is_none() { e.pull = .Some(now) }
+    e.dirty = .Some(now + 5000)
+    true
+}
+
+pub fn Engine.receive(mut e: Engine, captured: Option<ocsnippetsync.Binding>, status: u64, changed: bool, now: u64) -> ocsnippetsync.Delivery {
+    let .Some(owner) = captured else { return .Inactive }
+    let .Some(binding) = e.binding() else { return .Inactive }
+    // A disabled policy or kind retires the binding in update.
+    let live = ocsnippetsync.Live {
+        binding: binding, account_sync: true, snippets: true, deferred: e.deferred
+    }
+    let .Some(notice) = ocsnippetsync.receive(status, changed, owner, live) else { return .Inactive }
+    notice.dispatch(live) { action =>
+        match action {
+            .Pull => e.request_pull(owner, now)
+            .Dirty => e.mark_dirty(owner, now)
+        }
+    }
+}
+
+priv fn Engine.wake(e: Engine) -> Option<u64> {
+    if e.identity.is_none() || e.running.is_some() { return .None }
+    .Some(std.num.min(e.scan, std.num.min(e.pull ?? e.scan, e.dirty ?? e.scan)))
+}
+
+pub fn Engine.status(e: Engine) -> Status {
+    Status { state: e.state, last_synced_at: e.last, deferred: e.deferred, wake: e.wake() }
+}
+
+/// Snippets are a debounced namespace. Even a pull starts a full round.
+pub fn Engine.begin(mut e: Engine, now: u64) -> Option<Round> {
+    let .Some(at) = e.wake() else { return .None }
+    if now < at { return .None }
+    let .Some(binding) = e.binding() else { return .None }
+    if e.scan <= now { e.scan = now + 600000 }
+    e.pull = .None
+    e.dirty = .None
+    e.serial += 1
+    let r = Round { binding: binding, serial: e.serial }
+    e.running = .Some(r.clone())
+    e.state = .Syncing
+    .Some(r)
+}
+
+priv fn Engine.matches(e: Engine, r: Round) -> bool {
+    let .Some(active) = e.running else { return false }
+    active.serial == r.serial && active.binding == r.binding
+}
+
+pub fn Engine.current(e: Engine, r: Round) -> bool {
+    e.matches(r) && e.binding() == .Some(r.binding.clone())
+}
+
+/// Always acknowledge the drained ticket, including cancellation and timeout.
+pub fn Engine.finish(mut e: Engine, r: Round, outcome: Outcome, now: u64) -> bool {
+    if !e.matches(r) { return false }
+    let current = e.current(r)
+    e.running = .None
+    if !current {
+        if e.state == .Draining { e.state = .Idle }
+        return false
+    }
+    match outcome {
+        .Revoked => e.stop()
+        .Confirmed(result) => {
+            e.backoff = 0
+            e.deferred = result.deferred
+            e.last = .Some(now)
+            e.state = if result.conflicts { .Conflict }
+                else if result.needs_update { .NeedsUpdate }
+                else if result.pending { .Dirty }
+                else { .Idle }
+        }
+        .Failed(reason) => {
+            e.state = .Error(reason)
+            if reason == .Offline || reason == .ServerError || reason == .RateLimited {
+                e.backoff = std.num.clamp(e.backoff * 2, 5000, 900000)
+                e.dirty = .Some(now + e.backoff)
+            } else {
+                e.backoff = 0
+            }
+        }
+    }
+    true
+}

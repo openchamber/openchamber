@@ -88,7 +88,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const mentionPaths = useComposerMentionPaths();
     const permissionSettings = useComposerPermissionSettings(sessionScope.currentSessionId);
     const attachmentPreview = useComposerAttachmentPreview();
-    useComposerAttachmentCompatibility({ selection, sessionScope, i18n });
     useComposerGitStatus(sessionScope.currentDirectory, runtime.runtimeGit);
     const reviewFlow = useComposerReviewFlow({ sessionScope });
     const language = useComposerLanguage({
@@ -110,6 +109,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         dictationState, sessionScope, inlineContext, historySearchState, draftText, editorState, column,
         autocompleteState,
     });
+    useComposerAttachmentCompatibility({ selection, sessionScope, column, inlineContext, draftText, i18n });
     const sessionLifecycle = useComposerSessionLifecycle({
         sessionScope, draftHistory, column, editorState, mobilePanels, draftText, preferences,
         selection,
@@ -121,7 +121,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         draftText, editorState, sessionScope, inlineContext, queueState, sessionLifecycle,
     });
     const referencePicker = useComposerReferencePicker({
-        mobilePanels, referencePickerState, language, sessionScope, referenceDrafts,
+        mobilePanels, referencePickerState, language, sessionScope, referenceDrafts, draftHistory,
     });
     const sending = useComposerSending({
         inlineContext, attachmentWork, largePasteState, i18n, draftText, editorState, sendAvailability,
@@ -185,7 +185,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         return command !== null && findMagicPromptCommand(command.name) !== null;
     });
     const rows = useComposerRows({
-        props, draftText, editorState, i18n, preferences, mobileShell, inlineContext, referenceActions,
+        props, editorState, i18n, preferences, inlineContext, referenceActions,
         sendAvailability, sessionScope, queueState, draftTarget, selection, queueActions: sending,
         sessionLifecycle, editorActions, referencePicker,
         showAgentStatus: (!sendActions.localCommand || isLocalPrompt) && !parallelRun.parallel.isActive,

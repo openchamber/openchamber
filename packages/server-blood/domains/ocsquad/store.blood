@@ -1,0 +1,474 @@
+namespace ocsquad
+
+@derive(std.Json)
+pub struct Response {
+    pub status: u16
+    pub body: std.json.Value
+    pub changes: Vec<std.json.Value>
+}
+
+priv fn ok(body: std.json.Value) -> Response { Response { status: 200, body: body.clone(), changes: [] } }
+priv fn error(status: u16, message: str) -> Response { Response { status, body: val(message), changes: [] } }
+priv fn bad(message: str) -> Response { error(400,message) }
+
+priv fn load(db: ocorchestrator.Db, id: str) -> std.json.Value needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let rows = db.all("SELECT body,owner FROM pools WHERE id=?", [.Text(id.clone())])?
+    if rows.is_empty() { return .Null }
+    let .Text(raw) = rows[0][0] else { fail .Invalid }
+    let .Text(owner) = rows[0][1] else { fail .Invalid }
+    checked_pool(id,owner,raw)?
+}
+
+// Only row decoding is recoverable. SQL and transaction errors must reach the caller.
+pub fn decode_pool(id: str, owner: str, raw: str) -> Option<std.json.Value> {
+    (try checked_pool(id,owner,raw)).ok()
+}
+
+priv fn stored_result(row: std.json.Value) -> bool {
+    if !has(row,"result") { return true }
+    let result = get(row,"result")
+    let conclusion = text(result,"conclusion")
+    if !"met|partly|not met".split("|").contains(conclusion) || !"records coordinator".split(" ").contains(text(result,"source")) ||
+        !valid_text(text(result,"summary"),8000) || get(result,"at").as_f64().is_none() ||
+        !has(result,"evidence") || !valid_lines(result,"evidence",32) { return false }
+    for k in ["decision","remaining"] { if has(result,k) && !valid_text(text(result,k),8000) { return false } }
+    if has(result,"closures") && (!get(result,"closures").is_array() || get(result,"closures").len() > 200) { return false }
+    for entry in items(result,"closures") {
+        if !valid_key(text(entry,"key")) || !valid_text(text(entry,"reason"),8000) { return false }
+    }
+    true
+}
+
+priv fn checked_pool(id: str, owner: str, raw: str) -> std.json.Value fails { ocorchestrator.Error } {
+    let p = json(raw)
+    if !valid_key(id) || text(p,"poolId") != id || owner == "" || owner != text(p,"owner") || num(p,"version") != 1 ||
+        !get(p,"tasks").is_array() || !get(p,"roles").is_array() || !get(p,"outbox").is_array() ||
+        !range(p,"limit",1,32) || !has(p,"limit") || !has(p,"revision") || !range(p,"revision",0,9007199254740990) { fail .Invalid }
+    if !"running paused stopping stopped done".split(" ").contains(text(p,"state")) || text(p,"directory") == "" ||
+        !valid_text(text(p,"goal"),8000) || !get(p,"knowledge").is_array() || get(p,"roles").len() > 32 ||
+        strings(p,"approvedModels").is_empty() || get(p,"approvedModels").len() > 32 || get(p,"tasks").len() > 400 ||
+        has(p,"messages") && !get(p,"messages").is_array() { fail .Invalid }
+    for k in ["requests","batches","bindings","stoppedTasks","instructions","inheritedRoles"] {
+        if has(p,k) && !get(p,k).is_array() { fail .Invalid }
+    }
+    for r in items(p,"roles") {
+        if !valid_key(text(r,"name")) || !text(r,"model").contains("/") || !range(r,"limit",1,32) { fail .Invalid }
+        if has(r,"target") && !"local auto node".split(" ").contains(text(get(r,"target"),"kind")) { fail .Invalid }
+    }
+    if !stored_result(p) || has(p,"messageRevision") && get(p,"messageRevision").as_f64().is_none() { fail .Invalid }
+    for group in ["requests","batches"] {
+        for r in items(p,group) {
+            if !valid_text(text(r,"outcome"),8000) || (group == "requests" || has(r,"authority")) && !valid_text(text(r,"authority"),8000) ||
+                num(r,"batch") == 0 || !stored_result(r) { fail .Invalid }
+        }
+    }
+    if !has(p,"messages") { put(mut p,"messages",json("[]")) }
+    let list = items(p,"tasks")
+    let names: Vec<str> = []
+    for t in mut list {
+        t = omit(t,"area budget overBudget landing")
+        let key = text(t,"key")
+        if !has(t,"role") { put(mut t,"role","execute") }
+        if !has(t,"attempts") { put<u64>(mut t,"attempts",0) }
+        if !valid_key(key) || names.contains(key) || (text(t,"state") == "running") != has(t,"attempt") ||
+            !"running queued blocked cancelled done".split(" ").contains(text(t,"state")) ||
+            !valid_key(text(t,"role")) || !valid_text(text(t,"brief"),8000) ||
+            !array_keys(t,"resources",32) || !array_keys(t,"dependsOn",200) || !range(t,"attempts",0,9007199254740990) ||
+            !range(t,"batch",1,9007199254740990) || !range(t,"extraCorrections",0,3) ||
+            has(t,"authority") && !valid_text(text(t,"authority"),8000) { fail .Invalid }
+        names.push(key.clone())
+        if has(t,"attempt") {
+            let a = omit(get(t,"attempt"),"warnedAt")
+            if !valid_key(text(a,"fence")) || text(get(a,"profile"),"model") == "" || get(a,"prompt").as_str().is_none() { fail .Invalid }
+            if !has(a,"admitted") { put(mut a,"admitted",false) }
+            let resolution = get(a,"resolution")
+            if text(resolution,"decision") == "limit" {
+                put(mut resolution,"decision","retry")
+                put(mut a,"resolution",resolution)
+            }
+            put(mut t,"attempt",a)
+        }
+        for phase in items(t,"phases") { if !array_keys(phase,"resources",32) { fail .Invalid } }
+        for k in ["resources","dependsOn"] { if !has(t,k) { put(mut t,k,json("[]")) } }
+        if !flag(p,"explicitVerification") && text(t,"role") == "verify" { put(mut t,"legacyVerify",true) }
+    }
+    name_tasks(mut p,mut list)
+    p
+}
+
+priv fn peer_matches(db: ocorchestrator.Db, owner: str, ref: str) -> Vec<std.json.Value> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let matches: Vec<std.json.Value> = []
+    let exact = stored(ref)
+    for row in db.all("SELECT id,body FROM pools WHERE owner=? ORDER BY id=? DESC",[.Text(owner.clone()),.Text(exact.clone())])? {
+        let .Text(id) = row[0] else { continue }
+        let .Text(raw) = row[1] else { continue }
+        let .Some(pool) = decode_pool(id,owner,raw) else { continue }
+        if id == exact { return [pool] }
+        if text(pool,"title") == ref { matches.push(move pool) }
+    }
+    matches
+}
+
+priv fn active(db: ocorchestrator.Db) -> Vec<std.json.Value> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let pools: Vec<std.json.Value> = []
+    for row in db.all("SELECT id,owner,body FROM pools WHERE active=1 ORDER BY rowid",[])? {
+        let .Text(id) = row[0] else { continue }
+        let .Text(owner) = row[1] else { continue }
+        let .Text(raw) = row[2] else { continue }
+        if decode_pool(id,owner,raw) is .Some(pool) { pools.push(move pool) }
+    }
+    pools
+}
+
+// Human queue reads use the scheduler's current phase and dependencies.
+// Never identify another owner's worker in a reservation.
+pub fn occupied(db: ocorchestrator.Db, p: std.json.Value) -> Map<str,std.json.Value>
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let held: Map<str,std.json.Value> = Map.new()
+    let needed = for t in items(p,"tasks") {
+        if text(t,"state") == "queued" && !resources(t).is_empty() { break true }
+    } else { false }
+    if !needed { return held }
+    for pool in active(db)? {
+        for t in items(pool,"tasks") {
+            if !has(t,"attempt") { continue }
+            for name in resources(t) {
+                let reason = json(r#"{"code":"lockHeld"}"#)
+                if text(p,"owner") == text(pool,"owner") {
+                    let worker = text(t,"title")
+                    let title = text(pool,"title")
+                    put(mut reason,"name","$name · $worker ($title)")
+                    put(mut reason,"text","\"$name\" held by \"$worker\" in \"$title\"")
+                } else {
+                    put(mut reason,"name",name)
+                    put(mut reason,"text","Waiting for \"$name\"")
+                }
+                held.insert(name.clone(),move reason)
+            }
+        }
+    }
+    held
+}
+
+priv fn queue_reason(p: std.json.Value, b: std.json.Value) -> std.json.Value {
+    let kind = text(b,"reason")
+    if kind == "paused" { return json(r#"{"code":"squadPaused","text":"Squad paused"}"#) }
+    let out = obj()
+    if kind == "role-limit" || kind == "squad-limit" {
+        let role = text(b,"role")
+        let label = if role == "" { "Squad" } else { "Role \"$role\"" }
+        if role != "" { put(mut out,"name",role) }
+        put(mut out,"code","agentLimit")
+        put(mut out,"count",num(b,"running"))
+        put(mut out,"of",num(b,"limit"))
+        put(mut out,"text","$label limit reached (${num(b,"running")}/${num(b,"limit")})")
+    } else {
+        let other = task(p,text(b,"key"))
+        let name = get(other,"title").as_str() ?? text(b,"key")
+        let decision = has(other,"question") || text(other,"state") == "blocked"
+        put(mut out,"name",name)
+        put(mut out,"code",if decision { "waits" } else if kind == "worker" { "workerBusy" } else { "dependsOn" })
+        put(mut out,"text",if decision { "Waiting for a decision on \"$name\"" } else { "Waiting for \"$name\" to finish" })
+    }
+    out
+}
+
+pub fn queue_fields(p: std.json.Value, t: std.json.Value, held: Map<str,std.json.Value>) -> std.json.Value {
+    let out = obj()
+    let waiting: Vec<str> = []
+    put(mut out,"dependencies",dependencies(p,t))
+    if text(t,"state") == "queued" {
+        let reasons: Vec<std.json.Value> = []
+        for b in blockers(p,t,[],false) {
+            if text(b,"reason") == "dependency" && waiting.len() < 3 { waiting.push(text(b,"key")) }
+            reasons.push(queue_reason(p,b))
+        }
+        for name in resources(t) {
+            if held.lookup(name) is .Some(reason) { reasons.push(reason) }
+        }
+        put(mut out,"reasons",reasons)
+    }
+    put(mut out,"waiting",waiting)
+    out
+}
+
+pub fn projection(p: std.json.Value, public: bool) -> std.json.Value {
+    let out = pick(p,"goal state revision title closedAt")
+    if public { put(mut out,"squadId",shown(text(p,"poolId"))) } else { put(mut out,"poolId",text(p,"poolId")) }
+    let list = member_tasks(p)
+    let questions: Vec<std.json.Value> = []
+    let links: Vec<std.json.Value> = []
+    let accepted: u64 = 0
+    let latest = obj()
+    let rank: u64 = 0
+    let passed = text(p,"state") == "done"
+    let tokens: u64 = 0
+    let issues: u64 = 0
+    let updated: u64 = 0
+    let started: Option<u64> = .None
+    for t in items(p,"tasks") {
+        if has(t,"question") && (!has(p,"requests") || text(t,"key") == "coordinator" || reserved_for_lead(p,t)) {
+            questions.push(pick(t,"key question"))
+        }
+        let spent = num(get(t,"spent"),"tokens")
+        tokens += std.num.min(spent,std.u64.MAX-tokens)
+        if text(t,"state") == "done" && text(t,"outcome") == "fail" { issues += 1 }
+        if get(t,"startedAt").as_u64() is .Some(at) { started = .Some(std.num.min(started ?? at,at)) }
+        for at in [num(t,"queuedAt"),num(t,"startedAt"),num(t,"finishedAt"),num(get(t,"attempt"),"progressAt"),num(latest_entry(t,"decisions"),"at")] {
+            updated = std.num.max(updated,at)
+        }
+    }
+    if started is .Some(at) { put(mut out,"startedAt",at) }
+    put(mut out,"tokens",tokens)
+    put(mut out,"issues",issues)
+    put(mut out,"updatedAt",updated)
+    for t in list {
+        if flag(t,"accepted") { accepted += 1 }
+        if has(t,"followUp") { links.push(pick(t,"key title followUp")) }
+        let outcome = text(t,"outcome")
+        if outcome != "pass" { passed = false }
+        let priority: u64 = if outcome == "fail" { 3 } else if text(t,"state") == "blocked" { 2 } else if outcome == "partial" { 1 } else { 0 }
+        if priority > rank || rank == 0 && has(t,"summary") && (!has(latest,"summary") || num(t,"finishedAt") > num(latest,"finishedAt")) {
+            latest = t.clone()
+            rank = priority
+        }
+    }
+    if passed { put(mut out,"outcome","pass") }
+    if rank > 0 && has(latest,"outcome") { put(mut out,"outcome",text(latest,"outcome")) }
+    if has(p,"requests") && text(get(p,"result"),"summary") != "" {
+        put(mut out,"summary",clip(text(get(p,"result"),"summary"),240))
+    } else if has(latest,"question") || has(latest,"summary") {
+        let summary = if has(latest,"question") { text(latest,"question") } else { text(latest,"summary") }
+        put(mut out,"summary",clip(summary,240))
+    }
+    put(mut out,"total",list.len())
+    put(mut out,"accepted",accepted)
+    put(mut out,"questions",questions)
+    put(mut out,"followUps",links)
+    for state in ["done","running","blocked","queued"] {
+        let count: u64 = 0
+        for t in list {
+            let a = get(t,"attempt")
+            if state == "running" {
+                if member_working(a) { count += 1 }
+            } else if text(t,"state") == state || state == "queued" && parked(a) { count += 1 }
+        }
+        put(mut out,state,count)
+    }
+    out
+}
+
+priv fn link(db: ocorchestrator.Db, mut p: std.json.Value) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let list = items(p,"tasks")
+    for t in mut list {
+        if !has(t,"followUp") || has(t,"linkedFinding") { continue }
+        let ref = get(t,"followUp")
+        let id = stored(text(ref,"squadId"))
+        let source = if id == text(p,"poolId") { task(p,text(ref,"key")) } else {
+            let other = load(db,id)?
+            if text(other,"owner") != text(p,"owner") { return "Link a finding from a squad owned by this session" }
+            task(other,text(ref,"key"))
+        }
+        for row in items(source,"history") {
+            if num(row,"attempt") != num(ref,"attempt") { continue }
+            let finding = find(items(get(row,"report"),"findings"),"id",text(ref,"findingId"))
+            if finding.is_null() { break }
+            put(mut t,"linkedFinding",finding)
+            put(mut ref,"squadId",shown(id))
+            put(mut t,"followUp",ref)
+            break
+        }
+        if !has(t,"linkedFinding") { return "Unknown finding in the specified attempt" }
+    }
+    put(mut p,"tasks",list)
+    ""
+}
+
+// A reopened manual assignment loses its verdict but keeps the scope
+// agreed at assignment time. A coordinator owns its own assessment.
+priv fn refresh_manual_records(mut p: std.json.Value) {
+    if has(p,"requests") { return }
+    let members = member_tasks(p)
+    if "done stopped".split(" ").contains(text(p,"state")) { put(mut p,"result",record_result(members)) }
+    else if has(p,"result") { p = omit(p,"result") }
+    let ids: Vec<u64> = []
+    for t in members {
+        if !has(t,"batch") && has(t,"source") { continue }
+        let id = get(t,"batch").as_u64() ?? 1
+        if !ids.contains(id) { ids.push(id) }
+    }
+    let batches: Vec<std.json.Value> = []
+    let saved = items(p,"batches")
+    for id in ids {
+        let batch = pick(p,"authority")
+        put(mut batch,"batch",id)
+        put(mut batch,"outcome",text(p,"goal"))
+        for row in saved {
+            if num(row,"batch") == id { batch = merge(batch,pick(row,"outcome authority")); break }
+        }
+        let group: Vec<std.json.Value> = []
+        let ended = for t in members {
+            if !has(t,"batch") && has(t,"source") || (get(t,"batch").as_u64() ?? 1) != id { continue }
+            if !"done cancelled".split(" ").contains(text(t,"state")) { break false }
+            group.push(t.clone())
+        } else { true }
+        if ended { put(mut batch,"result",record_result(group)) }
+        batches.push(move batch)
+    }
+    put(mut p,"batches",batches)
+}
+
+priv fn finish_wakes(db: ocorchestrator.Db, mut p: std.json.Value, rev: u64) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let id = text(p,"poolId")
+    let owner = text(p,"owner")
+    let squad = shown(id)
+    if ocwatch.has_assignments(db,owner,squad)? {
+        let completed: Vec<ocwatch.Completion> = []
+        let notes = items(p,"outbox")
+        for t in items(p,"tasks") {
+            let summary = task_ending(p,t)
+            if summary.is_empty() { continue }
+            let key = text(t,"key")
+            let pending = false
+            for n in notes { if text(n,"kind") == "question" && text(n,"key") == key { pending = true } }
+            if pending { continue }
+            completed.push(ocwatch.Completion { item:"$squad/$key", summary })
+        }
+        if ocwatch.complete(db,owner,completed,"$squad:$rev")? { forget(mut p,"",true) }
+    }
+    batch_wakes(db,mut p,rev)?
+}
+
+priv fn persist(db: ocorchestrator.Db, mut p: std.json.Value, mut response: Response) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let tasks = items(p,"tasks")
+    name_tasks(mut p,mut tasks)
+    refresh_manual_records(mut p)
+    let rev = num(p,"revision") + 1
+    let id = text(p,"poolId")
+    let owner = text(p,"owner")
+    finish_wakes(db,mut p,rev)?
+    put(mut p,"revision",rev)
+    let summary = projection(p,false)
+    let live = get(p,"outbox").len() > 0 || text(p,"state") != "done" && text(p,"state") != "stopped"
+    db.run("""
+        INSERT INTO pools(id,owner,active,body,summary) VALUES(?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET active=excluded.active,body=excluded.body,summary=excluded.summary
+        WHERE pools.owner=excluded.owner AND json_extract(pools.body,'$.revision')=?
+        """,[.Text(id.clone()),.Text(owner.clone()),.Integer(if live { 1 } else { 0 }),.Text(p.encode()),.Text(summary.encode()),.Integer(rev.to_i64()-1)])?
+    if db.scalar("SELECT changes()")? != 1 { fail .Invalid }
+    // Both web readers rebuild a missing schedule from the authoritative body.
+    // Never leave a stale worker plan visible to scheduling or TEAM.
+    db.run("DELETE FROM pool_schedule WHERE id=?",[.Text(id.clone())])?
+    let change = obj()
+    put(mut change,"owner",owner)
+    put(mut change,"summary",summary)
+    response.changes.push(move change)
+}
+
+priv fn execute(db: ocorchestrator.Db, s: Scope, action: str, input: std.json.Value) -> Response needs { ocorchestrator.Native, Files } fails { ocorchestrator.Error } {
+    if s.pid == 0 || !valid_key(s.nonce) { fail .Invalid }
+    if s.scheduler { return schedule(db,s,action,input)? }
+    let id = stored(text(input,"squadId"))
+    let decision = control(db,s,action,id)?
+    if decision.status != 200 { return error(decision.status,decision.route) }
+    if decision.route == "list" {
+        let list: Vec<std.json.Value> = []
+        for row in db.all("SELECT id,body,summary FROM pools WHERE owner=? ORDER BY rowid DESC",[.Text(s.session.clone())])? {
+            let .Text(key) = row[0] else { continue }
+            let .Text(raw) = row[1] else { continue }
+            if decode_pool(key,s.session,raw) is .Some(pool) {
+                if text(pool,"directory") != s.directory { return error(403,"Squad profile mismatch") }
+                list.push(projection(pool,true))
+            } else if row[2] is .Text(saved) {
+                let summary = json(saved)
+                if text(summary,"poolId") != key || text(summary,"goal") == "" || text(json(raw),"directory") != s.directory { continue }
+                let entry = pick(summary,"goal state revision closedAt outcome summary total accepted questions followUps done running blocked queued issues")
+                put(mut entry,"squadId",shown(key))
+                put(mut entry,"title",pool_name(summary))
+                list.push(move entry)
+            }
+        }
+        return ok(val(list))
+    }
+    let raw = input.get("squad") ?? obj()
+    let p = if decision.route == "create" { obj() } else { load(db,id)? }
+    if decision.route == "duplicate" { return ok(json(r#"{"accepted":true}"#)) }
+    if decision.route == "shared" { return view(db,s,mut p,decision.key,action,raw)? }
+    if decision.route == "report" { return report(db,s,mut p,decision.key,raw)? }
+    if elsewhere(p,s) { return bad("Another running server owns this squad") }
+    let assignments: Vec<ocwatch.Assignment> = []
+    if (action == "squad.create" || action == "squad.enqueue") && get(raw,"tasks").is_array() {
+        let tasks = items(raw,"tasks")
+        for t in mut tasks {
+            if !has(t,"wakeOnDone") { continue }
+            t = omit(t,"wakeOnDone")
+        }
+        put(mut raw,"tasks",tasks)
+    }
+    let before = items(p,"tasks")
+    let resume = action == "squad.resume" && text(p,"state") == "stopped" && !current_request(p).is_null()
+    let batches = get(p,"requests").len()
+    let batch: u64 = 1
+    for t in before { batch = std.num.max(batch,std.num.max(num(t,"batch"),1)+1) }
+    if has(input,"wakeOnDone") && (!s.lead || !(action == "squad.resume" || action == "squad.create" || action == "squad.enqueue")) { return bad("wakeOnDone needs a lead assignment") }
+    let reason = manage(mut p,s,action,raw)
+    if reason != "" { return bad(reason) }
+    if has(p,"requests") && current_request(p).is_null() && text(p,"state") == "running" {
+        let next = pick(p,"goal authority")
+        let issue = add_request(mut p,s,next)
+        if issue != "" { return bad(issue) }
+    }
+    if action == "squad.create" || action == "squad.enqueue" {
+        let list = items(p,"tasks")
+        for t in mut list {
+            if !find(before,"key",text(t,"key")).is_null() || has(p,"requests") && text(t,"key") == "coordinator" { continue }
+            put(mut t,"batch",if has(p,"requests") { num(current_request(p),"batch") } else { batch })
+        }
+        put(mut p,"tasks",list)
+    }
+    if s.lead && (action == "squad.create" || action == "squad.enqueue" || action == "squad.resume") {
+        let choice = ocwatch.finish_choice(input.get("wakeOnDone") ?? .Bool(true)) ?? return bad("Invalid wakeOnDone choice")
+        let added = if has(p,"requests") { get(p,"requests").len() > batches } else { get(p,"tasks").len() > before.len() }
+        if has(p,"requests") { batch = if resume { num(current_request(p),"batch") } else { get(p,"requests").len() } }
+        if (action != "squad.resume" && added || resume) && batch > 0 {
+            put(mut p,"batchWakes",true)
+            if choice != .Bool(false) { assignments.push(ocwatch.Assignment { key:"#$batch", choice }) }
+        }
+    }
+    reconcile_manager(mut p,s)
+    let issue = link(db,mut p)?
+    if issue != "" { return bad(issue) }
+    if !assignments.is_empty() {
+        let conflict = ocwatch.started(db,s.session,shown(text(p,"poolId")),assignments,s.nonce)?
+        if !conflict.is_empty() { return bad(conflict) }
+    }
+    let response = ok(.Null)
+    persist(db,mut p,mut response)?
+    response.body = projection(p,true)
+    response
+}
+
+pub fn apply(db: ocorchestrator.Db, scope: Scope, action: str, input: std.json.Value) -> Response needs { ocorchestrator.Native, Files } fails { ocorchestrator.Error } {
+    let response = db.transaction { tx => try execute(tx,scope,action,input) }?
+    if scope.node == "" && action == "report.send" && response.status == 200 && !response.changes.is_empty() {
+        discard_staged(scope.temp,scope.fence ?? "",input)
+    }
+    response
+}
+
+// For Host.access(.Squad,.Existing) returning None, never a database error.
+pub fn absent(scope: Scope, action: str) -> Response {
+    if scope.scheduler {
+        if !scope.enabled && action != "shutdown" && action != "end" { return error(403,"Squad disabled") }
+        if action == "shutdown" || action == "reconnect" { return ok(json(r#"{"tickets":[],"notes":[]}"#)) }
+        if action == "next" || action == "notice" { return ok(.Null) }
+        if "ack delivered session admitted end".split(" ").contains(action) { return ok(val(false)) }
+        return bad("Unknown scheduler action")
+    }
+    if !scope.enabled || scope.session == "" { return error(403,"A squad needs an enabled control tool and a calling session") }
+    if action == "report.send" || shared(action) { return error(403,denied(action == "report.send").route) }
+    if scope.fence.is_some() { return error(403,"Only the owner can manage this squad") }
+    if action == "squad.list" { return ok(json("[]")) }
+    if management(action) { return error(404,"Squad not found for this owner") }
+    bad("Unknown squad action")
+}

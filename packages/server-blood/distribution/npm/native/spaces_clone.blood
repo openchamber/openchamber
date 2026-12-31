@@ -1,0 +1,78 @@
+namespace core
+
+pub fn guest_host_allowed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = c.method(forge_replace(c, c.arg(0), r"^\[|\]$", "", "g")?, "toLowerCase", [])?
+    if !core.napi.js_truthy(c.env, host)? { return c.boolean(false) }
+    let version = core.napi.js_f64(c.env, c.call(c.arg(1), c.undefined(), [host])?)?
+    if version == 4.0 { return c.boolean(!remote_test(c, host, r"^(?:0|169\.254)\.")?) }
+    if version != 6.0 { return c.boolean(true) }
+    c.boolean(!remote_test(c, host, r"^(?:::$|fe[89ab][0-9a-f]:|::ffff:(?:(?:0|169\.254)\.|(?:a9fe|0{0,2}[0-9a-f]{1,2}):[0-9a-f]{1,4}$))")?)
+}
+
+priv fn guest_ref_valid(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    remote_test(c, value, r"^(?!.*(?:\.\.|//|/$|\.lock$))[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$")?
+}
+
+pub fn guest_ref(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(guest_ref_valid(c, c.arg(0))?)
+}
+
+priv fn guest_ssh(c: Call, raw: u64, parsed: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if remote_test(c, raw, r"[\s\\\x00]")? { return false }
+    let uri = remote_test(c, raw, r"^[Ss][Ss][Hh]://")?
+    let host = c.undefined()
+    let user = c.undefined()
+    let path = c.undefined()
+    if uri {
+        if !core.napi.js_truthy(c.env, parsed)? { return false }
+        for field in ["password", "search", "hash"] {
+            if core.napi.js_truthy(c.env, c.get(parsed, field)?)? { return false }
+        }
+        if core.napi.js_is(c.env, c.get(parsed, "port")?, "0")? { return false }
+        host = c.get(parsed, "hostname")?
+        user = c.get(parsed, "username")?
+        path = c.get(parsed, "pathname")?
+    } else {
+        let hit = c.method(wf_pattern(c, r"^(?:([A-Za-z0-9_][A-Za-z0-9_.-]*)@)?([A-Za-z0-9][A-Za-z0-9._-]*):(.+)$")?, "exec", [raw])?
+        if !core.napi.js_truthy(c.env, hit)? { return false }
+        user = core.napi.js_at(c.env, hit, 1)?
+        host = core.napi.js_at(c.env, hit, 2)?
+        path = core.napi.js_at(c.env, hit, 3)?
+    }
+    let plain = forge_replace(c, host, r"^\[|\]$", "", "g")?
+    if !core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [plain])?)? {
+        if !remote_test(c, host, "^[A-Za-z0-9][A-Za-z0-9._-]*$")? { return false }
+        if !uri && !core.napi.js_truthy(c.env, user)? && !remote_test(c, host, r"\.")? { return false }
+    }
+    if !core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [host])?)? { return false }
+    if core.napi.js_truthy(c.env, user)? && !remote_test(c, user, "^[A-Za-z0-9_][A-Za-z0-9_.-]*$")? { return false }
+    remote_test(c, path, r"^/?[A-Za-z0-9_.~][A-Za-z0-9_./~-]*$")? && !remote_test(c, path, r"(?:^|/)\.\.(?:/|$)")?
+}
+
+pub fn guest_git_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let raw = c.arg(1)
+    let reference = c.undefined()
+    if mode == "install" {
+        let index = core.napi.js_f64(c.env, c.method(raw, "indexOf", [c.string("#")?])?)?
+        if index >= 0.0 {
+            reference = c.method(raw, "slice", [c.number(index+1.0)?])?
+            if !guest_ref_valid(c, reference)? { return c.null() }
+            raw = wf_slice(c, raw, 0.0, index)?
+        }
+        raw = forge_replace(c, raw, "^ssh://", "ssh://", "i")?
+    }
+    let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [raw])?
+    let https = core.napi.js_truthy(c.env, url)? && core.napi.js_is(c.env, c.get(url, "protocol")?, "https:")? &&
+        !core.napi.js_truthy(c.env, c.get(url, "username")?)? && !core.napi.js_truthy(c.env, c.get(url, "password")?)? &&
+        core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [c.get(url, "hostname")?])?)?
+    if mode == "zip" { return c.boolean(https && remote_test(c, c.method(c.get(url, "pathname")?, "toLowerCase", [])?, r"\.zip$")?) }
+    if mode == "https" { return c.boolean(https) }
+    let ssh = !https && guest_ssh(c, raw, url)?
+    if mode == "ssh" { return c.boolean(ssh) }
+    if !ssh && !https { return c.null() }
+    let result = c.object()?
+    c.set(result, "url", raw)?
+    if core.napi.js_truthy(c.env, reference)? { c.set(result, "ref", reference)? }
+    result
+}

@@ -58,12 +58,12 @@ diagnostic build with `--render-probe` and read it with `profile:analyze`
 **Measure a production build.** A development build's render and bundle
 behaviour does not represent what users run.
 
-When launching from an agent inside packaged Desktop, explicitly set
-`OPENCHAMBER_DIST_DIR` to the checkout's `packages/web/dist`. The inherited
-value can point at the installed app's `web-dist`, so rebuilding the checkout
-would leave the browser running the old bundle. Before comparing runs, match
-the loaded module script URL against the checkout's built `index.html`. Bypass
-the service worker and HTTP cache during this check.
+Set `OPENCHAMBER_HMR_BLOOD` to an unpacked package in a private directory
+outside `/tmp`. The profiler uses its server and bundled OpenCode with the
+checkout's `dist` or the UI selected by `--dist`. The profile and UI must
+have no group-writable or world-writable ancestors. Before comparing runs,
+match the loaded module script URL against the built `index.html` with the
+service worker and HTTP cache bypassed.
 
 An authenticated browser run can use a separate server with an isolated
 `HOME` and `OPENCHAMBER_DATA_DIR`, a generated `OPENCHAMBER_UI_PASSWORD`, and
@@ -80,7 +80,7 @@ bun run profile:serve        # isolated server on :4799 with the fixture provide
 
 `build:web` compiles the UI from source; `build:ui` is only the UI
 type-check and adds nothing to the bundle. `profile:serve` keeps its state,
-project directory and seed under `tmp/perf-serve` (`--root`), refuses a busy
+project directory and seed under `.tmp/perf-serve` (`--root`), refuses a busy
 port, checks that it serves the build's main chunk, and stops the server, its
 OpenCode and the fixture provider on Ctrl-C. `--fresh` (and every seed
 restore in `profile:compare` and `scripts/design/shots.mjs`) resets only `state/home` and
@@ -90,14 +90,13 @@ symlinked `state/`, and a `home` or `oc-data` the tool never marked as its own
 name alone does not prove the contents are disposable. A root from before the
 marker existed is refused once: pass a new `--root`, or check the `home` and
 `oc-data` the refusal names and move just those aside. Seeds hold only those two
-directories as well. Pass `--dir tmp/perf-serve/project`
+directories as well. Pass `--dir .tmp/perf-serve/project`
 to the session commands. Every command except `profile:animation` and
 `profile:startup` without `--url` needs a running server.
 
-The isolated Node launcher preloads a checkout's server source resolver when
-it exists, before loading the source CLI. This preserves `.js` specifiers as
-server and CLI folders convert to TypeScript; older comparison checkouts keep
-their original arguments.
+Both sides of a comparison use the same unpacked server. Each serves the
+UI built in its own worktree. The profiler signs in to the local UI and
+uses the session API to create sessions and send prompts.
 
 ## Running An Isolated Copy
 
@@ -112,11 +111,8 @@ maintainer's own app and dev shell, on the same machine.
   inside the desktop app inherits its `OPENCHAMBER_*` variables (UI password,
   dist dir, agent-tool URL and token) and `OPENCODE_PASSWORD`: start copies
   with `env -i HOME USER PATH SHELL TMPDIR` or unset them first. When
-  `~/.opencode/bin/opencode` lags the version the repo needs, run the OpenCode
-  the desktop bundles instead: `bun run --cwd packages/electron prepare:opencode-server`,
-  then `OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR=$PWD/packages/electron/resources/opencode-server`
-  for a server started from `packages/web/server` (the CLI's `serve` still needs a real
-  CLI in `OPENCODE_BINARY`).
+  `~/.opencode/bin/opencode` lags the version the repo needs, unset
+  `OPENCODE_BINARY` to use the package's bundled OpenCode.
 - **Dev server:** from the repo root, after the env is clean,
   `OPENCHAMBER_DATA_DIR=<scratch>/oc-data OPENCHAMBER_HMR_UI_PORT=5391 OPENCHAMBER_HMR_API_PORT=3991 bun run dev`
   in the background; the UI is at `http://127.0.0.1:5391/`. It runs React
@@ -172,17 +168,17 @@ Copy the user's session into `profile:serve`; export only reads their local
 OpenCode database.
 
 1. `opencode session export <ses_id> --standalone > tmp/real/session.json`
-2. Set `info.location.directory` in that JSON to `$PWD/tmp/perf-serve/project`.
-3. From `tmp/perf-serve/project`:
+2. Set `info.location.directory` in that JSON to `$PWD/.tmp/perf-serve/project`.
+3. From `.tmp/perf-serve/project`:
    `HOME=$PWD/../state/home opencode session import ../../real/session.json --standalone`.
    It can answer 409 or Bad Request and still have imported; check with
    `opencode session list` under the same `HOME` and directory.
 
 To stream into it, register the fixture provider in
-`tmp/perf-serve/project/opencode.json` with a large `limit.context` and
+`.tmp/perf-serve/project/opencode.json` with a large `limit.context` and
 `compaction.auto: false`: an imported session usually sits past the fixture's
 context window and gets auto-compacted instead of answered. Then
-`bun run profile:session -- --url http://127.0.0.1:4799 --dir tmp/perf-serve/project --session <id> --model perf/stream-300cps`.
+`bun run profile:session -- --url http://127.0.0.1:4799 --dir .tmp/perf-serve/project --session <id> --model perf/stream-300cps`.
 A hand-driven probe switches the model first with
 `POST /api/session/:id/model` and body `{"model":{"providerID":"perf","id":"stream-300cps"}}`
 (204), because the prompt route ignores a model field. The fixture streams no
@@ -229,7 +225,7 @@ hand-driven probe over CDP, or to measure fully loaded history:
 
 To run the same probe against OpenCode's app on the stand's data, with
 `profile:serve` running (it keeps the fixture provider on 4798), from
-`tmp/perf-serve/project`:
+`.tmp/perf-serve/project`:
 
 ```bash
 HOME=$PWD/../state/home \
@@ -388,7 +384,7 @@ OpenCode work, tool processes and streaming land in the measured processes.
 ## profile:session
 
 Creates a session, opens it in a browser, dispatches a prompt through the
-supported `openchamber session` CLI, and records until the session reports
+UI session API, and records until the session reports
 itself idle. No input is synthesised; the prompt is the only stimulus.
 
 Streaming is judged by responsiveness, not totals, so the report leads with the
@@ -401,7 +397,7 @@ bun run profile:session -- --url http://127.0.0.1:4599 --dir <project directory>
 # What an idle session costs while a different session is active elsewhere:
 bun run profile:session -- --view-session <idle session id> --expand-projects --expand-sessions
 # Several agents at once: the displayed session and three more stream together:
-bun run profile:session -- --url http://127.0.0.1:4799 --dir tmp/perf-serve/project --model perf/agent-20tools-300cps --parallel 4
+bun run profile:session -- --url http://127.0.0.1:4799 --dir .tmp/perf-serve/project --model perf/agent-20tools-300cps --parallel 4
 ```
 
 Measured with `--parallel` (2026-11-13, `--process-cpu-only`, headless, two
@@ -451,10 +447,9 @@ is an OpenAI-compatible provider that always streams the same document, at the
 rate the model name asks for. OpenCode still produces its real event stream.
 
 ```bash
-node scripts/perf/fixture-provider.mjs 4601 &
-OPENCODE_CONFIG_CONTENT="$(node scripts/perf/fixture-provider.mjs 4601 --print-config)" \
-  node <repo>/packages/web/bin/cli.js serve --port 4599 --foreground
-bun run profile:session -- --url http://127.0.0.1:4599 --dir <project directory> --model perf/stream-300cps
+bun run profile:serve -- --port 4599 --fixture-port 4601
+# In a second terminal:
+bun run profile:session -- --url http://127.0.0.1:4599 --dir .tmp/perf-serve/project --model perf/stream-300cps
 ```
 
 Rates from `stream-100cps` to `stream-1200cps` cover hosted models.
@@ -571,7 +566,7 @@ the session went idle: the spike when the finished turn is finalised. The idle
 edge is the first idle status frame for the session on the page's realtime
 WebSocket after a busy one (OpenChamber's `openchamber:session-status`, or
 OpenCode's `session.status` / `session.idle`), timestamped by the
-browser, so the window starts when the page learned the reply ended; the CLI
+browser, so the window starts when the page learned the reply ended; the API
 poll that ends the recording is a second late and is not used. CDP network
 timestamps and trace timestamps share Chrome's monotonic clock; the run checks
 that the busy frame lands after its `perf:stream-start` mark and that the idle
@@ -584,12 +579,9 @@ warning, never as zero. Keep `--tail` at 1 s or more so the window is recorded.
 launching Chrome: the packaged desktop build started with
 `--remote-debugging-port=<port>`. The session opens in the app's own window on
 its own scheme, the window keeps the size the user gave it, and the report says
-it was attached. `--url` still names the OpenChamber server the CLI talks to,
-which for the desktop is the port in `desktopLocalPort` of its settings; run the
-command with `OPENCHAMBER_DATA_DIR` pointing at that app's data directory so the
-CLI reads the same settings. Electron's main process hosts the server, so the
-per-process table lists it once, as `chrome browser`, and the managed OpenCode as
-a server child.
+it was attached. `--url` names the local profile server used for session
+requests. The attached page must use that same server. The process table
+counts shared processes only once.
 
 Launch the build in an isolated home the way `profile:startup` does
 (`HOME`, the `XDG_*` directories, `OPENCHAMBER_DATA_DIR` and
@@ -1064,11 +1056,8 @@ the server module graph costs ~300 ms of main-thread time. A window whose
 first paint is queued behind that import shows at ~600 ms; created on `ready`
 and given the thread until it is on screen, it shows at ~320 ms.
 
-The next known cost: `getLoginShellEnvSnapshot` in
-`packages/web/server/lib/opencode/env-runtime.js` runs `$SHELL -lic 'env -0'`
-synchronously on the Electron main thread during OpenCode bootstrap, although
-Desktop already merged the same probe into `process.env`, so the user's shell
-startup is paid twice.
+These measurements predate the native server. Measure startup again for the
+target Desktop package before attributing time to its server.
 
 ## JSON tree layout regression
 
@@ -1371,12 +1360,12 @@ What it does, in order:
    commits; without `--after` the after side is the working tree: HEAD, plus
    `git diff HEAD --binary`, plus every untracked file that is not ignored.
 2. Creates a worktree per side under `<root>/worktrees` (default root
-   `tmp/perf-compare`), applies the diff and copies the untracked files into
+   `.tmp/perf-compare`), applies the diff and copies the untracked files into
    the after one, and verifies each worktree byte-identical to its source
    before building. A worktree whose source is unchanged since its last build
    is reused; a stale one is removed and recreated. They are ordinary git
    worktrees: `git worktree list` shows them, and
-   `git worktree remove --force tmp/perf-compare/worktrees/<side>` deletes one.
+   `git worktree remove --force .tmp/perf-compare/worktrees/<side>` deletes one.
 3. Runs `bun install` and the web build (`--build diag`: the diagnostic
    build) in each, one at a time under `nice`. Logs go to `<root>/logs`.
 4. Seeds the server state once per root, on the before build, when a scenario
@@ -1475,13 +1464,12 @@ prove which suspect owns the time.
 ### The diagnostic build
 
 `bun run build:web:diag` writes `tmp/web-dist-diag` with the production
-config (`packages/web/vite.diag.config.ts`) minus minification, plus source
+config (`packages/ui/browser/vite.diag.config.ts`) minus minification, plus source
 maps, plus zustand reporting store notifications to the render probe. Serve it
 with `bun run profile:serve -- --dist tmp/web-dist-diag`, or use
 `profile:compare --build diag`. Unminified code runs at a different speed, so
 its timings are never quoted; it answers which function, component and store.
-It is written outside `packages/web` on purpose: the desktop app copies that
-package into its asar, so a build there ships inside the app.
+It is written outside `dist` to keep diagnostic assets out of the packaged UI.
 The build fails when zustand's store source changes shape, rather than
 producing store counts that silently read zero.
 
@@ -1549,8 +1537,8 @@ One rule at a time goes through `--inject-css` on `profile:session`, such as
 ```bash
 bun run profile:serve        # in its own terminal
 for i in 1 2 3 4 5 6; do
-  bun run profile:session -- --url http://127.0.0.1:4799 --dir tmp/perf-serve/project --timing --model perf/stream-300cps --output tmp/ablate/control/stream-$i
-  bun run profile:session -- --url http://127.0.0.1:4799 --dir tmp/perf-serve/project --timing --model perf/stream-300cps --inject-script scripts/perf/ablations/instant-web-animations.js --output tmp/ablate/no-waapi/stream-$i
+  bun run profile:session -- --url http://127.0.0.1:4799 --dir .tmp/perf-serve/project --timing --model perf/stream-300cps --output tmp/ablate/control/stream-$i
+  bun run profile:session -- --url http://127.0.0.1:4799 --dir .tmp/perf-serve/project --timing --model perf/stream-300cps --inject-script scripts/perf/ablations/instant-web-animations.js --output tmp/ablate/no-waapi/stream-$i
 done
 node scripts/perf/compare-runs.mjs tmp/ablate/control tmp/ablate/no-waapi
 ```
@@ -1662,7 +1650,7 @@ The measurement rules are in `.agents/skills/performance-engineering/SKILL.md`, 
 | `process-cpu.mjs` | CPU per process from cumulative counters: Chrome through browser-level `SystemInfo`, the server and its OpenCode child through `ps`. Context switches (wakes) and idle wakeups per process from macOS `top`, read around the measured window. Unresolved processes are reported as missing, never as zero. |
 | `fixture-provider.mjs` | Deterministic OpenAI-compatible provider: one fixed document at a rate chosen by model name. A prompt from `fixture-conversations.mjs` gets that conversation's scripted answer instead. |
 | `fixture-conversations.mjs` | Scripted conversations keyed by prompt, with tool steps OpenCode runs for real, and the scratch project files they edit. `scripts/design/shots.mjs` seeds its sessions from them; no perf scenario sends these prompts. |
-| `seed-long-session.mjs` | Builds a long session (default 120 turns) through the `openchamber session` CLI and the fixture provider's seeding models. |
+| `seed-long-session.mjs` | Builds a long session (default 120 turns) through the UI session API and the fixture provider's seeding models. |
 | `aggregate-runs.mjs` | Median, p95, min and max per metric over repeated single-run captures, excluding runs whose validity flags say they measured nothing. |
 | `network.mjs` | Request and byte accounting over the CDP Network domain, grouped by endpoint pattern, with each request's span (sent, headers, last byte) and queue time on the epoch clock. |
 | `startup-probe.mjs` | Page-side startup recorder: React mounted, splash and overlay gone, composer usable, model picker, and the app's startup trace marks. |

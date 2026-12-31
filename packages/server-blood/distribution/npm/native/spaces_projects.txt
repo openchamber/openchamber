@@ -1,0 +1,6 @@
+spaces.hubRead hub_read call
+spaces.hubResolved hub_resolved call
+spaces.hubDone hub_done call
+spaces.hubSaved hub_saved call
+spaces.hubProjects hub_projects call
+spaces.patch spaces_patch call

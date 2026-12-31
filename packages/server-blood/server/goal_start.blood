@@ -1,0 +1,77 @@
+namespace server
+
+// A goal that begins with a message sent later, from the queue or a schedule.
+priv const GOAL_DISTILL: str = "You distill a large task description into the COMPLETION CRITERIA a progress auditor will judge against.\nReturn ONLY the criteria text — no preamble, no headers, no markdown fences.\nCapture: the end goals, what must exist and work when the task is fully done, and how each major part is verified. Omit implementation steps.\nPreserve verbatim any file paths, commands, and identifiers that define the task.\nStay under 4000 characters.\nWrite in the same language as the task text."
+
+// A text too long for the progress check is reduced to what the check needs.
+// Without an answer ocgoals.Store.create cuts out its middle.
+priv fn goal_fit(config: Access, text: str, model: std.json.Value) -> str needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if action_units(text.trim()) <= 5000 { return text.clone() }
+    let input = std.json.object()
+    input.push("prompt",.Str(text.clone()))
+    input.push("system",.Str(GOAL_DISTILL.clone()))
+    for (key,field) in [("preferredProviderID","providerID"),("preferredModelID","id")] {
+        let value = field_text(model,field)
+        if !value.is_empty() { input.push(key,.Str(value)) }
+    }
+    let settings = assist_settings(config) ?? return text.clone()
+    let (status,result) = model_generate(config,settings,input.finish())
+    let found = field_text(result,"text").trim().clone()
+    if status != 200 || found.is_empty() { text.clone() } else { model_prefix(found,5000) }
+}
+
+// Saves a new active goal while the session rests. The caller's gate says
+// whether its message may still be sent. The same goal is never saved twice, so
+// a repeated delivery neither resets its counters nor undoes a pause.
+priv fn goal_start(config: Access, id: str, goal_id: str, objective: str, budget: Option<u64>) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let lock = work_owner(config) ?? return false
+    defer release_results(move lock)
+    if lock.file.fork_pending || lock.file.quarantined.contains(id) { return false }
+    let row = work_read(config,id)
+    if row.status != 200 { return false }
+    let doc = std.json.Value.parse(row.body) ?? return false
+    if ocgoals.parse(queue_value(doc,"metadata")) is .Some(saved) && saved.id == goal_id { return true }
+    let active = dispatch_active(config) ?? return false
+    if active.get_view(id).is_some() || !dispatch_allowed(config) { return false }
+    let goal = ocgoals.Store.new(config.profile.path).create(id,goal_id,objective,budget,machine_time()) ?? return false
+    let call = ocsession.Call { kind: .Update, id: id.clone(), directory: config.root.clone(),
+        body: "{\"metadata\":${goal_metadata(doc,goal).encode()}}" }
+    work_write(config,call,row.body).status == 204
+}
+
+// The queue may save a goal only where goal_loop carries it on.
+priv fn queue_goal_scope(config: Access) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
+    let scope = config.clone()
+    let pin = fork_root(scope.root)
+    // Another folder has no pin of its own. queue_authorized opened it.
+    if !config.queue_launch.is_empty() { scope.automation_root = pin.clone() }
+    if pin.path.is_empty() || scope.automation_root != pin || !goal_enabled(scope) || !queue_authorized(config) { return .None }
+    scope.session_work_root = pin
+    scope.session_tree_root = Profile {}
+    scope.related_work = true
+    .Some(scope)
+}
+
+// Open while the ticket still holds its message.
+priv layer QueueGoalGate(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ticket: ocqueue.Ticket):
+    DispatchGate needs { std.sys.Fs, std.os.Libc } {
+    fn current() -> bool {
+        fork_root(config.root) == config.session_work_root && work_clean(config.profile.path) && queue_can_send(config,owner,ticket)
+    }
+}
+
+priv fn queue_goal(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ticket: ocqueue.Ticket,
+    goal: std.json.Value, text: str) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let scope = queue_goal_scope(config) ?? return false
+    let session = queue_target(scope,ticket.session) ?? return false
+    let given = field_text(goal,"objective")
+    let id = "queue_${ticket.message_id}"
+    let saved = ocgoals.parse(queue_value(session,"metadata"))
+    let objective = if given.trim().is_empty() { text.clone() } else { given }
+    // Nobody pays twice for the same summary.
+    if !(saved is .Some(g) && g.id == id) { objective = goal_fit(scope,objective,queue_value(session,"model")) }
+    provide { QueueGoalGate(scope,owner,ticket) } {
+        goal_start(scope,ticket.session,id,objective,queue_value(goal,"tokenBudget").as_u64())
+    }
+}

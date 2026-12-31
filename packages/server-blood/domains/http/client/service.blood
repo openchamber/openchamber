@@ -1,0 +1,397 @@
+/// Minimal `http.Client` service seam (three streaming operations plus the buffered batch
+/// [[Client.execute_all]]), issuer-checked linear `BodyHandle`, and convenience helpers
+/// (`execute`, `get`, `post`, `put`, `patch`, `delete`, and `head`, each accepting an optional
+/// trailing [[RequestOptions]]).
+///
+/// Pure and decoupled from `pkg/tls`, `std.sys.Net`, and `std.sys.Clock`: callers depend only
+/// on `needs { http.Client }`.
+namespace http
+
+/// Default maximum bytes requested per `Client.read_body` call inside `Client.execute` (16 KiB).
+pub const CLIENT_READ_CHUNK_BYTES: u64 = 16_384;
+
+/// Default maximum concurrent requests in flight for [[Client.execute_all]] when `max_in_flight == 0`.
+pub const CLIENT_DEFAULT_BATCH_MAX_IN_FLIGHT: u64 = 256u64
+
+/// Default per-host concurrent active connection cap for [[Client.execute_all]] when the reactor's `max_conns_per_host` is `0` (unlimited).
+pub const CLIENT_DEFAULT_BATCH_CONNS_PER_HOST: u64 = 64u64
+
+/// Total response-body ceiling (256 MiB) for one [[Client.execute_all]] batch. Within one transport
+/// call ([[Client.Reactor]], [[Client.Live]], [[ClientFetch]]) it bounds the bodies kept and in
+/// flight. Across all rounds of [[Client.Redirects]] or [[Client.Retry]] it bounds the bodies
+/// returned, `ClientError.Response` bodies included.
+pub const CLIENT_DEFAULT_BATCH_MAX_TOTAL_BYTES: u64 = 268_435_456u64
+
+/// Unforgeable capability bound to one `http.Client` provider instance's non-zero issuer id.
+/// Only [[next_client_issuer]] can mint one.
+@derive(std.Eq, Copy)
+pub struct BodyMintCap {
+    priv issuer: u64,
+}
+
+/// Numeric issuer identifier for diagnostics; cannot be turned back into a [[BodyMintCap]].
+pub fn BodyMintCap.id(cap: BodyMintCap) -> u64 { cap.issuer }
+
+priv fn BodyMintCap.fresh() -> BodyMintCap {
+    let id: u64 = std.sync.next_unique_id()
+    BodyMintCap { issuer: if id == 0u64 { std.sync.next_unique_id() } else { id } }
+}
+
+/// Mints a non-zero, process-unique issuer capability for an `http.Client` provider instance
+/// so a `BodyHandle` opened under one provider cannot be forged, read, or closed under another.
+pub fn next_client_issuer() -> BodyMintCap { BodyMintCap.fresh() }
+
+/// Must-consume handle for an open HTTP response body owned by one `http.Client` provider.
+///
+/// Providers obtain a private [[BodyMintCap]] from [[next_client_issuer]] and construct, inspect,
+/// and consume handles through `BodyHandle.mint`, `BodyHandle.parts`, and `BodyHandle.unpack`.
+pub linear struct BodyHandle {
+    priv issuer: u64,
+    priv slot: u32,
+    priv gen: u32,
+}
+
+/// Constructs a `BodyHandle` stamped with `cap`'s issuer and `(slot, gen)`.
+pub fn BodyHandle.mint(cap: BodyMintCap, slot: u32, gen: u32) -> BodyHandle {
+    BodyHandle { issuer: cap.id(), slot, gen }
+}
+
+/// Borrows `h` and returns `Some((slot, gen))` only when `h` was minted by `cap`.
+pub fn BodyHandle.parts(cap: BodyMintCap, h: BodyHandle) -> Option<(u32, u32)> {
+    if h.issuer == cap.id() { .Some((h.slot, h.gen)) } else { .None }
+}
+
+/// Consumes `h` and returns `Some((slot, gen))` only when `h` was minted by `cap`.
+pub fn BodyHandle.unpack(cap: BodyMintCap, move h: BodyHandle) -> Option<(u32, u32)> {
+    let BodyHandle { issuer, slot, gen } = move h
+    if issuer == cap.id() { .Some((slot, gen)) } else { .None }
+}
+
+/// Response head returned by `Client.open` paired with the must-consume `BodyHandle` for its
+/// response body stream.
+pub linear struct OpenedResponse {
+    pub status: u16,
+    pub headers: ClientHeaders,
+    pub body: BodyHandle,
+}
+
+/// Constructs an `OpenedResponse` from its response head and linear body handle.
+/// Provided because `linear` struct literals are sealed to the type's home namespace.
+pub fn OpenedResponse.new(status: u16, move headers: ClientHeaders, move body: BodyHandle) -> OpenedResponse {
+    OpenedResponse { status, headers, body }
+}
+
+/// Consumes `r` and returns its `(status, headers, body)` components.
+/// Provided because `linear` struct patterns are sealed to the type's home namespace.
+pub fn OpenedResponse.into_parts(move r: OpenedResponse) -> (u16, ClientHeaders, BodyHandle) {
+    match r {
+        OpenedResponse { status, headers, body } => (status, headers, move body),
+    }
+}
+
+/// Whether `r.status` is a 2xx success code (`200..=299`).
+pub fn OpenedResponse.is_ok(r: OpenedResponse) -> bool {
+    r.status >= 200u16 && r.status < 300u16
+}
+
+/// First response header value matching `name` (ASCII case-insensitive), or `None`.
+pub fn OpenedResponse.header(r: OpenedResponse, name: str) -> Option<str> {
+    r.headers.get(name)
+}
+
+/// One chunk yielded by `Client.read_body`.
+///
+/// Named `ClientBodyChunk` (matching the staged `Client*` family in `client/request.blood`)
+/// to avoid colliding with the server streaming enum `http.BodyChunk` in `h1/conn.blood`.
+/// `done` is `true` once end-of-body has been reached (with the final bytes or on an empty chunk).
+@derive(std.Eq)
+pub struct ClientBodyChunk {
+    pub data: Vec<u8> = [],
+    pub done: bool = false,
+}
+
+/// Builds a `ClientError.Request` (`RequestError.BodyRead`) describing a rejected `BodyHandle`
+/// such as a cross-provider issuer mismatch or a stale/closed slot generation.
+pub fn invalid_body_handle_error(method: Method, url: str, detail: str) -> ClientError {
+    ClientError.Request {
+        method,
+        url: url.clone(),
+        kind: RequestError.BodyRead { detail: detail.clone() },
+    }
+}
+
+/// Minimal HTTP client seam: three streaming operations plus the buffered batch `execute_all`.
+///
+/// Every provider stamps its [[BodyMintCap]] onto each `BodyHandle` returned by `open`.
+/// `read_body` MUST verify ownership with `BodyHandle.parts(cap, handle)` and `close_body`
+/// with `BodyHandle.unpack(cap, move handle)` using the provider's [[BodyMintCap]] (and check
+/// that `(slot, gen)` refers to a live slot) before touching state, failing cleanly on mismatch
+/// so a handle opened under one provider can never read from or close another provider's slot.
+///
+/// `Client` is `shareable` so `fork` and `PoolTasks` workers can forward it from enclosing
+/// scopes; providers MUST synchronize concurrent `open`, `read_body`, `close_body`, and
+/// `execute_all` calls across worker tasks.
+pub shareable service Client {
+    /// Sends `req` and returns the response head plus its linear body handle.
+    fn open(req: ClientRequest) -> OpenedResponse fails { ClientError };
+    /// Reads up to `max_bytes` from `handle`'s response body without consuming `handle`.
+    fn read_body(mut handle: BodyHandle, max_bytes: u64) -> ClientBodyChunk fails { ClientError };
+    /// Consumes `handle` and releases its underlying provider slot or connection.
+    fn close_body(move handle: BodyHandle) fails { ClientError };
+    /// Executes every request in `reqs` with at most `max_in_flight` running at once (`0` uses
+    /// [[CLIENT_DEFAULT_BATCH_MAX_IN_FLIGHT]]) and returns one buffered result per request, in
+    /// input order.
+    ///
+    /// Required on every layer, so a wrapper forwards batches instead of silently serializing
+    /// them or letting them bypass its middleware. [[Client.Reactor]] and [[Client.Live]] resolve
+    /// unique non-IP hostnames in parallel before submitting, count each request's `connect_ms`
+    /// and `total_ms` from the start of the batch, cap per-host concurrency and total buffered
+    /// body bytes, and multiplex on the reactor without one task per request.
+    ///
+    /// Bodies are buffered before any middleware sees a response, so [[Client.Redirects]],
+    /// [[Client.Retry]], and [[Client.Cookies]] act only on the headers of responses that fit
+    /// `max_response_bytes` and the batch's byte cap; use `Client.open` to act on an oversized
+    /// response by its headers alone.
+    ///
+    /// [[CLIENT_DEFAULT_BATCH_MAX_TOTAL_BYTES]] bounds the bodies one transport call keeps or has in
+    /// flight, and the bodies [[Client.Redirects]] or [[Client.Retry]] returns across all its rounds.
+    /// Each follow-up round caps every request's `max_response_bytes` to the room left, but the call
+    /// sending it may still buffer up to its own 256 MiB before the excess is discarded. Each such
+    /// layer in a stack can therefore hold at most one extra 256 MiB for a while.
+    ///
+    /// [[Client.Retry]] treats `RequestError.BodyRead` and `TimeoutPhase.Idle` as final.
+    /// `RequestError.Transport` and `TimeoutPhase.Total` can come from before or after the response
+    /// headers in a buffered call, so they follow the same rule as [[execute_with_retry]]: resent only
+    /// for idempotent methods, unless `retry_non_idempotent` is set. Use `Client.open` when a failure
+    /// after the response headers must never cause a resend.
+    fn execute_all(reqs: [ClientRequest], max_in_flight: u64) -> Vec<Result<ClientResponse, ClientError>>;
+}
+
+/// Resolves the `max_in_flight` argument of [[Client.execute_all]].
+priv fn client_normalize_batch_limit(max_in_flight: u64) -> u64 {
+    if max_in_flight == 0u64 { CLIENT_DEFAULT_BATCH_MAX_IN_FLIGHT } else { max_in_flight }
+}
+
+/// Body bytes one [[Client.execute_all]] item may still buffer: `have` so far out of its own
+/// `limit`, while the batch's other items hold `others` out of `batch_max`.
+@derive(Copy)
+pub struct BatchBodyBudget {
+    priv have: u64,
+    priv limit: u64,
+    priv others: u64,
+    priv batch_max: u64,
+}
+
+/// Bytes to ask of the next body read: one past the tighter remaining budget, so overflow is
+/// detected without buffering further, clamped to [[CLIENT_READ_CHUNK_BYTES]].
+pub fn client_batch_next_read(budget: BatchBodyBudget) -> u64 {
+    let item_left: u64 = std.u64.saturating_sub(budget.limit, budget.have)
+    let batch_left: u64 = std.u64.saturating_sub(std.u64.saturating_sub(budget.batch_max, budget.others), budget.have)
+    let left: u64 = std.num.min<u64>(item_left, batch_left)
+    if left < CLIENT_READ_CHUNK_BYTES { left + 1u64 } else { CLIENT_READ_CHUNK_BYTES }
+}
+
+/// The `BodyTooLarge` that buffering `n` more bytes would cause, reporting whichever of the item
+/// or batch ceiling is crossed.
+priv fn client_batch_overflow(budget: BatchBodyBudget, n: u64) -> Option<ResponseError> {
+    let BatchBodyBudget { have, limit, others, batch_max } = budget
+    if have > limit || n > limit - have {
+        return Option.Some(ResponseError.BodyTooLarge { seen: std.u64.saturating_add(have, n), max: limit })
+    }
+    let total: u64 = std.u64.saturating_add(others, have)
+    if total > batch_max || n > batch_max - total {
+        return Option.Some(ResponseError.BodyTooLarge { seen: std.u64.saturating_add(total, n), max: batch_max })
+    }
+    Option.None
+}
+
+/// Appends `data` to one sequential batch item's `out`, or fails with `BodyTooLarge` when it
+/// would cross `req.max_response_bytes` or, with `others` bytes already kept,
+/// [[CLIENT_DEFAULT_BATCH_MAX_TOTAL_BYTES]].
+pub fn client_batch_append(
+    req: ClientRequest,
+    status: u16,
+    headers: ClientHeaders,
+    others: u64,
+    mut out: Vec<u8>,
+    data: [u8],
+) fails { ClientError } {
+    let budget: BatchBodyBudget = client_batch_budget(req, out.len(), others)
+    if client_batch_overflow(budget, data.len()) is .Some(kind) {
+        fail ClientError.Response {
+            method: req.method,
+            url: req.url.clone(),
+            status,
+            headers: headers.clone(),
+            body: [],
+            kind,
+        }
+    }
+    out.push_bytes(data)
+}
+
+/// Builds a [[BatchBodyBudget]] for `req` with `have` bytes buffered and `others` kept by earlier batch items.
+pub fn client_batch_budget(req: ClientRequest, have: u64, others: u64) -> BatchBodyBudget {
+    BatchBodyBudget {
+        have,
+        limit: req.max_response_bytes,
+        others,
+        batch_max: CLIENT_DEFAULT_BATCH_MAX_TOTAL_BYTES,
+    }
+}
+
+/// Drains the `opened` response body into a buffered [[ClientResponse]] for one sequential batch
+/// item, closing `opened`'s body handle and wiping buffers and headers on failure.
+priv fn client_batch_drain_opened(
+    req: ClientRequest,
+    move opened: OpenedResponse,
+    kept_bytes: u64,
+    read_chunk: |u32, u32, u64| -> Result<ClientBodyChunk, ClientError>,
+    close_body: |move BodyHandle| -> (),
+) -> ClientResponse fails { ClientError } {
+    let (status, headers, body): (u16, ClientHeaders, BodyHandle) = OpenedResponse.into_parts(move opened)
+    let slot: u32 = body.slot
+    let gen: u32 = body.gen
+    defer close_body(move body)
+    errdefer client_headers_zeroize(mut headers)
+    let out: Vec<u8> = []
+    errdefer std.crypto.Wipe.wipe_in_place(mut out)
+    loop {
+        let ask: u64 = client_batch_next_read(client_batch_budget(req, out.len(), kept_bytes))
+        let chunk: ClientBodyChunk = match read_chunk(slot, gen, ask) {
+            .Ok(c) => move c,
+            .Err(err) => fail err,
+        }
+        let ClientBodyChunk { data, done } = move chunk
+        defer std.crypto.Wipe.wipe_in_place(mut data)
+        client_batch_append(req, status, headers, kept_bytes, mut out, data.view_of())?
+        if done {
+            break
+        }
+    }
+    ClientResponse {
+        status,
+        headers,
+        body: move out,
+        method: req.method,
+        url: req.url.clone(),
+    }
+}
+
+/// Runs `reqs` one at a time through `run_one`, tracking the bodies kept by earlier items.
+@inline
+priv fn client_batch_run_seq(
+    reqs: [ClientRequest],
+    run_one: |ClientRequest, u64| -> Result<ClientResponse, ClientError>,
+) -> Vec<Result<ClientResponse, ClientError>> {
+    let out: Vec<Result<ClientResponse, ClientError>> = []
+    out.reserve(reqs.len())
+    let kept_bytes: u64 = 0u64
+    for req in reqs {
+        let res: Result<ClientResponse, ClientError> = run_one(req, kept_bytes)
+        if res is .Ok(resp) {
+            kept_bytes += resp.body.len()
+        }
+        out.push(move res)
+    }
+    out
+}
+
+/// Consumes `handle` in cleanup (`defer` / `errdefer`), discarding any secondary close error
+/// so cleanup never masks an earlier failure.
+pub fn Client.close_body_quiet(move handle: BodyHandle) needs { Client } {
+    Client.close_body(move handle) ?? ()
+}
+
+/// Consumes `h` by calling `Client.close_body`.
+pub fn BodyHandle.close(move h: BodyHandle) needs { Client } fails { ClientError } {
+    Client.close_body(move h)?
+}
+
+/// Consumes `h` quietly by calling `Client.close_body_quiet`.
+pub fn BodyHandle.close_quiet(move h: BodyHandle) needs { Client } {
+    Client.close_body_quiet(move h)
+}
+
+/// Discards `r`'s response head and closes its body handle via `Client.close_body`.
+pub fn OpenedResponse.close(move r: OpenedResponse) needs { Client } fails { ClientError } {
+    let OpenedResponse { status: _, headers: _, body } = move r
+    Client.close_body(move body)?
+}
+
+/// Discards `r`'s response head and closes its body handle quietly via `Client.close_body_quiet`.
+pub fn OpenedResponse.close_quiet(move r: OpenedResponse) needs { Client } {
+    let OpenedResponse { status: _, headers: _, body } = move r
+    Client.close_body_quiet(move body)
+}
+
+/// Sends `req`, buffers the entire response body up to `req.max_response_bytes`, and always
+/// closes the underlying `BodyHandle` on normal return or failure.
+///
+/// Fails with `ClientError.Response` (`ResponseError.BodyTooLarge`) if the response body
+/// exceeds `req.max_response_bytes`.
+pub fn Client.execute(req: ClientRequest) -> ClientResponse needs { Client } fails { ClientError } {
+    provide { Call.FromClient } {
+        Call.execute(req)?
+    }
+}
+
+priv fn client_execute_with(
+    method: Method,
+    url: str,
+    move body: ClientBody,
+    options: RequestOptions,
+) -> ClientResponse needs { Client } fails { ClientError } {
+    let req0: ClientRequest = ClientRequest {
+        method,
+        url: url.clone(),
+        body,
+    }
+    let req: ClientRequest = try {
+        req0.with_options(options)?
+    } catch {
+        err => fail ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.InvalidHeader { err },
+        },
+    }
+    defer client_request_zeroize(mut req)
+    Client.execute(req)?
+}
+
+/// Sends a buffered `GET` request to `url` with optional `options` applied, mapping
+/// [[InvalidHeader]] into `ClientError.Request` (`RequestError.InvalidHeader`).
+pub fn Client.get(url: str, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError } {
+    client_execute_with(Method.Get, url, ClientBody.Empty, options)?
+}
+
+/// Sends a buffered `POST` request with `body` to `url` with optional `options` applied, mapping
+/// [[InvalidHeader]] into `ClientError.Request` (`RequestError.InvalidHeader`).
+pub fn Client.post(url: str, move body: ClientBody, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError } {
+    client_execute_with(Method.Post, url, move body, options)?
+}
+
+/// Sends a buffered `PUT` request with `body` to `url` with optional `options` applied, mapping
+/// [[InvalidHeader]] into `ClientError.Request` (`RequestError.InvalidHeader`).
+pub fn Client.put(url: str, move body: ClientBody, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError } {
+    client_execute_with(Method.Put, url, move body, options)?
+}
+
+/// Sends a buffered `PATCH` request with `body` to `url` with optional `options` applied, mapping
+/// [[InvalidHeader]] into `ClientError.Request` (`RequestError.InvalidHeader`).
+pub fn Client.patch(url: str, move body: ClientBody, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError } {
+    client_execute_with(Method.Patch, url, move body, options)?
+}
+
+/// Sends a buffered `DELETE` request to `url` with optional `options` applied, mapping
+/// [[InvalidHeader]] into `ClientError.Request` (`RequestError.InvalidHeader`).
+pub fn Client.delete(url: str, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError } {
+    client_execute_with(Method.Delete, url, ClientBody.Empty, options)?
+}
+
+/// Sends a buffered `HEAD` request to `url` with optional `options` applied, mapping
+/// [[InvalidHeader]] into `ClientError.Request` (`RequestError.InvalidHeader`).
+pub fn Client.head(url: str, options: RequestOptions = RequestOptions {}) -> ClientResponse needs { Client } fails { ClientError } {
+    client_execute_with(Method.Head, url, ClientBody.Empty, options)?
+}

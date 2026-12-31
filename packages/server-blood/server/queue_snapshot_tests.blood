@@ -1,0 +1,148 @@
+namespace server
+
+priv layer QueueApp(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>): http.App
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/message-queue", 110)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        match queue_api(req, config, owner) { .Reply(answer) => answer, _ => problem(500, "Unexpected") }
+    }
+}
+
+// The wall clock of a server started after another one stopped.
+priv layer QueueLater(at: u64): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: at.to_i64() * 1000000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { std.sys.Clock.zone_offset(t)? }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
+}
+
+priv fn queue_scope(config: Access, root: str) -> Access { queue_project(project_scoped(config, root)) }
+
+// One saved message for a folder, written as a running server writes it.
+priv fn queue_saved(config: Access, root: str, id: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let scope = queue_scope(config, root)
+    let q = queue_load(scope)
+    let doc = std.json.Value.parse("{\"version\":1,\"revision\":2,\"sessions\":{\"$id\":{\"directory\":\"$root\",\"items\":[{\"id\":\"item-$id\",\"text\":\"later\",\"sendConfig\":{\"providerID\":\"p\",\"modelID\":\"m\"}}]}}}") ?? return false
+    let next = q.queue.clone()
+    queue_import(mut next, root, doc) == .Some(true) && queue_commit_run(mut q, scope, move next, id, 0)
+}
+
+priv fn queue_seen(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, token: str) -> (u64, Vec<str>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.test.Asserts } {
+    let res = provide { QueueApp(config, owner) } {
+        http.call_req(http.TestReq.get("/api/message-queue").host("localhost:4321").bearer(token))
+    }
+    assert res.status == 200
+    let doc = std.json.Value.parse_bytes(res.body) ?? .Null
+    let ids: Vec<str> = []
+    let sessions = queue_value(doc, "sessions")
+    for i in 0..sessions.len() {
+        if sessions.at_view(i) is .Some(row) {
+            assert queue_value(row, "items").len() > 0
+            ids.push(field_text(row, "sessionId"))
+        }
+    }
+    ids.sort()
+    (durable_number(doc, "revision"), ids)
+}
+
+// The revision that reaches clients when the queue of one folder changes.
+priv fn queue_next(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, root: str, id: str) -> u64
+    needs { std.sys.Fs, std.os.Libc } {
+    let scope = queue_scope(config, root)
+    owner.with_mutex { mut q =>
+        let _ = queue_in(mut q, scope) { mut child => queue_commit_run(mut child, scope, child.queue.clone(), id, 0) }
+        let frames = queue_drain(mut q, config)
+        if frames.is_empty() { return 0 }
+        let event = std.json.Value.parse(frames[frames.len() - 1]) ?? .Null
+        let data = queue_value(event, "properties")
+        if field_text(queue_value(data, "session"), "sessionId") != id { return 0 }
+        durable_number(data, "revision")
+    }
+}
+
+test "one snapshot holds every confirmed project and never outranks its next change" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        provide { std.sys.Env.Fixed(move env) } {
+            let home = std.r#test.TempDir.with_prefix("queue-profile")?
+            defer home.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+            std.sys.Fs.rename(home.path(), path)?
+            defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+            let projects = std.r#test.TempDir.with_prefix("queue-projects")?
+            defer projects.close_quiet()
+            let root = projects.join("a")?
+            let second = projects.join("b")?
+            let third = projects.join("c")?
+            for folder in [root.clone(), second.clone(), third.clone()] { std.sys.Fs.make_dir_all(folder)? }
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(), 0o700)?
+            let .Some(own) = folder_pin(path) else { assert false; return }
+            let .Some(pin_b) = folder_pin(second) else { assert false; return }
+            let .Some(pin_c) = folder_pin(third) else { assert false; return }
+            let config = Access { port: 4321, token: TEST_TOKEN, root: root.clone(), upstream: 0, profile: profile(path, root) }
+            config.durable.home = path.clone()
+            let only_b = std.json.encode(ProjectGrants { profile: own.clone(), projects: [pin_b.clone()] })
+            let both = std.json.encode(ProjectGrants { profile: own.clone(), projects: [pin_b, pin_c.clone()] })
+            assert project_save(dir, only_b)
+            assert queue_saved(config, second, "ses_b") && queue_saved(config, third, "ses_c")
+
+            let last: u64 = 0
+            {
+                let owner = std.sync.Shared.new_mutex(queue_init(config))
+                defer owner.release_mutex()
+                // The launch folder changes more often than any other.
+                owner.with_mutex { mut q => q.visible_revision += 5000 }
+                let (first, ids) = queue_seen(config, owner, TEST_TOKEN)
+                assert ids == ["ses_b"]
+                assert queue_next(config, owner, second, "ses_b") > first
+
+                // A project confirmed while the server runs brings its saved messages.
+                assert project_save(dir, both)
+                let (added, more) = queue_seen(config, owner, TEST_TOKEN)
+                assert more == ["ses_b", "ses_c"] && added > first
+                assert queue_next(config, owner, third, "ses_c") > added
+                assert queue_next(config, owner, second, "ses_b") > added
+
+                // A paired computer keeps seeing the launch folder alone.
+                let (_, paired) = queue_seen(config, owner, "oc_client_paired")
+                assert paired.is_empty()
+
+                // A withdrawn project disappears, and its messages stay saved.
+                assert project_save(dir, std.json.encode(ProjectGrants { profile: own, projects: [pin_c] }))
+                let (_, left) = queue_seen(config, owner, TEST_TOKEN)
+                assert left == ["ses_c"]
+                assert queue_next(config, owner, second, "ses_b") == 0
+                assert project_save(dir, both)
+                let (end, back) = queue_seen(config, owner, TEST_TOKEN)
+                assert back == ["ses_b", "ses_c"]
+                last = end
+            }
+            // Real servers start seconds apart, so the next one starts past the changes above.
+            provide { QueueLater(last + 1000) } {
+                let again = std.sync.Shared.new_mutex(queue_init(config))
+                defer again.release_mutex()
+                let (revision, ids) = queue_seen(config, again, TEST_TOKEN)
+                assert ids == ["ses_b", "ses_c"] && revision > last
+                assert queue_next(config, again, second, "ses_b") > revision
+
+                std.sys.write_text(queue_path(queue_scope(config, third)), "broken")?
+                let partial = std.sync.Shared.new_mutex(queue_init(config))
+                defer partial.release_mutex()
+                let (_, readable) = queue_seen(config, partial, TEST_TOKEN)
+                assert readable == ["ses_b"]
+            }
+        }
+    }
+}
+
+test "a scheduled run and a message for the same chat share one snapshot entry" {
+    let run = std.json.Value.parse(r#"{"sessionId":"ses_b","directory":"/b","items":[{"id":"run"}],"sendingId":null}"#)?
+    let own = std.json.Value.parse(r#"{"sessionId":"ses_b","directory":"/b","items":[{"id":"tail"}],"sendingId":"tail"}"#)?
+    assert std.json.encode(queue_joined(run, own)) == r#"{"sessionId":"ses_b","directory":"/b","items":[{"id":"run"},{"id":"tail"}],"sendingId":"tail"}"#
+}

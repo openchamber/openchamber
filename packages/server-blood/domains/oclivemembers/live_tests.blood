@@ -1,0 +1,28 @@
+namespace oclivemembers
+
+priv layer LocalMembers(keys: Members): Source {
+    fn lease() -> Option<Owner> {
+        .Some(Owner { account: "account", device: "local", epoch: 1, expires_ms: std.u64.MAX })
+    }
+    fn members(_account: str) -> Option<Members> { .Some(keys.clone()) }
+    fn binding() -> Option<Binding> {
+        .Some(Binding { generation: "one", machine: "machine", runtime: "runtime", space: "" })
+    }
+}
+
+test "membership excludes revoked devices and requires one active local owner" {
+    provide { std.sys.Host } {
+        let keys = Members { device: "local", head: "head", devices: [
+            Device { id: "local", revoked: false }, Device { id: "old", revoked: true },
+        ] }
+        provide { LocalMembers(keys), Adapter } {
+            let .Some(live) = ocprincipal.Host.current("account") else { assert false; return }
+            assert live.devices == ["local"]
+            assert ocprincipal.Host.current("different").is_none()
+        }
+        keys.devices.push(Device { id: "local", revoked: true })
+        provide { LocalMembers(keys), Adapter } { assert ocprincipal.Host.current("account").is_none() }
+        keys.devices = [Device { id: "local", revoked: true }]
+        provide { LocalMembers(keys), Adapter } { assert ocprincipal.Host.current("account").is_none() }
+    }
+}

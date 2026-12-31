@@ -1,0 +1,10 @@
+namespace server
+
+test "a pending Core retry gets ten minutes from its scheduled time" {
+    let rows = std.json.Value.parse(r#"[{"type":"assistant","time":{"created":100},"content":[],"retry":{"attempt":1,"at":720100,"error":{"message":"rate limited"}}}]"#)?
+    assert(ocsquad.unanswered("ses_child",rows,100,720100).is_null())
+    assert(ocsquad.unanswered("ses_child",rows,100,1320099).is_null())
+    let stall = ocsquad.unanswered("ses_child",rows,100,1320100)
+    assert(field_text(stall,"error") == "rate limited")
+    assert(ocsquad.stall_reason(stall) == "model provider did not answer (1970-01-01T00:00:00.100Z to 1970-01-01T00:22:00.100Z): rate limited")
+}

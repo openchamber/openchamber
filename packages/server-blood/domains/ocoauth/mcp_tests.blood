@@ -1,0 +1,110 @@
+namespace ocoauth
+
+priv fn routing() -> Routing {
+    Routing {
+        assignment: Assignment { name: "test", redirect: "https://example.invalid/api/mcp/oauth/test/callback", port: 4321 },
+        written: true, deadline_ms: 8000,
+    }
+}
+
+priv fn server() -> Server {
+    Server { directory: .Some("/a"), name: "test", integration: "mcp_test" }
+}
+
+priv fn upstream(state: str) -> str {
+    "{\"attemptID\":\"id\",\"url\":\"https://example.invalid/?redirect_uri=${routing().assignment.redirect}&state=$state\"}"
+}
+
+test "MCP lookup precedes config and only owned assignments can override custom redirects" {
+    assert lookup(200, "{\"data\":{\"name\":\"test\",\"metadata\":{\"source\":\"mcp\"}}}") is .Named("test")
+    assert lookup(200, "{\"name\":\"wrong\",\"metadata\":{\"source\":\"provider\"}}") is .Forward
+    assert lookup(200, "bad json") is .Failure
+    let c = Config { remote: true, enabled: true }
+    let ctx = Context { local: true, relay: false, origin: .LocalOrAbsent }
+    assert plan("test", c, ctx)? is .Forward
+    ctx.origin = .Https
+    assert plan("test", c, ctx)? is .Prepare
+    ctx.origin = .Http
+    assert plan("test", c, ctx)? is .PasteOrPrepare
+    ctx.relay = true
+    assert plan("test", c, ctx)? is .PasteRelay
+    ctx.local = false
+    assert plan("test", c, ctx)? is .PasteRemote
+    c.port = 4321
+    c.redirect = routing().assignment.redirect
+    assert plan("test", c, ctx)? is .Forward
+    c.assignment = .Some(routing().assignment)
+    assert plan("other", c, ctx)? is .Forward
+    assert plan("test", c, ctx)? is .PasteRemote
+    ctx.local = true
+    assert plan("test", c, ctx)? is .Track
+    c.enabled = false
+    assert plan("test", c, ctx)? is .Forward
+    ctx.round = 3
+    assert (try plan("test", c, ctx)) is .Err(.Changing)
+    ctx.named_invalid = true
+    assert (try plan("test", c, ctx)) is .Err(.BadRequest)
+}
+
+test "MCP retries cancel stale attempts and paste-only refuses unsupported listeners" {
+    let r = Registry.new()
+    let body = upstream("x")
+    let fallback = paste(.PasteOrPrepare, 200, body)?
+    assert fallback.next is .Prepare && fallback.cancel == .Some("id")
+    assert paste(.PasteRemote, 200, body)?.next is .Refuse(400)
+    assert paste(.PasteRelay, 200, "{\"data\":{\"paste\":true}}")?.next is .Accepted
+    assert r.track(server(), routing(), 409, "", 2)?.next is .Retry
+    assert r.track(server(), routing(), 409, "", 8000)?.next is .Upstream
+    let wrong = body.replace("test/callback", "other/callback")
+    let retry = r.track(server(), routing(), 200, wrong, 3)?
+    assert retry.cancel == .Some("id") && retry.next is .Retry
+    assert r.track(server(), routing(), 200, wrong, 8000)?.next is .Refuse(503)
+    assert r.track(server(), routing(), 200, upstream(""), 4)?.next is .Refuse(502)
+    assert r.ports().is_empty()
+}
+
+test "MCP cancels missing redirects before retry and at timeout" {
+    let r = Registry.new()
+    let urls: Vec<str> = ["https://example.invalid/authorize", "https://example.invalid/authorize#fragment?state=s", "https://example.invalid/authorize?"]
+    for url in urls {
+        let body = "{\"data\":{\"url\":\"$url\",\"attemptID\":\"attempt\"}}"
+        let retry = r.track(server(), routing(), 200, body, 1)?
+        assert retry.cancel == .Some("attempt") && retry.next is .Retry
+        let expired = r.track(server(), routing(), 200, body, 9000)?
+        assert expired.cancel == .Some("attempt") && expired.next is .Refuse(503)
+    }
+    assert (try r.track(server(), routing(), 200, "{\"url\":\"invalid\"}", 1)) is .Err(.Unreachable)
+    assert r.ports().is_empty()
+}
+
+test "MCP claims once by name and state, retaining only allowed query values" {
+    let r = Registry.new()
+    assert r.track(server(), routing(), 200, upstream("s"), 10)?.next is .Accepted
+    assert (try r.callback("other", "state=s", 12)) is .Err(.InvalidCallback)
+    assert (try r.callback("test", "code=1", 12)) is .Err(.InvalidCallback)
+    let target = r.callback("test", "state=s&extra=drop&code=a%26b&code=%2B&iss=one%20two", 12)?
+    assert target == "http://127.0.0.1:4321/api/mcp/oauth/test/callback?code=a%26b&code=%2B&state=s&iss=one+two"
+    assert (try r.callback("test", "state=s", 12)) is .Err(.InvalidCallback)
+    let _ = r.track(server(), routing(), 200, upstream("t"), 10)?
+    assert r.callback("test", "error=denied&state=t", 12)?.ends_with("?state=t&error=denied")
+}
+
+test "supersession is project-specific, DELETE forgets all MCP bindings with that ID" {
+    let r = Registry.new()
+    let other = server()
+    other.directory = .Some("/b")
+    let _ = r.track(server(), routing(), 200, upstream("s"), 1)?
+    let _ = r.track(other, routing(), 200, upstream("t"), 2)?
+    let old = r.supersede(server(), 3)
+    assert old.len() == 1 && old[0].id == "id" && old[0].integration == "mcp_test"
+    assert (try r.callback("test", "state=s", 4)) is .Err(.InvalidCallback)
+    assert r.ports().len() == 1
+    let _ = r.track(server(), routing(), 200, upstream("u"), 5)?
+    r.cancel(hub(), "id")
+    assert r.ports().is_empty()
+    let _ = r.track(server(), routing(), 200, upstream("v"), 6)?
+    assert (try r.callback("test", "state=v", 600006)) is .Err(.InvalidCallback)
+    let expired = upstream("w").replace("{", "{\"time\":{\"expires\":-1},")
+    let _ = r.track(server(), routing(), 200, expired, 7)?
+    assert (try r.callback("test", "state=w", 8)) is .Err(.InvalidCallback)
+}

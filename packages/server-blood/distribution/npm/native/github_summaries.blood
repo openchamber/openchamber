@@ -1,0 +1,214 @@
+namespace core
+
+pub fn gh_fetch_summaries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let frame = c.object()?
+    c.set(frame, "protocol", c.arg(0))?
+    c.set(frame, "client", c.get(input, "octokit")?)?
+    c.set(frame, "details", c.get(input, "details")?)?
+    let result = c.object()?
+    let entries: Vec<u64> = []
+    for key in ["refs", "issueRefs", "discussionRefs"] {
+        let kind = if key == "refs" { "pullRequest" } else if key == "issueRefs" { "issue" } else { "discussion" }
+        let group = if key == "refs" { "summaries" } else { "${kind}Summaries" }
+        let rows = core.napi.js_list(c.env, [])?
+        c.set(result, group, rows)?
+        for item in gh_values(c, c.get(input, key)?)? {
+            let entry = c.object()?
+            c.set(entry, "kind", c.string(kind)?)?
+            c.set(entry, "ref", if key == "refs" { gh_identity(c, item)? } else { item })?
+            c.set(entry, "rows", rows)?
+            entries.push(entry)
+        }
+    }
+    c.set(frame, "entries", core.napi.js_list(c.env, entries)?)?
+    c.set(frame, "result", result)?
+    gh_next_summaries(c, frame, 0)?
+}
+
+priv fn gh_next_summaries(c: Call, frame: u64, start: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.get(frame, "entries")?
+    if start >= core.napi.js_len(c.env, entries)?.to_u64() { return c.get(frame, "result")? }
+    let end = start + 25
+    c.set(frame, "next", core.napi.js_bigint(c.env, end)?)?
+    c.set(frame, "chunk", c.method(entries, "slice", [c.number(start.to_f64())?, c.number(end.to_f64())?])?)?
+    gh_summary_query(c, frame, true)?
+}
+
+priv fn gh_summary_query(c: Call, frame: u64, removal: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = gh_values(c, c.get(frame, "chunk")?)?
+    let protocol = c.get(frame, "protocol")?
+    let variables = c.object()?
+    let declarations: Vec<str> = []
+    let selections: Vec<str> = []
+    let kinds = Set.new<str>()
+    let retry = false
+    for i in 0..entries.len() {
+        let item = c.get(entries[i], "ref")?
+        let kind = c.text(c.get(entries[i], "kind")?)?
+        c.set(variables, "o$i", c.get(item, "owner")?)?
+        c.set(variables, "n$i", c.get(item, "repo")?)?
+        c.set(variables, "p$i", c.get(item, "number")?)?
+        declarations.push("$$o$i: String!, $$n$i: String!, $$p$i: Int!")
+        let fragment = if kind == "issue" { "IssueSummary" } else if kind == "discussion" { "DiscussionSummary" } else { "PrSummary" }
+        let field = "${kind}(number: $$p$i) { ...$fragment }"
+        if removal && kind == "pullRequest" && core.napi.js_is_true(c.env, c.get(item, "queueRemoval")?)? {
+            let fields = c.text(c.get(protocol, "QUEUE_REMOVAL_FIELDS")?)?
+            field.push(" queueRemoval: pullRequest(number: $$p$i) {$fields}")
+            retry = true
+        }
+        selections.push("a$i: repository(owner: $$o$i, name: $$n$i) { $field }")
+        let _ = kinds.insert(move kind)
+    }
+    let query = "query(${std.text.join(declarations, ", ")}) {\n${std.text.join(selections, "\n")}\n}"
+    if kinds.contains("pullRequest") {
+        let fields = c.text(c.get(protocol, "SUMMARY_FIELDS")?)?
+        if gh_truth(c, c.get(frame, "details")?)? { fields.push(c.text(c.get(protocol, "ACTIVITY_FIELDS")?)?) }
+        query.push("\nfragment PrSummary on PullRequest {$fields}")
+    }
+    if kinds.contains("issue") { query.push("\nfragment IssueSummary on Issue {${c.text(c.get(protocol, "ISSUE_FIELDS")?)?}}") }
+    if kinds.contains("discussion") { query.push("\nfragment DiscussionSummary on Discussion {${c.text(c.get(protocol, "DISCUSSION_FIELDS")?)?}}") }
+    c.set(frame, "retry", c.boolean(retry))?
+    let args = [c.string(query)?, variables]
+    let client = c.get(frame, "client")?
+    gh_await(c, try c.method(client, "graphql", args), frame, "github.summaryPage", "github.summaryError")?
+}
+
+pub fn gh_summary_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    if gh_truth(c, gh_graphql_limit(c)?)? { core.napi.js_throw(c.env, error)? }
+    let data = gh_field(c, error, "data")?
+    let errors = gh_field(c, error, "errors")?
+    if gh_truth(c, data)? {
+        let schema = gh_path(c, c.receiver(), ["protocol", "path"])?
+        let entries: Vec<u64> = if gh_array(c, errors)? && core.napi.js_len(c.env, errors)? > 0 { gh_values(c, errors)? } else { [error] }
+        let paths: Vec<u64> = []
+        for entry in entries { paths.push(c.method(schema, "parse", [gh_field(c, entry, "path")?])?) }
+        return gh_process_summaries(c, data, paths)?
+    }
+    let status = gh_field(c, error, "status")?
+    if gh_truth(c, c.get(c.receiver(), "retry")?)? && (gh_array(c, errors)? || core.napi.js_same(c.env, status, c.number(502.0)?)? || core.napi.js_same(c.env, status, c.number(504.0)?)?) {
+        return gh_summary_query(c, c.receiver(), false)?
+    }
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+pub fn gh_summary_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_process_summaries(c, c.arg(0), [])? }
+
+priv fn gh_process_summaries(c: Call, input: u64, paths: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let protocol = c.get(frame, "protocol")?
+    let data = c.method(c.get(protocol, "graphqlAliasesSchema")?, "parse", [input])?
+    let entries = gh_values(c, c.get(frame, "chunk")?)?
+    for i in 0..entries.len() {
+        let alias = "a$i"
+        let repo = c.get(data, alias)?
+        let kind = c.text(c.get(entries[i], "kind")?)?
+        let item = c.get(entries[i], "ref")?
+        let node = gh_parsed(c, c.get(protocol, kind)?, gh_field(c, repo, kind)?)?
+        if gh_missing(c, node)? || !core.napi.js_same(c.env, c.get(node, "number")?, c.get(item, "number")?)? { continue }
+        let row = c.object()?
+        gh_copy(c, row, item, ["owner", "repo", "number"])?
+        if kind == "pullRequest" {
+            gh_pull_summary(c, row, node)?
+            let parsed = gh_parsed(c, c.get(protocol, "queueRemoval")?, c.get(repo, "queueRemoval")?)?
+            if !gh_missing(c, parsed)? {
+                let event = gh_path(c, parsed, ["timelineItems", "nodes", "0"])?
+                let latest = gh_removal(c, event, alias, paths)?
+                if gh_defined(c, latest)? { c.set(row, "latestQueueRemoval", latest)? }
+            }
+        } else {
+            c.set(row, "title", c.get(node, "title")?)?
+            if kind == "discussion" {
+                c.set(row, "state", gh_discussion(c, node)?)?
+                c.set(row, "answered", c.get(node, "isAnswered")?)?
+            } else {
+                let reason = c.get(node, "stateReason")?
+                let state = if core.napi.js_is(c.env, c.get(node, "state")?, "OPEN")? { "open" }
+                    else if core.napi.js_is(c.env, reason, "DUPLICATE")? { "duplicate" }
+                    else if core.napi.js_is(c.env, reason, "NOT_PLANNED")? { "not_planned" }
+                    else { "completed" }
+                c.set(row, "state", c.string(state)?)?
+            }
+        }
+        let _ = c.method(c.get(entries[i], "rows")?, "push", [row])?
+    }
+    gh_next_summaries(c, frame, core.napi.js_u64(c.env, c.get(frame, "next")?)? ?? 0)?
+}
+
+priv fn gh_removal(c: Call, event: u64, alias: str, paths: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reason = true
+    for path in paths {
+        if core.napi.js_len(c.env, path)? == 0 {
+            if gh_missing(c, event)? { return c.undefined() }
+            continue
+        }
+        if !core.napi.js_is(c.env, core.napi.js_at(c.env, path, 0)?, alias)? { continue }
+        let pull = core.napi.js_at(c.env, path, 1)?
+        let field = core.napi.js_at(c.env, path, 2)?
+        if gh_defined(c, pull)? && !core.napi.js_is(c.env, pull, "queueRemoval")? { continue }
+        if gh_defined(c, field)? && !core.napi.js_is(c.env, field, "timelineItems")? { continue }
+        if gh_missing(c, event)? || !core.napi.js_is(c.env, core.napi.js_at(c.env, path, 3)?, "nodes")? || !core.napi.js_same(c.env, core.napi.js_at(c.env, path, 4)?, c.number(0.0)?)? || !core.napi.js_is(c.env, core.napi.js_at(c.env, path, 5)?, "reason")? { return c.undefined() }
+        reason = false
+    }
+    if gh_missing(c, event)? { return c.null() }
+    let out = c.object()?
+    gh_copy(c, out, event, ["id", "createdAt"])?
+    if reason && gh_defined(c, c.get(event, "reason")?)? { c.set(out, "reason", c.get(event, "reason")?)? }
+    out
+}
+
+priv fn gh_pull_summary(c: Call, row: u64, node: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = gh_lower(c, c.get(node, "state")?)?
+    c.set(row, "state", c.string(state)?)?
+    c.set(row, "draft", c.get(node, "isDraft")?)?
+    c.set(row, "title", c.get(node, "title")?)?
+    c.set(row, "headSha", c.get(node, "headRefOid")?)?
+    c.set(row, "base", c.get(node, "baseRefName")?)?
+    let merge = c.get(node, "mergeable")?
+    let allowed = if core.napi.js_is(c.env, merge, "MERGEABLE")? { c.boolean(true) }
+        else if core.napi.js_is(c.env, merge, "CONFLICTING")? { c.boolean(false) } else { c.null() }
+    c.set(row, "mergeable", allowed)?
+    let status = c.get(node, "mergeStateStatus")?
+    c.set(row, "mergeableState", if gh_truth(c, status)? { c.method(status, "toLowerCase", [])? } else { c.null() })?
+    c.set(row, "isInMergeQueue", c.boolean(gh_truth(c, c.get(node, "isInMergeQueue")?)?))?
+    for key in ["mergeQueueEntry", "autoMergeRequest"] { c.set(row, key, gh_or_null(c, c.get(node, key)?)?)? }
+    let contexts = gh_path(c, node, ["commits", "nodes", "0", "commit", "statusCheckRollup", "contexts", "nodes"])?
+    let deps = c.get(c.receiver(), "protocol")?
+    c.set(row, "checks", if state == "open" { gh_check_contexts(c, deps, contexts, false, false)? } else { c.null() })?
+    gh_optional(c, row, "head", c.get(node, "headRefName")?)?
+    let repo = c.get(node, "headRepository")?
+    if gh_truth(c, repo)? { c.set(row, "headRepository", c.get(repo, "nameWithOwner")?)? }
+    let comments = gh_path(c, node, ["comments", "totalCount"])?
+    let reviews = gh_path(c, node, ["reviews", "totalCount"])?
+    if gh_defined(c, comments)? && gh_defined(c, reviews)? {
+        c.set(row, "activity", c.number(core.napi.js_f64(c.env, comments)? + core.napi.js_f64(c.env, reviews)?)?)?
+    }
+    if gh_truth(c, c.get(c.receiver(), "details")?)? {
+        c.set(row, "failedChecks", if state == "open" { gh_check_contexts(c, deps, contexts, true, true)? } else { core.napi.js_list(c.env, [])? })?
+        let activity: Vec<u64> = []
+        for key in ["recentComments", "recentReviews"] {
+            let time = if key == "recentComments" { "createdAt" } else { "submittedAt" }
+            for entry in gh_values(c, gh_path(c, node, [key.clone(), "nodes"])?)? {
+                let author = gh_field(c, entry, "author")?
+                let at = gh_field(c, entry, time)?
+                if gh_missing(c, author)? || !gh_truth(c, at)? { continue }
+                let login = c.get(author, "login")?
+                if core.napi.js_is(c.env, c.get(author, "__typename")?, "Bot")? { login = c.string("${c.text(login)?}[bot]")? }
+                let item = c.object()?
+                c.set(item, "author", login)?
+                c.set(item, "at", at)?
+                activity.push(item)
+            }
+        }
+        let ordered = c.method(core.napi.js_list(c.env, activity)?, "sort", [c.closure("github.activityOrder", c.undefined())?])?
+        c.set(row, "recentActivity", ordered)?
+    }
+}
+
+pub fn gh_activity_order(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let a = c.text(c.get(c.arg(0), "at")?)?
+    let b = c.text(c.get(c.arg(1), "at")?)?
+    c.number(if a == b { 0.0 } else if a < b { 1.0 } else { -1.0 })?
+}

@@ -1,0 +1,293 @@
+namespace ocgitdiff
+
+pub struct Query {
+    pub path: str
+    pub previous: str = ""
+    pub staged: bool = false
+    pub context: u64 = 3
+}
+
+@derive(std.Json)
+priv struct Submodule {
+    headCommit: Option<str>
+    indexCommit: Option<str>
+    worktreeCommit: Option<str>
+    hasTrackedChanges: bool
+    hasUntrackedFiles: bool
+    hasConflict: bool
+}
+
+priv enum Error { Missing, Nested, Directory, Read, Limit, Budget, Changed, Unmerged(str) }
+
+// Two complete responses must fit in the HTTP owner's 320 MiB pool. This
+// counts the serialized bytes, not source bytes or the number of paths.
+priv const RESPONSE_LIMIT: u64 = 167772160
+
+priv struct Writer {
+    body: str = ""
+    limit: u64 = RESPONSE_LIMIT
+}
+
+priv fn Writer.remaining(w: Writer) -> u64 {
+    w.limit - w.body.len()
+}
+
+priv fn Writer.put(mut w: Writer, text: str) fails { Error } {
+    if text.len() > w.remaining() { fail .Budget }
+    w.body.push(text)
+}
+
+// Escape in bounded chunks. A string of control bytes could otherwise
+// allocate six times the source length before the first budget check.
+priv fn Writer.quote(mut w: Writer, text: str) fails { Error } {
+    if w.remaining() < 2 || text.len() > w.remaining() - 2 { fail .Budget }
+    w.put("\"")?
+    let start: u64 = 0
+    while start < text.len() {
+        let end = text.floor_char_boundary(start + std.num.min(32768, text.len() - start))
+        let chunk = std.json.encode(text[start..end].clone())
+        w.put(chunk[1..chunk.len() - 1])?
+        start = end
+    }
+    w.put("\"")?
+}
+
+priv fn Writer.file(mut w: Writer, path: str, original: str, modified: str, binary: bool, submodule: Option<Submodule>) fails { Error } {
+    w.put("\"original\":")?
+    w.quote(original)?
+    w.put(",\"modified\":")?
+    w.quote(modified)?
+    w.put(",\"path\":")?
+    w.quote(path)?
+    w.put(",\"isBinary\":${std.json.encode(binary)},\"submodule\":${std.json.encode(submodule)}}")?
+}
+
+priv fn over_budget() -> ocgit.Response {
+    ocgit.Response { code: 413, body: r#"{"error":"Git diff exceeds size limit","code":"git_diff_too_large"}"# }
+}
+
+priv fn failure(error: Error, path: str, batch: bool, limit: u64 = RESPONSE_LIMIT) -> ocgit.Response {
+    let status: u64 = 500
+    let code = if batch { ",\"code\":null" } else { "" }
+    let message = match error {
+        .Missing => {
+            status = 404
+            code = ",\"code\":\"path_not_found\""
+            "Path not found in working tree, index, or HEAD: $path"
+        },
+        .Nested => {
+            status = 422
+            code = ",\"code\":\"nested_repository\""
+            "Path is a separate Git repository: $path"
+        },
+        .Directory => {
+            status = 422
+            code = ",\"code\":\"untracked_directory\""
+            "Path is a directory of untracked files: $path"
+        },
+        .Limit => "Git diff exceeds size limit",
+        .Budget => { return over_budget() },
+        .Changed => "File size changed while reading Git diff",
+        .Unmerged(name) => "fatal: bad revision ':$name'\n",
+        .Read => "Failed to read Git diff",
+    }
+    let writer = Writer { limit }
+    writer.put("{\"error\":") ?? return over_budget()
+    writer.quote(message) ?? return over_budget()
+    writer.put("$code}") ?? return over_budget()
+    ocgit.Response { code: status, body: std.mem.take(mut writer.body) }
+}
+
+priv fn candidate(root: str, base: str, path: str) -> Option<str> {
+    if path.contains("\0") { return .None }
+    let absolute = ocdirlock.joined(base, path)
+    if !absolute.starts_with("$root/") { return .None }
+    let relative = absolute[root.len() + 1..absolute.len()].clone()
+    if relative.split("/").contains(".git") { return .None }
+    .Some(relative)
+}
+
+priv struct Entry {
+    path: str
+    kind: i32
+}
+
+priv fn resolve(repo: std.ffi.MutPtr<u8>, root: str, directory: str, path: str) -> Entry needs { Native, std.mem.Arena } fails { Error } {
+    let reason: Error = .Missing
+    for base in [root.clone(), directory.clone()] {
+        let .Some(name) = candidate(root, base, path) else { continue }
+        let kind = Native.probe(repo, cstr(name)?)
+        if kind < 0 { fail .Read }
+        if kind == 1 { reason = .Nested }
+        if kind == 2 && !(reason is .Nested) { reason = .Directory }
+        if kind >= 3 { return Entry { path: name.clone(), kind } }
+        if root == directory { break }
+    }
+    fail reason
+}
+
+priv fn describe(commit: Option<str>) -> str {
+    if commit is .Some(id) { return "Subproject commit $id\n" }
+    ""
+}
+
+// Git adds a tab to paths with spaces, including quoted paths.
+// Only rewrite file headers; the same text can occur in a hunk.
+priv fn headers(move patch: str, path: str, previous: str) -> str {
+    if !patch.contains("\n@@ ") && patch.contains("\n--- ") {
+        let index = patch.find("\n--- ") ?? 0
+        return patch[0..index + 1].clone()
+    }
+    if !path.contains(" ") && !previous.contains(" ") { return move patch }
+    let result = ""
+    let in_header = false
+    let start: u64 = 0
+    while start < patch.len() {
+        let end = patch.find_from("\n", start) ?? patch.len()
+        let line = patch[start..end]
+        if line.starts_with("diff --git ") { in_header = true }
+        if line.starts_with("@@ ") { in_header = false }
+        result.push(line)
+        if in_header && (line.starts_with("--- ") || line.starts_with("+++ ")) && line[4..line.len()].contains(" ") {
+            result.push("\t")
+        }
+        if end < patch.len() { result.push("\n") }
+        start = end + 1
+    }
+    result
+}
+
+priv fn read(repo: std.ffi.MutPtr<u8>, root: str, directory: str, query: Query, split: bool, mut w: Writer) needs { Native } fails { Error } {
+    provide { std.mem.Arena } {
+        let entry = resolve(repo, root, directory, query.path)?
+        let previous = if query.previous.is_empty() { entry.path.clone() } else {
+            let .Some(name) = candidate(root, root, query.previous) else { fail .Missing }
+            if Native.probe(repo, cstr(name)?) < 0 { fail .Missing }
+            name.clone()
+        }
+        let submodule: Option<Submodule> = .None
+        if entry.kind == 4 {
+            let state = output(repo, Native.submodule(repo, cstr(entry.path)?))?
+            let info: Submodule = std.json.decode(std.text.from_utf8_lossy(state)) catch { std.json.Bad { .. } => { fail .Read } }
+            if split {
+                let original = describe(info.headCommit)
+                let modified = if query.staged { describe(info.indexCommit) } else { describe(info.worktreeCommit) }
+                return w.file(query.path, original, modified, false, .Some(move info))?
+            }
+            submodule = .Some(move info)
+        }
+        let staged: i32 = if query.staged { 1 } else { 0 }
+        if split {
+            let mime = media(query.path)
+            if mime.is_empty() && entry.kind != 5 && entry.kind != 6 {
+                let binary = Native.binary(repo, cstr(entry.path)?, staged)
+                if binary == -4 { fail .Budget }
+                if binary == -5 { fail .Changed }
+                if binary < 0 { fail .Read }
+                if binary == 1 { return w.file(query.path, "", "", true, .None)? }
+            }
+            let original = original_side(repo, entry.path, previous, query.staged, mime)?
+            if query.staged && Native.conflict(repo, cstr(entry.path)?) != 0 { fail .Unmerged(entry.path.clone()) }
+            let modified = side(repo, entry.path, if query.staged { 1 } else { 2 }, mime)? ?? ""
+            return w.file(query.path, original, modified, false, .None)?
+        }
+        let suffix = ",\"submodule\":${std.json.encode(submodule)}}"
+        let prefix = "\"diff\":"
+        let overhead = prefix.len() + 2 + suffix.len()
+        if overhead > w.remaining() { fail .Budget }
+        let patch = if entry.kind == 6 && !query.staged {
+            let target = side(repo, entry.path, 2, "")? ?? ""
+            "diff --git a/${entry.path} b/${entry.path}\nnew file mode 120000\n--- /dev/null\n+++ b/${entry.path}\n@@ -0,0 +1 @@\n+$target\n\\ No newline at end of file\n"
+        } else {
+            let size = Native.patch(repo, cstr(entry.path)?, cstr(previous)?, staged, query.context, w.remaining() - overhead)
+            headers(std.text.from_utf8_lossy(output(repo, size)?), entry.path, previous)
+        }
+        if submodule is .Some(info) {
+            if !query.staged && !info.hasTrackedChanges && patch.ends_with("-dirty\n") {
+                patch = "${patch[0..patch.len() - 7]}\n"
+            }
+        }
+        w.put(prefix)?
+        w.quote(patch)?
+        w.put(suffix)?
+    }
+}
+
+priv fn run(root: str, directory: str, query: Query, paths: Vec<str>, batch: bool, split: bool) -> ocgit.Response needs { std.sys.Fs, std.sys.Env, Native } {
+    if directory.is_empty() { return ocgit.Response { code: 400, body: r#"{"error":"directory parameter is required"}"# } }
+    if batch && (paths.is_empty() || paths.len() > 1000 || paths.contains("")) {
+        return ocgit.Response { code: 400, body: r#"{"error":"paths must be 1 to 1000 non-empty strings"}"# }
+    }
+    if !batch && query.path.is_empty() { return ocgit.Response { code: 400, body: r#"{"error":"path parameter is required"}"# } }
+    if directory.contains("\0") || std.path.normalize(directory) != directory || (directory != root && !directory.starts_with("$root/")) {
+        return ocgit.Response { code: 403, body: r#"{"error":"Directory outside authorized root"}"# }
+    }
+    let check = ocgit.check(root)
+    if check.code != 200 { return check }
+    if check.body == r#"{"isGitRepository":false}"# {
+        return ocgit.Response { code: 409, body: r#"{"error":"This directory is not a Git repository.","code":"not_repository"}"# }
+    }
+    let repo = provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(root) catch { std.Malformed { .. } => return failure(.Read, "", false) }
+        Native.open(name)
+    }
+    if Native.valid(repo) == 0 { return failure(.Read, "", false) }
+    defer Native.close(repo)
+    let writer = Writer {}
+    if !batch {
+        writer.put("{") ?? return over_budget()
+        if (try read(repo, root, directory, query, split, mut writer)) is .Err(err) {
+            return failure(err, query.path, false)
+        }
+    } else {
+        // Reserve the closing bytes even when the last patch fits exactly.
+        writer.limit -= 2
+        writer.put("{\"diffs\":[") ?? return over_budget()
+        for i in 0..paths.len() {
+            if i > 0 { writer.put(",") ?? return over_budget() }
+            writer.put("{\"path\":") ?? return over_budget()
+            writer.quote(paths[i]) ?? return over_budget()
+            writer.put(",") ?? return over_budget()
+            let item = Query { path: paths[i].clone(), staged: query.staged, context: query.context }
+            if (try read(repo, root, directory, item, false, mut writer)) is .Err(err) {
+                if err is .Budget || err is .Limit { return over_budget() }
+                if err is .Changed { return failure(err, "", false) }
+                // The opening brace is already in the response.
+                let result = failure(err, item.path, true, writer.remaining() + 1)
+                if result.code == 413 { return over_budget() }
+                writer.put(result.body[1..result.body.len()]) ?? return over_budget()
+            }
+        }
+        writer.limit += 2
+        writer.put("]}") ?? return over_budget()
+    }
+    ocgit.Response { code: 200, body: std.mem.take(mut writer.body) }
+}
+
+pub fn diff(root: str, directory: str, query: Query) -> ocgit.Response needs { std.sys.Fs, std.sys.Env, Native } {
+    run(root, directory, query, [], false, false)
+}
+
+pub fn file_diff(root: str, directory: str, query: Query) -> ocgit.Response needs { std.sys.Fs, std.sys.Env, Native } {
+    run(root, directory, query, [], false, true)
+}
+
+pub fn diffs(root: str, directory: str, paths: Vec<str>, staged: bool, context: u64) -> ocgit.Response needs { std.sys.Fs, std.sys.Env, Native } {
+    run(root, directory, Query { path: "", staged, context }, paths, true, false)
+}
+
+test "response budget counts JSON escapes and UTF-8 at chunk boundaries" {
+    let value = ""
+    for _ in 0..32767 { value.push("x") }
+    value.push("🌿\n\"\0\\")
+    let expected = std.json.encode(value)
+    let exact = Writer { limit: expected.len() }
+    let success = try exact.quote(value)
+    assert(success is .Ok(_))
+    assert(exact.body == expected)
+    assert(exact.remaining() == 0)
+    let small = Writer { limit: expected.len() - 1 }
+    let failure = try small.quote(value)
+    assert(failure is .Err(.Budget))
+    assert(small.body.len() <= small.limit)
+}

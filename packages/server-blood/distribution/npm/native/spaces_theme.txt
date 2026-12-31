@@ -1,0 +1,2 @@
+spaces.mode terminal_mode call
+spaces.queries terminal_queries call

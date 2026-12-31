@@ -1,0 +1,135 @@
+namespace ocgitindex
+
+priv fn identity(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, scope: str) -> bool needs { ocrepo.Native } fails { Failure } {
+    for key in ["user.name", "user.email"] {
+        let result = execute(repo, run, ["config", scope.clone(), "--get", key.clone()])?
+        if result.code != 0 || result.out.trim().is_empty() { return false }
+    }
+    true
+}
+
+// Build a disposable index from HEAD and the exact selected stage-zero
+// entries. A failed hook cannot strand unrelated entries outside the index.
+priv fn selected_index(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, names: Vec<str>) needs { ocrepo.Native } fails { Failure } {
+    let head = execute(repo, run, ["rev-parse", "--verify", "--quiet", "HEAD"])?
+    if head.code != 0 && head.code != 1 { checked(head)? }
+    let source = if head.code == 0 { "HEAD" } else { "--empty" }
+    checked(execute(repo, run, ["read-tree", source], "", true)?)?
+    let old = checked(execute(repo, run, specs(["ls-files", "-z"], names), "", true)?)?
+    let entries = checked(execute(repo, run, specs(["ls-files", "--stage", "-z"], names))?)?
+    if !old.is_empty() {
+        checked(execute(repo, run, ["update-index", "--force-remove", "-z", "--stdin"], old, true)?)?
+    }
+    if !entries.is_empty() {
+        checked(execute(repo, run, ["update-index", "-z", "--index-info"], entries, true)?)?
+    }
+    ()
+}
+
+priv struct Selection {
+    names: Vec<str> = []
+    add: Vec<str> = []
+    old: Vec<str> = []
+}
+
+priv fn select(status: str, requested: Vec<str>, explicit: bool, stage_files: Vec<str>) -> Selection fails { Failure } {
+    let records = status.split("\0")
+    let result = Selection {}
+    let i: u64 = 0
+    while i < records.len() {
+        let row = records[i].clone()
+        i += 1
+        if row.is_empty() { continue }
+        if row.len() < 4 || row.byte(2) != 32 { fail .Reject(500, "Invalid Git status") }
+        let path = row[3..row.len()].clone()
+        let flags = row[0..2].clone()
+        // A temporary index cannot represent conflicts outside the selection.
+        if explicit && (flags.contains("U") || flags == "AA" || flags == "DD") {
+            fail .Reject(500, "Resolve merge conflicts before committing selected files.")
+        }
+        let source = ""
+        if flags.contains("R") || flags.contains("C") {
+            source = records.get_cloned(i) ?? { fail .Reject(500, "Incomplete Git status") }
+            i += 1
+        }
+        let included = false
+        for entry in requested {
+            if entry == path || (entry.ends_with("/") && path.starts_with(entry)) { included = true }
+        }
+        if !included { continue }
+        result.names.push(path.clone())
+        if flags.contains("R") && !source.is_empty() { result.old.push(source) }
+        let add = if explicit { stage_files.contains(path) } else { flags.starts_with(" ") || !flags.ends_with(" ") }
+        if add { result.add.push(path) }
+    }
+    if result.names.is_empty() { fail .Reject(500, "No selected files are available to commit. Refresh git status and try again.") }
+    result
+}
+
+priv fn commit(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: str, body: std.json.Value) -> ocrepo.Reply needs { ocrepo.Native } fails { Failure } {
+    if body is .Null { fail .Reject(500, "Request body is missing") }
+    let message = text(body, "message")
+    if message.is_empty() || message.contains("\0") { fail .Reject(400, "message is required") }
+    if !identity(repo, run, "--local")? && !identity(repo, run, "--global")? {
+        fail .Reject(500, "No Git author is configured. Choose an identity for this repository, or set user.name and user.email on this computer.")
+    }
+    let all = field(body, "addAll").as_bool() ?? false
+    let files = field(body, "files")
+    let stage_files = field(body, "stageFiles")
+    let temporary = false
+    let args: Vec<str> = ["-c", "core.abbrev=40", "commit", "-m", message.clone()]
+    if all {
+        checked(execute(repo, run, ["add", "."])?)?
+    } else if files.is_array() && files.len() > 0 {
+        let requested = paths(repo, run, prefix, files, true)?
+        let explicit = stage_files.is_array()
+        let extra: Vec<str> = if explicit { paths(repo, run, prefix, stage_files, false)? } else { [] }
+        let status = checked(execute(repo, run, ["status", "--porcelain", "-u", "-z"])?)?
+        let chosen = select(status, requested, explicit, extra)?
+        if !chosen.add.is_empty() { checked(execute(repo, run, specs(["add"], chosen.add))?)? }
+        if explicit {
+            let names = chosen.names.clone()
+            for old in chosen.old {
+                if !names.contains(old) { names.push(old.clone()) }
+            }
+            selected_index(repo, run, names)?
+            temporary = true
+        } else {
+            args = specs(args.clone(), chosen.names)
+        }
+    }
+    let output = checked(execute(repo, run, args, "", temporary)?)?
+    commit_reply(output)
+}
+
+priv fn commit_reply(output: str) -> ocrepo.Reply {
+    let branch = ""
+    let hash = ""
+    let changes: u64 = 0
+    let insertions: u64 = 0
+    let deletions: u64 = 0
+    for line in output.lines() {
+        if line.starts_with("[") {
+            // A branch can contain ']' but never a space.
+            let separator = line.find(" ") ?? continue
+            let end = line.find_from("]", separator) ?? 0
+            if end > 1 {
+                let fields = line[1..end].clone().split(" ")
+                branch = fields[0].clone()
+                hash = fields[fields.len() - 1].clone()
+            }
+        }
+        if line.contains(" changed") {
+            for field in line.split(",") {
+                let parts = field.trim().split(" ")
+                if parts.len() < 2 { continue }
+                let count = std.num.parse_u64(parts[0]) ?? 0
+                if parts[1].starts_with("file") { changes = count }
+                if parts[1].starts_with("insertion") { insertions = count }
+                if parts[1].starts_with("deletion") { deletions = count }
+            }
+        }
+    }
+    let summary = "{\"changes\":$changes,\"insertions\":$insertions,\"deletions\":$deletions}"
+    ocrepo.Reply { status: 200, body: "{\"success\":true,\"commit\":${std.json.encode(hash)},\"branch\":${std.json.encode(branch)},\"summary\":$summary}" }
+}

@@ -39,12 +39,14 @@ export const usePdfZoom = (
   zoomKey: string | null = null,
 ) => {
   const [zoom, setZoom] = useState(() => recallZoom(zoomKey));
+  const [heldWidth, setHeldWidth] = useState<number | null>(null);
   const anchorRef = useRef<ZoomAnchor | null>(null);
 
   const referenceWidth = pageCssWidth(sizes?.[0]?.width ?? 0);
   const ceiling = pdfZoomCeiling(referenceWidth, fitWidth);
   const shownZoom = clampPdfZoom(zoom, ceiling);
   const pageWidth = fitWidth * shownZoom;
+  const rasterWidth = heldWidth ?? pageWidth;
 
   const zoomRef = useRef(shownZoom);
   zoomRef.current = shownZoom;
@@ -95,12 +97,17 @@ export const usePdfZoom = (
     scroller.scrollTop += delta.top;
   }, [pageWidth, scroller]);
 
-  const gestureRef = useRef({ zoomAt });
-  gestureRef.current = { zoomAt };
+  const gestureRef = useRef({ zoomAt, pageWidth });
+  gestureRef.current = { zoomAt, pageWidth };
   useEffect(() => {
     const element = scroller;
     if (!element) return;
     let pinch: TouchPinch | null = null;
+    const endPinch = () => {
+      if (!pinch) return;
+      pinch = null;
+      setHeldWidth(null);
+    };
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
@@ -112,16 +119,22 @@ export const usePdfZoom = (
     };
     const onTouchStart = (event: TouchEvent) => {
       if (event.touches.length !== 2) {
-        pinch = null;
+        endPinch();
         return;
       }
       pinch = {
         distance: touchDistance(event.touches[0], event.touches[1]),
         zoom: zoomRef.current,
       };
+      setHeldWidth(gestureRef.current.pageWidth || null);
     };
     const onTouchMove = (event: TouchEvent) => {
-      if (!pinch || event.touches.length !== 2 || pinch.distance <= 0) return;
+      if (!pinch) return;
+      if (event.touches.length !== 2) {
+        endPinch();
+        return;
+      }
+      if (pinch.distance <= 0) return;
       event.preventDefault();
       const [first, second] = [event.touches[0], event.touches[1]];
       gestureRef.current.zoomAt(
@@ -131,7 +144,7 @@ export const usePdfZoom = (
       );
     };
     const onTouchEnd = (event: TouchEvent) => {
-      if (event.touches.length < 2) pinch = null;
+      if (event.touches.length < 2) endPinch();
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     element.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -139,6 +152,7 @@ export const usePdfZoom = (
     element.addEventListener('touchend', onTouchEnd, { passive: true });
     element.addEventListener('touchcancel', onTouchEnd, { passive: true });
     return () => {
+      endPinch();
       element.removeEventListener('wheel', onWheel);
       element.removeEventListener('touchstart', onTouchStart);
       element.removeEventListener('touchmove', onTouchMove);
@@ -147,5 +161,5 @@ export const usePdfZoom = (
     };
   }, [scroller]);
 
-  return { zoom: shownZoom, pageWidth, referenceWidth, ceiling, zoomAtCenter };
+  return { zoom: shownZoom, pageWidth, rasterWidth, referenceWidth, ceiling, zoomAtCenter };
 };

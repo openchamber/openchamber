@@ -1,0 +1,3 @@
+speech.mime speech_mime call
+speech.options speech_client_options call
+speech.key speech_key call
