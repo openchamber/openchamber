@@ -216,13 +216,32 @@ pub struct Reply { pub status: u16, pub body: str }
 @derive(std.Json)
 priv struct Group { key: str, path: str, name: Option<str>, opencodeProjectIDs: Vec<str> }
 
+priv fn rooted_path(path: str) -> bool {
+    if std.os.target() is .Windows {
+        return path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\')
+    }
+    path.starts_with("/")
+}
+
+priv fn chats_under(path: str, root: str) -> bool {
+    if std.os.target() is .Windows {
+        let child = std.text.ascii_lower_str(std.path.normalize_in(.Windows, path).replace("\\", "/"))
+        let base = std.text.ascii_lower_str(std.path.normalize_in(.Windows, root).replace("\\", "/"))
+        if child.is_empty() || base.is_empty() { return false }
+        if child == base { return true }
+        let prefix = if base.ends_with("/") { base } else { "$base/" }
+        return child.starts_with(prefix)
+    }
+    let relative = std.path.relative(std.path.normalize(root), std.path.normalize(path))
+    !relative.starts_with("..") && !relative.starts_with("/")
+}
+
 priv fn group_key(id: str, path: str, roots: Vec<str>, identities: Map<str, str>) -> str {
     if id == "global" { return "global" }
     // Any relative folder belongs to the folder the server runs in, never to the chats.
     for root in roots {
-        if !path.starts_with("/") { break }
-        let relative = std.path.relative(std.path.normalize(root), std.path.normalize(path))
-        if !relative.starts_with("..") && !relative.starts_with("/") { return "chats" }
+        if !rooted_path(path) { break }
+        if chats_under(path, root) { return "chats" }
     }
     let value = path.replace("\\", "/")
     let n = value.len()

@@ -243,7 +243,7 @@ priv fn net_upload_files(turn: NetTurn, op: NetOp, part: NetPart, sha: str, mut 
     if aux.mode != "managed" || aux.credential.is_empty() { fail net_stop("AUTHENTICATION_REQUIRED", "Grant this exact HTTPS LFS upload endpoint a stored credential") }
     let common = net_local(turn, turn.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.out.trim()
     let held = now.lookup("lfs.storage") ?? "lfs"
-    let storage = if held.starts_with("/") { held } else { "$common/$held" }
+    let storage = if ocdirlock.rooted(held) { ocdirlock.wire(held) } else { "$common/${ocdirlock.wire(held)}" }
     let (prefix, env) = net_way(op.config, "managed", aux.credential, url)?
     let stage = "${op.config.profile.path}/lfs-upload-${op.id}"
     std.os.mkdir(stage, 0o700) catch { _ => fail net_stop("TRANSPORT_FAILED", "LFS upload preparation failed") }
