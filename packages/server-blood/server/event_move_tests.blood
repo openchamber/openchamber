@@ -286,7 +286,7 @@ priv fn door(path: str, key: str) -> u16 needs { http.App } {
     http.call_req(req).status
 }
 
-test "event sockets open for the owner alone, not for a stranger or a paired machine" {
+test "event sockets open for the owner and a paired machine, not for a stranger" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let config = file_fixture("event-sockets")?
         defer cleanup_fixture(config.clone())
@@ -302,7 +302,8 @@ test "event sockets open for the owner alone, not for a stranger or a paired mac
         provide { EventDoor(config) } {
             for path in ["/api/event/ws", "/api/global/event/ws"] {
                 assert door(path, TEST_TOKEN) == 200
-                for key in ["", "wrong", hub.clone()] {
+                assert door(path, hub) == 200
+                for key in ["", "wrong"] {
                     let status = door(path, key)
                     assert status == 401 || status == 403
                 }

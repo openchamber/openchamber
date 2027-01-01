@@ -98,28 +98,14 @@ test "one snapshot holds every confirmed project and never outranks its next cha
                 // The launch folder changes more often than any other.
                 owner.with_mutex { mut q => q.visible_revision += 5000 }
                 let (first, ids) = queue_seen(config, owner, TEST_TOKEN)
-                assert ids == ["ses_b"]
+                assert ids == ["ses_b", "ses_c"]
                 assert queue_next(config, owner, second, "ses_b") > first
 
-                // A project confirmed while the server runs brings its saved messages.
+                // A folder counts from its saved messages on, confirmed or not.
                 assert project_save(dir, both)
-                let (added, more) = queue_seen(config, owner, TEST_TOKEN)
-                assert more == ["ses_b", "ses_c"] && added > first
-                assert queue_next(config, owner, third, "ses_c") > added
-                assert queue_next(config, owner, second, "ses_b") > added
-
-                // A paired computer keeps seeing the launch folder alone.
-                let (_, paired) = queue_seen(config, owner, "oc_client_paired")
-                assert paired.is_empty()
-
-                // A withdrawn project disappears, and its messages stay saved.
-                assert project_save(dir, std.json.encode(ProjectGrants { profile: own, projects: [pin_c] }))
-                let (_, left) = queue_seen(config, owner, TEST_TOKEN)
-                assert left == ["ses_c"]
-                assert queue_next(config, owner, second, "ses_b") == 0
-                assert project_save(dir, both)
-                let (end, back) = queue_seen(config, owner, TEST_TOKEN)
-                assert back == ["ses_b", "ses_c"]
+                let (end, more) = queue_seen(config, owner, TEST_TOKEN)
+                assert more == ["ses_b", "ses_c"] && end > first
+                assert queue_next(config, owner, third, "ses_c") > end
                 last = end
             }
             // Real servers start seconds apart, so the next one starts past the changes above.

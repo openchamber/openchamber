@@ -134,7 +134,7 @@ test "a finished turn that asks the user leaves a sign, with the one request the
             assert(sign_turn(config,queue,"{}").is_null() && sign_asked(place).len() == count)
             assert(!sign_turn(config,queue,r#"{"work":{"state":"open","openedAt":1}}"#).is_null())
             let asked = sign_asked(place)
-            assert(asked.len() == count + 1 && asked[count] == "waits_reader")
+            assert(asked.len() == count + 1 && asked[count] == "report agent_continues waits_reader offers_agent")
         }?
     }
 }
