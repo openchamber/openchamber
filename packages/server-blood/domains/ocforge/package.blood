@@ -1,0 +1,7 @@
+Package {
+    name: "ocforge"
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "occonfig" },
+    ]
+}

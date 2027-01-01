@@ -25,6 +25,8 @@ const serve = (world) => async (req, res) => {
   const key = [`${req.method} ${url}`, `${req.method} ${url.split('?')[0]}?*`, `${req.method} https://${host}/*`].find((name) => Object.hasOwn(world.answers, name));
   let answer = key === undefined ? undefined : world.answers[key];
   if (Array.isArray(answer)) answer = answer.length > 1 ? answer.shift() : answer[0];
+  // One address that answers by what was asked, like GraphQL: the first case whose text is in the body.
+  if (answer?.cases) answer = answer.cases.find((item) => text.includes(item.has));
   if (answer === undefined) answer = { status: 404, text: 'The stand-in knows nothing here' };
   if (answer.wait) await new Promise((done) => setTimeout(done, answer.wait));
   if (answer.drop) { (req.stream ?? req.socket).destroy(); return; }

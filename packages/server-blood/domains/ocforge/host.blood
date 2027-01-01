@@ -1,0 +1,99 @@
+namespace ocforge
+
+pub struct Ask {
+    pub url: str
+    pub method: str = "GET"
+    pub headers: Vec<(str, str)> = []
+    pub body: Option<Vec<u8>> = .None
+    // 0 waits as long as the connection lives.
+    pub ms: u64 = 0
+    // follow, error or manual, as fetch takes them.
+    pub redirect: str = "follow"
+    pub max: u64 = 67108864
+}
+pub struct Heard {
+    pub status: u16 = 0
+    pub headers: Vec<(str, str)> = []
+    pub body: Vec<u8> = []
+    // timeout, network, redirect or large. Empty when the host answered.
+    pub error: str = ""
+    pub url: str = ""
+}
+pub fn Heard.header(h: Heard, name: str) -> str {
+    for (key, value) in h.headers { if key.eq_ignore_ascii_case(name) { return value.clone() } }
+    ""
+}
+pub fn Heard.text(h: Heard) -> str { std.text.from_utf8_lossy(h.body) }
+pub fn Heard.json(h: Heard) -> Option<std.json.Value> { (try std.json.Value.parse(std.text.from_utf8_lossy(h.body))).ok() }
+pub fn Heard.ok(h: Heard) -> bool { h.status >= 200 && h.status < 300 }
+
+pub struct Ran {
+    pub code: i32 = -1
+    pub out: str = ""
+    pub err: str = ""
+}
+
+// Everything outside the domain. File names are relative to the data folder.
+pub service Host {
+    fn send(ask: Ask) -> Heard;
+    fn send_all(asks: Vec<Ask>) -> Vec<Heard>;
+    // Milliseconds since 1970.
+    fn now() -> u64;
+    fn sleep(ms: u64);
+    fn random(n: u64) -> Vec<u8>;
+    fn sha256(text: str) -> Vec<u8>;
+    // None when the file is not there.
+    fn load(name: str) -> Option<str> fails { Fail };
+    // Replaces the file at once, readable by the owner only.
+    fn save(name: str, text: str) fails { Fail };
+    fn exists(path: str) -> bool;
+    fn lock(name: str) fails { Fail };
+    fn unlock(name: str);
+    // Memory of this process.
+    fn recall(key: str) -> Option<str>;
+    fn keep(key: str, value: Option<str>);
+    // Takes a name other requests wait for.
+    fn enter(name: str);
+    fn leave(name: str);
+    fn settings() -> std.json.Value;
+    // What `GET repository-context` answers for a folder.
+    fn repository(directory: str) -> std.json.Value fails { Fail };
+    // Host name the ssh config gives an alias, or empty.
+    fn ssh_name(alias: str, user: str) -> str;
+    // SHA256 mark of a managed SSH key, None when it cannot serve.
+    fn ssh_key(reference: str) -> Option<str>;
+    // A submodule or LFS endpoint the repository names, or null.
+    fn auxiliary(directory: str, parent: str, remote: str, kind: str, path: str) -> std.json.Value fails { Fail };
+    // Address without secrets, and its keyed mark.
+    fn redact(url: str) -> str;
+    fn fingerprint(url: str) -> str;
+    // Repoints saved Git identities from renewed accounts and ensures one for this account.
+    fn identities(account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>);
+    fn git(directory: str, args: Vec<str>, input: str, env: Vec<(str, str)>) -> Ran;
+    // A command-line sign-in of this machine: gh, glab or gt.
+    fn cli(tool: str, args: Vec<str>, env: Vec<(str, str)>, ms: u64) -> Ran;
+    fn env(name: str) -> str;
+    // A file outside the data folder, such as a CLI's own settings.
+    fn read(path: str) -> Option<str>;
+    fn home() -> str;
+    // Tells git transport and bindings about accounts.
+    fn log(text: str);
+}
+
+pub fn uuid() -> str needs { Host } {
+    let raw = Host.random(16)
+    raw[6] = (raw[6] & 15) | 64
+    raw[8] = (raw[8] & 63) | 128
+    let hex = ""
+    for i in 0..raw.len() {
+        if i == 4 || i == 6 || i == 8 || i == 10 { hex.push("-") }
+        hex.push_byte(std.enc.hex_digit_lower((raw[i] >> 4).to_u64()))
+        hex.push_byte(std.enc.hex_digit_lower((raw[i] & 15).to_u64()))
+    }
+    hex
+}
+pub fn hex(raw: Vec<u8>) -> str {
+    let out = ""
+    for c in raw { out.push_byte(std.enc.hex_digit_lower((c >> 4).to_u64())); out.push_byte(std.enc.hex_digit_lower((c & 15).to_u64())) }
+    out
+}

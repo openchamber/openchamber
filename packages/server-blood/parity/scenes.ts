@@ -14,8 +14,11 @@ import type { Server } from './stand.ts';
 import type { Scene as Core } from './stub.ts';
 import { stamps, unseal } from './unseal.ts';
 
-export type Answer = { status?: number; json?: Json; text?: string; base64?: string; headers?: Record<string, string>; wait?: number; drop?: boolean };
-export type Step = { method?: string; target: string; auth?: 'owner' | 'none' | 'device' | 'hub'; headers?: Record<string, string>; body?: Json; raw?: string;
+export type Answer = { status?: number; json?: Json; text?: string; base64?: string; headers?: Record<string, string>; wait?: number; drop?: boolean; cases?: (Answer & { has: string })[] };
+export type Step = {
+  // Keeps values of the answer, name to path: a later step says {{name}}. Random ones are compared as <name>,
+  // those after `=` as they are.
+  take?: Record<string, string>; method?: string; target: string; auth?: 'owner' | 'none' | 'device' | 'hub'; headers?: Record<string, string>; body?: Json; raw?: string;
   // Events OpenCode sends before the request, and how long to let the server work afterwards.
   events?: Json[]; settle?: number; blind?: boolean;
   // Sends the browser's session beside another sign-in.
@@ -23,6 +26,8 @@ export type Step = { method?: string; target: string; auth?: 'owner' | 'none' | 
   // Several requests at once. They are one step, compared in the order given.
   together?: Step[] };
 export type Scene = { name: string; core?: Core; world?: Record<string, Answer | Answer[]>; files?: Record<string, Json>; steps: Step[];
+  // Files outside the data folder whose content is compared at the end, like `project/.git/config`.
+  look?: string[];
   // What a neighbour of this group does meanwhile: requests to OpenCode and files by this pattern.
   skip?: string;
   // Listens to /api/notifications/stream meanwhile.
@@ -124,7 +129,8 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     const file = path.join(server.dir, name);
     if (content === null) { rmSync(file, { force: true }); continue; }
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content), { mode: 0o600 });
+    const bytes = content && typeof content === 'object' && !Array.isArray(content) && typeof content.base64 === 'string' && Object.keys(content).length === 1 ? Buffer.from(content.base64, 'base64') : null;
+    writeFileSync(file, bytes ?? (typeof content === 'string' ? content : JSON.stringify(content)), { mode: 0o600 });
   }
   const set = async (core: Core | undefined, world: Scene['world']) => Promise.all([
     core && fetch(server.stub, { method: 'PUT', body: JSON.stringify(core) }), world && fetch(server.world ?? '', { method: 'PUT', body: JSON.stringify(world) })]);
@@ -149,6 +155,8 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   await Promise.all([fetch(server.stub), fetch(server.world ?? '')]);
   // The mark of an account is a secret of each server. A later step gives it back as `<account>`.
   let account = '';
+  const taken = new Map<string, string>();
+  const filled = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, name) => taken.get(name as string) ?? `<no ${name as string}>`);
   const ask = async (step: Step): Promise<Json> => {
     if (step.core || step.world) await set(step.core, step.world);
     if (step.events) await fetch(`${server.stub}/events`, { method: 'POST', body: JSON.stringify(step.events) });
@@ -157,14 +165,22 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     if (step.auth === 'device' || step.auth === 'hub') headers.authorization = `Bearer ${await client(server, step.auth)}`;
     if (step.both || !step.auth || step.auth === 'owner') headers.cookie = server.cookie;
     const init: RequestInit = { method: step.method ?? 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(40_000) };
-    if (step.body !== undefined) { init.body = JSON.stringify(step.body).replace('<account>', account); headers['content-type'] ??= 'application/json'; }
+    if (step.body !== undefined) { init.body = filled(JSON.stringify(step.body)).replace(/"=(\d+)"/g, '$1').replace('<account>', account); headers['content-type'] ??= 'application/json'; }
     if (step.raw !== undefined) init.body = step.raw;
     let reply: Json;
     try {
-      const answer = await fetch(server.url + step.target.replace('<device>', ids.get(`${server.url} device`) ?? ''), init);
+      const answer = await fetch(server.url + filled(step.target).replace('<device>', ids.get(`${server.url} device`) ?? ''), init);
       const shown: Record<string, Json> = {};
       for (const [name, value] of answer.headers) if (!(name in quietHeaders)) shown[name] = name === 'etag' ? '<etag>' : calm(value, server);
-      reply = { status: answer.status, headers: shown, body: calm(parse(pages(await answer.text()).replace(/("account":")([0-9a-f]{32,64})"/, (_, head, mark) => { account = mark as string; return `${head}<account>"`; })).value, server) };
+      const said = await answer.text();
+      for (const [name, at] of Object.entries(step.take ?? {})) {
+        let value: Json | undefined = parse(said).value;
+        for (const part of at.replace(/^=/, '').split('.')) value = value && typeof value === 'object' ? (value as Record<string, Json>)[part] : undefined;
+        if (value === undefined || value === null) continue;
+        taken.set(name, String(value));
+        if (!at.startsWith('=') && !marks.some(([mark]) => mark === String(value))) marks.push([String(value), `<${name}>`]);
+      }
+      reply = { status: answer.status, headers: shown, body: calm(parse(pages(said).replace(/("account":")([0-9a-f]{32,64})"/, (_, head, mark) => { account = mark as string; return `${head}<account>"`; })).value, server) };
     } catch (error) { reply = `no answer: ${error instanceof Error ? error.name : 'unknown'}`; }
     if (step.blind) reply = (reply as { status: number }).status;
     if (step.settle) await Bun.sleep(step.settle);
@@ -183,11 +199,13 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const after = walk(data);
   for (const [name, mark] of Object.entries(after)) if (before[name] !== mark && !skip?.test(name)) files[name] = { mode: mark.split(':')[3] ?? '', content: calm(parse(readFileSync(path.join(data, name), 'utf8')).value, server) };
   for (const name of Object.keys(before)) if (!(name in after)) files[name] = 'removed';
+  for (const name of scene.look ?? []) files[name] = existsSync(path.join(server.dir, name)) ? calm(parse(readFileSync(path.join(server.dir, name), 'utf8')).value, server) : 'missing';
   // The session of the browser is a secret of each server. Push registrations go by its hash.
   const token = server.cookie.slice(server.cookie.indexOf('=') + 1).split(';')[0] ?? '';
   const key = createHash('sha256').update(token).digest('hex');
   const hide = (text: string) => marks.reduce((all, [mark, name]) => all.replaceAll(mark, name), text)
     .replace(/(\\"at\\":)\d{13}/g, '$1\\"<now ms>\\"')
+    .replace(/\bidentity-\d{13}-[a-z0-9]+/g, 'identity-<id>')
     .replace(/plugin-([0-9a-f]{16})/g, (whole, tag) => (pluginTags.includes(tag as string) ? whole : 'plugin-<random>'));
   const plain = (value: Json) => JSON.parse(hide(JSON.stringify(value)).replaceAll(token, '<session>').replaceAll(key, '<session hash>').replaceAll(uuid, '<uuid>').replace(moment, (text) => (Math.abs(Number(text) - Date.now()) < 300_000 ? '<now>' : text))) as Json;
   return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body) && !skip?.test(`${item.method} ${item.url}`)).map(unseal).map(phones)
@@ -242,7 +260,7 @@ async function daily(files: string[], mode: string, cases: string, state: string
       console.log(`DIFFERENT\t${line}`);
     }
   }
-  console.log(`parity quota: ${requests} requests in ${played} scenes, ${known} accepted, ${wrong} different, ${Math.round((Date.now() - took) / 1000)} s`);
+  console.log(`parity ${path.basename(cases, '.jsonl')}: ${requests} requests in ${played} scenes, ${known} accepted, ${wrong} different, ${Math.round((Date.now() - took) / 1000)} s`);
   return played === 0 ? 2 : wrong > 0 ? 1 : 0;
 }
 
@@ -259,7 +277,7 @@ if (import.meta.main) {
   const began = Date.now();
   const found: Difference[] = [];
   const noise: Record<string, number> = {};
-  const record: { scene: Scene; old: Seen }[] = [];
+  const record: { scene: Scene; old: Seen; now?: Seen | undefined }[] = [];
   let next = 0;
   let requests = 0;
   await Promise.all(states.map(async (state) => {
@@ -271,7 +289,7 @@ if (import.meta.main) {
       const seen = await Promise.all(chosen.map((server) => play(server, scene)));
       requests += scene.steps.length * chosen.length;
       const first = seen[0] as Seen;
-      record.push({ scene, old: first });
+      record.push({ scene, old: first, now: seen[2] });
       const shaky = compare('', first, seen[1]).map(([at]) => at);
       for (const at of shaky) noise[place(at)] = (noise[place(at)] ?? 0) + 1;
       const diffs = target === 'old' ? compare('', first, seen[1]) : compare('', first, seen[2]).filter(([at]) => !shaky.includes(at));

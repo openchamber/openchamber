@@ -1,0 +1,210 @@
+namespace ocforge
+
+// A missing member, as JavaScript's undefined. `obj` and `dump` leave it out.
+priv const ABSENT: str = "\0absent"
+
+pub fn undef() -> std.json.Value { .Str(ABSENT) }
+pub fn is_undef(v: std.json.Value) -> bool { v.as_str_view() is .Some(x) && x == ABSENT }
+// `v == null`.
+pub fn gone(v: std.json.Value) -> bool { v.is_null() || is_undef(v) }
+
+pub fn g(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? undef() }
+// `v?.a?.b`.
+pub fn gg(v: std.json.Value, path: str) -> std.json.Value {
+    let out = v.clone()
+    for key in path.split(".") { out = g(out, key) }
+    out
+}
+pub fn at(v: std.json.Value, i: u64) -> std.json.Value { v.at(i) ?? undef() }
+// A string member, or empty.
+pub fn t(v: std.json.Value, key: str) -> str { text(g(v, key)) }
+pub fn text(v: std.json.Value) -> str { if is_undef(v) { "" } else { v.as_str() ?? "" } }
+pub fn is_text(v: std.json.Value) -> bool { v.is_str() && !is_undef(v) }
+pub fn flag(v: std.json.Value, key: str) -> bool { g(v, key).as_bool() == .Some(true) }
+pub fn has(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+pub fn arr(v: std.json.Value) -> Vec<std.json.Value> {
+    if v is .List { items } { return [items.get(i).clone() for i in 0..items.len()] }
+    []
+}
+pub fn names(v: std.json.Value) -> Vec<str> { occonfig.names(v) }
+
+pub fn s(x: str) -> std.json.Value { .Str(x.clone()) }
+pub fn n(x: u64) -> std.json.Value { std.json.Value.from_u64(x) }
+pub fn b(x: bool) -> std.json.Value { .Bool(x) }
+// A string, or null when it is empty.
+pub fn text_or_null(x: str) -> std.json.Value { if x.is_empty() { .Null } else { .Str(x.clone()) } }
+pub fn text_or_undef(x: str) -> std.json.Value { if x.is_empty() { undef() } else { .Str(x.clone()) } }
+
+pub fn obj(rows: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in rows { if !is_undef(value) { out.push(key, value) } }
+    out.finish()
+}
+pub fn list(rows: Vec<std.json.Value>) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for row in rows { items.push(if is_undef(row) { .Null } else { row.clone() }) }
+    .List { items }
+}
+pub fn texts(rows: Vec<str>) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for row in rows { items.push(.Str(row.clone())) }
+    .List { items }
+}
+// `owner[key] = value`. An undefined value drops the member.
+pub fn with(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    if is_undef(value) { occonfig.without(v, key) } else { occonfig.assign(v, key, value) }
+}
+pub fn without(v: std.json.Value, key: str) -> std.json.Value { occonfig.without(v, key) }
+// `{ ...base, ...patch }`.
+pub fn spread(base: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    if gone(patch) { return base.clone() }
+    if gone(base) { return patch.clone() }
+    occonfig.spread(base, patch)
+}
+// `a ?? b`.
+pub fn or(a: std.json.Value, other: std.json.Value) -> std.json.Value { if gone(a) { other.clone() } else { a.clone() } }
+pub fn nul(a: std.json.Value) -> std.json.Value { if is_undef(a) { .Null } else { a.clone() } }
+// `a || b`.
+pub fn either(a: std.json.Value, other: std.json.Value) -> std.json.Value { if truthy(a) { a.clone() } else { other.clone() } }
+pub fn truthy(v: std.json.Value) -> bool { !is_undef(v) && occonfig.truthy(v) }
+// Number.isInteger, and the value when it fits.
+pub fn int(v: std.json.Value) -> Option<i64> {
+    let .Some(x) = v.as_f64() else { return .None }
+    if x != x.to_i64().to_f64() { return .None }
+    .Some(x.to_i64())
+}
+pub fn is_int(v: std.json.Value) -> bool { int(v).is_some() }
+// Number.isSafeInteger with a lower bound.
+pub fn safe_int(v: std.json.Value, least: i64) -> bool {
+    int(v) is .Some(x) && x >= least && x <= 9007199254740991 && x >= -9007199254740991
+}
+pub fn count(v: std.json.Value, key: str) -> u64 {
+    if int(g(v, key)) is .Some(x) && x > 0 { return x.to_u64() }
+    0
+}
+// String(value), without undefined's own name.
+pub fn show(v: std.json.Value) -> str { if is_undef(v) { "undefined" } else if v.is_null() { "null" } else if v.as_bool() is .Some(x) { if x { "true" } else { "false" } } else { occonfig.stringify(v) } }
+pub fn same(a: std.json.Value, other: std.json.Value) -> bool { occonfig.same(a, other) }
+pub fn trim(x: str) -> str { occonfig.js_trim(x) }
+pub fn lower(x: str) -> str { x.lower() }
+
+// JSON.stringify, without undefined members and with JavaScript numbers.
+pub fn clean(v: std.json.Value) -> std.json.Value {
+    if v.is_array() { return list([clean(x) for x in arr(v)]) }
+    if !v.is_object() { return if is_undef(v) { .Null } else { occonfig.plain(v) } }
+    let out = std.json.object()
+    for key in names(v) {
+        let value = g(v, key)
+        if !is_undef(value) { out.push(key, clean(value)) }
+    }
+    out.finish()
+}
+pub fn dump(v: std.json.Value) -> str { clean(v).encode() }
+
+priv fn indent(mut out: str, v: std.json.Value, depth: u64) {
+    if v.is_array() && v.len() > 0 {
+        out.push("[\n")
+        for i in 0..v.len() {
+            out.push("  ".repeat(depth + 1))
+            indent(mut out, at(v, i), depth + 1)
+            out.push(if i + 1 < v.len() { ",\n" } else { "\n" })
+        }
+        out.push("  ".repeat(depth))
+        out.push("]")
+        return
+    }
+    let keys = if v.is_object() { names(v) } else { [] }
+    if keys.is_empty() { out.push(v.encode()); return }
+    out.push("{\n")
+    for i in 0..keys.len() {
+        out.push("  ".repeat(depth + 1))
+        out.push(std.json.Value.Str(keys[i].clone()).encode())
+        out.push(": ")
+        indent(mut out, g(v, keys[i]), depth + 1)
+        out.push(if i + 1 < keys.len() { ",\n" } else { "\n" })
+    }
+    out.push("  ".repeat(depth))
+    out.push("}")
+}
+// JSON.stringify(v, null, 2).
+pub fn pretty(v: std.json.Value) -> str {
+    let out = ""
+    indent(mut out, clean(v), 0)
+    out
+}
+// The length JavaScript gives a string.
+pub fn units(x: str) -> u64 {
+    let total: u64 = 0
+    for c in x.chars() { total += if c > 65535 { 2 } else { 1 } }
+    total
+}
+pub fn all_digits(x: str) -> bool {
+    if x.is_empty() { return false }
+    for i in 0..x.len() { if x.byte(i) < '0' || x.byte(i) > '9' { return false } }
+    true
+}
+pub fn all_hex(x: str) -> bool {
+    for i in 0..x.len() { let c = x.byte(i); if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false } }
+    true
+}
+// \0, \r or \n.
+pub fn broken_line(x: str) -> bool { x.contains("\0") || x.contains("\r") || x.contains("\n") }
+pub fn one_of(x: str, rows: Vec<str>) -> bool { rows.contains(x) }
+// encodeURIComponent.
+pub fn component(x: str) -> str { escaped(x, "-_.!~*'()") }
+priv fn escaped(x: str, keep: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        if c < 128 && (c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || keep.contains(x[i..i + 1])) { out.push_byte(c) }
+        else {
+            out.push("%")
+            out.push_byte(hex.byte((c >> 4).to_u64()))
+            out.push_byte(hex.byte((c & 15).to_u64()))
+        }
+    }
+    out
+}
+// URLSearchParams.toString().
+pub fn query(rows: Vec<(str, str)>) -> str {
+    let parts: Vec<str> = []
+    for (key, value) in rows { parts.push("${escaped(key, "*-._ ").replace(" ", "+")}=${escaped(value, "*-._ ").replace(" ", "+")}") }
+    std.text.join(parts, "&")
+}
+pub fn unescape(x: str) -> Option<str> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < x.len() {
+        let c = x.byte(i)
+        if c == '%' {
+            if i + 3 > x.len() { return .None }
+            let pair = lower(x[x.floor_char_boundary(i + 1)..x.floor_char_boundary(i + 3)])
+            if pair.len() != 2 || !all_hex(pair) { return .None }
+            out.push((std.num.parse_u64_radix(pair, 16) ?? 0).to_u8())
+            i += 3
+        } else { out.push(c); i += 1 }
+    }
+    (try std.text.from_utf8_slice(out)).ok()
+}
+pub fn cut(x: str, from: u64, to: u64) -> str { x[from..to].clone() }
+pub fn tail(x: str, from: u64) -> str { x[from..].clone() }
+// Position of the first match.
+pub fn spot(x: str, needle: str) -> Option<u64> { (try x.find(needle)).ok() }
+// JavaScript's own words for a body that is not JSON, usually a page or nothing at all.
+pub fn json_fault(body: str) -> str {
+    let at: u64 = 0
+    while at < body.len() && body.byte(at) <= 32 { at += 1 }
+    if at >= body.len() { return "Unexpected end of JSON input" }
+    let end = at + 1
+    while end < body.len() && !body.is_char_boundary(end) { end += 1 }
+    let sign = body[at..end].clone()
+    if body.len() <= 40 { return "Unexpected token '$sign', \"$body\" is not valid JSON" }
+    let from = if at > 10 { at - 10 } else { 0 }
+    let to = std.num.min(body.len(), at + 10)
+    while from > 0 && !body.is_char_boundary(from) { from -= 1 }
+    while to < body.len() && !body.is_char_boundary(to) { to += 1 }
+    let head = if from > 0 { "..." } else { "" }
+    let tail = if to < body.len() { "..." } else { "" }
+    "Unexpected token '$sign', $head\"${body[from..to]}\"$tail is not valid JSON"
+}

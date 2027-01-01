@@ -1,0 +1,21 @@
+namespace ocforge
+
+// Every change of accounts or reviews ends the statuses kept for them.
+pub fn status_forget(provider: str, scope: Vec<(str, str)>) needs { Host } {
+    let key = "status:$provider"
+    let held = std.json.Value.parse(Host.recall(key) ?? "{}") ?? obj([])
+    let rows: Vec<std.json.Value> = []
+    for row in arr(g(held, "rows")) {
+        let hit = true
+        for (name, value) in scope { if t(row, name) != value { hit = false } }
+        if !hit { rows.push(row.clone()) }
+    }
+    Host.keep(key, .Some(dump(obj([("epoch", n(count(held, "epoch") + 1)), ("rows", list(rows))]))))
+}
+// What Git over HTTPS needs from a saved account. Revision 0 takes the current one.
+pub fn transport_credential(provider: str, instance: str, account: str, revision: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let row = credential_in(auth_instance(provider, instance)?, account)
+    if is_undef(row) || revision > 0 && count(row, "revision") != revision { return undef() }
+    obj([("credentialId", g(row, "credentialId")), ("credentialRevision", g(row, "revision")), ("providerUserId", g(row, "providerUserId")), ("status", g(row, "status")),
+        ("source", g(row, "source")), ("secret", g(row, "token")), ("user", g(row, "user"))])
+}

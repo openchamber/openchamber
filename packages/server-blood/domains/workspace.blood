@@ -1,7 +1,7 @@
 Workspace {
     members: [
         "http", "ocservicehost", "ocaccess", "ocaccountsource", "ocaccountsync", "ocanswers", "ocauthority",
-        "occonfig", "occomposer", "ocfiles/search", "ocgit", "ocgitdiff",
+        "occonfig", "occomposer", "ocfiles/search", "ocforge", "ocgit", "ocgitdiff",
         "ocmemory", "ocmove", "ocskills", "octerminal", "octrust", "ocworktrees", "ocworktrees/lifecycle",
         "ocbrowser", "occaller", "occapabilities", "occatalog", "occhatassets",
         "occhildren", "occlassify", "occompact", "ocdesk", "ocdiagnostics",

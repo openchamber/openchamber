@@ -1,0 +1,69 @@
+namespace ocforge
+test "addresses parse as the URL class parses them" {
+    let u = parse_url("HTTPS://User:p%40@Git.Example.com:443/a/../b/./c?x=1#f") ?? Url {}
+    assert u.href() == "https://User:p%40@git.example.com/b/c?x=1#f"
+    assert parse_url("https://").is_none()
+    assert parse_url("nope").is_none()
+    assert (ssh_address("git@host.example:2222") ?? ("", 0)) == ("host.example", 2222)
+    assert (normalize("gitlab", "Git.lan:8443") ?? "") == "https://git.lan:8443"
+    assert (normalize("gitlab", "http://git.lan") ?? "") == "http://git.lan"
+    assert (normalize("gitlab", "http://git.example.com") catch { Fail { message, .. } => message }) == "GitLab instances must use HTTPS"
+    assert (normalize("github", "https://ghe.example.com/") ?? "") == "ghe.example.com"
+    assert public_list().len() == 5
+    assert component("a b/ї") == "a%20b%2F%D1%97"
+    assert query([("a b", "c/d")]) == "a+b=c%2Fd"
+    assert pretty(obj([("a", list([])), ("b", list([n(1)])), ("c", undef())])) == "{\n  \"a\": [],\n  \"b\": [\n    1\n  ]\n}"
+    assert dump(g(describe("github"), "capabilities")).len() > 10
+}
+
+layer Host.Fake(files: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): Host {
+    fn send(ask: Ask) -> Heard { Heard { error: "network" } }
+    fn send_all(asks: Vec<Ask>) -> Vec<Heard> { [Heard { error: "network" } for _ in asks] }
+    fn now() -> u64 { 1800000000000 }
+    fn sleep(ms: u64) {}
+    fn random(n: u64) -> Vec<u8> { [7 for _ in 0..n] }
+    fn sha256(text: str) -> Vec<u8> { [] }
+    fn load(name: str) -> Option<str> fails { Fail } { files.with_mutex { mut m => (try m.get(name)).ok() } }
+    fn save(name: str, text: str) fails { Fail } { files.with_mutex { mut m => m.insert(name.clone(), text.clone()); () } }
+    fn exists(path: str) -> bool { false }
+    fn lock(name: str) fails { Fail } {}
+    fn unlock(name: str) {}
+    fn recall(key: str) -> Option<str> { .None }
+    fn keep(key: str, value: Option<str>) {}
+    fn enter(name: str) {}
+    fn leave(name: str) {}
+    fn settings() -> std.json.Value { .Null }
+    fn repository(directory: str) -> std.json.Value fails { Fail } { .Null }
+    fn ssh_name(alias: str, user: str) -> str { alias.clone() }
+    fn ssh_key(reference: str) -> Option<str> { .None }
+    fn auxiliary(directory: str, parent: str, remote: str, kind: str, path: str) -> std.json.Value fails { Fail } { .Null }
+    fn redact(url: str) -> str { url.clone() }
+    fn fingerprint(url: str) -> str { url.clone() }
+    fn identities(account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>) {}
+    fn git(directory: str, args: Vec<str>, input: str, env: Vec<(str, str)>) -> Ran { Ran {} }
+    fn cli(tool: str, args: Vec<str>, env: Vec<(str, str)>, ms: u64) -> Ran { Ran {} }
+    fn env(name: str) -> str { "" }
+    fn read(path: str) -> Option<str> { .None }
+    fn home() -> str { "/home/me" }
+    fn log(text: str) {}
+}
+
+test "saved accounts keep the file shape of the old server" {
+    let files: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer files.release_mutex()
+    provide { Host.Fake(files) } {
+        let user = obj([("id", n(7)), ("login", s("me")), ("name", .Null)])
+        let row = auth_add("gitea", "https://git.lan", Login { token: "t1", user: user.clone() })?
+        assert t(row, "providerUserId") == "https://git.lan#7"
+        auth_ssh("gitea", "https://git.lan", "ssh://git.lan:2222")?
+        let saved = Host.load(SOURCE_FILE)? ?? ""
+        assert saved.contains("\"version\": 5")
+        assert count(auth_instance("gitea", "https://git.lan")?, "x") == 0
+        assert auth_invalid("gitea", "https://git.lan", t(row, "credentialId"))?
+        assert auth_remove("gitea", "https://git.lan", t(row, "credentialId"))?
+        auth_ssh("gitea", "https://git.lan", "")?
+        assert (Host.load(SOURCE_FILE)? ?? "") == "{\n  \"version\": 2,\n  \"providers\": {\n    \"gitlab\": {\n      \"instances\": {}\n    }\n  }\n}\n"
+        auth_add("github", "github.com", Login { token: "t2", user, source: "oauth" })?
+        assert (Host.load(GITHUB_FILE)? ?? "").starts_with("{\n  \"version\": 2,\n  \"activeCredentialId\"")
+    }
+}

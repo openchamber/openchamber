@@ -1,0 +1,185 @@
+namespace ocforge
+
+// Requests to Gitea and Forgejo, as gitea/client.ts makes them.
+pub struct Api {
+    pub provider: str
+    pub origin: str
+    pub token: str = ""
+    // A second API root, such as /api/forgejo/v1.
+    pub root: str = ""
+}
+pub struct Call {
+    pub method: str = "GET"
+    pub path: str
+    pub query: Vec<(str, str)> = []
+    pub body: std.json.Value = .Null
+    pub sends: bool = false
+    // json, text or bytes.
+    pub wants: str = "json"
+}
+pub struct Got {
+    pub value: std.json.Value = .Null
+    pub heard: Heard
+}
+pub struct Page {
+    pub items: Vec<std.json.Value> = []
+    pub more: bool = false
+    pub total: Option<u64> = .None
+}
+
+pub fn provider_error(message: str, status: u16 = 0) -> Fail { Fail { message: message.clone(), status, kind: "provider-error" } }
+pub fn network_fail(h: Heard) -> Fail {
+    if h.error == "timeout" { return Fail { message: "This operation was aborted", kind: "unreachable" } }
+    Fail { message: "fetch failed", kind: "unreachable" }
+}
+priv fn gitea_refused(api: Api, h: Heard) -> Fail {
+    let said = t(h.json() ?? .Null, "message")
+    let kind = if h.status == 401 { "invalid-token" } else if h.status == 429 || h.status >= 500 { "temporarily-unavailable" } else { "provider-error" }
+    Fail { message: if said.is_empty() { "${label(api.provider)} request failed with status ${h.status}" } else { said }, status: h.status, kind }
+}
+
+pub fn gitea_call(api: Api, call: Call) -> Got needs { Host } fails { Fail } {
+    let base = "${api.origin}/api/${api.root}v1/"
+    let path = call.path.clone()
+    while path.starts_with("/") { path = tail(path, 1) }
+    let u = parse_url("$base$path") ?? fail provider_error("Invalid URL")
+    if !u.href().starts_with(base) { fail provider_error("${label(api.provider)} request path leaves the instance API") }
+    let url = u.href()
+    let rows: Vec<(str, str)> = []
+    for (key, value) in call.query { if !value.is_empty() { rows.push((key.clone(), value.clone())) } }
+    if !rows.is_empty() { url = "$url${if url.contains("?") { "&" } else { "?" }}${query(rows)}" }
+    let headers: Vec<(str, str)> = [("accept", if call.wants == "json" { "application/json" } else { "*/*" })]
+    if !api.token.is_empty() { headers.push(("authorization", "token ${api.token}")) }
+    let body: Option<Vec<u8>> = .None
+    if call.sends { body = .Some(std.bytes.of_str(dump(call.body))); headers.push(("content-type", "application/json")) }
+    let attempts: u64 = if call.method == "GET" { 3 } else { 1 }
+    for attempt in 1..attempts + 1 {
+        let h = Host.send(Ask { url: url.clone(), method: call.method.clone(), headers: headers.clone(), body: body.clone(), ms: 15000, redirect: "manual" })
+        if h.error.is_empty() {
+            if h.status >= 300 && h.status < 400 { fail provider_error("${label(api.provider)} answered with a redirect; requests stay on the instance", h.status) }
+            if h.ok() {
+                if call.wants != "json" || h.status == 204 || h.body.is_empty() { return Got { heard: h } }
+                let value = h.json() ?? fail provider_error(json_fault(h.text()))
+                return Got { value, heard: h }
+            }
+            if attempt == attempts || h.status != 429 && h.status != 502 { fail gitea_refused(api, h) }
+        } else if attempt == attempts { fail network_fail(h) }
+        Host.sleep((1u64 << attempt) * 250)
+    }
+    fail provider_error("fetch failed")
+}
+pub fn gitea_get(api: Api, path: str, query: Vec<(str, str)> = []) -> std.json.Value needs { Host } fails { Fail } {
+    gitea_call(api, Call { path: path.clone(), query: query.clone() })?.value
+}
+pub fn gitea_text(api: Api, path: str, query: Vec<(str, str)> = []) -> str needs { Host } fails { Fail } {
+    gitea_call(api, Call { path: path.clone(), query: query.clone(), wants: "text" })?.heard.text()
+}
+pub fn gitea_send(api: Api, method: str, path: str, body: std.json.Value = undef()) -> std.json.Value needs { Host } fails { Fail } {
+    gitea_call(api, Call { method: method.clone(), path: path.clone(), body: body.clone(), sends: !is_undef(body) })?.value
+}
+priv fn next_link(link: str) -> bool {
+    let x = lower(link).replace(" ", "")
+    x.contains(">;rel=\"next\"") || x.contains(">;rel=next")
+}
+pub fn gitea_page(api: Api, path: str, query: Vec<(str, str)>, page: u64, limit: u64) -> Page needs { Host } fails { Fail } {
+    let rows = query.clone()
+    rows.push(("page", "$page"))
+    rows.push(("limit", "$limit"))
+    let got = gitea_call(api, Call { path: path.clone(), query: rows })?
+    if !got.value.is_array() { fail provider_error("${label(api.provider)} returned an invalid list") }
+    let items = arr(got.value)
+    let total = (try std.num.parse_u64(trim(got.heard.header("x-total-count")))).ok()
+    let link = got.heard.header("link")
+    let more = if !link.is_empty() { next_link(link) } else if total is .Some(all) { page * limit < all } else { items.len() >= limit }
+    Page { items, more, total }
+}
+pub fn gitea_all(api: Api, path: str, query: Vec<(str, str)> = [], message: str = "") -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    let items: Vec<std.json.Value> = []
+    let page: u64 = 1
+    loop {
+        let got = gitea_page(api, path, query, page, 50)?
+        for x in got.items { items.push(x.clone()) }
+        if !got.more || got.items.is_empty() { return items }
+        if items.len() >= 2000 { fail provider_error(if message.is_empty() { "${label(api.provider)} list is longer than OpenChamber reads" } else { message.clone() }) }
+        page += 1
+    }
+}
+
+// Who a token belongs to, and which edition answers.
+pub fn gitea_verify(provider: str, instance: str, token: str) -> std.json.Value needs { Host } fails { Fail } {
+    let raw = gitea_get(Api { provider: provider.clone(), origin: instance.clone(), token: token.clone() }, "/user")?
+    let login = trim(t(raw, "login"))
+    if !safe_int(g(raw, "id"), 0) || login.is_empty() { fail provider_error("Invalid ${label(provider)} user response") }
+    obj([("id", g(raw, "id")), ("login", s(login)), ("avatarUrl", text_or_undef(t(raw, "avatar_url"))), ("name", text_or_undef(t(raw, "full_name"))), ("email", text_or_undef(t(raw, "email")))])
+}
+// None when the host hides its version from everyone.
+priv fn gitea_version(provider: str, instance: str, token: str, root: str) -> Option<std.json.Value> needs { Host } fails { Fail } {
+    let open = Api { provider: provider.clone(), origin: instance.clone(), root: root.clone() }
+    let first = gitea_get(open, "/version") catch {
+        Fail { message, code, status, upstream, kind, .. } => {
+            if status != 401 && status != 403 { fail Fail { message, code, status, upstream, kind } }
+            if token.is_empty() { return .None }
+            return .Some(gitea_get(Api { provider: provider.clone(), origin: instance.clone(), token: token.clone(), root: root.clone() }, "/version")?)
+        },
+    }
+    .Some(first)
+}
+priv fn lead_number(x: str) -> Option<(u64, str)> {
+    let i: u64 = 0
+    while i < x.len() && x.byte(i) >= '0' && x.byte(i) <= '9' { i += 1 }
+    if i == 0 { return .None }
+    .Some((std.num.parse_u64(cut(x, 0, i)) ?? return .None, tail(x, i)))
+}
+priv fn two_numbers(x: str) -> Option<(u64, u64)> {
+    let (major, rest) = lead_number(x) ?? return .None
+    if !rest.starts_with(".") { return .None }
+    let (minor, _) = lead_number(tail(rest, 1)) ?? return .None
+    .Some((major, minor))
+}
+priv fn forgejo_base(version: str) -> Option<(u64, u64)> { two_numbers(tail(version, (spot(version, "+gitea-") ?? return .None) + 7)) }
+pub fn gitea_probe(provider: str, instance: str, token: str) -> Probe needs { Host } fails { Fail } {
+    let .Some(payload) = gitea_version(provider, instance, token, "")? else { return Probe {} }
+    if !is_text(g(payload, "version")) { fail provider_error("The instance did not answer as ${label(provider)}") }
+    let version = t(payload, "version")
+    let edition = if forgejo_base(version).is_some() { "forgejo" } else { "gitea" }
+    if edition == "gitea" {
+        let own = (gitea_version(provider, instance, token, "forgejo/") ?? .None) ?? .Null
+        if is_text(g(own, "version")) { edition = "forgejo"; version = t(own, "version") }
+    }
+    let parsed = forgejo_base(version)
+    if parsed.is_none() { parsed = two_numbers(if version.starts_with("v") { tail(version, 1) } else { version.clone() }) }
+    let supported = true
+    if parsed is .Some(p) { supported = p.0 > 1 || p.0 == 1 && p.1 >= 21 }
+    let least = if provider == "forgejo" { "7.0" } else { "1.21" }
+    Probe { version: version.clone(), supported, edition, message: if supported { "" } else { "${label(provider)} $version is older than OpenChamber supports ($least)" } }
+}
+
+// gt, the Gitea command-line tool.
+pub fn gt_token(instance: str) -> CliToken needs { Host } {
+    let ran = Host.cli("gt", ["auth", "token", "--host", instance.clone(), "--no-input"], [], 5000)
+    if ran.code == 0 {
+        let token = trim(ran.out)
+        return if token.is_empty() || has_space(token) { CliToken {} } else { CliToken { token } }
+    }
+    let gone = false
+    if ran.code == 4 {
+        for words in ["no account for ", "is not logged in on ", "no active account on ", "signs requests with an SSH key and has no token"] { if ran.err.contains(words) { gone = true } }
+    }
+    CliToken { gone }
+}
+pub fn gt_instances() -> Vec<str> needs { Host } {
+    let ran = Host.cli("gt", ["config", "path", "--no-input"], [], 5000)
+    let path = ""
+    for line in ran.out.split("\n") { if path.is_empty() && line.starts_with("hosts\t") { path = trim(tail(line, 6)) } }
+    if ran.code != 0 || path.is_empty() { return [] }
+    let hosts = g(occonfig.read_yaml(Host.read(path) ?? return []) ?? return [], "hosts")
+    let out: Vec<str> = []
+    for url in names(hosts) {
+        let row = g(hosts, url)
+        let active = t(row, "user")
+        if active.is_empty() || one_of(t(g(g(row, "users"), active), "auth_method"), ["ssh", "httpsign"]) { continue }
+        let origin = normalize("gitea", url) ?? continue
+        if !out.contains(origin) { out.push(origin) }
+    }
+    out
+}

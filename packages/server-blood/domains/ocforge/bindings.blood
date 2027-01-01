@@ -1,0 +1,745 @@
+namespace ocforge
+
+// Which account serves which remote of a repository.
+priv const BINDINGS: str = "source-control-bindings.json"
+
+priv fn bind_err(message: str) -> Fail { err(message, "INVALID_SOURCE_CONTROL_BINDING", 400) }
+priv fn read_err(message: str) -> Fail { err(message, "INVALID_SOURCE_CONTROL_READ_CONTEXT", 400) }
+pub fn mutation_err(message: str) -> Fail { err(message, "INVALID_SOURCE_CONTROL_MUTATION_CONTEXT", 400) }
+priv fn bad_store() -> Fail { err("Source control binding storage is invalid", "INVALID_SOURCE_CONTROL_BINDINGS") }
+priv fn stale(message: str, current: std.json.Value) -> Fail {
+    Fail { message: message.clone(), code: "SOURCE_CONTROL_BINDING_STALE", status: 409, extra: obj([("current", current.clone())]) }
+}
+// How a missing field is named depends on who asked.
+priv enum Asker { Binding, Read, Mutation }
+priv fn asker_err(who: Asker, message: str) -> Fail { match who { .Binding => bind_err(message), .Read => read_err(message), .Mutation => mutation_err(message) } }
+// trimmed, and refused when empty.
+priv fn need(v: std.json.Value, name: str, who: Asker = .Binding) -> str fails { Fail } {
+    let value = trim(text(v))
+    if value.is_empty() { fail asker_err(who, "$name is required") }
+    value
+}
+priv fn exact(input: std.json.Value, names: Vec<str>) fails { Fail } {
+    for name in names { if need(g(input, name), name)? != t(input, name) { fail bind_err("$name is invalid") } }
+}
+priv fn need_instance(provider: str, v: std.json.Value, who: Asker = .Binding) -> str fails { Fail } {
+    let value = need(v, "instance", who)?
+    provider_instance(provider, value) ?? fail asker_err(who, "instance is invalid")
+}
+
+priv fn plain_presented(x: str) -> bool {
+    let u = parse_url(x) ?? return false
+    u.origin() == x && (u.protocol == "https:" || private_host(u.hostname) || loopback(u.hostname) || u.hostname.starts_with("127."))
+}
+priv fn safe_display(x: str) -> bool {
+    if x.is_empty() || trim(x) != x || units(x) > 4096 || broken_line(x) { return false }
+    if !x.contains("://") {
+        let (user, host, path) = scp_parts(x) ?? return false
+        if !user.is_empty() && !ssh_word(user, "._-") || !ssh_host_name(host) || has_space(path) || path.contains(":") || path.contains("\\") || path.contains("?") || path.contains("#") || path.starts_with("-") { return false }
+        return safe_path(path)
+    }
+    let u = parse_url(x) ?? return false
+    (u.protocol == "http:" || u.protocol == "https:" || u.protocol == "ssh:") && !u.hostname.is_empty() && (u.username.is_empty() || u.protocol == "ssh:") &&
+        u.password.is_empty() && u.search.is_empty() && u.hash.is_empty() && safe_path(u.path)
+}
+priv fn safe_path(raw: str) -> bool {
+    let path = unescape(raw) ?? return false
+    while path.starts_with("/") { path = tail(path, 1) }
+    while path.ends_with("/") { path = cut(path, 0, path.len() - 1) }
+    if path.is_empty() || broken_line(path) { return false }
+    for x in path.split("/") { if x.is_empty() || x == "." || x == ".." { return false } }
+    true
+}
+pub fn safe_endpoint(v: std.json.Value) -> bool {
+    let mark = t(v, "fingerprint")
+    only_keys(v, ["displayUrl", "fingerprint"], []) && safe_display(t(v, "displayUrl")) && mark.len() <= 128 && ssh_word(mark, "_-")
+}
+priv fn grant_ok(v: std.json.Value) -> bool {
+    let mode = t(v, "mode")
+    if mode == "managed" { return !t(v, "credentialId").is_empty() }
+    (mode == "system" || mode == "anonymous") && !has(v, "credentialId")
+}
+priv fn distinct(rows: Vec<str>) -> bool {
+    let seen: Set<str> = Set.new()
+    for row in rows { if !seen.insert(row.clone()) { return false } }
+    true
+}
+priv fn filled(v: std.json.Value) -> bool { !text(v).is_empty() }
+
+priv fn binding_ok(v: std.json.Value) -> bool {
+    if !only_keys(v, ["repositoryId", "revision", "state", "configRevision", "providers", "remotes"], ["auxiliary"]) || !filled(g(v, "repositoryId")) ||
+        !safe_int(g(v, "revision"), 1) || !filled(g(v, "configRevision")) || !one_of(t(v, "state"), ["bound", "needs-attention"]) ||
+        !g(v, "providers").is_array() || !g(v, "remotes").is_array() || !g(v, "auxiliary").is_array() { return false }
+    let keys: Vec<str> = []
+    for x in arr(g(v, "providers")) {
+        let ready = t(x, "readiness")
+        let repository = g(x, "repository")
+        if !only_keys(x, ["provider", "instance", "accountId", "primaryRemote", "readiness", "endpoint"], ["repository"]) || !is_provider_id(t(x, "provider")) ||
+            !filled(g(x, "instance")) || !filled(g(x, "accountId")) || !filled(g(x, "primaryRemote")) ||
+            !is_undef(repository) && (!only_keys(repository, ["owner", "name"], []) || !filled(g(repository, "owner")) || !filled(g(repository, "name"))) ||
+            !one_of(ready, ["ready", "confirmation-required", "account-unavailable", "config-changed"]) ||
+            !(g(x, "endpoint").is_null() && ready != "ready" || safe_endpoint(g(x, "endpoint"))) { return false }
+        keys.push("${t(x, "provider")}\0${t(x, "instance")}\0${t(x, "primaryRemote")}")
+    }
+    if !distinct(keys) { return false }
+    keys = []
+    for x in arr(g(v, "remotes")) {
+        if !only_keys(x, ["name", "fetch", "push", "mode", "readiness"], ["credentialId"]) || !filled(g(x, "name")) || !safe_endpoint(g(x, "fetch")) || !safe_endpoint(g(x, "push")) ||
+            !grant_ok(x) || t(x, "mode") == "anonymous" && !t(g(x, "fetch"), "displayUrl").starts_with("https://") ||
+            !one_of(t(x, "readiness"), ["ready", "confirmation-required", "config-changed"]) { return false }
+        keys.push(t(x, "name"))
+    }
+    if !distinct(keys) { return false }
+    keys = []
+    for x in arr(g(v, "auxiliary")) {
+        if !only_keys(x, ["kind", "endpoint", "mode", "readiness"], ["credentialId"]) || !one_of(t(x, "kind"), ["submodule", "lfs"]) || !safe_endpoint(g(x, "endpoint")) || !grant_ok(x) ||
+            t(x, "mode") == "anonymous" && !t(g(x, "endpoint"), "displayUrl").starts_with("https://") || !one_of(t(x, "readiness"), ["ready", "confirmation-required"]) { return false }
+        keys.push("${t(x, "kind")}\0${t(g(x, "endpoint"), "fingerprint")}")
+    }
+    keys.len() <= 256 && distinct(keys)
+}
+
+pub fn binding_state(v: std.json.Value) -> std.json.Value {
+    for part in ["providers", "remotes", "auxiliary"] { for x in arr(g(v, part)) { if t(x, "readiness") != "ready" { return s("needs-attention") } } }
+    s("bound")
+}
+priv fn bindings() -> std.json.Value needs { Host } fails { Fail } {
+    let .Some(raw) = Host.load(BINDINGS)? else { return obj([("version", n(2)), ("repositories", obj([]))]) }
+    let v = std.json.Value.parse(raw) ?? fail Fail { message: "Unexpected token in the source control bindings file" }
+    let rows = g(v, "repositories")
+    if !only_keys(v, ["version", "repositories"], []) || int(g(v, "version")) != .Some(2) || !rows.is_object() { fail bad_store() }
+    for id in names(rows) {
+        let row = g(rows, id)
+        let binding = g(row, "binding")
+        if id.is_empty() || !only_keys(row, ["revision", "binding"], []) || !safe_int(g(row, "revision"), 1) ||
+            !binding.is_null() && (!binding_ok(binding) || t(binding, "repositoryId") != id || int(g(binding, "revision")) != int(g(row, "revision"))) { fail bad_store() }
+    }
+    v
+}
+priv fn bindings_save(rows: std.json.Value) needs { Host } fails { Fail } { Host.save(BINDINGS, "${pretty(obj([("version", n(2)), ("repositories", rows.clone())]))}\n")? }
+priv fn record_of(rows: std.json.Value, id: str) -> std.json.Value { or(g(rows, id), obj([("revision", n(0)), ("binding", .Null)])) }
+priv fn binding_record(id: str) -> std.json.Value needs { Host } fails { Fail } {
+    Host.lock(BINDINGS)?
+    defer Host.unlock(BINDINGS)
+    record_of(g(bindings()?, "repositories"), id)
+}
+// A null draft forgets the binding.
+priv fn binding_swap(id: str, expected: u64, draft: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    Host.lock(BINDINGS)?
+    defer Host.unlock(BINDINGS)
+    let rows = g(bindings()?, "repositories")
+    let current = record_of(rows, id)
+    if count(current, "revision") != expected {
+        fail Fail { message: "Source control binding changed", code: "SOURCE_CONTROL_BINDING_CONFLICT", extra: obj([("current", current)]) }
+    }
+    let revision = n(expected + 1)
+    let next = std.json.Value.Null
+    if !draft.is_null() {
+        next = with(with(draft, "repositoryId", s(id)), "revision", revision)
+        if !binding_ok(next) { fail bad_store() }
+        next = with(next, "state", binding_state(next))
+    }
+    let record = obj([("revision", revision), ("binding", next)])
+    bindings_save(with(rows, id, record))?
+    record
+}
+
+priv fn grants_account(x: std.json.Value, provider: str, instance: str, account: str) -> bool {
+    if t(x, "mode") != "managed" { return false }
+    let r = parse_reference(t(x, "credentialId")) ?? return false
+    r.transport == "https" && r.provider == provider && same_instance(provider, r.instance, instance) && r.credential == account
+}
+priv fn bump(record: std.json.Value, binding: std.json.Value) -> std.json.Value {
+    let revision = n(count(record, "revision") + 1)
+    let next = with(binding, "revision", revision)
+    obj([("revision", revision), ("binding", with(next, "state", binding_state(next)))])
+}
+// An account went away: everything it served asks for attention.
+pub fn reconcile_account(provider: str, instance: str, account: str) needs { Host } fails { Fail } {
+    Host.lock(BINDINGS)?
+    defer Host.unlock(BINDINGS)
+    let rows = g(bindings()?, "repositories")
+    let moved = false
+    for id in names(rows) {
+        let record = g(rows, id)
+        let binding = g(record, "binding")
+        let hit = false
+        if binding.is_null() { continue }
+        let next: Vec<std.json.Value> = []
+        for x in arr(g(binding, "providers")) {
+            if t(x, "provider") == provider && same_instance(provider, t(x, "instance"), instance) && t(x, "accountId") == account && t(x, "readiness") != "account-unavailable" {
+                hit = true
+                next.push(with(x, "readiness", s("account-unavailable")))
+            } else { next.push(x.clone()) }
+        }
+        binding = with(binding, "providers", list(next))
+        for part in ["remotes", "auxiliary"] {
+            let grants: Vec<std.json.Value> = []
+            for x in arr(g(binding, part)) {
+                if grants_account(x, provider, instance, account) && t(x, "readiness") != "confirmation-required" { hit = true; grants.push(with(x, "readiness", s("confirmation-required"))) } else { grants.push(x.clone()) }
+            }
+            binding = with(binding, part, list(grants))
+        }
+        if hit { moved = true; rows = with(rows, id, bump(record, binding)) }
+    }
+    if moved { bindings_save(rows)? }
+}
+// The same user signed in again: bindings of their lost account move over.
+pub fn adopt_account(provider: str, instance: str, account: str, revision: u64, user: str) needs { Host } fails { Fail } {
+    let at_instance = provider_instance(provider, instance) ?? fail bind_err("instance is invalid")
+    Host.lock(BINDINGS)?
+    defer Host.unlock(BINDINGS)
+    let rows = g(bindings()?, "repositories")
+    let reference = https_reference(provider, at_instance, account, revision, user)
+    let moved = false
+    for id in names(rows) {
+        let record = g(rows, id)
+        let binding = g(record, "binding")
+        if binding.is_null() { continue }
+        let lost: Vec<str> = []
+        for part in ["remotes", "auxiliary"] {
+            let grants: Vec<std.json.Value> = []
+            for x in arr(g(binding, part)) {
+                let row = x.clone()
+                if t(x, "mode") == "managed" && t(x, "readiness") == "confirmation-required" && parse_reference(t(x, "credentialId")) is .Some(r) {
+                    if r.transport == "https" && r.provider == provider && same_instance(provider, r.instance, at_instance) && r.user == user && r.credential != account {
+                        lost.push(r.credential.clone())
+                        row = with(with(x, "credentialId", s(reference)), "readiness", s("ready"))
+                    }
+                }
+                grants.push(row)
+            }
+            binding = with(binding, part, list(grants))
+        }
+        if lost.is_empty() { continue }
+        let next: Vec<std.json.Value> = []
+        for x in arr(g(binding, "providers")) {
+            next.push(if t(x, "provider") == provider && same_instance(provider, t(x, "instance"), at_instance) && t(x, "readiness") == "account-unavailable" && lost.contains(t(x, "accountId")) {
+                with(with(x, "accountId", s(account)), "readiness", s("ready"))
+            } else { x.clone() })
+        }
+        moved = true
+        rows = with(rows, id, bump(record, with(binding, "providers", list(next))))
+    }
+    if moved { bindings_save(rows)? }
+}
+
+// Remotes here keep rawUrl, which answers never carry.
+priv fn repository(directory: str) -> std.json.Value needs { Host } fails { Fail } {
+    let path = need(s(directory), "directory")?
+    let found = Host.repository(path)?
+    if !flag(found, "supported") {
+        fail Fail { message: "Directory is not a supported Git repository", code: "UNSUPPORTED_SOURCE_CONTROL_REPOSITORY", extra: obj([("reason", g(found, "reason"))]) }
+    }
+    found
+}
+priv fn public_end(v: std.json.Value) -> std.json.Value { obj([("displayUrl", g(v, "displayUrl")), ("fingerprint", g(v, "fingerprint"))]) }
+priv fn public_repository(v: std.json.Value) -> std.json.Value fails { Fail } {
+    let remotes: Vec<std.json.Value> = []
+    for x in arr(g(v, "remotes")) {
+        let fetch = public_end(g(x, "fetch"))
+        let push = public_end(g(x, "push"))
+        if !safe_endpoint(fetch) || !safe_endpoint(push) { fail bind_err("repository endpoint metadata is invalid") }
+        remotes.push(obj([("name", g(x, "name")), ("fetch", fetch), ("push", push)]))
+    }
+    obj([("supported", b(true)), ("repositoryId", g(v, "repositoryId")), ("configRevision", g(v, "configRevision")), ("bare", g(v, "bare")), ("remotes", list(remotes))])
+}
+pub fn remote_named(v: std.json.Value, name: str) -> std.json.Value {
+    for x in arr(g(v, "remotes")) { if t(x, "name") == name { return x.clone() } }
+    undef()
+}
+// Marks grants whose remote now points elsewhere.
+priv fn readiness(binding: std.json.Value, found: std.json.Value) -> std.json.Value {
+    if binding.is_null() { return .Null }
+    let providers: Vec<std.json.Value> = []
+    for x in arr(g(binding, "providers")) {
+        let same = t(g(x, "endpoint"), "fingerprint") == t(g(remote_named(found, t(x, "primaryRemote")), "fetch"), "fingerprint")
+        providers.push(if t(x, "readiness") == "ready" && !same { with(x, "readiness", s("config-changed")) } else { x.clone() })
+    }
+    let remotes: Vec<std.json.Value> = []
+    for x in arr(g(binding, "remotes")) {
+        let now = remote_named(found, t(x, "name"))
+        let same = !is_undef(now) && t(g(x, "fetch"), "fingerprint") == t(g(now, "fetch"), "fingerprint") && t(g(x, "push"), "fingerprint") == t(g(now, "push"), "fingerprint")
+        remotes.push(if t(x, "readiness") == "ready" && !same { with(x, "readiness", s("config-changed")) } else { x.clone() })
+    }
+    let out = with(with(binding, "providers", list(providers)), "remotes", list(remotes))
+    with(out, "state", binding_state(out))
+}
+priv fn read_of(found: std.json.Value, record: std.json.Value) -> std.json.Value fails { Fail } {
+    obj([("repository", public_repository(found)?), ("revision", g(record, "revision")), ("binding", readiness(g(record, "binding"), found))])
+}
+priv fn current_of(found: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { read_of(found, binding_record(t(found, "repositoryId"))?)? }
+
+pub fn repository_context(directory: str) -> std.json.Value needs { Host } fails { Fail } { with_ssh_names(public_repository(repository(directory)?)?) }
+pub fn binding_read(directory: str) -> std.json.Value needs { Host } fails { Fail } { present(current_of(repository(directory)?)?) }
+
+priv fn authority(url: str) -> str {
+    let e = remote_endpoint(url) ?? return ""
+    "${e.protocol}://${e.host}:${e.port}"
+}
+// A remote nobody granted follows the main one on the same server.
+pub fn inherited_grant(binding: std.json.Value, remote: std.json.Value) -> std.json.Value {
+    let ready = arr(g(binding, "remotes")).filter { x => t(x, "readiness") == "ready" }
+    if ready.is_empty() { return undef() }
+    let providers = arr(g(binding, "providers"))
+    let parent = undef()
+    if !providers.is_empty() { for x in ready { if is_undef(parent) && t(x, "name") == t(providers[0], "primaryRemote") { parent = x.clone() } } }
+    for x in ready { if is_undef(parent) && t(x, "name") == "origin" { parent = x.clone() } }
+    if is_undef(parent) { parent = ready[0].clone() }
+    if t(parent, "mode") != "system" {
+        let home = authority(t(g(parent, "fetch"), "displayUrl"))
+        for end in ["fetch", "push"] {
+            let e = g(remote, end)
+            if home.is_empty() || authority(text(or(g(e, "rawUrl"), g(e, "displayUrl")))) != home { return undef() }
+        }
+    }
+    obj([("name", g(remote, "name")), ("fetch", public_end(g(remote, "fetch"))), ("push", public_end(g(remote, "push"))), ("mode", g(parent, "mode")), ("readiness", s("ready")),
+        ("inherited", b(true)), ("credentialId", if t(parent, "mode") == "managed" { g(parent, "credentialId") } else { undef() })])
+}
+
+priv fn presentation(id: str) -> std.json.Value needs { Host } {
+    let none = obj([("status", s("unavailable"))])
+    let r = parse_reference(id) ?? return none
+    if r.transport == "ssh" {
+        let mark = Host.ssh_key(id) ?? return none
+        if !mark.starts_with("SHA256:") || mark.len() < 50 || mark.len() > 51 { return none }
+        return obj([("status", s("available")), ("transport", s("ssh")), ("fingerprint", s(mark))])
+    }
+    let instance = provider_instance(r.provider, r.instance) ?? return none
+    let row = transport_credential(r.provider, instance, r.credential, r.revision) ?? return none
+    let login = t(g(row, "user"), "login")
+    let source = t(row, "source")
+    if is_undef(row) || t(row, "credentialId") != r.credential || count(row, "credentialRevision") != r.revision || t(row, "providerUserId") != r.user || t(row, "status") != "valid" ||
+        !one_of(source, ["oauth", "pat", "cli"]) || !safe_int(g(g(row, "user"), "id"), 0) || !is_username(login) || r.user != "$instance#${show(g(g(row, "user"), "id"))}" { return none }
+    obj([("status", s("available")), ("transport", s("https")), ("provider", s(r.provider)), ("instance", s(instance)), ("source", s(source)), ("username", s(login)), ("providerUserId", s(r.user))])
+}
+// A read as the app gets it: inherited remotes and who each credential is.
+pub fn present(read: std.json.Value) -> std.json.Value needs { Host } {
+    let binding = g(read, "binding")
+    let repository = with_ssh_names(g(read, "repository"))
+    if gone(binding) { return with(read, "repository", repository) }
+    let rows = arr(g(binding, "remotes"))
+    for remote in arr(g(g(read, "repository"), "remotes")) {
+        let granted = false
+        for x in arr(g(binding, "remotes")) { if t(x, "name") == t(remote, "name") { granted = true } }
+        if !granted { let more = inherited_grant(binding, remote); if !is_undef(more) { rows.push(more) } }
+    }
+    let seen: Map<str, std.json.Value> = Map.new()
+    let out: Vec<std.json.Value> = []
+    for x in rows {
+        if t(x, "mode") != "managed" { out.push(x.clone()); continue }
+        let id = t(x, "credentialId")
+        let shown = (try seen.get(id)).ok() ?? presentation(id)
+        seen.insert(id, shown.clone())
+        out.push(with(x, "presentation", shown))
+    }
+    with(with(read, "repository", repository), "binding", with(binding, "remotes", list(out)))
+}
+
+pub struct Context {
+    pub directory: str = ""
+    pub repository: str = ""
+    pub provider: str = ""
+    pub instance: str = ""
+    pub account: str = ""
+    pub revision: u64 = 0
+    pub remote: str = ""
+    pub linked: bool = false
+    // Writes only.
+    pub key: str = ""
+    pub target: std.json.Value = .Null
+}
+pub fn Context.json(c: Context) -> std.json.Value {
+    obj([("directory", s(c.directory)), ("repositoryId", s(c.repository)), ("provider", s(c.provider)), ("instance", s(c.instance)), ("accountId", s(c.account)),
+        ("bindingRevision", n(c.revision)), ("primaryRemote", s(c.remote)), ("linked", if c.linked { b(true) } else { undef() })])
+}
+
+priv fn matches_ssh(display: str, address: str) -> bool {
+    let (host, port) = ssh_address(address) ?? return false
+    let e = remote_endpoint(display) ?? return false
+    e.protocol == "ssh" && e.host == host && e.port == port
+}
+pub fn ssh_url(provider: str, instance: str) -> str needs { Host } {
+    if !takes_ssh(provider) { return "" }
+    t(auth_instance(provider, instance) ?? return "", "sshUrl")
+}
+
+priv fn authorize(input: std.json.Value, who: Asker, fields: Asker) -> Context needs { Host } fails { Fail } {
+    if !input.is_object() { fail asker_err(who, "Source control read context is required") }
+    let directory = need(g(input, "directory"), "directory", fields)?
+    let repository_id = need(g(input, "repositoryId"), "repositoryId", fields)?
+    let provider = need(g(input, "provider"), "provider", fields)?
+    if !is_provider_id(provider) { fail asker_err(who, "Source control provider is invalid") }
+    if !known(provider) { fail err("Source control provider is unavailable", "SOURCE_CONTROL_PROVIDER_UNAVAILABLE", 422) }
+    let instance = need_instance(provider, g(input, "instance"), fields)?
+    let account = need(g(input, "accountId"), "accountId", fields)?
+    let primary = need(g(input, "primaryRemote"), "primaryRemote", fields)?
+    let asked = int(g(input, "bindingRevision")) ?? -1
+    if asked < 0 { fail asker_err(who, "bindingRevision is required") }
+    let revision = asked.to_u64()
+    let found = repository(directory)?
+    if t(found, "repositoryId") != repository_id { fail err("Source control repository binding does not match this directory", "SOURCE_CONTROL_BINDING_REPOSITORY_MISMATCH", 409) }
+    let current = current_of(found)?
+    let binding = g(current, "binding")
+    if count(current, "revision") != revision || !gone(binding) && count(binding, "revision") != revision { fail stale("Source control repository binding changed", current) }
+    let context = Context { directory, repository: repository_id, provider: provider.clone(), instance: instance.clone(), account: account.clone(), revision, remote: primary.clone() }
+    let bound = undef()
+    let on_host = false
+    for x in arr(g(binding, "providers")) {
+        if t(x, "provider") != provider || !same_instance(provider, t(x, "instance"), instance) { continue }
+        if t(x, "readiness") != "account-unavailable" { on_host = true }
+        if is_undef(bound) && t(x, "accountId") == account && t(x, "primaryRemote") == primary { bound = x.clone() }
+    }
+    let remote = remote_named(found, primary)
+    if is_undef(bound) {
+        let mismatch = err("Source control repository binding context does not match", "SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH", 409)
+        let display = t(g(remote, "fetch"), "displayUrl")
+        let host = with_host(display)
+        let web = with_host(instance)
+        if !is_undef(remote) && !(!host.is_empty() && host == web) && !scp_reaches(display, web) && !matches_ssh(display, ssh_url(provider, instance)) { fail mismatch }
+        if on_host || host.is_empty() { fail mismatch }
+        return context
+    }
+    if t(bound, "readiness") == "config-changed" { fail stale("Source control repository remote changed", current) }
+    if t(bound, "readiness") != "ready" { fail err("Source control provider binding needs attention", "SOURCE_CONTROL_BINDING_NEEDS_ATTENTION", 409) }
+    if is_undef(remote) { fail stale("Source control repository remote changed", current) }
+    context
+}
+
+// `input` has the query's names. A linked read needs no remote.
+pub fn read_context(input: std.json.Value) -> Context needs { Host } fails { Fail } {
+    if !flag(input, "linked") || truthy(g(input, "primaryRemote")) {
+        let bound = authorize(input, .Read, .Binding)?
+        bound.linked = flag(input, "linked")
+        return bound
+    }
+    let directory = need(g(input, "directory"), "directory", .Read)?
+    let provider = need(g(input, "provider"), "provider", .Read)?
+    if !known(provider) { fail read_err("Source control provider is invalid") }
+    let instance = need_instance(provider, g(input, "instance"), .Read)?
+    let account = need(g(input, "accountId"), "accountId", .Read)?
+    let found = Host.repository(directory)?
+    let supported = flag(found, "supported")
+    if supported && g(found, "remotes").len() > 0 { fail err("This repository has remotes, so a linked read needs its binding", "SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH", 409) }
+    Context { directory, provider, instance, account, repository: if supported { t(found, "repositoryId") } else { "" }, linked: true }
+}
+
+priv fn write_target(v: std.json.Value, provider: str) -> std.json.Value fails { Fail } {
+    let project = g(v, "project")
+    if !only_keys(v, ["project"], ["number", "head", "base", "headSha"]) || !only_keys(project, ["owner", "name"], []) { fail mutation_err("Source control mutation target is invalid") }
+    let top = provider == "gerrit" && is_text(g(project, "owner")) && t(project, "owner").is_empty()
+    let out = obj([("project", obj([("owner", s(if top { "" } else { need(g(project, "owner"), "target project owner", .Mutation)? })), ("name", s(need(g(project, "name"), "target project name", .Mutation)?))]))])
+    let number = g(v, "number")
+    if !is_undef(number) {
+        if !safe_int(number, 1) { fail mutation_err("target number is invalid") }
+        out = with(out, "number", number)
+    }
+    for key in ["head", "base", "headSha"] { if has(v, key) { out = with(out, key, s(need(g(v, key), "target $key", .Mutation)?)) } }
+    out
+}
+pub fn write_context(input: std.json.Value) -> Context needs { Host } fails { Fail } {
+    let context = authorize(input, .Mutation, .Mutation)?
+    let current = current_of(repository(context.directory)?)?
+    for x in arr(g(g(current, "binding"), "remotes")) {
+        if t(x, "readiness") == "config-changed" { fail stale("Source control repository remotes changed", current) }
+    }
+    context.key = need(g(input, "idempotencyKey"), "idempotencyKey", .Mutation)?
+    context.target = write_target(g(input, "target"), context.provider)?
+    context
+}
+
+// The repository a remote names on a code host.
+pub fn remote_project(provider: str, instance: str, end: std.json.Value) -> (str, str) needs { Host } fails { Fail } {
+    let display = t(end, "displayUrl")
+    if !safe_endpoint(public_end(end)) { fail bind_err("provider endpoint is invalid") }
+    let e = remote_endpoint(display) ?? fail bind_err("provider endpoint is invalid")
+    let u = parse_url(instance_origin(provider, instance)) ?? fail bind_err("provider endpoint is invalid")
+    let port = if u.port.is_empty() { if u.protocol == "http:" { 80u64 } else { 443 } } else { std.num.parse_u64(u.port) ?? 0 }
+    let hosted = e.host == lower(u.hostname) || e.protocol == "ssh" && (!display.contains("://") && reaches(e.host, lower(u.hostname), ssh_user(display)) || matches_ssh(display, ssh_url(provider, instance)))
+    if !hosted || e.protocol != "ssh" && e.port != port { fail bind_err("provider instance does not match the selected remote host") }
+    let path = without_git(e.path)
+    if provider == "gerrit" && e.protocol != "ssh" && path.starts_with("a/") { path = tail(path, 2) }
+    let parts = path.split("/")
+    for x in parts { if x.is_empty() { fail bind_err("provider repository path is invalid") } }
+    if parts.len() < 2 && provider != "gerrit" { fail bind_err("provider repository path is invalid") }
+    split_path(path)
+}
+priv fn named_project(owner: str, name: str) -> std.json.Value { if owner.is_empty() { undef() } else { obj([("owner", s(owner)), ("name", s(name))]) } }
+
+priv fn parse_provider(v: std.json.Value, found: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let provider = need(g(v, "provider"), "provider")?
+    if !known(provider) { fail bind_err("provider is unavailable") }
+    let primary = need(g(v, "primaryRemote"), "primaryRemote")?
+    let remote = remote_named(found, primary)
+    if is_undef(remote) { fail bind_err("remote $primary does not exist") }
+    let instance = need_instance(provider, g(v, "instance"))?
+    let (owner, name) = remote_project(provider, instance, g(remote, "fetch"))?
+    let account = need(g(v, "accountId"), "accountId")?
+    let asked = g(v, "repository")
+    if !is_undef(asked) {
+        let top = provider == "gerrit" && is_text(g(asked, "owner")) && t(asked, "owner").is_empty()
+        let want = if top { "" } else { need(g(asked, "owner"), "repository owner")? }
+        if want != owner || need(g(asked, "name"), "repository name")? != name { fail bind_err("provider repository does not match the selected remote") }
+    }
+    obj([("provider", s(provider)), ("instance", s(instance)), ("accountId", s(account)), ("primaryRemote", s(primary)), ("readiness", s("ready")),
+        ("endpoint", public_end(g(remote, "fetch"))), ("repository", named_project(owner, name))])
+}
+
+priv fn expected(input: std.json.Value, least: i64) -> u64 fails { Fail } {
+    if !safe_int(g(input, "expectedRevision"), least) { fail bind_err("expectedRevision is required") }
+    count(input, "expectedRevision")
+}
+priv fn blank_binding() -> std.json.Value { obj([("providers", list([])), ("auxiliary", list([])), ("state", s("bound")), ("remotes", list([]))]) }
+
+pub fn bind_provider(input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let operation = t(input, "operation")
+    let keys: Vec<str> = ["directory", "expectedRepositoryId", "expectedRevision", "operation"]
+    if operation != "add" { keys.push("target") }
+    if operation != "remove" { keys.push("provider") }
+    if !one_of(operation, ["add", "replace", "remove"]) || !only_keys(input, keys, []) { fail bind_err("Provider binding mutation is invalid") }
+    exact(input, ["expectedRepositoryId"])?
+    let revision = expected(input, 0)?
+    let directory = t(input, "directory")
+    let found = repository(directory)?
+    if t(found, "repositoryId") != t(input, "expectedRepositoryId") {
+        fail err("Repository identity changed. Reload the repository before editing its provider binding.", "SOURCE_CONTROL_BINDING_REPOSITORY_MISMATCH", 409)
+    }
+    let current = current_of(found)?
+    if count(current, "revision") != revision { fail stale("Source control repository binding changed. Reload before editing.", current) }
+    let binding = g(current, "binding")
+    let rows = arr(g(binding, "providers"))
+    let index = rows.len()
+    if operation != "add" {
+        let target = g(input, "target")
+        if !only_keys(target, ["provider", "instance", "accountId", "primaryRemote"], []) { fail bind_err("Provider binding target is invalid") }
+        let provider = need(g(target, "provider"), "provider")?
+        if !is_provider_id(provider) { fail bind_err("provider is unsupported") }
+        let instance = if known(provider) { need_instance(provider, g(target, "instance"))? } else { need(g(target, "instance"), "instance")? }
+        let account = need(g(target, "accountId"), "accountId")?
+        let primary = need(g(target, "primaryRemote"), "primaryRemote")?
+        for i in 0..rows.len() {
+            let x = rows[i].clone()
+            if index == rows.len() && t(x, "provider") == provider && (t(x, "instance") == instance || same_instance(provider, t(x, "instance"), instance)) && t(x, "accountId") == account && t(x, "primaryRemote") == primary { index = i }
+        }
+        if index == rows.len() { fail stale("The edited provider association changed. Reload before editing.", current) }
+    }
+    let next: Vec<std.json.Value> = []
+    if operation == "remove" { for i in 0..rows.len() { if i != index { next.push(rows[i].clone()) } } }
+    else {
+        let wanted = g(input, "provider")
+        let asked = g(wanted, "repository")
+        if !only_keys(wanted, ["provider", "instance", "accountId", "primaryRemote"], ["repository"]) || !is_undef(asked) && !only_keys(asked, ["owner", "name"], []) { fail bind_err("Provider binding is invalid") }
+        let row = parse_provider(wanted, found)?
+        if index < rows.len() && !gone(g(rows[index], "endpoint")) && t(rows[index], "primaryRemote") == t(row, "primaryRemote") {
+            let end = g(rows[index], "endpoint")
+            let (owner, name) = remote_project(t(row, "provider"), t(row, "instance"), end)?
+            row = with(with(row, "endpoint", end), "repository", named_project(owner, name))
+        }
+        for i in 0..rows.len() {
+            let x = rows[i].clone()
+            if i != index && t(x, "provider") == t(row, "provider") && same_instance(t(row, "provider"), t(x, "instance"), t(row, "instance")) && t(x, "primaryRemote") == t(row, "primaryRemote") {
+                fail stale("A provider association already exists for this remote. Edit that association instead.", current)
+            }
+            next.push(if i == index { row.clone() } else { x })
+        }
+        if index == rows.len() { next.push(row) }
+    }
+    let latest = repository(directory)?
+    if t(latest, "repositoryId") != t(found, "repositoryId") || t(latest, "configRevision") != t(found, "configRevision") {
+        fail stale("Repository provider authority changed. Reload before editing.", current)
+    }
+    let draft = with(with(or(nul(binding), blank_binding()), "configRevision", g(found, "configRevision")), "providers", list(next))
+    let record = binding_swap(t(found, "repositoryId"), revision, draft)?
+    present(read_of(found, record)?)
+}
+
+priv fn same_remote(a: std.json.Value, other: std.json.Value) -> bool {
+    !is_undef(a) && !is_undef(other) && t(g(a, "fetch"), "fingerprint") == t(g(other, "fetch"), "fingerprint") && t(g(a, "push"), "fingerprint") == t(g(other, "push"), "fingerprint")
+}
+// The reference a remote keeps to the chosen account.
+priv fn account_reference(account: std.json.Value, ends: Vec<str>) -> str needs { Host } fails { Fail } {
+    if !only_keys(account, ["provider", "instance", "accountId"], []) || !known(t(account, "provider")) { fail bind_err("Credential account is invalid") }
+    let provider = t(account, "provider")
+    let instance = need_instance(provider, g(account, "instance"))?
+    let id = need(g(account, "accountId"), "credential accountId")?
+    if id != t(account, "accountId") { fail bind_err("Credential account is invalid") }
+    for end in ends {
+        let e = remote_endpoint(end) ?? fail bind_err("Managed HTTPS endpoint is invalid")
+        if !on_instance(provider, instance, e) { fail bind_err("Credential account does not match the HTTPS endpoint") }
+    }
+    let row = transport_credential(provider, instance, id, 0)?
+    let user = t(row, "providerUserId")
+    let secret = t(row, "secret")
+    if t(row, "credentialId") != id || t(row, "status") != "valid" || count(row, "credentialRevision") < 1 || !user.starts_with("$instance#") || secret.is_empty() || broken_line(secret) {
+        fail bind_err("Selected credential account is unavailable")
+    }
+    https_reference(provider, instance, id, count(row, "credentialRevision"), user)
+}
+priv fn ssh_reference(v: std.json.Value) -> str needs { Host } fails { Fail } {
+    let id = need(v, "SSH credential reference")?
+    if Host.ssh_key(id).is_none() { fail bind_err("Selected managed SSH credential is unavailable") }
+    id
+}
+
+pub fn bind_transport(input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let transport = t(input, "transport")
+    let keys: Vec<str> = ["directory", "expectedRepositoryId", "expectedRevision", "expectedConfigRevision", "expectedFetchFingerprint", "expectedPushFingerprint", "remote", "transport"]
+    if transport == "system" { keys.push("unverifiedConfirmed") } else if transport == "https" { keys.push("credentialAccount") } else if transport == "ssh" { keys.push("sshCredentialId") }
+    if !one_of(transport, ["system", "https", "ssh", "anonymous"]) || !only_keys(input, keys, []) { fail bind_err("Git transport binding intent is invalid") }
+    if transport == "system" && !flag(input, "unverifiedConfirmed") { fail bind_err("Explicit confirmation of unverified System Git is required") }
+    exact(input, ["expectedRepositoryId", "expectedConfigRevision", "expectedFetchFingerprint", "expectedPushFingerprint", "remote"])?
+    let revision = expected(input, 0)?
+    let directory = t(input, "directory")
+    let found = repository(directory)?
+    let current = current_of(found)?
+    let words = "Repository transport authority changed. Reload before editing."
+    let remote = remote_named(found, t(input, "remote"))
+    if t(found, "repositoryId") != t(input, "expectedRepositoryId") || count(current, "revision") != revision || t(found, "configRevision") != t(input, "expectedConfigRevision") ||
+        is_undef(remote) || t(g(remote, "fetch"), "fingerprint") != t(input, "expectedFetchFingerprint") || t(g(remote, "push"), "fingerprint") != t(input, "expectedPushFingerprint") { fail stale(words, current) }
+    let fetch = t(g(remote, "fetch"), "rawUrl")
+    let push = t(g(remote, "push"), "rawUrl")
+    let protocols: Vec<str> = []
+    if transport == "anonymous" || transport == "ssh" {
+        let first = remote_endpoint(fetch) ?? fail err("Invalid Git credential endpoint URL")
+        protocols.push(first.protocol)
+        if transport == "ssh" { let other = remote_endpoint(push) ?? fail err("Invalid Git credential endpoint URL"); protocols.push(other.protocol.clone()) }
+    }
+    if transport == "anonymous" && protocols[0] != "https" { fail err("Anonymous Git transport requires HTTPS", "RUNTIME_UNSUPPORTED", 501) }
+    let id = undef()
+    if transport == "ssh" {
+        for x in protocols { if x != "ssh" { fail bind_err("Managed SSH credentials require SSH endpoints") } }
+        id = s(ssh_reference(g(input, "sshCredentialId"))?)
+    }
+    if transport == "https" { id = s(account_reference(g(input, "credentialAccount"), [fetch, push])?) }
+    let grant = obj([("name", g(remote, "name")), ("fetch", public_end(g(remote, "fetch"))), ("push", public_end(g(remote, "push"))),
+        ("mode", s(if transport == "anonymous" || transport == "system" { transport } else { "managed" })), ("readiness", s("ready")), ("credentialId", id)])
+    let binding = g(current, "binding")
+    let rows: Vec<std.json.Value> = []
+    let placed_row = false
+    for x in arr(g(binding, "remotes")) { if t(x, "name") == t(grant, "name") { rows.push(grant.clone()); placed_row = true } else { rows.push(x.clone()) } }
+    if !placed_row { rows.push(grant) }
+    let latest = repository(directory)?
+    if t(latest, "repositoryId") != t(found, "repositoryId") || t(latest, "configRevision") != t(found, "configRevision") || !same_remote(remote_named(latest, t(input, "remote")), remote) { fail stale(words, current_of(latest)?) }
+    let draft = with(with(or(nul(binding), blank_binding()), "configRevision", g(found, "configRevision")), "remotes", list(rows))
+    read_of(found, binding_swap(t(found, "repositoryId"), revision, draft)?)?
+}
+
+pub fn unbind_transport(input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    if !only_keys(input, ["directory", "expectedRepositoryId", "expectedRevision", "expectedConfigRevision", "expectedFetchFingerprint", "expectedPushFingerprint", "remote"], []) {
+        fail bind_err("Git transport binding removal intent is invalid")
+    }
+    exact(input, ["expectedRepositoryId", "expectedConfigRevision", "expectedFetchFingerprint", "expectedPushFingerprint", "remote"])?
+    let revision = expected(input, 1)?
+    let directory = t(input, "directory")
+    let found = repository(directory)?
+    let current = current_of(found)?
+    let words = "Repository transport authority changed. Reload before removing it."
+    let binding = g(current, "binding")
+    let remote = remote_named(found, t(input, "remote"))
+    let grant = remote_named(binding, t(input, "remote"))
+    let named = obj([("fetch", obj([("fingerprint", g(input, "expectedFetchFingerprint"))])), ("push", obj([("fingerprint", g(input, "expectedPushFingerprint"))]))])
+    if t(found, "repositoryId") != t(input, "expectedRepositoryId") || t(found, "configRevision") != t(input, "expectedConfigRevision") || count(current, "revision") != revision || gone(binding) ||
+        !same_remote(remote, named) || !same_remote(grant, named) { fail stale(words, current) }
+    let latest = repository(directory)?
+    if t(latest, "repositoryId") != t(found, "repositoryId") || t(latest, "configRevision") != t(found, "configRevision") || !same_remote(remote_named(latest, t(input, "remote")), remote) { fail stale(words, current_of(latest)?) }
+    let rows = arr(g(binding, "remotes")).filter { x => t(x, "name") != t(input, "remote") }
+    read_of(found, binding_swap(t(found, "repositoryId"), revision, with(binding, "remotes", list(rows)))?)?
+}
+
+// A saved grant for the address Git LFS had before `.git` was part of it.
+priv fn carried(rows: Vec<std.json.Value>, kind: str, raw: str, derived: str) -> u64 needs { Host } {
+    let suffix = ".git/info/lfs"
+    if kind != "lfs" || !lower(derived).starts_with("https://") || !raw.ends_with(suffix) { return rows.len() }
+    let remote = Host.redact(derived)
+    if remote.is_empty() || remote.ends_with(".git") || Host.fingerprint("$remote$suffix") != Host.fingerprint(raw) { return rows.len() }
+    let before = "${cut(raw, 0, raw.len() - suffix.len())}/info/lfs"
+    for i in 0..rows.len() {
+        let end = g(rows[i], "endpoint")
+        if t(rows[i], "kind") == kind && t(end, "fingerprint") == Host.fingerprint(before) && t(end, "displayUrl") == Host.redact(before) { return i }
+    }
+    rows.len()
+}
+
+pub fn bind_auxiliary(input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let operation = t(input, "operation")
+    let transport = t(input, "transport")
+    let keys: Vec<str> = ["operation", "directory", "expectedRepositoryId", "expectedRevision", "expectedConfigRevision", "parentRemote", "expectedParentFingerprint", "kind", "path", "expectedEndpointFingerprint"]
+    if operation == "configure" {
+        keys.push("transport")
+        if transport == "system" { keys.push("unverifiedConfirmed") } else if transport == "https" { keys.push("credentialAccount") } else if transport == "ssh" { keys.push("sshCredentialId") }
+    }
+    if !one_of(operation, ["configure", "remove"]) || operation == "configure" && !one_of(transport, ["system", "https", "ssh", "anonymous"]) || !only_keys(input, keys, []) || !one_of(t(input, "kind"), ["submodule", "lfs"]) {
+        fail bind_err("Git auxiliary binding intent is invalid")
+    }
+    let revision = expected(input, 1)?
+    exact(input, ["expectedRepositoryId", "expectedConfigRevision", "parentRemote", "expectedParentFingerprint", "expectedEndpointFingerprint"])?
+    let path = need(g(input, "path"), "path")?
+    let odd = false
+    for c in path.chars() { if c < 32 || c == 127 { odd = true } }
+    let drive = path.len() > 2 && path.byte(1) == ':' && ssh_word(cut(path, 0, path.floor_char_boundary(1)), "") && path.byte(2) == '/'
+    if path != t(input, "path") || units(path) > 4096 || odd || drive || path.starts_with("/") || path.contains("\\") || path == ".." || path.starts_with("../") || path.contains("/../") { fail bind_err("path is invalid") }
+    if operation == "configure" && transport == "system" && !flag(input, "unverifiedConfirmed") { fail bind_err("Explicit confirmation of unverified System Git is required") }
+    let directory = need(g(input, "directory"), "directory")?
+    let found = repository(directory)?
+    let current = current_of(found)?
+    let words = "Repository auxiliary authority changed. Reload before editing."
+    let binding = g(current, "binding")
+    let parent = remote_named(found, t(input, "parentRemote"))
+    if t(found, "repositoryId") != t(input, "expectedRepositoryId") || t(found, "configRevision") != t(input, "expectedConfigRevision") || count(current, "revision") != revision || gone(binding) ||
+        is_undef(parent) || t(g(parent, "fetch"), "fingerprint") != t(input, "expectedParentFingerprint") { fail stale(words, current) }
+    let grant = remote_named(binding, t(input, "parentRemote"))
+    if is_undef(grant) { grant = inherited_grant(binding, parent) }
+    if is_undef(grant) { fail stale("Git transport remote binding changed", current) }
+    if t(grant, "readiness") != "ready" { fail stale("Git transport remote binding needs attention", current) }
+    if t(g(grant, "fetch"), "fingerprint") != t(g(parent, "fetch"), "fingerprint") { fail stale("Git transport endpoint changed", current) }
+    let kind = t(input, "kind")
+    let seen = Host.auxiliary(directory, t(g(parent, "fetch"), "rawUrl"), t(input, "parentRemote"), kind, path)?
+    let end = g(seen, "endpoint")
+    if gone(seen) || t(seen, "kind") != kind || t(seen, "path") != path || t(end, "fingerprint") != t(input, "expectedEndpointFingerprint") || !safe_endpoint(end) { fail stale(words, current) }
+    let rows = arr(g(binding, "auxiliary"))
+    let index = rows.len()
+    for i in 0..rows.len() { if t(rows[i], "kind") == kind && t(g(rows[i], "endpoint"), "fingerprint") == t(end, "fingerprint") { index = i } }
+    if index == rows.len() && !t(seen, "rawEndpoint").is_empty() { index = carried(rows, kind, t(seen, "rawEndpoint"), t(seen, "derivedFromRemote")) }
+    let next: Vec<std.json.Value> = []
+    if operation == "remove" {
+        if index == rows.len() { fail stale(words, current) }
+        for i in 0..rows.len() { if i != index { next.push(rows[i].clone()) } }
+    } else {
+        let protocol = (remote_endpoint(t(end, "displayUrl")) ?? fail err("Invalid Git credential endpoint URL")).protocol
+        if transport == "anonymous" && protocol != "https" { fail err("Anonymous auxiliary transport requires HTTPS", "RUNTIME_UNSUPPORTED", 501) }
+        let id = undef()
+        if transport == "ssh" {
+            if protocol != "ssh" { fail bind_err("Managed SSH credentials require an SSH endpoint") }
+            id = s(ssh_reference(g(input, "sshCredentialId"))?)
+        } else if transport == "https" {
+            if protocol != "https" && protocol != "http" { fail bind_err("Managed HTTPS credentials require an HTTPS endpoint") }
+            id = s(account_reference(g(input, "credentialAccount"), [t(end, "displayUrl")])?)
+        }
+        let row = obj([("kind", s(kind)), ("endpoint", end), ("mode", s(if transport == "system" || transport == "anonymous" { transport } else { "managed" })), ("readiness", s("ready")), ("credentialId", id)])
+        for i in 0..rows.len() { next.push(if i == index { row.clone() } else { rows[i].clone() }) }
+        if index == rows.len() { next.push(row) }
+    }
+    let latest = repository(directory)?
+    if t(latest, "repositoryId") != t(found, "repositoryId") || t(latest, "configRevision") != t(found, "configRevision") ||
+        t(g(remote_named(latest, t(input, "parentRemote")), "fetch"), "fingerprint") != t(g(parent, "fetch"), "fingerprint") { fail stale(words, current_of(latest)?) }
+    present(read_of(found, binding_swap(t(found, "repositoryId"), revision, with(binding, "auxiliary", list(next)))?)?)
+}
+
+pub fn reset_binding(input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    if !only_keys(input, ["directory", "expectedRepositoryId", "expectedRevision", "expectedConfigRevision", "confirmed"], []) || !flag(input, "confirmed") {
+        fail bind_err("Explicit confirmation is required to reset a source control binding")
+    }
+    let revision = expected(input, 0)?
+    let directory = t(input, "directory")
+    let found = repository(directory)?
+    let current = current_of(found)?
+    let words = "Repository binding authority changed. Reload before resetting it."
+    let id = need(g(input, "expectedRepositoryId"), "expectedRepositoryId")?
+    let config = need(g(input, "expectedConfigRevision"), "expectedConfigRevision")?
+    if id != t(input, "expectedRepositoryId") || config != t(input, "expectedConfigRevision") || id != t(found, "repositoryId") || config != t(found, "configRevision") ||
+        count(current, "revision") != revision || gone(g(current, "binding")) { fail stale(words, current) }
+    let latest = repository(directory)?
+    if t(latest, "repositoryId") != id || t(latest, "configRevision") != config { fail stale(words, current) }
+    let record = binding_swap(id, revision, .Null)?
+    obj([("repository", public_repository(found)?), ("revision", g(record, "revision")), ("binding", .Null)])
+}

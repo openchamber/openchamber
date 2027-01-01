@@ -1,0 +1,193 @@
+namespace ocforge
+
+// `new URL(x)`, as far as addresses of code hosts need it.
+pub struct Url {
+    pub protocol: str = ""
+    pub username: str = ""
+    pub password: str = ""
+    pub hostname: str = ""
+    pub port: str = ""
+    pub path: str = "/"
+    pub search: str = ""
+    pub hash: str = ""
+}
+
+pub fn Url.host(u: Url) -> str { if u.port.is_empty() { u.hostname.clone() } else { "${u.hostname}:${u.port}" } }
+pub fn Url.origin(u: Url) -> str {
+    if u.protocol != "https:" && u.protocol != "http:" { return "null" }
+    "${u.protocol}//${u.host()}"
+}
+pub fn Url.href(u: Url) -> str {
+    let login = if u.username.is_empty() && u.password.is_empty() { "" } else if u.password.is_empty() { "${u.username}@" } else { "${u.username}:${u.password}@" }
+    "${u.protocol}//$login${u.host()}${u.path}${u.search}${u.hash}"
+}
+// Only the origin: no sign-in, path, query or fragment.
+pub fn Url.bare(u: Url) -> bool {
+    u.username.is_empty() && u.password.is_empty() && u.search.is_empty() && u.hash.is_empty() && (u.path.is_empty() || u.path == "/")
+}
+
+priv fn scheme_end(x: str) -> Option<u64> {
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        if c == ':' { return if i == 0 { .None } else { .Some(i) } }
+        let letter = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+        if !letter && (i == 0 || !(c >= '0' && c <= '9' || c == '+' || c == '.' || c == '-')) { return .None }
+    }
+    .None
+}
+
+priv fn url_ipv4(x: str) -> Option<str> {
+    let parts = x.split(".")
+    if parts.len() != 4 { return .None }
+    let out: Vec<str> = []
+    for part in parts {
+        if !all_digits(part) || part.len() > 3 { return .None }
+        let value = std.num.parse_u64(part) ?? return .None
+        if value > 255 { return .None }
+        out.push("$value")
+    }
+    .Some(std.text.join(out, "."))
+}
+
+priv fn url_host(raw: str, special: bool) -> Option<str> {
+    if raw.starts_with("[") {
+        if !raw.ends_with("]") || raw.len() < 4 { return .None }
+        let inner = lower(raw[1..raw.len() - 1])
+        for i in 0..inner.len() { let c = inner.byte(i); if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c == ':' || c == '.') { return .None } }
+        if !inner.contains(":") { return .None }
+        return .Some("[$inner]")
+    }
+    let host = raw.clone()
+    if special { host = lower(unescape(raw) ?? return .None) }
+    if host.is_empty() { return if special { .None } else { .Some("") } }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c <= 32 || c == 127 || c < 128 && "#/:<>?@[\\]^|%".contains(host[i..i + 1]) { return .None }
+    }
+    let labels = host.split(".")
+    let last = labels[labels.len() - 1]
+    if last.is_empty() && labels.len() > 1 { last = labels[labels.len() - 2] }
+    if special && all_digits(last) { return url_ipv4(host) }
+    .Some(host)
+}
+
+priv fn url_path(raw: str) -> str {
+    let out: Vec<str> = []
+    let parts = raw.replace("\\", "/").split("/")
+    for i in 1..parts.len() {
+        let low = lower(parts[i]).replace("%2e", ".")
+        let final = i + 1 == parts.len()
+        if low == ".." {
+            if !out.is_empty() { (try out.pop()).ok() }
+            if final { out.push("") }
+        } else if low == "." { if final { out.push("") } }
+        else { out.push(url_keep(parts[i], " \"<>`{}^")) }
+    }
+    "/${std.text.join(out, "/")}"
+}
+// Percent-encodes what the URL parser does, and leaves the rest alone.
+priv fn url_keep(x: str, bad: str) -> str {
+    let out = ""
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        if c >= 128 || c < 32 || c == 127 || c < 128 && bad.contains(x[i..i + 1]) {
+            out.push("%")
+            out.push_byte(std.enc.hex_digit_upper((c >> 4).to_u64()))
+            out.push_byte(std.enc.hex_digit_upper((c & 15).to_u64()))
+        } else { out.push_byte(c) }
+    }
+    out
+}
+
+pub fn parse_url(value: str) -> Option<Url> {
+    let raw = value.trim().replace("\n", "").replace("\r", "").replace("\t", "")
+    let colon = scheme_end(raw) ?? return .None
+    let u = Url { protocol: lower(raw[0..colon + 1]) }
+    let rest = raw[colon + 1..].clone()
+    let special = u.protocol == "https:" || u.protocol == "http:"
+    if special { rest = rest.replace("\\", "/") }
+    if (try rest.find("#")) is .Ok(i) { if i + 1 < rest.len() { u.hash = "#${url_keep(rest[i + 1..], " \"<>`")}" }; rest = rest[0..i].clone() }
+    if (try rest.find("?")) is .Ok(i) { if i + 1 < rest.len() { u.search = "?${url_keep(rest[i + 1..], " \"<>'")}" }; rest = rest[0..i].clone() }
+    if special { while rest.starts_with("/") { rest = rest[1..].clone() } }
+    else {
+        if !rest.starts_with("//") { u.path = rest; return .Some(u) }
+        rest = rest[2..].clone()
+    }
+    let slash = rest.find("/") ?? rest.len()
+    let authority = rest[0..slash].clone()
+    let path = rest[slash..].clone()
+    u.path = if path.is_empty() && !special { "" } else if path.is_empty() { "/" } else { url_path(path) }
+    if (try authority.rfind("@")) is .Ok(i) {
+        let login = authority[0..i].clone()
+        authority = authority[i + 1..].clone()
+        let cut = login.find(":") ?? login.len()
+        u.username = url_keep(login[0..cut], " \"<>`{}#?/:;=@[\\]^|")
+        if cut < login.len() { u.password = url_keep(login[cut + 1..], " \"<>`{}#?/:;=@[\\]^|") }
+    }
+    let end = if authority.starts_with("[") { (authority.find("]") ?? return .None) + 1 } else { authority.find(":") ?? authority.len() }
+    if end < authority.len() {
+        if authority.byte(end) != ':' { return .None }
+        let port = authority[end + 1..].clone()
+        if !port.is_empty() {
+            if !all_digits(port) { return .None }
+            let number = std.num.parse_u64(port) ?? return .None
+            if number > 65535 { return .None }
+            if !(u.protocol == "https:" && number == 443 || u.protocol == "http:" && number == 80) { u.port = "$number" }
+        }
+    }
+    let named = cut(authority, 0, end)
+    u.hostname = url_host(named, special) ?? return .None
+    if u.hostname.is_empty() && special { return .None }
+    .Some(u)
+}
+
+// Relative to an address, for Location and Link headers.
+pub fn resolve_url(base: Url, value: str) -> Option<Url> {
+    if scheme_end(value).is_some() { return parse_url(value) }
+    if value.starts_with("//") { return parse_url("${base.protocol}$value") }
+    if value.starts_with("/") { return parse_url("${base.origin()}$value") }
+    if value.starts_with("?") { return parse_url("${base.origin()}${base.path}$value") }
+    let cut = (base.path.rfind("/") ?? 0) + 1
+    parse_url("${base.origin()}${base.path[0..cut]}$value")
+}
+
+pub fn query_pairs(search: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let raw = if search.starts_with("?") { search[1..].clone() } else { search.clone() }
+    for part in raw.split("&") {
+        if part.is_empty() { continue }
+        let cut = part.find("=") ?? part.len()
+        let key = ""
+        let value = ""
+        std.enc.push_percent_decode_form_lossy(mut key, part[0..cut])
+        if cut < part.len() { std.enc.push_percent_decode_form_lossy(mut value, part[cut + 1..]) }
+        out.push((key, value))
+    }
+    out
+}
+pub fn query_get(search: str, name: str) -> Option<str> {
+    for (key, value) in query_pairs(search) { if key == name { return .Some(value.clone()) } }
+    .None
+}
+
+// decodeURI-free helpers of private-network-host.ts.
+pub fn loopback(host: str) -> bool { one_of(lower(host), ["localhost", "127.0.0.1", "[::1]", "::1"]) }
+pub fn private_host(hostname: str) -> bool {
+    let value = lower(hostname)
+    if value.ends_with(".") { value = value[0..value.len() - 1].clone() }
+    if value.is_empty() { return false }
+    if url_ipv4(value).is_some() {
+        let p = [std.num.parse_u64(x) ?? 0 for x in value.split(".")]
+        return p[0] == 10 || p[0] == 172 && p[1] >= 16 && p[1] <= 31 || p[0] == 192 && p[1] == 168 || p[0] == 169 && p[1] == 254
+    }
+    if value.starts_with("[") {
+        let inner = tail(value, 1)
+        let head = cut(inner, 0, inner.find(":") ?? inner.len())
+        return head.len() == 4 && (head.starts_with("fc") || head.starts_with("fd") || head.starts_with("fe8") || head.starts_with("fe9") || head.starts_with("fea") || head.starts_with("feb")) && value.len() > 5
+    }
+    if all_digits(value.replace(".", "")) { return false }
+    if !value.contains(".") { return true }
+    for suffix in [".local", ".lan", ".internal"] { if value.ends_with(suffix) && value.len() > suffix.len() { return true } }
+    false
+}
+pub fn insecure(origin: str) -> bool { parse_url(origin) is .Some(u) && u.protocol == "http:" && !loopback(u.hostname) }
