@@ -431,7 +431,7 @@ priv fn local_team_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             let _ = timer.into_inner()
         }
         let owners: Vec<str> = db.with { mut slots =>
-            if slots.is_empty() { return [] }
+            if slots.is_empty() || !leads(config) { return [] }
             let found = slots[0].access(.Lead,.Existing) { conn => try oclead.owners(conn) } ?? return []
             found ?? []
         }
@@ -463,7 +463,7 @@ priv fn local_team_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         // A batch survives the SEND cursor that admitted it, including
         // after restart or when watch.stop released the last subscription.
         let recipients: Vec<str> = db.with { mut slots =>
-            if slots.is_empty() { return [] }
+            if slots.is_empty() || !leads(config) { return [] }
             let found = slots[0].access(.Watch,.Existing) { conn => try ocwatch.recipients(conn) } ?? return []
             found ?? []
         }
@@ -490,7 +490,7 @@ priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<
     timer: std.sync.Mutex<WatchTimer>)
     needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occapabilities.Idna } {
     provide { WatchDatabase(db,timer) } {
-        for due in WatchStore.due(machine_time()) ?? [] {
+        for due in if leads(config) { WatchStore.due(machine_time()) ?? [] } else { [] } {
             if due.provider.is_empty() { let _ = parents.insert(due.owner.clone()) }
         }
         for parent in parents.items_view() {

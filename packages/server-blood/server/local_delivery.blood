@@ -95,10 +95,11 @@ priv fn local_wake_seen(config:Access,post:ocwait.Post,body:std.json.Value,priva
     .Unknown
 }
 
-priv fn local_wait_journal(dir:std.os.DirFd,project:str) -> Option<ocwait.Journal> needs { std.os.Libc } {
-    let saved = result_raw(dir,LOCAL_WAIT_JOURNAL)?
+priv fn local_wait_journal(config:Access,dir:std.os.DirFd,project:str) -> Option<ocwait.Journal> needs { std.os.Libc } {
+    let saved = result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL))?
     let journal = if saved.is_empty() {
-        let pulls = result_raw(dir,"pr-watch.json")?
+        // What web left belongs to the first server.
+        let pulls = result_raw(dir,own_name(config,"pr-watch.json"))?
         ocwait.from_web(project,.None,if pulls.is_empty() { .None } else { .Some(move pulls) })?
     } else { ocwait.Journal.decode(project,saved)? }
     // Timers, alarms and scripts are in `extension-waits.json`, see waits.blood.
@@ -374,12 +375,12 @@ priv fn local_pull_admit(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
     defer dir.close_quiet()
     if !local_wait_owner(config,dir) { return false }
     let project = timer_project(config) ?? return false
-    let saved = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? return false
+    let saved = result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) ?? return false
     let journal = ocwait.Journal.decode(project,saved) ?? return false
     let item = local_pull_reserved(mut journal,project,frame,machine_time()) ?? return false
     let stamp = local_pull_permit(config,item) ?? return false
     local_pull_access(config,item.directory).is_some() && local_wait_owner(config,dir) &&
-        result_raw(dir,LOCAL_WAIT_JOURNAL) == .Some(saved) && timer_project(config) == .Some(project.clone()) &&
+        result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) == .Some(saved) && timer_project(config) == .Some(project.clone()) &&
         local_pull_permit(config,item) == .Some(stamp.clone()) && duplex_settings(config).is_some() &&
         pages.with_mutex({ mut p => p.local_wait_busy && !p.admission.closed && !p.opencode.stopped &&
             p.opencode.port != 0 &&
@@ -424,7 +425,7 @@ priv fn local_pull_poll(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages
     defer dir.close_quiet()
     if !local_wait_owner(config,dir) || !dispatch_allowed(config) { return }
     let project = timer_project(config) ?? return
-    let (seen,first) = local_wait_snapshot(dir,project) ?? return
+    let (seen,first) = local_wait_snapshot(config,dir,project) ?? return
     let pending = first.pending()
     let now = machine_time()
     // Select before resolving Git so idle ticks never reopen every checkout.
@@ -453,7 +454,7 @@ priv fn local_pull_poll(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages
         timer_project(config) != .Some(project.clone()) { return }
     // Waits can start and stop during the read. Record the result only for
     // those still waiting, in the journal as it is now.
-    let (original,journal) = local_wait_snapshot(dir,project) ?? return
+    let (original,journal) = local_wait_snapshot(config,dir,project) ?? return
     if local_wait_unchecked(original,journal,seen,first) { return }
     let events:Vec<str> = []
     let changed = false
@@ -476,7 +477,7 @@ priv fn local_pull_poll(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages
         let event = journal.event(scope,true)
         if event != old && event.is_some() { events.push(event ?? "") }
     }
-    if !changed || !dispatch_allowed(config) || !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,journal.encode()) { return }
+    if !changed || !dispatch_allowed(config) || !checkpoint(dir,config,own_name(config,LOCAL_WAIT_JOURNAL),original,journal.encode()) { return }
     queue.with_mutex { mut q => for event in events { q.events.push(event.clone()) } }
 }
 
@@ -487,10 +488,10 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
     defer dir.close_quiet()
     if !local_wait_owner(config,dir) { return }
-    let original = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? return
-    let journal = local_wait_journal(dir,project) ?? return
+    let original = result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) ?? return
+    let journal = local_wait_journal(config,dir,project) ?? return
     let before = journal.encode()
-    let receipts = script_receipts(result_raw(dir,SCRIPT_RECEIPTS) ?? "") ?? []
+    let receipts = script_receipts(result_raw(dir,own_name(config,SCRIPT_RECEIPTS)) ?? "") ?? []
     let active:Set<str> = Set.new()
     let pending = journal.pending()
     for item in pending { if item.source == "script" { let _ = active.insert(item.token.clone()) } }
@@ -501,7 +502,7 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
     if collect {
         if !local_wait_enter(pages) { return }
         defer pages.with_mutex { mut p => p.local_wait_busy = false }
-        if result_raw(dir,LOCAL_WAIT_JOURNAL) != .Some(original.clone()) { return }
+        if result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) != .Some(original.clone()) { return }
         script_collect(config,dir,journal,.None)
     }
     for item in pending {
@@ -525,9 +526,9 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
             let (confirmed,_) = timer_lookup(local_pull_access(config,item.directory) ?? return,item.session,config.root,"wait.start")
             if confirmed != 409 || duplex_settings(config).is_none() || !dispatch_allowed(config) ||
                 !local_wait_owner(config,dir) || timer_project(config) != .Some(project.clone()) ||
-                (local_wait_journal(dir,project) ?? return).encode() != before { return }
+                (local_wait_journal(config,dir,project) ?? return).encode() != before { return }
             if journal.apply(scope,.DeletePulls,.Null,ocwait.Context {}).status != 200 ||
-                !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,journal.encode()) { return }
+                !checkpoint(dir,config,own_name(config,LOCAL_WAIT_JOURNAL),original,journal.encode()) { return }
             if journal.event(scope,true) is .Some(event) { queue.with_mutex { mut q => q.events.push(event.clone()) } }
             return
         }
@@ -542,7 +543,7 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
                 if !local_wait_enter(pages) { return }
                 defer pages.with_mutex { mut p => p.local_wait_busy = false }
                 if dispatch_allowed(config) && local_wait_owner(config,dir) && timer_project(config) == .Some(project.clone()) {
-                    let _ = checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,journal.encode())
+                    let _ = checkpoint(dir,config,own_name(config,LOCAL_WAIT_JOURNAL),original,journal.encode())
                 }
                 return
             }
@@ -555,8 +556,8 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
                 if !local_wait_enter(pages) { return }
                 defer pages.with_mutex { mut p => p.local_wait_busy = false }
                 if dispatch_allowed(config) && local_wait_owner(config,dir) && timer_project(config) == .Some(project.clone()) &&
-                    (local_wait_journal(dir,project) ?? return).encode() == before {
-                    if checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,journal.encode()) {
+                    (local_wait_journal(config,dir,project) ?? return).encode() == before {
+                    if checkpoint(dir,config,own_name(config,LOCAL_WAIT_JOURNAL),original,journal.encode()) {
                         let event = journal.event(scope,false)
                         if event != previous && event.is_some() { queue.with_mutex { mut q => q.events.push(event ?? "") } }
                     }
@@ -583,7 +584,7 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
         if !local_wait_enter(pages) { return }
         defer pages.with_mutex { mut p => p.local_wait_busy = false }
         if !dispatch_allowed(config) || !local_wait_owner(config,dir) || timer_project(config) != .Some(project.clone()) ||
-            (local_wait_journal(dir,project) ?? return).encode() != before { return }
+            (local_wait_journal(config,dir,project) ?? return).encode() != before { return }
         if steer {
             local_pull_steer(config,child,project,item,post,body,private_tree,dir)
             continue
@@ -592,7 +593,7 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
         if send {
             if pull && item.reserved { stamp = .Some(local_pull_permit(config,item) ?? continue) }
             saved = journal.encode()
-            if !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,saved) { return }
+            if !checkpoint(dir,config,own_name(config,LOCAL_WAIT_JOURNAL),original,saved) { return }
             // Only this pass knows the full admission history of a fresh ID.
             // A recovered reservation may already have lost an acknowledgement.
             let delivered = false
@@ -618,7 +619,7 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
                     post = journal.replace_conflict(scope,post,replacement) ?? return
                     body = std.json.Value.parse(post.json) ?? return
                     let next = journal.encode()
-                    if !dispatch_allowed(config) || !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,saved,next) { return }
+                    if !dispatch_allowed(config) || !checkpoint(dir,config,own_name(config,LOCAL_WAIT_JOURNAL),saved,next) { return }
                     saved = move next
                 }
             }
@@ -630,7 +631,7 @@ priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync
             }
         }
         if !dispatch_allowed(config) || timer_project(config) != .Some(project.clone()) || !journal.ack(scope,post,200) { return }
-        if checkpoint(dir,config,LOCAL_WAIT_JOURNAL,saved,journal.encode()) {
+        if checkpoint(dir,config,own_name(config,LOCAL_WAIT_JOURNAL),saved,journal.encode()) {
             if item.source == "script" { script_collect(config,dir,journal,ocwait.Journal.decode(project,saved)) }
             if journal.event(scope,pull) is .Some(event) { queue.with_mutex { mut q => q.events.push(event.clone()) } }
         }

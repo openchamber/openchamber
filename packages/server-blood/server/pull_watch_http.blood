@@ -51,7 +51,7 @@ priv fn pull_watch_http(req:http.Request,meta:http.RequestMeta,config:Access,
     let scope = ocdispatch.Scope { caller:.Human,allowed:true,owner:config.profile.path.clone(),
         project:project.clone(),session:target.clone(),directory:config.root.clone(),now:machine_time() }
     if !deleting {
-        let journal = local_wait_journal(dir,project) ?? return failed
+        let journal = local_wait_journal(config,dir,project) ?? return failed
         journal.begin(pages.with_mutex { mut p => if p.pulls_since == 0 { p.pulls_since = machine_time() }; p.pulls_since })
         let open = pull_watch_open(config,pages,journal) ?? return offline
         let shown = journal.only_pulls(open)
@@ -60,7 +60,7 @@ priv fn pull_watch_http(req:http.Request,meta:http.RequestMeta,config:Access,
     }
     // Ask before taking the store: a slow answer must not hold up a wake.
     let roots = project_roots(config)
-    let held = (local_wait_journal(dir,project) ?? return failed).pending().any({ item => item.source == "pr" && item.session == target })
+    let held = (local_wait_journal(config,dir,project) ?? return failed).pending().any({ item => item.source == "pr" && item.session == target })
     if !held {
         // An address that names no pull request is refused before anything is looked for.
         let (status,text) = ocwait.pull_stopped_none(input.finish())
@@ -70,8 +70,8 @@ priv fn pull_watch_http(req:http.Request,meta:http.RequestMeta,config:Access,
     if home == .Foreign { return chat_foreign() }
     if !local_wait_enter(pages) { return problem(409,"Wait store busy") }
     defer pages.with_mutex { mut p => p.local_wait_busy = false }
-    let original = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? return failed
-    let journal = local_wait_journal(dir,project) ?? return failed
+    let original = result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) ?? return failed
+    let journal = local_wait_journal(config,dir,project) ?? return failed
     let open:Vec<str> = []
     for item in journal.pending() {
         if item.source == "pr" && item.session == target {
@@ -86,7 +86,7 @@ priv fn pull_watch_http(req:http.Request,meta:http.RequestMeta,config:Access,
     journal.drop_pulls(open)
     let next = journal.encode()
     if ocwait.Journal.decode(project,next).is_none() || !call_live(pages,meta) || !local_wait_owner(config,dir) ||
-        !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,next) { return failed }
+        !checkpoint(dir,config,own_name(config,LOCAL_WAIT_JOURNAL),original,next) { return failed }
     // Other open windows drop the row too.
     if left.event(scope,true) is .Some(event) { pages.with_mutex { mut p => p.routing_events.push(event.clone()) } }
     json(200,reply.json.clone())

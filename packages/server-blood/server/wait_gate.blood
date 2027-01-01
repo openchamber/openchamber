@@ -27,11 +27,11 @@ priv fn local_wait_lock(pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> bool ne
 
 // A commit replaces the file. A reader that opened the old one sees it
 // unlinked and must open the new one.
-priv fn local_wait_snapshot(dir:std.os.DirFd,project:str) -> Option<(str,ocwait.Journal)> needs { std.os.Libc } {
+priv fn local_wait_snapshot(config:Access,dir:std.os.DirFd,project:str) -> Option<(str,ocwait.Journal)> needs { std.os.Libc } {
     for _ in 0..4 {
-        let raw = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? continue
-        let journal = local_wait_journal(dir,project) ?? continue
-        if result_raw(dir,LOCAL_WAIT_JOURNAL) == .Some(raw.clone()) { return .Some((move raw,move journal)) }
+        let raw = result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) ?? continue
+        let journal = local_wait_journal(config,dir,project) ?? continue
+        if result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) == .Some(raw.clone()) { return .Some((move raw,move journal)) }
     }
     .None
 }

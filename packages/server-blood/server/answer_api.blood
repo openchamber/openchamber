@@ -157,7 +157,7 @@ priv fn answer_run(req: http.Request, meta: http.RequestMeta, config: Access,
     }
     let message = if op == .Answer { "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return unavailable)}" } else { "" }
     if owner.runtimes.is_empty() {
-        owner.runtimes.push(ocanswers.Runtime.start(config.profile.path, machine_time()) ?? return unavailable)
+        owner.runtimes.push(ocanswers.Runtime.start(own_root(config), machine_time()) ?? return unavailable)
     }
     let reply = if foreground && op == .Answer { local_page_answer(config, pages, mut owner, input, message) } else {
         owner.runtimes[0].apply(.Owner, op, input, machine_time(), message) { effect => receive(effect) }

@@ -179,17 +179,17 @@ test "a binding made after the start takes the wait over, and changing it later 
                 if start.is_empty() { std.sys.Fs.remove(store)? } else { pull_account_save(store,start)? }
                 provide { AccountForge("open") } {
                     assert race_start(set,7).status == 200
-                    assert local_pull_pinned((local_wait_journal(dir,project) ?? fail std.NotFound {}).pending()[0]) == !start.is_empty()
+                    assert local_pull_pinned((local_wait_journal(set.config,dir,project) ?? fail std.NotFound {}).pending()[0]) == !start.is_empty()
                     pull_account_save(store,bound)?
                     race_poll(set)
-                    assert local_pull_pinned((local_wait_journal(dir,project) ?? fail std.NotFound {}).pending()[0])
+                    assert local_pull_pinned((local_wait_journal(set.config,dir,project) ?? fail std.NotFound {}).pending()[0])
                 }
                 pull_account_save(store,bound.replace("account_a","account_b"))?
                 provide { AccountForge("merged") } { race_poll(set) }
                 assert race_saved(set) == "7"
                 pull_account_overdue(set.config)?
                 provide { AccountForge("merged") } { race_poll(set) }
-                let item = (local_wait_journal(dir,project) ?? fail std.NotFound {}).pending()[0]
+                let item = (local_wait_journal(set.config,dir,project) ?? fail std.NotFound {}).pending()[0]
                 assert item.waking && item.unreadable && local_pull_permit(set.config,item).is_some()
                 provide { AccountForge("merged") } { assert race_wait(set,"wait.stop",r#"{"action":"wait.stop","all":true}"#).status == 200 }
             }

@@ -78,7 +78,7 @@ priv layer RaceHolder(set:RaceSet,waited:std.sync.Shared<std.sync.Mutex<bool>>):
 priv fn race_saved(set:RaceSet) -> str needs { std.os.Libc } {
     let dir = std.os.DirFd.open_dir(set.config.profile.path) ?? return "missing"
     defer dir.close_quiet()
-    let journal = local_wait_journal(dir,ocknowledge.project_id(set.config.root)) ?? return "unreadable"
+    let journal = local_wait_journal(set.config,dir,ocknowledge.project_id(set.config.root)) ?? return "unreadable"
     let out:Vec<str> = []
     for item in journal.pending() {
         out.push("${std.path.file_name(item.id) ?? ""}${if item.waking { "!" } else { "" }}")

@@ -79,7 +79,7 @@ priv fn local_agent_wait(config:Access,project:str,call:occaller.Call,pages:std.
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return failed
     defer dir.close_quiet()
     if !local_wait_owner(config,dir) { return denied }
-    let (seen,first) = local_wait_snapshot(dir,project) ?? return failed
+    let (seen,first) = local_wait_snapshot(config,dir,project) ?? return failed
     let scope = wait_scope(config,false)
     let pull = local_pull_start(call.tool,call.input)
     if pull {
@@ -144,7 +144,7 @@ priv fn local_agent_wait(config:Access,project:str,call:occaller.Call,pages:std.
     if !local_wait_owner(config,dir) || timer_project(config) != .Some(project.clone()) { return denied }
     // Another wait or a poll may have been saved since the first read. Apply
     // this action to the current journal, so neither is lost.
-    let (original,journal) = local_wait_snapshot(dir,project) ?? return failed
+    let (original,journal) = local_wait_snapshot(config,dir,project) ?? return failed
     if local_wait_unchecked(original,journal,seen,first) { return failed }
     let candidate = journal.clone()
     scope.now = machine_time()
@@ -155,20 +155,20 @@ priv fn local_agent_wait(config:Access,project:str,call:occaller.Call,pages:std.
             let preview = journal.clone()
             let stopped = preview.apply(scope,.Stop,call.input,context)
             if stopped.status != 200 && stopped.status != 404 { return stopped }
-            if !script_can_retire(dir,journal,preview) { return dispatch_failure(503,"Script cleanup unavailable") }
+            if !script_can_retire(config,dir,journal,preview) { return dispatch_failure(503,"Script cleanup unavailable") }
         }
         if !local_wait_current(config,scope.session) { return denied }
         if script_register(config,dir,scope,plan.json,mut context) is .Some(e) { return e.clone() }
     }
     let committed = false
     defer {
-        if script && !committed && result_raw(dir,LOCAL_WAIT_JOURNAL) == .Some(original.clone()) {
+        if script && !committed && result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) == .Some(original.clone()) {
             script_collect(config,dir,journal,.Some(candidate.clone()))
         }
     }
     let reply = candidate.apply(scope,op,call.input,context)
     if reply.status != 200 && !(op == .Stop && reply.status == 404) { return reply }
-    if !script_can_retire(dir,journal,candidate) { return dispatch_failure(503,"Script cleanup unavailable") }
+    if !script_can_retire(config,dir,journal,candidate) { return dispatch_failure(503,"Script cleanup unavailable") }
     if op == .Stop {
         // Never widen an implicit choice if a guest registered another wait since the read.
         let combined:Option<ocdispatch.Reply> = if !choose { guest_wait_action(config,scope,op,call.input,reply,pages) }
@@ -188,7 +188,7 @@ priv fn local_agent_wait(config:Access,project:str,call:occaller.Call,pages:std.
         local_pull_identity(config,scope.directory,grant) != .Some(context.pull_owner.clone()) || !card_valid(config,grant)) { return denied }
     if ocwait.Journal.decode(project,next).is_none() || !dispatch_allowed(config) || !local_wait_owner(config,dir) ||
         timer_project(config) != .Some(project.clone()) ||
-        !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,next) { return failed }
+        !checkpoint(dir,config,own_name(config,LOCAL_WAIT_JOURNAL),original,next) { return failed }
     committed = true
     script_collect(config,dir,candidate,.Some(journal.clone()))
     for pull in [false,true] {

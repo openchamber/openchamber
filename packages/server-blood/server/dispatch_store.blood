@@ -84,7 +84,7 @@ priv fn read_result_owner(config: Access) -> ResultOwner needs { std.sys.Fs, std
     let lock = ocdirlock.lock_target(dir)?
     errdefer ocdirlock.release(move lock)
     std.os.flock(lock, .ExclusiveNonBlocking)?
-    let .Some(original) = result_raw(dir, RESULTS) else { fail std.os.Errno { code: std.os.EINVAL } }
+    let .Some(original) = result_raw(dir,own_name(config,RESULTS)) else { fail std.os.Errno { code: std.os.EINVAL } }
     let .Some((file,receipts)) = registration_snapshot(config,dir,original) else { fail std.os.Errno { code: std.os.EINVAL } }
     ResultOwner { dir, lock, original, file, receipts }
 }
@@ -92,17 +92,17 @@ priv fn read_result_owner(config: Access) -> ResultOwner needs { std.sys.Fs, std
 priv fn save_results(mut owner: ResultOwner, config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
     if owner.receipts.is_empty() {
         let next = std.json.encode(owner.file)
-        if !checkpoint(owner.dir, config, RESULTS, owner.original, next) { return false }
+        if !checkpoint(owner.dir,config,own_name(config,RESULTS), owner.original, next) { return false }
         owner.original = move next
         return true
     }
     let saved = owner.file.clone()
     saved.journal.admitted()
     let next = std.json.encode(saved)
-    if !checkpoint(owner.dir, config, RESULTS, owner.original, next) { return false }
+    if !checkpoint(owner.dir,config,own_name(config,RESULTS), owner.original, next) { return false }
     owner.file = move saved
     owner.original = move next
-    let name = RECEIPTS
+    let name = own_name(config,RECEIPTS)
     if result_raw(owner.dir,name) == .Some(owner.receipts.clone()) {
         owner.dir.unlink_at(name,0) ?? ()
         owner.dir.sync() ?? ()
@@ -115,7 +115,7 @@ priv fn checkpoint(dir: std.os.DirFd, config: Access, name: str, original: str, 
     if next.len() > RESULT_LIMIT || !valid_profile(config) { return false }
     if next == original { return result_raw(dir, name) == .Some(next.clone()) }
     let (pid, nonce) = std.sys.Fs.temp_seed(name)
-    let temp = beside(name, ".${last_part(name)}.$pid.$nonce.tmp")
+    let temp = ".$name.$pid.$nonce.tmp"
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
     let output = dir.open_at_bytes(std.bytes.of_str(temp), flags, 0o600) ?? return false
     let committed = false

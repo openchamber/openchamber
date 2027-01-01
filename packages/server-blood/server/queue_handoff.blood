@@ -3,8 +3,11 @@ namespace server
 // The profile lock and QueueOwner mutex serialize the two files. Publish
 // the shared file last, after staging the private state. A restart can tell
 // which side of that atomic replacement it observed.
-priv fn shared_queue(profile: str) -> Option<std.json.Value> needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read_regular_bounded_nofollow("$profile/message-queue.json", 536870912) catch {
+// Web reads this file. A server beside the first one has a file of its own.
+priv const SHARED_QUEUE: str = "message-queue.json"
+
+priv fn shared_queue(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912) catch {
         std.sys.IoError { kind, .. } => {
             if !(kind is .NotFound) { return .None }
             return try std.json.Value.parse(r#"{"version":1,"revision":0,"sessions":{}}"#)
@@ -17,8 +20,7 @@ priv fn shared_queue(profile: str) -> Option<std.json.Value> needs { std.sys.Fs 
 
 // What an earlier server left is repaired the way web did at every start: an
 // unreadable file is put aside, an entry it cannot use is dropped.
-priv fn queue_tidy(profile: str) needs { std.sys.Fs, std.sys.Clock } {
-    let path = "$profile/message-queue.json"
+priv fn queue_tidy(path: str) needs { std.sys.Fs, std.sys.Clock } {
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912) ?? return
     let parsed = try std.json.Value.parse_bytes(raw.view_of())
     let .Ok(doc) = parsed else {
@@ -103,7 +105,7 @@ priv fn queue_write(config: Access, path: str, data: str) -> bool needs { std.sy
     if !writer_dir(config, dir) || !valid_profile(config) { return false }
     let name = path[config.profile.path.len() + 1..path.len()].clone()
     let (pid, nonce) = std.sys.Fs.temp_seed(name)
-    let temp = beside(name, ".${last_part(name)}.$pid.$nonce.tmp")
+    let temp = ".$name.$pid.$nonce.tmp"
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
     let fd = dir.open_at_bytes(std.bytes.of_str(temp), flags, 0o600) ?? return false
     defer std.os.close_quiet(move fd)
@@ -119,8 +121,8 @@ priv fn queue_write(config: Access, path: str, data: str) -> bool needs { std.sy
 
 priv fn queue_publish(config: Access, queue: ocqueue.Queue, from: str = "") -> bool needs { std.sys.Fs, std.os.Libc } {
     let path = queue_path(config)
-    let profile = config.profile.path
-    let doc = shared_queue(profile) ?? return false
+    let common = own_path(config, SHARED_QUEUE)
+    let doc = shared_queue(common) ?? return false
     if !queue_recover(path, doc) { return false }
     let root = queue_home(config)
     // Managed chats live inside the private profile. Their rows need the
@@ -137,7 +139,7 @@ priv fn queue_publish(config: Access, queue: ocqueue.Queue, from: str = "") -> b
     let raw = std.json.encode(file)
     let shared = std.json.encode(next)
     if raw.len() > 536870912 || shared.len() > 536870912 { return false }
-    if !queue_write(config, "$path.pending", raw) || !queue_write(config, "$profile/message-queue.json", shared) { return false }
+    if !queue_write(config, "$path.pending", raw) || !queue_write(config, common, shared) { return false }
     // The staged file is already authoritative if this rename is interrupted.
     if !(try std.sys.Fs.rename("$path.pending", path)).is_ok() {
         let staged = std.sys.Fs.read_regular_bounded_nofollow("$path.pending", 536870912) ?? return false

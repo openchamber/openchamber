@@ -72,7 +72,7 @@ priv struct MixedV1 {
 // the original PR input hash in existing guest cursors, but never import
 // these rows as guest work. Only the local writer can verify membership.
 priv fn guest_web_waits(dir: std.os.DirFd, config: Access, pulls: bool = false) -> Option<str> needs { std.os.Libc } {
-    let raw = result_raw(dir,if pulls { "pr-watch.json" } else { "extension-waits.json" })?
+    let raw = result_raw(dir,if pulls { "pr-watch.json" } else { own_name(config,WAITS_FILE) })?
     if raw.is_empty() || !config.managed || !schedule_host(config) { return .Some(move raw) }
     if !unique(raw) { return .None }
     let journal = if pulls { ocwait.from_web(local_hash(config.root),.None,.Some(raw.clone()))? }
@@ -202,7 +202,7 @@ priv fn recover_release(dir: std.os.DirFd, catalog: LocalCatalog, raw: str, next
     needs { std.sys.Fs, std.os.Libc } {
     let a = catalog.access
     if raw.is_empty() || !catalog.initial.is_empty() || !guest_current(dir,a) ||
-        result_raw(dir,COMBINED) != .Some(raw.clone()) { return false }
+        result_raw(dir,own_name(a,COMBINED)) != .Some(raw.clone()) { return false }
     let state = std.os.DirFd.open_dir(a.guest_state.path) ?? return false
     defer state.close_quiet()
     let stable = GuestCursor { scope: guest_scope(a), current: local_hash(raw) }
@@ -213,7 +213,7 @@ priv fn recover_release(dir: std.os.DirFd, catalog: LocalCatalog, raw: str, next
     let pins = guest_packages(a) ?? return false
     if std.json.encode(pins) != std.json.encode(catalog.pins) { return false }
     guest_recover(a,raw) && guest_current(dir,a) &&
-        result_raw(dir,COMBINED) == .Some(raw.clone()) &&
+        result_raw(dir,own_name(a,COMBINED)) == .Some(raw.clone()) &&
         guest_cursor(a,state) == .Some(std.json.encode(stable))
 }
 
@@ -225,7 +225,7 @@ priv fn save_registry(catalog: LocalCatalog, registry: str, changed: str, update
     if !guest_current(dir,config) { return .Failed }
     let lease = safe_lease(config.guest_lease) ?? return .Failed
     if lease.caller != "hub" || lease.session != "host" { return .Failed }
-    let raw = result_raw(dir,COMBINED) ?? return .Failed
+    let raw = result_raw(dir,own_name(config,COMBINED)) ?? return .Failed
     if !catalog.initial.is_empty() && !raw.is_empty() { return .Failed }
     let file = combined(if raw.is_empty() { catalog.initial } else { raw },config,lease) ?? return .Failed
     if local_hash(file.registry) != catalog.seal ||
