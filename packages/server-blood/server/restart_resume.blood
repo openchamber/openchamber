@@ -1,0 +1,141 @@
+namespace server
+
+// Chats whose turn a restart of the managed OpenCode cut short. Windows hear
+// about them at once, and a minute later each chat is asked to go on, unless
+// it already works again, the user wrote in it or it is gone.
+
+priv const RESUME_GRACE_MS: u64 = 60000
+priv const RESUME_RETRY_MS: u64 = 15000
+priv const RESUME_ATTEMPTS: u64 = 3
+priv const RESUME_TEXT: str = "OpenChamber restarted OpenCode while a response was still running. Continue from where you left off without repeating completed work."
+
+priv struct RestartResume {
+    id: str,
+    // One continuation between two messages of the user.
+    attempted: bool = false,
+    rotated: bool = false,
+    tries: u64 = 0,
+    // 0 while nothing is going to be sent.
+    due: u64 = 0,
+}
+
+priv fn resume_notice(chats: Vec<str>, all: bool) -> str {
+    let many = chats.len() > 1
+    let out = std.json.object()
+    out.push("title", .Str(if many { "Chats interrupted" } else { "Chat interrupted" }))
+    out.push("body", .Str(if all && many { "OpenCode restarted during running responses. The chats will resume automatically; send a message in each chat if one does not." }
+        else if all { "OpenCode restarted during a running response. The chat will resume automatically; send a message if it does not." }
+        else if many { "OpenCode restarted during running responses. Send a message in each chat to continue." }
+        else { "OpenCode restarted during a running response. Send a message to continue." }))
+    out.push("tag", .Str("opencode-restart-interrupted"))
+    out.push("kind", .Str(if all { "opencode-restart-resuming" } else { "opencode-restart-interrupted" }))
+    out.push("sessionId", .Str(chats[0].clone()))
+    out.push("desktopNotificationDelivered", .Bool(false))
+    out.push("desktopStdoutActive", .Bool(false))
+    "{\"type\":\"openchamber:notification\",\"properties\":${out.finish().encode()}}"
+}
+
+// What windows hear once the restarted OpenCode is up.
+priv fn resume_begin(mut p: Pages, now: u64) -> Vec<str> needs { std.sys.Random, std.sys.Clock, http.SseHub } {
+    let (chats, frames) = p.activity.restarted(now)
+    if chats.is_empty() { return frames }
+    let all = true
+    for chat in chats {
+        let row = p.resumes.remove(chat) ?? RestartResume { id: sleep_message_id(now) ?? "msg_$now" }
+        if row.attempted { all = false } else {
+            row.tries = 0
+            row.due = now + RESUME_GRACE_MS
+        }
+        p.resumes.insert(chat.clone(), row)
+    }
+    notice_share(mut p, frames)
+    notice_broadcast(mut p, resume_notice(chats, all), std.sys.Clock.now())
+    frames
+}
+
+// An event of a chat after it was taken in.
+priv fn resume_event(mut p: Pages, payload: std.json.Value) {
+    if p.resumes.is_empty() { return }
+    let data = queue_value(payload, "data")
+    let chat = field_text(data, "sessionID")
+    if !p.resumes.contains(chat) { return }
+    let kind = field_text(payload, "type")
+    if kind == "session.deleted" || kind == "session.inbox.enqueued" && field_text(queue_value(data, "item"), "type") == "user" {
+        let _ = p.resumes.remove(chat)
+        return
+    }
+    if p.activity.status(chat) is .Idle { return }
+    let .Some(row) = p.resumes.remove(chat) else { return }
+    row.due = 0
+    p.resumes.insert(chat, row)
+}
+
+priv fn resume_calls(p: Pages, now: u64) -> bool {
+    if p.resumes.is_empty() { return false }
+    let due = false
+    p.resumes.for_each { _, row => if row.due != 0 && now >= row.due { due = true } }
+    due
+}
+
+priv fn resume_post(config: Access, chat: str, id: str) -> u16 needs { http.Client } {
+    let body = std.json.object()
+    body.push("id", .Str(id.clone()))
+    body.push("text", .Str(RESUME_TEXT))
+    body.push("resume", .Bool(true))
+    body.push("delivery", .Str("steer"))
+    body.push("metadata", squad_fields([("notice", .Str("opencode-restart"))]))
+    let .Some(req) = signed_request(config, "/api/session/$chat/synthetic", .Some(body.finish().encode())) else { return 0 }
+    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000 })) ?? return 0
+    reply.status
+}
+
+// Sends what is due. A conflict of the ID is asked about once more, then gets a new ID.
+priv fn resume_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { http.Client, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    let now = machine_time()
+    let ready: Vec<(str, str)> = []
+    pages.with_mutex { mut p =>
+        if !resume_calls(p, now) { return () }
+        let chats: Vec<str> = []
+        p.resumes.for_each { chat, row => if row.due != 0 && now >= row.due { chats.push(chat.clone()) } }
+        for chat in chats {
+            let .Some(row) = p.resumes.remove(chat) else { continue }
+            // Busy again, or nothing is known of it any more.
+            if !(p.activity.status(chat) is .Idle) { row.due = 0 } else {
+                row.attempted = true
+                ready.push((chat.clone(), row.id.clone()))
+            }
+            p.resumes.insert(chat.clone(), row)
+        }
+    }
+    if ready.is_empty() { return }
+    let here = opencode_here(config, pages)
+    for (chat, first) in ready {
+        let status = resume_post(here, chat, first)
+        if status == 409 && resume_waits(pages, chat) { status = resume_post(here, chat, first) }
+        if status == 409 {
+            let fresh: str = pages.with_mutex { mut p =>
+                let .Some(row) = p.resumes.remove(chat) else { return "" }
+                let next = if row.due == 0 || row.rotated { "" } else { sleep_message_id(machine_time()) ?? "" }
+                if !next.is_empty() { row.rotated = true; row.id = next.clone() }
+                p.resumes.insert(chat.clone(), row)
+                next
+            }
+            if !fresh.is_empty() { status = resume_post(here, chat, fresh) }
+        }
+        let sent = status >= 200 && status < 300
+        pages.with_mutex { mut p =>
+            let .Some(row) = p.resumes.remove(chat) else { return () }
+            if row.due != 0 {
+                row.tries += 1
+                let over = sent || status == 404 || row.tries >= RESUME_ATTEMPTS
+                row.due = if over { 0 } else { machine_time() + RESUME_RETRY_MS }
+                if over && !sent && status != 404 { std.sys.Stdio.eprintln("[session-runtime] could not resume interrupted session $chat: OpenCode restart continuation failed with $status") }
+            }
+            p.resumes.insert(chat.clone(), row)
+        }
+    }
+}
+
+priv fn resume_waits(pages: std.sync.Shared<std.sync.Mutex<Pages>>, chat: str) -> bool {
+    pages.with_mutex { mut p => if p.resumes.get_view(chat) is .Some(row) { row.due != 0 } else { false } }
+}

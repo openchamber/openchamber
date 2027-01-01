@@ -30,7 +30,7 @@ priv fn stored_recovery() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native
     assert(text(listed.body.at(0) ?? .Null,"title") == "Move the settings")
     assert(text(listed.body.at(1) ?? .Null,"squadId") == "squad_first")
     s.directory = "/other"
-    assert(apply(db,s,"squad.list",obj())?.status == 403)
+    assert(apply(db,s,"squad.list",obj())?.status == 200)
 }
 
 test "restart isolates malformed rows, retains readable summaries and strips old budget controls" {

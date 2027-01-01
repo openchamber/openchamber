@@ -9,6 +9,7 @@ priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: st
         let stream = p.activity.stream()
         let before = p.activity.live(id, now)
         if p.activity.wire(stream, payload, now) { warming_event(mut p.warming, payload, p.activity) }
+        resume_event(mut p, payload)
         let heard = p.activity.announce(payload, before, now)
         notice_share(mut p, heard.changed)
         heard

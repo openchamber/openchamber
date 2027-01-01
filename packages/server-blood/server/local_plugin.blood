@@ -457,15 +457,14 @@ if (isMainThread) {
       }
     })
     await secretKit.watch(ctx)
-    // The plugin beside this one holds the tools as every OpenCode gets them. Here they ask over the channel. Pages
-    // and secrets keep their own way, because they wait for the user.
+    // The plugin beside this one holds the tools as every OpenCode gets them. Here they ask over the channel.
     const own = new Map()
     const shaped = tool => {
       const known = globalThis[Symbol.for('openchamber.managed.shapes')]?.get(tool.name)
       if (!known) return tool
       const { execute, ...words } = known
-      if (tool.name === 'openchamber_render' || tool.name === 'openchamber_secret') return { ...tool, ...words }
-      own.set(tool.name, tool)
+      // Pages and secrets wait for the user, so they go to the address, which answers once the user did.
+      if (tool.name !== 'openchamber_render' && tool.name !== 'openchamber_secret') own.set(tool.name, tool)
       return { ...tool, ...words, execute }
     }
     globalThis[Symbol.for('openchamber.managed.send')] = async (url, init) => {

@@ -1,4 +1,4 @@
-// AWS-LC client layer for `tls.Tls`, forked from pkg/tls/awslc of Blood 0.0.29 (MIT, see LICENSE).
+// AWS-LC client layer for `tls.Tls`, forked from pkg/tls/awslc of Blood 0.0.30 (MIT, see LICENSE).
 // TLS 1.2 and 1.3, client side only. The differences are listed in shim.c.
 namespace octls
 

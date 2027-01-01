@@ -35,7 +35,7 @@ priv fn assignment_commit() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Nati
     let roster = std.json.Value.parse(r#"{"owner":"ses_owner","workers":[{"id":"ses_owner"},{"id":"ses_muted","kind":"operator-child","parentID":"ses_owner","known":true}],"waits":[],"squads":[],"complete":true,"snapshot":true}"#) ?? fail .Invalid
     let empty = std.json.Value.parse("[]") ?? fail .Invalid
     let item = squad_fields([("item",.Str("ses_muted"))])
-    let board = oclead.board(db,scope,"/project",item,roster,empty,.Null,true)?
+    let board = oclead.board(db,scope,item,roster,empty,true,oclead.no_messages)?
     assert(board.status == 200 && board.body.encode().contains("ses_muted"))
 }
 
