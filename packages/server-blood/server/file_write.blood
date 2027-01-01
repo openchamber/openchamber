@@ -36,4 +36,3 @@ priv fn file_path(value: str, home: str) -> str {
     if path.starts_with("~/") { return "$home/${path[2..path.len()]}" }
     path
 }
-

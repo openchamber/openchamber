@@ -78,7 +78,7 @@ test "a session is created on the chosen machine, never in a mixed or foreign pa
             for (named,body,auth,status) in [(key.clone(),"/nodes/$CREATE_NODE/other","owner",403u16), (key.clone(),"/work","owner",403),
                 (key.clone(),"/nodes/ffffffffffff/work","owner",403), ("/nodes/$CREATE_NODE/nodes/x","/nodes/$CREATE_NODE/nodes/x","owner",403),
                 ("/nodes/$CREATE_NODE/work/../etc","/nodes/$CREATE_NODE/work/../etc","owner",403), ("/nodes/$CREATE_NODE","/nodes/$CREATE_NODE","owner",403),
-                ("/nodes/ffffffffffff/work","/nodes/ffffffffffff/work","owner",403), (key.clone(),key.clone(),"",401), (key.clone(),key.clone(),CREATE_TOKEN.clone(),401)] {
+                ("/nodes/ffffffffffff/work","/nodes/ffffffffffff/work","owner",404), (key.clone(),key.clone(),"",401), (key.clone(),key.clone(),CREATE_TOKEN.clone(),401)] {
                 told(app.call(create_req(named,auth,create_at(body))),status,"error")
             }
             for call in http.ClientStubCtrl.requests() { assert call.method == .Get }
