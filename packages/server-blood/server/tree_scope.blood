@@ -243,13 +243,13 @@ priv fn tree_inventory(config: Access, path: str, deadline: u64, evict: bool = f
 priv fn tree_inside(root: str, path: str) -> Option<bool> needs { std.sys.Fs } {
     if std.os.target() is .Windows { return tree_inside_drive(root, path) }
     if !ocdirlock.rooted(path) || path.contains("\0") { return .None }
-    let plain = std.path.normalize(path)
+    let plain = ocdirlock.clean(path)
     let real = plain.clone()
     // Resolve links in the part that still exists.
     let end = plain.len()
     while end > 0 {
         if (try ocdirlock.resolve(plain[0..end].clone())) is .Ok(found) {
-            real = std.path.normalize("${ocdirlock.wire(found)}${plain[end..plain.len()]}")
+            real = ocdirlock.clean("${ocdirlock.wire(found)}${plain[end..plain.len()]}")
             break
         }
         end -= 1

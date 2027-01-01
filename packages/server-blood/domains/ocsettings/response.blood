@@ -30,7 +30,7 @@ priv fn path_of(raw: str, options: Options) -> str {
     if !options.home.is_empty() {
         if s == "~" { return options.home.clone() }
         if s.starts_with("~/") || s.starts_with("~\\") {
-            return std.path.normalize(std.path.join(options.home, s[2..s.len()].clone()))
+            return ocdirlock.clean(std.path.join(options.home, s[2..s.len()].clone()))
         }
     }
     s
@@ -171,7 +171,7 @@ priv fn project_scalar(mut out: Map<str, std.json.Value>, k: str, v: std.json.Va
             if s.is_empty() { out.insert(k.clone(), .Null) }
             else {
                 if !ocdirlock.rooted(s) && !options.cwd.is_empty() { s = std.path.join(options.cwd, s) }
-                out.insert(k.clone(), .Str(std.path.normalize(s)))
+                out.insert(k.clone(), .Str(ocdirlock.clean(s)))
             }
         },
         "tunnelProvider" | "tunnelMode" => {

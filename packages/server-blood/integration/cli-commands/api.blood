@@ -1,0 +1,535 @@
+namespace occli
+
+// Port of bin/lib/cli-http.ts and the target part of cli-api-target.ts.
+
+pub const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 4000
+pub const SERVER_SHUTDOWN_TIMEOUT_MS: u64 = 1500
+pub const HEALTH_TIMEOUT_MS: u64 = 1000
+pub const SYSTEM_INFO_TIMEOUT_MS: u64 = 1500
+
+pub struct RequestOptions {
+    pub explicit_ui_password: bool = false
+    pub ui_password: Option<str> = .None
+    pub host: Option<str> = .None
+    pub timeout_ms: Option<u64> = .None
+    pub method: Option<str> = .None
+    pub headers: Vec<(str, str)> = []
+    pub body: Option<str> = .None
+}
+
+pub struct JsonResponse {
+    pub status: u16
+    pub headers: http.ClientHeaders
+    pub body: std.json.Value
+}
+
+pub struct SystemInfo {
+    pub runtime: str
+    pub pid: Option<f64>
+}
+
+pub struct HealthTick {
+    pub elapsed_ms: u64
+    pub timeout_ms: u64
+    pub complete: bool
+    pub timed_out: bool
+}
+
+pub fn RequestOptions.from_cli(options: Options) -> RequestOptions {
+    RequestOptions {
+        explicit_ui_password: options.explicit_ui_password,
+        ui_password: options.ui_password.clone(),
+    }
+}
+
+pub fn injected_env_has(key: str) -> bool needs { std.sys.Env } {
+    let record = std.sys.Env.var("OPENCHAMBER_INJECTED_ENV") ?? ""
+    if record.is_empty() { return false }
+    if key == "OPENCHAMBER_INJECTED_ENV" { return true }
+    for item in record.split(",") {
+        if item == key { return true }
+    }
+    false
+}
+
+pub fn openchamber_data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.Env.var("OPENCHAMBER_DATA_DIR") {
+        .Some(value) => {
+            let trimmed = value.trim()
+            if !trimmed.is_empty() {
+                let resolved = std.path.resolve(trimmed.clone()) catch { std.sys.IoError { .. } => trimmed.clone() }
+                return resolved
+            }
+        }
+        .None => {}
+    }
+    let home = match std.sys.home_dir() {
+        .Some(value) => value,
+        .None => "",
+    }
+    std.path.normalize(std.path.join(std.path.join(home, ".config"), "openchamber"))
+}
+
+pub fn run_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    std.path.normalize(std.path.join(openchamber_data_dir(), "run"))
+}
+
+pub fn instance_file_path(port: u64) -> str needs { std.sys.Env, std.sys.Fs } {
+    std.path.normalize(std.path.join(run_dir(), "openchamber-${port}.json"))
+}
+
+pub fn settings_file_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    std.path.normalize(std.path.join(openchamber_data_dir(), "settings.json"))
+}
+
+pub fn read_json_file(path: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+    .Some(parsed)
+}
+
+// resolveConfiguredBindHost from cli-network.ts
+pub fn configured_bind_host(host_override: Option<str>) -> str needs { std.sys.Env } {
+    let configured = match host_override {
+        .Some(value) => {
+            let trimmed = value.trim()
+            if !trimmed.is_empty() { trimmed.clone() } else { "" }
+        }
+        .None => "",
+    }
+    if !configured.is_empty() { return configured }
+    if !injected_env_has("OPENCHAMBER_HOST") {
+        match std.sys.Env.var("OPENCHAMBER_HOST") {
+            .Some(value) => {
+                let trimmed = value.trim()
+                if !trimmed.is_empty() { return trimmed.clone() }
+            }
+            .None => {}
+        }
+    }
+    "127.0.0.1"
+}
+
+pub fn resolve_api_host(host_override: Option<str>) -> str needs { std.sys.Env } {
+    let configured = configured_bind_host(host_override)
+    if configured == "0.0.0.0" { return "127.0.0.1" }
+    if configured == "::" || configured == "[::]" { return "::1" }
+    if configured.starts_with("[") && configured.ends_with("]") && configured.len() >= 2 {
+        return configured[1..configured.len() - 1].clone()
+    }
+    configured
+}
+
+pub fn format_host_for_url(host: Option<str>) -> str {
+    match host {
+        .Some(value) => {
+            if value.contains(":") { "[$value]" } else { value.clone() }
+        }
+        .None => "127.0.0.1",
+    }
+}
+
+pub fn build_local_url(port: u64, endpoint: str, host_override: Option<str>) -> str needs { std.sys.Env } {
+    let host = format_host_for_url(.Some(resolve_api_host(host_override)))
+    let path = if endpoint.starts_with("/") { endpoint.clone() } else { "/$endpoint" }
+    "http://${host}:${port}${path}"
+}
+
+pub fn json_str(value: std.json.Value, key: str) -> Option<str> {
+    let field = value.get_view(key) ?? return .None
+    let text = field.as_str() ?? return .None
+    .Some(text.clone())
+}
+
+pub fn json_f64(value: std.json.Value, key: str) -> Option<f64> {
+    let field = value.get_view(key) ?? return .None
+    field.as_f64()
+}
+
+pub fn json_bool(value: std.json.Value, key: str) -> Option<bool> {
+    let field = value.get_view(key) ?? return .None
+    field.as_bool()
+}
+
+pub fn json_u64(value: std.json.Value, key: str) -> Option<u64> {
+    let field = value.get_view(key) ?? return .None
+    field.as_u64()
+}
+
+pub fn desktop_local_port() -> Option<f64> needs { std.sys.Env, std.sys.Fs } {
+    let parsed = read_json_file(settings_file_path()) ?? return .None
+    let value = json_f64(parsed, "desktopLocalPort") ?? return .None
+    if value > 0.0 && value <= 65535.0 { .Some(value) } else { .None }
+}
+
+priv fn desktop_local_client_token() -> str needs { std.sys.Env, std.sys.Fs } {
+    let parsed = read_json_file(settings_file_path()) ?? return ""
+    let value = json_str(parsed, "desktopLocalClientToken") ?? return ""
+    let trimmed = value.trim()
+    if trimmed.is_empty() { "" } else { trimmed.clone() }
+}
+
+priv fn custom_headers_has_auth(headers: [ (str, str) ]) -> bool {
+    for (name, _) in headers {
+        if name == "Authorization" || name == "authorization" { return true }
+    }
+    false
+}
+
+priv fn desktop_local_auth_header(port: u64, headers: [ (str, str) ]) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if custom_headers_has_auth(headers) { return .None }
+    let desktop_port = desktop_local_port() ?? return .None
+    if desktop_port != port.to_f64() { return .None }
+    let token = desktop_local_client_token()
+    if token.is_empty() { return .None }
+    .Some("Bearer $token")
+}
+
+priv fn resolve_ui_password_for_port(port: u64, options: RequestOptions) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if options.explicit_ui_password {
+        match options.ui_password.clone() {
+            .Some(value) => {
+                if !value.trim().is_empty() { return .Some(value) }
+            }
+            .None => {}
+        }
+    }
+    match read_json_file(instance_file_path(port)) {
+        .Some(instance) => {
+            if !instance.is_null() {
+                match json_str(instance, "uiPassword") {
+                    .Some(value) => {
+                        if !value.trim().is_empty() { return .Some(value) }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        .None => {}
+    }
+    // A background server keeps its password in memory, and the native program reads it from there.
+    let kept = run_native(["--launch-password", "$port"])
+    if kept.code == .Some(0) && !kept.stdout.trim().is_empty() { return .Some(kept.stdout.clone()) }
+    match options.ui_password.clone() {
+        .Some(value) => {
+            if !value.trim().is_empty() { return .Some(value) }
+        }
+        .None => {}
+    }
+    .None
+}
+
+priv fn find_ui_cookie(value: str) -> Option<str> {
+    let prefix = "oc_ui_session"
+    let n = value.len()
+    let i: u64 = 0
+    while i < n {
+        let at_start = i == 0
+        let after_comma = i > 0 && value.byte(i - 1) == ','
+        if at_start || after_comma {
+            let start = i
+            if after_comma {
+                while start < n && (value.byte(start) == ' ' || value.byte(start) == '\t') { start += 1 }
+            }
+            if start + prefix.len() <= n && value[start..start + prefix.len()] == prefix {
+                let j = start + prefix.len()
+                if j < n && value.byte(j) == '_' {
+                    let digit_start = j + 1
+                    let k = digit_start
+                    while k < n && value.byte(k) >= '0' && value.byte(k) <= '9' { k += 1 }
+                    if k > digit_start { j = k }
+                }
+                if j < n && value.byte(j) == '=' {
+                    let end = j + 1
+                    while end < n && value.byte(end) != ';' { end += 1 }
+                    return .Some(value[start..end].clone())
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn extract_ui_session_cookie(headers: http.ClientHeaders) -> Option<str> {
+    let values = headers.get_all("set-cookie")
+    for value in values {
+        match find_ui_cookie(value.clone()) {
+            .Some(cookie) => return .Some(cookie),
+            .None => {}
+        }
+    }
+    .None
+}
+
+pub fn timeout_message(endpoint: str, timeout_ms: u64) -> str {
+    "Request to ${endpoint} timed out after ${timeout_ms}ms."
+}
+
+priv fn map_request_error(err: http.ClientError, endpoint: str, timeout_ms: u64) -> CliError {
+    let message = match err {
+        http.ClientError.Request { kind, .. } => match kind {
+            http.RequestError.Timeout { .. } => timeout_message(endpoint, timeout_ms),
+            _ => "fetch failed",
+        },
+        http.ClientError.Response { .. } => "fetch failed",
+    }
+    CliError { message, exit_code: 1 }
+}
+
+priv fn http_method(name: str) -> http.Method {
+    if name == "POST" { return http.Method.Post }
+    if name == "PUT" { return http.Method.Put }
+    if name == "PATCH" { return http.Method.Patch }
+    if name == "DELETE" { return http.Method.Delete }
+    if name == "HEAD" { return http.Method.Head }
+    if name == "OPTIONS" { return http.Method.Options }
+    http.Method.Get
+}
+
+priv fn invalid_http_error(url: str) -> http.ClientError {
+    http.ClientError.Request {
+        method: http.Method.Get,
+        url: url.clone(),
+        kind: http.RequestError.InvalidHeader { err: http.InvalidHeader.EmptyName },
+    }
+}
+
+priv fn invalid_header_result(url: str) -> Result<http.ClientResponse, http.ClientError> {
+    .Err(invalid_http_error(url))
+}
+
+priv fn execute_once(url: str, options: RequestOptions, timeout_ms: u64, cookie: Option<str>, desktop_auth: Option<str>) -> Result<http.ClientResponse, http.ClientError> needs { http.Client } {
+    let method_name = match options.method.clone() {
+        .Some(value) => value,
+        .None => "GET",
+    }
+    let req0 = http.ClientRequest.new(http_method(method_name), url.clone())
+        .with_timeout(http.ClientTimeout {
+            connect_ms: timeout_ms,
+            headers_ms: timeout_ms,
+            total_ms: timeout_ms,
+            idle_ms: timeout_ms,
+        })
+        .with_max_response_bytes(16_777_216)
+    let req1 = req0.with_header("Accept", "application/json") catch { _ => return invalid_header_result(url) }
+    let body_text = match options.body.clone() {
+        .Some(value) => value,
+        .None => "",
+    }
+    let req2 = if body_text.len() > 0 {
+        let with_type = req1.with_header("Content-Type", "application/json") catch { _ => return invalid_header_result(url) }
+        with_type.with_json_body(body_text)
+    } else {
+        req1
+    }
+    let req3 = match add_headers(move req2, options.headers.clone(), url.clone()) {
+        .Ok(value) => value,
+        .Err(err) => return .Err(err),
+    }
+    let req4 = match desktop_auth {
+        .Some(value) => req3.with_header("Authorization", value) catch { _ => return invalid_header_result(url) },
+        .None => req3,
+    }
+    let req5 = match cookie {
+        .Some(value) => req4.with_header("Cookie", value) catch { _ => return invalid_header_result(url) },
+        .None => req4,
+    }
+    let response = http.Client.execute(req5) catch { error => return .Err(error) }
+    .Ok(response)
+}
+
+priv fn add_headers(move req: http.ClientRequest, headers: [ (str, str) ], url: str) -> Result<http.ClientRequest, http.ClientError> {
+    let current = req
+    for (name, value) in headers {
+        let next = current.with_header(name, value) catch { _ => return .Err(invalid_http_error(url)) }
+        current = next
+    }
+    .Ok(current)
+}
+
+priv fn create_ui_session_cookie(port: u64, password: Option<str>, timeout_ms: u64, host: Option<str>) -> Option<str> needs { http.Client, std.sys.Env } {
+    let secret = match password {
+        .Some(value) => value,
+        .None => return .None,
+    }
+    if secret.len() == 0 { return .None }
+    let url = build_local_url(port, "/auth/session", host)
+    let options = RequestOptions {
+        method: .Some("POST"),
+        body: .Some("{\"password\":${json_quote(secret)}}"),
+        timeout_ms: .Some(timeout_ms),
+    }
+    let response = match execute_once(url, options, timeout_ms, .None, .None) {
+        .Ok(value) => value,
+        .Err(_) => return .None,
+    }
+    if response.status < 200 || response.status >= 300 { return .None }
+    let headers = response.headers
+    extract_ui_session_cookie(headers)
+}
+
+pub fn request_json(port: u64, endpoint: str, options: RequestOptions) -> JsonResponse needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    request_json_inner(port, endpoint, options)?
+}
+
+priv fn request_json_inner(port: u64, endpoint: str, options: RequestOptions) -> JsonResponse needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let timeout_ms = match options.timeout_ms {
+        .Some(value) => if value > 0 { value } else { DEFAULT_REQUEST_TIMEOUT_MS },
+        .None => DEFAULT_REQUEST_TIMEOUT_MS,
+    }
+    let url = build_local_url(port, endpoint, options.host.clone())
+    let desktop_auth = desktop_local_auth_header(port, options.headers.clone())
+    let first = match execute_once(url.clone(), options.clone(), timeout_ms, .None, desktop_auth.clone()) {
+        .Ok(value) => value,
+        .Err(err) => return fail map_request_error(err, endpoint, timeout_ms),
+    }
+    let first_body = std.json.Value.parse_bytes(first.body.view_of()) catch {
+        std.json.Bad { .. } => std.json.Value.Null,
+    }
+    let status = first.status
+    if status == 401 {
+        let auth_error = match first_body.get_view("error") {
+            .Some(value) => (value.as_str() ?? "") == "UI authentication required",
+            .None => false,
+        }
+        if auth_error {
+            let password = resolve_ui_password_for_port(port, options.clone())
+            match create_ui_session_cookie(port, password, timeout_ms, options.host.clone()) {
+                .Some(cookie) => {
+                    let retry = match execute_once(url.clone(), options.clone(), timeout_ms, .Some(cookie), desktop_auth) {
+                        .Ok(value) => value,
+                        .Err(err) => return fail map_request_error(err, endpoint, timeout_ms),
+                    }
+                    let retry_body = std.json.Value.parse_bytes(retry.body.view_of()) catch {
+                        std.json.Bad { .. } => std.json.Value.Null,
+                    }
+                    return JsonResponse { status: retry.status, headers: retry.headers, body: retry_body }
+                }
+                .None => {}
+            }
+        }
+    }
+    JsonResponse { status, headers: first.headers, body: first_body }
+}
+
+pub fn request_server_shutdown(port: u64, host: Option<str>) -> bool needs { http.Client, std.sys.Env } {
+    if port == 0 { return false }
+    let url = build_local_url(port, "/api/system/shutdown", host)
+    let req = http.ClientRequest.post(url)
+        .with_max_response_bytes(1_048_576)
+        .with_timeout(http.ClientTimeout {
+            connect_ms: SERVER_SHUTDOWN_TIMEOUT_MS,
+            headers_ms: SERVER_SHUTDOWN_TIMEOUT_MS,
+            total_ms: SERVER_SHUTDOWN_TIMEOUT_MS,
+            idle_ms: SERVER_SHUTDOWN_TIMEOUT_MS,
+        })
+    let response = http.Client.execute(req) catch { _ => return false }
+    response.status >= 200 && response.status < 300
+}
+
+pub fn is_server_health_ready(port: u64, timeout_ms: u64) -> bool needs { http.Client, std.sys.Env } {
+    if port == 0 { return false }
+    let request_timeout = if timeout_ms > 0 { timeout_ms } else { HEALTH_TIMEOUT_MS }
+    let url = build_local_url(port, "/health", .None)
+    let req0 = http.ClientRequest.get(url).with_header("Accept", "text/plain") catch { _ => return false }
+    let req = req0.with_max_response_bytes(1_048_576)
+        .with_timeout(http.ClientTimeout {
+            connect_ms: request_timeout,
+            headers_ms: request_timeout,
+            total_ms: request_timeout,
+            idle_ms: request_timeout,
+        })
+    let response = http.Client.execute(req) catch { _ => return false }
+    response.status >= 200 && response.status < 300
+}
+
+pub fn wait_for_server_health(port: u64, timeout_ms: u64, interval_ms: u64) -> bool needs { http.Client, std.sys.Env, std.sys.Clock } {
+    wait_for_server_health_ticks(port, timeout_ms, interval_ms) { _tick => {} }
+}
+
+pub fn wait_for_server_health_ticks(port: u64, timeout_ms: u64, interval_ms: u64, on_tick: (HealthTick) -> ()) -> bool needs { http.Client, std.sys.Env, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    let deadline = start + timeout_ms * 1_000_000
+    while std.sys.Clock.now() < deadline {
+        let now = std.sys.Clock.now()
+        let elapsed_ms = (now - start) / 1_000_000
+        on_tick(HealthTick { elapsed_ms, timeout_ms, complete: false, timed_out: false })
+        let check_timeout = std.num.min(1000, interval_ms * 2)
+        if is_server_health_ready(port, check_timeout) {
+            let done = std.sys.Clock.now()
+            on_tick(HealthTick {
+                elapsed_ms: std.num.min((done - start) / 1_000_000, timeout_ms),
+                timeout_ms,
+                complete: true,
+                timed_out: false,
+            })
+            return true
+        }
+        std.time.sleep(std.time.millis(interval_ms.to_i64()))
+    }
+    on_tick(HealthTick { elapsed_ms: timeout_ms, timeout_ms, complete: false, timed_out: true })
+    false
+}
+
+pub fn fetch_tunnel_providers_from_port(port: u64) -> Option<std.json.Value> needs { http.Client, std.sys.Env } {
+    if port == 0 { return .None }
+    let url = build_local_url(port, "/api/openchamber/tunnel/providers", .None)
+    let req = http.ClientRequest.get(url)
+        .with_max_response_bytes(16_777_216)
+        .with_timeout(http.ClientTimeout { connect_ms: 10_000, headers_ms: 30_000, total_ms: 0, idle_ms: 30_000 })
+    let response = http.Client.execute(req) catch { _ => return .None }
+    if response.status < 200 || response.status >= 300 { return .None }
+    let body = std.json.Value.parse_bytes(response.body.view_of()) catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let providers = body.get_view("providers") ?? return .None
+    if !providers.is_array() { return .None }
+    .Some(providers.to_owned())
+}
+
+pub fn fetch_system_info_from_port(port: u64, host: Option<str>) -> Option<SystemInfo> needs { http.Client, std.sys.Env } {
+    if port == 0 { return .None }
+    let url = build_local_url(port, "/api/system/info", host)
+    let req0 = http.ClientRequest.get(url).with_header("Accept", "application/json") catch { _ => return .None }
+    let req = req0.with_max_response_bytes(1_048_576)
+        .with_timeout(http.ClientTimeout {
+            connect_ms: SYSTEM_INFO_TIMEOUT_MS,
+            headers_ms: SYSTEM_INFO_TIMEOUT_MS,
+            total_ms: SYSTEM_INFO_TIMEOUT_MS,
+            idle_ms: SYSTEM_INFO_TIMEOUT_MS,
+        })
+    let response = http.Client.execute(req) catch { _ => return .None }
+    if response.status < 200 || response.status >= 300 { return .None }
+    let body = std.json.Value.parse_bytes(response.body.view_of()) catch {
+        std.json.Bad { .. } => return .None,
+    }
+    if !is_truthy_json(body.clone()) { return .None }
+    let runtime = json_str(body.clone(), "runtime") ?? return .None
+    if runtime.is_empty() { return .None }
+    let pid = json_f64(body, "pid")
+    .Some(SystemInfo { runtime, pid })
+}
+
+priv fn is_truthy_json(value: std.json.Value) -> bool {
+    if value.is_null() { return false }
+    if value.is_bool() { return value.as_bool() ?? false }
+    if value.is_str() {
+        let text = value.as_str() ?? ""
+        return !text.is_empty()
+    }
+    if value.is_number() {
+        let n = value.as_f64() ?? 0.0
+        return n != 0.0
+    }
+    true
+}
+
+pub fn discover_desktop_instance() -> Option<u64> needs { http.Client, std.sys.Env, std.sys.Fs } {
+    let port = desktop_local_port() ?? return .None
+    if port <= 0.0 || port > 65535.0 { return .None }
+    let port_num = port.to_u64()
+    let info = fetch_system_info_from_port(port_num, .None) ?? return .None
+    if info.runtime != "desktop" { return .None }
+    .Some(port_num)
+}

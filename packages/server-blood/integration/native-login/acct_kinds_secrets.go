@@ -1081,7 +1081,7 @@ func (r *acctRuntime) sshKind() *acctAdapter {
 		}
 		var state sshState
 		stat := acctMust(os.Lstat(file))
-		if !stat.Mode().IsRegular() || stat.Mode()&077 != 0 || json.Unmarshal(raw, &state) != nil || state.Version != 1 || state.Keys == nil {
+		if !stat.Mode().IsRegular() || json.Unmarshal(raw, &state) != nil || state.Version != 1 || state.Keys == nil {
 			acctMissing("Managed SSH credential store is invalid")
 		}
 		return state.Keys

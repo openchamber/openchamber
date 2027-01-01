@@ -28,6 +28,24 @@ import (
 const pushIdentityFile = "relay-identity.json"
 const pushRelayOrigin = "https://api.openchamber.dev"
 
+// linkNew names a finished file unless the name is taken. A disk without hard links, such as exFAT, gets
+// a plain rename after a look.
+func linkNew(root *os.Root, from, to string) error {
+	err := root.Link(from, to)
+	if err == nil {
+		return root.Remove(from)
+	}
+	if os.IsExist(err) {
+		return err
+	}
+	if _, look := root.Lstat(to); look == nil {
+		return os.ErrExist
+	} else if !os.IsNotExist(look) {
+		return look
+	}
+	return root.Rename(from, to)
+}
+
 func pushJWK(key *ecdsa.PrivateKey) map[string]string {
 	point, err := key.PublicKey.Bytes()
 	if err != nil {
@@ -75,7 +93,7 @@ func relayWrite(root *os.Root, dir int, name string, before, after map[string]js
 		return badPush
 	}
 	if before == nil {
-		if root.Link(tmp, name) != nil || root.Remove(tmp) != nil {
+		if linkNew(root, tmp, name) != nil {
 			return badPush
 		}
 	} else {

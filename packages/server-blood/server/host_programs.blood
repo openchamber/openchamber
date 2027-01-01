@@ -15,11 +15,17 @@ priv fn host_home() -> str needs { std.sys.Env } {
     set
 }
 
-// The folder Git reads .gitconfig from. Windows itself sets no HOME, and Git takes one that a person set first.
-priv fn git_home() -> str needs { std.sys.Env } {
+// The folder Git reads .gitconfig from. Windows itself sets no HOME. Git then takes the
+// home drive of a company account, if it is there, and the profile folder last.
+priv fn git_home() -> str needs { std.sys.Env, std.sys.Fs } {
     if !(std.os.target() is .Windows) { return host_home() }
     let set = ocdirlock.wire((std.sys.Env.var("HOME") ?? "").trim())
-    if set.is_empty() { host_home() } else { set }
+    if !set.is_empty() { return set }
+    let drive = std.sys.Env.var("HOMEDRIVE") ?? ""
+    let folder = std.sys.Env.var("HOMEPATH") ?? ""
+    let shared = ocdirlock.normalized(ocdirlock.wire("$drive$folder"))
+    if !drive.is_empty() && !folder.is_empty() && !shared.is_empty() && (try std.sys.Fs.stat(shared)) is .Ok(info) && info.kind is .Dir { return shared }
+    host_home()
 }
 
 // The folders Git is looked for in, in the order of web's getGitBinary: the

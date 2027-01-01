@@ -31,7 +31,7 @@ priv fn tool_channel(home: str, pid: u64) -> Option<ToolChannel> needs { std.sys
     let st = std.os.lstat("$home/$TOOL_CHANNEL") ?? return .None
     // Windows modes, owners and link counts are synthetic. The profile is private there.
     if std.sys.stat_meta(st).kind != .File || (!(std.os.target() is .Windows) && (std.sys.stat_nlink(st) != 1 ||
-        std.os.current_euid() != .Some(std.sys.stat_uid(st)) || (std.sys.stat_mode(st) & 0o7777) != 0o600)) { return .None }
+        !ocdirlock.mine(st))) { return .None }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$home/$TOOL_CHANNEL", 1024) ?? return .None
     let saved: ToolChannel = std.json.decode(raw.to_str() ?? return .None) ?? return .None
     if saved.pid != pid || !opencode_key(saved.name, 64) || !opencode_key(saved.key, 64) { return .None }

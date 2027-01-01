@@ -27,7 +27,7 @@ priv fn place_dir(p: SkillPaths, place: SkillPlace, name: str) -> str needs { st
             bases.push((base.clone(), ".opencode/"))
             for (from, prefix) in bases {
                 for leaf in ["skills", "skill"] {
-                    let root = std.path.normalize("$from/$prefix$leaf")
+                    let root = ocdirlock.clean("$from/$prefix$leaf")
                     if place.id != "root:$root" { continue }
                     let dir = "$root/$name"
                     if node_real(dir)? != "${node_real(from)?}/$prefix$leaf/$name" || !exists("$dir/SKILL.md") { fail Failure { message: "Invalid skill directory" } }

@@ -21,7 +21,7 @@ priv fn data_copy_tree(from: str, to: str) -> bool needs { std.sys.Fs, std.os.Li
         // Node cp resolves a link target before creating the copy; a relative
         // target would otherwise point from the new folder and break.
         let parent = std.path.parent(from) ?? "/"
-        let target = if ocdirlock.rooted(raw.clone()) { raw } else { std.path.normalize(std.path.join(parent, raw.clone())) }
+        let target = if ocdirlock.rooted(raw.clone()) { raw } else { ocdirlock.clean(std.path.join(parent, raw.clone())) }
         std.sys.Fs.symlink(target, to) catch { std.sys.IoError { .. } => return false }
         return true
     }
@@ -34,8 +34,8 @@ priv fn data_copy_tree(from: str, to: str) -> bool needs { std.sys.Fs, std.os.Li
 
 priv fn data_copy_legacy(profile: str, legacy: str) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
     let moved: Vec<str> = []
-    let clean_profile = std.path.normalize(profile)
-    let clean_legacy = std.path.normalize(legacy)
+    let clean_profile = ocdirlock.clean(profile)
+    let clean_legacy = ocdirlock.clean(legacy)
     if clean_profile == clean_legacy { return moved }
     for entry in ["projects", "themes", "speech-models"] {
         let from = "$clean_legacy/$entry"
@@ -71,7 +71,7 @@ priv fn startup_data_migrate(config: Access)
         std.sys.Env.var("HOME") ?? ""
     }
     if !home.is_empty() {
-        let legacy = "${std.path.normalize(home)}/.config/openchamber"
+        let legacy = "${ocdirlock.clean(home)}/.config/openchamber"
         let moved = data_copy_legacy(config.profile.path, legacy)
         if !moved.is_empty() { std.sys.Stdio.eprintln("[data-dir] Copied ${std.text.join(moved, ", ")} into ${config.profile.path}") }
     }

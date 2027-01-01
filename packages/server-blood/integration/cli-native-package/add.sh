@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 here=$(realpath "$(dirname "$0")")
 cd "${1:?unpacked OFF package}"
-files=(bin/openchamber-native libexec/oc-session-cli)
+files=(bin/openchamber-native libexec/oc-cli-commands)
 found=0
 for file in "${files[@]}"; do
   if [[ -e $file || -L $file ]]; then found=$((found + 1)); fi

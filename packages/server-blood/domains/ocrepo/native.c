@@ -808,7 +808,8 @@ int ocrepo_save(request *r,const char *data) {
 #ifdef _WIN32
     int ok=write(fd,data,n)==(ssize_t)n && !fsync(fd);
 #else
-    int ok=!fchmod(fd,0600) && write(fd,data,n)==(ssize_t)n && !fsync(fd);
+    (void)!fchmod(fd,0600); // A disk without modes refuses this.
+    int ok=write(fd,data,n)==(ssize_t)n && !fsync(fd);
 #endif
     if (close(fd) || !ok || renameat(r->dir,temp,r->dir,file)) {
         unlinkat(r->dir,temp,0);

@@ -121,8 +121,9 @@ async function desktopSocket(base, route, key, allowed) {
 const connect = (window) => createServiceConnection({
   userDataDir: launch.userDataDir, buildId: launch.buildId, launchKey, log: console,
   handlers: {}, onNotification: (payload) => deliveries.push({ window, payload }),
-  spawnService: () => {
-    assert.ok(!child || child.exitCode === 0);
+  spawnService: async () => {
+    // The service before this one closes its channel and then ends, so its exit can arrive a moment later.
+    if (child) assert.deepEqual(await closed, [0, null], 'The service before this one did not end cleanly');
     child = spawn(process.execPath, [...process.execArgv, serviceEntry], {
       env: buildServiceLaunchEnv(process.env, launch), stdio: 'inherit', windowsHide: true,
     });

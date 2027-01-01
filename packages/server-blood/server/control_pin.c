@@ -318,7 +318,7 @@ uint64_t oclaunch_store(const char *profile,uint64_t len,char *out,uint64_t cap)
         if (lstat(path,&st)) {
             if (errno!=ENOENT) return 0;
             memset(&st,0,sizeof st);
-        } else if (!S_ISREG(st.st_mode) || (geteuid() && st.st_uid!=geteuid()) || st.st_nlink!=1 || (st.st_mode&077)) return 0;
+        } else if (!S_ISREG(st.st_mode) || (geteuid() && st.st_uid!=geteuid()) || st.st_nlink!=1) return 0;
         // A read-only connection can create an empty WAL beside a clean DB.
         if (i==1 && !st.st_size) memset(&st,0,sizeof st);
         n=snprintf(out+used,cap-used,"%llu:%llu:%lld:%lld:%ld;",(unsigned long long)st.st_dev,

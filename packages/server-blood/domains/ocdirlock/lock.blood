@@ -15,16 +15,17 @@ pub linear struct Held {
     pub lock: std.os.Fd,
 }
 
-// `refused` holds the POSIX group and other bits that must be clear. Windows
-// modes are synthetic, so it reads the owner and DACL of the open handle: any
-// refused read bit forbids all access by other accounts, otherwise only changes.
+// On POSIX only the owner counts. The old server never asked for a mode, and on a disk without them, such as
+// exFAT or /mnt/c in WSL, every file stays open to all. The server creates its files 0600 and closes the
+// rest at start where the disk allows it. Windows reads the owner and DACL of the open handle: any read bit
+// in `refused` forbids all access by other accounts, otherwise only changes.
 pub fn owned(fd: std.os.BorrowedFd, st: std.sys.CStat, refused: u16) -> bool {
     if std.os.target() is .Windows {
         let exclusive: i32 = if (refused & 0o044) != 0 { 1 } else { 0 }
         let result = std.os.with_win32_handle(fd) { handle => native_trusted(handle, exclusive) }
         return result == .Some(1)
     }
-    mine(st) && (std.sys.stat_mode(st) & refused) == 0
+    mine(st)
 }
 
 // Root in a container works on the files of the person who mounted them, as the old server did.

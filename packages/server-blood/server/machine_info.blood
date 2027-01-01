@@ -9,8 +9,8 @@ priv fn machine_facts() -> (str, u64, u64) needs { ocpairing.Native, std.os.Libc
     (name, std.os.cpu_count(), memory)
 }
 
-priv fn machine_info() -> ocnodes.Local needs { ocpairing.Native, std.os.Libc, std.sys.Fs, std.sys.Clock } {
-    if std.os.target() is .Windows { return local_machine("",std.os.cpu_count(),0,"win32") }
+priv fn machine_info(config: Access) -> ocnodes.Local needs { ocpairing.Native, std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    if std.os.target() is .Windows { return local_machine(server_label(config),std.os.cpu_count(),0,"win32") }
     if std.os.target() is .MacOs {
         let (host, count, bytes) = machine_facts()
         return local_machine(host, count, bytes, "darwin")

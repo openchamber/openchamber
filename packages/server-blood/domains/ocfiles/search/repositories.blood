@@ -48,7 +48,7 @@ priv fn resolved(base: str, path: str) -> str {
         if rooted_path(named) { return std.path.normalize_in(.Windows, named).replace("\\", "/") }
         return std.path.normalize_in(.Windows, "$base/$named").replace("\\", "/")
     }
-    std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(base, path) })
+    ocdirlock.clean(if path.starts_with("/") { path.clone() } else { std.path.join(base, path) })
 }
 
 priv fn pointer_text(root: str, path: str) -> Option<str> needs { std.os.Libc } {

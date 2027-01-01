@@ -491,7 +491,7 @@ func (r projectRepo) publish(file projectFile, data []byte) (string, error) {
 		return "", badProjectFile
 	}
 	// Link publishes the complete file only if no entry exists.
-	if err = dir.Link(tmp, name); err == nil {
+	if err = linkNew(dir, tmp, name); err == nil {
 		return "written", nil
 	}
 	if os.IsExist(err) {

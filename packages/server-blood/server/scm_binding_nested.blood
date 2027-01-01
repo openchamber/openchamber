@@ -80,7 +80,7 @@ priv fn sb_nested_lfs(root: str, path: str) -> Option<std.json.Value>
         if directory(marker).is_empty() {
             let text = (repo_text(marker) ?? return .None).trim()
             if !text.starts_with("gitdir: ") { return .None }
-            let dest = std.path.normalize(std.path.join(child,text[8..].clone()))
+            let dest = ocdirlock.clean(std.path.join(child,text[8..].clone()))
             if dest != expected || ocdirlock.wire(ocdirlock.resolve(expected) ?? return .None) != expected { return .None }
         }
         if sb_command(child,git,["rev-parse","--show-toplevel"])?.trim() != child ||
