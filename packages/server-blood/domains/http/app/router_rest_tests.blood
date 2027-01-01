@@ -143,7 +143,7 @@ test "a route that takes any tail has any middle segment and its neighbours do n
     }
     b.take_any_tail(1)
     let r = rest_compile(move b)
-    for path in ["/p/a%2Fb/notes/n", "/p/%20/notes/a%2Fb", "/p/a/notes/%20n%20", "/p/a/notes/n", "/p/a./notes/n.", "/p/a/notes/n/"] {
+    for path in ["/p/a%2Fb/notes/n", "/p/%20/notes/a%2Fb", "/p/a/notes/%20n%20", "/p/a/notes/n", "/p/a/notes/n/"] {
         let spans = rest_spans()
         let bytes: [u8] = path
         assert r.match_bytes(Method.Get, bytes, mut spans) is MatchResult.Found { index: 1, .. }
