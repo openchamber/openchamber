@@ -1,0 +1,137 @@
+namespace oclead
+
+priv struct Tally { id: str, count: u64, line: str }
+priv struct Aged { age: u64, line: str }
+
+priv fn tally(mut list: Vec<Tally>, id: str, line: str) {
+    for row in mut list { if row.id == id { row.count += 1; row.line = line.clone(); return } }
+    list.push(Tally { id:id.clone(), count:1, line:line.clone() })
+}
+priv fn common(list: Vec<Tally>) -> str {
+    let best = Tally { id:"", count:0, line:"" }
+    for row in list { if row.count > best.count { best = row.clone() } }
+    if best.count == 0 { return "" }
+    if !best.line.starts_with("Waiting for ") { return " · ${best.count} blocked: ${best.line}" }
+    " · ${best.count} ${if best.count == 1 { "waits" } else { "wait" }} for ${best.line[12..best.line.len()]}"
+}
+priv fn since(at: u64, now: u64) -> u64 { if now > at { now-at } else { 0 } }
+
+// The part of a parked reason without its prefix and its age.
+priv fn parked_reason(raw: str) -> str {
+    let line = raw.replace("parked, ","")
+    let at = line.rfind(" (") ?? line.len()
+    if line.ends_with(" min)") { line = line[0..at].clone() }
+    one_line(line,220)
+}
+
+priv fn queue_summary(list: Vec<ocsquad.Unit>, now: u64) -> (str,str) {
+    let team: Vec<Tally> = []
+    let lines: Vec<str> = []
+    let silent: Vec<Aged> = []
+    let undelivered: Vec<Aged> = []
+    let stopped: Vec<str> = []
+    let stopped_tasks: u64 = 0
+    let working: u64 = 0
+    let waiting: u64 = 0
+    for unit in list {
+        let pool = unit.pool.clone()
+        let title = one_line(field(pool,"title").as_str() ?? text(pool,"goal"),90)
+        let members = ocsquad.board_members(pool)
+        if text(pool,"state") == "stopped" { stopped.push(title); stopped_tasks += members.len(); continue }
+        if text(pool,"state") == "done" { continue }
+        for t in members {
+            let name = "\"${field(t,"title").as_str() ?? text(t,"key")}\" in $title"
+            let a = field(t,"attempt")
+            if ocsquad.is_parked(a) && has(a,"waitSince") {
+                let passed = since(count(a,"waitSince"),now)
+                if passed > 600000 { silent.push(Aged { age:passed, line:"Parked: $name has needed \"${one_line(text(last_row(field(a,"updates")),"summary"),80)}\" for ${passed/60000} min" }) }
+            } else if has(a,"idleSince") && !flag(a,"jobRunning") {
+                let passed = since(count(a,"idleSince"),now)
+                if passed > 600000 { silent.push(Aged { age:passed, line:"Silent: $name has an open assignment and no turn for ${passed/60000} min" }) }
+            }
+            let pending: u64 = 0
+            let first = now
+            for m in rows(field(pool,"messages")) {
+                if !strings(field(m,"pending")).contains(text(t,"key")) { continue }
+                pending += 1
+                first = std.num.min(first,count(m,"at"))
+            }
+            if pending > 0 {
+                let passed = since(first,now)
+                undelivered.push(Aged { age:passed, line:"Undelivered: $pending messages to $name, oldest ${if passed < 60000 { "${passed/1000} s" } else { "${passed/60000} min" }}" })
+            }
+        }
+        let own: Vec<Tally> = []
+        for t in rows(field(unit.status,"tasks")) {
+            if has(t,"replyTo") || has(pool,"requests") && text(t,"key") == "coordinator" { continue }
+            if text(t,"parked") != "" {
+                let line = parked_reason(text(t,"parked"))
+                tally(mut own,line,line)
+                tally(mut team,line,line)
+            }
+            if text(t,"state") != "queued" { continue }
+            let seen: Vec<str> = []
+            let reasons = rows(field(t,"reasons"))
+            let blockers = rows(field(t,"waitingFor"))
+            for i in 0..std.num.min(reasons.len(),blockers.len()) {
+                let b = blockers[i].clone()
+                let kind = text(b,"reason")
+                let name = text(b,"name")
+                let line = text(reasons[i],"text")
+                let id = if kind == "resource" { "resource:$name" } else { "${text(pool,"poolId")}:$kind:${if has(b,"key") { text(b,"key") } else { text(reasons[i],"name") }}" }
+                if seen.contains(id) { continue }
+                seen.push(id.clone())
+                let held = "\"$name\" held by "
+                if kind == "resource" && line.starts_with(held) { line = "Waiting for \"$name\",${line[name.len()+2..line.len()]}" }
+                line = one_line(line,220)
+                tally(mut own,id,line)
+                tally(mut team,id,line)
+            }
+        }
+        working += count(unit.status,"running")
+        waiting += count(unit.status,"queued")
+        lines.push("$title: ${count(unit.status,"running")} working, ${count(unit.status,"queued")} waiting${common(own)}")
+    }
+    if lines.is_empty() && stopped.is_empty() { return ("","") }
+    let out: Vec<str> = ["$working working, $waiting waiting${common(team)}"]
+    for group in [silent,undelivered] {
+        let sorted = group.clone()
+        sorted.sort_by { a,b => b.age.cmp(a.age) }
+        for i in 0..std.num.min(3,sorted.len()) { out.push(sorted[i].line.clone()) }
+    }
+    let room: u64 = 1800
+    for i in 0..lines.len() {
+        let size = units(lines[i])
+        if size > room { out.push("… ${lines.len()-i} more squads"); break }
+        out.push(lines[i].clone())
+        room = if room > size { room-size-1 } else { 0 }
+    }
+    let footer = ""
+    if !stopped.is_empty() {
+        let prefix = "$stopped_tasks tasks in ${stopped.len()} stopped squads: "
+        let suffix = if stopped.len() > 3 { ", and ${stopped.len()-3} more" } else { "" }
+        let limit = (296 - units(prefix) - units(suffix)) / 3
+        let names: Vec<str> = []
+        for i in 0..std.num.min(3,stopped.len()) { names.push(one_line(stopped[i],limit)) }
+        footer = "$prefix${std.text.join(names,", ")}$suffix"
+    }
+    (std.text.join(out,"\n"),footer)
+}
+
+priv fn late_questions(list: Vec<ocsquad.Unit>, now: u64) -> Vec<str> {
+    let late: Vec<Aged> = []
+    for unit in list {
+        for m in rows(field(unit.pool,"messages")) {
+            let peer = field(m,"peer")
+            let passed = since(count(m,"at"),now)
+            if !flag(peer,"incoming") || flag(peer,"seen") || flag(peer,"answered") || passed <= 600000 { continue }
+            let body = ocsquad.board_line(text(m,"text"),80)
+            let title = field(unit.pool,"title").as_str() ?? "undefined"
+            late.push(Aged { age:passed, line:"Unanswered between squads: \"${text(peer,"title")}\" asked \"$title\" ${passed/60000} min ago: $body" })
+        }
+    }
+    late.sort_by { a,b => b.age.cmp(a.age) }
+    let out: Vec<str> = []
+    for i in 0..std.num.min(3,late.len()) { out.push(late[i].line.clone()) }
+    out
+}

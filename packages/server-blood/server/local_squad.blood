@@ -59,6 +59,18 @@ priv fn squad_models(config: Access, workflow:bool = false) -> Vec<str> needs { 
     models
 }
 
+// A squad stays in the folder it was made in, also when its chat moves on.
+priv fn squad_place(config: Access, owner: str, squad: str) -> Access needs { ocorchestrator.Native } {
+    if !squad.starts_with("squad_") { return config.clone() }
+    let db = ocorchestrator.open(config.profile.path) ?? return config.clone()
+    defer db.close()
+    let found = db.all("SELECT json_extract(body,'$.directory') FROM pools WHERE owner=? AND id=? AND json_valid(body)",
+        [.Text(owner.clone()),.Text("pool_${squad[6..squad.len()]}")]) ?? return config.clone()
+    if found.is_empty() { return config.clone() }
+    let .Text(folder) = found[0][0] else { return config.clone() }
+    project_scoped(config,folder)
+}
+
 priv fn squad_local_host(config: Access, owner: str, models: Vec<str>) -> SquadHost needs { ocsquad.Files } {
     let scoped = config.clone()
     scoped.watch_owner = owner.clone()
@@ -67,7 +79,7 @@ priv fn squad_local_host(config: Access, owner: str, models: Vec<str>) -> SquadH
     SquadHost { owner:owner.clone(), approved:models.clone(), pid, config:scoped }
 }
 
-priv fn local_squad_call(config: Access, call: occaller.Call, fence: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+priv fn local_squad_call(config: Access, call: occaller.Call, fence: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, direct: bool = false)
     -> occaller.Reply needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock,
         DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files } {
     let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"Squad access denied" }))
@@ -90,16 +102,31 @@ priv fn local_squad_call(config: Access, call: occaller.Call, fence: str, queue:
         if !squad_worker(row,owner,pool) || !local_team_current(config,owner) { return denied }
     } else {
         if !(call.caller is .Agent) || !fence.is_empty() || !local_squad_action(call.action) { return denied }
-        let session = dispatch_session(config,owner) ?? return denied
-        if !local_team_allowed(session,call.action) { return denied }
+        let session = dispatch_session(config,owner,DISPATCH_OWNER) ?? return denied
+        if direct {
+            let read = "squad.list squad.status squad.result squad.knowledge squad.message squad.messages".split(" ").contains(call.action)
+            if !read && (!session.parent.is_empty() || field_text(squad_link(session.row),"kind") == "workflow-agent") {
+                return occaller.finish(call,.Error(occaller.Failure { status:500,message:"Only a primary session can own a squad" }))
+            }
+        } else if !local_team_allowed(session,call.action) { return denied }
         lead = session.parent.is_empty() && queue_value(queue_value(squad_link(session.row),"lead"),"at").as_f64().is_some()
     }
     if "squad.create squad.enqueue squad.configure squad.answer".split(" ").contains(call.action) {
-        input = ocsquad.handoff(input,lead,call.action == "squad.configure") ?? return occaller.finish(call,
-            .Error(occaller.Failure { status:400,message:"Give outcome and authority in place of brief for each task." }))
+        match ocsquad.handoff(input,lead,call.action == "squad.configure") {
+            .Ok(ready) => { input = ready.clone() },
+            .Err(reason) => return occaller.finish(call,.Error(occaller.Failure { status:400,message:reason.clone() })),
+        }
+    }
+    if call.action == "squad.create" || call.action == "squad.enqueue" {
+        match ocsquad.outcome_goal(input) {
+            .Ok(ready) => { input = ready.clone() },
+            .Err(reason) => return occaller.finish(call,.Error(occaller.Failure { status:400,message:reason.clone() })),
+        }
     }
     let models = if call.action == "squad.create" || call.action == "squad.configure" { squad_models(config) } else { [] }
-    let host = squad_local_host(config,owner,models)
+    let place = squad_place(config,owner,field_text(input,"squadId"))
+    let host = squad_local_host(place,owner,models)
+    host.lead = lead || call.caller is .Worker && lead_marked((dispatch_session(config,owner,DISPATCH_OWNER) ?? return denied).row)
     let scope = squad_scope(host,false) ?? return denied
     scope.session = call.session.clone()
     scope.lead = lead
@@ -107,6 +134,19 @@ priv fn local_squad_call(config: Access, call: occaller.Call, fence: str, queue:
     let db = orchestrator(config)
     let timer = std.sync.Mutex.new(WatchTimer {})
     defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
+    if call.action == "squad.status" || call.action == "squad.result" {
+        let ids:Vec<str> = db.with { mut slots =>
+            if slots.is_empty() { return [] }
+            let found = slots[0].access(.Squad,.Existing) { conn => try ocsquad.live_sessions(conn,owner,field_text(input,"squadId")) } ?? return []
+            found ?? []
+        }
+        let usage = std.json.object()
+        for id in ids {
+            let row = queue_target(config,id) ?? continue
+            usage.push(id,squad_fields([("tokens",team_tokens(queue_value(row,"tokens"))),("cost",queue_value(row,"cost")),("updatedAt",queue_value(queue_value(row,"time"),"updated"))]))
+        }
+        scope.usage = usage.finish()
+    }
     if call.action == "report.send" && field_text(call.input,"state") == "waiting" {
         let member: Option<bool> = db.with { mut slots =>
             if slots.is_empty() { return .None }
@@ -122,10 +162,14 @@ priv fn local_squad_call(config: Access, call: occaller.Call, fence: str, queue:
         }
     }
     if !squad_current(host) { return denied }
-    let reply = provide { LocalSquad(host.config) } { squad_peer_apply(host,db,scope,call.action,input) }
-    if !reply.changes.is_empty() { queue.with_mutex { mut q => q.squad_due = 0; q.team_due = 0 } }
+    let reply = provide { LocalSquad(host.config,host.lead,queue) } { squad_peer_apply(host,db,scope,call.action,input) }
+    if host.lead && !reply.changes.is_empty() { lead_changed(queue,owner) }
+    if !reply.changes.is_empty() { queue.with_mutex { mut q => q.squad_due = 0; q.team_due = 0; q.hurry = true } }
     if reply.status == 200 { return occaller.finish(call,.Success(reply.body.clone())) }
-    occaller.finish(call,.Error(occaller.Failure { status:reply.status,message:reply.body.as_str() ?? "Squad unavailable" }))
+    let message = reply.body.as_str() ?? "Squad unavailable"
+    // Agents read a refused plan as the state of the squad, not as a bad call.
+    let usage = reply.status != 400 || message.contains(" was not applied. ") || message.starts_with("Include approvedModels:")
+    occaller.finish(call,.Error(occaller.Failure { status:if direct && !usage { 500 } else { reply.status },message }))
 }
 
 priv fn local_squad_tick(config:Access, pages:std.sync.Shared<std.sync.Mutex<Pages>>,
@@ -144,30 +188,37 @@ priv fn local_squad_tick(config:Access, pages:std.sync.Shared<std.sync.Mutex<Pag
         let db = orchestrator(config)
         let timer = std.sync.Mutex.new(WatchTimer {})
         defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
-        let owners:Vec<str> = db.with { mut slots =>
+        // A squad works in the folder of the chat that created it, whichever project this server was started for.
+        let owners:Vec<(str,str)> = db.with { mut slots =>
             if slots.is_empty() { return [] }
             let rows = slots[0].access(.Squad,.Existing) { conn =>
-                try conn.all("SELECT DISTINCT owner FROM pools WHERE active=1 AND CASE WHEN json_valid(body) THEN json_extract(body,'$.directory') END=?", [.Text(config.root.clone())])
+                try conn.all("SELECT DISTINCT owner,json_extract(body,'$.directory') FROM pools WHERE active=1 AND json_valid(body)", [])
             } ?? return []
-            let list:Vec<str> = []
-            for row in rows ?? return [] { if row[0] is .Text(id) { list.push(id.clone()) } }
+            let list:Vec<(str,str)> = []
+            for row in rows ?? return [] {
+                let .Text(id) = row[0] else { continue }
+                let .Text(folder) = row[1] else { continue }
+                list.push((id.clone(),folder.clone()))
+            }
             list
         }
         let kept:Map<str,Vec<ocsquad.Watched>> = Map.new()
-        for owner in owners {
-            if !local_team_current(config,owner) { continue }
-            let host = squad_local_host(config,owner,squad_models(config))
-            let session = dispatch_session(config,owner) ?? continue
+        for (owner,folder) in owners {
+            if !local_team_current(lead_place(config,owner),owner) { continue }
+            let here = project_scoped(config,folder)
+            let host = squad_local_host(here,owner,squad_models(here))
+            let session = dispatch_session(here,owner,DISPATCH_OWNER) ?? continue
             host.lead = session.parent.is_empty() && queue_value(queue_value(squad_link(session.row),"lead"),"at").as_f64().is_some()
             host.heard = pages.with_mutex { mut p => p.heard.clone() }
-            let attempts = watched.remove(owner) ?? []
-            provide { LocalSquad(host.config) } {
+            let key = "$owner\n$folder"
+            let attempts = watched.remove(key) ?? []
+            provide { LocalSquad(host.config,host.lead,queue) } {
                 let result = squad_tick(host,db,mut attempts)
                 if (queue_value(result.body,"nextDueAt").as_u64()) is .Some(due) {
                     queue.with_mutex { mut q => q.squad_due = std.num.min(q.squad_due,due) }
                 }
             }
-            kept.insert(owner.clone(),move attempts)
+            kept.insert(key,move attempts)
         }
         watched = move kept
     }

@@ -83,7 +83,9 @@ priv fn node_event_export(req: http.Request, meta: http.RequestMeta, config: Acc
             relay:relayed(req,config),control:req.route_id == 407,ready:ready.clone() })
         true
     }) { return .Reply(problem(503,"Too many event streams")) }
-    .Pull { head:http.ResponseHead.sse(),flight:http.FlightId.new(meta.request_id) }
+    let head = http.ResponseHead.sse()
+    if req.route_id == 2 { head.headers.set("content-type","text/event-stream") ?? () }
+    .Pull { head,flight:http.FlightId.new(meta.request_id) }
 }
 
 priv fn node_event_subscribe(req: http.Request, meta: http.RequestMeta, config: Access,
@@ -143,7 +145,7 @@ priv fn node_event_step(mut streams: Map<u64,NodeListener>, key: u64, now: u64, 
     if now >= stream.due {
         stream.pending.push_str(if stream.due != 0 { ": heartbeat\n\n" }
             else if stream.control { stream.ready.clone() }
-            else { "data: {\"type\":\"server.connected\"}\n\n" })
+            else { "data: {\"type\":\"server.connected\",\"data\":{}}\n\n" })
         stream.due = now + 15000000000
     }
     let end = std.num.min(stream.pos + 32768,stream.pending.len())

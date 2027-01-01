@@ -1,22 +1,37 @@
 namespace oclead
 
 test "board distinguishes failed squad reports, pending acceptance and workflow questions" {
-    let pool = parsed(r#"{"poolId":"pool_ab","tasks":[{"key":"build","state":"done","outcome":"pass","accepted":false}]}"#)
-    let held: Set<str> = Set.new()
+    let pool = parsed(r#"{"poolId":"pool_ab","tasks":[{"key":"build","title":"Build it","state":"done","outcome":"pass","accepted":false}]}"#)
     let later = parsed(r#"{"key":"next","state":"queued","dependsOn":["build"]}"#)
-    assert(task_work(pool,later,held,"").state == "planned")
-    let failed = parsed(r#"{"key":"disk","state":"blocked","question":"Disk is full","history":[{"report":{"state":"needs-decision"}},{"report":{"state":"failed"}}],"spent":{"tokens":0,"missing":true}}"#)
-    let stopped = task_work(pool,failed,held,"")
-    assert(stopped.state == "stopped" && stopped.cause == "failed" && work_line(stopped).contains("tokens unknown"))
-    let ask = task_work(pool,put(failed,"history",parsed(r#"[{"report":{"outcome":"blocked"}}]"#)),held,"")
+    assert(task_state(pool,later) == ("planned",false))
+    let reasons = parsed(r#"{"reasons":[{"code":"agentLimit","count":1,"of":1},{"code":"dependsOn","name":"Build it"}],"why":"Waiting for \"Build it\" to finish"}"#)
+    let queued = task_work(pool,later,reasons,0)
+    assert(queued.state == "planned" && queued.cause.encode() == r#"{"code":"dependsOn","name":"Build it"}"#)
+    let failed = parsed(r#"{"key":"disk","state":"blocked","question":"Disk is full","history":[{"report":{"state":"needs-decision"}},{"report":{"state":"failed"}}]}"#)
+    let stopped = task_work(pool,failed,.Null,0)
+    assert(stopped.state == "stopped" && code(stopped) == "failed" && work_line(stopped,0) == "- squad_ab/disk (): Disk is full")
+    let ask = task_work(pool,put(failed,"history",parsed(r#"[{"report":{"outcome":"blocked"}}]"#)),.Null,0)
     assert(ask.state == "needs decision")
-    let waiting = run_work(parsed(r#"{"state":"waiting","questions":[{"question":"Proceed?"}]}"#))
-    let approval = run_work(parsed(r#"{"state":"awaiting-approval"}"#))
-    let finished = run_work(parsed(r#"{"state":"completed","agents":[{"usage":{"input":10,"output":2,"reasoning":3,"cacheRead":4,"cacheWrite":5,"cost":0.2}},{"usage":{"input":6,"cost":0.3}}]}"#))
-    assert(work_line(waiting).contains("tokens unknown") && work_line(finished).contains("30 tokens, 0.5 USD"))
-    let s = Scope { authorized:true,caller:"user",session:"ses_a",now:100 }
-    let panel = board_view(s,[stopped,ask,waiting,approval,finished],.Null,[],true,.Null)
-    assert(count(panel.body,"asking") == 2 && count(field(field(panel.body,"sections"),"stuck"),"total") == 1)
+    let waiting = run_work(parsed(r#"{"id":"wf_1","name":"Ship","state":"waiting","questions":[{"question":"Proceed?","askedAt":5}]}"#))
+    assert(waiting.why == "asks the user: Proceed?" && waiting.since == 5)
+    let finished = run_work(parsed(r#"{"id":"wf_1","name":"Ship","state":"completed","agents":[{"state":"completed","usage":{"input":10,"output":2,"reasoning":3,"cacheRead":4,"cacheWrite":5,"cost":0.2}},{"state":"failed","usage":{"input":6,"cost":0.3}}]}"#))
+    assert(work_line(finished,0) == "- wf_1 \"Ship\" (workflow, 2 agents, 30 tokens, $$0.50): 1 of 2 started agents done")
+    assert(finished.owed == "work" && view_section(waiting) == "" && view_section(stopped) == "stuck" && view_section(ask) == "")
+}
+
+test "a long queue is cut to its room and every number reads like the old board" {
+    assert(rounded(999.0) == "999" && rounded(1500.0) == "2k" && rounded(1250000.0) == "1.3M" && fixed(0.615,2) == "0.61" && fixed(12.0,2) == "12.00")
+    assert(age(0,7140000) == "119 min" && age(0,7200000) == "2 h" && age(0,172800000) == "2 days")
+    let items: Vec<Work> = []
+    for i in 0..9 { items.push(Work { id:"ses_$i", kind:"session", title:"Part $i", state:"submitted" }) }
+    let b = Board { at:0, items, complete:false, closed:2, spend:parsed(r#"{"tokens":null,"cost":null,"missing":3,"own":null}"#), unread:["squads"] }
+    let body = board_text(b,[],"","")
+    assert(body.contains("- ses_4 \"Part 4\" ()\nand 4 more, all of them: item:\"finished\""))
+    assert(body.ends_with("Counts: 0 planned, 0 ready, 2 landed, 0 dropped.\nSpent: unknown (3 sessions report no usage).\nThe server is still reading sessions, so some states may be missing. Read the board again in a minute.\nCould not read squads: missing here, not finished."))
+}
+
+test "a reply shown on the board cannot pass for markup" {
+    assert(reply_quote("<b>\u{202e}") == "\"\\u003cb\\u003e\\u202e\"")
 }
 
 test "a missing report excerpt requires the exact latest prompt and session" {
@@ -48,12 +63,11 @@ priv fn board_recovery() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native 
         let db = ocorchestrator.open(dir)?
         defer db.close()
         db.run("INSERT INTO pools VALUES('pool_ab','ses_a',1,?,'{}')",[.Text(stored_board_pool(r#"{"owner":"ses_a","directory":"/p","poolId":"pool_ab","tasks":[{"key":"check","state":"done","finishedAt":20,"attempts":2,"summary":"Review needed","history":[{"attempt":1,"report":{"evidence":["first result"]}},{"attempt":2,"report":{"summary":"second result"}}]},{"key":"pass","state":"done","outcome":"pass","finishedAt":21}]}"#))])?
-        let detail = board(db,owner,"/p",item,roster,runs)?
-        assert(text(detail.body,"item").contains("first result") && text(detail.body,"item").contains("second result"))
-        let judged = board(db,owner,"/p",parsed(r#"{"judged":["check","pass","finished"]}"#),roster,runs)?
+        let detail = board(db,owner,item,roster,runs,false,no_messages)?
+        assert(text(detail.body,"item").contains("Attempts so far:\n- attempt 1: no verdict\n- attempt 2: no verdict\n\nLast report:\nReview needed"))
+        let judged = board(db,owner,parsed(r#"{"judged":["check","pass","finished"]}"#),roster,runs,false,no_messages)?
         let result = text(judged.body,"board")
-        assert(result.contains("Marked as judged: 1") && result.contains("squad.accept") && result.contains("Completed run"))
-        assert(board(db,owner,"/other",item,roster,runs)?.status == 404)
+        assert(result.contains("Marked as judged: 1") && result.contains("squad.accept") && result.contains("Run"))
         assert(read_review(db,owner)?.status == 403)
         db.run("INSERT INTO lead_reviews VALUES('ses_a','review',42,'fixture',NULL,?,?)",[
             .Text(r#"{"sources":[{"id":"snapshot","kind":"board","text":"Earlier board"}]}"#),
@@ -65,48 +79,45 @@ priv fn board_recovery() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native 
     db.run("INSERT INTO pools VALUES('pool_peer','ses_a',1,?,'{}')",[.Text(stored_board_pool(r#"{"owner":"ses_a","directory":"/peer","poolId":"pool_peer","title":"Build","tasks":[],"messages":[{"at":1,"peer":{"incoming":true,"title":"Prepare release"},"text":"Where\n  now?"},{"at":1,"peer":{"incoming":true,"seen":true},"text":"Seen"},{"at":1,"peer":{"incoming":true,"answered":true},"text":"Answered"}]}"#))])?
     let clock = owner.clone()
     clock.now = 600001
-    assert(!text(board(db,clock,"/peer",empty,roster,runs)?.body,"board").contains("Unanswered between squads"))
+    assert(!text(board(db,clock,empty,roster,runs,false,no_messages)?.body,"board").contains("Unanswered between squads"))
     clock.now += 1
-    let late = text(board(db,clock,"/peer",empty,roster,runs)?.body,"board")
-    assert(late.contains("Unanswered between squads: \"Prepare release\" asked \"Build\" 10 min ago: Where now?"))
+    let late = text(board(db,clock,empty,roster,runs,false,no_messages)?.body,"board")
+    assert(late.ends_with("Unanswered between squads: \"Prepare release\" asked \"Build\" 10 min ago: Where now?"))
     assert(!late.contains("Seen") && !late.contains("Answered"))
-    assert(!text(board(db,clock,"/p",empty,roster,runs)?.body,"board").contains("Unanswered between squads"))
     db.run("UPDATE pools SET body=json_set(body,'$.messages[0].peer.seen',json('true')) WHERE id='pool_peer'",[])?
-    assert(!text(board(db,clock,"/peer",empty,roster,runs)?.body,"board").contains("Unanswered between squads"))
+    assert(!text(board(db,clock,empty,roster,runs,false,no_messages)?.body,"board").contains("Unanswered between squads"))
     let ordinary = put(roster,"workers",parsed(r#"[{"id":"ses_a"},{"id":"ses_child","kind":"operator-child","parentID":"ses_a","known":true,"report":{"at":99,"summary":"Saved on child","state":"done"}}]"#))
     let child = parsed(r#"{"item":"ses_child"}"#)
-    assert(text(board(db,owner,"/p",child,ordinary,runs)?.body,"item").contains("Saved on child"))
+    assert(text(board(db,owner,child,ordinary,runs,false,no_messages)?.body,"item").contains("Saved on child"))
     db.run("INSERT INTO lead_assignments(owner,id,member,sent) VALUES('ses_a','msg_next','ses_child',399999)",[])?
-    let next = board(db,owner,"/p",child,ordinary,runs)?
-    assert(!text(next.body,"item").contains("Saved on child") && text(next.body,"item").contains("working"))
-    assert(!board(db,owner,"/p",empty,roster,runs)?.body.encode().contains("Review needed"))
+    let next = board(db,owner,child,ordinary,runs,false,no_messages)?
+    assert(text(next.body,"item").contains("State: working for 0 min. between turns"))
+    assert(!board(db,owner,empty,roster,runs,false,no_messages)?.body.encode().contains("Review needed"))
     db.run("UPDATE pools SET body=json_set(body,'$.tasks[0].finishedAt',22,'$.tasks[0].attempts',3)",[])?
-    assert(board(db,owner,"/p",empty,roster,runs)?.body.encode().contains("Review needed"))
+    assert(board(db,owner,empty,roster,runs,false,no_messages)?.body.encode().contains("Review needed"))
     owner.session = "ses_other"
-    assert(board(db,owner,"/p",item,.Null,.Null)?.status == 404)
+    assert(board(db,owner,item,.Null,.Null,false,no_messages)?.status == 404)
     owner.caller = "user"
     assert(field(read_review(db,owner)?.body,"review").is_null())
     owner.session = "ses_a"
     let review = read_review(db,owner)?.body.encode()
     assert(review.contains("Earlier board") && review.contains("missing"))
-    let panel = board(db,owner,"/p",parsed(r#"{"sessionId":"ses_a","lists":{"runs":1}}"#),roster,runs)?
+    let panel = board(db,owner,parsed(r#"{"sessionId":"ses_a","lists":{"runs":1}}"#),roster,runs,false,no_messages)?
     assert(count(field(field(panel.body,"sections"),"runs"),"total") == 1)
     let panel_input = parsed(r#"{"sessionId":"ses_a"}"#)
-    assert(board(db,owner,"/p",put(panel_input,"judged",parsed(r#"["finished"]"#)),roster,runs)?.status == 403)
     let overview = board_overview(db,owner,"/p",panel_input)?
     assert(field(overview.body,"pools").len() == 1)
     let summary = field(overview.body,"pools").at(0) ?? .Null
     assert(text(summary,"poolId") == "pool_ab" && !has(summary,"squadId") && count(summary,"total") == 2)
-    assert(field(board_overview(db,owner,"/elsewhere",panel_input)?.body,"pools").len() == 0)
     db.run("INSERT INTO pools SELECT 'pool_bad',owner,1,json_set(body,'$.poolId','pool_bad','$.limit',99),? FROM pools WHERE id='pool_ab'",[.Text(r#"{"poolId":"pool_bad","goal":"Move the settings"}"#)])?
-    let partial = board(db,owner,"/p",panel_input,roster,runs)?.body
-    assert(!flag(partial,"complete") && field(partial,"unread").encode().contains("Move the settings"))
+    let partial = board(db,owner,panel_input,roster,runs,false,no_messages)?.body
+    assert(field(partial,"unread").encode().contains("squad_bad"))
     owner.caller = "session"
     db.run("INSERT INTO pools VALUES('pool_malformed','ses_a',1,'{','{}')",[])?
-    let remaining = text(board(db,owner,"/p",empty,roster,runs)?.body,"board")
-    assert(remaining.contains("Move the settings") && remaining.contains("Review needed"))
-    let incomplete = board(db,owner,"/p",parsed(r#"{"judged":["finished"]}"#),roster,.Null)?
-    assert(text(incomplete.body,"board").contains("incomplete board") && text(incomplete.body,"board").contains("Review needed"))
+    let remaining = text(board(db,owner,empty,roster,runs,false,no_messages)?.body,"board")
+    assert(remaining.contains("Could not read squad \"squad_bad\"") && remaining.contains("Review needed"))
+    let incomplete = board(db,owner,parsed(r#"{"judged":["finished"]}"#),roster,.Null,false,no_messages)?
+    assert(text(incomplete.body,"board").contains("Not marked: finished, because workflow runs and squad") && text(incomplete.body,"board").contains("Review needed"))
 }
 
 test "board judgments persist only through the observed attempt and reviews stay owner scoped" {
@@ -125,15 +136,14 @@ priv fn batch_board() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } f
     let pool = stored_board_pool(r#"{"owner":"ses_a","directory":"/p","poolId":"pool_ab","goal":"Release","state":"running","requests":[{"batch":1,"authority":"Ship","outcome":"Prepare","result":{"summary":"old","conclusion":"met","source":"coordinator","at":1,"evidence":[]}},{"batch":2,"outcome":"Release","authority":"Ship"}],"tasks":[{"key":"coordinator","state":"queued"},{"key":"test","state":"running","attempt":{"fence":"claim","prompt":"Run","profile":{"model":"fixture/local"},"providerStall":{"since":80}}}]}"#)
     db.run("INSERT INTO pools VALUES('pool_ab','ses_a',1,?,'{}')",[.Text(pool)])?
     let option = parsed(r#"{"item":"squad_ab#2","wakeOnDone":{"note":"Check proof"}}"#)
-    assert(change_wake(db,owner,"/elsewhere",option,.Null)?.status == 404)
-    assert(change_wake(db,owner,"/p",put(option,"item",.Str("squad_ab#1")),.Null)?.status == 404)
-    assert(change_wake(db,owner,"/p",option,.Null)?.status == 200)
-    let summary = text(board(db,owner,"/p",parsed("{}"),.Null,.Null,.Null,true)?.body,"board")
+    assert(change_wake(db,owner,put(option,"item",.Str("squad_ab#1")),.Null)?.status == 404)
+    assert(change_wake(db,owner,option,.Null)?.status == 200)
+    let summary = text(board(db,owner,parsed("{}"),.Null,.Null,true,no_messages)?.body,"board")
     assert(summary.contains("#2 finish wake: on") && summary.contains("stalled-on-provider") && !summary.contains("/coordinator"))
-    assert(change_wake(db,owner,"/p",put(option,"wakeOnDone",.Bool(false)),.Null)?.status == 200)
-    assert(text(board(db,owner,"/p",parsed("{}"),.Null,.Null,.Null,true)?.body,"board").contains("#2 finish wake: off"))
+    assert(change_wake(db,owner,put(option,"wakeOnDone",.Bool(false)),.Null)?.status == 200)
+    assert(text(board(db,owner,parsed("{}"),.Null,.Null,true,no_messages)?.body,"board").contains("#2 finish wake: off"))
     owner.session = "ses_other"
-    assert(change_wake(db,owner,"/p",option,.Null)?.status == 404)
+    assert(change_wake(db,owner,option,.Null)?.status == 404)
 }
 
 test "only the owning Lead can change the active batch wake and see a provider stall on the squad row" {

@@ -1,0 +1,433 @@
+namespace oclead
+
+// Who works for each lead right now and since when, from the events of OpenCode.
+// The state lives in memory. What ended waits in `spans`, `spent` and `gone`
+// until the server writes it to the database.
+
+priv struct Kin {
+    parent: str,
+    lead: bool,
+    archived: bool,
+}
+
+priv struct Job {
+    session: str,
+    kind: str,
+    started: u64,
+}
+
+pub struct Span {
+    pub owner: str
+    pub member: str
+    pub since: u64
+    pub until: u64
+}
+
+/// A message from the user or an agent that replaces the open assignment of a member.
+pub struct Prompt {
+    pub owner: str
+    pub member: str
+    pub id: str
+    /// Another member of the same team sent it, so the assignment goes on.
+    pub peer: bool
+    pub at: u64
+}
+
+/// The method is looked at after every three hours of work.
+pub const REVIEW_MS: u64 = 10800000
+priv const PICTURE_MS: u64 = 1860000
+
+pub struct Team {
+    priv kin: Map<str,Kin> = Map.new(),
+    priv busy: Set<str> = Set.new(),
+    priv held: Map<str,Vec<str>> = Map.new(),
+    // A lead that only reads advice about its method does not work for the user.
+    priv inside: Set<str> = Set.new(),
+    priv jobs: Map<str,Job> = Map.new(),
+    priv joined: Map<str,str> = Map.new(),
+    priv active: Map<str,Map<str,u64>> = Map.new(),
+    priv clocks: Map<str,u64> = Map.new(),
+    // When the clock of a lead is written next. Missing until the server has read its plan.
+    priv due: Map<str,u64> = Map.new(),
+    priv told: Vec<str> = [],
+    pub spans: Vec<Span> = [],
+    pub spent: Vec<(str,u64)> = [],
+    pub prompts: Vec<Prompt> = [],
+    /// Answers to cards that reached their lead: chat, message and what it carried.
+    pub answers: Vec<(str,str,std.json.Value)> = [],
+    // The assignment a member still works on after a message from a teammate.
+    pub continuing: Map<str,str> = Map.new(),
+    // Chats that reported something while the picture of everything was being read.
+    priv heard: Set<str> = Set.new(),
+    // Deleted chats, whose records go too.
+    pub gone: Vec<str> = [],
+    // Set once every chat and every running turn of this connection was read.
+    pub ready: bool = false,
+    pub jobs_known: bool = false,
+    // When everything, or only the jobs, is read again.
+    pub load_at: u64 = 0,
+    pub load_wait: u64 = 1000,
+    pub jobs_at: u64 = 0,
+}
+
+pub fn new_team() -> Team { Team {} }
+
+priv fn kin_of(row: std.json.Value) -> Kin {
+    let meta = field(row,"metadata")
+    let link = field(meta,"openchamber")
+    let parent = text(row,"parentID")
+    if parent == "" && field(link,"remoteOwner").is_null() { parent = text(link,"parentID") }
+    let archived = !field(field(row,"time"),"archived").is_null()
+    Kin { lead:field(field(link,"lead"),"at").as_f64().is_some() && parent == "" && !archived && field(meta,"hidden") != .Bool(true),parent,archived }
+}
+
+/// The lead a chat works for, "" for none.
+pub fn Team.owner(t: Team, id: str) -> str {
+    let seen: Set<str> = Set.new()
+    let at = id.clone()
+    loop {
+        if !seen.insert(at.clone()) { return "" }
+        let kin = t.kin.get_view(at) ?? return ""
+        if at == id && kin.archived { return "" }
+        if kin.lead { return at }
+        if kin.parent == "" { return "" }
+        at = kin.parent.clone()
+    }
+}
+
+pub fn Team.leads(t: Team) -> Vec<str> {
+    let out: Vec<str> = []
+    for (id,kin) in t.kin.entries() { if kin.lead { out.push(id.clone()) } }
+    out
+}
+
+priv fn Team.say(mut t: Team, owner: str) { t.told.push(owner.clone()) }
+
+/// Leads whose overview looks different now, in the order it happened.
+pub fn Team.take_told(mut t: Team) -> Vec<str> { std.mem.replace(mut t.told,[]) }
+
+priv fn Team.stop_clock(mut t: Team, owner: str, now: u64) {
+    let since = t.clocks.remove(owner) ?? return
+    let _ = t.due.remove(owner)
+    t.spent.push((owner.clone(),if now > since { now - since } else { 0 }))
+    for (member,at) in (t.active.get_view(owner) ?? return).entries() {
+        if now > at { t.spans.push(Span { owner:owner.clone(),member:member.clone(),since:at,until:now }) }
+    }
+}
+
+priv fn Team.join(mut t: Team, key: str, owner: str, now: u64) {
+    let before = t.joined.lookup(key) ?? ""
+    if before == owner { return }
+    if before != "" {
+        let _ = t.continuing.remove(key)
+        let _ = t.joined.remove(key)
+        let group = t.active.lookup(before) ?? Map.new()
+        let since = group.remove(key) ?? now
+        let last = group.len() == 0
+        if last {
+            t.stop_clock(before,now)
+            let _ = t.active.remove(before)
+        } else { t.active.insert(before.clone(),group) }
+        if now > since { t.spans.push(Span { owner:before.clone(),member:key.clone(),since,until:now }) }
+        t.say(before)
+    }
+    if owner == "" { return }
+    t.joined.insert(key.clone(),owner.clone())
+    let group = t.active.lookup(owner) ?? Map.new()
+    group.insert(key.clone(),now)
+    t.active.insert(owner.clone(),group)
+    if t.clocks.get_view(owner).is_none() { t.clocks.insert(owner.clone(),now) }
+    t.say(owner)
+}
+
+priv fn Team.place(mut t: Team, id: str, now: u64) {
+    let works = t.ready && t.busy.contains(id) && !t.held.contains(id) && !t.inside.contains(id)
+    let owner = if works { t.owner(id) } else { "" }
+    t.join(id,owner,now)
+}
+
+priv fn Team.place_jobs(mut t: Team, id: str, now: u64) {
+    let running = false
+    for (_,job) in t.jobs.entries() {
+        if job.session == id && (job.kind != "image" || now <= job.started + PICTURE_MS) { running = true }
+    }
+    let owner = if running { t.owner(id) } else { "" }
+    t.join("job:$id",owner,now)
+}
+
+priv fn Team.place_all(mut t: Team, now: u64) {
+    let keys: Vec<str> = []
+    for (key,_) in t.joined.entries() { keys.push(key.clone()) }
+    for id in t.busy.items_view() { if !t.joined.contains(id) { keys.push(id.clone()) } }
+    for (_,job) in t.jobs.entries() { let key = "job:${job.session}"; if !keys.contains(key) { keys.push(key) } }
+    for key in keys { if key.starts_with("job:") { t.place_jobs(key[4..key.len()].clone(),now) } else { t.place(key,now) } }
+}
+
+/// Learns or relearns where a chat belongs.
+pub fn Team.learn(mut t: Team, row: std.json.Value, now: u64) {
+    let id = text(row,"id")
+    if id == "" { return }
+    let next = kin_of(row)
+    let parent = ""
+    if t.kin.get_view(id) is .Some(old) {
+        if old.parent == next.parent && old.lead == next.lead && old.archived == next.archived { return }
+        parent = old.parent.clone()
+    } else if next.parent == "" && !next.lead { t.kin.insert(id,next); return }
+    let before = if parent == "" { "" } else { t.owner(parent) }
+    let above = next.parent.clone()
+    t.kin.insert(id,next)
+    if !t.ready { return }
+    t.place_all(now)
+    let owner = if above == "" { "" } else { t.owner(above) }
+    if owner != "" { t.say(owner) }
+    if before != "" && before != owner { t.say(before) }
+}
+
+priv fn Team.forget(mut t: Team, id: str, now: u64) {
+    let _ = t.busy.remove(id)
+    let _ = t.held.remove(id)
+    let _ = t.inside.remove(id)
+    t.place(id,now)
+}
+
+priv fn Team.relink(mut t: Team, id: str, change: std.json.Value, now: u64) {
+    let old = t.kin.get_view(id)
+    let row = std.json.object()
+    row.push("id",.Str(id.clone()))
+    let time = std.json.object()
+    let archived = if old is .Some(kin) { kin.archived } else { false }
+    if field(change,"archived").as_bool() is .Some(flag) { archived = flag }
+    if archived { time.push("archived",number(now)) }
+    row.push("time",time.finish())
+    if has(change,"metadata") { row.push("metadata",field(change,"metadata")) }
+    else if old is .Some(kin) {
+        let link = if kin.lead { "\"lead\":{\"at\":1}" } else { "\"parentID\":${quoted(kin.parent)}" }
+        row.push("metadata",parsed("{\"openchamber\":{$link}}"))
+    }
+    if has(change,"parentID") { row.push("parentID",field(change,"parentID")) }
+    t.learn(row.finish(),now)
+}
+
+/// One event of OpenCode.
+pub fn Team.hear(mut t: Team, event: std.json.Value, now: u64) {
+    let kind = text(event,"type")
+    if !kind.starts_with("session.") && !kind.starts_with("permission.") && !kind.starts_with("form.") && kind != "experimental.job.updated" { return }
+    let data = if has(event,"data") { field(event,"data") } else { field(event,"properties") }
+    let id = text(data,"sessionID")
+    if !t.ready { let _ = t.heard.insert(id.clone()) }
+    match kind {
+        "session.created" => {
+            let row = if has(data,"info") { field(data,"info") } else { put(data,"id",.Str(id)) }
+            t.learn(row,now)
+        },
+        "session.metadata.updated" => t.relink(id,data,now),
+        "session.archived" => { t.relink(id,parsed(r#"{"archived":true}"#),now); t.forget(id,now) },
+        "session.unarchived" => t.relink(id,parsed(r#"{"archived":false}"#),now),
+        "session.deleted" => {
+            t.forget(id,now)
+            let was = t.kin.get_view(id)
+            let parent = if was is .Some(kin) { kin.parent.clone() } else { "" }
+            let _ = t.kin.remove(id)
+            t.gone.push(id)
+            t.place_all(now)
+            let owner = if parent == "" { "" } else { t.owner(parent) }
+            if owner != "" { t.say(owner) }
+        },
+        "session.execution.started" | "session.step.started" | "session.retry.scheduled" => {
+            if kind != "session.retry.scheduled" { let _ = t.busy.insert(id.clone()) }
+            t.place(id,now)
+        },
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.idle" => t.forget(id,now),
+        "session.status" => {
+            if text(field(data,"status"),"type") == "busy" { let _ = t.busy.insert(id.clone()); t.place(id,now) } else { t.forget(id,now) }
+        },
+        "permission.asked" | "form.created" => {
+            let form = field(data,"form")
+            let request = if form.is_object() { text(form,"id") } else { text(data,"id") }
+            let chat = if id == "" { text(form,"sessionID") } else { id.clone() }
+            let list = t.held.lookup(chat) ?? []
+            if request != "" && !list.contains(request) { list.push(request) }
+            t.held.insert(chat.clone(),list)
+            t.place(chat,now)
+        },
+        "permission.replied" | "form.replied" | "form.cancelled" => {
+            let request = if has(data,"formID") { text(data,"formID") } else if has(data,"requestID") { text(data,"requestID") } else { text(data,"id") }
+            let left: Vec<str> = []
+            for other in t.held.lookup(id) ?? [] { if other != request { left.push(other.clone()) } }
+            if left.is_empty() { let _ = t.held.remove(id) } else { t.held.insert(id.clone(),left) }
+            t.place(id,now)
+        },
+        "session.inbox.enqueued" => {
+            let item = field(data,"item")
+            let meta = field(field(item,"payload"),"metadata")
+            if text(item,"type") == "user" { t.prompted(id,text(data,"inboxID"),text(field(field(meta,"openchamber"),"promptedBy"),"sessionID"),now) }
+            if text(item,"type") == "synthetic" && has(meta,"openchamberLeadAnswer") { t.answers.push((id.clone(),text(data,"inboxID"),field(meta,"openchamberLeadAnswer"))) }
+            let source = text(meta,"source")
+            if source == "openchamber-strategy" { if !t.busy.contains(id) { let _ = t.inside.insert(id) } }
+            else if t.inside.remove(id) { t.place(id,now) }
+        },
+        "experimental.job.updated" => t.job(field(data,"info"),now),
+        _ => {},
+    }
+}
+
+priv fn Team.job(mut t: Team, info: std.json.Value, now: u64) {
+    let id = text(info,"id")
+    let session = text(info,"sessionID")
+    let kind = text(info,"kind")
+    if id == "" || session == "" || !"shell image video codemode".split(" ").contains(kind) { return }
+    if text(info,"status") == "running" && t.owner(session) != "" {
+        t.jobs.insert(id,Job { session:session.clone(),kind,started:count(field(info,"time"),"started") })
+    } else if t.jobs.remove(id).is_none() { return }
+    t.place_jobs(session,now)
+}
+
+priv fn Team.prompted(mut t: Team, id: str, message: str, sender: str, now: u64) {
+    let owner = t.owner(id)
+    if owner == "" { return }
+    let peer = sender != "" && sender != owner && sender != id && (t.joined.lookup(id) ?? "") == owner && t.owner(sender) == owner
+    t.prompts.push(Prompt { owner,member:id.clone(),id:message.clone(),peer,at:now })
+}
+
+/// Starts reading everything anew.
+pub fn Team.loading(mut t: Team) { t.heard = Set.new() }
+
+/// What the whole server runs, read once after every new connection.
+/// Chats that reported something meanwhile are already known better.
+pub fn Team.restore(mut t: Team, active: Vec<str>, waiting: Map<str,Vec<str>>, now: u64) {
+    for id in active { if !t.heard.contains(id) { let _ = t.busy.insert(id.clone()) } }
+    t.heard = Set.new()
+    for (id,requests) in waiting.entries() { if t.busy.contains(id) { t.held.insert(id.clone(),requests.clone()) } }
+    t.ready = true
+    t.place_all(now)
+}
+
+pub fn Team.restore_jobs(mut t: Team, rows: Option<Vec<std.json.Value>>, now: u64) {
+    t.jobs_known = rows.is_some()
+    let list = rows ?? return
+    t.jobs = Map.new()
+    for row in list { if text(row,"status") == "running" && text(row,"kind") != "subagent" { t.job(row,now) } }
+    t.place_all(now)
+}
+
+/// The stream broke, so nobody knows any more who works.
+pub fn Team.lose(mut t: Team, now: u64) {
+    let owners: Vec<str> = []
+    for (owner,_) in t.active.entries() { owners.push(owner.clone()) }
+    for owner in owners { t.stop_clock(owner,now); t.say(owner) }
+    t.kin = Map.new()
+    t.busy = Set.new()
+    t.held = Map.new()
+    t.inside = Set.new()
+    t.jobs = Map.new()
+    t.joined = Map.new()
+    t.active = Map.new()
+    t.due = Map.new()
+    t.ready = false
+    t.jobs_known = false
+    t.continuing = Map.new()
+    t.load_at = 0
+    t.load_wait = 1000
+}
+
+/// Writes the time of a lead so far and goes on counting.
+pub fn Team.checkpoint(mut t: Team, owner: str, now: u64) {
+    if !t.clocks.contains(owner) { return }
+    t.stop_clock(owner,now)
+    t.clocks.insert(owner.clone(),now)
+}
+
+/// Whether the plan of this lead was read since its clock started.
+pub fn Team.planned(t: Team, owner: str) -> bool { t.due.contains(owner) }
+
+pub fn Team.plan(mut t: Team, owner: str, at: u64) { t.due.insert(owner.clone(),at) }
+
+/// Running leads the server has to look at: their plan is unread or its time came.
+pub fn Team.called(t: Team, now: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for (owner,_) in t.clocks.entries() { if (t.due.lookup(owner) ?? 0) <= now { out.push(owner.clone()) } }
+    out
+}
+
+/// Whether the server has something to write down.
+pub fn Team.unwritten(t: Team) -> bool { !t.spans.is_empty() || !t.spent.is_empty() || !t.prompts.is_empty() || !t.answers.is_empty() || !t.gone.is_empty() }
+
+pub fn Team.has_leads(t: Team) -> bool {
+    for (_,kin) in t.kin.entries() { if kin.lead { return true } }
+    false
+}
+
+pub fn Team.has_jobs(t: Team) -> bool { !t.jobs.is_empty() }
+
+pub fn Team.running(t: Team, owner: str) -> bool { t.clocks.contains(owner) }
+
+/// Time of this lead that is not in the database yet.
+pub fn Team.unsaved(t: Team, owner: str, now: u64) -> u64 {
+    let total: u64 = 0
+    if t.clocks.lookup(owner) is .Some(since) { if now > since { total = now - since } }
+    for (other,elapsed) in t.spent { if other == owner { total += elapsed } }
+    total
+}
+
+/// Members at work with the time each began, jobs as `job:<chat>`.
+pub fn Team.live(t: Team, owner: str) -> std.json.Value {
+    let out = std.json.object()
+    for (key,since) in (t.active.get_view(owner) ?? return out.finish()).entries() { out.push(key.clone(),number(since)) }
+    out.finish()
+}
+
+pub fn Team.waits(t: Team, owner: str) -> u64 {
+    let n: u64 = 0
+    for (id,_) in t.held.entries() { if t.owner(id) == owner { n += 1 } }
+    n
+}
+
+/// Saves what the clocks counted.
+pub fn save_time(db: ocorchestrator.Db, spans: Vec<Span>, spent: Vec<(str,u64)>) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    for s in spans {
+        db.run("INSERT INTO lead_intervals VALUES(?,?,?,?) ON CONFLICT(owner,member,started) DO UPDATE SET ended=MAX(ended,excluded.ended)",
+            [.Text(s.owner.clone()),.Text(s.member.clone()),.Integer(s.since.to_i64()),.Integer(s.until.to_i64())])?
+    }
+    for (owner,elapsed) in spent {
+        db.run("INSERT INTO lead_clocks(owner,elapsed) VALUES(?,?) ON CONFLICT(owner) DO UPDATE SET elapsed=elapsed+excluded.elapsed",[.Text(owner.clone()),.Integer(elapsed.to_i64())])?
+        db.run("UPDATE lead_strategy SET elapsed=elapsed+? WHERE owner=? AND enabled=1",[.Integer(elapsed.to_i64()),.Text(owner.clone())])?
+    }
+}
+
+/// Closes the assignments a new message replaced. Returns what the member goes on
+/// with, if anything, and whether the overview changed.
+pub fn save_prompt(db: ocorchestrator.Db, p: Prompt, continued: bool) -> (str,bool) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let kept = ""
+    if p.peer {
+        let open = db.all("SELECT id FROM lead_assignments WHERE owner=? AND member=? AND superseded IS NULL ORDER BY sent DESC,rowid DESC LIMIT 1",
+            [.Text(p.owner.clone()),.Text(p.member.clone())])?
+        if !open.is_empty() { let id = string_cell(open[0],0)?; if id != p.id { kept = id } }
+    }
+    db.run("UPDATE lead_assignments SET superseded=? WHERE member=? AND superseded IS NULL AND id<>?",
+        [.Integer(p.at.to_i64()),.Text(p.member.clone()),.Text(p.id.clone())])?
+    (kept,!p.peer && (continued || db.scalar("SELECT changes()")? != 0))
+}
+
+/// Active time left before the next look at the method, 0 when it is due and .None when nobody asked for one.
+pub fn review_in(db: ocorchestrator.Db, owner: str, unsaved: u64) -> Option<u64> needs { ocorchestrator.Native } {
+    let found = db.all("SELECT elapsed,reviewed FROM lead_strategy WHERE owner=? AND enabled=1",[.Text(owner.clone())]) ?? return .None
+    if found.is_empty() { return .None }
+    let .Integer(elapsed) = found[0][0] else { return .None }
+    let .Integer(reviewed) = found[0][1] else { return .None }
+    let until = reviewed.to_u64() + REVIEW_MS
+    let spent = elapsed.to_u64() + unsaved
+    .Some(if until > spent { until - spent } else { 0 })
+}
+
+priv const LEAD_TABLES: str = "board_marks lead_assignments lead_publications lead_chat_replies lead_seen_input lead_objectives lead_directions lead_workers lead_intervals lead_decisions lead_pending_answers lead_facts lead_quota_cursors lead_clocks lead_summaries lead_pool_rows lead_strategy lead_reviews"
+
+/// Removes everything kept for a deleted chat.
+pub fn remove_lead(db: ocorchestrator.Db, owner: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let who: Vec<ocorchestrator.Value> = [.Text(owner.clone())]
+    db.run("INSERT OR IGNORE INTO pool_artifact_revocations(pool) SELECT id FROM pools WHERE owner=?",who)?
+    db.run("DELETE FROM pool_artifacts WHERE pool IN (SELECT id FROM pools WHERE owner=?)",who)?
+    for table in LEAD_TABLES.split(" ") {
+        if db.all("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",[.Text(table.clone())])?.is_empty() { continue }
+        db.run("DELETE FROM $table WHERE owner=?",who)?
+    }
+}

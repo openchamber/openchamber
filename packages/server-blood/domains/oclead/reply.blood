@@ -1,0 +1,195 @@
+namespace oclead
+
+// What the user answered to the cards of a lead: kept as pending until the
+// message that carries the answer is in its chat, then a decision.
+
+priv const ANSWERED_LIMIT: u64 = 50
+
+priv struct Answer {
+    revision: str,
+    title: str,
+    at: std.json.Value,
+    option: std.json.Value,
+    note: std.json.Value,
+}
+
+priv struct Reviewed { item: str, accepted: bool }
+
+pub struct LeadReply {
+    answers: Vec<Answer>,
+    suggestions: Vec<Reviewed>,
+}
+
+priv fn trimmed(v: std.json.Value, key: str) -> Option<str> {
+    let value = field(v,key).as_str()?
+    let out = value.trim()
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+/// The reply as the client sent it, .None when its form is wrong.
+pub fn reply_input(v: std.json.Value) -> Option<LeadReply> {
+    let given = field(v,"answers")
+    let offered = field(v,"suggestions")
+    if !given.is_array() || given.len() > 12 || !offered.is_array() || offered.len() > 3 { return .None }
+    let out = LeadReply { answers:[],suggestions:[] }
+    for row in rows(given) {
+        let id = trimmed(row,"id")?
+        let title = field(row,"question").as_str()?
+        if field(row,"at").as_f64().is_none() { return .None }
+        let option: std.json.Value = .Null
+        let note: std.json.Value = .Null
+        if has(row,"answer") { option = .Str(trimmed(row,"answer")?) }
+        if has(row,"note") { note = .Str(trimmed(row,"note")?) }
+        if option.is_null() && note.is_null() { return .None }
+        let revision = card_key(put(put(.Null,"id",.Str(id)),"at",field(row,"at")))
+        out.answers.push(Answer { revision,title,at:field(row,"at"),option,note })
+    }
+    for row in rows(offered) {
+        out.suggestions.push(Reviewed { item:trimmed(row,"item")?,accepted:field(row,"accepted").as_bool()? })
+    }
+    .Some(out)
+}
+
+/// The cards this reply answers.
+pub fn reply_cards(reply: LeadReply) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in reply.answers { out.push(a.revision.clone()) }
+    out
+}
+
+/// Which cards count as answered once `add` came in and `remove` was taken back.
+pub fn answered_after(lead: std.json.Value, add: Vec<str>, remove: Vec<str>) -> Vec<str> {
+    let current: Vec<str> = []
+    for q in rows(field(stored_digest(field(lead,"digest")),"questions")) { current.push(card_key(q)) }
+    let added: Vec<str> = []
+    for key in add { if current.contains(key) && !remove.contains(key) && !added.contains(key) { added.push(key.clone()) } }
+    let out: Vec<str> = []
+    for key in strings(field(lead,"answered")) { if !remove.contains(key) && !added.contains(key) { out.push(key.clone()) } }
+    for key in added { out.push(key.clone()) }
+    let kept: Vec<str> = []
+    for i in 0..out.len() { if out.len() - i <= ANSWERED_LIMIT { kept.push(out[i].clone()) } }
+    kept
+}
+
+/// Keeps the decisions of a reply until its message arrives.
+pub fn stage_reply(db: ocorchestrator.Db, owner: str, lead: std.json.Value, message: str, reply: LeadReply, at: u64, ids: Vec<str>) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let digest = stored_digest(field(lead,"digest"))
+    let keys = strings(field(lead,"answered"))
+    let seen: Vec<str> = []
+    let out: Vec<std.json.Value> = []
+    for a in reply.answers {
+        let card: std.json.Value = .Null
+        for q in rows(field(digest,"questions")) { if card_key(q) == a.revision && !answered(q,keys) { card = q.clone() } }
+        let known = a.option.is_null()
+        for option in rows(field(card,"options")) { if field(option,"label") == a.option { known = true } }
+        if card.is_null() || seen.contains(a.revision) || text(card,"title") != a.title || !known {
+            return error(409,"This question changed. Read the current digest before answering.")
+        }
+        seen.push(a.revision.clone())
+        let row = std.json.object()
+        row.push("authority",.Str("user"))
+        row.push("id",.Str(ids[out.len()].clone()))
+        row.push("at",number(at))
+        row.push("topic",field(card,"title"))
+        row.push("question",field(card,"question"))
+        if has(card,"directionId") { row.push("directionId",field(card,"directionId")) }
+        row.push("decision",if a.option.is_null() { a.note.clone() } else { a.option.clone() })
+        row.push("reason",.Null)
+        row.push("questionRevision",.Str(a.revision.clone()))
+        row.push("messageId",.Str(message.clone()))
+        if !a.note.is_null() { row.push("note",a.note.clone()) }
+        out.push(row.finish())
+    }
+    for s in reply.suggestions {
+        if !strings(field(digest,"suggestions")).contains(s.item) { return error(409,"This suggestion changed. Read the current digest again.") }
+        let row = std.json.object()
+        row.push("authority",.Str("user"))
+        row.push("id",.Str(ids[out.len()].clone()))
+        row.push("at",number(at))
+        row.push("topic",.Str(s.item.clone()))
+        row.push("decision",.Str(if s.accepted { "Accepted" } else { "Declined" }))
+        row.push("reason",.Null)
+        row.push("messageId",.Str(message.clone()))
+        out.push(row.finish())
+    }
+    db.run("INSERT INTO lead_pending_answers(owner,id,body) VALUES(?,?,?)",[.Text(owner.clone()),.Text(message.clone()),.Text(std.json.encode(out))])?
+    ok(.Null)
+}
+
+pub fn discard_reply(db: ocorchestrator.Db, owner: str, message: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.run("DELETE FROM lead_pending_answers WHERE owner=? AND id=?",[.Text(owner.clone()),.Text(message.clone())])?
+}
+
+/// Replies whose message has not been seen yet, as (lead, message).
+pub fn pending_replies(db: ocorchestrator.Db) -> Vec<(str,str)> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let out: Vec<(str,str)> = []
+    for row in db.all("SELECT owner,id FROM lead_pending_answers",[])? { out.push((string_cell(row,0)?,string_cell(row,1)?)) }
+    out
+}
+
+priv fn pending_reply(db: ocorchestrator.Db, owner: str, message: str) -> Vec<std.json.Value> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let found = db.all("SELECT body FROM lead_pending_answers WHERE owner=? AND id=?",[.Text(owner.clone()),.Text(message.clone())])?
+    if found.is_empty() { return [] }
+    rows(std.json.Value.parse(string_cell(found[0],0)?) ?? fail .Invalid)
+}
+
+pub fn pending_cards(db: ocorchestrator.Db, owner: str, message: str) -> Vec<str> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let out: Vec<str> = []
+    for d in pending_reply(db,owner,message)? { if has(d,"questionRevision") { out.push(text(d,"questionRevision")) } }
+    out
+}
+
+/// Whether the message in the chat carries the reply that waits for it.
+pub fn reply_matches(db: ocorchestrator.Db, owner: str, message: str, reply: LeadReply) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let kept = pending_reply(db,owner,message)?
+    let found = db.all("SELECT 1 FROM lead_pending_answers WHERE owner=? AND id=?",[.Text(owner.clone()),.Text(message.clone())])?
+    if found.is_empty() || kept.len() != reply.answers.len() + reply.suggestions.len() { return false }
+    for i in 0..kept.len() {
+        let d = kept[i]
+        if i < reply.answers.len() {
+            let a = reply.answers[i]
+            if text(d,"questionRevision") != a.revision || text(d,"topic") != a.title || field(d,"note") != a.note ||
+                field(d,"decision") != (if a.option.is_null() { a.note } else { a.option }) { return false }
+        } else {
+            let s = reply.suggestions[i - reply.answers.len()]
+            if has(d,"questionRevision") || text(d,"topic") != s.item || text(d,"decision") != (if s.accepted { "Accepted" } else { "Declined" }) { return false }
+        }
+    }
+    true
+}
+
+pub fn reply_confirmed(db: ocorchestrator.Db, owner: str, message: str) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    !db.all("SELECT 1 FROM lead_decisions WHERE owner=? AND json_extract(body,'$.messageId')=?",[.Text(owner.clone()),.Text(message.clone())])?.is_empty()
+}
+
+/// Turns a waiting reply into decisions. Tells whether its decisions are kept.
+pub fn confirm_reply(db: ocorchestrator.Db, owner: str, message: str) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.transaction { tx => try confirm_inside(tx,owner,message) }?
+    reply_confirmed(db,owner,message)?
+}
+
+priv fn confirm_inside(db: ocorchestrator.Db, owner: str, message: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    for d in pending_reply(db,owner,message)? {
+        let revision: ocorchestrator.Value = if has(d,"questionRevision") { .Text(text(d,"questionRevision")) } else { .Null }
+        db.run("INSERT INTO lead_decisions(owner,id,supersedes,revision,body) VALUES(?,?,NULL,?,?)",
+            [.Text(owner.clone()),.Text(text(d,"id")),revision,.Text(d.encode())])?
+    }
+    discard_reply(db,owner,message)?
+}
+
+const BOTS: str = "antenna wizard crown halo flag bowler horns cat headphones sprout visor cyclops heart bolt antlers tophat bear bunny chef graduate cowboy signal shades glasses"
+const COLORS: str = "keyword string number function type"
+
+/// The color of a lead's face as it is stored, .None for one that is not offered.
+pub fn face_color(v: std.json.Value) -> Option<std.json.Value> {
+    if v.is_null() { return .Some(.Null) }
+    let raw = v.as_str()?
+    if COLORS.split(" ").contains(raw) { return .Some(v.clone()) }
+    if raw.len() != 7 || !raw.starts_with("#") { return .None }
+    let low = std.text.ascii_lower_str(raw)
+    for c in low[1..7].chars() { if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return .None } }
+    .Some(.Str(low))
+}
+
+pub fn face_known(icon: str) -> bool { !icon.is_empty() && !icon.contains(" ") && BOTS.split(" ").contains(icon) }

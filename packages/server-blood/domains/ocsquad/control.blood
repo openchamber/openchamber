@@ -18,6 +18,8 @@ pub struct Scope {
     pub node: str = ""
     pub hub_owner: str = ""
     pub agent_key: str = ""
+    // What the chats of running workers have spent so far, by session.
+    pub usage: std.json.Value = .Null
     pub captured: Vec<str> = []
     // Authenticated capability probes for this one transaction retry.
     pub peer_nodes: Vec<str> = []

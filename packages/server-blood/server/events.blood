@@ -48,6 +48,8 @@ priv struct Events {
     pub retry: u64 = 0,
     // Failures in a row, for the pause before the next attempt.
     pub failures: u64 = 0,
+    // When a stream that brings nothing is given up.
+    pub silent: u64 = 0,
     // How often the managed OpenCode was restarted when the feed last looked.
     pub starts: u64 = 0,
     // When the event stream opened. Zero while it is down.
@@ -339,6 +341,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
                 let at = if accepted.directory == "global" { if placement.is_empty() { config.root.clone() } else { placement.clone() } } else { accepted.directory.clone() }
                 queue.with_mutex { mut owner => turn_event(mut owner.turns, busy, at, machine_time()) }
             }
+            show_notices(mut e, lead_clock_event(config, pages, queue, busy))
             live_event(mut e, delivery, busy, now)
             show_notices(mut e, heard.each, delivery.audience, field_text(busy,"type") == "session.execution.started")
             show_notices(mut e, heard.changed)
@@ -394,6 +397,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     }
     if !config.assist_root.path.is_empty() && !home.is_empty() { assist_event(config, queue, payload, home) }
     queue.with_mutex { mut owner => context_enqueue(mut owner, payload) }
+    show_notices(mut e, lead_clock_event(config, pages, queue, payload))
     live_event(mut e, delivery, payload, now)
     show_notices(mut e, heard.each, delivery.audience, field_text(payload,"type") == "session.execution.started")
     show_notices(mut e, heard.changed)
