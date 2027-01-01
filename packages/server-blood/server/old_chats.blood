@@ -12,7 +12,7 @@ priv fn old_chats_path(config: Access) -> str {
     let data = old_chats_name(config, "XDG_DATA_HOME")
     let base = "${if data.trim().is_empty() { "${config.options.home}/.local/share" } else { data.trim() }}/opencode"
     let named = (old_chats_name(config, "OPENCODE_DB")).trim().clone()
-    if named.is_empty() || named == ":memory:" { "$base/opencode.db" } else if named.starts_with("/") { named } else { "$base/$named" }
+    if named.is_empty() || named == ":memory:" { "$base/opencode.db" } else if ocdirlock.rooted(named) { named } else { "$base/$named" }
 }
 
 // Chats OpenCode 1 wrote after the move to OpenCode 2. Nothing here stops the start.
@@ -21,7 +21,9 @@ priv fn old_chats_bring(config: Access, plugin: ocprocess.RetryPlugin, halted: (
     if config.opencode_env.is_empty() { return }
     // The database itself may be a link, SQLite is given the file it leads to.
     let live = resolved_path(old_chats_path(config))
+    // A path whose last part is missing resolves too.
     if live.is_empty() { return }
+    let _ = std.sys.Fs.stat(live) ?? return
     let ids = try ocorchestrator.old_chats(live)
     let .Ok(missing) = ids else {
         std.sys.Stdio.eprintln("[OpenCode] Could not check the v1 session migration")

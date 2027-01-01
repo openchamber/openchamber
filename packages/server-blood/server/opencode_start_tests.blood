@@ -1,0 +1,47 @@
+namespace server
+
+priv fn start_mode(path: str, mode: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/chmod")
+    cmd.args = [mode.clone(), path.clone()]
+    let _ = std.sys.Process.run(cmd) catch { _ => { assert false; return } }
+}
+
+priv fn start_fault(config: Access, mark: str) -> str
+    needs { occrypt.Crypto, ocorchestrator.Native, std.sys.Stdio, ExternalCore, DuplexIO, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    match move opencode_launch(config, ocprocess.RetryPlugin { config: "{}" }, "${config.profile.path}/none.json", mark, { => false }) {
+        .Ok(child) => { ocprocess.discard(move child); "started" },
+        .Err(fault) => fault.why.clone(),
+    }
+}
+
+test "a start of OpenCode that fails names the program and the reason" {
+    provide { octls.Sys, octls.Live, std.sys.Host, std.os.Libc, occapabilities.Idna, occrypt.Crypto, ocorchestrator.Native, ExternalCore, DuplexIO,
+        http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let config = file_fixture("opencode-start")?
+        defer cleanup_fixture(config.clone())
+        let folder = "${config.profile.path}/opencode-server"
+        std.sys.Fs.make_dir_all(folder)?
+        config.opencode_binary = "$folder/launch"
+        assert start_fault(config, "") == "spawn $folder/launch ENOENT"
+
+        std.sys.write_text("$folder/launch", "#!/bin/sh\necho out of order >&2\nexit 3\n")?
+        start_mode("$folder/launch", "600")
+        let denied = start_fault(config, "mark")
+        assert denied.contains("code 126") && denied.contains("$folder/launch") && denied.contains("ermission denied")
+
+        start_mode("$folder/launch", "700")
+        let ended = start_fault(config, "mark")
+        assert ended.contains("exited before serving with code 3. Binary used: $folder/launch.") && ended.contains("stderr:\nout of order")
+        assert start_fault(config, "").contains("$folder/launch")
+    }
+}
+
+test "a start Windows refused names the program that is missing" {
+    let launcher = "C:/app/opencode-server/launch.exe"
+    assert opencode_unstarted(launcher, .Refused { kind: .NotFound }) == "spawn C:/app/opencode-server/node.exe ENOENT"
+    assert opencode_unstarted(launcher, .Refused { kind: .Denied }) == "spawn $launcher EACCES"
+    assert opencode_unstarted("C:/bin/opencode.exe", .Refused { kind: .NotFound }) == "spawn C:/bin/opencode.exe ENOENT"
+    for fault in [ocprocess.Error.Invalid, .Profile, .Entropy, .Spawn, .Exited, .Timeout, .Output] {
+        assert opencode_unstarted(launcher, fault).len() > "OpenCode launch failed: ".len()
+    }
+}

@@ -144,11 +144,22 @@
 
 ## Processes, plugins and long waits
 
-`opencode/life.ts` starts both servers with the same stand-in for the OpenCode program: 534 observations of start, stop, restart, crash, a program that does not answer, the agent tools through the real OpenCode plugin with a user who answers, waits longer than five minutes, chats cut short by a restart and an event stream that falls silent. The list of accepted differences is empty.
+`opencode/life.ts` starts both servers with the same stand-in for the OpenCode program: 593 observations of start, stop, restart, crash, a program that does not answer, the agent tools through the real OpenCode plugin with a user who answers, waits longer than five minutes, chats cut short by a restart and an event stream that falls silent. The list of accepted differences is empty.
 
 After a stop, an interrupt or a restart neither server leaves an OpenCode behind. After SIGKILL of the server OpenCode lives on in both, and the next start adopts it.
 
 `POST /api/opencode/install-v2` and `POST /api/opencode/upgrade` have no row of requests above: they start programs, so `opencode/life.ts` plays them.
+
+Time until OpenCode is ready, median. Linux is one machine with 3 runs of each on 1 January 2027, macOS is one machine measured through the app. Windows is one x64 machine with nothing else running for Blood, 3 runs of each, and with other tests beside it for the old server, so compare those rows with care.
+
+| System | Profile | Old | Blood |
+|---|---|---|---|
+| Linux | new | 3890 ms | 2077 ms |
+| Linux | used before | 4277 ms | 1602 ms |
+| macOS | new | 1862 ms | 784 ms |
+| macOS | used before | 1618 ms | 601 and 587 ms |
+| Windows | new | 40 to 50 s | 5.7 to 6.0 s |
+| Windows | used before | 48 to 55 s | 4.6 to 4.8 s |
 
 ## Different on purpose
 
@@ -162,7 +173,9 @@ After a stop, an interrupt or a restart neither server leaves an OpenCode behind
 ## Not compared
 
 - A real OpenCode program, a real installation or upgrade of it, and anything that needs the internet: a successful plugin lookup, GitHub stars.
-- Windows and macOS.
+- The request table and the process scenes on Windows and macOS. On macOS a chat after the start and after a reload, the time above and the empty process list after a stop were checked by hand, on Windows also through `openchamber` and a restart of the server.
+- Chats of OpenCode 1 on Windows and macOS.
+- `OPENCODE_HOST` and `OPENCHAMBER_OPENCODE_HOSTNAME` on Windows and macOS: the code is the one Linux runs, nobody ran it there.
 - Signing in to a provider with a client certificate. Blood answers `client_certificate`.
 - Names with an unfinished escape such as `broken%`. The HTTP library refuses them first.
 - Redirects of the plugin registry and proxied answers over 2 MB. Blood does not follow the first and refuses the second.

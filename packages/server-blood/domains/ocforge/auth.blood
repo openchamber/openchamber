@@ -294,7 +294,7 @@ pub fn auth_add(provider: str, instance: str, login: Login) -> std.json.Value ne
     } else {
         obj([("credentialId", id.clone()), ("revision", n(1)), ("providerUserId", who), ("token", s(login.token)), ("user", user), ("source", s(login.source)),
             ("scope", s(login.scope)), ("status", s("valid")), ("refreshToken", if login.source == "oauth" && valid_text(s(login.refresh)) { s(login.refresh) } else { undef() }),
-            ("expiresAt", if login.source == "oauth" && login.expires_in > 0.0 { n(now + (login.expires_in * 1000.0).to_u64()) } else { undef() })])
+            ("expiresAt", if login.source == "oauth" && login.expires_in > 0.0 { n(now + millis(login.expires_in)) } else { undef() })])
     }
     auth_change(provider, instance) { mut one =>
         let rows = arr(g(one, "credentials"))

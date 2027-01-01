@@ -80,6 +80,10 @@ priv fn forge_guests_gone(config: Access, home: str, pages: std.sync.Shared<std.
     provide { ForgeHost(config, home, pages, turn, whole) } {
         if !started { ocforge.repair_bindings() }
         for (id, removed) in gone {
+            pages.with_mutex { mut p =>
+                let handles = [key.clone() for (key, row) in p.forge.grants.entries() if row.guest == id]
+                for key in handles { let _ = p.forge.grants.remove(key) }
+            }
             ocforge.ext_forge_gone(id, removed)
             ocforge.ext_tracker_gone(id, removed)
         }
@@ -245,7 +249,7 @@ priv fn forge_transport(config: Access, folder: str, read: std.json.Value)
     }
     let command = ""
     if https || ssh {
-        let exe = sb_shell_path(std.sys.Fs.resolve("/proc/self/exe") ?? "") ?? fail ocforge.err("The server program cannot be named in Git configuration")
+        let exe = sb_shell_path(ocdirlock.program()) ?? fail ocforge.err("The server program cannot be named in Git configuration")
         let profile = sb_shell_path(config.profile.path) ?? fail ocforge.err("The data folder cannot be named in Git configuration")
         command = "$exe git-credential-openchamber $profile"
     }
@@ -368,7 +372,8 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
     fn lock(name: str) fails { ocforge.Fail } {
         let dir = std.os.DirFd.open_dir(config.profile.path) catch { _ => fail forge_lock_fault(false) }
         defer dir.close_quiet()
-        let pin = source_lock_take(dir, "$name.lock") ?? fail forge_lock_fault(!repo_missing("${config.profile.path}/$name.lock"))
+        // A renewal asks the service, so the next one waits for it longer.
+        let pin = source_lock_take(dir, "$name.lock", if name.ends_with(".renew") { 15000 } else { SOURCE_LOCK_WAIT_MS }) ?? fail forge_lock_fault(!repo_missing("${config.profile.path}/$name.lock"))
         turn.with_mutex { mut t => t.locks.insert(name.clone(), pin.clone()) }
     }
     fn unlock(name: str) {

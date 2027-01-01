@@ -136,7 +136,7 @@ priv fn write_git_capture(target: str, args: Vec<str>) -> (str, str)
     cmd.args = all
     let options = std.sys.SpawnOptions.piped()
     options.stdin = .Null
-    let child = std.sys.spawn_io(cmd, options) ?? return ("", "")
+    let child = std.sys.spawn_io(host_ready(cmd), options) ?? return ("", "")
     defer std.sys.IoChild.abort(move child)
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
