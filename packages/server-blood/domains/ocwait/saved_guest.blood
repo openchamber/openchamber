@@ -83,7 +83,7 @@ pub fn Saved.guest_started(mut w: Saved, answer: std.json.Value) -> Result<(), (
     }
     if ok != .Bool(true) || !only(answer, ["ok", "state", "label"]) { return .Err((502, odd)) }
     let label = match label_of(answer) { .Ok(text) => text.clone(), .Err(why) => return .Err((502, if why.is_empty() || !state_fits(answer) { odd } else { "$odd (label: $why)" })) }
-    if !state_fits(answer) { return .Err((502, "$odd (state: Invalid input)")) }
+    if !state_fits(answer) { return .Err((502, odd)) }
     w.label = if label.is_empty() { .Null } else { .Str(label) }
     w.state = field(answer, "state")
     .Ok(())

@@ -519,7 +519,7 @@ priv fn trigger_wake(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
         if (trigger_get(config, key) catch { ServiceStop { .. } => .None }) is .Some(entry) { trigger_record(config, queue, entry, trigger_fire_row(event.index, "failed", "The wait ended: $why")) }
     } else {
         let payload = octasks.fields([])
-        if metadata is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != "source" { octasks.set(mut payload, keys[i], values[i].clone()) } } }
+        if metadata is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != "source" { octasks.set_null(mut payload, keys[i], values[i].clone()) } } }
         octasks.set(mut payload, "kind", .Str("event"))
         octasks.set(mut payload, "source", .Str(event.source.clone()))
         octasks.set(mut payload, "args", if event.args.is_null() { octasks.fields([]) } else { event.args.clone() })
