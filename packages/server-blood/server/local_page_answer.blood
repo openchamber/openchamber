@@ -9,7 +9,7 @@ priv fn local_answer_listener(config: Access) -> bool needs { std.sys.Fs, std.os
 
 // Keep GET and POST serialized against the same snapshot.
 priv layer LocalAnswerWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, answers: std.sync.Mutex<AnswerOwner>): http.WorkerHandler
-    needs { http.WorkerHandler, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    needs { http.WorkerHandler, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native, ocrepo.Native } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         if secret_route(meta.route_id) && config.managed && config.supervised.is_none() && config.writer_pin.path == "wait.lock" {
             if meta.cancelled { return .Abort }
@@ -59,7 +59,7 @@ priv fn page_receipt(config: Access, ticket: ocanswers.Ticket, body: str) -> boo
 
 priv fn local_page_answer(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     mut owner: AnswerOwner, input: std.json.Value, session: str, message: str) -> ocanswers.Reply
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
     let denied = ocanswers.Reply { status: 403, body: "{\"error\":\"Access denied\"}" }
     if !work_id(session) || field_text(input,"sessionId") != session || !local_page_writer(config,owner) ||
         !page_current(req,meta,config,pages) { return denied }
@@ -81,7 +81,7 @@ priv fn local_page_answer(req: http.Request, meta: http.RequestMeta, config: Acc
 
 priv fn local_stored_answer(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     mut runtime: ocanswers.Runtime, input: std.json.Value, session: str, message: str) -> ocanswers.Reply
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
     let (reply,claimed) = runtime.answer_once(session,config.root,input,machine_time(),message)
     defer { local_page_events(pages,runtime.drain()) }
     if reply.status != 200 || !page_current(req,meta,config,pages) { return move reply }

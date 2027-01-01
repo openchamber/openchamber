@@ -9,7 +9,7 @@ pub const FORK_RECOVERY: str = "CONTRIBUTOR_RECOVERY_REQUIRED"
 // authority from the path or from an interrupted reservation alone.
 pub fn resume_contributor(ctx: Context, target: ocrepo.Checkout, input: std.json.Value,
     run: (Command) -> Option<Output>) -> Option<ocrepo.Reply>
-    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, ocrepo.Native } {
     if ctx.owner.is_empty() || ctx.owner != ctx.live_owner || ctx.directory != ctx.checkout.root ||
         !ocrepo.current(ctx.checkout) || !ocrepo.current(target) || target.common_dir != ctx.checkout.common_dir ||
         target.git_dir == target.common_dir || (std.path.parent(target.root) ?? "") != ctx.worktree_root { return .None }
@@ -49,7 +49,7 @@ priv fn resumable_fork(state: Setup, admin: str, head: str) -> bool {
 }
 
 priv fn fork_recovery(ctx: Context, reserved: Book, state: Setup, branch: str) -> ocrepo.Reply
-    needs { std.sys.Fs } {
+    needs { std.os.Libc, std.sys.Fs } {
     let failed = state.clone()
     failed.status = "failed"
     failed.code = FORK_RECOVERY

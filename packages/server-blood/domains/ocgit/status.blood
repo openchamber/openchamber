@@ -18,7 +18,7 @@ priv fn non_repository(op: Read) -> Response {
     let body = match op {
         .Check => r#"{"isGitRepository":false}"#,
         .Top(directory) => "{\"root\":${std.json.encode(directory)}}",
-        .Branches(_) => return Response { code: 500, body: r#"{"error":"fatal: not a git repository (or any of the parent directories): .git\n"}"# },
+        .Branches(_) => return Response { code: 500, body: "{\"error\":\"fatal: not a git repository (or any parent up to mount point /)\\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\\n\"}" },
         .Batch(_) => "{\"isGitRepository\":false,\"status\":$empty}",
         .Status(_) => "{\"isGitRepository\":false,${empty[1..empty.len()]}",
     }
@@ -88,6 +88,9 @@ priv fn read_root(directory: str, op: Read) -> Response needs { std.sys.Fs, std.
         }
         if head.target is .Symbolic { target } {
             if !target.starts_with("refs/") { return non_repository(op) }
+        }
+        if op is .Branches(_) && without_files(repo) {
+            return Response { code: 500, body: "{\"error\":\"fatal: this operation must be run in a work tree\\n\"}" }
         }
         let readable = !(op is .Status(_) || op is .Batch(_) || op is .Top(_))
         if !readable && without_files(repo) { return refused(op, NO_WORKTREE) }
@@ -180,7 +183,7 @@ priv fn snapshot(repo: git.Repo, light: bool) -> str needs { std.sys.Fs } fails 
     w.field_bool("isClean", entries.is_empty())
     operations(repo, mut w)
     tracking_status(repo, current, head, light, mut store, mut w)?
-    changes(repo, entries, head, light, mut store, mut w)?
+    changes(repo, mut entries, head, light, mut store, mut w)?
     w.end_object()
     std.json.Writer.finish(move w)
 }

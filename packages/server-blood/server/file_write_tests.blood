@@ -201,7 +201,7 @@ test "saves run in arrival order" {
 
 // The same steps as the server: scope, admission, dispatch, then the handler.
 priv layer CheckoutApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
-    needs { FileClone, FetchNative, std.sys.Random, std.sys.Process, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { FileClone, FetchNative, std.sys.Random, std.sys.Process, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     let writes: std.sync.Mutex<FileWrites> = file_writes(config)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/fs/stat", 16)?
@@ -278,7 +278,7 @@ priv struct CheckoutCase {
 }
 
 priv fn checkout_case(name: str) -> CheckoutCase
-    needs { ocrepo.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random }
+    needs { ocrepo.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, std.sys.Env }
     fails { std.sys.IoError, std.os.Errno, std.sys.Nonzero, std.Malformed, std.NotFound } {
     let config = file_fixture(name)?
     let root = config.root.clone()

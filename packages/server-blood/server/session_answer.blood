@@ -50,7 +50,7 @@ priv fn answer_missing(kind: str, field: str, id: str) -> http.Response {
 // minutes, and a worker that waited would hold up the next permission.
 priv fn session_answer(req: http.Request, meta: http.RequestMeta, launch: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     let id = req.param(0) ?? ""
     let held = meta.route_id == ANSWER_PERMISSION || meta.route_id == ANSWER_FORM_CANCEL
     let item = if held { req.param(1) ?? "" } else { "" }

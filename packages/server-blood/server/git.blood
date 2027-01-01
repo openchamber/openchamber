@@ -32,7 +32,9 @@ priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { Fe
                 else { roots.contains(canonical) && !directory(canonical).is_empty() }
             if req.route_id == 147 {
                 let listing: Option<ocworktrees.Listing> = .None
-                if allowed && (try ocworktrees.list(canonical.clone())) is .Ok(rows) { listing = contributor_listing(config,rows.clone()) }
+                if !canonical.is_empty() && (try ocworktrees.list_directory(canonical.clone())) is .Ok(rows) {
+                    listing = contributor_listing(config,rows.clone())
+                }
                 result.push(ocworktrees.project_worktrees(key, listing))
             } else {
                 // Chats is a collection, never a checkout. Do not inspect its files.
@@ -65,11 +67,113 @@ priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { Fe
         result.push(ocgit.batch_entry(key, grant, batch.light))
     }
     http.Response { status: 200, content_type: "application/x-ndjson",
-        headers: "Cache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\n", body: .Text(move result) }
+        headers: "Cache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\nX-Oc-No-Etag: 1\r\n", body: .Text(move result) }
+}
+
+
+priv fn git_status_cli(root: str, args: Vec<str>) -> Option<str>
+    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=${std.sys.Env.var("HOME") ?? ""}", "LC_ALL=C",
+        "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_CONFIG_NOSYSTEM=1"])
+    cmd.args = args.clone()
+    let data = sb_run(cmd, false, "", 15000000000) ?? return .None
+    .Some(std.text.from_utf8_lossy(data.view_of()))
+}
+
+priv fn git_status_fallback(root: str, light: bool) -> ocgit.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let raw = git_status_cli(root, ["status", "--porcelain", "-b", "-uall", "--null"]) ?? return ocgit.Response { code: 500, body: "{\"code\":\"GIT_REPOSITORY_UNREADABLE\",\"error\":\"Failed to read Git repository\"}" }
+    let records = raw.split("\0")
+    let branch = if records.len() > 0 && records[0].starts_with("## ") { records[0][3..records[0].len()].trim() } else { "" }
+    let current = "HEAD"
+    let tracking: Option<str> = .None
+    let ahead: u64 = 0
+    let behind: u64 = 0
+    if !branch.is_empty() {
+        let label = if branch.starts_with("No commits yet on ") { branch[18..branch.len()].clone() }
+            else if branch.starts_with("Initial commit on ") { branch[19..branch.len()].clone() }
+            else { branch.clone() }
+        let headPart = label.split(" ").get_cloned(0) ?? ""
+        let dots = headPart.find("...") ?? headPart.len()
+        if dots < headPart.len() {
+            current = headPart[0..dots].clone()
+            let rest = headPart[dots + 3..headPart.len()].clone()
+            if !rest.is_empty() { tracking = .Some(rest) }
+        } else {
+            current = headPart.clone()
+        }
+        let ahead_at = label.find("ahead ") ?? label.len()
+        if ahead_at < label.len() {
+            let num = label[ahead_at + 6..label.len()].clone().split(" ").get_cloned(0) ?? "0"
+            ahead = std.num.parse_u64(num.trim()) ?? 0
+        }
+        let behind_at = label.find("behind ") ?? label.len()
+        if behind_at < label.len() {
+            let num = label[behind_at + 7..label.len()].clone().split(" ").get_cloned(0) ?? "0"
+            behind = std.num.parse_u64(num.trim()) ?? 0
+        }
+    }
+    let head = git_status_cli(root, ["rev-parse", "--verify", "--quiet", "HEAD"]) ?? ""
+    let headCommit = head.trim()
+    let sym = git_status_cli(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? ""
+    if !sym.trim().is_empty() { current = sym.trim() }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("current", current)
+    if tracking is .Some(name) { w.field_str("tracking", name) } else { w.field_null("tracking") }
+    w.field_bool("unborn", headCommit.is_empty())
+    if headCommit.is_empty() { w.field_null("headCommit") } else { w.field_str("headCommit", headCommit) }
+    w.field_u64("ahead", ahead)
+    w.field_u64("behind", behind)
+    w.field_null("aheadBase")
+    w.key("files")
+    w.begin_array()
+    let count: u64 = 0
+    if records.len() > 1 {
+        let i = 1
+        while i < records.len() {
+            let record = records[i].clone()
+            if record.len() < 3 { i += 1; continue }
+            let xy = record[0..2].clone()
+            let path = record[3..record.len()].clone()
+            let previous = ""
+            if xy.contains("R") || xy.contains("C") {
+                i += 1
+                if i < records.len() { previous = records[i].clone() }
+            }
+            w.begin_object()
+            w.field_str("path", path)
+            w.field_str("index", xy[0..1].clone())
+            w.field_str("working_dir", xy[1..2].clone())
+            if !previous.is_empty() { w.field_str("previousPath", previous) }
+            w.end_object()
+            count += 1
+            i += 1
+        }
+    }
+    w.end_array()
+    w.field_bool("isClean", count == 0)
+    if !light {
+        w.key("diffStats")
+        w.begin_object()
+        w.key("staged")
+        w.begin_object()
+        w.end_object()
+        w.key("working")
+        w.begin_object()
+        w.end_object()
+        w.end_object()
+    }
+    w.field_null("mergeInProgress")
+    w.field_null("rebaseInProgress")
+    w.end_object()
+    ocgit.Response { code: 200, body: std.json.Writer.finish(move w) }
 }
 
 priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { FetchNative, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, ocgitlive.Native, std.tasks.Tasks } {
+    -> http.Response needs { FetchNative, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc, ocgitlive.Native, ocrepo.Native, std.tasks.Tasks } {
     let root = config.root
     if req.route_id == 25 || req.route_id == 26 || req.route_id == 147 { return git_batch(req, config) }
     let .Some(pairs) = parameters(req, true) else { return problem(400, "Invalid query") }
@@ -93,6 +197,17 @@ priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pa
         }
     }
     if !seen { return problem(400, "directory parameter is required") }
+    if req.route_id == 143 {
+        if root.is_empty() { return problem(400, "directory parameter is required") }
+        return try {
+            let listing = ocworktrees.list_directory(root)?
+            let enriched = contributor_listing(config,listing) ?? return contributor_error()
+            json(200, enriched.json())
+        } catch {
+            ocworktrees.Error.InvalidRoot | ocworktrees.Error.Read | ocworktrees.Error.Config =>
+                problem(500, "Failed to read the repository"),
+        }
+    }
     if directory(root).is_empty() { return problem(403, "Directory not authorized") }
     if req.route_id == 4 && managed_chat_root(config, root) { return json(200, ocgit.non_repository_status().body.clone()) }
     if live { return git_live(config, meta, pages) }
@@ -103,8 +218,20 @@ priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pa
                     let listing = contributor_listing(config,ocworktrees.list(root)?) ?? return contributor_error()
                     json(200, listing.json())
                 },
-                144 => json(200, "{\"root\":${std.json.encode(ocworktrees.primary_root(root, root)?)}}"),
-                145 => json(200, std.json.encode(ocworktrees.remotes(root)?)),
+                144 => {
+                    let top = ocgit.toplevel(root, root)
+                    let doc = std.json.Value.parse(top.body) ?? .Null
+                    let top_root = (doc.get("root") ?? .Null).as_str() ?? root.clone()
+                    json(200, "{\"root\":${std.json.encode(ocworktrees.primary_root(top_root.clone(), top_root)?)}}")
+                },
+                145 => {
+                    let probe = ocgit.check(root)
+                    if probe.body == r#"{"isGitRepository":false}"# {
+                        return problem(500, "fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n")
+                    }
+                    if repo_bind(root) is .None { return problem(500, "fatal: this operation must be run in a work tree\n") }
+                    json(200, std.json.encode(ocworktrees.remotes(root)?))
+                },
                 _ => json(200, std.json.encode(ocworktrees.remote_url(root, remote)?)),
             }
         } catch {
@@ -116,7 +243,10 @@ priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pa
         13 => ocgit.branches(root),
         23 => ocgit.check(root),
         24 => ocgit.toplevel(root, root),
-        _ => ocgit.status(root, light),
+        _ => {
+            let answer = ocgit.status(root, light)
+            if answer.code == 500 && answer.body.contains("UnsupportedExtension") { git_status_fallback(root, light) } else { answer }
+        },
     }
     json(result.code.to_u16(), result.body)
 }

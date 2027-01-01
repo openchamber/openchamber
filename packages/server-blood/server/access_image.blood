@@ -306,7 +306,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     let writing = req.method() != http.Method.Get && req.method() != http.Method.Head && req.method() != http.Method.Options
     if writing && !web_write_origin(fields, config.allow_dev_origins) && !authorized(fields, config.token) &&
-        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) {
+        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) &&
+        !(git_group_route(req.route_id) && hub(req, config).is_some()) {
         return .Reply(problem(403, "Cross-origin request denied"))
     }
     if relay_refused(req,fields,config,session.keyed.is_some()) is .Some(answer) { return .Reply(answer) }
@@ -757,7 +758,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if extension_route(req.route_id) { return .Reply(problem(404, "Not found")) }
-    if git_net_route(req.route_id) {
+    if git_net_route(req.route_id) && req.route_id != 391 {
         if config.supervised.is_some() || !config.move_session.is_empty() { return .Reply(problem(403, "Git access denied")) }
         if req.route_id != 394 { return git_net_admit(req.route_id, fields, config, device) }
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {

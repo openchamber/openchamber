@@ -16,6 +16,14 @@ priv fn git_write_route(id: u32) -> bool { (id >= 235 && id <= 268) || tree_rout
 // Both Control adapters share the isolated worktree Git environment.
 priv fn git_move_route(id: u32) -> bool { id == 288 || id == 182 }
 
+priv fn tree_pin_list_valid(value: str) -> bool {
+    if value.is_empty() || value.len() > 64 { return false }
+    for c in value.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
 priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, tree: Option<TreeScope>,
     config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
     creating: bool = false) -> http.Response
@@ -71,6 +79,34 @@ priv fn git_write(req: http.Request, meta: http.RequestMeta, config: Access, hom
     git_write_pinned(req,meta,config,home,pages,owner,mut pin,control_move,name_root,creating)
 }
 
+priv fn integrate_body_path(id: u32, data: std.json.Value) -> str {
+    let raw = match id {
+        262 => (data.get("repoRoot") ?? .Null).as_str() ?? "",
+        263 => (data.get("directory") ?? .Null).as_str() ?? "",
+        264 | 265 => (data.get("tempWorktreePath") ?? .Null).as_str() ?? "",
+        266 => ((data.get("plan") ?? .Null).get("repoRoot") ?? .Null).as_str() ?? "",
+        267 | 268 => ((data.get("state") ?? .Null).get("repoRoot") ?? .Null).as_str() ?? "",
+        _ => "",
+    }
+    raw.trim()
+}
+
+priv fn integrate_body_required(id: u32) -> str {
+    if id == 263 { "directory is required" }
+    else if id == 264 || id == 265 { "tempWorktreePath is required" }
+    else { "repoRoot is required" }
+}
+
+priv fn integrate_missing_details(path: str) -> http.Response {
+    let fatal = "fatal: cannot change to '$path': No such file or directory\n"
+    let body = "{\"statusPorcelain\":\"\",\"unmergedFiles\":[],\"diff\":${std.json.encode(fatal)},\"currentPatchMeta\":${std.json.encode(fatal)},\"currentPatch\":${std.json.encode(fatal)}}"
+    json(200, body)
+}
+
+priv fn integrate_git_failed(path: str, args: str, detail: str) -> str {
+    "Command failed: git -C $path $args\n${detail.trim()}"
+}
+
 priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>, mut pin: str,
     control_move: Option<std.json.Value> = .None, name_root: str = "", creating: bool = false) -> http.Response
@@ -78,13 +114,20 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     let config = original.clone()
     if !pin.is_empty() { config.git_live.pin = pin.clone() }
-    if !config.git_writes || !repo_live(config, meta, pages) { return problem(403, "Git writes not authorized") }
+    let integrate = meta.route_id >= 262 && meta.route_id <= 268
+    if !config.git_writes || (!integrate && !repo_live(config, meta, pages)) { return problem(403, "Git writes not authorized") }
     if creating && (meta.route_id != 182 || !name_root.is_empty() || !session_tree_live(config,meta,pages)) {
         return problem(403,"Worktree not authorized")
     }
     let .Some(query) = parameters(req, true) else { return problem(400, "Invalid query") }
     let lifecycle = tree_route(req.route_id)
     if (meta.route_id == 182) != control_move.is_some() { return problem(403, "Move not authorized") }
+    if meta.route_id == 391 {
+        let dir_seen: u32 = 0
+        let dir_value: str = ""
+        for (key, value) in query { if key == "directory" { dir_seen += 1; dir_value = value.clone() } }
+        if dir_seen != 1 || dir_value.is_empty() { return problem(400, "directory parameter is required") }
+    }
     if query.is_empty() && ((req.route_id < 262 && control_move.is_none()) || lifecycle) { return problem(400, "directory parameter is required") }
     // Naming a worktree shares route 182 and stays available.
     if (std.os.target() is .Windows) && git_move_route(meta.route_id) && name_root.is_empty() {
@@ -95,24 +138,80 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
         if meta.route_id != 182 || !query.is_empty() { return problem(403,"Worktree not authorized") }
         selected = name_root.clone()
     }
-    for (key, value) in query {
-        if key != "directory" || query.len() != 1 || (!lifecycle && value != config.root) { return problem(403, "Directory not authorized") }
-        selected = value.clone()
+    if lifecycle {
+        let seen: u32 = 0
+        let dir: str = ""
+        for (key, value) in query { if key == "directory" { seen += 1; dir = value.clone() } }
+        if seen != 1 || dir.is_empty() { return problem(400, "directory parameter is required") }
+        selected = dir.clone()
+    } else if !integrate && meta.route_id != 391 {
+        for (key, value) in query {
+            if key != "directory" || query.len() != 1 || (!lifecycle && value != config.root) { return problem(403, "Directory not authorized") }
+            selected = value.clone()
+        }
     }
     let data = std.json.object().finish()
     let optional: Vec<u32> = [256, 257, 259, 260]
     if control_move is .Some(input) {
         data = input.clone()
-    } else if req.method() != http.Method.Get && !(req.body_bytes().is_empty() && optional.contains(req.route_id)) {
+    } else if req.method() != http.Method.Get && !(req.body_bytes().is_empty() && (optional.contains(req.route_id) || integrate)) {
         let parsed = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
         if parsed.is_object() { data = request_body(parsed) }
         else if meta.route_id == 239 && parsed.is_null() { data = .Null }
         else { data = std.json.object().finish() }
     }
+    if integrate {
+        let path = integrate_body_path(meta.route_id, data)
+        if path.is_empty() { return problem(400, integrate_body_required(meta.route_id)) }
+    }
     let op: ocgitindex.Operation = match req.route_id {
         235 => .Stage, 236 => .Unstage, 237 => .ApplyHunk, 238 => .Revert, _ => .Commit,
     }
-    let .Some(bound) = repo_bind(config.root) else { return problem(409, "Checkout unavailable") }
+    if meta.route_id == 249 || meta.route_id == 250 {
+        let probe = ocgit.check(config.root)
+        if probe.body == r#"{"isGitRepository":false}"# {
+            return problem(500, "fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n")
+        }
+        if repo_bind(config.root) is .None { return problem(500, "fatal: this operation must be run in a work tree\n") }
+    }
+    let bound_result = repo_bind(config.root)
+    if bound_result is .None && integrate {
+        let path = config.root.clone()
+        if meta.route_id == 265 { return json(200, "{\"inProgress\":false}") }
+        if meta.route_id == 264 { return integrate_missing_details(path) }
+        if meta.route_id == 263 {
+            let stderr = if directory(path).is_empty() {
+                "fatal: cannot change to '$path': No such file or directory"
+            } else {
+                "fatal: not a git repository (or any of the parent directories): .git"
+            }
+            return problem(400, integrate_git_failed(path, "rev-parse --git-common-dir", stderr))
+        }
+    }
+    if req.route_id == 274 {
+        if !(data.get("title") ?? .Null).is_str() ||
+            (data.get_view("by").is_some() && !((data.get("by") ?? .Null) is .Str("user") || (data.get("by") ?? .Null) is .Str("agent"))) ||
+            (data.get_view("session").is_some() && !((data.get("session") ?? .Null) is .Str(_))) {
+            return problem(400, "title must be a string")
+        }
+    }
+    if req.route_id == 275 {
+        if !((data.get("pinned") ?? .Null) is .Bool(_)) ||
+            (data.get_view("list").is_some() && !(((data.get("list") ?? .Null) is .Null) || ((data.get("list") ?? .Null) is .Str(_)))) {
+            return problem(400, "pinned must be a boolean")
+        }
+        if (data.get("list") ?? .Null) is .Str(list_value) && !tree_pin_list_valid(list_value) {
+            return problem(400, "The pin list id is not valid")
+        }
+    }
+    if (req.route_id == 274 || req.route_id == 275) && !(std.sys.Fs.exists(config.root) ?? true) {
+        return problem(404, "The worktree folder does not exist")
+    }
+    if bound_result is .None {
+        if req.route_id == 274 { return problem(409, "The worktree is not on a branch, so it has no task title") }
+        if req.route_id == 275 { return problem(409, "The worktree is not on a branch, so it cannot be pinned") }
+    }
+    let .Some(bound) = bound_result else { return problem(409, "Checkout unavailable") }
     if config.git_origin != .Some(bound.clone()) { return problem(409, "Checkout changed") }
     let tree: Option<TreeScope> = .None
     if lifecycle || git_move_route(meta.route_id) {

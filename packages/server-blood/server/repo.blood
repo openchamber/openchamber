@@ -224,11 +224,10 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
             }
             if state.checkout != context.checkout || !ocrepo.current(checkout) { return problem(409, "Checkout changed") }
             if id == 229 {
-                let .Some(root_path) = repo_worktree(checkout, home, config) else {
-                    return problem(500, "Failed to canonicalize worktree state")
+                if repo_worktree(checkout, home, config) is .Some(root_path) {
+                    resolved.worktree_root = root_path.clone()
                 }
                 if !repo_live(config, meta, pages) || !ocrepo.current(checkout) { return problem(409, "Checkout changed") }
-                resolved.worktree_root = root_path.clone()
             }
             if id == 227 {
                 // Every change to a repository there needs the launcher's grant.

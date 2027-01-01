@@ -49,16 +49,54 @@ priv fn new_lines(bytes: [u8]) -> u64 {
     lines
 }
 
-priv fn record(repo: git.Repo, ix: git.index.Index, entry: git.status.Entry, old: Option<git.Oid>, mut store: git.object.Store, mut stats: Stats) needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+priv fn gitlinks(ix: git.index.Index) -> Vec<(str, git.Oid)> {
+    let out: Vec<(str, git.Oid)> = []
+    for i in 0..ix.len() {
+        let .Some(e) = ix.entry(i) else { continue }
+        if e.stage != 0 || e.mode != 16384 { continue }
+        let .Some(oid) = ix.entry_oid(i) else { continue }
+        out.push((std.text.from_utf8_lossy(e.path(ix)), oid))
+    }
+    out
+}
+
+priv fn submodule_dirty(repo: git.Repo, path: str, expected: git.Oid) -> bool needs { std.sys.Fs } {
+    let sub = std.path.join(repo.root, path)
+    let _ = std.sys.Fs.lstat("$sub/.git") catch { std.sys.IoError { .. } => return false }
+    let found = git.discover(sub) catch { _ => return false }
+    let head = git.refs.resolve_head(found) catch { _ => return true }
+    match head {
+        .Some(oid) => if oid != expected { return true },
+        .None => return true,
+    }
+    let entries = git.status.status(found, git.status.Options.default()) catch { _ => return true }
+    !entries.is_empty()
+}
+
+priv fn record(repo: git.Repo, ix: git.index.Index, entry: git.status.Entry, old: Option<git.Oid>, gitlink: bool, mut store: git.object.Store, mut stats: Stats) needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
     let path = entry.path.clone()
     let abs = std.path.join(repo.root, path)
     if entry.worktree is .Untracked {
         if stats.estimated >= 200 { return }
-        let st = std.sys.Fs.lstat(abs) catch { std.sys.IoError { .. } => return }
+        let st = std.sys.Fs.stat(abs) catch { std.sys.IoError { .. } => return }
         if !(st.kind is .File) { return }
         let data = std.sys.Fs.read_regular_bounded(abs, 1048576) catch { std.sys.IoError { .. } => return }
         stats.working.insert(path, Counts { insertions: new_lines(data.view_of()) })
         stats.estimated += 1
+        return
+    }
+    if gitlink {
+        if !(entry.conflict is .None) {
+            stats.staged.insert(path.clone(), Counts {})
+            stats.working.insert(path, Counts { insertions: 1, deletions: 1 })
+            return
+        }
+        if !(entry.index is .Unchanged) {
+            stats.staged.insert(path.clone(), Counts { insertions: 1, deletions: 1 })
+        }
+        if !(entry.worktree is .Unchanged) {
+            stats.working.insert(path, Counts {})
+        }
         return
     }
     // diff-files reports an unmerged marker plus the difference from stage 2 (ours).
@@ -123,9 +161,25 @@ priv fn ordered(entries: Vec<git.status.Entry>, ix: git.index.Index, old: Map<st
     files
 }
 
-priv fn changes(repo: git.Repo, entries: Vec<git.status.Entry>, head: Option<git.Oid>, light: bool, mut store: git.object.Store, mut w: std.json.Writer) needs { std.sys.Fs } fails { git.Error, std.sys.IoError, git.index.Error } {
+priv fn changes(repo: git.Repo, mut entries: Vec<git.status.Entry>, head: Option<git.Oid>, light: bool, mut store: git.object.Store, mut w: std.json.Writer) needs { std.sys.Fs } fails { git.Error, std.sys.IoError, git.index.Error } {
     let ix = if entries.is_empty() { git.index.Index.empty() } else {
         git.index.read_with(repo.git_dir, git.index.Options.all_with_oids())?
+    }
+    let links = gitlinks(ix)
+    for i in 0..links.len() {
+        let path = links[i].0.clone()
+        if !submodule_dirty(repo, path.clone(), links[i].1.clone()) { continue }
+        let found = false
+        for j in 0..entries.len() {
+            if entries[j].path == path {
+                entries[j].worktree = .Modified
+                found = true
+                break
+            }
+        }
+        if !found {
+            entries.push(git.status.Entry { path: path.clone(), index: .Unchanged, worktree: .Modified, conflict: .None })
+        }
     }
     let stats = Stats {}
     let deleted: Map<git.Oid, str> = Map.new()
@@ -165,7 +219,13 @@ priv fn changes(repo: git.Repo, entries: Vec<git.status.Entry>, head: Option<git
         }
         w.field_str("working_dir", xy[1..2])
         w.end_object()
-        if !light { record(repo, ix, entry, old.get_cloned(entry.path), mut store, mut stats)? }
+        if !light {
+            let gitlink = false
+            for k in 0..links.len() {
+                if links[k].0 == entry.path { gitlink = true; break }
+            }
+            record(repo, ix, entry, old.get_cloned(entry.path), gitlink, mut store, mut stats)?
+        }
     }
     w.end_array()
     if !light {

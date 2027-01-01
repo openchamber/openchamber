@@ -91,7 +91,14 @@ priv fn git_range_summaries(req: http.Request, root: str) -> http.Response needs
         }
     }
     let result = ocgitrange.commit_summaries(root, shas) catch {
-        e => return git_range_failure(88, e, ocgitrange.Query { base: "", head: "" }),
+        e => {
+            if e is .Unavailable(sha) {
+                let joined = std.text.join(shas, " ")
+                let reason = if sha.len() == 40 { "bad object $sha" } else { "bad revision '$sha'" }
+                return problem(400, "Command failed: git -C $root show -s --format=%H%x09%h%x09%s $joined --\nfatal: $reason")
+            }
+            return git_range_failure(88, e, ocgitrange.Query { base: "", head: "" })
+        },
     }
     json(200, move result)
 }
@@ -141,6 +148,17 @@ priv fn git_range_request(req: http.Request, config: Access) -> http.Response ne
     let pairs = request_query(raw) ?? return problem(400, "Invalid query")
     if pairs.len() > 16 { return problem(400, "Invalid query") }
     let root = config.root
+    if route == 87 {
+        let count: u64 = 0
+        let value = ""
+        for (name, item) in pairs {
+            if name == "directory" { count += 1; value = item.clone() }
+        }
+        if count != 1 || value.is_empty() { return problem(400, "directory parameter is required") }
+        let dir = value.trim()
+        let linked = !dir.is_empty() && ocworktrees.linked(dir)
+        return json(200, if linked { r#"{"linked":true}"# } else { r#"{"linked":false}"# })
+    }
     let seen = false
     for (name, value) in pairs {
         if name != "directory" && name != "location[directory]" { continue }
@@ -151,7 +169,6 @@ priv fn git_range_request(req: http.Request, config: Access) -> http.Response ne
     if !seen { return problem(400, "directory parameter is required") }
     if directory(root).is_empty() { return problem(403, "Directory not authorized") }
     if route == 88 { return git_range_summaries(req, root) }
-    if route == 87 { return json(200, if ocgitrange.linked(root) { r#"{"linked":true}"# } else { r#"{"linked":false}"# }) }
     let branch = git_range_first(pairs, "branch")
     if route == 86 && branch.is_empty() { return problem(400, "branch parameter is required") }
     let query = ocgitrange.Query {

@@ -64,7 +64,7 @@ priv fn watch_schedule(config: Access) -> str
 }
 
 priv fn watch_replay(config: Access, heard: Map<str,u64>) -> bool
-    needs { WatchStore, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
+    needs { ocrepo.Native, WatchStore, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
     if config.watch_owner.is_empty() { return false }
     let saved = replay_results(config, heard, { owner, previous, next =>
         WatchStore.replace_child(owner,previous,next)

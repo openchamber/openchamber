@@ -86,7 +86,12 @@ priv fn plan(root: str, body: std.json.Value, run: (Command) -> Option<Output>) 
         }
     }
     let plus: Set<str> = Set.new()
-    for row in git(root, ["cherry",target.clone(),source.clone()], run)?.lines() {
+    let cherry = exec(root, ["cherry",target.clone(),source.clone()], run)?
+    if cherry.code != 0 {
+        let detail = if !cherry.err.is_empty() { cherry.err.clone() } else { cherry.out.clone() }
+        fail Failure { message: "Command failed: git -C $root cherry $target $source\n${detail.trim()}" }
+    }
+    for row in cherry.out.lines() {
         if row.starts_with("+ ") { let _ = plus.insert(row[2..row.len()].trim()) }
     }
     for sha in git(root, ["rev-list","--reverse","$target..$source","--"], run)?.lines() {
@@ -196,8 +201,9 @@ priv fn proceed(ctx: Context, co: ocrepo.Checkout, initial: Journal, op: Operati
     }
     if entry.aborting && !ctx.release_allowed { return ok(describe(entry,co,"sessionsHeld",run)?) }
     if !entry.aborting && entry.result.is_empty() {
-        while !entry.state.remainingCommits.is_empty() {
-            let sha = entry.state.remainingCommits[0].clone()
+        let remaining = entry.state.remainingCommits.clone()
+        while !remaining.is_empty() {
+            let sha = remaining[0].clone()
             let active = verify(tmp,"CHERRY_PICK_HEAD",run)?
             if !active.is_empty() && active != sha { fail Failure { message: "Cherry-pick changed" } }
             let action = if active.is_empty() { sha.clone() } else { "--continue" }
@@ -218,13 +224,13 @@ priv fn proceed(ctx: Context, co: ocrepo.Checkout, initial: Journal, op: Operati
                 }
                 entry.state.revision += 1
                 entry.state.currentCommit = sha
+                entry.state.remainingCommits = remaining.clone()
                 save(ctx.journal,entry)?
                 return ok(describe(entry,co,"",run)?)
             }
-            let n = entry.state.remainingCommits.len()
-            entry.state.remainingCommits = entry.state.remainingCommits.slice(1,n)
+            let n = remaining.len()
+            remaining = remaining.slice(1,n)
             entry.expected = git(tmp, ["rev-parse","--verify","HEAD"],run)?.trim()
-            save(ctx.journal,entry)?
         }
         if !git(tmp, ["status","--porcelain","--untracked-files=all","--ignore-submodules=none"],run)?.is_empty() {
             fail Failure { message: "The temporary checkout at $tmp has uncommitted changes. Commit or remove them, then continue." }
@@ -296,7 +302,7 @@ priv fn integrate(ctx: Context, op: Operation, body: std.json.Value, run: (Comma
     let listed = field(input,"commits")
     if listed is .List(values) {
         for i in 0..values.len() {
-            let raw = values.at(i) ?? .Null
+            let raw = values[i].clone()
             let sha = sha_text(raw).trim()
             if !sha_ok(sha.clone()) { fail Failure { message: "Invalid commit SHA" } }
             commits.push(sha)

@@ -129,7 +129,13 @@ priv fn sequence(co: ocrepo.Checkout, op: Operation, body: std.json.Value, run: 
     if result.code != 0 {
         let files = unmerged(root, run)?
         if op is .ContinueRebase && skipped && files.is_empty() { return ok(r#"{"success":true,"conflict":false}"#) }
-        if files.is_empty() { fail Failure { message: diagnostic(result) } }
+        if files.is_empty() {
+            if op is .ContinueRebase {
+                let detail = if !result.err.is_empty() { result.err.clone() } else { result.out.clone() }
+                fail Failure { message: "Command failed: git -C $root rebase --continue\n${detail.trim()}" }
+            }
+            fail Failure { message: diagnostic(result) }
+        }
         if op is .Rebase {
             let path = rebase_dir(co)?
             if !path.is_empty() && !record.branch.is_empty() {

@@ -725,6 +725,11 @@ const scenes: Scene[] = [
     steps: [sh('git checkout -q feature && git rebase main >/dev/null 2>&1 || true'), post('/api/git/canonicalize-worktree-state', { directory: '{{repo}}' })],
   },
   {
+    id: 'read_log_unborn_to',
+    repo: 'empty',
+    steps: [get('/api/git/log', { to: 'HEAD' }), get('/api/git/log', { to: 'main' })],
+  },
+  {
     id: 'read_blame_windows1252',
     repo: 'read_blame_edge',
     steps: [get('/api/git/blame', { path: 'win.txt' })],

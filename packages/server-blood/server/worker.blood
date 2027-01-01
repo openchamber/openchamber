@@ -365,6 +365,12 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 http.Outcome.Reply(branch_counts(req, meta, config, pages, state))
             }
         }
+        if meta.route_id == 391 {
+            let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
+            provide { std.sys.Env.Fixed(move env) } {
+                return .Reply(git_write(req, meta, config, home, pages, repo))
+            }
+        }
         if git_net_route(meta.route_id) {
             // A cancel goes before the operations that have not started. Behind
             // them it would answer only after the next silent peer.

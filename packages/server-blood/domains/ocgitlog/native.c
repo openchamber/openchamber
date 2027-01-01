@@ -28,6 +28,7 @@ typedef struct {
     git_buf text;
     git_blob *blob;
     char oid[GIT_OID_HEXSZ + 1], date[64], head_id[GIT_OID_HEXSZ + 1];
+    char *head_name;
     size_t added, removed;
     git_time_t ref_time;
 } Reader;
@@ -49,6 +50,7 @@ void oclog_close(Reader *r) {
     git_blob_free(r->blob);
     git_buf_dispose(&r->text);
     git_commit_free(r->commit);
+    free(r->head_name);
     git_reference_free(r->head);
     git_reference_free(r->ref);
     if (r->worktrees) closedir(r->worktrees);
@@ -71,7 +73,14 @@ Reader *oclog_open(const char *root, int topo) {
         git_revwalk_sorting(r->walk, topo ? GIT_SORT_TOPOLOGICAL : GIT_SORT_NONE) ||
         git_reference_iterator_new(&r->refs, r->repo)) goto error;
     int status = git_repository_head(&r->head, r->repo);
-    if (status && status != GIT_EUNBORNBRANCH) goto error;
+    if (status == GIT_EUNBORNBRANCH) {
+        git_reference *sym = NULL;
+        if (!git_reference_lookup(&sym, r->repo, "HEAD")) {
+            const char *target = git_reference_symbolic_target(sym);
+            if (target) r->head_name = strdup(target);
+            git_reference_free(sym);
+        }
+    } else if (status) goto error;
     return r;
 error:
     oclog_close(r);
@@ -184,14 +193,11 @@ int oclog_next(Reader *r, int iso) {
     time_t local = when.time + when.offset * 60;
     struct tm tm;
     if (!gmtime_r(&local, &tm)) return -1;
-    size_t len = strftime(r->date, sizeof(r->date), iso ? "%Y-%m-%d %H:%M:%S " : "%Y-%m-%dT%H:%M:%S", &tm);
+    (void)iso;
+    size_t len = strftime(r->date, sizeof(r->date), "%Y-%m-%dT%H:%M:%S", &tm);
     if (!len) return -1;
-    if (!iso && !when.offset) {
-        snprintf(r->date + len, sizeof(r->date) - len, "Z");
-        return 1;
-    }
-    snprintf(r->date + len, sizeof(r->date) - len, "%c%02d%s%02d",
-        when.offset < 0 ? '-' : '+', abs(when.offset) / 60, iso ? "" : ":", abs(when.offset) % 60);
+    snprintf(r->date + len, sizeof(r->date) - len, "%c%02d:%02d",
+        when.offset < 0 ? '-' : '+', abs(when.offset) / 60, abs(when.offset) % 60);
     return 1;
 }
 
@@ -318,6 +324,7 @@ uint64_t oclog_read(Reader *r, int field, void *dest, size_t capacity) {
             s = git_oid_tostr(r->head_id, sizeof(r->head_id), git_reference_target(r->head));
         }
         break;
+    case 14: s = r->head_name; break;
     default: return 0;
     }
     len = s ? strlen(s) : 0;

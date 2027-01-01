@@ -133,6 +133,31 @@ priv fn describe(commit: Option<str>) -> str {
 
 // Git adds a tab to paths with spaces, including quoted paths.
 // Only rewrite file headers; the same text can occur in a hunk.
+
+// Git omits the same-to-same index line for a dirty submodule.
+priv fn submodule_headers(move patch: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    while start < patch.len() {
+        let end = patch.find_from("\n", start) ?? patch.len()
+        let line = patch[start..end]
+        let skip = false
+        if line.starts_with("index ") && line.ends_with(" 160000") {
+            let body = line[6..line.len() - 7].clone()
+            if body.len() > 2 && (body.len() - 2) % 2 == 0 {
+                let half = (body.len() - 2) / 2
+                if body[0..half] == body[half + 2..body.len()] { skip = true }
+            }
+        }
+        if !skip {
+            out.push(line)
+            if end < patch.len() { out.push("\n") }
+        }
+        start = end + 1
+    }
+    out
+}
+
 priv fn headers(move patch: str, path: str, previous: str) -> str {
     if !patch.contains("\n@@ ") && patch.contains("\n--- ") {
         let index = patch.find("\n--- ") ?? 0
@@ -200,7 +225,8 @@ priv fn read(repo: std.ffi.MutPtr<u8>, root: str, directory: str, query: Query, 
             "diff --git a/${entry.path} b/${entry.path}\nnew file mode 120000\n--- /dev/null\n+++ b/${entry.path}\n@@ -0,0 +1 @@\n+$target\n\\ No newline at end of file\n"
         } else {
             let size = Native.patch(repo, cstr(entry.path)?, cstr(previous)?, staged, query.context, w.remaining() - overhead)
-            headers(std.text.from_utf8_lossy(output(repo, size)?), entry.path, previous)
+            let made = headers(std.text.from_utf8_lossy(output(repo, size)?), entry.path, previous)
+            if entry.kind == 4 { submodule_headers(made) } else { made }
         }
         if submodule is .Some(info) {
             if !query.staged && !info.hasTrackedChanges && patch.ends_with("-dirty\n") {

@@ -256,12 +256,26 @@ priv fn checkout_request(req: http.Request, config: Access, folder: str) -> bool
     checkout_open(config, folder, id, checkout_read, save || checkout_action(req.route_id) || checkout_jobs(req.route_id))
 }
 
+// The checkout access check only needs the journal and owner of this folder;
+// the worktree root is its parent, so it does not need libgit2 for a project id.
+priv fn checkout_tree(config: Access, origin: ocrepo.Checkout, folder: str) -> Option<TreeScope> needs { std.sys.Fs, std.os.Libc } {
+    let stamp = refs_stamp(origin)
+    if stamp.is_empty() || !valid_profile(config) { return .None }
+    let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
+    let profile = config.profile
+    let runtime = if config.managed { "managed" } else if config.external_core { "external" } else { "local:${config.upstream}" }
+    let owner = std.enc.hex_32(std.crypto.sha256("${profile.path}:${profile.dev}:${profile.inode}:$runtime:$stamp"))
+    let state = tree_state(config)
+    if state.is_empty() { return .None }
+    .Some(TreeScope { origin: origin.clone(), query: origin.clone(), owner, root: std.path.parent(folder) ?? "", journal: "$state/$key.json" })
+}
+
 // Whether the folder is a ready worktree of the launch project now.
 priv fn checkout_open(config: Access, folder: str, id: str, checkout_read: bool, save: bool) -> bool needs { std.sys.Fs, std.os.Libc } {
     if !config.managed || config.supervised.is_some() || !config.git_writes ||
         !folder.starts_with("${config.profile.path}/worktrees/") { return false }
     let .Some(origin) = config.git_origin else { return false }
-    let tree = tree_identity(config,origin) ?? return false
+    let tree = checkout_tree(config, origin, folder) ?? return false
     if origin.root != config.root || (std.path.parent(folder) ?? "") != tree.root || resolved_path(folder) != folder ||
         worktree_primary(folder) != config.root || !repo_missing("${tree.journal}.pending") { return false }
     let .Some((admin,head)) = chat_checkout(tree,folder) else { return false }
@@ -386,7 +400,7 @@ priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access>
 }
 
 priv fn git_folder_bound(id: u32, mut config: Access) -> Option<http.Response>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Env, ocrepo.Native } {
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     if config.git_primary.is_empty() {
         // The launch folder can get its repository after the server started.
         if config.git_writes && config.git_origin.is_none() { config.git_origin = repo_bind(config.root) }

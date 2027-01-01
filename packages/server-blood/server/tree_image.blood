@@ -56,6 +56,19 @@ priv fn tree_remove_parked(run: TreeRun, co: ocrepo.Checkout, parked: str, cmd: 
     .Some(done)
 }
 
+priv fn tree_random_name() -> str needs { std.sys.Random } {
+    let adjectives: Vec<str> = ["brave","calm","clever","cosmic","crisp","curious","eager","gentle","glowing","happy",
+        "hidden","jolly","kind","lucky","mighty","misty","neon","nimble","playful","proud","quick","quiet",
+        "shiny","silent","stellar","sunny","swift","tidy","witty"]
+    let nouns: Vec<str> = ["cabin","cactus","canyon","circuit","comet","eagle","engine","falcon","forest","garden",
+        "harbor","island","knight","lagoon","meadow","moon","mountain","nebula","orchid","otter","panda","pixel",
+        "planet","river","rocket","sailor","squid","star","tiger","wizard","wolf"]
+    let bytes = std.sys.Random.bytes(2) ?? return ""
+    let a = (bytes[0] % 29).to_u64()
+    let b = (bytes[1] % 31).to_u64()
+    "${adjectives[a]}-${nouns[b]}"
+}
+
 priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home: str, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, mut pin: str, naming: bool = false, creating: bool = false) -> http.Response
     needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
@@ -120,9 +133,11 @@ priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home:
         }
     }
     let (pid, nonce) = std.sys.Fs.temp_seed(scope.root)
+    let generated: Vec<str> = []
+    for _ in 0..26 { generated.push(tree_random_name()) }
     let ctx = octree.Context { owner: scope.owner.clone(), live_owner: scope.owner.clone(),
         checkout: scope.query.clone(), directory: scope.query.root.clone(), target: scope.target.clone(),
-        worktree_root: scope.root.clone(), journal: scope.journal.clone(), generated: ["tree-$pid-$nonce"],
+        worktree_root: scope.root.clone(), journal: scope.journal.clone(), profile: config.profile.path.clone(), generated,
         external_core: !config.managed && config.upstream != 0,
         release_allowed: release, contributor: if op is .Remove || op is .Checked || op is .Archive || op is .Teardown {
             scope.target_pin.revision > 0

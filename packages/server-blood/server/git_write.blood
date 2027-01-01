@@ -40,7 +40,7 @@ priv fn git_command(p: std.ffi.MutPtr<u8>, cmd: ocgitindex.Command, bound: ocrep
     let .Some(out) = git_stream(p, 0) else { return .None }
     let .Some(err) = git_stream(p, 1) else { return .None }
     // Keep diagnostics private. Stage only needs the missing-path classifier.
-    if code != 0 && meta.route_id < 240 {
+    if code != 0 && meta.route_id < 240 && meta.route_id != 239 {
         let missing = err.contains("pathspec") && err.contains("did not match any files")
         // diff --no-index returns 1 for a successful nonempty patch.
         return .Some(ocgitindex.Output { code, out: out.clone(), err: if missing { "pathspec did not match any files" } else { "Git operation failed" } })

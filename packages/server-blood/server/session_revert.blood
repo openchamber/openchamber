@@ -32,7 +32,7 @@ priv fn revert_body(route: u32, doc: std.json.Value) -> Option<str> {
 
 priv fn session_control(req: http.Request, meta: http.RequestMeta, launch: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
     let id = req.param(0) ?? ""
     let query = std.text.from_utf8_slice(req.query()) ?? "?"
     if meta.route_id == 2222 || meta.route_id == 2223 {

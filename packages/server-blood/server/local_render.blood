@@ -53,7 +53,7 @@ priv fn local_page_read(config:Access, mut owner:AnswerOwner, text:str,pages:std
 }
 
 priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<std.sync.Mutex<Pages>>, answers:std.sync.Mutex<AnswerOwner>)
-    -> occaller.Reply needs { LaunchImage,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
+    -> occaller.Reply needs { ocrepo.Native, LaunchImage,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
     let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"This session cannot show a page." }))
     if !(call.caller is .Agent) || call.tool != "openchamber_render" || !local_answer_listener(config) ||
         call.directory != config.root || !call.squad.is_empty() ||

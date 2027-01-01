@@ -129,17 +129,23 @@ priv fn stash(ctx: Context, op: Operation, body: std.json.Value, run: (Command) 
             if ctx.now_iso.is_empty() { fail Failure { message: "Missing stash timestamp" } }
             message = "OpenChamber stash ${ctx.now_iso}"
         }
-        let args: Vec<str> = ["--literal-pathspecs","stash","push","--include-untracked","-m",message.clone()]
-        if field(body,"paths") is .List(paths) {
-            if paths.len() > 0 { args.push("--") }
+        let extra: Vec<str> = []
+        let paths_body = field(body,"paths")
+        if paths_body is .List(paths) {
             for i in 0..paths.len() {
                 let path = paths[i].as_str() ?? ""
-                if path.is_empty() || path.starts_with("/") || path.split("/").contains("..") { return error_reply(400, "Invalid stash path") }
-                args.push(path.clone())
+                extra.push(path)
             }
         }
+        let args: Vec<str> = if extra.len() > 0 {
+            let out: Vec<str> = ["--literal-pathspecs","stash","push","--include-untracked","-m",message.clone(),"--"]
+            for path in extra { out.push(path.clone()) }
+            out
+        } else {
+            ["stash","push","--include-untracked","-m",message.clone()]
+        }
         let output = git(root, args, run)?.trim()
-        let created = !output.contains("No local changes")
+        let created = !std.text.ascii_lower_str(output.clone()).contains("no local changes")
         return ok("{\"success\":true,\"created\":$created,\"message\":${q(message)},\"output\":${q(output)}}")
     }
     let name = text(body,"ref").trim()

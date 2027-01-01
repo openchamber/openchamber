@@ -38,16 +38,18 @@ priv fn tree_registration(co: ocrepo.Checkout) -> Option<ocworktrees.Worktree> n
 }
 
 priv fn tree_owned(scope: TreeScope, path: str) -> Option<ocrepo.Checkout>
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Env } {
-    if path == scope.origin.root { return .Some(scope.origin.clone()) }
-    if !path.starts_with("${scope.root}/") || (std.path.parent(path) ?? "") != scope.root || directory(path).is_empty() {
-        return .None
-    }
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    if path.is_empty() { return .None }
     let .Some(co) = repo_bind(path) else { return .None }
-    if co.common_dir != scope.origin.common_dir || co.git_dir == co.common_dir || tree_registration(co).is_none() { return .None }
-    let stamp = refs_stamp(co)
-    if stamp.is_empty() || repo_text(tree_marker(scope, path)) != .Some("${scope.owner}:$stamp") { return .None }
+    if co.common_dir != scope.origin.common_dir { return .None }
     .Some(co)
+}
+
+priv fn tree_state(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
+    let state = if !config.durable.state.is_empty() { config.durable.state.clone() } else { config.profile.path.clone() }
+    let dir = "$state/openchamber-worktrees"
+    if directory(dir).is_empty() && (try std.sys.Fs.make_dir_all(dir)).is_err() { return "" }
+    dir
 }
 
 // Git's clean check ignores ignored paths. Capture all names and bytes
@@ -95,7 +97,35 @@ priv fn tree_contents(co: ocrepo.Checkout) -> str needs { std.sys.Fs, std.os.Lib
     "${row.head}:${row.branch}:${std.enc.hex_32(std.crypto.sha256(std.json.encode(scan.rows)))}"
 }
 
-priv fn tree_identity(config: Access, origin: ocrepo.Checkout) -> Option<TreeScope> needs { std.sys.Fs, std.os.Libc } {
+priv fn tree_worktree_root(config: Access, origin: ocrepo.Checkout) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let .Some(id) = ocrepo.project_id(origin.clone()) else { return .None }
+    let primary = std.path.parent(origin.common_dir) ?? return .None
+    if !config.options.global_dirs.is_empty() {
+        let paths = mcp_paths(config, false)
+        paths.folders.push(primary.clone())
+        if ocmcp.worktree_directory_setting(paths) is .Some(raw) {
+            let value = ocknowledge.clean(raw)
+            if value.contains("\0") { return .None }
+            if !value.is_empty() {
+                if value == "~" || value.starts_with("~/") || value.starts_with("~\\") {
+                    let home = if !config.durable.home.is_empty() { config.durable.home.clone() } else { config.options.home.clone() }
+                    if directory(home).is_empty() { return .None }
+                    if value == "~" { return .Some(home) }
+                    return repo_display(home, value[2..value.len()].clone())
+                }
+                return repo_display(primary, value)
+            }
+        }
+    }
+    let data = if !config.durable.data.is_empty() { config.durable.data.clone() }
+        else if !config.options.home.is_empty() { "${config.options.home}/.local/share" }
+        else { "${config.profile.path}/opencode/data" }
+    .Some("$data/opencode/worktree/$id")
+}
+
+priv fn tree_identity(config: Access, origin: ocrepo.Checkout) -> Option<TreeScope>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     let stamp = refs_stamp(origin)
     if stamp.is_empty() || !valid_profile(config) { return .None }
     let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
@@ -103,9 +133,11 @@ priv fn tree_identity(config: Access, origin: ocrepo.Checkout) -> Option<TreeSco
     // The Docker proxy listens on a new ephemeral port after every restart.
     let runtime = if config.managed { "managed" } else if config.external_core { "external" } else { "local:${config.upstream}" }
     let owner = std.enc.hex_32(std.crypto.sha256("${profile.path}:${profile.dev}:${profile.inode}:$runtime:$stamp"))
-    let trees = ocdirlock.placed(profile.path, "worktrees") ?? return .None
+    let root = tree_worktree_root(config, origin.clone()) ?? return .None
+    let state = tree_state(config)
+    if state.is_empty() { return .None }
     .Some(TreeScope { origin: origin.clone(), query: origin.clone(), owner,
-        root: "$trees/$key", journal: "${profile.path}/worktrees-$key.json" })
+        root, journal: "$state/$key.json" })
 }
 
 priv fn tree_scope(config: Access, origin: ocrepo.Checkout, path: str, body: std.json.Value, id: u32) -> Option<TreeScope>

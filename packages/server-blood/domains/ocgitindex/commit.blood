@@ -106,8 +106,9 @@ priv fn commit(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: 
             args = specs(args.clone(), chosen.names)
         }
     }
-    let output = checked(execute(repo, run, args, "", temporary)?)?
-    commit_reply(output)
+    let output = execute(repo, run, args, "", temporary)?
+    if output.code != 0 && !output.err.is_empty() { fail .Reject(500, "${output.out}${output.err}") }
+    commit_reply(output.out)
 }
 
 priv fn commit_reply(output: str) -> ocrepo.Reply {
@@ -121,14 +122,15 @@ priv fn commit_reply(output: str) -> ocrepo.Reply {
             // simple-git takes the branch token and strips one "(root-commit)".
             let end = line.find("]") ?? continue
             if end > 1 {
-                let fields = line[1..end].clone().split(" ")
+                let content = line[1..end].clone()
+                let fields = content.clone().split(" ")
                 branch = fields[0].clone()
-                let parenthetical = line[1..end].clone().find(" (")
-                let rest = if parenthetical is .Some(at) {
-                    let close = line[1 + at..end].clone().find(")") ?? continue
-                    line[1 + at + close + 2..end].clone().trim()
+                let at = content.clone().find(" (") ?? content.len()
+                let rest = if at < content.len() {
+                    let close = content.clone().find_from(")", at) ?? (content.len() - 1)
+                    content[close + 2..content.len()].clone().trim()
                 } else {
-                    line[1 + branch.len() + 1..end].clone().trim()
+                    content[branch.len() + 1..content.len()].clone().trim()
                 }
                 hash = rest.clone()
             }

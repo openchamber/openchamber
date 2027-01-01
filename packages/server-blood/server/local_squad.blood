@@ -68,7 +68,7 @@ priv fn squad_local_host(config: Access, owner: str, models: Vec<str>) -> SquadH
 }
 
 priv fn local_squad_call(config: Access, call: occaller.Call, fence: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    -> occaller.Reply needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock,
+    -> occaller.Reply needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock,
         DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files } {
     let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"Squad access denied" }))
     let owner = call.session.clone()
@@ -130,7 +130,7 @@ priv fn local_squad_call(config: Access, call: occaller.Call, fence: str, queue:
 
 priv fn local_squad_tick(config:Access, pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut watched:Map<str,Vec<ocsquad.Watched>>)
-    needs { DesktopChannel,PushDisk,ocsatellite.Native,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,occapabilities.Idna,ocorchestrator.Native,ocsquad.Files } {
+    needs { DesktopChannel,PushDisk,ocsatellite.Native,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,occapabilities.Idna,ocorchestrator.Native,ocsquad.Files,ocrepo.Native } {
     if !config.managed || !managed_tool_host(config) { return }
     let now = machine_time()
     if !queue.with_mutex({ mut q =>

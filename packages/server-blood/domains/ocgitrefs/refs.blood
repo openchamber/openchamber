@@ -156,7 +156,7 @@ priv fn branch(root: str, op: Operation, body: std.json.Value, run: (Command) ->
                     if verify(root, "refs/remotes/$remote_ref", run)?.is_empty() {
                         let fetched = exec(root, ["fetch",remote.clone(),local.clone()], run)?
                         if fetched.code != 0 {
-                            let detail = if !fetched.err.trim().is_empty() { fetched.err.trim() } else if !fetched.out.trim().is_empty() { fetched.out.trim() } else { "Git fetch failed" }
+                            let detail = if !fetched.err.is_empty() { fetched.err.clone() } else if !fetched.out.is_empty() { fetched.out.clone() } else { "Git fetch failed" }
                             fail Failure { message: "Failed to fetch $local from $remote: $detail" }
                         }
                         if verify(root, "refs/remotes/$remote_ref", run)?.is_empty() {

@@ -1296,5 +1296,5 @@ read_remote_fetch() {
 
 name=$1
 root=$2
-"$name" "$root"
+"$name" "$name" "$root"
 

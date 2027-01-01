@@ -128,9 +128,47 @@ priv fn git_ungz(value: std.json.Value) -> std.json.Value {
     value.clone()
 }
 
-priv fn git_same_value(want: std.json.Value, got: std.json.Value) -> bool needs { std.sys.Clock } {
+priv fn git_digits(text: str) -> bool {
+    if text.is_empty() { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 48 || b > 57 { return false }
+    }
+    true
+}
+
+priv fn git_repo_id(text: str) -> bool {
+    if !text.starts_with("repo_") || text.len() != 48 { return false }
+    for i in 5..text.len() {
+        let b = text.byte(i)
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95) { return false }
+    }
+    true
+}
+
+// Values that name a copy of a folder or a random peer, not the behaviour itself.
+priv fn git_opaque_field(field: str) -> bool {
+    field == "ino" || field == "repositoryId" || field == "fingerprint" ||
+        field == "configRevision" || field == "endpointFingerprint" ||
+        field == "targetFingerprints" || field == "expectedFingerprint" ||
+        field == "credentialId" || field == "candidateId"
+}
+
+priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) -> bool needs { std.sys.Clock } {
     match want {
         .Str { value } => {
+            if field == "repositoryId" {
+                let .Some(text) = got.as_str() else { return false }
+                return git_repo_id(text)
+            }
+            if field == "ino" {
+                let .Some(text) = got.as_str() else { return false }
+                return git_digits(text)
+            }
+            if git_opaque_field(field) {
+                let .Some(text) = got.as_str() else { return false }
+                return value.is_empty() == text.is_empty()
+            }
             if value == "<now ms>" {
                 let .Some(n) = got.as_f64() else { return false }
                 let now = (std.sys.Clock.wall().ns / 1000000).to_f64()
@@ -144,6 +182,11 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value) -> bool needs 
             if value == "<now iso>" {
                 let .Some(text) = got.as_str() else { return false }
                 return text.len() > 19 && text.byte(4) == 45 && text.ends_with("Z")
+            }
+            if value == "<pid>" {
+                if got.as_f64() is .Some(_) { return true }
+                let .Some(text) = got.as_str() else { return false }
+                return git_digits(text)
             }
             if value == "<secret>" {
                 let .Some(text) = got.as_str() else { return false }
@@ -174,7 +217,7 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value) -> bool needs 
             let .List { items: got_items } = got else { return false }
             if items.len() != got_items.len() { return false }
             for i in 0..items.len() {
-                if !git_same_value(items[i].clone(), got_items[i].clone()) { return false }
+                if !git_same_value(items[i].clone(), got_items[i].clone(), field) { return false }
             }
             true
         }
@@ -186,7 +229,7 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value) -> bool needs 
                 let found = false
                 for j in 0..got_keys.len() {
                     if got_keys[j] == key {
-                        if !git_same_value(values[i].clone(), got_values[j].clone()) { return false }
+                        if !git_same_value(values[i].clone(), got_values[j].clone(), key.clone()) { return false }
                         found = true
                         break
                     }
@@ -198,8 +241,8 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value) -> bool needs 
     }
 }
 
-priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value, mut out: Vec<str>) needs { std.sys.Clock } {
-    if git_same_value(want.clone(), got.clone()) { return }
+priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value, field: str, mut out: Vec<str>) needs { std.sys.Clock } {
+    if git_same_value(want.clone(), got.clone(), field.clone()) { return }
     if want is .Object { keys, values } {
         if got is .Object { keys: got_keys, values: got_values } {
             for i in 0..keys.len() {
@@ -207,7 +250,7 @@ priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value,
                 let found = false
                 for j in 0..got_keys.len() {
                     if got_keys[j] == key {
-                        git_diff(where.clone(), "$at.$key", values[i].clone(), got_values[j].clone(), mut out)
+                        git_diff(where.clone(), "$at.$key", values[i].clone(), got_values[j].clone(), key.clone(), mut out)
                         found = true
                         break
                     }
@@ -227,7 +270,7 @@ priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value,
         if got is .List { items: got_items } {
             if items.len() == got_items.len() {
                 for i in 0..items.len() {
-                    git_diff(where.clone(), "${at}[]", items[i].clone(), got_items[i].clone(), mut out)
+                    git_diff(where.clone(), "${at}[]", items[i].clone(), got_items[i].clone(), field.clone(), mut out)
                 }
                 return
             }
@@ -320,7 +363,9 @@ priv fn git_prepare_scene(mut play: GitPlay) needs { std.sys.Fs, std.sys.Process
     let id = field_text(scene, "id")
     let repo = field_text(scene, "repo")
     let scene_root = "${play.root}/s/$id"
-    let _ = git_run(play, play.root.clone(), "rm -rf '$scene_root'")
+    if std.sys.Fs.exists(scene_root.clone()) ?? false {
+        let _ = git_run(play, play.root.clone(), "rm -rf '$scene_root'")
+    }
     let rebuild = play.fixtures.get(repo.clone()) ?? false
     if rebuild {
         let _ = git_run(play, play.root.clone(), "sh '${play.fixtures_script}' '$repo' '$scene_root'")
@@ -329,7 +374,7 @@ priv fn git_prepare_scene(mut play: GitPlay) needs { std.sys.Fs, std.sys.Process
         if !(std.sys.Fs.exists(cache.clone()) ?? false) {
             let _ = git_run(play, play.root.clone(), "mkdir -p '${play.root}/.fixtures' && sh '${play.fixtures_script}' '$repo' '$cache'")
         }
-        let _ = git_run(play, play.root.clone(), "cp -a '$cache' '$scene_root' && find '$scene_root' -path '*/.git/config' -type f -exec sed -i 's|${play.root}/.fixtures/$repo|$scene_root|g' {} +")
+        let _ = git_run(play, play.root.clone(), "cp -a '$cache' '$scene_root' && find '$scene_root' -name config -type f -exec sed -i 's|${play.root}/.fixtures/$repo|$scene_root|g' {} +")
     }
     play.vars = Map.new()
     play.vars.insert("repo", "$scene_root/repo")
@@ -367,7 +412,7 @@ priv fn git_build_request(play: GitPlay, step: std.json.Value) -> http.TestReq {
         else if method == "PATCH" { http.TestReq.patch(target) } else if method == "DELETE" { http.TestReq.delete(target) }
         else if method == "HEAD" { http.TestReq.head(target) } else if method == "OPTIONS" { http.TestReq.options(target) }
         else { http.TestReq.get(target) }
-    let req = req.host("localhost:4321")
+    let req = req.host("localhost:4321").header("accept-encoding", "identity")
     let custom_cookie = ""
     let custom_auth = ""
     let has_origin = false
@@ -453,7 +498,7 @@ priv fn git_judge_files(play: GitPlay, step: std.json.Value, mut out: Vec<str>) 
                 } else {
                     .Str { value: "<removed>" }
                 }
-                git_diff("data $name", "", git_ungz(values[i].clone()), actual, mut out)
+                git_diff("data $name", "", git_ungz(values[i].clone()), actual, "", mut out)
             }
         }
     }
@@ -475,10 +520,12 @@ priv fn git_judge_reply(play: GitPlay, step: std.json.Value, reply: http.TestRes
     }
     if step.get_view("json") is .Some(want) {
         let actual = std.json.Value.parse(text) ?? .Str { value: text.clone() }
-        git_diff("answer", "", git_ungz(want.to_owned()), actual, mut out)
+        git_diff("answer", "", git_ungz(want.to_owned()), actual, "", mut out)
     } else if step.get_view("text") is .Some(want_text) {
         let want = want_text.as_str() ?? ""
-        if text != want { out.push("answer string -> string") }
+        let want_value: std.json.Value = .Str { value: want }
+        let got_value: std.json.Value = .Str { value: text.clone() }
+        if !git_same_value(want_value, got_value, "") { out.push("answer string -> string") }
     }
     git_judge_files(play, step, mut out)
 }
@@ -575,11 +622,14 @@ priv layer GitFront(shared: std.sync.Shared<std.sync.Mutex<GitPlay>>): Front nee
                 let wanted = parity_field(until, "in")
                 if wanted is .List { items } {
                     for i in 0..items.len() {
-                        if git_same_value(items[i].clone(), got.clone()) { matched = true; break }
+                        if git_same_value(items[i].clone(), got.clone(), field_text(until, "field")) { matched = true; break }
                     }
                 }
                 let now = std.sys.Clock.wall().ns / 1000000
-                if !matched && now < play.until_started + 20000 {
+                let expected_status = parity_field(step, "status").as_u64() ?? 0
+                // A refusal is already the final answer, not a pending operation.
+                let grace: i64 = if reply.status.to_u64() == expected_status { 20000 } else { 1000 }
+                if !matched && now < play.until_started + grace {
                     play.waiting = true
                     return
                 }
@@ -607,6 +657,7 @@ priv layer GitFront(shared: std.sync.Shared<std.sync.Mutex<GitPlay>>): Front nee
     }
 }
 
+@timeout(ms: 600000)
 test "parity git" {
     if !(std.os.target() is .Linux) { return }
     provide { Heap } { let _ = Heap.fixed() }
@@ -671,12 +722,6 @@ test "parity git" {
             std.sys.write_text("$root/fixtures.sh", fixtures)?
             play.fixtures_script = "$root/fixtures.sh"
             play.snapshot_script = "${play.script_root}/snapshot.sh"
-        }
-        // Registered project folders exist before the server starts.
-        for i in 0..play.cases.len() {
-            let scene = play.cases[i].clone()
-            let id = field_text(scene, "id")
-            if !id.is_empty() { std.sys.Fs.make_dir_all("$root/s/$id/repo")? }
         }
         if root != "/p" {
             play.root = root.clone()

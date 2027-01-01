@@ -619,6 +619,7 @@ const normalizeStringExtra = (text: string, ids?: SceneIds, field?: string): str
   value = value.replace(uuidPattern, (token) => (ids ? opaqueLabel(ids, token) : '<uuid>'));
   value = value.replace(integrateTempPattern, 'oc-integrate-<tmp>');
   value = value.replace(embeddedIsoPattern, calmIso);
+  value = value.replace(/<br> &nbsp; &nbsp;at [^<]*(?=<br>|<\/pre>)/g, '');
   return ids ? value.replace(loopbackPortPattern, '$1:<port>') : value;
 };
 const normalizeJsonExtra = (value: Json, ids?: SceneIds, field?: string): Json => {

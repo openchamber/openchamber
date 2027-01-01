@@ -135,9 +135,40 @@ priv fn refs_dispatch(p: std.ffi.MutPtr<u8>, cmd: ocgitrefs.Command, ctx: ocgitr
     extra.with { mut items => refs_run(p, cmd, ctx, config, meta, pages, deadline, mut items) }
 }
 
+priv fn refs_js_string(value: std.json.Value) -> str {
+    if value.is_null() { return "" }
+    if value.as_str() is .Some(text) { return text.clone() }
+    if value.as_bool() is .Some(flag) { return if flag { "true" } else { "" } }
+    if value.as_f64() is .Some(number) { return if number == 0.0 { "" } else { value.encode() } }
+    value.encode()
+}
+
 priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access, home: str, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64) -> http.Response
     needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    if meta.route_id == 391 {
+        let remote = refs_js_string(body.get("remote") ?? .Null).trim()
+        if remote.is_empty() { return problem(400, "remote is required") }
+        if remote == "origin" { return problem(500, "Cannot remove origin remote") }
+        let reply = provide { std.mem.Arena } {
+            let value = std.ffi.CStr.from_str(home) ?? return problem(503, "Git process unavailable")
+            let p = IndexProcess.new(value) ?? return problem(503, "Git process unavailable")
+            let cmd = ocgitindex.Command { root: bound.root.clone(), args: ["remote","remove","--",remote.clone()], input: "", temporary: false }
+            let result = git_command(p, cmd, bound, config, meta, pages, deadline)
+            if IndexProcess.free(p) == 0 { return problem(500, "Git cleanup failed") }
+            match result {
+                .Some(output) => {
+                    if output.code == 0 { return json(200, r#"{"success":true}"#) }
+                    let message = if !output.err.is_empty() { output.err.clone() }
+                        else if !output.out.is_empty() { output.out.clone() }
+                        else { "Failed to remove remote" }
+                    problem(500, message)
+                },
+                .None => problem(500, "Failed to remove remote"),
+            }
+        }
+        return reply
+    }
     let op = refs_op(meta.route_id)
     let path = ocgitrefs.directory(op, config.root, body)
     let details = op is .IntegrateDetails || op is .CherryPickStatus
@@ -152,6 +183,20 @@ priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access,
         release_allowed: !config.managed && config.upstream == 0 && config.upstream_auth.is_empty() }
     let changed = problem(409, "Integration checkout changed")
     ctx.provenance_pin = refs_provenance(config,bound,.None) ?? return contributor_error()
+    if details {
+        let extra = std.sync.Mutex.new(Vec.new<RefTicket>())
+        defer { let _ = extra.into_inner() }
+        let reply = provide { std.mem.Arena } {
+            let value = std.ffi.CStr.from_str(home) ?? return changed
+            let p = IndexProcess.new(value) ?? return problem(503, "Git process unavailable")
+            let response = ocgitrefs.apply(ctx, op, body) { cmd =>
+                refs_dispatch(p, cmd, ctx, config, meta, pages, deadline, extra)
+            }
+            if IndexProcess.free(p) == 0 { return problem(500, "Git cleanup failed") }
+            move response
+        }
+        return repo_result(move reply)
+    }
     if meta.route_id >= 262 {
         if refs_stamp(bound).is_empty() || !repo_missing("$journal.pending") { return changed }
         if !config.git_destination.is_empty() {
@@ -186,8 +231,10 @@ priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access,
                 if op is .Run {
                     if !refs_temp_parent(home) { return problem(500, "Invalid temporary checkout") }
                     let (pid, nonce) = std.sys.Fs.temp_seed(journal)
-                    let suffix = if nonce.len() >= 6 { nonce[0..6].clone() }
-                        else if pid.len() >= 6 { pid[0..6].clone() } else { return changed }
+                    let pid_text = "${pid}"
+                    let nonce_text = "${nonce}"
+                    let suffix = if nonce_text.len() >= 6 { nonce_text[0..6].clone() }
+                        else if pid_text.len() >= 6 { pid_text[0..6].clone() } else { return changed }
                     ctx.scratch = "$temp_parent/oc-integrate-$suffix"
                     if !repo_missing(ctx.scratch) { return changed }
                 }
