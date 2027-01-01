@@ -240,7 +240,7 @@ priv fn browser_site(fields: http.ClientHeaders) -> bool {
     fields.get_all("referer").len() == 1 && (fields.get("referer") ?? "").starts_with("http://$host/")
 }
 
-priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool needs { occrypt.Crypto, std.sys.Fs } {
+priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str, near: bool = false) -> bool needs { occrypt.Crypto, std.sys.Fs } {
     let proxy_origin = pinned_proxy_origin(fields, config)
     let proxy = !proxy_origin.is_empty()
     if proxy && route == 33 && fields.get("origin") != .Some(proxy_origin.clone()) { return false }
@@ -291,8 +291,8 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
     // Git's helper and the plugins of this computer's OpenCode bring their own secrets. Their addresses ask for the same machine themselves.
     let helper = route == 404 || (config.limit_token.len() >= 32 && authorized(fields, config.limit_token))
     // The server's own token stays on this machine. Any other key is judged like everywhere else.
-    if !relay && !helper && (!config.foreground_host.is_empty() || (config.desktop_lan && desktop_address(host))) &&
-        (authorized(fields, config.token) || route == 1597) { return false }
+    if !relay && !helper && (network_bound(config) || (config.desktop_lan && desktop_address(host))) &&
+        ((authorized(fields, config.token) && !(near && !sc_forwarded(fields))) || route == 1597) { return false }
     // A preview page is sandboxed and has no origin. The grant in its address decides.
     if route == 1783 { return true }
     // Origin rules for WebSocket upgrades and writes live in admission.
@@ -359,7 +359,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     let .Some(fields) = request_headers(req) else { return .Reply(problem(400, "Invalid headers")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let upgrade = fields.get("upgrade").is_some() || fields.get("sec-websocket-key").is_some()
-    if !local(fields, config, req.route_id, path) {
+    if !local(fields, config, req.route_id, path, scope_state.near) {
         let host = fields.get("host") ?? ""
         if config.ui_password.is_empty() && !relay_proved(fields,config) && !sc_rebind_safe(host, config.lan_host) {
             let refusal = sc_host_refusal(host)

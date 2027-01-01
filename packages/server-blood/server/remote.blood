@@ -98,8 +98,7 @@ priv fn tunnel_host_from_url(url: str) -> str {
 }
 
 priv fn route_peer(pages: std.sync.Shared<std.sync.Mutex<Pages>>, conn: http.ConnId) -> str {
-    let peer = pages.with_mutex { mut p => peer_of(p.peers, conn) }
-    sc_peer_text(peer)
+    pages.with_mutex { mut p => peer_name(p.peers, conn) }
 }
 
 priv fn scope_state(pages: std.sync.Shared<std.sync.Mutex<Pages>>, fields: http.ClientHeaders, conn: http.ConnId) -> ScopeState needs { occrypt.Crypto, std.sys.Clock } {
@@ -132,7 +131,7 @@ priv fn scope_state(pages: std.sync.Shared<std.sync.Mutex<Pages>>, fields: http.
         }
         (url, host, session, ready, peer)
     }
-    let peer_text = sc_peer_text(peer)
+    let peer_text = route_peer(pages, conn)
     let scope = sc_scope(fields, peer_text, host.clone())
     let live_session = session && (scope is .Tunnel || scope is .UnknownPublic)
     ScopeState { scope, tunnel_host: host, tunnel_origin: if sc_url_origin(url) is .Some(parsed) { parsed.origin.clone() } else { "" }, tunnel_session: live_session, tunnel_digest: if live_session { digest } else { "" },

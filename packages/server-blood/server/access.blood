@@ -40,7 +40,7 @@ priv fn launch_environment() -> Vec<occapabilities.Variable> needs { std.sys.Env
 
 // A loopback proxy must overwrite both forwarded headers and preserve Origin.
 priv fn browser_proxy_allowed() -> bool needs { std.sys.Env } {
-    (std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND") ?? "127.0.0.1") == "127.0.0.1" &&
+    bind_loopback(std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND") ?? "127.0.0.1") &&
         std.sys.Env.var("OPENCHAMBER_DOCKER_BIND") != .Some("1") &&
         std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") != .Some("true")
 }
@@ -193,7 +193,8 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         server_id: std.sys.Env.var("OPENCHAMBER_LOCAL_SERVER_ID") ?? "",
         port,
         options,
-        dist: if !root.is_empty() && separate(dist, root) && separate(dist, temporary.path) &&
+        // An installation inside the project, as npx makes it, serves its own pages too.
+        dist: if !root.is_empty() && (kept || separate(dist, root)) && separate(dist, temporary.path) &&
             (if kept { durable_dist(dist) } else { dist.starts_with(temporary_prefix()) }) { dist } else { "" },
         classifier: if classifier <= 65535 && classifier != n && classifier != port.to_u64() { classifier.to_u16() } else { 0 },
         limit_token: std.sys.Env.var("OPENCHAMBER_AGENT_TOOL_TOKEN") ?? "",

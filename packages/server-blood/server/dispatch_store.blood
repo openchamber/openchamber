@@ -43,7 +43,7 @@ priv fn result_raw(dir: std.os.DirFd, name: str = RESULTS, limit: u64 = RESULT_L
     let st = fd.fstat() ?? return .None
     let meta = std.sys.stat_meta(st)
     if meta.kind != .File || meta.len == 0 || meta.len > limit || std.sys.stat_nlink(st) != 1 ||
-        !private_file(st) || !ocdirlock.owned(fd.borrow(), st, 0o077) { return .None }
+        !own_file(fd.borrow(), st) { return .None }
     let bytes = std.bytes.Bytes.zeroed(meta.len + 1)
     let n: u64 = 0
     while n <= meta.len {

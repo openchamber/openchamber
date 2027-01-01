@@ -87,7 +87,7 @@ for (const [name, text] of Object.entries({ empty: '', 'not JSON': '{"version":1
 }
 
 // What a home with umask 002, a restored copy or another system leaves behind.
-for (const [name, folders, plain] of [['folders readable by everybody', 0o755, 0o600], ['files readable by everybody', 0o700, 0o644], ['readable by everybody', 0o755, 0o644], ['open to the group', 0o775, 0o664]] as const) {
+for (const [name, folders, plain] of [['folders readable by everybody', 0o755, 0o600], ['files readable by everybody', 0o700, 0o644], ['files open to the group', 0o700, 0o664], ['readable by everybody', 0o755, 0o644], ['open to the group', 0o775, 0o664]] as const) {
   scene({ name: `profile, ${name}`, start: false, steps: async (run) => {
     run.rights('data', folders, plain);
     const up = await run.start();

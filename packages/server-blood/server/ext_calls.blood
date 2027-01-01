@@ -164,7 +164,7 @@ priv fn ext_own(config: Access, method: str, path: str, body: Option<std.json.Va
         sent = .Some(ext_bytes(value.encode()))
     }
     if !folder.is_empty() { headers.push(("x-opencode-directory", service_part(folder))) }
-    match ext_fetch(ExtFetch { url: "http://127.0.0.1:${config.port}$path", method: method.clone(), headers, body: sent, timeout_ms, limit: 50331648 }, || false) {
+    match ext_fetch(ExtFetch { url: "${own_url(config)}$path", method: method.clone(), headers, body: sent, timeout_ms, limit: 50331648 }, || false) {
         .Ok(got) => .Some((got.status, std.json.Value.parse_bytes(got.body.clone()) ?? .Null)),
         .Err(_) => .None,
     }

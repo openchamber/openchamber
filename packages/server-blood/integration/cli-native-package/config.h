@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <pwd.h>
 #include <stddef.h>
 #include <strings.h>
 
@@ -10,7 +11,8 @@ static const char *const local_keys[] = {
     "OPENCODE_BINARY", "OPENCODE_SKIP_START", "OPENCHAMBER_SKIP_OPENCODE_START",
     "NODE_BINARY", "OPENCHAMBER_NODE_BINARY", "OPENCHAMBER_BUN_BINARY",
     "OPENCHAMBER_GIT_BINARY", "OPENCHAMBER_WSL_BINARY",
-    "OPENCHAMBER_ACCOUNT_API_URL", "OPENCHAMBER_ACCOUNT_RELAY_URL"
+    "OPENCHAMBER_ACCOUNT_API_URL", "OPENCHAMBER_ACCOUNT_RELAY_URL",
+    "OPENCODE_HOST", "OPENCODE_HOSTNAME", "OPENCODE_PORT"
 };
 enum { key_count = sizeof local_keys / sizeof *local_keys };
 typedef struct {
@@ -55,9 +57,28 @@ static const char *saved_relay(const char *raw, char out[300]) {
     return out;
 }
 
+// As web: scheme, host and port. An address may carry credentials.
+static const char *saved_opencode(const char *raw, char out[300]) {
+    size_t n = trimmed(&raw);
+    const char *host = strstr(raw, "://");
+    if (!host || host + 3 >= raw + n) return NULL;
+    host += 3;
+    size_t scheme = (size_t)(host - raw), len = strcspn(host, "/?#\\");
+    if (len > n - scheme) len = n - scheme;
+    for (size_t i = len; i; --i) {
+        if (host[i - 1] != '@') continue;
+        host += i;
+        len -= i;
+        break;
+    }
+    if (!len || scheme + len >= 300) return NULL;
+    snprintf(out, 300, "%.*s%.*s", (int)scheme, raw, (int)len, host);
+    return out;
+}
+
 static void capture_local(LocalEnv *env) {
     size_t used = 0;
-    char relay[300];
+    char relay[300], opencode[300];
     const char *skip = getenv("OPENCODE_SKIP_START");
     for (unsigned i = 0; i < key_count; ++i) {
         const char *value = getenv(local_keys[i]);
@@ -65,6 +86,7 @@ static void capture_local(LocalEnv *env) {
             value = skip;
         if (value && !strcmp(local_keys[i], "OPENCHAMBER_ACCOUNT_RELAY_URL"))
             value = saved_relay(value, relay);
+        if (value && !strcmp(local_keys[i], "OPENCODE_HOST")) value = saved_opencode(value, opencode);
         if (!value) continue;
         size_t n = strlen(value) + 1;
         if (n > sizeof env->values - used) fail("Local launch settings too large");
@@ -110,6 +132,14 @@ static void write_local(FILE *out, const LocalEnv *env) {
     }
 }
 
+// Services without a login have no HOME. Node then asks the account database.
+static void home_folder(void) {
+    const char *home = getenv("HOME");
+    if (home && *home) return;
+    const struct passwd *user = getpwuid(geteuid());
+    if (!user || !user->pw_dir || setenv("HOME", user->pw_dir, 1)) fail("Cannot find the home directory");
+}
+
 // Resolve against the caller's cwd before validate_launch enters the project.
 // Collapse .. lexically, as path.resolve does, without following a final link.
 static void resolve_data_dir(void) {
@@ -140,12 +170,4 @@ static void resolve_data_dir(void) {
         strcpy(path + len, part);
     }
     if (setenv("OPENCHAMBER_DATA_DIR", path, 1)) fail("Cannot resolve data directory");
-}
-
-static void create_data_parents(char *path) {
-    for (char *sep = strchr(path + 1, '/'); sep; sep = strchr(sep + 1, '/')) {
-        *sep = 0;
-        if (mkdir(path, 0700) && errno != EEXIST) fail("Cannot create data directory");
-        *sep = '/';
-    }
 }
