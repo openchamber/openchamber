@@ -13,7 +13,7 @@ priv fn shell_pin(path: str) -> Option<(str,str)> needs { ImageData } {
 // different bytes. A shell request never enters the local call dispatcher.
 priv fn shell_read(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ImageData, TunnelIO, std.sys.Clock, std.sys.Random, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    needs { occrypt.Crypto, ImageData, TunnelIO, std.sys.Clock, std.sys.Random, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
     let fields = request_headers(req) ?? return problem(400,"Invalid headers")
     let check = remote_head(req,fields,config,pages)
     if check.status != 200 { return check }

@@ -173,12 +173,12 @@ priv fn builtin_storage(doc: std.json.Value, id: str) -> str {
 // Web gives every listed extension a storage identity on the first read. A
 // failed write leaves the row without one and the list still answers.
 priv fn builtin_identities(config: Access, image: BuiltinImage, store: BuiltinStore) -> Option<BuiltinStore>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Random } {
     let doc = store.doc.clone()
     let changed = false
     for item in image.packages {
         if !builtin_storage(doc, item.id).is_empty() { continue }
-        let hex = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(32) ?? return .Some(store.clone())))
+        let hex = std.enc.hex_32(occrypt.sha256(std.sys.Random.bytes(32) ?? return .Some(store.clone())))
         let uuid = "${hex[0..8]}-${hex[8..12]}-4${hex[13..16]}-8${hex[17..20]}-${hex[20..32]}"
         doc = builtin_put(doc, "storageIds", item.id, .Some(.Str(uuid)))
         changed = true
@@ -200,7 +200,7 @@ priv fn builtin_row(item: BuiltinPackage, doc: std.json.Value) -> std.json.Value
 
 // Calls arrive with the ticket mutex held, so a read and its write are one step.
 priv layer BuiltinHost(config: Access, base: str, image: BuiltinImage): GuestHost
-    needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Random } {
     fn snapshot(_profile: str, id: str) -> Option<GuestSnapshot> {
         let store = builtin_identities(config, image, builtin_store(config)?)?
         let guest: Option<ocguest.Guest> = .None
@@ -267,7 +267,7 @@ priv layer BuiltinHost(config: Access, base: str, image: BuiltinImage): GuestHos
 
 priv fn builtin_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: BuiltinOwner) -> http.Response
-    needs { ImageData, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, ImageData, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     // These need a service or a synced install, and no built-in here has one.
     if meta.route_id == 344 { return json(200, r#"{"pending":[]}"#) }
     if meta.route_id == 361 { return json(200, r#"{"marks":[]}"#) }

@@ -107,7 +107,7 @@ priv struct ExtShare { plugins: Vec<std.json.Value> = [], skills: Vec<str> = [] 
 priv fn ext_gives(guest: std.json.Value, capability: str) -> bool { ocext.enabled(guest) && ocext.approved(guest) && ocext.granted(guest).contains(capability) }
 
 priv fn ext_share(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, launching: bool = false) -> ExtShare
-    needs { FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let out = ExtShare {}
     if !ext_open(config) { return out }
     provide { ExtHost(config, pages, config.extensions.env), ExtTool, std.sys.Env.Fixed(config.extensions.env.clone()) } {
@@ -156,7 +156,7 @@ priv fn ext_share(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 // Brings the file OpenCode reads in line with the extensions of now. OpenCode is told once more after a while: it may
 // have looked while the package was still being written.
 priv fn ext_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, options: bool = false) -> bool
-    needs { FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let share = ext_share(config, pages)
     if bridge_delivery(config, pages) != "file" { return false }
     let before = agent_file("${config.profile.path}/$SWITCH_CONFIG")
@@ -218,7 +218,7 @@ priv fn ext_plugins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 }
 
 priv fn ext_plugin_route(route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> http.Response
-    needs { ocext.Host, http.Client, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, ocext.Host, http.Client, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let wrong = match route { 364 => "Failed to read OpenCode plugin options", _ => "Failed to update OpenCode plugin options" }
     let .Some(guest) = ext_find(config, pages, id) else { return if route == 373 { ext_plugin_unwritten("") } else { ext_failed(wrong) } }
     if guest.is_null() { return problem(404, "not-found") }
@@ -275,7 +275,7 @@ priv fn ext_plugin_listed(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 
 // The same options, asked by the service of the extension.
 priv fn ext_plugin_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, write: bool, input: std.json.Value) -> ExtSaid
-    needs { ocext.Host, http.Client, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, ocext.Host, http.Client, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let file = ext_options_file(config)
     let id = ocext.text(guest, "id")
     provide { ExtTool, std.sys.Env.Fixed(config.extensions.env.clone()) } {
@@ -300,7 +300,7 @@ priv fn ext_plugin_call(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 
 // Before the first start, when nothing of the running server exists yet.
 priv fn ext_first_share(config: Access) -> ExtShare
-    needs { FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let pages = std.sync.Shared.new_mutex(pages_new())
     defer pages.release_mutex()
     ext_share(config, pages, true)

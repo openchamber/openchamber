@@ -17,7 +17,7 @@ priv fn public_origin_opens(config: Access, origin: str) -> bool needs { std.sys
 }
 
 test "saved public origin feeds proxy access live and keeps its guards" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("oc-public-origin")?
         defer tmp.close_quiet()
         let path = tmp.path()
@@ -229,7 +229,7 @@ test "passkeys use the admitted reverse proxy origin and keep direct origins" {
 }
 
 test "unconfigured forwarded host follows the old request origin rules" {
-    provide { std.sys.Host, std.os.Libc, ocpasskey.Native, ocuisecret.Native } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, ocpasskey.Native, ocuisecret.Native } {
         let tmp = std.r#test.TempDir.with_prefix("oc-forwarded-origin")?
         defer tmp.close_quiet()
         let path = tmp.path()

@@ -3,7 +3,7 @@ namespace server
 priv const STATUS_PATH: str = "/api/sessions/status?origin=own"
 
 priv layer StatusApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Get,"/api/sessions/status",58)? }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict { key_verdict(req,config) }
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {

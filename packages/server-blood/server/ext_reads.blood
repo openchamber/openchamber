@@ -32,7 +32,7 @@ priv fn ext_listed_read(path: str) -> bool {
 }
 
 // None when the bearer belongs to a running service.
-priv fn ext_read_refusal(pages: std.sync.Shared<std.sync.Mutex<Pages>>, req: http.Request) -> Option<http.Response> {
+priv fn ext_read_refusal(pages: std.sync.Shared<std.sync.Mutex<Pages>>, req: http.Request) -> Option<http.Response> needs { occrypt.Crypto } {
     let given = req.header("authorization") ?? ""
     let token = if given.starts_with("Bearer ") { given[7..given.len()].clone() } else { "" }
     let known = req.header("origin").is_none() && !token.is_empty() && pages.with_mutex { mut p =>
@@ -47,7 +47,7 @@ priv fn ext_reader(guest: std.json.Value) -> bool { ocext.strings(ocext.field(oc
 priv fn ext_reads(guest: Option<std.json.Value>) -> bool { if guest is .Some(row) { ext_reader(row) && ocext.granted(row).contains("opencode") } else { false } }
 
 priv fn ext_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, req: http.Request, conn: u64) -> http.Outcome
-    needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let bearer = ext_call_bearer(req)
     let id = pages.with_mutex { mut p => p.extensions.services.by_token(bearer) }
     if id.is_empty() || !ext_reads(ext_active(config, pages, id)) { return .Reply(ext_read_over()) }
@@ -101,7 +101,7 @@ priv fn ext_short_list(value: std.json.Value) -> std.json.Value {
 }
 
 // The next piece of the event stream. It ends with the service and with the size one answer may have.
-priv fn ext_read_piece(pages: std.sync.Shared<std.sync.Mutex<Pages>>, conn: u64, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep {
+priv fn ext_read_piece(pages: std.sync.Shared<std.sync.Mutex<Pages>>, conn: u64, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep needs { occrypt.Crypto } {
     let size = chunk.len()
     let fine = pages.with_mutex { mut p =>
         let (token, sent) = p.extensions.services.piped.lookup(conn) ?? return false

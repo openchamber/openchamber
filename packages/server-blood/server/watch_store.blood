@@ -133,7 +133,7 @@ priv layer WatchRead(config: Access, meta: http.RequestMeta, pages: std.sync.Sha
 }
 
 priv fn watch_http(req: http.Request, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { WatchStore, http.Client, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    -> http.Response needs { occrypt.Crypto, WatchStore, http.Client, std.sys.Fs, std.sys.Clock, std.os.Libc } {
     let id = req.param(0) ?? ""
     let denied = problem(403, "Watch not authorized")
     if !safe_id(id) || !id.starts_with("ses_") || id.len() <= 4 || (!config.watch_owner.is_empty() && config.watch_owner != id) ||

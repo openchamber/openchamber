@@ -145,7 +145,7 @@ priv fn options_guest() -> std.json.Value {
 priv fn account_json(raw: str) -> std.json.Value { json(raw) }
 
 test "client credentials, PKCE start, callback page, stored tokens, and disconnect" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -212,7 +212,7 @@ test "client credentials, PKCE start, callback page, stored tokens, and disconne
 }
 
 test "client secret belongs to one client id and one set of endpoints" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -285,7 +285,7 @@ priv fn texts_header(ask: std.json.Value, name: str) -> str {
 }
 
 test "callback falls back to a JSON token body and rejects endpoint moves" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -323,7 +323,7 @@ test "callback falls back to a JSON token body and rejects endpoint moves" {
 }
 
 test "host integrations read accounts, sign in, and disconnect through Wire.host" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -542,7 +542,7 @@ test "auth store formats, blank files, corrupt stores, forget and drop" {
 }
 
 test "callback error descriptions drop pending state and escape the page" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocextauth")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""

@@ -4,7 +4,7 @@ namespace octrackerhost
 // must be resolved against the live, approved catalog by the service owner.
 pub fn dispatch(registry: octrackers.Registry, req: octrackers.Request,
     mut state: oclinear.State, send: oclinear.Request -> oclinear.Response,
-    extension: octrackers.Call -> octrackers.Outcome) -> Option<octrackers.Reply> {
+    extension: octrackers.Call -> octrackers.Outcome) -> Option<octrackers.Reply> needs { occrypt.Crypto } {
     match octrackers.prepare(registry, req) {
         .Outside => .None,
         .Done(reply) => .Some(reply),

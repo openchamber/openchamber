@@ -13,7 +13,7 @@ priv fn node_wait(req: http.Request) -> bool {
 // The worker runs after admission. Check a machine's token again before it
 // reads or stops anything.
 priv fn paired_wait_ended(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = req.header("authorization") ?? return false
     auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) &&
         device_key(auth,config,relayed(req,config)).is_none() && hub(req,config).is_none()

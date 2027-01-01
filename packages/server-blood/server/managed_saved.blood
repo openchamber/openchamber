@@ -44,7 +44,7 @@ priv layer PairedFlows(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>
 
 priv fn paired_flow_request(req:http.Request,meta:http.RequestMeta,config:Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { PairedFlowPermit, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, PairedFlowPermit, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let denied = problem(403,"Workflow access denied")
     if !ACCOUNT_IMAGE || config.supervised.is_none() || config.server_id == "" ||
         !PairedFlowPermit.current() || flow_guard(meta,config,pages).is_some() { return denied }

@@ -24,6 +24,7 @@ cp -R "$stage"/{include,isolated.sh,profile-guard.mjs,live-noexec.c.in} "$tree/"
 cp -R "$stage/.blood/pkgs" "$tree/.blood/"
 cp -R "$stage/.blood/pkgs" "$root/receipts"
 cp "$cache"/.{git,tag,ws}-* "$root/receipts/"
+bash "$here/../awslc.sh" "$root/receipts" macos-arm64
 cp -R "$image"/{dist,data,packages/server-blood/node_modules,server/built-in-extensions} "$tree/"
 cp "$here/mac.sh" "$root/"
 cd "$tree"

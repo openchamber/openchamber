@@ -69,7 +69,7 @@ priv fn local_share_announce(config:Access,queue:std.sync.Shared<std.sync.Mutex<
 
 priv fn local_share_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { ocrepo.Native, DispatchGate,LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock } {
+    needs { occrypt.Crypto, ocrepo.Native, DispatchGate,LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock } {
     let event = ""
     defer { if !event.is_empty() { local_page_events(pages,[event.trim()]) } }
     let pending = page_pending(config,.Null,mut event)
@@ -98,7 +98,7 @@ priv fn local_share_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
 
 priv fn local_share_loop(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,answers:std.sync.Mutex<AnswerOwner>,stop:std.sync.Channel<u8>)
-    needs { ocrepo.Native, LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock,std.sys.Random } {
+    needs { occrypt.Crypto, ocrepo.Native, LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock,std.sys.Random } {
     if !local_answer_listener(config) { return }
     let access = config.clone()
     let .Some((pin,generation)) = answers.with({ mut owner => owner.writer.clone() }) else { return }

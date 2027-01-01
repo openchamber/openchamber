@@ -1,1 +1,1 @@
-Package { name: "ocbrowser", deps: [Dep { name: "ocdirlock", allow_ffi: true }, Dep { name: "occaller" }] }
+Package { name: "ocbrowser", deps: [Dep { name: "ocdirlock", allow_ffi: true }, Dep { name: "occaller", allow_ffi: true }] }

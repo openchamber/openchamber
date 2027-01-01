@@ -1,0 +1,220 @@
+// Bindings to shim.c, forked from pkg/tls/awslc of Blood 0.0.29 (MIT, see LICENSE). Every
+// operation is private: callers reach them only through [[Live]].
+namespace octls
+
+priv const STATUS_OK: i32 = 0
+priv const STATUS_NEED_MORE: i32 = 1
+priv const STATUS_ESTABLISHED: i32 = 2
+priv const STATUS_DATA: i32 = 3
+priv const STATUS_HANDLED: i32 = 4
+priv const STATUS_PEER_CLOSED: i32 = 5
+priv const STATUS_SHUTDOWN_SENT: i32 = 6
+
+priv const STATUS_ERR_BUF_TOO_SMALL: i32 = -6
+
+priv const NAME_KIND_DNS: u32 = 0
+priv const NAME_KIND_IP4: u32 = 1
+priv const NAME_KIND_IP6: u32 = 2
+
+priv const ERR_KIND_CERT: u32 = 1
+priv const ERR_KIND_ALERT: u32 = 2
+priv const ERR_KIND_PROTOCOL: u32 = 3
+priv const ERR_KIND_TRUNCATED: u32 = 4
+
+priv const PHASE_CLIENT_HELLO: u32 = 0
+priv const PHASE_SERVER_HELLO: u32 = 1
+priv const PHASE_ENCRYPTED_EXTENSIONS: u32 = 2
+priv const PHASE_CERTIFICATE: u32 = 3
+priv const PHASE_CERTIFICATE_VERIFY: u32 = 4
+priv const PHASE_FINISHED: u32 = 5
+priv const PHASE_CONNECTED: u32 = 6
+
+priv const CERT_BAD_ENCODING: u32 = 0
+priv const CERT_NOT_VERSION3: u32 = 1
+priv const CERT_UNSUPPORTED_KEY: u32 = 2
+priv const CERT_UNSUPPORTED_SIGNATURE: u32 = 3
+priv const CERT_BAD_SIGNATURE: u32 = 4
+priv const CERT_NOT_YET_VALID: u32 = 5
+priv const CERT_EXPIRED: u32 = 6
+priv const CERT_UNKNOWN_ISSUER: u32 = 7
+priv const CERT_NOT_CA: u32 = 8
+priv const CERT_CA_AS_LEAF: u32 = 9
+priv const CERT_PATH_LEN_EXCEEDED: u32 = 10
+priv const CERT_CHAIN_TOO_DEEP: u32 = 11
+priv const CERT_KEY_USAGE: u32 = 12
+priv const CERT_EXTENDED_KEY_USAGE: u32 = 13
+priv const CERT_UNKNOWN_CRITICAL_EXT: u32 = 14
+priv const CERT_NAME_MISMATCH: u32 = 15
+priv const CERT_NAME_CONSTRAINTS: u32 = 16
+
+priv const RULE_BAD_RECORD: u32 = 0
+priv const RULE_RECORD_OVERFLOW: u32 = 1
+priv const RULE_BAD_RECORD_MAC: u32 = 2
+priv const RULE_SEQ_OVERFLOW: u32 = 3
+priv const RULE_UNEXPECTED_MESSAGE: u32 = 4
+priv const RULE_DECODE: u32 = 5
+priv const RULE_ILLEGAL_PARAMETER: u32 = 6
+priv const RULE_VERSION_DOWNGRADE: u32 = 7
+priv const RULE_UNSUPPORTED_EXTENSION: u32 = 8
+priv const RULE_MISSING_EXTENSION: u32 = 9
+priv const RULE_NO_APPLICATION_PROTOCOL: u32 = 10
+priv const RULE_NO_COMMON_SUITE: u32 = 11
+priv const RULE_NO_COMMON_SIGNATURE: u32 = 12
+priv const RULE_NO_COMMON_GROUP: u32 = 13
+priv const RULE_BAD_KEY_SHARE: u32 = 14
+priv const RULE_BAD_SIGNATURE_SCHEME: u32 = 15
+priv const RULE_BAD_CERTIFICATE_VERIFY: u32 = 16
+priv const RULE_BAD_FINISHED: u32 = 17
+priv const RULE_CHAIN_TOO_LARGE: u32 = 18
+priv const RULE_RENEGOTIATION: u32 = 19
+priv const RULE_BAD_CHANGE_CIPHER_SPEC: u32 = 20
+priv const RULE_INTERNAL_ERROR: u32 = 21
+priv const RULE_UNRECOGNIZED_NAME: u32 = 22
+
+/// Opaque non-null handle to a native `octls_ctx *`.
+@derive(Copy)
+@repr(transparent)
+priv struct CtxHandle {
+    priv raw: u64,
+}
+
+/// Opaque non-null handle to a native `octls_conn *`.
+@derive(Copy)
+@repr(transparent)
+priv struct ConnHandle {
+    priv raw: u64,
+}
+
+@derive(Copy)
+@repr(C)
+priv struct RawError {
+    priv kind: u32,
+    priv code: u32,
+    priv phase: u32,
+    priv depth: u32,
+}
+
+@derive(Copy)
+@repr(C)
+priv struct RawStepOut {
+    priv consumed: u64,
+    priv tx_pending: u64,
+    priv not_after: i64,
+    priv verified_count: u32,
+    priv chain_len: u32,
+    priv suite_code: u16,
+    priv group_code: u16,
+    priv scheme_code: u16,
+    priv alpn_len: u16,
+}
+
+@derive(Copy)
+@repr(C)
+priv struct RawOpenOut {
+    priv consumed: u64,
+    priv plain_len: u64,
+    priv tx_pending: u64,
+    priv has_pending: u32,
+    priv peer_closed: u32,
+}
+
+priv fn empty_error() -> RawError {
+    RawError { kind: 0, code: 0, phase: 0, depth: 0 }
+}
+
+priv fn empty_step_out() -> RawStepOut {
+    RawStepOut {
+        consumed: 0,
+        tx_pending: 0,
+        not_after: 0,
+        verified_count: 0,
+        chain_len: 0,
+        suite_code: 0,
+        group_code: 0,
+        scheme_code: 0,
+        alpn_len: 0,
+    }
+}
+
+priv fn empty_open_out() -> RawOpenOut {
+    RawOpenOut { consumed: 0, plain_len: 0, tx_pending: 0, has_pending: 0, peer_closed: 0 }
+}
+
+pub shareable extern service Sys {
+    priv fn ctx_new() -> Option<CtxHandle> = "octls_ctx_new"
+
+    priv fn ctx_free(ctx: CtxHandle) = "octls_ctx_free"
+
+    priv fn conn_new(
+        ctx: CtxHandle,
+        name_kind: u32,
+        name: [u8],
+        alpn_wire: [u8],
+        sig_codes: [u16],
+        group_codes: [u16],
+        now_secs: i64,
+        mut err: RawError,
+    ) -> Option<ConnHandle> = "octls_conn_new"
+
+    priv fn conn_add_anchor(
+        conn: ConnHandle,
+        der: [u8],
+        mut err: RawError,
+    ) -> i32 = "octls_conn_add_anchor"
+
+    priv fn keep_root(der: [u8]) -> i32 = "octls_keep_root"
+
+    priv fn conn_add_kept(conn: ConnHandle) -> i32 = "octls_conn_add_kept"
+
+    priv fn conn_step(
+        conn: ConnHandle,
+        rec: [u8],
+        mut alpn_out: [u8],
+        mut out: RawStepOut,
+        mut err: RawError,
+    ) -> i32 = "octls_conn_step"
+
+    priv fn conn_chain_cert(
+        conn: ConnHandle,
+        index: u32,
+        mut out: [u8],
+        mut need_len: u64,
+    ) -> i32 = "octls_conn_chain_cert"
+
+    priv fn conn_open_record(
+        conn: ConnHandle,
+        rec: [u8],
+        mut plain_out: [u8],
+        mut out: RawOpenOut,
+        mut err: RawError,
+    ) -> i32 = "octls_conn_open_record"
+
+    priv fn conn_seal_pair(
+        conn: ConnHandle,
+        head: [u8],
+        body: [u8],
+        mut tx_pending: u64,
+        mut err: RawError,
+    ) -> i32 = "octls_conn_seal_pair"
+
+    priv fn conn_update_keys(
+        conn: ConnHandle,
+        request: u32,
+        mut tx_pending: u64,
+        mut err: RawError,
+    ) -> i32 = "octls_conn_update_keys"
+
+    priv fn conn_take_tx(
+        conn: ConnHandle,
+        mut out: [u8],
+        mut read_out: u64,
+        mut rem_out: u64,
+    ) -> i32 = "octls_conn_take_tx"
+
+    priv fn conn_shutdown(
+        conn: ConnHandle,
+        mut tx_pending: u64,
+    ) -> i32 = "octls_conn_shutdown"
+
+    priv fn conn_free(conn: ConnHandle) = "octls_conn_free"
+}

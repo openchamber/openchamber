@@ -2,7 +2,7 @@ namespace server
 
 // Real HTTP bytes through the real admission, folder rule and handlers.
 priv layer GitRoutesApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, person: str): http.App
-    needs { IndexProcess, http.Client, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, IndexProcess, http.Client, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/git/blame", 89)?
     }

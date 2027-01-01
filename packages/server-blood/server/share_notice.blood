@@ -30,7 +30,7 @@ priv fn page_answer_client(req: http.Request, fields: http.ClientHeaders) -> boo
 }
 
 priv fn page_answer_read_request(config: Access, req: http.Request, mut batch: PageAnswers) -> http.Response
-    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc,
+    needs { occrypt.Crypto, LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc,
         ocunlockedsource.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Clock } {
     let fields = request_headers(req) ?? return problem(400,"Invalid headers")
     let session = req.param(0) ?? ""

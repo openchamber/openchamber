@@ -140,8 +140,8 @@ priv fn scm_browser_reader(req: http.Request, meta: http.RequestMeta, config: Ac
 
 priv fn sa_http(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative, http.Client,
-        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Env, std.sys.Process } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative, http.Client,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Env, std.sys.Process } {
     let list = (req.route_id == 680 || req.route_id == 681) && req.query().len == 0
     let status = req.route_id == 685 && config.scm_identity.is_empty()
     let public_read = (list || status) && req.method() == .Get && !config.scm_fixture && scm_browser_reader(req,meta,config,pages)
@@ -193,7 +193,7 @@ priv fn sa_http(req: http.Request, meta: http.RequestMeta, config: Access,
             if key == "instance" && value.starts_with("http://127.0.0.1:") &&
                 sa_origin(req.param(0) ?? "",value,config.port.to_u64(),config.upstream.to_u64()).is_some() { local = true }
         }
-        let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+        let reply = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
             pat_request(req,meta,config,pages,dir,pin)
         }
         if !repo_live(config,meta,pages) || !writer_dir(config,dir) ||

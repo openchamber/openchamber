@@ -2,26 +2,64 @@ namespace server
 
 // Every address is listed on its own: what the pages do not know goes on to
 // OpenCode. Addresses of one kind share an ID, page_step tells them apart.
-// The paired router keeps the same addresses under IDs of its own.
-priv fn local_page_routes(mut b: http.RouterBuilder, first: u32 = 601) fails { http.RouteConflict } {
+priv fn local_page_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
-    let received = "/api/openchamber/received-pages"
-    b.add(http.Method.Get, received, first, named_read(read))?
-    b.add(http.Method.Post, received, first + 1, named_body(WEB_WIRE))?
-    for path in ["/config", "/{id}", "/{id}/document"] { b.add(http.Method.Get, "$received$path", first + 2, named_read(read))? }
-    for step in ["archive", "status", "open", "answer"] { b.add(http.Method.Post, "$received/{id}/$step", first + 3, named_body(WEB_WIRE))? }
-    for path in ["sent", "waiting"] { b.add(http.Method.Get, "/api/openchamber/share-pages/$path", first + 4, named_read(read))? }
-    let group = "/api/openchamber/sessions/{session}/share-pages/{call}"
-    for path in ["", "/preview"] { b.add(http.Method.Get, "$group$path", first + 5, named_read(read))? }
-    for step in ["archive", "document", "send"] { b.add(http.Method.Post, "$group/$step", first + 6, named_body(WEB_WIRE))? }
-    for step in ["cancel", "dismiss", "resend", "contact"] {
-        b.add(http.Method.Post, "$group/recipients/{recipient}/$step", first + 6, named_body(WEB_WIRE))?
-    }
-    for id in first..first + 7 {
-        b.take_any_tail(id)
-        b.share_id(id)
-    }
-    if first != 601 { return }
+    b.add(http.Method.Get, "/api/openchamber/received-pages", 601, named_read(read))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages", 602, named_body(WEB_WIRE))?
+    b.add(http.Method.Get, "/api/openchamber/received-pages/config", 603, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/received-pages/{id}", 603, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/received-pages/{id}/document", 603, named_read(read))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages/{id}/archive", 604, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages/{id}/status", 604, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages/{id}/open", 604, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages/{id}/answer", 604, named_body(WEB_WIRE))?
+    b.add(http.Method.Get, "/api/openchamber/share-pages/sent", 605, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/share-pages/waiting", 605, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/sessions/{session}/share-pages/{call}", 606, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/sessions/{session}/share-pages/{call}/preview", 606, named_read(read))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/archive", 607, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/document", 607, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/send", 607, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/recipients/{recipient}/cancel", 607, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/recipients/{recipient}/dismiss", 607, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/recipients/{recipient}/resend", 607, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/recipients/{recipient}/contact", 607, named_body(WEB_WIRE))?
     b.add(http.Method.Post, "/api/openchamber/share-pages/walkthrough", 608, named_body(WEB_WIRE))?
-    b.take_any_tail(608)
+    b.share_id(603)
+    b.share_id(604)
+    b.share_id(605)
+    b.share_id(606)
+    b.share_id(607)
+    for id in [601u32, 602, 603, 604, 605, 606, 607, 608] { b.take_any_tail(id) }
+}
+
+// The paired router keeps the same addresses under IDs of its own.
+priv fn paired_page_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    b.add(http.Method.Get, "/api/openchamber/received-pages", 471, named_read(read))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages", 472, named_body(WEB_WIRE))?
+    b.add(http.Method.Get, "/api/openchamber/received-pages/config", 473, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/received-pages/{id}", 473, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/received-pages/{id}/document", 473, named_read(read))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages/{id}/archive", 474, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages/{id}/status", 474, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages/{id}/open", 474, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/received-pages/{id}/answer", 474, named_body(WEB_WIRE))?
+    b.add(http.Method.Get, "/api/openchamber/share-pages/sent", 475, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/share-pages/waiting", 475, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/sessions/{session}/share-pages/{call}", 476, named_read(read))?
+    b.add(http.Method.Get, "/api/openchamber/sessions/{session}/share-pages/{call}/preview", 476, named_read(read))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/archive", 477, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/document", 477, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/send", 477, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/recipients/{recipient}/cancel", 477, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/recipients/{recipient}/dismiss", 477, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/recipients/{recipient}/resend", 477, named_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{session}/share-pages/{call}/recipients/{recipient}/contact", 477, named_body(WEB_WIRE))?
+    b.share_id(473)
+    b.share_id(474)
+    b.share_id(475)
+    b.share_id(476)
+    b.share_id(477)
+    for id in [471u32, 472, 473, 474, 475, 476, 477] { b.take_any_tail(id) }
 }

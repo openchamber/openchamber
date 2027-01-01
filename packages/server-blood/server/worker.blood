@@ -38,7 +38,7 @@ priv fn settings_reader(config: Access) -> std.sync.Mutex<ocsettings.Reader> {
 // A worker can sit in the queue or wait on upstream across a logout. Check
 // both boundaries, including for handlers that do not paginate or retry.
 priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access): http.WorkerHandler
-    needs { GuestWait, ocrepo.Native, ocpairing.Native, MoveWriters, http.Client, http.WorkerHandler, std.sys.Clock, ImageData, TunnelIO, std.sys.Fs, occapabilities.Idna, std.os.Libc, std.sys.Random } {
+    needs { occrypt.Crypto, GuestWait, ocrepo.Native, ocpairing.Native, MoveWriters, http.Client, http.WorkerHandler, std.sys.Clock, ImageData, TunnelIO, std.sys.Fs, occapabilities.Idna, std.os.Libc, std.sys.Random } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         if !pages.with_mutex({ mut p => host_enter(mut p.admission) }) { return .Reply(problem(503, "Server stopping")) }
         defer pages.with_mutex { mut p => host_leave(mut p.admission) }
@@ -84,7 +84,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>,
     search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, linear_config: str, scm_env: std.sys.EnvMap): http.WorkerHandler needs {  std.sys.Stdio, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO, octhemes.Transport, http.SseHub, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, WatchStore, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, tls.Tls } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, linear_config: str, scm_env: std.sys.EnvMap): http.WorkerHandler needs { occrypt.Crypto,  std.sys.Stdio, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO, octhemes.Transport, http.SseHub, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, WatchStore, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, tls.Tls } {
     let flows: std.sync.Mutex<FlowOwner> = std.sync.Mutex.new(FlowOwner {})
     let models: std.sync.Mutex<ModelsCache> = std.sync.Mutex.new(ModelsCache {})
     let models_turn: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
@@ -253,7 +253,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         }
         if meta.route_id == 608 {
             if !call_live(pages,meta) { return .Abort }
-            provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                 return .Reply(publication_http(mut req,config,pages))
             }
         }
@@ -335,7 +335,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
                 let current = config.clone()
                 if !owner.config_pin.is_empty() { current.git_live.pin = owner.config_pin.clone() }
                 // A gh binding verifies the selected login against the forge, not the local Core.
-                provide { tls.Unaudited, std.sys.Env.Fixed(scm_env.clone()), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+                provide { std.sys.Env.Fixed(scm_env.clone()), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
                     repo.with { mut _state =>
                         http.Outcome.Reply(sb_http(req, meta, current, pages, mut owner.config_pin, paired_read))
                     }
@@ -490,7 +490,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             }
         }
         if meta.route_id == 2622 {
-            provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                 return .Reply(system_probe(req))
             }
         }
@@ -725,7 +725,7 @@ priv fn guest_policy(config: Access) -> bool needs { occapabilities.Idna, std.sy
 
 priv layer GuestWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     guests: std.sync.Mutex<GuestOwner>, db: std.sync.Mutex<Vec<ocservicehost.Host>>): http.WorkerHandler
-    needs { ActionWire, http.Client, http.WorkerHandler, GuestHost, ServiceHost, occapabilities.Idna, std.sys.Process, std.sys.Fs,
+    needs { occrypt.Crypto, ActionWire, http.Client, http.WorkerHandler, GuestHost, ServiceHost, occapabilities.Idna, std.sys.Process, std.sys.Fs,
         std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let services: std.sync.Mutex<ServiceOwner> = std.sync.Mutex.new(ServiceOwner {})
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {

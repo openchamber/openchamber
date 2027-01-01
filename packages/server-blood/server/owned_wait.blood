@@ -134,7 +134,7 @@ priv fn waits_open(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedH
 }
 
 priv fn owned_wait_http(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, req: http.Request) -> http.Response
-    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, OwnedDispatchContext } {
+    needs { occrypt.Crypto, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, OwnedDispatchContext } {
     let op: ocwait.Op = match req.route_id {
         310 => .GetWaits, 311 => .DeleteWaits, 312 => .GetPulls, 313 => .DeletePulls,
         _ => return problem(404, "Not found"),
@@ -196,7 +196,7 @@ priv layer AlarmPermit(config:Access,permit:Permission): DispatchGate
 }
 
 priv fn owned_wait_tick(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, now: u64)
-    needs { ocorchestrator.Native, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { ocorchestrator.Native, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     let items: Vec<ocwait.Pending> = writer.with_mutex { mut host =>
         if host.waits.is_empty() || host.waits[0].broken { return [] }
         host.waits[0].journal.pending()

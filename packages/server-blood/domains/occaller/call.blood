@@ -214,10 +214,10 @@ priv fn control(node: bool, access: Access, body: std.json.Value, input: std.jso
     .Ok(Call { caller, action, input: input.clone(), directory: text(body, "contextDirectory") })
 }
 
-pub fn admit(route: Route, access: Access, body: str) -> Result<Call, Reply> {
+pub fn admit(route: Route, access: Access, body: str) -> Result<Call, Reply> needs { occrypt.Crypto } {
     if route is .Agent {
         if !(access.authority is .Plugin(_)) || !access.same_machine || access.child_token.is_empty()
-            || !std.crypto.ct_eq(trim(access.authorization), "Bearer ${access.child_token}") {
+            || !occrypt.same(trim(access.authorization), "Bearer ${access.child_token}") {
             return refuse(401, "Unauthorized", "")
         }
     } else {

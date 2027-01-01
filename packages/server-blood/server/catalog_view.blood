@@ -60,7 +60,7 @@ priv fn catalog_view_target(req: http.Request) -> Option<str> {
 }
 
 priv fn catalog_view_read(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    -> http.Response needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     let access = call_access(req, config)
     if access.authority is .Denied { return problem(401, "Unauthorized") }

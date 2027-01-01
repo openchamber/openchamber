@@ -138,6 +138,8 @@ export LC_ALL=C TMPDIR=$work HOME=$work/home
 export XDG_CACHE_HOME="$oc_root/cache" BLOOD_STD_SNAPSHOT=0
 pkgs=$XDG_CACHE_HOME/$blood_cache
 mkdir -p "$HOME" "$pkgs"
+case $(uname -m) in aarch64) awslc=linux-arm64 ;; *) awslc=linux-x64 ;; esac
+bash "$here/awslc.sh" "$pkgs" "$awslc" "${OC_AWSLC:-$receipts}"
 for receipt in "$receipts"/.{git,tag,ws}-*; do
   if [[ -f $receipt ]]; then cp "$receipt" "$pkgs/"; fi
 done

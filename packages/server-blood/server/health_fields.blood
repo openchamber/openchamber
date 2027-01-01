@@ -274,7 +274,7 @@ priv fn health_summarize_start_error(message: str) -> Option<str> {
 }
 
 priv fn health_local_peer(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool
-    needs { std.sys.Clock } {
+    needs { occrypt.Crypto, std.sys.Clock } {
     if relayed(req, config) { return false }
     let .Some(fields) = request_headers(req) else { return false }
     for name in ["x-openchamber-relay-connection", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"] {

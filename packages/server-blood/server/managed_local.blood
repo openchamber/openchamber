@@ -114,7 +114,7 @@ priv fn managed_local_current(config:Access, local:Profile, id:u32) -> bool need
 
 priv fn managed_local_request(req:http.Request, meta:http.RequestMeta, config:Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>, mut host:OwnedHost, changed:std.sync.Shared<std.sync.Mutex<bool>>)
-    -> http.Response needs { ProjectFiles, ocskills.Names, ocruntimebinding.Wire, ocsessionmembership.Wire, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    -> http.Response needs { occrypt.Crypto, ProjectFiles, ocskills.Names, ocruntimebinding.Wire, ocsessionmembership.Wire, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     match req.route_id {
         1250 | 1251 | 1252 | 1253 | 1254 | 1255 | 1256 | 1257 | 1258 | 1259 | 1260 | 1261 | 1262 | 1263 | 1264 | 1265 | 1266 | 1267 | 1268 =>
             project_context_request(req,meta,config,pages),

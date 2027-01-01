@@ -5,7 +5,7 @@ priv const SATELLITE_CARRIED: str = "openchamber-carried-files.json"
 // A machine may start a session in a followed project, or in a folder inside
 // it. Nothing else opens here, see project_access.blood for other folders.
 priv fn satellite_admits(req: http.Request, config: Access) -> bool
-    needs { std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
     if !node_create(req) || !satellite_on(config) || config.upstream == 0 || !session_project_json(req) { return false }
     let folder = request_folder(req)
     // The new location can also stand in the body, which a worker reads.
@@ -23,7 +23,7 @@ priv layer SatelliteGate(meta: http.RequestMeta, pages: std.sync.Shared<std.sync
 
 // None hands the request to the ordinary route.
 priv fn satellite_create(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Outcome>
-    needs { occapabilities.Idna, ocpairing.Native, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random,
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random,
         std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if !node_create(req) || !satellite_on(config) || config.upstream == 0 { return .None }
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return .None
@@ -74,7 +74,7 @@ priv fn satellite_start(config: Access, meta: http.RequestMeta, pages: std.sync.
 // The same journal and marker as an ordinary worktree, so the rest of the
 // server recognizes the checkout.
 priv fn satellite_tree(source: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, commit: str) -> Option<str>
-    needs { IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let origin = repo_bind(source.root)?
     if origin.git_dir != origin.common_dir { return .None }
     let deadline = std.sys.Clock.now() + 60000000000
@@ -111,7 +111,7 @@ priv fn satellite_tree(source: Access, meta: http.RequestMeta, pages: std.sync.S
 }
 
 priv fn satellite_tree_command(run: TreeRun, source: Access, cmd: octree.Command) -> Option<octree.Output>
-    needs { DispatchGate, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, DispatchGate, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let tree = run.scope
     let co = tree_owned(tree, cmd.root)?
     if cmd.kind == "setup" {

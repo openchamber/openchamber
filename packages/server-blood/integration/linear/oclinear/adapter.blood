@@ -103,7 +103,7 @@ priv fn error_reply(status: u64, message: str, code: str) -> Reply {
     Reply { status, body: out.finish().encode() }
 }
 
-priv fn run(mut s: State, action: str, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+priv fn run(mut s: State, action: str, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply needs { occrypt.Crypto } fails { Failure } {
     match action {
         "auth.start" => start(mut s,input,generic,send)?,
         "auth.status" => status(mut s,generic,send)?,
@@ -123,7 +123,7 @@ priv fn run(mut s: State, action: str, input: std.json.Value, generic: bool, sen
     }
 }
 
-priv fn dispatch(mut s: State, action: str, input: str, generic: bool, send: Request -> Response) -> Reply {
+priv fn dispatch(mut s: State, action: str, input: str, generic: bool, send: Request -> Response) -> Reply needs { occrypt.Crypto } {
     let code = if generic { "INVALID" } else { "" }
     run(mut s,action,parse(input),generic,send) catch {
         Failure.Offline => offline(),
@@ -133,12 +133,12 @@ priv fn dispatch(mut s: State, action: str, input: str, generic: bool, send: Req
     }
 }
 
-pub fn tracker(mut s: State, action: str, input: str, send: Request -> Response) -> Reply {
+pub fn tracker(mut s: State, action: str, input: str, send: Request -> Response) -> Reply needs { occrypt.Crypto } {
     dispatch(mut s,action,input,true,send)
 }
 
 // GET input is a JSON object of first, decoded query parameters.
-pub fn route(mut s: State, method: str, path: str, input: str, send: Request -> Response) -> Option<Reply> {
+pub fn route(mut s: State, method: str, path: str, input: str, send: Request -> Response) -> Option<Reply> needs { occrypt.Crypto } {
     let action = match "$method $path" {
         "GET /linear/oauth/callback" => { return .Some(callback(mut s,parse(input),send)) },
         "GET /api/linear/auth/status" => "auth.status",

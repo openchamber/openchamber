@@ -26,10 +26,10 @@ pub struct Session {
     pub claim: Option<Claim> = .None,
 }
 
-pub fn matchesPassword(candidate: str, expected: str) -> bool needs { Native } {
+pub fn matchesPassword(candidate: str, expected: str) -> bool needs { occrypt.Crypto, Native } {
     let a = normalized(candidate) ?? return false
     let b = normalized(expected) ?? return false
-    std.crypto.ct_eq(a, b)
+    occrypt.same(a, b)
 }
 
 priv fn signature(key: str, message: str) -> str needs { Native } fails { Error } {
@@ -107,7 +107,7 @@ pub fn issueSession(profile: str, password: str, now: u64, lifetime: u64, expect
 }
 
 pub fn verifySession(profile: str, password: str, token: str, now: u64)
-    -> Session needs { Native, std.os.Libc } fails { Error, std.os.Errno } {
+    -> Session needs { occrypt.Crypto, Native, std.os.Libc } fails { Error, std.os.Errno } {
     if token.len() > 4096 { fail .Invalid }
     let parts = token.split(".")
     if parts.len() != 3 || parts[0] != "eyJhbGciOiJIUzI1NiJ9" || parts[2].len() != 43 { fail .Invalid }
@@ -115,7 +115,7 @@ pub fn verifySession(profile: str, password: str, token: str, now: u64)
     defer dir.close_quiet()
     requireReadyLocked(dir)?
     let key = secret(dir)?
-    if !std.crypto.ct_eq(parts[2], signature(key, "${parts[0]}.${parts[1]}")?) { fail .Invalid }
+    if !occrypt.same(parts[2], signature(key, "${parts[0]}.${parts[1]}")?) { fail .Invalid }
     let bytes = std.enc.base64_decode_vec(parts[1], .UrlNoPad) ?? fail .Invalid
     if std.enc.base64_str(bytes, .UrlNoPad) != parts[1] { fail .Invalid }
     let data = std.json.Value.parse_bytes(bytes) ?? fail .Invalid

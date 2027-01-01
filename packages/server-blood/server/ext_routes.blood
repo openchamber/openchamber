@@ -54,7 +54,7 @@ priv fn ext_folders(config: Access, value: std.json.Value) -> Option<Vec<str>> {
 }
 
 priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, env: std.sys.EnvMap, linear_config: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { http.SseHub, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, ImageData, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
+    needs { occrypt.Crypto, tls.Tls, http.SseHub, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, ImageData, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, occapabilities.Idna } {
     if !call_live(pages, meta) && !ext_free(meta.route_id) { return problem(401, "Authentication required") }
     let id = ""
     let raw = req.param(0) ?? ""

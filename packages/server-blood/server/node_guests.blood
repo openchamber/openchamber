@@ -23,7 +23,7 @@ priv fn node_guest_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
 }
 
 priv fn node_guest_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool)
-    -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    -> http.ExchangeHeadVerdict needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
     }
@@ -191,7 +191,7 @@ priv fn node_guest_save(config: Access, id: str, guest: str, decision: std.json.
 }
 
 priv fn node_guest_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    -> http.Response needs { occrypt.Crypto, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
     if machine_action_guard(req, config) is .Some(answer) { return answer }
     let id = req.param(0) ?? ""

@@ -45,7 +45,7 @@ priv fn tool_hub(auth: str, config: Access, relay: bool) -> Option<ocpairing.Hub
 // accounts, satellites and move launchers. The owner's own token and browser
 // session never open this stream. They already have the control stream at 407.
 priv fn tool_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
         return .Reply(problem(400,"Ambiguous credentials"))
     }
@@ -67,7 +67,7 @@ priv fn tool_admit(req: http.Request, fields: http.ClientHeaders, config: Access
 // `config` is the project that holds the session, see tool_home.
 priv fn tool_open(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Outcome
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocpairing.Native } {
+    needs { occrypt.Crypto, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocpairing.Native } {
     let auth = req.header("authorization") ?? ""
     let relay = relayed(req,config)
     let .Some(identity) = tool_hub(auth,config,relay) else { return .Reply(problem(401,"Authentication required")) }
