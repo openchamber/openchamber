@@ -148,21 +148,21 @@ priv fn pull_watch_proof(external:bool,listed:bool)
 
 test "an owner sees and stops watches in every folder" {
     if !(std.os.target() is .Linux) { return }
-    provide { occrypt.Crypto, std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
+    provide { occrypt.Crypto, std.sys.Host,std.os.Libc,MoveFree,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
         pull_watch_proof(false,true)?
     }
 }
 
 test "a connected external OpenCode shows and stops the same watches" {
     if !(std.os.target() is .Linux) { return }
-    provide { occrypt.Crypto, std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
+    provide { occrypt.Crypto, std.sys.Host,std.os.Libc,MoveFree,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
         pull_watch_proof(true,true)?
     }
 }
 
 test "watches need no project row in settings" {
     if !(std.os.target() is .Linux) { return }
-    provide { occrypt.Crypto, std.sys.Host,std.os.Libc,MoveWriters,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
+    provide { occrypt.Crypto, std.sys.Host,std.os.Libc,MoveFree,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
         pull_watch_proof(false,false)?
     }
 }

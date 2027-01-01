@@ -57,7 +57,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
         let result = if pull_watch_route(meta.route_id) && !remote_wait {
             if meta.cancelled { return .Abort }
             let fence = move_writer_enter(config,req)
-            if fence < 0 { return .Reply(move_writer_denied(fence)) }
+            if move_writer_denied(fence) is .Some(answer) { return .Reply(answer) }
             defer move_writer_leave(fence)
             let scoped = match chat_scope_now(req,config,pages) {
                 .Ok(value) => value,
@@ -78,7 +78,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
 priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, review_wake: std.sync.Channel<u8>,
     drafts: std.sync.Channel<DraftJob>, checks: std.sync.Channel<DraftCheck>, refreshes: std.sync.Channel<u8>, lists: std.sync.Channel<u8>,
-    account_turn: std.sync.Mutex<u64>,
+    account_turn: std.sync.Mutex<u64>, writes: std.sync.Mutex<u64>,
     config: Access, home: str, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>,
     search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
@@ -96,7 +96,6 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
     let routing: std.sync.Mutex<Routing> = std.sync.Mutex.new(new_routing())
     let rewind: std.sync.Mutex<RewindProbe> = std.sync.Mutex.new(RewindProbe {})
     let attempts: std.sync.Mutex<ocoauth.Registry> = std.sync.Mutex.new(ocoauth.Registry.new())
-    let writes: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let metadata: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let file_owner: std.sync.Mutex<FileWrites> = file_writes(config)
     let session_work: std.sync.Mutex<SessionWorkOwner> = std.sync.Mutex.new(SessionWorkOwner {})
@@ -113,7 +112,12 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         if meta.cancelled { return .Abort }
         if image_guard(req, config, pages, writes, reader) is .Some(answer) { return answer }
         if node_dispatch(req, meta, config, pages, lists) is .Some(answer) { return move answer }
+        // A forwarded change is held again by MovePipe, for as long as OpenCode works on it.
+        let gate = move_writer_enter(config, req)
+        move_writer_leave(gate)
+        if move_writer_denied(gate) is .Some(answer) { return .Reply(answer) }
         if forward_route(meta.route_id) {
+            if account_anycase(mut req, config, pages) is .Some(answer) { return move answer }
             if published_read(req, config) is .Some(answer) { return move answer }
             return forward(req, meta, config, pages, home)
         }
@@ -141,7 +145,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             if forward_hold(req, meta, config, pages) is .Some(outcome) { return move outcome }
         }
         let fence = move_writer_enter(config, req)
-        if fence < 0 { return .Reply(move_writer_denied(fence)) }
+        if move_writer_denied(fence) is .Some(answer) { return .Reply(answer) }
         defer move_writer_leave(fence)
         if node_session_write(req) {
             if node_session_ended(req, config, pages) { return .Reply(problem(401, "Authentication required")) }
@@ -264,9 +268,9 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         }
         if notice_route(meta.route_id) { return .Reply(notice_request(req,meta,config,pages,queue,reports,scm_env)) }
         if push_route(meta.route_id) { return .Reply(push_http(config,req,meta,queue,pages)) }
-        if (meta.route_id >= 601 && meta.route_id <= 607) || (meta.route_id >= 1360 && meta.route_id <= 1371) ||
-            (meta.route_id >= 630 && meta.route_id <= 646) || (meta.route_id >= 2660 && meta.route_id <= 2665) {
+        if (meta.route_id >= 601 && meta.route_id <= 607) || (meta.route_id >= 631 && meta.route_id <= 636) || (meta.route_id >= 2660 && meta.route_id <= 2664) {
             if image_request(mut req, meta, config, pages, account_turn, reader) is .Some(answer) { return answer }
+            if meta.route_id >= 631 && meta.route_id <= 636 { return forward(req, meta, config, pages, home) }
         }
         if meta.route_id == 310 || meta.route_id == 311 { return .Reply(waits_request(req, config, queue)) }
         if flow_route(meta.route_id) { return .Reply(runs_request(req, config, queue)) }
@@ -477,11 +481,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             if account_machine_route(meta.route_id) { return .Reply(account_machines_request(req, meta, config, pages)) }
             if meta.route_id == 1929 { return .Reply(workflow_machine_host(req,meta,config,pages)) }
             if outbox_route(meta.route_id) { return .Reply(outbox_request(req,meta,config)) }
-            if meta.route_id == 1942 {
-                if trust_guard(req, config) is .Some(answer) { return .Reply(answer) }
-                return .Reply(move_peer(req, meta, config, pages, file_owner, queue))
-            }
-            return .Reply(node_session_move(req, meta, config, pages, file_owner, queue))
+            return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { node_session_move(req, meta, config, pages, queue) })
         }
         if meta.route_id == 192 { return .Reply(node_satellite_reply(config, pages, node_read(req, meta, config, pages, reader, rate, refreshes))) }
         if machine_read(meta.route_id) { return .Reply(node_read(req, meta, config, pages, reader, rate, refreshes)) }
@@ -516,7 +516,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             }
         }
         if ext_route(meta.route_id) && ext_open(config) {
-            let said = ext_request(req, meta, config, pages, builtins, scm_env, linear_config, queue)
+            let said = ext_request(req, meta, config, pages, builtins, scm_env, linear_config, queue, reports)
             provide { std.sys.Env.Fixed(scm_env.clone()) } { forge_guests_gone(config, home, pages, scm_env) }
             return .Reply(said)
         }
@@ -573,9 +573,19 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         }
         if meta.route_id >= 51 && meta.route_id <= 57 {
             if meta.route_id == 52 || meta.route_id == 53 {
-                return queue.with_mutex { mut q => http.Outcome.Reply(local_state_events(req,config,mut q.events)) }
+                let view = pages.with_mutex { mut p => p.folder_view.clone() }
+                return queue.with_mutex { mut q => http.Outcome.Reply(local_state_events(req,config,view,mut q.events)) }
             }
-            return writes.with { mut _guard => http.Outcome.Reply(local_state(req, config)) }
+            let view = pages.with_mutex { mut p => p.folder_view.clone() }
+            let changes = meta.route_id == 55 || meta.route_id == 56
+            if changes { page_wait(pages, DRAFTS_TURN) }
+            let reply = writes.with { mut _guard => local_state(req, config, view) }
+            if changes { page_done(pages, DRAFTS_TURN) }
+            // An attachment from another machine is loaded when somebody opens it.
+            if meta.route_id == 57 && reply.status == 404 && account_draft_opened(config, pages, req.param(0) ?? "", req.param(1) ?? "") {
+                reply = local_state(req, config)
+            }
+            return .Reply(move reply)
         }
         if opencode_upgrade_route(meta.route_id) { return .Reply(opencode_upgrade(req, config, pages)) }
         if meta.route_id == 809 { return .Reply(zen_models_response()) }

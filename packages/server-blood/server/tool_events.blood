@@ -28,7 +28,6 @@ priv enum ToolTurn {
     Check { auth: str, client: str, root: str, relay: bool },
 }
 
-priv const TOOL_STREAMS: u64 = 32
 priv const TOOL_BACKLOG: u64 = 1048576
 priv const TOOL_RECHECK_NS: u64 = 1000000000
 
@@ -91,7 +90,7 @@ priv fn tool_open(req: http.Request, meta: http.RequestMeta, config: Access, pag
     let ns = interval * 1000000
     let due = std.sys.Clock.now() + ns
     let status: u16 = pages.with_mutex { mut p =>
-        if p.admission.closed || p.tool_streams.len() >= TOOL_STREAMS { return 503 }
+        if p.admission.closed || p.tool_streams.len() >= OPEN_VIEWS { return 503 }
         // on_close takes this same lock. A request that already closed must
         // not leave a stream behind.
         let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return 401 }

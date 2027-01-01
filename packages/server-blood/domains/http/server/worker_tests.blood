@@ -1,0 +1,106 @@
+namespace http
+
+// Requests wait here until the test lets them go.
+priv shareable service SeatGate { fn begin(); fn begun() -> u64; fn open(); fn is_open() -> bool }
+
+priv layer SeatGateMem: SeatGate {
+    let opened: std.sync.Atomic<u8> = std.sync.Atomic.new<u8>(0)
+    let began: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn begin() { let _ = began.fetch_add(1, .AcqRel) }
+    fn begun() -> u64 { began.load(.Acquire) }
+    fn open() { opened.store(1, .Release) }
+    fn is_open() -> bool { opened.load(.Acquire) == 1 }
+}
+
+priv layer SeatWork: WorkerHandler needs { SeatGate } {
+    fn handle(_meta: RequestMeta, mut _req: Request, _body: CompletedBody) -> Outcome {
+        SeatGate.begin()
+        while !SeatGate.is_open() { seat_sleep(1) }
+        Outcome.Reply(Response.status(204))
+    }
+}
+
+priv fn seat_pool(workers: u64) -> WorkerPool needs { std.tasks.Tasks } fails { WorkerLimitExceeded } {
+    WorkerPool.new(WorkerConfig { workers, offload: OffloadOptions { max_in_flight: 16 } })?
+}
+
+priv fn seat_ask(pool: WorkerPool, count: u32) {
+    provide { SseHub.None, http.WorkerLane.FromPool(pool) } {
+        assert WorkerLane.claim_reactor(1, OffloadWake.none())
+        for slot in 0..count {
+            let rx = std.bytes.Bytes.new()
+            rx.push_str("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+            let scan: u64 = 0
+            let conn = ConnId { slot, gen: 1 }
+            match next_request(rx.view_of(), mut scan, rx.len()) {
+                .Whole { req } => assert WorkerLane.try_submit(1, conn, RequestMeta { conn_id: conn, route_id: 1 },
+                    Request.from_wire(req, move rx), CompletedBody.Empty) is .Ok(_),
+                _ => assert false,
+            }
+        }
+    }
+}
+
+priv fn seat_answers(pool: WorkerPool) -> u64 {
+    provide { SseHub.None, http.WorkerLane.FromPool(pool) } {
+        let out: Vec<OffloadResult<Outcome>> = Vec.new()
+        WorkerLane.drain_into(1, mut out)
+    }
+}
+
+// Real time, which the test clock would not give.
+priv fn seat_sleep(ms: u64) { let _ = std.sync.WaitFlag.new().wait_timeout(ms * 1_000_000) }
+
+priv fn seats_begun(want: u64) -> u64 needs { SeatGate } {
+    for _ in 0..2000 {
+        if SeatGate.begun() >= want { break }
+        seat_sleep(1)
+    }
+    // One too many would begin now.
+    seat_sleep(100)
+    SeatGate.begun()
+}
+
+@timeout(ms: 20000)
+test "pools share a budget of threads, each keeps its own seat, and the rest of the requests wait" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, SseHub.None, SeatGateMem, SeatWork } {
+        let (busy, calm) = (seat_pool(8)?, seat_pool(8)?)
+        defer { busy.release(); calm.release() }
+        let budget = std.sync.Semaphore.new(2)
+        seat_ask(busy, 6)
+        scope {
+            let first = fork { busy.run_within(budget, 1) }
+            assert seats_begun(3) == 3
+            // The budget is gone, and the other pool still answers.
+            seat_ask(calm, 2)
+            let second = fork { calm.run_within(budget, 1) }
+            assert seats_begun(4) == 4
+            SeatGate.open()
+            let done: u64 = 0
+            while done < 8 { done += seat_answers(busy) + seat_answers(calm); seat_sleep(1) }
+            busy.close()
+            calm.close()
+            first.join_ok()
+            second.join_ok()
+        }
+        assert budget.available_permits() == 2
+    }
+}
+
+@timeout(ms: 20000)
+test "a pool never runs more requests than its own limit, and closing it drops those that wait" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks, SseHub.None, SeatGateMem, SeatWork } {
+        let pool = seat_pool(2)?
+        defer pool.release()
+        let budget = std.sync.Semaphore.new(50)
+        seat_ask(pool, 5)
+        scope {
+            let serving = fork { pool.run_within(budget, 1) }
+            assert seats_begun(2) == 2
+            pool.close()
+            SeatGate.open()
+            serving.join_ok()
+        }
+        assert SeatGate.begun() == 2 && budget.available_permits() == 50
+    }
+}

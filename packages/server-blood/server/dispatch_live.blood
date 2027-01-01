@@ -185,53 +185,6 @@ priv fn dispatch_asked(config: Access, sessions: Set<str>) -> Option<bool>
     .Some(false)
 }
 
-// What the child still runs and will wake it. Core can list a job as running
-// after a restart that ended it, so the journal limits a hold to 30 minutes.
-priv fn dispatch_work(config: Access, active: std.json.Value, mut live: ocdispatch.Live)
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
-    let id = live.child.clone()
-    let known = live.work_known
-    live.work_known = false
-    let jobs = queue_value(dispatch_get(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running") ?? return,"data")
-    if !jobs.is_array() { return }
-    let related: Set<str> = Set.new()
-    let _ = related.insert(id.clone())
-    let shells: Option<std.json.Value> = .None
-    for i in 0..jobs.len() {
-        let job = jobs.at(i) ?? return
-        let kind = field_text(job,"kind")
-        let owner = field_text(job,"sessionID")
-        let nested = field_text(job,"childSessionID")
-        if field_text(job,"status") != "running" { continue }
-        if kind == "image" && live.now > (queue_value(queue_value(job,"time"),"started").as_u64() ?? 0)+1860000 { continue }
-        if kind == "subagent" && owner != id && active.get_view(nested).is_none() { continue }
-        if kind == "shell" && owner != id {
-            // A subagent's command that died with an earlier Core has no shell.
-            if shells.is_none() { shells = .Some(queue_value(dispatch_get(config,"/api/shell") ?? return,"data")) }
-            let list = shells ?? return
-            let found = false
-            for k in 0..list.len() { if field_text(list.at(k) ?? .Null,"id") == field_text(job,"id") { found = true } }
-            if !found { continue }
-        }
-        let _ = related.insert(owner)
-        if !nested.is_empty() { let _ = related.insert(nested.clone()) }
-        let command = ""
-        let count: u64 = 0
-        for word in std.text.split_whitespace(field_text(job,"command")) {
-            if count+word.len() > 120 { break }
-            count += word.len()+1
-            command.push(" $word")
-        }
-        for key in [field_text(job,"id"),nested] { if !key.is_empty() { let _ = live.running_ids.insert(key.clone()) } }
-        live.running.push(if command.is_empty() { kind.clone() } else { "$kind:$command" })
-    }
-    if !live.running.is_empty() {
-        let asked = dispatch_asked(config,related) ?? return
-        if asked { live.blocked = true }
-    }
-    live.work_known = known
-}
-
 // How each thing a session waited for ended, as its own question tells it.
 priv fn dispatch_ended(config: Access, child: str, due: Vec<ocdispatch.Watched>) -> Option<Vec<str>>
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
@@ -293,6 +246,30 @@ priv fn dispatch_ended(config: Access, child: str, due: Vec<ocdispatch.Watched>)
     .Some(out)
 }
 
+priv fn dispatch_ending(entry: ocdispatch.Pending, title: str) -> Option<ocdispatch.Live> needs { std.sys.Random } {
+    let random = std.sys.Random.bytes(16) ?? return .None
+    .Some(ocdispatch.Live { child: entry.child.clone(), parent: entry.parent.clone(), owner: entry.parent.clone(), allowed: true, idle: true,
+        previous: entry.cursor.clone(), turn: "", outcome: "", answer: "", title: title.clone(), message: "msg_${std.enc.hex_str(random)}" })
+}
+
+// Tells the owner how a worker ended whose session is gone or archived. False stops the whole pass.
+priv fn dispatch_last(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, parent: DispatchSession, live: ocdispatch.Live, deleted: bool,
+    defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(outgoing) = owner.file.journal.finish(live,deleted) else {
+        owner.file.journal.retire(entry.parent,entry.child)
+        return save_results(mut owner,config)
+    }
+    if !save_results(mut owner,config) { return false }
+    let status: u16 = 200
+    if !(defer_post(outgoing,parent) ?? return false) {
+        if !dispatch_allowed(config) { return false }
+        let reply = execute(config,"/api/session/${entry.parent}/synthetic",.Some(outgoing.shown())) ?? return true
+        status = reply.status
+    }
+    !owner.file.journal.ack(outgoing,status) || save_results(mut owner,config)
+}
+
 priv fn replay_results(config: Access, heard: Map<str,u64>,
     replace_child: (str, str, str) -> bool,
     defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
@@ -316,10 +293,27 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         if owner.file.quarantined.contains(entry.parent) || owner.file.quarantined.contains(entry.child) { continue }
         let .Some(parent) = dispatch_owner(config, entry) else { continue }
         let .Some(child) = dispatch_session(config, entry.child) else {
-            if entry.remote.is_some() && workflow_missing(config,entry.child) && !remote_end(config,mut owner,entry,"") { return false }
+            if !workflow_missing(config,entry.child) { continue }
+            if entry.remote.is_some() { if !remote_end(config,mut owner,entry,"") { return false } }
+            else if !dispatch_last(config,mut owner,entry,parent,dispatch_ending(entry,"") ?? return false,true,defer_post) { return false }
             continue
         }
-        if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived {
+        let followed = entry.follow || !entry.saved_turn.is_empty()
+        if child.archived && followed && child.parent == entry.parent && entry.remote.is_none() {
+            // Its last turn still counts, so it has to end first.
+            if (dispatch_active(config) ?? continue).get_view(entry.child).is_some() { continue }
+            let rows = dispatch_history(config,entry.child,if entry.cursor.starts_with("@lead-by-time:") { "" } else { entry.cursor.clone() }) ?? continue
+            let live = dispatch_ending(entry,child.title) ?? return false
+            live.report = child.report.clone()
+            if oclead.read_turn(mut live,rows,true,entry.saved_turn) {
+                live.reply = live.answer.clone()
+                live.assignment = ocdispatch.measured(rows,live.turn)
+                live.context = context_line(config,entry.child) ?? ""
+            }
+            if !dispatch_last(config,mut owner,entry,parent,live,false,defer_post) { return false }
+            continue
+        }
+        if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived && (followed || entry.remote.is_some()) {
             if entry.remote.is_some() && entry.follow && !child.archived {
                 let notice = "Taken over on ${server_label()}: the user works in this session there now, so its answers no longer come here."
                 let last = ocdispatch.Parting { title: child.title.clone(), chosen_by_auto: if entry.remote is .Some(remote) { remote.auto } else { false } }
@@ -397,20 +391,17 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
                 let _ = owner.file.journal.track(entry.parent,entry.child,.Some(cleared))
             }
         }
-        // An active nested follower is work only while the same operator
-        // child still owns it. A failed ownership read cannot end a hold.
         live.at_cursor = !found && (entry.waiting || (entry.watching && rows.len() == 1)) && !boundary.is_empty() && rows.len() != 0 &&
             field_text(rows.at(rows.len() - 1) ?? .Null,"id") == boundary
         if entry.follow && entry.saved_turn.is_empty() && (live.at_cursor || (found && live.outcome == "succeeded")) {
             live.now = machine_time()
-            live.work_known = true
-            for nested in pending {
-                if nested.parent != entry.child || !nested.follow || active.get_view(nested.child).is_none() { continue }
-                if owner.file.quarantined.contains(nested.child) { live.work_known = false; break }
-                let .Some(worker) = dispatch_session(config,nested.child) else { live.work_known = false; break }
-                if !worker.archived && worker.parent == entry.child { live.running.push("session ${nested.child}"); let _ = live.running_ids.insert(nested.child.clone()) }
+            // Core can list a job as running after a restart that ended it, so the journal limits a hold to 30 minutes.
+            if own_work(config,entry.child,active,own_children(owner.file.journal,entry.child,active),live.now) is .Some(work) {
+                live.work_known = true
+                live.running = work.lines.clone()
+                live.running_ids = work.ids.clone()
+                live.blocked = work.blocked
             }
-            dispatch_work(config,active,mut live)
         }
         if found && child.parent.is_empty() && entry.remote.is_none() {
             // A one-shot answer also needs the parent's prompt in this turn.

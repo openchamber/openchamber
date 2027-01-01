@@ -5,8 +5,13 @@ namespace server
 priv struct QueueOwner {
     priv squad_due: u64 = 0
     priv team_due: u64 = 0
+    // Passes in a row that did not reach everything they had to.
+    priv squad_missed: u64 = 0
+    priv team_missed: u64 = 0
     // Work of a lead changed just now, so the next pass does not wait for its second.
     priv hurry: bool = false
+    // Events for the windows of one folder.
+    priv chat_events: Vec<(str,str)> = []
     priv projects: Vec<QueueOwner> = []
     priv visible_revision: u64 = 0
     priv schedule_notices: Vec<ScheduleNotice> = []

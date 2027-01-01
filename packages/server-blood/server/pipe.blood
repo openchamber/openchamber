@@ -154,6 +154,13 @@ priv struct Pages {
     priv account_login: AccountLoginState = AccountLoginState {},
     priv consent: ConsentBook = ConsentBook {},
     priv account_machines: AccountMachines = AccountMachines {},
+    // Chats working now. Kinds that upload when idle wait for none.
+    // Kinds of data a person just edited here, for the sync of the account.
+    priv account_edits: Set<str> = Set.new(),
+    // Grows when a chat is added, renamed, pinned, moved or removed.
+    priv chat_edits: u64 = 0,
+    priv login_edits: u64 = 0,
+    priv folder_view: FolderView = FolderView {},
     priv provision: ProvisionBook = ProvisionBook {},
     // Upload sockets taken from the reactor and not closed yet.
     priv uploads_open: u64 = 0,
@@ -236,9 +243,8 @@ priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO } {
         if p.browser_commands.beats.remove(ticket.id) is .Some(beat) {
             p.revoked.insert(beat.conn.raw(), beat.conn)
         }
-        if p.notice_streams.remove(ticket.id) is .Some(stream) {
-            p.revoked.insert(stream.conn.raw(), stream.conn)
-        }
+        // Its next pull finds nothing and closes the connection.
+        let _ = p.notice_streams.remove(ticket.id)
     }
     let kept: Vec<u64> = []
     p.archiving.for_each { conn, ticket => if ticket.browser == browser { kept.push(conn) } }

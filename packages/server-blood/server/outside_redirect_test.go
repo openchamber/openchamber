@@ -1,0 +1,35 @@
+//go:build cgo
+
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+// Another port is another origin: fetch gives it no credentials, and nothing after it either.
+func TestOutsideRedirectKeepsCredentialsAtHome(t *testing.T) {
+	heard := map[string]string{}
+	note := func(name string, next func() string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			heard[name+r.URL.Path] = r.Header.Get("Authorization") + r.Header.Get("Cookie")
+			if to := next(); to != "" && r.URL.Path != "/end" {
+				if name == "home" && r.URL.Path == "/start" {
+					to = "/here"
+				}
+				http.Redirect(w, r, to, http.StatusFound)
+			}
+		}))
+	}
+	var home, away *httptest.Server
+	away = note("away", func() string { return home.URL + "/end" })
+	home = note("home", func() string { return away.URL + "/there" })
+	defer home.Close()
+	defer away.Close()
+	reply, _ := outsideFetch(context.Background(), outsideRequest{URL: home.URL + "/start", Method: "GET", Follow: true, TimeoutMS: 5000, Limit: 1000, Headers: [][2]string{{"Authorization", "a"}, {"Cookie", "b"}}}, nil)
+	if reply.Error != "" || heard["home/start"] != "ab" || heard["home/here"] != "ab" || heard["away/there"] != "" || heard["home/end"] != "" {
+		t.Fatal(reply.Error, heard)
+	}
+}

@@ -104,14 +104,14 @@ test "cancel drops just its generation, including partially delivered output" {
 test "failed or cancelled reads free admission and cannot publish partial JSON" {
     provide { std.sys.MemFs } {
         let b = Buffers.new()
-        for i in 0..64 { assert b.begin(i, Projection { path: "/api/session" }) }
-        assert !b.begin(64, Projection { path: "/api/session" })
+        for i in 0..MAX_READS { assert b.begin(i, Projection { path: "/api/session" }) }
+        assert !b.begin(MAX_READS, Projection { path: "/api/session" })
         b.cancel(9)
-        assert b.begin(64, Projection { path: "/api/session" })
-        assert b.feed(64, "{", false) == .More
-        assert b.feed(64, "", true) == .Abort
-        assert b.take(64).is_none()
-        assert b.begin(65, Projection { path: "/api/session" })
+        assert b.begin(MAX_READS, Projection { path: "/api/session" })
+        assert b.feed(MAX_READS, "{", false) == .More
+        assert b.feed(MAX_READS, "", true) == .Abort
+        assert b.take(MAX_READS).is_none()
+        assert b.begin(MAX_READS + 1, Projection { path: "/api/session" })
         assert b.buffered == 0
     }
 }

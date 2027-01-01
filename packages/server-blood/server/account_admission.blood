@@ -35,16 +35,10 @@ priv fn image_admission(req: http.Request, fields: http.ClientHeaders, config: A
     .None
 }
 
-priv fn image_login_admission(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<http.ExchangeHeadVerdict> {
-    let sync_route = req.route_id >= 1360 && req.route_id <= 1371
-    if !sync_route && (req.route_id < 630 || req.route_id > 646) && req.route_id != 2665 { return .None }
-    if sync_route && config.image.api.is_empty() && !config.image.dev_sync { return .Some(.Reply(accounts_unavailable())) }
-    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-        return .Some(.Reply(problem(400,"Ambiguous credentials")))
-    }
-    if fields.get("upgrade").is_some() || !config.move_session.is_empty() ||
-        config.supervised.is_some() || !config.satellite.is_empty() { return .Some(.Reply(problem(403,"Access denied"))) }
-    if !sync_route && req.method() == .Post && fields.get("content-type") is .Some(kind) &&
-        !kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") { return .Some(.Reply(problem(415,"Expected application/json"))) }
+// Whoever this server lets in may use the accounts here, as in main. A paired
+// computer also needs the consent image_guard asks for.
+priv fn image_login_admission(req: http.Request, _fields: http.ClientHeaders, config: Access) -> Option<http.ExchangeHeadVerdict> {
+    if !account_api_route(req.route_id) { return .None }
+    if !account_hosted(config) { return .Some(.Reply(problem(403,"Access denied"))) }
     .Some(.Proceed)
 }

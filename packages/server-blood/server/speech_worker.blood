@@ -7,9 +7,9 @@ namespace server
 priv const SPEECH_WORKER: str = "speech-worker"
 
 // The server's side. Returns the answer, or the reason there is none.
-priv fn speech_work(config: Access, request: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64) -> Result<std.json.Value, str>
+priv fn speech_work(config: Access, request: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64, live: () -> bool) -> Result<std.json.Value, str>
     needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
-    match voice_ask(SPEECH_WORKER, .None, request.encode(), pages, std.u64.MAX, limit) {
+    match voice_ask(SPEECH_WORKER, .None, request.encode(), pages, std.u64.MAX, limit, live) {
         .Line(bytes) => {
             let answer = std.json.Value.parse_bytes(bytes) ?? return .Err("Dictation worker sent a malformed response")
             let error = field_text(answer, "error")
@@ -75,7 +75,11 @@ priv fn speech_worker_run() -> u8 needs { Transcribe, Sherpa, KokoroPcm, std.sys
         input.clear()
         scanned = 0
         let out = std.json.object()
-        let result = if field_text(request, "op") == "speech" { worker_speech(request, mut engines) } else { worker_text(request, mut engines) }
+        let result: Result<str, str> = match field_text(request, "op") {
+            "speech" => worker_speech(request, mut engines),
+            "english" => .Ok(holos_english(field_text(request, "text"))),
+            _ => worker_text(request, mut engines),
+        }
         match result { .Ok(value) => out.push("result", .Str(value)), .Err(error) => out.push("error", .Str(error)) }
         std.sys.Stdio.write_out(std.bytes.of_str("${out.finish().encode()}\n")) ?? return 1
     }
@@ -103,7 +107,7 @@ priv fn worker_text(request: std.json.Value, mut engines: Map<str, u64>) -> Resu
             let e = std.ffi.CStr.from_str(worker_file(request, 2)) ?? return .Err("Invalid model path")
             let f = std.ffi.CStr.from_str(worker_file(request, 3)) ?? return .Err("Invalid model path")
             let engine = Transcribe.open(a, b, c, d, e, f, hint, voice_threads().to_i32(), if contextual { 1 } else { 0 })
-            if engine == 0 { return .Err("Please check your config!") }
+            if engine == 0 { return .Err("Failed to create offline recognizer") }
             engines.insert(key.clone(), engine)
         }
         let pcm = std.enc.base64_decode_vec(field_text(request, "pcm"), .Standard) ?? return .Err("Unsupported audio payload in dictation worker")
@@ -183,7 +187,7 @@ priv fn worker_speech(request: std.json.Value, mut engines: Map<str, u64>) -> Re
             let folder = std.ffi.CStr.from_str(dir) ?? return .Err("Invalid model path")
             let file = std.ffi.CStr.from_str(worker_file(request, 0)) ?? return .Err("Invalid model path")
             let voice = Sherpa.open(kind, folder, file, voice_threads().to_i32())
-            if voice == 0 { return .Err("sherpa-onnx OfflineTts is unavailable") }
+            if voice == 0 { return .Err("Failed to create offline TTS") }
             if voice == 1 { return .Err("Local TTS model names no espeak-ng voice in its metadata") }
             engines.insert(dir.clone(), voice)
         }

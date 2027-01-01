@@ -39,6 +39,10 @@ export type Step = Ask
   | { pass: number }
   | { answer: string }
   | { together: Ask[] }
+  // All of `load` at once. `meanwhile` is asked one by one before the first of them ends.
+  | { load: Ask[]; meanwhile?: Ask[] }
+  // The most threads the Blood server may have now.
+  | { threads: number }
   // A socket of its own. Frames since the last look are compared.
   | { socket: string; path: string; as?: Role; say?: Json[]; close?: boolean }
   | { stream: string; path: string; as?: Role; close?: boolean }
@@ -238,19 +242,21 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     cpSync(clockLibrary(), path.join(root, 'tmp/clock.so'));
     Object.assign(env, { LD_PRELOAD: '/p/tmp/clock.so', PARITY_CLOCK: '/p/tmp/clock' });
   }
-  let command: string[];
   const mounts: string[] = [];
-  if (binary) {
+  const launch = (binary: string): string[] => {
+    if (!binary) {
+      env.OPENCHAMBER_UI_PASSWORD = password;
+      return ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
+    }
     const libexec = path.dirname(realpathSync(binary));
     const place = packageOf(binary);
     mounts.push('--ro-bind', libexec, libexec, '--ro-bind', place, place);
-    command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_OPENCODE_BINARY: `/p/${door}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server-blood',
       OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password, OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
-  } else {
-    command = ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
-    Object.assign(env, { OPENCHAMBER_UI_PASSWORD: password });
-  }
+    return [path.join(place, 'libexec/server'), '--port', String(port)];
+  };
+  // With PARITY_MOVED the old server works until the first restart, and the new one goes on with what it left.
+  let command = launch(process.env.PARITY_MOVED ? '' : binary);
   const world = scene.world ? outside : undefined;
   if (scene.world && !world) throw new Error('This scene needs the stand-in for public services');
   const setWorld = async (answers: World) => { if (world) await fetch(world.world.control(world.number), { method: 'PUT', body: JSON.stringify(answers) }); };
@@ -321,6 +327,10 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     await Promise.race([child.exited, Bun.sleep(6000)]);
     child.kill('SIGKILL');
     await child.exited;
+  };
+  const threads = () => {
+    const below = (pid: string) => { try { return readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(' ')[0]!; } catch { return ''; } };
+    return Number(/^Threads:\s+(\d+)/m.exec(readFileSync(`/proc/${below(below(String(child?.pid)))}/status`, 'utf8'))?.[1] ?? 0);
   };
   const mint = async (role: Role) => {
     if (tokens.has(role) || !['device', 'hub', 'revoked'].includes(role)) return;
@@ -470,7 +480,22 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
-      else if ('socket' in step) {
+      else if ('load' in step) {
+        const begun = Date.now();
+        const all = step.load.map(ask);
+        await Bun.sleep(400);
+        const busy = threads();
+        for (const one of step.meanwhile ?? []) { const from = Date.now(); const { at, status } = await ask(one); took.push({ at: `meanwhile ${at}`, status }); if (process.env.PARITY_TIME) console.error(`${scene.id}: ${at} ${status} ${Date.now() - from} ms`); }
+        const ended = new Map<string, number>();
+        for (const { at, status } of await Promise.all(all)) { const line = `${at.replace(/\?limit=\d+/, '')} ${status}`; ended.set(line, (ended.get(line) ?? 0) + 1); }
+        for (const [line, count] of [...ended].sort()) took.push({ at: `${count} of ${line}` });
+        if (process.env.PARITY_TIME) console.error(`${scene.id}: ${all.length} at once in ${Date.now() - begun} ms, ${busy} threads`);
+      } else if ('threads' in step) {
+        await Bun.sleep(1000);
+        const now = threads();
+        if (process.env.PARITY_TIME) console.error(`${scene.id}: ${now} threads`);
+        took.push({ at: 'threads', ...(binary && now > step.threads ? { missed: `${now} threads, and ${step.threads} are the most` } : {}) });
+      } else if ('socket' in step) {
         if (step.close) { open.get(step.socket)?.close(); continue; }
         const list = (gather.sockets[step.socket] ??= []);
         await mint(step.as ?? 'owner');
@@ -493,6 +518,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         await settle();
       } else if ('restart' in step) {
         await halt(step.restart === 'kill' ? 'SIGKILL' : 'SIGTERM');
+        command = launch(binary);
         if (step.clock) timeline?.set(step.clock);
         for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
         await start();

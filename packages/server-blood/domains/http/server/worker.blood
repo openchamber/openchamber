@@ -772,6 +772,94 @@ pub fn WorkerPool.run(pool: WorkerPool) needs { WorkerHandler, SseHub, std.tasks
     guard.close()
 }
 
+/// Like [[WorkerPool.run]], but an idle pool holds one thread, and each request gets its own while it
+/// runs. The pool may always run `kept` requests at once. Each one above that also needs a permit of
+/// `budget`, which several pools share, so together they never use up [[std.tasks.Tasks.carrier_limit]].
+/// Past it a `fork` waits without a word for a thread, perhaps one held by the task that waits for it.
+/// A request beyond these limits waits in the pool's queue. Give `budget` no other use while this runs.
+pub fn WorkerPool.run_within(pool: WorkerPool, budget: std.sync.Semaphore, kept: u64) needs { WorkerHandler, SseHub, std.tasks.Tasks } {
+    let guard: WorkerPool = pool.share()
+    defer guard.release()
+    let (should_run, n_workers): (bool, u64) =
+        std.sync.Shared.with<WorkerPoolInner, (bool, u64)>(
+            guard.inner,
+            |inn: WorkerPoolInner| -> (bool, u64) {
+                (worker_state_claim_run(inn.state, inn.n_workers), inn.n_workers)
+            },
+        )
+    if !should_run { return }
+    let seats = WorkerSeats {
+        all: std.sync.Semaphore.new(n_workers),
+        kept: std.sync.Semaphore.new(std.num.min<u64>(std.num.max<u64>(kept, 1u64), n_workers)),
+    }
+    // A task cannot be given a linear value when it starts, so it takes its request from here.
+    let started = std.sync.Channel.new<WorkerWork>(n_workers)
+    defer started.close_drain(|move w: WorkerWork| { worker_cancel_work(move w) })
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        loop {
+            let .Some(own) = worker_take_seat(guard, seats, budget) else { break }
+            let next: Option<WorkerWork> = worker_recv_one(guard)
+            let .Some(work) = move next else {
+                worker_leave_seat(seats, budget, own)
+                break
+            }
+            tasks = worker_join_finished(move tasks)
+            // Never full: it has a place for every seat.
+            if started.try_send(move work) is .Err(refused) {
+                match move refused { .Full { item } | .Closed { item } => worker_cancel_work(move item) }
+            }
+            tasks.push_linear(fork {
+                if started.try_recv() is .Ok(mine) { worker_run_job(guard, move mine) }
+                worker_leave_seat(seats, budget, own)
+            })
+        }
+        for t in move tasks {
+            std.tasks.Task.join_ok<()>(move t)
+        }
+    }
+    guard.close()
+}
+
+// How many requests of one pool may run: at all, and without a permit of the shared budget.
+priv struct WorkerSeats {
+    priv all: std.sync.Semaphore,
+    priv kept: std.sync.Semaphore,
+}
+
+// How long a pool waits for the shared budget before it looks at its own seats again.
+priv const WORKER_SEAT_WAIT: std.time.Duration = std.time.Duration { ns: 20_000_000 }
+
+/// Waits until one more request may run, and says whether its seat is the pool's own. `None` when the
+/// pool closes or its task is cancelled.
+priv fn worker_take_seat(pool: WorkerPool, seats: WorkerSeats, budget: std.sync.Semaphore) -> Option<bool> {
+    while !seats.all.acquire_timeout(1u64, WORKER_SEAT_WAIT) {
+        if std.tasks.scope_cancelled() || worker_pool_is_closed(pool) { return Option.None }
+    }
+    loop {
+        if seats.kept.try_acquire_one() { return Option.Some(true) }
+        if budget.acquire_timeout(1u64, WORKER_SEAT_WAIT) { return Option.Some(false) }
+        if std.tasks.scope_cancelled() || worker_pool_is_closed(pool) {
+            seats.all.release(1u64)
+            return Option.None
+        }
+    }
+}
+
+priv fn worker_leave_seat(seats: WorkerSeats, budget: std.sync.Semaphore, own: bool) {
+    if own { seats.kept.release(1u64) } else { budget.release(1u64) }
+    seats.all.release(1u64)
+}
+
+priv fn worker_join_finished(move tasks: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.tasks.Task<(), std.tasks.NoError>>
+    needs { std.tasks.Tasks } {
+    let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+    for t in move tasks {
+        if t.is_finished() { std.tasks.Task.join_ok<()>(move t) } else { running.push_linear(move t) }
+    }
+    move running
+}
+
 priv fn worker_pool_max_resp(pool: WorkerPool) -> u64 {
     std.sync.Shared.with<WorkerPoolInner, u64>(pool.inner, |inn: WorkerPoolInner| -> u64 { inn.max_resp })
 }

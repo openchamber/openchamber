@@ -80,7 +80,8 @@ priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 }
 
 // Runs until the services are closed.
-priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, pool: http.WorkerPool)
+priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, pool: http.WorkerPool,
+    jobs: std.sync.Semaphore)
     needs { occrypt.Crypto, tls.Tls, std.sys.TlsRoots, std.sys.Stdio, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks, occapabilities.Idna } {
     let (listener, handle): (http.BoundServer, http.ServerHandle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port: 0, drain_ms: 500, tick_ms: .Some(50) }) ?? {
         std.sys.Stdio.eprintln("No listener for extension services")
@@ -91,7 +92,7 @@ priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     provide { http.LiteralLookup, ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }), ExtCallTicks(pages) } {
         // The hub belongs to the main listener, and a hub serves one.
         provide { http.SseHub.None } { scope {
-            let workers = fork { pool.run() }
+            let workers = fork { pool.run_within(jobs, KEPT_JOBS) }
             listener.run() catch {
                 std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("The listener for extension services stopped: $kind $path"),
                 _ => std.sys.Stdio.eprintln("The listener for extension services stopped"),
@@ -123,7 +124,7 @@ priv fn ext_session_fault(status: u16, message: str) -> ExtSaid {
 }
 
 // Counts one use when the limit leaves room for it.
-priv fn ExtState.spend(mut s: ExtState, key: str, limit: u64, window_ms: u64, now: u64) -> bool {
+fn ExtState.spend(mut s: ExtState, key: str, limit: u64, window_ms: u64, now: u64) -> bool {
     let recent: Vec<u64> = []
     for at in s.spent.lookup(key) ?? [] { if now - at < window_ms { recent.push(at) } }
     let allowed = recent.len() < limit

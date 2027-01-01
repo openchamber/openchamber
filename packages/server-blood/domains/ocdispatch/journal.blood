@@ -466,6 +466,45 @@ pub fn Journal.tick(mut journal: Journal, live: Live) -> Option<Post> {
     .None
 }
 
+/// The last message about a worker whose session was deleted or archived. None when nothing is owed.
+/// Once it is acknowledged, nobody follows the session any more.
+pub fn Journal.finish(mut journal: Journal, live: Live, deleted: bool) -> Option<Post> {
+    for row in mut journal.entries {
+        if row.parent != live.parent || row.child != live.child { continue }
+        if row.message != "" { return .Some(post(row)) }
+        let last = live.clone()
+        let (held,waited) = (false,"")
+        let passed: Vec<str> = []
+        if row.standing.clone() is .Some(before) {
+            held = before.held.is_some()
+            if before.waiting is .Some(wait) { waited = wait.reason.clone() }
+            passed = before.passed.clone()
+        }
+        let (state,status,notice) = ("cancelled","","")
+        if deleted { last.turn = "" } else {
+            if last.turn == "" && !held && waited == "" { return .None }
+            notice = "This session was archived and sends nothing more."
+            state = match last.outcome { "failed" => "error", "interrupted" => "cancelled", _ => "completed" }
+            last.at_cursor = last.turn == ""
+            if state == "completed" && last.turn != "" && (last.report.get("afterIdleId") ?? .Null).as_str() == .Some(row.cursor.clone()) {
+                let told = text(last.report,"state")
+                if told == "done" || told == "failed" || told == "needs-decision" { status = told }
+            }
+            if status == "" && waited != "" { notice = "It was waiting for: $waited.\n$notice" }
+        }
+        row.follow = false
+        row.watch_end = false
+        row.provider = .None
+        row.silent = false
+        row.idle = if last.turn != "" { last.turn.clone() } else if row.cursor != "" { row.cursor.clone() } else { "@end" }
+        row.message = last.message.clone()
+        row.outgoing = envelope(last,state,status,false,notice,.None,false,passed)
+        journal.revision = next_revision(journal.revision)
+        return .Some(post(row))
+    }
+    .None
+}
+
 pub fn Journal.ack(mut journal: Journal, post: Post, status: u16) -> bool {
     if status != 404 && status != 409 && (status < 200 || status >= 300) { return false }
     let next: Vec<Entry> = []
