@@ -120,14 +120,12 @@ priv fn bounds(key: str) -> Option<(u64, u64)> {
     match key {
         "fontSize" | "chatFontSize" | "padding" => .Some((50, 200)),
         "chatLineHeight" => .Some((75, 150)),
-        "terminalFontSize" => .Some((9, 52)),
+        "terminalFontSize" => .Some((9, 32)),
         "editorFontSize" => .Some((9, 32)),
         "cornerRadius" => .Some((0, 32)),
         "inputBarOffset" => .Some((0, 100)),
         "autoDeleteAfterDays" => .Some((1, 365)),
         "sidebarSessionBatchSize" => .Some((3, 50)),
-        "summaryLength" | "maxLastMessageLength" => .Some((10, 9007199254740991)),
-        "summaryThreshold" => .Some((0, 9007199254740991)),
         "tunnelBootstrapTtlMs" => .Some((60000, 86400000)),
         "tunnelSessionTtlMs" => .Some((300000, 2592000000)),
         _ => .None,
@@ -153,11 +151,55 @@ priv fn fractional_budget(key: str, value: std.json.Value) -> bool {
     key == "sessionGoalDefaultBudget" && n > 0.0 && n < 1.0
 }
 
+// Device settings stay on the client that owns them, as in the web registry.
+priv fn device_key(key: str) -> bool {
+    match key {
+        "agentMemoryViewedAt" | "alwaysShowScrollbars" | "autoDeleteLastRunAt" | "contextEditorTreeVisible"
+        | "contextEditorTreeWidth" | "contextEditorVisible" | "contextPanelByDirectory" | "contextRailHiddenSurfaces"
+        | "contextRailOrder" | "contextSurfaceZones" | "contextZoneExpandedChatSizes" | "contextZoneSizes"
+        | "desktopWindowControlsPosition" | "desktopWindowControlsStyle" | "diffFileListMode" | "diffFileTreeWidth"
+        | "dockBadgeEnabled" | "gitShowAllRepositories" | "gitSidebarWidth" | "inputBarOffset"
+        | "isSessionCreateDialogOpen" | "isSessionSwitcherOpen" | "isSidebarOpen" | "lastGitPanelScope"
+        | "lastSelectedModelOrigin" | "messageLimit" | "messageQueueExpanded" | "mobileKeepScreenAwake"
+        | "mobileKeyboardMode" | "mobileWorkStatusHiddenSections" | "mobileWorkspaceHiddenTabs"
+        | "mobileWorkspaceTabOrder" | "questionsInChat" | "settingsHasOpenedOnce" | "settingsPage"
+        | "settingsProjectsSelectedId" | "settingsRemoteInstancesSelectedId" | "sharedContextPanels"
+        | "showTerminalQuickKeysOnDesktop" | "sidebarFoldedForExpandedZone" | "sidebarFoldedForSide"
+        | "sidebarSection" | "sidebarWidth" | "theme" | "walkthroughTocWidth" | "workStatusExpandedSections"
+        | "workStatusScrollTop" | "workflowsSidebarWidth" => true,
+        _ => false,
+    }
+}
+
+/// JSON.parse keeps only the last value of a repeated object key.
+pub fn last_wins(value: std.json.Value) -> std.json.Value {
+    if value is .Object { keys, values } {
+        let seen = Map.new<str, std.json.Value>()
+        for i in 0..keys.len() {
+            seen.insert(keys[i].clone(), last_wins(values[i].clone()))
+        }
+        let out = std.json.object()
+        for key in seen.keys_view() { out.push(key, seen.get(key) ?? .Null) }
+        return out.finish()
+    }
+    if value.is_array() {
+        let items = Vec.new<std.json.Value>()
+        for i in 0..value.len() {
+            let .Some(item) = value.at_view(i) else { continue }
+            items.push(last_wins(item.clone()))
+        }
+        return .List { items: items.items }
+    }
+    value.clone()
+}
+
 priv fn valid(key: str, value: std.json.Value) -> bool {
     if switch_key(key) || key == "queueModeEnabled" { return value.is_bool() }
     if key == "tunnelBootstrapTtlMs" && value.is_null() { return true }
     if strings(key) { return value.is_array() }
-    if bounds(key).is_some() { return value.as_f64().is_some() }
+    if bounds(key).is_some() || key == "summaryThreshold" || key == "summaryLength" || key == "maxLastMessageLength" {
+        return value.as_f64().is_some()
+    }
     let allowed = choices(key)
     if !allowed.is_empty() { return allowed.split(" ").contains(choice(key, value)) }
     if trimmed_key(key) {

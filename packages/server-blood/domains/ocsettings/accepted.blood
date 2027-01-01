@@ -1,23 +1,11 @@
 namespace ocsettings
 
-// Settings web saves and this server leaves to other owners. A usable value
-// stays in the update, so saving refuses it instead of reporting it as saved.
-priv fn unserved(key: str) -> bool {
-    match key {
-        "desktopLanAccessEnabled" | "desktopUiPassword" | "permissionAutoAccept" | "agentControlToolEnabled"
-        | "agentRenderToolEnabled" | "agentWorkflowToolEnabled"
-        | "agentWorkflowAutoApprove" | "agentWorkflowAutoApproveLeads"
-        | "managedRemoteTunnelPresets" | "managedRemoteTunnelPresetTokens" => true,
-        _ => false,
-    }
-}
-
 priv fn usable(key: str, value: std.json.Value, registered: str -> bool) -> bool {
+    if device_key(key) { return false }
     match key {
         // The route answers a bad proxy address itself, as on web.
         "outboundProxyUrl" => true,
-        // Only the type is checked here. Saving refuses a bad row, because
-        // skipping it would turn a replacement into a partial list.
+        // Only the type is checked here. Saving filters rows the way web does.
         "projects" | "skillCatalogs" | "removedProjectIds" => value.is_array(),
         "projectAdditions" | "projectRemovals" => value.is_object(),
         "managedRemoteTunnelPresetTokens" => {
@@ -27,15 +15,15 @@ priv fn usable(key: str, value: std.json.Value, registered: str -> bool) -> bool
         "desktopUiPassword" => value.is_str(),
         "lastDirectory" => value.as_str() == .Some("") || !trim(value.as_str() ?? "").is_empty(),
         "managedRemoteTunnelToken" => value.is_str() || value.is_null(),
-        _ => (registered(key) || instance_option(key) || unserved(key)) && valid(key, value),
+        _ => (registered(key) || instance_option(key)) && valid(key, value),
     }
 }
 
 /// The fields of a settings request that web would save. Web leaves out an
-/// unknown field or an invalid value and saves the rest. Repeated fields stay,
-/// so saving refuses them.
+/// unknown field or an invalid value and saves the rest. Repeated fields keep
+/// the last value, as JSON.parse gives them to web.
 pub fn usable_update(update: std.json.Value, registered: str -> bool) -> std.json.Value {
-    if !unique_fields(update) { return update.clone() }
+    let update = last_wins(update)
     let out = std.json.object()
     for key in keys_of(update) {
         let value = field(update, key)

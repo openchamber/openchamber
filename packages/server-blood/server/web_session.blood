@@ -46,7 +46,7 @@ priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current:
     // Open loopback grants live only in browser_grant's in-memory registry.
     if config.open_ui { return true }
     if websocket && fields.get("origin").is_none() { return true }
-    if (!websocket || fields.get("sec-fetch-site").is_some()) && !browser_site(fields) { return true }
+    if websocket && fields.get("sec-fetch-site").is_some() && !browser_site(fields) { return true }
     let name = "oc_ui_session_${config.port}="
     let cookie = ""
     for raw in (fields.get("cookie") ?? "").split(";") {

@@ -102,13 +102,18 @@ test "a browser and a phone manage chats without a UI password, and nobody else 
                         }
                         assert answer.status == (if usable { 200u16 } else { 404 })
                     }
+                    let bare = base.clone().header("cookie", WORK_COOKIE)
+                    assert app.call(bare).status == (if usable { 200u16 } else { 404 })
+                    // A foreign read is answered; a foreign write is refused.
+                    let foreign = base.clone().header("cookie", WORK_COOKIE).header("origin", "http://evil.test").header("sec-fetch-site", "cross-site")
+                    let foreign_answer = app.call(foreign)
+                    if method == "GET" { assert foreign_answer.status == (if usable { 200u16 } else { 404 }) }
+                    else { assert foreign_answer.status == 403 || foreign_answer.status == 404 && !usable }
                     // A paired computer may write to a chat of this project, never read or name another one.
                     if usable && method == "POST" { assert app.call(base.clone().bearer(hub)).status == 200 }
                     http.ClientStubCtrl.clear_requests()
                     let away = work_req(method, target, body, "/another", "").header("origin", "http://localhost:4321").header("sec-fetch-site", "same-origin").header("cookie", WORK_COOKIE)
                     let refused: Vec<(str, http.TestReq)> = [("no cookie", here.clone()), ("unknown cookie", here.clone().header("cookie", "oc_local_4321=other")),
-                        ("no site", base.clone().header("cookie", WORK_COOKIE)),
-                        ("foreign origin", base.clone().header("cookie", WORK_COOKIE).header("origin", "http://evil.test").header("sec-fetch-site", "cross-site")),
                         ("two credentials", web.clone().bearer(phone)), ("owner key", base.clone().bearer("owner")), ("paired computer", work_req(method, target, body, "/another", hub)),
                         ("revoked phone", base.clone().bearer("oc_client_revoked")), ("another folder", move away)]
                     for (who, req) in refused {

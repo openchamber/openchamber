@@ -2,12 +2,12 @@ namespace server
 
 // Real admission, SessionWorker and the handlers that store shared state.
 // Sessions and Git answer with fixed receipts: only their status matters here.
-priv layer SharedStateWorker(config: Access): http.WorkerHandler needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+priv layer SharedStateWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.WorkerHandler needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.route_id == 851 {
             let reader = settings_reader(config)
             defer { let _ = reader.into_inner() }
-            return .Reply(checked_settings(req,config,reader,false,Selection {},false) { => false })
+            return .Reply(checked_settings(req,meta,config,pages,reader,false,Selection {},false) { => false })
         }
         if meta.route_id == 55 || meta.route_id == 56 { return .Reply(local_state(req,config)) }
         if meta.route_id == 182 {
@@ -35,7 +35,7 @@ priv layer SharedStateApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         verdict
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
-        provide { NoGuestWait, SharedStateWorker(config) } {
+        provide { NoGuestWait, SharedStateWorker(config, pages) } {
             provide { SessionWorker(pages,config) } { http.WorkerHandler.handle(meta,mut req,body) }
         }
     }

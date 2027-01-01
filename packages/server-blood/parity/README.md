@@ -63,4 +63,6 @@ After a known difference the other servers get the old server's state files, oth
 3. Search, report, record. Add a test for the group beside `parity settings`.
 4. Add a few faults to `mutants.tsv`, apply them with `mutate.ts` to a copy of `packages/server-blood` and see both checks find each one.
 
+Shared web behaviour lives in `server/web_answer.blood`, not in the group. A group joins `web_json()` there after its handlers have been compared, so it gets the same body rules. `web_private()` decides which paths keep `Cache-Control: no-store`, and 415 checks go through `web_json_request`. Error pages are compared only as pages, not by their text. A setting the old server saves but this server keeps inactive belongs in `cases/<group>.accepted.tsv`, not quieted.
+
 Recorded requests are public. They come from the old source and invented values. Never record from a real profile.

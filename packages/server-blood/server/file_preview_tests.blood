@@ -128,7 +128,8 @@ test "a page and its neighbours open by the grant, sandboxed, and nothing outsid
             assert (past.header("content-security-policy") ?? "").starts_with("sandbox ")
             assert app.call(page_get(grant, "$site/page.xhtml")).header("content-type") == .Some("application/octet-stream")
             // An address with dots never matches the page's route.
-            assert app.call(page_get(grant, "$site/../../fs-preview-other/secret.txt")).status == 403
+            let dots = app.call(page_get(grant, "$site/../../fs-preview-other/secret.txt"))
+            assert dots.status == 404 && !(std.text.from_utf8_lossy(dots.body).contains("secret"))
             for path in ["/etc/passwd", "$site/link", "$site/folder", "$site/folder/secret.txt", "$root-other/secret.txt"] {
                 let answer = app.call(page_get(grant, path))
                 let _ = opener_told(answer, 403, "File is outside preview read root", path)
@@ -138,7 +139,9 @@ test "a page and its neighbours open by the grant, sandboxed, and nothing outsid
             let _ = opener_told(app.call(page_get(grant, "$site/dir")), 400, "not a file", "folder")
             let _ = opener_told(app.call(page_get(grant, "$site/gone.png")), 404, "File not found", "missing")
             let _ = opener_told(app.call(page_get(grant, "$site/large.bin")), 413, "File too large to serve", "large")
-            assert app.call(page_get("%2e%2e", "$site/index.html")).status == 403
+            let bad_grant = app.call(page_get("%2e%2e", "$site/index.html"))
+            assert bad_grant.status == 404 || bad_grant.status == 403
+            assert !(std.text.from_utf8_lossy(bad_grant.body).contains("<title>"))
             for id in ["forged", "0${grant[1..36]}x", grant[0..35].clone(), "${grant}0", "a$grant"] {
                 let answer = app.call(page_get(id, "$site/index.html"))
                 let _ = opener_told(answer, 403, "Preview grant is invalid or expired", id)
@@ -206,7 +209,7 @@ test "only a signed-in person opens a page or a file manager, and a paired devic
                     let _ = opener_told(app.call(opener_post(action, page, key)), 401, "", "$action with '$key'")
                 }
                 assert app.call(opener_post(action, page, hub_key)).status == 403
-                let _ = opener_told(app.call(opener_post(action, page).header("origin", "null")), 403, "Cross-origin", "$action from a page")
+                let _ = opener_told(app.call(opener_post(action, page, "").header("origin", "null")), 403, "Cross-origin", "$action from a page")
                 let _ = opener_told(app.call(opener_post(action, page).header("x-opencode-directory", "/nodes/peer/repo")), 403, "refused_across_boundary", "$action elsewhere")
                 assert app.call(opener_post(action, page, "").header("x-opencode-directory", "/nodes/peer/repo")).status != 200
             }

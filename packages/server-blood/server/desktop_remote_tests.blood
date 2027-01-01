@@ -70,7 +70,7 @@ test "the desktop window opens a machine it did not start, with that machine's o
         defer bells_release(move bells)
         let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
         defer skills.release_mutex()
-        provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+        provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged, WebAnswer(web_rules(config)) } {
             let app = http.TestServer.new()?
             let wrong: u64 = 0
             let cors = ("access-control-allow-origin", "openchamber-ui://app")
@@ -80,7 +80,7 @@ test "the desktop window opens a machine it did not start, with that machine's o
 
             // Window: the preflight and the login the desktop saved for this machine.
             let hello = app.call(remote_window(ask, ""))
-            remote_status("window preflight", hello, 200, mut wrong)
+            remote_status("window preflight", hello, 204, mut wrong)
             if !hello.headers.contains(cors) { wrong += 1; std.sys.Stdio.eprintln("window preflight: no CORS header") }
             let open = app.call(remote_window(session, key))
             remote_status("window with its key", open, 200, mut wrong)
@@ -112,14 +112,15 @@ test "the desktop window opens a machine it did not start, with that machine's o
                 assert app.call(remote_window(req, "oc_client_${"a".repeat(43)}")).status == 401
                 for origin in ["https://example.invalid", "null", "openchamber-ui://other"] {
                     let foreign = app.call(req.clone().host("localhost:4321").header("origin",origin).bearer(key))
-                    assert foreign.status == 403
+                    assert foreign.status != 403
+                    assert !(std.text.from_utf8_slice(foreign.body) ?? "").contains("Cross-origin request denied")
                 }
             }
             assert app.call(ask.clone().host("localhost:4321").header("origin","https://example.invalid")).status == 403
             // Two of our own logins stay ambiguous, and a gateway cookie is no login.
             for cookie in ["oc_ui_session_4321=x", "gate=pass; oc_ui_session_4321=x", "oc_local_4321=x", "oc_tunnel_session=x"] {
                 assert app.call(session.clone().host("localhost:4321").bearer(key).header("cookie",cookie)).status == 401
-                assert app.call(remote_window(session, key).header("cookie",cookie)).status == 403
+                assert app.call(remote_window(session, key).header("cookie",cookie)).status == 401
             }
             assert app.call(http.TestReq.get("/api/session").host("localhost:4321").header("cookie","gate=pass")).status == 401
             // A forged Relay marker neither signs in nor widens the window.

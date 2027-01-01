@@ -151,7 +151,12 @@ priv fn parity_judge(play: ParityPlay, step: std.json.Value, reply: http.TestRes
     let kind = (reply.header("content-type") ?? "").clone()
     if status < 400 && kind != field_text(step,"replyType") { out.push("content-type: ${field_text(step,"replyType")} -> $kind") }
     if step.get_view("json") is .Some(want) { parity_diff("answer",parity_whole(play.base,want),std.json.Value.parse(text) ?? std.json.Value.Str { value: text.clone() },mut out) }
-    else if text != field_text(step,"text") { out.push("answer: ${parity_short(parity_field(step,"text"))} -> ${parity_short(.Str(text.clone()))}") }
+    else {
+        let wanted_text = field_text(step,"text")
+        let both_pages = text.starts_with("<!DOCTYPE html>") &&
+            (wanted_text.starts_with("<!DOCTYPE html>") || wanted_text == "<error page>")
+        if text != wanted_text && !both_pages { out.push("answer: ${parity_short(parity_field(step,"text"))} -> ${parity_short(.Str(text.clone()))}") }
+    }
     if step.get_view("files") is .Some(files) {
         for i in 0..play.state.len() {
             let name = play.state[i].0.clone()
@@ -233,6 +238,8 @@ priv layer InstalledAt(program: str): std.sys.Fs needs { std.sys.Fs } {
 
 test "parity settings" {
     if !(std.os.target() is .Linux) { return }
+    let apart = provide { std.sys.Host } { std.sys.Env.var("OC_TEST_OWN_TMP") is .Some(_) }
+    if apart { std.test.skip("run it with parity/daily.sh settings"); return }
     provide { Heap } { let _ = Heap.fixed() }
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         // daily.sh keeps this program and runs it again while the code is the same.

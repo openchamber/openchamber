@@ -48,6 +48,7 @@ priv struct Access {
     api_only: bool = false,
     desktop_voice: bool = false,
     desktop_dev: bool = false,
+    allow_dev_origins: bool = false,
     desktop_embedded: bool = false,
     git_store: bool = false,
     git_live: GitGrant = GitGrant {},
@@ -253,29 +254,34 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
         (!lan_key(fields, config) || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597) { return false }
     // A preview page is sandboxed and has no origin. The grant in its address decides.
     if route == 1783 { return true }
-    if fields.get("origin") == .Some(ANDROID_ORIGIN) {
-        // The WebView pairs with a device key, never the owner's bearer or a browser cookie.
-        let site = fields.get("sec-fetch-site") ?? "cross-site"
-        return (site == "cross-site" || site == "none") && fields.get("cookie").is_none() &&
-            !authorized(fields, config.token) && (path == "/health" || path == "/auth/session" ||
-            path == "/auth/url-token" || path.starts_with("/api/"))
-    }
-    if proxy {
-        if fields.get("origin") is .Some(origin) {
-            if origin != config.proxy_origin { return false }
+    // Ordinary HTTP checks the origin only for a write in admission, as the old
+    // middleware did. A WebSocket keeps the exact origin rule.
+    let websocket = fields.get("upgrade").is_some() || fields.get("sec-websocket-key").is_some()
+    if websocket {
+        if fields.get("origin") == .Some(ANDROID_ORIGIN) {
+            // The WebView pairs with a device key, never the owner's bearer or a browser cookie.
+            let site = fields.get("sec-fetch-site") ?? "cross-site"
+            return (site == "cross-site" || site == "none") && fields.get("cookie").is_none() &&
+                !authorized(fields, config.token) && (path == "/health" || path == "/auth/session" ||
+                path == "/auth/url-token" || path.starts_with("/api/"))
         }
-    } else if (fields.get("origin") ?? "") == "openchamber-ui://app" {
-        if (!desktop_request(route) && !desktop_preflight(route) && !desktop_chat(route, path) && !desktop_chat_options(route)) ||
-            config.supervised.is_some() || fields.get("cookie").is_some() { return false }
-        let site = fields.get("sec-fetch-site") ?? "cross-site"
-        return site == "cross-site" || site == "none"
-    } else if fields.get("origin") is .Some(origin) {
-        if origin != "http://$host" { return false }
-    }
-    if fields.get("sec-fetch-site") is .Some(site) {
-        if site != "same-origin" && site != "none" &&
-            !((route == 362 || route == 2210 || route == 2638) && fields.get("sec-fetch-mode") == .Some("navigate") &&
-                fields.get("sec-fetch-dest") == .Some("document")) { return false }
+        if proxy {
+            if fields.get("origin") is .Some(origin) {
+                if origin != config.proxy_origin { return false }
+            }
+        } else if (fields.get("origin") ?? "") == "openchamber-ui://app" {
+            if (!desktop_request(route) && !desktop_preflight(route) && !desktop_chat(route, path) && !desktop_chat_options(route)) ||
+                config.supervised.is_some() || fields.get("cookie").is_some() { return false }
+            let site = fields.get("sec-fetch-site") ?? "cross-site"
+            return site == "cross-site" || site == "none"
+        } else if fields.get("origin") is .Some(origin) {
+            if origin != "http://$host" { return false }
+        }
+        if fields.get("sec-fetch-site") is .Some(site) {
+            if site != "same-origin" && site != "none" &&
+                !((route == 362 || route == 2210 || route == 2638) && fields.get("sec-fetch-mode") == .Some("navigate") &&
+                    fields.get("sec-fetch-dest") == .Some("document")) { return false }
+        }
     }
     true
 }
@@ -293,6 +299,11 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             let message = "OpenChamber without a UI password answers only on localhost or an IP address. Open it that way, or set a UI password to use it at $name."
             return .Reply(http.Response.text(403, message).with_header("X-Content-Type-Options", "nosniff"))
         }
+        return .Reply(problem(403, "Cross-origin request denied"))
+    }
+    let writing = req.method() != http.Method.Get && req.method() != http.Method.Head && req.method() != http.Method.Options
+    if writing && !web_write_origin(fields, config.allow_dev_origins) && !authorized(fields, config.token) &&
+        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) {
         return .Reply(problem(403, "Cross-origin request denied"))
     }
     if relay_refused(req,fields,config,session.keyed.is_some()) is .Some(answer) { return .Reply(answer) }
@@ -423,7 +434,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Reply(problem(400, "Ambiguous credentials"))
         }
         if !valid { return .Reply(problem(401, "Authentication required")) }
-        if !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        if !web_json_request(req.route_id, fields.get("content-type") ?? "") {
             return .Reply(problem(415, "Expected application/json"))
         }
         return .Proceed

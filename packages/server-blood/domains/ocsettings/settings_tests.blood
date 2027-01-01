@@ -253,13 +253,25 @@ test "one bad field is left out and the rest of the update is saved" {
     assert usable_text(r#"{"savePastedImagesAsFiles":true,"attachmentSaveMode":"all"}"#) == r#"{"attachmentSaveMode":"all"}"#
 }
 
-test "a usable setting of another owner and a bad catalog row still refuse the update" {
+test "desktop settings save, bad catalog rows are filtered and repeated keys keep the last value" {
     for raw in [r#"{"themeVariant":"dark","agentWorkflowAutoApprove":true}"#, r#"{"desktopUiPassword":"secret"}"#,
-        r#"{"desktopLanAccessEnabled":true}"#, r#"{"themeVariant":"dark","themeVariant":"light"}"#] {
-        assert !accepts_update(usable_update(std.json.Value.parse(raw) ?? .Null, some_profile), Options {}, some_profile)
+        r#"{"desktopLanAccessEnabled":true}"#] {
+        assert accepts_update(usable_update(std.json.Value.parse(raw) ?? .Null, some_profile), Options {}, some_profile)
     }
+    let repeated = usable_update(std.json.Value.parse(r#"{"themeVariant":"dark","themeVariant":"light"}"#)?, some_profile)
+    assert text(repeated, "themeVariant") == "light"
+    let unknown = usable_update(std.json.Value.parse(r#"{"a":1,"a":2}"#)?, some_profile)
+    assert unknown.len() == 0
+    let rows = usable_update(std.json.Value.parse(r#"{"skillCatalogs":[{"id":"a","label":"A","source":"o/r"},{"id":"b"}]}"#)?, some_profile)
+    let (saved, _) = merge_settings("{}", "", rows, Options {}, 7, some_profile)?
+    assert field(std.json.Value.parse(saved)?, "skillCatalogs").len() == 1
+}
+
+test "a supervised update keeps registered keys and whole catalog rows" {
+    assert local_update(std.json.Value.parse(r#"{"smallModelVariant":"high"}"#)?, true, some_profile)
+    assert !local_update(std.json.Value.parse(r#"{"agentWorkflowAutoApprove":true}"#)?, true, some_profile)
     let rows = std.json.Value.parse(r#"{"skillCatalogs":[{"id":"a","label":"A","source":"o/r"},{"id":"b"}]}"#)?
-    assert !local_update(usable_update(rows, some_profile), false, some_profile)
+    assert !local_update(rows, true, some_profile)
 }
 
 test "settings of the machine, its tunnel and its agents are saved and read back" {
@@ -322,3 +334,77 @@ test "notification templates are saved as sent" {
 }
 
 priv fn notice_key(key: str) -> bool { key == "notificationTemplates" }
+
+
+test "saved values follow web normalization and clearing removes the field" {
+    let update = std.json.Value.parse(r#"{"followUpBehavior":"STEER","activityRenderMode":"text","gitChangesViewMode":" flat ","terminalFontSize":100000,"summaryThreshold":1e+21}"#)?
+    let (saved, prefs) = merge_settings("{}", "", usable_update(update, any_key), Options {}, 7, any_key)?
+    let data = std.json.Value.parse(saved)?
+    assert text(data, "followUpBehavior") == "queue"
+    assert text(data, "activityRenderMode") == "grouped"
+    assert field(data, "keepEarlierReplies") == .Bool(true)
+    assert text(data, "gitChangesViewMode") == "flat"
+    assert field(data, "gitChangesViewModeExplicit") == .Bool(true)
+    assert field(data, "terminalFontSize").as_f64() == .Some(32.0)
+    assert field(data, "summaryThreshold").as_f64() == .Some(1.0e21)
+    let old = r#"{"defaultVariant":"deep"}"#
+    let (cleared, profile) = merge_settings(old, r#"{"version":1,"fields":{"defaultVariant":{"value":"deep","updatedAt":1}}}"#,
+        usable_update(std.json.Value.parse(r#"{"smallModelVariant":true}"#)?, any_key), Options {}, 8, any_key)?
+    assert std.json.Value.parse(cleared)?.get_view("defaultVariant") is .Some(.Str { value: "deep" })
+    assert std.json.Value.parse(profile)?.get("fields")?.get_view("smallModelVariant").is_none()
+    let (gone, gone_prefs) = merge_settings(old, r#"{"version":1,"fields":{"defaultVariant":{"value":"deep","updatedAt":1}}}"#,
+        usable_update(std.json.Value.parse(r#"{"defaultVariant":""}"#)?, any_key), Options {}, 9, any_key)?
+    assert std.json.Value.parse(gone)?.get_view("defaultVariant").is_none()
+    assert std.json.Value.parse(gone_prefs)?.get("fields")?.get_view("defaultVariant").is_none()
+}
+
+test "device settings are ignored on save, and tilde paths use HOME" {
+    let (saved, _) = merge_settings("{}", "", usable_update(std.json.Value.parse(r#"{"inputBarOffset":9,"mobileKeyboardMode":"native"}"#)?, any_key),
+        Options {}, 7, any_key)?
+    assert saved == "{}"
+    let home = Options { home: "/p/home", cwd: "/p/project" }
+    let (path, _) = merge_settings("{}", "", usable_update(std.json.Value.parse(r#"{"managedLocalTunnelConfigPath":"~/x"}"#)?, any_key),
+        home, 7, any_key)?
+    assert text(std.json.Value.parse(path)?, "managedLocalTunnelConfigPath") == "/p/home/x"
+    assert save_failure(std.json.Value.parse(r#"{"managedLocalTunnelConfigPath":"0"}"#)?, home)
+    assert !save_failure(std.json.Value.parse(r#"{"managedLocalTunnelConfigPath":"~/x"}"#)?, home)
+}
+
+test "tunnel hostnames and proxy addresses follow URL normalization" {
+    assert hostname("1") == "0.0.0.1"
+    assert hostname("Ünï😀") == "xn--n-nga1bx7750b"
+    assert hostname(" x.example ") == "x.example"
+    let body1 = std.json.Value.parse(r#"{"outboundProxyUrl":" http://proxy.example:3128 "}"#) ?? .Null
+    if body1.is_null() { std.test.fail_msg("body1") }
+    let (saved, _) = merge_settings("{}", "", usable_update(body1, any_key), Options {}, 7, any_key) ?? { std.test.fail_msg("merge1"); ("", "") }
+    let parsed_saved = std.json.Value.parse(saved) ?? .Null
+    if parsed_saved.is_null() { std.test.fail_msg("saved: $saved") }
+    assert text(parsed_saved, "outboundProxyUrl") == "http://proxy.example:3128"
+    let body2 = std.json.Value.parse(r#"{"managedRemoteTunnelPresets":[{"id":"a","name":"A","hostname":"1"}],"managedRemoteTunnelPresetTokens":{" a ":" t ","":"x"}}"#) ?? .Null
+    if body2.is_null() { std.test.fail_msg("body2") }
+    let (presets, _) = merge_settings("{}", "", usable_update(body2, any_key), Options {}, 7, any_key) ?? { std.test.fail_msg("merge2"); ("", "") }
+    let data = std.json.Value.parse(presets) ?? .Null
+    if data.is_null() { std.test.fail_msg("presets: $presets") }
+    assert text(field(data, "managedRemoteTunnelPresets").at(0) ?? .Null, "hostname") == "0.0.0.1"
+    assert text(field(data, "managedRemoteTunnelPresetTokens"), "a") == "t"
+    assert field(data, "managedRemoteTunnelPresetTokens").len() == 1
+}
+
+test "desktop password is saved trimmed, hidden in responses, and notifications keep saved shape" {
+    let update = std.json.Value.parse(r#"{"desktopUiPassword":"  secret  ","desktopLanAccessEnabled":false,"notificationTemplates":{"completion":null}}"#)?
+    let (saved, prefs) = merge_settings("{}", "", usable_update(update, any_key), Options {}, 7, any_key)?
+    assert text(std.json.Value.parse(saved)?, "desktopUiPassword") == "secret"
+    provide { std.sys.MemFs } {
+        write("settings", saved)
+        write("preferences", prefs)
+        let reader = Reader.new("/")
+        let shown = reader.read(Options { post_save: true })
+        let doc = parsed(shown)
+        assert !shown.json.contains("secret")
+        assert field(doc, "hasDesktopUiPassword") == .Bool(true)
+        assert field(doc, "desktopLanAccessEnabled") == .Bool(false)
+        assert field(field(doc, "notificationTemplates"), "completion") == .Null
+    }
+}
+
+priv fn any_key(_key: str) -> bool { true }

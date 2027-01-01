@@ -52,7 +52,6 @@ priv struct Pages {
     priv diagnostics: ocdiagnostics.Journal = ocdiagnostics.Journal.new(),
     priv diagnostic_port: u16 = 0,
     priv diagnostic_routes: Map<u64,(str,str)> = Map.new(),
-    priv android_requests: Set<u64> = Set.new(),
     priv chat_grants: occhatassets.Grants = occhatassets.Grants.new(),
     priv chat_streams: Map<u64, ChatStream> = Map.new(),
     priv speech: SpeechLease = SpeechLease {},

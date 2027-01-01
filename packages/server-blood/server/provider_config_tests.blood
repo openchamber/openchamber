@@ -62,7 +62,8 @@ test "provider settings pass the real admission and trust checks" {
                 assert app.call(req).status == 401
                 assert app.call(req.clone().bearer("wrong")).status == 401
                 assert app.call(req.clone().bearer("secret").header("cookie", "a=b")).status == 400
-                assert app.call(req.clone().bearer("secret").header("origin", "http://evil.test")).status == 403
+                if req.req_method() is http.Method.Get { assert app.call(req.clone().header("origin", "http://evil.test")).status == 401 }
+                else { assert app.call(req.clone().header("origin", "http://evil.test")).status == 403 }
                 assert app.call(req.clone().bearer("secret").header("x-opencode-directory", "/tmp/opencode")).status == 403
             }
         }

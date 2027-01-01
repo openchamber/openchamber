@@ -154,7 +154,8 @@ export class Pair {
     else if (sentElse) { /* The text of a refusal follows from who was asked. */ }
     else if (old.reply.status >= 400 || old.reply.text || now.reply.text) {
       const [a, b] = [brief(old.reply.body), brief(now.reply.body)];
-      if (a !== b) out.push({ name: `a refusal in other words: ${form(old.reply)} -> ${form(now.reply)}${form(old.reply) === form(now.reply) ? `, ${call.route} ${old.reply.status}` : ''}`, old: a, now: b, key: '' });
+      const bothPages = old.reply.text && now.reply.text && form(old.reply) === 'a page' && form(now.reply) === 'a page';
+      if (a !== b && !bothPages) out.push({ name: `a refusal in other words: ${form(old.reply)} -> ${form(now.reply)}${form(old.reply) === form(now.reply) ? `, ${call.route} ${old.reply.status}` : ''}`, old: a, now: b, key: '' });
     } else differences(`${call.route} answer`, old.reply.body, now.reply.body, out);
     if (same) for (const name of new Set([...Object.keys(old.reply.headers), ...Object.keys(now.reply.headers)])) {
       const [a, b] = [old.reply.headers[name], now.reply.headers[name]];

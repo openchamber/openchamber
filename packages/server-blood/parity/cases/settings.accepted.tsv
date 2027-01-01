@@ -4,229 +4,24 @@
 *	answer.outboundProxySupported: nothing -> false
 *	answer.outboundProxySupported: true -> false
 *	status: 200 -> 400
-0a3e3615.1	answer: "Bad Request" -> "{\"error\":\"Invalid JSON\"}"
-0a64f0f2.1	status: 400 -> 415
-0a756977.1	preferences.json.fields.followUpBehavior.value: "queue" -> ""
-0a756977.1	settings.json.followUpBehavior: "queue" -> ""
-0aca1074.1	answer.managedLocalTunnelConfigPath: "/p/home/x" -> "/p/data/x"
-0aca1074.1	settings.json.managedLocalTunnelConfigPath: "/p/home/x" -> "/p/data/x"
-0bde6d72.1	status: 204 -> 400
-0c114e39.1	answer.darkThemeId: "﻿" -> "openchamber-dark"
 0f4cc0cc.1	status: 200 -> 501
-1a0ecc37.1	status: 400 -> 415
-1b071ae5.1	answer.lightThemeId: "﻿" -> "openchamber-light"
 1c7e8766.1	status: 200 -> 501
-1e4ae315.1	answer.homeDirectory: "/p/home" -> "/p/data"
-1e4ae315.1	settings.json.homeDirectory: "/p/home" -> "/p/data"
-1e33f377.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-1f71436f.1	preferences.json.fields.accountSwitchProviders: {"value":[],"updatedAt":"<now ms>"} -> nothing
-1f71436f.1	settings.json.accountSwitchProviders: [] -> nothing
-1fa720b4.1	status: 200 -> 401
 2dfa0c40.1	answer: "Bad Request" -> "Bad Request\n"
 2f92fc3a.1	status: 200 -> 501
 2f02061b.1	status: 200 -> 501
-2f9458d5.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-2fb31110.2	answer.agentTerminalToolEnabled: false -> nothing
-2fb31110.2	answer.agentUsageToolEnabled: false -> nothing
-2fb31110.2	answer.agentWebToolEnabled: false -> nothing
-2fb31110.2	answer.agentWorkflowAutoApprove: false -> nothing
-2fb31110.2	answer.agentWorkflowAutoApproveLeads: false -> nothing
-2fb31110.2	answer.agentWorkflowToolEnabled: false -> nothing
-2fb31110.2	answer.allowPromptingSubagentSessions: false -> nothing
-2fb31110.2	answer.attachmentSaveMode: "none" -> nothing
-2fd9ddd2.1	preferences.json.fields.followUpBehavior.value: "queue" -> "/p/project/"
-2fd9ddd2.1	settings.json.followUpBehavior: "queue" -> "/p/project/"
 3ab1c043.1	status: 400 -> 404
-3b6f0b0a.1	content-type:  -> text/plain
-3d783aef.2	answer.agentMemoryDreamingEnabled: false -> nothing
-3d783aef.2	answer.agentMemoryDreamingModel: "openai/gpt-mini" -> nothing
-3d783aef.2	answer.agentMemoryDreamingVariant: "x" -> nothing
-3d783aef.2	answer.agentMemoryToolEnabled: false -> nothing
-3d783aef.2	answer.agentNotifyToolEnabled: false -> nothing
-3d783aef.2	answer.agentRenderToolEnabled: false -> nothing
-3d783aef.2	answer.agentScheduleToolEnabled: false -> nothing
-3d783aef.2	answer.agentSecretToolEnabled: false -> nothing
 3fcc1750.1	status: 200 -> 501
-4cf0f670.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-4cf168a8.1	answer.notificationTemplates: [] -> {"completion":{"title":"","message":""},"error":{"title":"","message":""},"question":{"title":"","message":""},"subtask"...
-4d3d06c6.1	answer: "<error page>" -> "{\"error\":\"Invalid provider setting\"}"
 4df3ecde.1	status: 200 -> 501
-4f0327ef.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-5ba06e10.1	status: 200 -> 401
-5d462e5c.1	answer: "Bad Request" -> "{\"error\":\"Invalid JSON\"}"
 5d179540.1	answer: "Bad Request" -> "Bad Request\n"
-5e6ae489.1	preferences.json.fields.gitChangesViewModeExplicit: {"value":true,"updatedAt":"<now ms>"} -> nothing
-5e6ae489.1	settings.json.gitChangesViewModeExplicit: true -> nothing
-5ff72d24.1	status: 200 -> 403
-6a82476e.1	answer.darkThemeId: "﻿" -> "openchamber-dark"
-6bde202e.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-6c76f4f3.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-6d81b22b.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-06efeccc.1	answer: "<error page>" -> "Bad Request"
-6f501c2e.1	answer.lightThemeId: "﻿" -> "openchamber-light"
-6f25167b.1	status: 200 -> 401
-7a0b769c.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-7b3f5686.1	status: 200 -> 403
-7b3f5686.2	answer.desktopLinuxNativeFrame: true -> nothing
-7b3f5686.2	answer.desktopMacMenuBarEnabled: true -> nothing
-7b3f5686.2	answer.desktopMinimizeToTrayEnabled: true -> nothing
-7b3f5686.2	answer.desktopUpdateChannel: "canary" -> nothing
-7c6a4861.1	answer.gitChangesViewMode: "flat" -> "tree"
-7c6a4861.1	answer.gitChangesViewModeExplicit: true -> false
-7c6a4861.1	preferences.json.fields.gitChangesViewModeExplicit: {"value":true,"updatedAt":"<now ms>"} -> nothing
-7c6a4861.1	settings.json.gitChangesViewModeExplicit: true -> nothing
-7cfa4962.1	preferences.json.fields.followUpBehavior.value: "queue" -> "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-7cfa4962.1	settings.json.followUpBehavior: "queue" -> "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-7f5d3393.1	status: 200 -> 401
-7f5d3393.2	answer.sidebarShowSubagentSessions: false -> nothing
-7f5d3393.2	answer.sidebarShowWorkSection: false -> nothing
-7f5d3393.2	answer.sidebarSplitByComputer: false -> nothing
-7f5d3393.2	answer.sidebarViewMode: "projects" -> nothing
-7f5d3393.2	answer.sidebarWorktreeNameByBranch: false -> nothing
-7f5d3393.2	answer.skillCatalogs: [] -> nothing
-7f5d3393.2	answer.smallModelOverride: "0" -> nothing
-7f5d3393.2	answer.smallModelUseDefault: false -> nothing
-7f5d3393.2	answer.smallModelVariant: "high" -> nothing
-7f42e1cf.2	answer.machinePreviewDomain: "" -> nothing
-7f42e1cf.2	answer.managedLocalTunnelConfigPath: null -> nothing
-7f42e1cf.2	answer.managedRemoteTunnelHostname: "x" -> nothing
-7f42e1cf.2	answer.managedRemoteTunnelPresets: [] -> nothing
-7f42e1cf.2	answer.managedRemoteTunnelSelectedPresetId: "x" -> nothing
-7f42e1cf.2	answer.maxLastMessageLength: 10 -> nothing
-7f42e1cf.2	answer.mcpSwitchRuntimeOnly: true -> nothing
-7f42e1cf.2	answer.mergedWorktreeCleanupEnabled: true -> nothing
-8a07b543.1	status: 200 -> 401
-8a9c429a.1	answer.notificationTemplates.completion: nothing -> {"title":"","message":""}
-8a9c429a.1	answer.notificationTemplates.error: nothing -> {"title":"","message":""}
-8a9c429a.1	answer.notificationTemplates.question: nothing -> {"title":"","message":""}
-8a9c429a.1	answer.notificationTemplates.subtask: nothing -> {"title":"","message":""}
-8a9c429a.1	answer.notificationTemplates.waitingOnYou: nothing -> {"title":"","message":""}
-8a9c429a.1	answer.notificationTemplates.workDone: nothing -> {"title":"","message":""}
-8a20ab5e.1	answer.inputBarOffset: nothing -> 9
-8a20ab5e.1	settings.json.inputBarOffset: nothing -> 9
-08a97857.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"
-8c7d8eab.1	answer.summaryThreshold: 1e+21 -> 9007199254740992
-8c7d8eab.1	preferences.json.fields.summaryThreshold.value: 1e+21 -> 9007199254740992
-8c7d8eab.1	settings.json.summaryThreshold: 1e+21 -> 9007199254740992
-8d44d6d5.1	status: 200 -> 403
-08ece064.1	status: 200 -> 403
-08ece064.2	answer.defaultVariant: "x" -> nothing
-08ece064.2	answer.desktopKeepAwakeEnabled: true -> nothing
-08ece064.2	answer.desktopLanAccessEnabled: true -> nothing
-8f543784.1	answer: "Bad Request" -> "{\"error\":\"Invalid JSON\"}"
-9d3211f5.1	answer: "<error page>" -> "{\"error\":\"Invalid provider setting\"}"
-9db563f6.1	status: 200 -> 401
 9eb2c071.1	status: 400 -> 401
-9f7dce3d.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-16bcbf83.1	status: 200 -> 403
-21c68659.1	status: 400 -> 415
 21f2b743.1	status: 200 -> 501
 22ad8d6c.1	answer: "Bad Request" -> "Bad Request\n"
-23a088e4.1	answer.notificationTemplates.completion.title: nothing -> ""
-23a088e4.1	answer.notificationTemplates.error: nothing -> {"title":"","message":""}
-23a088e4.1	answer.notificationTemplates.question: nothing -> {"title":"","message":""}
-23a088e4.1	answer.notificationTemplates.subtask: nothing -> {"title":"","message":""}
-23a088e4.1	answer.notificationTemplates.waitingOnYou: nothing -> {"title":"","message":""}
-23a088e4.1	answer.notificationTemplates.workDone: nothing -> {"title":"","message":""}
 29e48e0f.1	status: 400 -> 401
-30c1a7f8.1	status: 200 -> 403
 32a5c2a3.1	status: 200 -> 501
-33b944a3.1	answer: "<error page>" -> "Bad Request"
-34a68381.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-35cab459.1	status: 400 -> 401
-36e18e67.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-38d96dba.1	status: 200 -> 403
-38ebb638.2	answer.hasManagedRemoteTunnelToken: true -> false
-38ebb638.2	answer.machinePreviewDomain: "512" -> nothing
-38ebb638.2	answer.managedLocalTunnelConfigPath: "/p/home/x" -> nothing
-38ebb638.2	answer.managedRemoteTunnelHostname: "x.examplex" -> nothing
-38ebb638.2	answer.managedRemoteTunnelPresets: [{"id":"a","name":"A","hostname":"a.example"}] -> nothing
-38ebb638.2	answer.managedRemoteTunnelSelectedPresetId: "A" -> nothing
-38ebb638.2	answer.maxLastMessageLength: 10 -> nothing
-38f4d0ed.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-40d4fa81.1	status: 500 -> 400
 42d07a49.1	status: 400 -> 404
-43a7775c.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
 043b6c13.1	status: 200 -> 501
-43c0da03.1	settings.json.mobileKeyboardMode: nothing -> "native"
-45eae0b2.1	preferences.json.fields.followUpBehavior.value: "queue" -> "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-45eae0b2.1	settings.json.followUpBehavior: "queue" -> "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-46b23d1d.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-47fa447e.1	answer: "Bad Request" -> "{\"error\":\"Invalid provider ID\"}"
-51d25056.1	content-type:  -> text/plain
-51fb196b.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-52f556fb.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-53a372fb.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-53bbae37.1	status: 200 -> 403
-56a816f8.1	answer: "<error page>" -> "Bad Request"
-061f9f91.1	content-type:  -> text/plain
-63f4cd13.1	answer: "Bad Request" -> "{\"error\":\"Invalid provider ID\"}"
-64e32643.1	answer.notificationTemplates.completion: null -> {"title":"","message":""}
-64e32643.1	answer.notificationTemplates.error: nothing -> {"title":"","message":""}
-64e32643.1	answer.notificationTemplates.question: nothing -> {"title":"","message":""}
-64e32643.1	answer.notificationTemplates.subtask: nothing -> {"title":"","message":""}
-64e32643.1	answer.notificationTemplates.waitingOnYou: nothing -> {"title":"","message":""}
-64e32643.1	answer.notificationTemplates.workDone: nothing -> {"title":"","message":""}
-67feb7d4.1	status: 200 -> 403
-67feb7d4.2	answer.hasDesktopUiPassword: true -> false
-74cd621f.1	status: 400 -> 415
-81f8ee59.1	answer.notificationTemplates.completion: nothing -> {"title":"","message":""}
-81f8ee59.1	answer.notificationTemplates.error: nothing -> {"title":"","message":""}
-81f8ee59.1	answer.notificationTemplates.question: nothing -> {"title":"","message":""}
-81f8ee59.1	answer.notificationTemplates.subtask: nothing -> {"title":"","message":""}
-81f8ee59.1	answer.notificationTemplates.waitingOnYou: nothing -> {"title":"","message":""}
-81f8ee59.1	answer.notificationTemplates.workDone: nothing -> {"title":"","message":""}
 93b40a3d.1	status: 200 -> 404
-98f6c068.1	answer: "Bad Request" -> "{\"error\":\"Invalid JSON\"}"
-226bb1f5.1	answer: "<error page>" -> "{\"error\":\"Invalid provider setting\"}"
-268fbad7.1	preferences.json.fields.followUpBehavior.value: "queue" -> ""
-268fbad7.1	settings.json.followUpBehavior: "queue" -> ""
 295f1922.1	status: 200 -> 501
-355b1f52.1	preferences.json.fields.followUpBehavior.value: "queue" -> "queueModeEnabledx"
-355b1f52.1	settings.json.followUpBehavior: "queue" -> "queueModeEnabledx"
-362f5488.2	answer.agentMemoryDreamingEnabled: true -> nothing
-362f5488.2	answer.agentMemoryDreamingModel: "" -> nothing
-362f5488.2	answer.agentMemoryDreamingVariant: "" -> nothing
-362f5488.2	answer.agentMemoryToolEnabled: true -> nothing
-362f5488.2	answer.agentNotifyToolEnabled: true -> nothing
-362f5488.2	answer.agentRenderToolEnabled: true -> nothing
-362f5488.2	answer.agentScheduleToolEnabled: true -> nothing
-362f5488.2	answer.agentSecretToolEnabled: true -> nothing
-370ca124.1	status: 200 -> 403
-370ca124.2	answer.hasDesktopUiPassword: true -> false
-381c0705.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"
-383bba23.1	status: 200 -> 403
-383bba23.2	answer.desktopLinuxNativeFrame: false -> nothing
-383bba23.2	answer.desktopMacMenuBarEnabled: false -> nothing
-383bba23.2	answer.desktopMinimizeToTrayEnabled: false -> nothing
-383bba23.2	answer.desktopUpdateChannel: "stable" -> nothing
-383bba23.2	answer.hasDesktopUiPassword: true -> false
-411f17c3.1	answer: "<error page>" -> "Bad Request"
-434ac997.1	status: 200 -> 403
-446b7593.1	content-type:  -> text/plain
-485a2020.1	answer.notificationTemplates.error: nothing -> {"title":"","message":""}
-485a2020.1	answer.notificationTemplates.question: nothing -> {"title":"","message":""}
-485a2020.1	answer.notificationTemplates.subtask: nothing -> {"title":"","message":""}
-485a2020.1	answer.notificationTemplates.waitingOnYou: nothing -> {"title":"","message":""}
-485a2020.1	answer.notificationTemplates.workDone: nothing -> {"title":"","message":""}
-492e84d5.1	status: 200 -> 403
-523ea86c.1	status: 200 -> 401
-578a76b9.1	status: 200 -> 401
-578a76b9.2	answer.skillCatalogs: [] -> nothing
-578a76b9.2	answer.smallModelOverride: "ANTHROPIC/HAIKU" -> nothing
-578a76b9.2	answer.smallModelVariant: "highx" -> nothing
-665e4f7a.2	answer.accountSwitchProviders: [] -> nothing
-665e4f7a.2	answer.activityRenderMode: "grouped" -> nothing
-665e4f7a.2	answer.agentActionsToolEnabled: true -> nothing
-665e4f7a.2	answer.agentBrowserSharesLogins: true -> nothing
-665e4f7a.2	answer.agentControlToolEnabled: true -> nothing
-665e4f7a.2	answer.agentImageModel: "openrouter/openai/gpt-image-2" -> nothing
-665e4f7a.2	answer.agentImageToolEnabled: true -> nothing
-665e4f7a.2	answer.agentKnowledgeToolEnabled: true -> nothing
-665e4f7a.2	answer.keepEarlierReplies: true -> nothing
-753b6b12.1	content-type:  -> text/plain
-762c29be.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"
-853c0be1.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
 924eff53.1	status: 200 -> 501
 924eff53.2	answer.opencodeBinary: "" -> nothing
 924eff53.2	answer.outboundProxyUrl: "http://proxy.example" -> nothing
@@ -234,166 +29,22 @@
 924eff53.2	answer.permissionAutoAccept: {"sessions":{},"revision":1} -> nothing
 924eff53.2	answer.permissionDefaultMode: "safety" -> nothing
 924eff53.2	answer.pinnedDirectories: ["/HOME/TESTUSER/PROJECT"] -> []
-955a986b.1	status: 200 -> 415
-968fefcc.1	status: 400 -> 415
-1563ad29.1	status: 400 -> 415
-2286b719.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-3621f0dc.1	status: 400 -> 415
-04817d2e.1	answer.terminalFontSize: 32 -> 52
-04817d2e.1	preferences.json.fields.terminalFontSize.value: 32 -> 52
-04817d2e.1	settings.json.terminalFontSize: 32 -> 52
 5933aa9b.1	answer: "Bad Request" -> "Bad Request\n"
-6285c2ff.1	answer: "<error page>" -> "{\"error\":\"Invalid behavior settings\"}"
-6396cef5.1	answer: "<error page>" -> "{\"error\":\"Invalid provider setting\"}"
-7879e209.1	status: 200 -> 401
-7879e209.2	answer.skillCatalogs: [] -> nothing
-7879e209.2	answer.smallModelOverride: "anthropic/haiku" -> nothing
-7879e209.2	answer.smallModelVariant: "1" -> nothing
-9348c60a.1	status: 200 -> 403
 9436eefb.1	status: 200 -> 501
 9436eefb.2	answer.opencodeBinary: "ENV" -> nothing
 9436eefb.2	answer.outboundProxyUrl: "http://proxy.example" -> nothing
 9436eefb.2	answer.padding: 51 -> nothing
 9436eefb.2	answer.permissionAutoAccept: {"sessions":{"s":true},"revision":0} -> nothing
 9436eefb.2	answer.pinnedDirectories: ["/home/testuser/project"] -> []
-9565a995.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-10186d9c.1	preferences.json.fields.customProviderIcons: {"value":{},"updatedAt":"<now ms>"} -> nothing
-10186d9c.1	settings.json.customProviderIcons: {} -> nothing
-15988e9b.1	answer.managedRemoteTunnelHostname: "xn--n-nga1bx7750b" -> nothing
-15988e9b.1	settings.json.managedRemoteTunnelHostname: "xn--n-nga1bx7750b" -> ""
-27961f12.1	answer.notificationTemplates.completion.title: nothing -> ""
-27961f12.1	answer.notificationTemplates.error: nothing -> {"title":"","message":""}
-27961f12.1	answer.notificationTemplates.question: nothing -> {"title":"","message":""}
-27961f12.1	answer.notificationTemplates.subtask: nothing -> {"title":"","message":""}
-27961f12.1	answer.notificationTemplates.waitingOnYou: nothing -> {"title":"","message":""}
-27961f12.1	answer.notificationTemplates.workDone: nothing -> {"title":"","message":""}
 47022b23.1	status: 200 -> 501
-48251be3.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-52945d47.2	answer.hasManagedRemoteTunnelToken: true -> false
-52945d47.2	answer.machinePreviewDomain: "PREVIEW.EXAMPLE" -> nothing
-52945d47.2	answer.managedRemoteTunnelHostname: "namedtunnelhostnamex" -> nothing
-52945d47.2	answer.managedRemoteTunnelPresets: [{"id":"a","name":"A","hostname":"a.example"}] -> nothing
-52945d47.2	answer.managedRemoteTunnelSelectedPresetId: "namedTunnelSelectedPresetId" -> nothing
-52945d47.2	answer.maxLastMessageLength: 199 -> nothing
-60574f11.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-76255f87.1	status: 200 -> 401
-76255f87.2	answer.skillCatalogs: [{"id":"c","label":"C","source":"https://x"}] -> nothing
-76255f87.2	answer.smallModelOverride: "anthropic/haiku" -> nothing
-76255f87.2	answer.smallModelVariant: "HIGH" -> nothing
-85561c23.1	answer: "<error page>" -> "{\"error\":\"Invalid provider setting\"}"
-86927cef.1	answer: "Bad Request" -> "{\"error\":\"Missing visibility update\"}"
 311107ae.1	status: 400 -> 404
-592015d3.1	preferences.json.fields.accountSwitchProviders: {"value":[],"updatedAt":"<now ms>"} -> nothing
-592015d3.1	settings.json.accountSwitchProviders: [] -> nothing
-705282fb.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"
-895271b7.1	preferences.json.fields.smallModelVariant: nothing -> {"updatedAt":"<now ms>"}
-926590d9.1	answer: "<error page>" -> "{\"error\":\"Invalid provider setting\"}"
-7280231e.1	preferences.json.fields.followUpBehavior.value: "queue" -> "1"
-7280231e.1	settings.json.followUpBehavior: "queue" -> "1"
-8261957e.1	answer: "<error page>" -> "{\"error\":\"Expected a settings object\"}"
-9505191c.1	status: 200 -> 403
-9599892d.2	answer.agentTerminalToolEnabled: true -> nothing
-9599892d.2	answer.agentUsageToolEnabled: true -> nothing
-9599892d.2	answer.agentWebToolEnabled: true -> nothing
-9599892d.2	answer.agentWorkflowAutoApprove: true -> nothing
-9599892d.2	answer.agentWorkflowAutoApproveLeads: true -> nothing
-9599892d.2	answer.agentWorkflowToolEnabled: true -> nothing
-9599892d.2	answer.allowPromptingSubagentSessions: true -> nothing
-9599892d.2	answer.attachmentSaveMode: "all" -> nothing
-32009049.1	preferences.json.fields.customProviderIcons: {"value":{},"updatedAt":"<now ms>"} -> nothing
-32009049.1	settings.json.customProviderIcons: {} -> nothing
-44175355.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-74032156.1	status: 200 -> 403
-74032156.2	answer.hasDesktopUiPassword: true -> false
-83762681.1	answer: "Bad Request" -> "{\"error\":\"Invalid JSON\"}"
 97642623.1	answer: "Bad Request" -> "Bad Request\n"
-a0d25d68.1	preferences.json.fields.accountSwitchProviders: {"value":[],"updatedAt":"<now ms>"} -> nothing
-a0d25d68.1	settings.json.accountSwitchProviders: [] -> nothing
-a5c9fb9e.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-a7a88ea4.1	status: 200 -> 401
-a9a00769.1	status: 400 -> 401
 a38cff5a.1	status: 200 -> 501
 a38cff5a.2	answer.opencodeBinary: "493" -> nothing
 a38cff5a.2	answer.outboundProxyUrl: "http://proxy.example:3128" -> nothing
 a38cff5a.2	answer.padding: 100 -> nothing
 a38cff5a.2	answer.permissionAutoAccept: {"sessions":{},"revision":1} -> nothing
 a38cff5a.2	answer.pinnedDirectories: ["x"] -> []
-a671dc75.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-a332593a.1	status: 200 -> 403
-a3051109.1	preferences.json.fields.smallModelVariant: nothing -> {"updatedAt":"<now ms>"}
-a4628638.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"
-a8664896.1	status: 400 -> 401
-a8986575.1	status: 200 -> 401
-a8986575.2	answer.sidebarShowSubagentSessions: true -> nothing
-a8986575.2	answer.sidebarShowWorkSection: true -> nothing
-a8986575.2	answer.sidebarSplitByComputer: true -> nothing
-a8986575.2	answer.sidebarViewMode: "timeline" -> nothing
-a8986575.2	answer.sidebarWorktreeNameByBranch: true -> nothing
-a8986575.2	answer.skillCatalogs: [] -> nothing
-a8986575.2	answer.smallModelOverride: "x" -> nothing
-a8986575.2	answer.smallModelUseDefault: true -> nothing
-a8986575.2	answer.smallModelVariant: "x" -> nothing
-ac2bf5ef.1	preferences.json.fields.followUpBehavior.value: "queue" -> "STEER"
-ac2bf5ef.1	preferences.json.fields.gitChangesViewModeExplicit: {"value":true,"updatedAt":"<now ms>"} -> nothing
-ac2bf5ef.1	settings.json.followUpBehavior: "queue" -> "STEER"
-ac2bf5ef.1	settings.json.gitChangesViewModeExplicit: true -> nothing
-accee2b8.1	status: 204 -> 400
-aedaa030.1	status: 400 -> 415
-b28db6ac.1	status: 400 -> 415
-b42e70c9.1	answer: "<error page>" -> "{\"error\":\"Invalid behavior settings\"}"
-bb8aab45.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"
-bbe29da7.2	answer.machinePreviewDomain: "x" -> nothing
-bbe29da7.2	answer.managedLocalTunnelConfigPath: null -> nothing
-bbe29da7.2	answer.managedRemoteTunnelHostname: "x.example" -> nothing
-bbe29da7.2	answer.managedRemoteTunnelPresets: [] -> nothing
-bbe29da7.2	answer.managedRemoteTunnelSelectedPresetId: "a" -> nothing
-bbe29da7.2	answer.maxLastMessageLength: 10 -> nothing
-bbe29da7.2	answer.mcpSwitchRuntimeOnly: false -> nothing
-bbe29da7.2	answer.mergedWorktreeCleanupEnabled: false -> nothing
-bc4355ae.1	answer: "<error page>" -> "Bad Request"
-bcb9e552.2	answer.hasManagedRemoteTunnelToken: true -> false
-bcb9e552.2	answer.machinePreviewDomain: "preview.example" -> nothing
-bcb9e552.2	answer.managedRemoteTunnelHostname: "namedtunnelhostname" -> nothing
-bcb9e552.2	answer.managedRemoteTunnelPresets: [{"id":"a","name":"A","hostname":"a.example"}] -> nothing
-bcb9e552.2	answer.managedRemoteTunnelSelectedPresetId: "a" -> nothing
-bcb9e552.2	answer.maxLastMessageLength: 200 -> nothing
-be4d38a9.1	status: 400 -> 401
-bec6d0ca.1	answer.notificationTemplates: [] -> {"completion":{"title":"","message":""},"error":{"title":"","message":""},"question":{"title":"","message":""},"subtask"...
-bfa1d4f5.1	preferences.json.fields.followUpBehavior.value: "queue" -> "STEER"
-bfa1d4f5.1	settings.json.followUpBehavior: "queue" -> "STEER"
-c5bbb55c.1	answer: "<error page>" -> "{\"error\":\"Expected a settings object\"}"
-c7e31db6.1	status: 500 -> 200
-c44dab86.1	answer.homeDirectory: "/p/home" -> "/p/data"
-c44dab86.1	settings.json.homeDirectory: "/p/home" -> "/p/data"
-c44dab86.2	answer.homeDirectory: "/p/home" -> "/p/data"
-c319a38c.1	status: 204 -> 401
-c0517c2d.1	status: 200 -> 415
-c3840b8a.1	status: 400 -> 415
-ca5e97c8.1	content-type:  -> text/plain
-cb5e91ba.1	status: 200 -> 415
-cb809fd3.1	preferences.json.fields.followUpBehavior: {"value":"queue","updatedAt":"<now ms>"} -> nothing
-cb809fd3.1	preferences.json.fields.queueModeEnabled: nothing -> {"value":true,"updatedAt":"<now ms>"}
-cb809fd3.1	settings.json.followUpBehavior: "queue" -> nothing
-cb809fd3.1	settings.json.queueModeEnabled: nothing -> true
-cb22495f.1	answer.notificationTemplates.completion: null -> {"title":"","message":""}
-cb22495f.1	answer.notificationTemplates.error: nothing -> {"title":"","message":""}
-cb22495f.1	answer.notificationTemplates.question: nothing -> {"title":"","message":""}
-cb22495f.1	answer.notificationTemplates.subtask: nothing -> {"title":"","message":""}
-cb22495f.1	answer.notificationTemplates.waitingOnYou: nothing -> {"title":"","message":""}
-cb22495f.1	answer.notificationTemplates.workDone: nothing -> {"title":"","message":""}
-cbcc9d69.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"
-ce969d37.1	answer: "Authentication required" -> "{\"error\":\"Authentication required\"}"
-cf24fc45.1	status: 400 -> 415
-d0fec3a3.1	answer.gitChangesViewMode: "flat" -> "tree"
-d0fec3a3.1	answer.gitChangesViewModeExplicit: true -> false
-d0fec3a3.1	preferences.json.fields.gitChangesViewModeExplicit: {"value":true,"updatedAt":"<now ms>"} -> nothing
-d0fec3a3.1	settings.json.gitChangesViewModeExplicit: true -> nothing
-d01ef6ac.2	answer.hasManagedRemoteTunnelToken: true -> false
-d01ef6ac.2	answer.machinePreviewDomain: "4096" -> nothing
-d01ef6ac.2	answer.managedRemoteTunnelHostname: "x.example" -> nothing
-d01ef6ac.2	answer.managedRemoteTunnelPresets: [] -> nothing
-d01ef6ac.2	answer.managedRemoteTunnelSelectedPresetId: "ax" -> nothing
-d01ef6ac.2	answer.maxLastMessageLength: 11 -> nothing
 d54d5de1.1	status: 200 -> 501
 d54d5de1.2	answer.opencodeBinary: "" -> nothing
 d54d5de1.2	answer.openTrackerLinksOnBoard: true -> nothing
@@ -401,59 +52,13 @@ d54d5de1.2	answer.outboundProxyUrl: "" -> nothing
 d54d5de1.2	answer.padding: 50 -> nothing
 d54d5de1.2	answer.permissionAutoAccept: {"sessions":{},"revision":0} -> nothing
 d54d5de1.2	answer.permissionDefaultMode: "ask" -> nothing
-d72d0b49.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-d625fc58.1	answer.gitChangesViewMode: "flat" -> "tree"
-d625fc58.1	answer.gitChangesViewModeExplicit: true -> false
-d625fc58.1	preferences.json.fields.followUpBehavior.value: "queue" -> "queueModeEnabledx"
-d625fc58.1	preferences.json.fields.gitChangesViewModeExplicit: {"value":true,"updatedAt":"<now ms>"} -> nothing
-d625fc58.1	settings.json.followUpBehavior: "queue" -> "queueModeEnabledx"
-d625fc58.1	settings.json.gitChangesViewModeExplicit: true -> nothing
-d625fc58.2	answer.gitChangesViewMode: "flat" -> "tree"
-d625fc58.2	answer.gitChangesViewModeExplicit: true -> false
-d628a6ea.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"
 d861ac38.1	status: 200 -> 501
 d861ac38.2	answer.opencodeBinary: "env" -> nothing
 d861ac38.2	answer.outboundProxyUrl: "http://proxy.examplex" -> nothing
 d861ac38.2	answer.padding: 50 -> nothing
 d861ac38.2	answer.permissionAutoAccept: {"sessions":{},"revision":0} -> nothing
 d861ac38.2	answer.pinnedDirectories: ["/home/testuser/projectx"] -> []
-d39998a9.1	status: 400 -> 415
-d0793675.1	preferences.json.fields.walkthroughModelVariant: nothing -> {"updatedAt":"<now ms>"}
-d2449215.1	preferences.json.fields.gitChangesViewModeExplicit: {"value":true,"updatedAt":"<now ms>"} -> nothing
-d2449215.1	settings.json.gitChangesViewModeExplicit: true -> nothing
-dec2446c.1	answer.mobileKeyboardMode: "native" -> "resize-content"
-dec2446c.1	settings.json.mobileKeyboardMode: nothing -> "resize-content"
-e3ea8db2.1	status: 200 -> 403
-e3ea8db2.2	answer.defaultVariant: "a" -> nothing
-e3ea8db2.2	answer.desktopKeepAwakeEnabled: false -> nothing
-e3ea8db2.2	answer.desktopLanAccessEnabled: false -> nothing
-e4acfd14.1	status: 200 -> 403
-e8b229df.1	status: 204 -> 400
-e76cd350.1	status: 200 -> 401
-e479a79c.1	answer: "Bad Request" -> "{\"error\":\"Missing visibility update\"}"
-e548e2d1.1	preferences.json.fields.chatsDefaultVariant: nothing -> {"updatedAt":"<now ms>"}
-e29130f1.1	answer: "<error page>" -> "{\"error\":\"Expected a settings object\"}"
-e78652ea.1	status: 400 -> 415
-e9363768.1	answer: "<error page>" -> "{\"error\":\"Invalid behavior settings\"}"
-ec2091b2.1	answer: "Bad Request" -> "{\"error\":\"Invalid JSON\"}"
-ec34716a.1	status: 204 -> 400
-ee6c5b66.2	answer.accountSwitchProviders: ["anthropic"] -> nothing
-ee6c5b66.2	answer.activityRenderMode: "grouped" -> nothing
-ee6c5b66.2	answer.agentActionsToolEnabled: false -> nothing
-ee6c5b66.2	answer.agentBrowserSharesLogins: false -> nothing
-ee6c5b66.2	answer.agentControlToolEnabled: false -> nothing
-ee6c5b66.2	answer.agentImageModel: "OPENROUTER/OPENAI/GPT-IMAGE-2" -> nothing
-ee6c5b66.2	answer.agentImageToolEnabled: false -> nothing
-ee6c5b66.2	answer.agentKnowledgeToolEnabled: false -> nothing
-ee6c5b66.2	answer.agentScheduleToolEnabled: false -> nothing
 ee764e87.1	answer: "Bad Request" -> "Bad Request\n"
-f6a315f7.1	preferences.json.fields.activityRenderMode.value: "grouped" -> "text"
-f6a315f7.1	preferences.json.fields.keepEarlierReplies: {"value":true,"updatedAt":"<now ms>"} -> nothing
-f6a315f7.1	settings.json.activityRenderMode: "grouped" -> "text"
-f6a315f7.1	settings.json.keepEarlierReplies: true -> nothing
-f17b81b4.1	answer: "<error page>" -> "{\"error\":\"Invalid JSON\"}"
-f79cf33e.1	answer: "<error page>" -> "Bad Request"
-f222c1d1.1	status: 200 -> 401
 f764af5e.1	status: 200 -> 501
 f764af5e.2	answer.opencodeBinary: "x" -> nothing
 f764af5e.2	answer.openTrackerLinksOnBoard: false -> nothing
@@ -462,19 +67,6 @@ f764af5e.2	answer.padding: 50 -> nothing
 f764af5e.2	answer.permissionAutoAccept: {"sessions":{},"revision":0} -> nothing
 f764af5e.2	answer.permissionDefaultMode: "auto" -> nothing
 f764af5e.2	answer.pinnedDirectories: ["/home/testuser/project"] -> []
-f197928e.1	settings.json.mobileKeyboardMode: nothing -> "native"
-f6512455.1	status: 200 -> 401
-f6512455.2	answer.skillCatalogs: [{"id":"c","label":"C","source":"https://x"}] -> nothing
-f6512455.2	answer.smallModelOverride: "anthropic/haikux" -> nothing
-f6512455.2	answer.smallModelVariant: "high" -> nothing
-fa5391e2.1	answer.managedRemoteTunnelHostname: "0.0.0.1" -> "1"
-fa5391e2.1	settings.json.managedRemoteTunnelHostname: "0.0.0.1" -> "1"
-fb4d7589.1	preferences.json.fields.followUpBehavior.value: "queue" -> "1"
-fb4d7589.1	settings.json.followUpBehavior: "queue" -> "1"
-fbd3dfad.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"
-fbd14476.1	status: 400 -> 415
 fd6bf06c.1	answer.usageModelGroups: nothing -> {}
 fd6bf06c.1	preferences.json.fields.usageModelGroups: nothing -> {"value":{},"updatedAt":"<now ms>"}
 fd6bf06c.1	settings.json.usageModelGroups: nothing -> {}
-fdf264e4.1	answer: "Bad Request" -> "{\"error\":\"Invalid JSON\"}"
-ff0e11e2.1	answer: "Authentication required" -> "{\"error\":\"Client authentication required\",\"locked\":true,\"clientAuthRequired\":true}"

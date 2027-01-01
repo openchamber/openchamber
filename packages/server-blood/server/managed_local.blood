@@ -58,7 +58,7 @@ priv fn managed_local_routes(mut b: http.RouterBuilder) fails { http.RouteConfli
     b.add(http.Method.Get, "/api/config/agents/{name}/config", 231, agent_read)?
     b.add(http.Method.Post, "/api/config/agents/{name}", 233, agent_write)?
     b.add_with_plan(http.Method.Get, "/api/config/settings", 14, read)?
-    b.add_with_plan(http.Method.Put, "/api/config/settings", 851, http.BodyPlan.Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Put, "/api/config/settings", 851, http.BodyPlan.Worker { max_bytes: .Some(52428800) })?
     b.add_with_plan(http.Method.Get, "/api/behavior/agents-md", 1650, read)?
     b.add_with_plan(http.Method.Put, "/api/behavior/agents-md", 1651, write)?
     b.add_with_plan(http.Method.Get, "/api/behavior/settings", 1652, read)?
@@ -193,7 +193,7 @@ priv fn managed_local_request(req:http.Request, meta:http.RequestMeta, config:Ac
         14 => {
             let reader = settings_reader(config)
             defer { let _ = reader.into_inner() }
-            settings(req,config,reader)
+            settings(req,meta,config,pages,reader)
         },
         821 | 822 | 823 | 824 => {
             let reader = ocsettings.Reader.new(config.profile.path)

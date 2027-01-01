@@ -41,12 +41,15 @@ priv fn instance_option(key: str) -> bool {
         "autoIncludesLocal" | "nodeProjectsRoot" => true,
         "homeDirectory" | "lastDirectory" | "pwaAppName" | "pwaOrientation" | "serverUpdateChannel" | "desktopUpdateChannel"
         | "messageSearchEnabled" | "openCodeUpdateToastDismissedVersion" | "suppressMobilePushWhileDesktopActive"
-        | "mobileKeyboardMode" | "inputBarOffset" | "terminalShell" | "terminalLoginShells" => true,
+        | "terminalShell" | "terminalLoginShells" => true,
         // Saved for the features that read them, some of them only in the interface or the desktop app.
         "opencodeBinary" | "useGlobalOpenCodeService" | "securityScopedBookmarks" | "pinnedDirectories"
+        | "desktopLanAccessEnabled" | "desktopUiPassword"
         | "desktopKeepAwakeEnabled" | "desktopMinimizeToTrayEnabled" | "desktopMacMenuBarEnabled"
         | "desktopLinuxNativeFrame" | "githubClientId" | "githubScopes" | "gitlabClientId" | "defaultGitIdentityId"
-        | "permissionDefaultMode" | "agentScheduleToolEnabled" | "agentWebToolEnabled" | "browserProvider"
+        | "permissionDefaultMode" | "permissionAutoAccept" | "agentScheduleToolEnabled" | "agentWebToolEnabled" | "browserProvider"
+        | "agentControlToolEnabled" | "agentRenderToolEnabled" | "agentWorkflowToolEnabled"
+        | "agentWorkflowAutoApprove" | "agentWorkflowAutoApproveLeads"
         | "agentNotifyToolEnabled" | "agentUsageToolEnabled" | "agentTerminalToolEnabled"
         | "agentActionsToolEnabled" | "agentImageToolEnabled" | "agentSecretToolEnabled" | "agentMemoryToolEnabled"
         | "agentMemoryDreamingEnabled" | "agentMemoryDreamingVariant" | "agentKnowledgeToolEnabled"
@@ -57,6 +60,7 @@ priv fn instance_option(key: str) -> bool {
         | "sttEndpointPath" | "sttKeyProvider" | "sttModel" | "sttLocalModel" | "tunnelProvider" | "tunnelMode"
         | "tunnelHttpsPort" | "tunnelBootstrapTtlMs" | "tunnelSessionTtlMs" | "managedLocalTunnelConfigPath"
         | "managedRemoteTunnelHostname" | "managedRemoteTunnelToken" | "managedRemoteTunnelSelectedPresetId"
+        | "managedRemoteTunnelPresets" | "managedRemoteTunnelPresetTokens"
         | "agentImageModel" | "agentMemoryDreamingModel" | "isolatedSpacesIdleStop" => true,
         "skillCatalogs" => CATALOG_WRITES,
         _ => false,
@@ -332,7 +336,8 @@ priv fn clears_selection(key: str, value: std.json.Value) -> bool {
     match key {
         "defaultModel" | "defaultVariant" | "defaultAgent" | "fallbackModel" | "fallbackVariant"
         | "chatsDefaultModel" | "chatsDefaultVariant" | "chatsDefaultAgent" | "smallModelOverride"
-        | "walkthroughModelOverride" | "titleModelOverride" | "titleModelVariant" | "zenModel" =>
+        | "walkthroughModelOverride" | "titleModelOverride" | "titleModelVariant" | "zenModel"
+        | "managedRemoteTunnelHostname" =>
             trim(value.as_str() ?? return false).is_empty(),
         // Web clears these two for any other type as well.
         "defaultGitIdentityId" | "managedRemoteTunnelSelectedPresetId" => trim(value.as_str() ?? return false).is_empty(),
@@ -341,29 +346,55 @@ priv fn clears_selection(key: str, value: std.json.Value) -> bool {
     }
 }
 
+priv fn tunnel_path(raw: str, options: Options) -> str {
+    let s = trim(raw)
+    if s == "~" { return options.home.clone() }
+    if s.starts_with("~/") || s.starts_with("~\\") {
+        return std.path.normalize(std.path.join(options.home, s[2..s.len()].clone()))
+    }
+    if ocdirlock.rooted(s) || options.cwd.is_empty() { return std.path.normalize(s) }
+    std.path.normalize(std.path.join(options.cwd, s))
+}
+
+/// Branches in web that throw after validation, so the route answers 500 and
+/// leaves both files alone.
+pub fn save_failure(update: std.json.Value, options: Options) -> bool {
+    let path_value = field(update, "managedLocalTunnelConfigPath")
+    if path_value.is_str() {
+        let raw = trim(path_value.as_str() ?? "")
+        if !raw.is_empty() {
+            let resolved = tunnel_path(raw, options)
+            let home = options.home
+            if home.is_empty() || !(resolved == home || resolved.starts_with("${home}/")) { return true }
+        }
+    }
+    if update.get_view("usageModelGroups") is .Some(groups) && groups.is_object() {
+        for key in keys_of(groups) { if field(groups, key).is_null() { return true } }
+    }
+    false
+}
+
 priv fn normalized(update: std.json.Value, options: Options, registered: str -> bool) -> Map<str, std.json.Value> fails { Refused } {
     if !unique_fields(update) { fail Refused {} }
     let clean = Map.new<str, std.json.Value>()
     if project_change(update) && !project_shape(update) { fail Refused {} }
     for key in keys_of(update) {
         if project_key(key) { continue }
-        // Instance only. Never project the password through project_scalar.
-        if options.desktop_network && key == "desktopUiPassword" {
-            let password = trim(field(update,key).as_str() ?? fail Refused {})
-            if password.contains("\0") { fail Refused {} }
-            clean.insert(key.clone(), .Str(password))
+        if device_key(key) { continue }
+        let value = field(update, key)
+        if key == "desktopUiPassword" {
+            let .Some(raw) = value.as_str() else { continue }
+            clean.insert(key.clone(), .Str(trim(raw)))
             continue
         }
-        if (options.desktop_network && key == "desktopLanAccessEnabled") ||
-            (options.local_control && key == "agentControlToolEnabled") ||
+        if (options.local_control && key == "agentControlToolEnabled") ||
             (options.local_render && key == "agentRenderToolEnabled") ||
             (options.local_workflow && (key == "agentWorkflowToolEnabled" || key == "agentWorkflowAutoApprove" ||
                 key == "agentWorkflowAutoApproveLeads")) {
-            clean.insert(key.clone(), .Bool(field(update,key).as_bool() ?? fail Refused {}))
+            clean.insert(key.clone(), .Bool(value.as_bool() ?? fail Refused {}))
             continue
         }
         if !registered(key) && !instance_option(key) { fail Refused {} }
-        let value = field(update, key)
         if fractional_budget(key, value) { continue }
         // Kept as it is. Responses only say whether there is one.
         if key == "managedRemoteTunnelToken" {
@@ -371,18 +402,54 @@ priv fn normalized(update: std.json.Value, options: Options, registered: str -> 
             continue
         }
         if !valid(key, value) { fail Refused {} }
+        if key == "queueModeEnabled" {
+            if update.get_view("followUpBehavior").is_none() {
+                clean.insert("followUpBehavior", .Str(if value.as_bool() ?? false { "queue" } else { "steer" }))
+            }
+            continue
+        }
+        if key == "followUpBehavior" {
+            let raw = value.as_str() ?? fail Refused {}
+            clean.insert(key.clone(), .Str(if raw == "immediate" || raw == "steer" { "steer" } else { "queue" }))
+            continue
+        }
+        if key == "smallModelVariant" || key == "walkthroughModelVariant" {
+            let text_value = trim(value.as_str() ?? "")
+            clean.insert(key.clone(), .Str(text_value))
+            continue
+        }
+        if key == "managedRemoteTunnelHostname" {
+            clean.insert(key.clone(), .Str(hostname(value.as_str() ?? "")))
+            continue
+        }
+        if key == "managedRemoteTunnelPresets" {
+            clean.insert(key.clone(), remote_presets(value))
+            continue
+        }
+        if key == "managedRemoteTunnelPresetTokens" {
+            let tokens = remote_tokens(value)
+            if tokens.len() > 0 { clean.insert(key.clone(), tokens) }
+            continue
+        }
         if clears_selection(key, value) {
             clean.insert(key.clone(), .Str(""))
-        } else if key == "managedRemoteTunnelHostname" {
-            clean.insert(key.clone(), .Str(hostname(value.as_str() ?? "")))
         } else if key == "managedRemoteTunnelSelectedPresetId" {
             clean.insert(key.clone(), .Str(trim(value.as_str() ?? "")))
-        } else if key == "queueModeEnabled" || key == "followUpBehavior" || key == "notificationTemplates" {
+        } else if key == "notificationTemplates" {
             clean.insert(key.clone(), value)
         } else {
             project_scalar(mut clean, key, value, options)
         }
         if !clean.contains(key) { fail Refused {} }
+    }
+    if (clean.get("activityRenderMode") ?? .Null).as_str() == .Some("text") {
+        clean.insert("activityRenderMode", .Str("grouped"))
+        if !clean.contains("keepEarlierReplies") && field(update, "chatRenderMode").as_str() != .Some("sorted") {
+            clean.insert("keepEarlierReplies", .Bool(true))
+        }
+    }
+    if clean.contains("gitChangesViewMode") && !clean.contains("gitChangesViewModeExplicit") {
+        clean.insert("gitChangesViewModeExplicit", .Bool(true))
     }
     clean
 }
@@ -422,11 +489,7 @@ priv fn merge_settings(old: str, prefs: str, update: std.json.Value, options: Op
         let scoped = per_surface(key) && surface_name(surface)
         let previous = fields.get(key) ?? ""
         if clears_selection(key, value) {
-            let reset = members(previous)?
-            if reset.remove("value").is_some() || !reset.contains("updatedAt") {
-                reset.insert("updatedAt", "$now")
-            }
-            fields.insert(key.clone(), document(reset))
+            let _ = fields.remove(key)
             let _ = instance.remove(key)
             continue
         }

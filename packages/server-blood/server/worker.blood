@@ -717,10 +717,10 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                     ticket.id == meta.request_id && ticket.browser != 0
                 })
                 let owner = (browser || owner_request(req,config)) && call_live(pages,meta)
-                http.Outcome.Reply(checked_settings(req,config,reader,false,Selection {},owner,{ => false }))
+                http.Outcome.Reply(checked_settings(req,meta,config,pages,reader,false,Selection {},owner,{ => false }))
             }
         }
-        if meta.route_id == 14 { return .Reply(settings(req, config, reader)) }
+        if meta.route_id == 14 { return .Reply(settings(req, meta, config, pages, reader)) }
         if search_route(meta.route_id) { return search_request(req, meta, config, pages, names) }
         // The reactor hands uploads over before a worker could get one.
         if upload_route(meta.route_id) { return .Reply(problem(501, "Upload needs a direct HTTP/1.1 connection")) }

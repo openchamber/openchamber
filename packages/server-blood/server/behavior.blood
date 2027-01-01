@@ -11,7 +11,7 @@ priv fn behavior_admit(req: http.Request, fields: http.ClientHeaders, config: Ac
     }
     if !valid { return .Reply(problem(401, "Authentication required")) }
     if req.method() == http.Method.Put &&
-        !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        !web_json_request(req.route_id, fields.get("content-type") ?? "") {
         return .Reply(problem(415, "Expected application/json"))
     }
     .Proceed
@@ -84,7 +84,7 @@ priv fn behavior_settings(req: http.Request, meta: http.RequestMeta, config: Acc
     let update = std.json.object().finish()
     if changing {
         let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-        update = ocsettings.behavior_update(body) ?? return problem(400, "Invalid behavior settings")
+        update = ocsettings.behavior_update(body) ?? return web_send_status(400)
     }
     let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
     let result: Option<ocsettings.Snapshot> = reader.with { mut state =>
@@ -99,7 +99,7 @@ priv fn behavior_settings(req: http.Request, meta: http.RequestMeta, config: Acc
         Option.Some(state.read(options))
     }
     let .Some(snapshot) = result else { return problem(500, "Failed to save behavior settings") }
-    if changing { return http.Response.no_content() }
+    if changing { return web_send_status(204) }
     if snapshot.settings == ocsettings.Status.Unavailable || snapshot.preferences == ocsettings.Status.Unavailable {
         return problem(500, "Failed to read behavior settings")
     }

@@ -7,6 +7,12 @@ test "Android can reach pairing and device APIs without inheriting browser or ow
     fields.set("sec-fetch-site","cross-site")?
     for origin in ["https://localhost:4321","https://localhost.invalid","null","https://localhost"] {
         fields.set("origin",origin)?
+        assert local(fields,access,43,"/api/client-auth/pairing/redeem")
+    }
+    // A WebSocket keeps the strict origin and credential rule.
+    fields.set("upgrade","websocket")?
+    for origin in ["https://localhost:4321","https://localhost.invalid","null","https://localhost"] {
+        fields.set("origin",origin)?
         assert local(fields,access,43,"/api/client-auth/pairing/redeem") == (origin == "https://localhost")
     }
     assert local(fields,access,41,"/api/global/event/ws")

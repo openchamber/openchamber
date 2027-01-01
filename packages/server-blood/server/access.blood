@@ -92,6 +92,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         !dist.is_empty() && token.len() >= 32 && !token.starts_with("oc_client_desktop_")
     Access {
         desktop_dev: std.sys.Env.var("OPENCHAMBER_ELECTRON_DEV") == .Some("1") && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none(),
+        allow_dev_origins: std.sys.Env.var("OPENCHAMBER_ELECTRON_DEV") == .Some("1") || std.sys.Env.var("OPENCHAMBER_ALLOW_DEV_ORIGINS") == .Some("1"),
         desktop_embedded: desktop,
         desktop_lan: desktop && kept && std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") == .Some("true"),
         desktop_lan_blocked: std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON") ?? "",
