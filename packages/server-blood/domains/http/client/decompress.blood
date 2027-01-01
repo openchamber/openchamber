@@ -20,8 +20,8 @@
 /// - `status < 200`, `status == 204`, or `status == 304`,
 /// - `Content-Length` is explicitly `0`,
 /// - `Content-Encoding` is absent, empty, or strictly `identity`, or
-/// - `Content-Encoding` names a single coding not enabled in `config.encodings` (e.g. `br`
-///   or `x-gzip`; only exact `gzip`, `zstd`, and `deflate` tokens are decoded).
+/// - `Content-Encoding` names a single coding not enabled in `config.encodings` (e.g. `br`;
+///   only `gzip` / `x-gzip` per RFC 9110 §8.4.1.3, `zstd`, and `deflate` are decoded).
 ///
 /// Multiple non-`identity` `Content-Encoding` codings (e.g. `gzip, gzip` or `gzip, deflate`,
 /// within one header line or across multiple lines) fail with [[ClientError.Response]] carrying
@@ -137,10 +137,10 @@ priv enum DecompressAction {
 priv enum DecompressCodec {
     Closed,
     Gzip {
-        decoder: std.compress.gzip.Decoder,
+        decoder: std.Box<std.compress.gzip.Decoder>,
     },
     Zstd {
-        decoder: std.compress.zstd.Decoder,
+        decoder: std.Box<std.compress.zstd.Decoder>,
         pending_in: Vec<u8>,
         pending_off: u64,
     },
@@ -278,7 +278,7 @@ priv fn decompress_parse_encoding_line(raw: [u8], mut cur: ParsedCoding) fails {
                 if !(cur is ParsedCoding.None) {
                     fail ResponseError.Decode { detail: "unsupported stacked Content-Encoding" }
                 }
-                if decompress_eq_ci(raw[lo..hi], b"gzip") {
+                if decompress_eq_ci(raw[lo..hi], b"gzip") || decompress_eq_ci(raw[lo..hi], b"x-gzip") {
                     cur = ParsedCoding.Supported { coding: ContentCoding.Gzip }
                 } else if decompress_eq_ci(raw[lo..hi], b"zstd") {
                     cur = ParsedCoding.Supported { coding: ContentCoding.Zstd }
@@ -596,8 +596,8 @@ priv fn decode_content_coding(
     out
 }
 
-/// Decodes a complete HTTP payload encoded with `encoding` (`gzip`, `zstd`, `deflate`, or
-/// `identity` / empty) into a new `Vec<u8>`, bounded strictly by `max_bytes` (`0` admits
+/// Decodes a complete HTTP payload encoded with `encoding` (`gzip`, `x-gzip`, `zstd`, `deflate`,
+/// or `identity` / empty) into a new `Vec<u8>`, bounded strictly by `max_bytes` (`0` admits
 /// only an empty decoded payload) and `max_zstd_window` (for `zstd`).
 ///
 /// An empty `data` slice for a valid encoding returns an empty `Vec<u8>` without error.
@@ -638,14 +638,14 @@ pub fn decode_content(
 priv fn decompress_codec_new(coding: ContentCoding, config: DecompressConfig) -> DecompressCodec {
     match coding {
         ContentCoding.Gzip => DecompressCodec.Gzip {
-            decoder: std.compress.gzip.Decoder.with_options(
+            decoder: std.Box.new(std.compress.gzip.Decoder.with_options(
                 std.compress.gzip.Options { max_out: config.max_bytes },
-            ),
+            )),
         },
         ContentCoding.Zstd => DecompressCodec.Zstd {
-            decoder: std.compress.zstd.Decoder.with_options(
+            decoder: std.Box.new(std.compress.zstd.Decoder.with_options(
                 std.compress.zstd.DecodeOptions.strict_window(config.max_bytes, config.max_zstd_window),
-            ),
+            )),
             pending_in: [],
             pending_off: 0u64,
         },
@@ -927,10 +927,48 @@ priv fn decompress_stream_read_upstream(mut stream: DecompressStream, ask: u64) 
     }
 }
 
-priv fn decompress_stream_wire_ask(stream: DecompressStream) -> (u64, u64) {
+priv fn decompress_stream_pull_wire(
+    mut stream: DecompressStream,
+    mut empty_reads: u32,
+) -> Option<Vec<u8>> needs { Client } fails { ClientError } {
     let rem: u64 = std.u64.saturating_sub(stream.max_wire_bytes, stream.wire_bytes)
     let probe: u64 = if rem == std.u64.MAX { std.u64.MAX } else { rem + 1u64 }
-    (rem, std.num.min<u64>(probe, DECOMPRESS_UPSTREAM_READ_BYTES))
+    let ask: u64 = std.num.min<u64>(probe, DECOMPRESS_UPSTREAM_READ_BYTES)
+    let chunk: ClientBodyChunk = decompress_stream_read_upstream(mut stream, ask)?
+    let ClientBodyChunk { data, done } = move chunk
+    if data.len() == 0u64 {
+        std.crypto.Wipe.wipe_in_place(mut data)
+        if done {
+            stream.inner_eof = true
+            return .None
+        }
+        empty_reads += 1u32
+        if empty_reads >= DECOMPRESS_MAX_EMPTY_READS {
+            fail decompress_stream_record_error(
+                mut stream,
+                invalid_body_handle_error(
+                    stream.method,
+                    stream.url,
+                    "upstream returned repeated empty body chunks",
+                ),
+            )
+        }
+        return .None
+    }
+    empty_reads = 0u32
+    if data.len() > rem {
+        let seen: u64 = std.u64.saturating_add(stream.wire_bytes, data.len())
+        std.crypto.Wipe.wipe_in_place(mut data)
+        fail decompress_stream_response_error(
+            mut stream,
+            ResponseError.BodyTooLarge { seen, max: stream.wire_report_max },
+        )
+    }
+    stream.wire_bytes += data.len()
+    if done {
+        stream.inner_eof = true
+    }
+    .Some(move data)
 }
 
 priv fn decompress_stream_account_output(mut stream: DecompressStream, mut out: Vec<u8>) needs { Client } fails { ClientError } {
@@ -985,33 +1023,10 @@ priv fn decompress_stream_read_gzip(
             }
             fail decompress_stream_response_error(mut stream, ResponseError.Decode { detail: "gzip decoder did not finish at EOF" })
         }
-        let (rem, ask): (u64, u64) = decompress_stream_wire_ask(stream)
-        let chunk: ClientBodyChunk = decompress_stream_read_upstream(mut stream, ask)?
-        let ClientBodyChunk { data, done } = move chunk
-        defer std.crypto.Wipe.wipe_in_place(mut data)
-        if data.len() == 0u64 {
-            if done {
-                stream.inner_eof = true
-                continue
-            }
-            empty_reads += 1u32
-            if empty_reads >= DECOMPRESS_MAX_EMPTY_READS {
-                fail decompress_stream_record_error(
-                    mut stream,
-                    invalid_body_handle_error(stream.method, stream.url, "upstream returned repeated empty body chunks"),
-                )
-            }
+        let .Some(data) = decompress_stream_pull_wire(mut stream, mut empty_reads)? else {
             continue
         }
-        empty_reads = 0u32
-        if data.len() > rem {
-            let seen: u64 = std.u64.saturating_add(stream.wire_bytes, data.len())
-            fail decompress_stream_response_error(mut stream, ResponseError.BodyTooLarge { seen, max: stream.wire_report_max })
-        }
-        stream.wire_bytes += data.len()
-        if done {
-            stream.inner_eof = true
-        }
+        defer std.crypto.Wipe.wipe_in_place(mut data)
         let (_, made): (u64, u64) = try {
             decoder.push_bounded(data.view_of(), step, mut out)?
         } catch {
@@ -1078,33 +1093,8 @@ priv fn decompress_stream_read_zstd(
             stream.done = true
             return ClientBodyChunk { data: move out, done: true }
         }
-        let (rem, ask): (u64, u64) = decompress_stream_wire_ask(stream)
-        let chunk: ClientBodyChunk = decompress_stream_read_upstream(mut stream, ask)?
-        let ClientBodyChunk { data, done } = move chunk
-        if data.len() == 0u64 {
-            std.crypto.Wipe.wipe_in_place(mut data)
-            if done {
-                stream.inner_eof = true
-                continue
-            }
-            empty_reads += 1u32
-            if empty_reads >= DECOMPRESS_MAX_EMPTY_READS {
-                fail decompress_stream_record_error(
-                    mut stream,
-                    invalid_body_handle_error(stream.method, stream.url, "upstream returned repeated empty body chunks"),
-                )
-            }
+        let .Some(data) = decompress_stream_pull_wire(mut stream, mut empty_reads)? else {
             continue
-        }
-        empty_reads = 0u32
-        if data.len() > rem {
-            let seen: u64 = std.u64.saturating_add(stream.wire_bytes, data.len())
-            std.crypto.Wipe.wipe_in_place(mut data)
-            fail decompress_stream_response_error(mut stream, ResponseError.BodyTooLarge { seen, max: stream.wire_report_max })
-        }
-        stream.wire_bytes += data.len()
-        if done {
-            stream.inner_eof = true
         }
         pending_in = move data
         pending_off = 0u64
@@ -1177,34 +1167,11 @@ priv fn decompress_stream_read_deflate(
             inflated_ready = true
             continue
         }
-        let (rem, ask): (u64, u64) = decompress_stream_wire_ask(stream)
-        let chunk: ClientBodyChunk = decompress_stream_read_upstream(mut stream, ask)?
-        let ClientBodyChunk { data, done } = move chunk
-        defer std.crypto.Wipe.wipe_in_place(mut data)
-        if data.len() == 0u64 {
-            if done {
-                stream.inner_eof = true
-                continue
-            }
-            empty_reads += 1u32
-            if empty_reads >= DECOMPRESS_MAX_EMPTY_READS {
-                fail decompress_stream_record_error(
-                    mut stream,
-                    invalid_body_handle_error(stream.method, stream.url, "upstream returned repeated empty body chunks"),
-                )
-            }
+        let .Some(data) = decompress_stream_pull_wire(mut stream, mut empty_reads)? else {
             continue
         }
-        empty_reads = 0u32
-        if data.len() > rem {
-            let seen: u64 = std.u64.saturating_add(stream.wire_bytes, data.len())
-            fail decompress_stream_response_error(mut stream, ResponseError.BodyTooLarge { seen, max: stream.wire_report_max })
-        }
-        stream.wire_bytes += data.len()
+        defer std.crypto.Wipe.wipe_in_place(mut data)
         wire.push_bytes(data.view_of())
-        if done {
-            stream.inner_eof = true
-        }
     }
 }
 
@@ -1228,8 +1195,10 @@ priv fn decompress_stream_read(
             fail decompress_stream_response_error(mut stream, ResponseError.Decode { detail: "decoder state closed" })
         },
         DecompressCodec.Gzip { decoder } => {
-            let res: Result<ClientBodyChunk, ClientError> =
-                try decompress_stream_read_gzip(mut stream, mut decoder, step)
+            let res: Result<ClientBodyChunk, ClientError> = {
+                let dec_slot = decoder.view_of_mut()
+                try decompress_stream_read_gzip(mut stream, mut dec_slot[0], step)
+            }
             match move res {
                 .Ok(chunk) => {
                     if !stream.done {
@@ -1241,8 +1210,10 @@ priv fn decompress_stream_read(
             }
         },
         DecompressCodec.Zstd { decoder, pending_in, pending_off } => {
-            let res: Result<ClientBodyChunk, ClientError> =
-                try decompress_stream_read_zstd(mut stream, mut decoder, mut pending_in, mut pending_off, step)
+            let res: Result<ClientBodyChunk, ClientError> = {
+                let dec_slot = decoder.view_of_mut()
+                try decompress_stream_read_zstd(mut stream, mut dec_slot[0], mut pending_in, mut pending_off, step)
+            }
             match move res {
                 .Ok(chunk) => {
                     if stream.done {

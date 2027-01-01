@@ -7,7 +7,7 @@ out=$RUNNER_TEMP/desktop-input
 mkdir "$out"
 export GOENV=off GOWORK=off GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOTELEMETRY=off
 export GOMODCACHE="$kit/gomod" BLOOD_CACHE_DIR="$RUNNER_TEMP/blood-cache"
-[[ $(blood --version) == 'blood 0.0.23 '* && $(go env GOVERSION) == go1.27.0 && $(bun --version) == 1.4.5 ]]
+[[ $(blood --version) == 'blood 0.0.29 '* && $(go env GOVERSION) == go1.27.0 && $(bun --version) == 1.4.5 ]]
 [[ $(tar --version) == 'tar (GNU tar)'* ]]
 git rev-parse HEAD > "$out/source"
 node -p 'require("./package.json").version' > "$out/version"

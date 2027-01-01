@@ -68,7 +68,14 @@ pub fn Call.execute(req: ClientRequest) -> ClientResponse needs { Call } fails {
             }
         }
         if n > 0u64 {
-            out.push_bytes(data.view_of())
+            if have == 0u64 {
+                // Adopt the first non-empty chunk directly without allocating, copying, or
+                // wiping the temporary; `wipe_transfer` leaves `data` empty for its `defer`,
+                // and `errdefer` still wipes `out` if a later read fails.
+                std.crypto.Wipe.wipe_transfer(mut data, mut out)
+            } else {
+                out.push_bytes(data.view_of())
+            }
         }
         if done {
             break

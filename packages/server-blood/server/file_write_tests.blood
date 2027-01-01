@@ -53,9 +53,30 @@ priv fn sent(req: http.TestReq, status: u16, part: str) needs { http.App, std.te
     if res.status != status || !text.contains(part) { std.test.fail_msg("expected $status $part, got ${res.status} $text") }
 }
 
-priv fn file_fixture(name: str) -> Access needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
-    let root = "/tmp/opencode/$name"
-    let home = "/tmp/opencode/oc-profile-$name"
+priv fn run_suffix() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    std.enc.hex_str(std.sys.Random.bytes(4)?)
+}
+
+priv fn run_path(name: str) -> str needs { std.sys.Fs, std.sys.Random } fails { std.os.Errno } {
+    "${temporary_prefix()}$name-${run_suffix()?}"
+}
+
+priv fn cleanup_path(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove_tree(path) ?? ()
+}
+
+priv fn cleanup_fixture(config: Access) needs { std.sys.Fs } {
+    let root = config.root.clone()
+    let profile = config.profile.path.clone()
+    for path in [root.clone(), "${root}-old", "${root}-new", "${root}-other", "${root}-foreign", profile.clone(), "${profile}-gone"] {
+        cleanup_path(path)
+    }
+}
+
+priv fn file_fixture(name: str) -> Access needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let suffix = run_suffix()?
+    let root = "${temporary_prefix()}$name-$suffix"
+    let home = "${temporary_prefix()}oc-profile-$name-$suffix"
     std.sys.Fs.make_dir_all(root)?
     std.sys.Fs.make_dir_all(home)?
     let dir = std.os.DirFd.open_dir(home)?
@@ -69,8 +90,9 @@ priv fn live(pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
 }
 
 test "file routes save, create and refuse like the web server" {
-    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let config = file_fixture("fs-routes")?
+        defer cleanup_fixture(config.clone())
         let root = config.root.clone()
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
@@ -104,8 +126,9 @@ test "file routes save, create and refuse like the web server" {
 }
 
 test "file routes need the owner, a live request, the profile and the pinned root" {
-    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let config = file_fixture("fs-guards")?
+        defer cleanup_fixture(config.clone())
         let root = config.root.clone()
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
@@ -149,8 +172,9 @@ priv fn await_queue(expected: u64) -> bool needs { http.App, std.sys.Clock } {
 }
 
 test "saves run in arrival order" {
-    provide { FileClone, std.sys.Host, std.tasks.PoolTasks, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.tasks.PoolTasks, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let config = file_fixture("fs-order")?
+        defer cleanup_fixture(config.clone())
         let file = "${config.root}/a"
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
@@ -254,7 +278,7 @@ priv struct CheckoutCase {
 }
 
 priv fn checkout_case(name: str) -> CheckoutCase
-    needs { ocrepo.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Process }
+    needs { ocrepo.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random }
     fails { std.sys.IoError, std.os.Errno, std.sys.Nonzero, std.Malformed, std.NotFound } {
     let config = file_fixture(name)?
     let root = config.root.clone()
@@ -273,7 +297,7 @@ priv fn checkout_case(name: str) -> CheckoutCase
     let moved = "${tree.root}/moved"
     let plain = "${tree.root}/plain"
     let stranger = "${tree.root}/stranger"
-    let foreign = "/tmp/opencode/$name-foreign"
+    let foreign = "${root}-foreign"
     std.sys.Fs.make_dir_all(foreign)?
     cmd.args = ["-ec", "umask 077; for name in moved plain stranger; do git worktree add -q -b $$name \"${tree.root}/$$name\"; done"]
     let _ = std.sys.Process.run(cmd)?
@@ -297,9 +321,10 @@ priv fn checkout_case(name: str) -> CheckoutCase
 
 test "a save reaches a worktree of the project, moved or ordinary, and no other folder" {
     if !(std.os.target() is .Linux) { return }
-    provide { FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let case = checkout_case("fs-checkouts")?
         let CheckoutCase { config, tree, moved, plain, stranger, foreign, admin, journal, claim, done, seal } = case
+        defer cleanup_fixture(config.clone())
         let root = config.root.clone()
         let path = config.profile.path.clone()
         config.server_id = "server-peer-b-identity"

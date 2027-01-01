@@ -180,7 +180,7 @@ priv fn node_seed_new(peer: MachinePeer) -> NodeSeed {
 }
 
 priv fn node_seed_turn(mut read: NodeRead, config: Access, book: MachineBook, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64)
-    needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     if read.control || read.since == 0 { return }
     if !read.seed.started {
         read.seed.started = true
@@ -213,7 +213,7 @@ priv fn node_seed_turn(mut read: NodeRead, config: Access, book: MachineBook, pa
 }
 
 priv fn node_seed_ask(mut seed: NodeSeed, config: Access, now: u64) -> NodeAnswer
-    needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } {
     let path = "/api/sessions/status?origin=own"
     if seed.port == 0 {
         let reply = machine_request(config,0,seed.route,seed.server,seed.token,path,.None) ?? return .Failed
@@ -231,7 +231,10 @@ priv fn node_seed_ask(mut seed: NodeSeed, config: Access, now: u64) -> NodeAnswe
         core.shutdown()
         return .Failed
     }
-    let _ = core.submit_open(move prep,now)
+    if (try core.submit_open(move prep,now)).is_err() {
+        core.shutdown()
+        return .Failed
+    }
     seed.calls.push_linear(NodeConnection { core:move core,handles:Vec.new_linear<http.BodyHandle>() })
     .Later
 }
@@ -242,7 +245,7 @@ priv fn node_seed_answer(status: u64, doc: std.json.Value) -> NodeAnswer {
 }
 
 priv fn node_seed_poll(mut seed: NodeSeed, now: u64) -> NodeAnswer
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let connection = seed.calls.pop_linear() ?? return .Failed
     defer seed.calls.push_linear(move connection)
     let _ = connection.core.poll_once(.Some(0)) ?? return .Failed
@@ -253,14 +256,14 @@ priv fn node_seed_poll(mut seed: NodeSeed, now: u64) -> NodeAnswer
             .Opened { response, .. } => {
                 let (status,_,body) = response.into_parts()
                 if status != 200 { answer = node_seed_answer(status.to_u64(),.Null) }
-                else if connection.core.submit_read(body,65536,now).is_err() { answer = .Failed }
+                else if (try connection.core.submit_read(body,65536,now)).is_err() { answer = .Failed }
                 connection.handles.push_linear(move body)
             }
             .ReadDone { chunk, .. } => {
                 seed.body.push_bytes(chunk.data)
                 if seed.body.len() > 4194304 { answer = .Failed }
                 else if chunk.done { answer = node_seed_answer(200,std.json.Value.parse_bytes(seed.body.view_of()) ?? .Null) }
-                else { for body in connection.handles { if connection.core.submit_read(body,65536,now).is_err() { answer = .Failed } } }
+                else { for body in connection.handles { if (try connection.core.submit_read(body,65536,now)).is_err() { answer = .Failed } } }
             }
             .Closed { .. } => (),
             .OpenFailed { .. } | .ReadFailed { .. } => answer = .Failed,

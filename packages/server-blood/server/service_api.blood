@@ -97,7 +97,7 @@ priv fn service_installed(row: ServiceSnapshot) -> Option<ocguestservice.Install
 
 priv fn service_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>)
-    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna, ActionWire } {
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna, ActionWire, tls.Tls } {
     let .Some(op) = service_op(meta.route_id) else { return problem(404, "Not found") }
     let widget = meta.route_id == 383 || meta.route_id == 384
     let action = meta.route_id == 384
@@ -352,7 +352,7 @@ priv fn service_auth(config: Access, row: ServiceSnapshot, cmd: ocguestservice.C
 priv fn action_call(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>, generation: (u64,u64),
     row: ServiceSnapshot, cmd: ocguestservice.Command, input: ocguestservice.Input, locale: str)
-    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ServiceHost, occapabilities.Idna } {
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ServiceHost, occapabilities.Idna, tls.Tls } {
     let id = row.guest.id
     if !owner.with({ mut o => o.busy.insert(id.clone()) }) { return problem(409,"Service busy") }
     defer { owner.with { mut o => let _ = o.busy.remove(id) } }
@@ -444,7 +444,7 @@ priv fn service_send(lease: ServiceLease, proxy: ocguestservice.Proxy, input: oc
 priv fn service_proxy(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     guests: std.sync.Mutex<GuestOwner>, generation: (u64,u64), mut child: ServiceChild, cmd: ocguestservice.Command,
     input: ocguestservice.Input, locale: str) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ServiceHost, occapabilities.Idna } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ServiceHost, occapabilities.Idna, tls.Tls } {
     let p = cmd.permit
     if p.op is .Status {
         if child.runtime.status() is .Ready {
@@ -492,7 +492,7 @@ priv fn service_proxy(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
     let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return service_unavailable() }
     let handles = Vec.new_linear<http.BodyHandle>()
     defer {
-        handles.drain_with { move body => let _ = core.submit_close(move body, true, std.sys.Clock.now()) }
+        handles.drain_with { move body => let _ = try core.submit_close(move body, .Abort, std.sys.Clock.now()) }
         core.shutdown()
     }
     let bytes = std.bytes.Bytes.new()
@@ -500,7 +500,7 @@ priv fn service_proxy(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
     let done = false
     let current = guests.with { mut g => guest_epoch(g,p.id) == generation && service_current(config,p) }
     if !current || service_guard(meta,config,pages).is_some() { prep.zeroize(); return cancelled }
-    let _ = core.submit_open(move prep, std.sys.Clock.now())
+    ok = (try core.submit_open(move prep, std.sys.Clock.now())).is_ok()
     let status: u16 = 0
     let rejection: Option<ocguest.Reply> = .None
     while ok {
@@ -517,7 +517,7 @@ priv fn service_proxy(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
                 .Opened { response, .. } => {
                     let (code, _, body) = response.into_parts()
                     status = code
-                    ok = core.submit_read(body, 65536, std.sys.Clock.now()).is_ok()
+                    ok = (try core.submit_read(body, 65536, std.sys.Clock.now())).is_ok()
                     handles.push_linear(move body)
                 }
                 .ReadDone { chunk, .. } => {
@@ -526,7 +526,7 @@ priv fn service_proxy(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
                     else { bytes.push_bytes(chunk.data) }
                     done = chunk.done
                     if ok && !done {
-                        for body in handles { ok = core.submit_read(body, 65536, std.sys.Clock.now()).is_ok() }
+                        for body in handles { ok = (try core.submit_read(body, 65536, std.sys.Clock.now())).is_ok() }
                     }
                 }
                 .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => ok = false,

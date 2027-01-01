@@ -1,5 +1,5 @@
 #!/bin/bash
-# Real terminals and the processes they leave behind. Needs Blood 0.0.23 and a
+# Real terminals and the processes they leave behind. Needs Blood 0.0.29 and a
 # C compiler. RECEIPTS is the package cache that ships beside packages/.
 #   terminal.sh RECEIPTS
 set -euo pipefail

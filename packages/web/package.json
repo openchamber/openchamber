@@ -40,7 +40,7 @@
     "prepack": "bun run build:server",
     "type-check": "bun check -b && bun run type-check:server",
     "type-check:server": "node scripts/check-server-types.mjs",
-    "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives ../ui/browser/src && bun run lint:server",
+    "lint": "cd ../ui && oxlint -c ../../oxlint.config.ts --report-unused-disable-directives browser/src && cd ../web && bun run lint:server",
     "lint:server": "node scripts/check-server-types.mjs --lint",
     "smoke:server-build": "node scripts/smoke-server-build.mjs",
     "check:packed-install": "bun scripts/check-packed-install.mjs",

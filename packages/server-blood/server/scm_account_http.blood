@@ -193,7 +193,7 @@ priv fn sa_http(req: http.Request, meta: http.RequestMeta, config: Access,
             if key == "instance" && value.starts_with("http://127.0.0.1:") &&
                 sa_origin(req.param(0) ?? "",value,config.port.to_u64(),config.upstream.to_u64()).is_some() { local = true }
         }
-        let reply = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+        let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
             pat_request(req,meta,config,pages,dir,pin)
         }
         if !repo_live(config,meta,pages) || !writer_dir(config,dir) ||

@@ -454,35 +454,6 @@ priv fn dq_refuse(field: str, reason: str) -> std.meta.Refused {
     std.meta.Refused { field: field.clone(), reason: reason.clone() }
 }
 
-priv fn dq_has_type_param(s: std.meta.Schema, ty: std.meta.Ty, depth: u64) -> bool {
-    if depth >= 32u64 || ty.id >= s.types.len() { return false }
-    match s.types[ty.id] {
-        std.meta.TyNode.Param { .. } => true,
-        std.meta.TyNode.Named { args, .. } => {
-            for a in args {
-                if dq_has_type_param(s, a, depth + 1u64) { break true }
-            } else { false }
-        },
-        std.meta.TyNode.Tuple { items } => {
-            for it in items {
-                if dq_has_type_param(s, it, depth + 1u64) { break true }
-            } else { false }
-        },
-        std.meta.TyNode.Slice { elem }
-            | std.meta.TyNode.Array { elem, .. }
-            | std.meta.TyNode.Buf { elem }
-            | std.meta.TyNode.View { elem }
-            | std.meta.TyNode.Mut { elem } => dq_has_type_param(s, elem, depth + 1u64),
-        _ => false,
-    }
-}
-
-priv fn dq_is_positional_fields(fields: Vec<std.meta.Field>) -> bool {
-    if fields.len() == 0u64 { return false }
-    let name: str = fields[0u64].name
-    name.len() > 0u64 && name.byte(0u64) >= '0' && name.byte(0u64) <= '9'
-}
-
 priv fn dq_bind_step(
     mut b: std.meta.Builder,
     mut steps: Vec<std.meta.Step>,
@@ -519,31 +490,6 @@ priv fn dq_check_non_linear_ty(s: std.meta.Schema, field: str, ty: std.meta.Ty, 
     }
 }
 
-priv fn dq_check_non_generic_target(s: std.meta.Schema, info: std.meta.DefInfo, trait_name: str) fails { std.meta.Refused } {
-    if info.type_args.len() > 0u64 || info.generic_path.len() > 0u64 {
-        fail dq_refuse("", "`${trait_name}` does not support generic types")
-    }
-    match info.shape {
-        std.meta.DefShape.Struct { fields, .. } => {
-            for f in fields {
-                if dq_has_type_param(s, f.ty, 0u64) {
-                    fail dq_refuse(f.name, "`${trait_name}` does not support generic types")
-                }
-            }
-        },
-        std.meta.DefShape.Enum { variants, .. } => {
-            for v in variants {
-                for f in v.fields {
-                    if dq_has_type_param(s, f.ty, 0u64) {
-                        fail dq_refuse(f.name, "`${trait_name}` does not support generic types")
-                    }
-                }
-            }
-        },
-        _ => (),
-    }
-}
-
 // ── `@derive(http.ParamValue)` ──────────────────────────────────────────────────────────────
 
 priv fn build_param_struct(
@@ -569,7 +515,7 @@ priv fn build_param_struct(
         fail dq_refuse(f.name, "`http.ParamValue` newtype cannot directly contain itself")
     }
     dq_check_non_linear_ty(s, f.name, f.ty, "http.ParamValue")?
-    if dq_is_positional_fields(fields) {
+    if std.meta.is_positional(fields.view_of()) {
         fail dq_refuse("", "`http.ParamValue` requires a struct with a named field")
     }
     let val_p: std.meta.Expr = std.meta.param(mut b, 0u32)
@@ -712,7 +658,7 @@ priv fn build_param_enum(
 
 priv fn build_param_value(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let info = std.meta.def_info(s, s.target)
-    dq_check_non_generic_target(s, info, "http.ParamValue")?
+    std.meta.check_target_non_generic(s, "http.ParamValue")?
     let err_def: std.meta.Def = std.meta.declared_use(s, "http.ParamError")?
     let write_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.param_write_val")?
     let write_lit_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.param_write_lit")?
@@ -853,7 +799,7 @@ priv fn emit_query_read(
 
 priv fn build_query(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let info = std.meta.def_info(s, s.target)
-    dq_check_non_generic_target(s, info, "http.Query")?
+    std.meta.check_target_non_generic(s, "http.Query")?
     let fields: Vec<std.meta.Field> = match info.shape {
         std.meta.DefShape.Struct { linear: true, .. } => {
             fail dq_refuse("", "`http.Query` cannot be derived for a linear struct")
@@ -861,7 +807,7 @@ priv fn build_query(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         std.meta.DefShape.Struct { linear: false, fields } => fields,
         _ => fail dq_refuse("", "`http.Query` can only be derived for a non-linear struct"),
     }
-    if dq_is_positional_fields(fields) {
+    if std.meta.is_positional(fields.view_of()) {
         fail dq_refuse("", "`http.Query` requires a struct with named fields")
     }
     let _ = std.meta.declared_use(s, "http.QueryError")?

@@ -29,9 +29,15 @@ pub struct ClientHeader {
 /// Ordered, multi-value, ASCII case-insensitive HTTP header collection.
 /// `entries` is private so every stored header passes `validate_header_name` and
 /// `validate_header_value`.
-@derive(std.Eq)
 pub struct ClientHeaders {
     priv entries: Vec<ClientHeader> = [],
+    priv omit_default_credentials: bool = false,
+}
+
+impl std.Eq for ClientHeaders {
+    fn eq(a: Self, b: Self) -> bool {
+        a.entries == b.entries
+    }
 }
 
 /// Rejects an empty header name or any byte outside RFC 9110 `tchar` (reusing `http.token_end`).
@@ -88,6 +94,37 @@ pub fn is_valid_header_bytes(name: str, value: [u8]) -> bool {
 /// Whether `(name, value)` is safe against header/CRLF injection.
 pub fn is_valid_header(name: str, value: str) -> bool {
     is_valid_header_bytes(name, value)
+}
+
+/// Whether `bs[at..at + len]` names a request-framing header owned by the HTTP/1.1 client writer
+/// (`Host`, `Content-Length`, or `Transfer-Encoding`, case-insensitively).
+@inline
+priv fn is_forbidden_request_header_at(bs: [u8], at: u64, len: u64) -> bool
+    requires len <= bs.len() && at <= bs.len() - len {
+    match len {
+        4u64 => is_hdr_host(bs, at),
+        14u64 => is_hdr_content_length(bs, at),
+        17u64 => eq_ci_at(bs, at, b"transfer-encoding"),
+        _ => false,
+    }
+}
+
+/// Whether `(name, value)` is accepted as a caller-supplied HTTP/1.1 request header by
+/// `format_request_head` and `request_text`: valid RFC 9110 syntax, not a writer-owned framing
+/// header (`Host`, `Content-Length`, `Transfer-Encoding`), and a valid `Connection` token list
+/// (also refusing framing names) when `name` is `Connection`. Empty-body `Expect` and `TRACE`
+/// credential rules depend on the request method and body length and are checked when formatting
+/// the request head.
+pub fn is_valid_request_header(name: str, value: str) -> bool {
+    if !is_valid_header(name, value) { return false }
+    let nb: [u8] = name
+    let nlen: u64 = nb.len()
+    if is_forbidden_request_header_at(nb, 0u64, nlen) { return false }
+    if nlen == 10u64 && is_hdr_connection(nb, 0u64) {
+        let vb: [u8] = value
+        return connection_value_ok(vb, 0u64, vb.len())
+    }
+    true
 }
 
 priv fn client_headers_drop_from(mut entries: Vec<ClientHeader>, name: str, start: u64) {
@@ -252,6 +289,31 @@ pub fn ClientHeaders.remove(mut h: ClientHeaders, name: str) {
     client_headers_drop_from(mut h.entries, name, 0)
 }
 
+/// Header names stripped on cross-origin redirects when `strip_sensitive_cross_origin` is enabled.
+priv const SENSITIVE_REDIRECT_HEADERS: [str; 3] = [
+    "Authorization",
+    "Proxy-Authorization",
+    "Cookie",
+]
+
+/// Whether `name` matches a header stripped on cross-origin redirects (ASCII case-insensitive).
+priv fn is_sensitive_redirect_header(name: str) -> bool {
+    for sensitive in SENSITIVE_REDIRECT_HEADERS {
+        if hdr_eq_ci(name, sensitive) {
+            return true
+        }
+    }
+    false
+}
+
+/// Removes cross-origin sensitive headers and marks `h` so default layers do not re-attach them.
+priv fn client_headers_strip_sensitive(mut h: ClientHeaders) {
+    for name in SENSITIVE_REDIRECT_HEADERS {
+        h.remove(name)
+    }
+    h.omit_default_credentials = true
+}
+
 /// Wipes every stored header's owned name and value buffers across full capacity and clears `h`.
 priv fn client_headers_zeroize(mut h: ClientHeaders) {
     for e in mut h.entries {
@@ -259,4 +321,5 @@ priv fn client_headers_zeroize(mut h: ClientHeaders) {
         std.crypto.Wipe.wipe_in_place(mut e.value)
     }
     h.entries.clear()
+    h.omit_default_credentials = false
 }

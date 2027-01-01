@@ -6,7 +6,7 @@ umask 077
 [[ $# == 3 ]] || { echo 'source.sh CHECKOUT FULL-BUILD NEW-OUTPUT' >&2; exit 2; }
 src=$(realpath -e "$1")
 full=$(realpath -e "$2")
-deps=$full/../linux-x64-v2
+deps=$full/../linux-x64-v3
 here=$(cd "$(dirname "$0")" && pwd -P)
 out=$(realpath -m "$3")
 [[ ! -e $out && ! -L $3 ]]

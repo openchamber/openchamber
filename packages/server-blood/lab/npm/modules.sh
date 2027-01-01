@@ -6,7 +6,7 @@ umask 022
 repo=$(cd "$(dirname "$0")/../../../.." && pwd -P)
 mkdir -p "${1:?work directory}"; work=$(cd "$1" && pwd -P)
 npm=packages/server-blood/distribution/npm
-export BLOOD=${BLOOD:-$HOME/.local/opt/blood-0.0.23/blood} PATH="$HOME/.local/opt/bun-1.4.5:$PATH"
+export BLOOD=${BLOOD:-$HOME/.local/opt/blood-0.0.29/blood} PATH="$HOME/.local/opt/bun-1.4.5:$PATH"
 rm -rf "$work/tree" "$work/inst"; mkdir -p "$work"/{tree,home,tmp}
 cd "$repo"
 list=$(mktemp); trap 'rm -f "$list"' EXIT

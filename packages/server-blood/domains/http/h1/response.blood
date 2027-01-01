@@ -222,7 +222,7 @@ priv fn clear_framing(mut tx: std.bytes.Bytes, start: u64) {
 priv fn response_length_ok(tx: std.bytes.Bytes, r: ResponseWriter, name: str, value: str) -> bool {
     if r.status < 200 || r.status == 204 || response_framing(tx, r.start) is .Some { .. } { return false }
     if name.eq_ignore_ascii_case("transfer-encoding") {
-        return r.status != 205 && final_coding_ci(value, 0, value.len(), "chunked")
+        return !r.http10 && r.status != 205 && final_coding_ci(value, 0, value.len(), "chunked")
     }
     let from: u64 = 0
     let to: u64 = 0
@@ -617,6 +617,27 @@ priv fn append_date(mut tx: std.bytes.Bytes, date: [u8]) {
     if valid_date_line(date) { tx.push_bytes(date) }
 }
 
+/// Wire `Connection` header emitted on a final HTTP/1.x response.
+@derive(Copy, Eq)
+priv enum ConnHeader { Omit, KeepAlive, Close }
+
+/// Selects the `Connection` header for a final response to a peer speaking HTTP/1.`minor`.
+/// HTTP/1.0 clients treat an absent header as close, so persistent HTTP/1.0 replies must echo
+/// `Connection: keep-alive`; HTTP/1.1 is persistent by default (RFC 9112 §9.3).
+@inline
+priv fn conn_header_for(close: bool, minor: u8) -> ConnHeader {
+    if close { .Close } else if minor == 0 { .KeepAlive } else { .Omit }
+}
+
+@inline
+priv fn append_conn_header(mut tx: std.bytes.Bytes, conn: ConnHeader) {
+    match conn {
+        .Omit => (),
+        .KeepAlive => tx.push_str("Connection: keep-alive\r\n"),
+        .Close => tx.push_str("Connection: close\r\n"),
+    }
+}
+
 /// Finishes a known-length `Response` whose caller has already clamped `status`, written `date`,
 /// filtered and validated user headers (no framing or hop-by-hop fields), written `Content-Type`,
 /// and reserved `tx`. Emits an exact-width `Content-Length` (matching `begin_body_sized` +
@@ -630,12 +651,12 @@ priv fn append_date(mut tx: std.bytes.Bytes, date: [u8]) {
 priv fn finish_known_response_len(
     mut tx: std.bytes.Bytes,
     status: u16,
-    close: bool,
+    conn: ConnHeader,
     body: [u8],
     declared_len: u64,
     send_body: bool,
 ) {
-    if close { tx.push_str("Connection: close\r\n") }
+    append_conn_header(mut tx, conn)
     if !has_representation(status) {
         if !no_length(status) { append_length(mut tx, 0) }
         tx.push_str("\r\n")
@@ -649,17 +670,17 @@ priv fn finish_known_response_len(
 }
 
 /// Appends a clean `500 Internal Server Error` carrying `date` (when valid),
-/// `Content-Type: text/plain; charset=utf-8`, `Connection: close` (when `close`), and
+/// `Content-Type: text/plain; charset=utf-8`, `conn`'s `Connection` header (if any), and
 /// `Content-Length: 0`. Used to fail closed before writing a response head when a non-zero
 /// `Body.SizedEmpty(n)` is serialized for a full response body.
-priv fn write_internal_error_empty(mut tx: std.bytes.Bytes, date: [u8], close: bool) {
+priv fn write_internal_error_empty(mut tx: std.bytes.Bytes, date: [u8], conn: ConnHeader) {
     let has_date: bool = valid_date_line(date)
     let date_len: u64 = if has_date { date.len } else { 0u64 }
     tx.reserve(128u64 + date_len)
     tx_put_status_line_valid(mut tx, 500u16)
     if has_date { tx.push_bytes(date) }
     tx.push_str("Content-Type: text/plain; charset=utf-8\r\n")
-    if close { tx.push_str("Connection: close\r\n") }
+    append_conn_header(mut tx, conn)
     tx.push_str("Content-Length: 0\r\n\r\n")
 }
 

@@ -33,7 +33,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     theme_change: std.sync.Shared<std.sync.Mutex<bool>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
     output: std.sync.Shared<std.sync.Mutex<GitOutput>>, voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>,
     uploads: std.sync.Channel<UploadJob>, bells: std.sync.Shared<Bells>, skills: std.sync.Shared<std.sync.Mutex<Skills>>): http.Exchange, http.Ticker
-    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable } {
+    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
     let peers: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     let previews: std.sync.Mutex<PreviewTunnels> = std.sync.Mutex.new(PreviewTunnels { live: Vec.new_linear<PreviewBridge>() })
     defer preview_shutdown(move previews)

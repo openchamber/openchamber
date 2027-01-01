@@ -85,21 +85,32 @@ priv fn authority_has_at(url: str) -> bool {
     }
 }
 
+@derive(Copy)
+priv enum UrlFamily {
+    Http,
+    Ws,
+}
+
 @cold
-priv fn parse_url_slow(url: str) -> http.Url fails { http.BadUrl } {
+priv fn parse_url_with(url: str, family: UrlFamily) -> http.Url fails { http.BadUrl } {
     let u: std.url.View = try {
         std.url.parse_view(url)?
     } catch {
-        std.Malformed { at: _ } => fail http.BadUrl { url: url.clone() },
+        std.Malformed { .. } => fail http.BadUrl { url: url.clone() },
     }
-    let scheme: Scheme = if std.text.eq_ignore_ascii_case(u.scheme, "https") {
+    let (plain, secure): (str, str) = match family {
+        .Http => ("http", "https"),
+        .Ws => ("ws", "wss"),
+    }
+    let scheme: Scheme = if std.text.eq_ignore_ascii_case(u.scheme, secure) {
         Scheme.Https
-    } else if std.text.eq_ignore_ascii_case(u.scheme, "http") {
+    } else if std.text.eq_ignore_ascii_case(u.scheme, plain) {
         Scheme.Http
     } else {
         fail http.BadUrl { url: url.clone() }
     }
-    if u.host.len == 0 || u.host == "[]" || u.userinfo.len > 0 || authority_has_at(url) {
+    let bad_frag: bool = family is .Ws && u.fragment is .Some(_)
+    if u.host.len() == 0 || u.host == "[]" || u.userinfo.len() > 0 || authority_has_at(url) || bad_frag {
         fail http.BadUrl { url: url.clone() }
     }
     let port: u16 = match u.port {
@@ -114,7 +125,11 @@ priv fn parse_url_slow(url: str) -> http.Url fails { http.BadUrl } {
         .Some(q) => "${u.path}?$q",
         .None => "${u.path}",
     }
-    if !host_ok(host) || !request_line_ok(target) {
+    let target_ok: bool = match family {
+        .Http => request_line_ok(target),
+        .Ws => request_target_ok(Method.Get, target),
+    }
+    if !host_ok(host) || !target_ok {
         fail http.BadUrl { url: url.clone() }
     }
     http.Url { scheme, host, port, target }
@@ -197,7 +212,7 @@ pub fn http.parse_url(url: str) -> http.Url fails { http.BadUrl } {
             }
         }
     }
-    parse_url_slow(url)?
+    parse_url_with(url, .Http)?
 }
 
 /// The port a URL with none means: `443` for `https`, `80` for `http`. `parse_url` fills it in
@@ -254,8 +269,9 @@ priv fn scan_req_headers(headers: str) -> Option<u8> {
         if colon == at || colon >= hlen || bs[colon] != 58u8 { return .None }
         let eol: u64 = scan_field_value_inner(bs, colon + 1u64, hlen)
         if eol + 1u64 >= hlen || bs[eol] != 13u8 || bs[eol + 1u64] != 10u8 { return .None }
-        match colon - at {
-            4u64 => if is_hdr_host(bs, at) { return .None },
+        let nlen: u64 = colon - at
+        match nlen {
+            4u64 | 14u64 | 17u64 => if is_forbidden_request_header_at(bs, at, nlen) { return .None },
             6u64 => {
                 let w: u32 = std.bytes.load_u32_le(bs, at) | 0x2020_2020u32
                 let t: u16 = std.bytes.load_u16_le(bs, at + 4u64) | 0x2020u16
@@ -270,8 +286,6 @@ priv fn scan_req_headers(headers: str) -> Option<u8> {
                 flags = flags | REQ_HDR_USER_AGENT
             },
             13u64 => if eq_ci_at(bs, at, b"authorization") { flags = flags | REQ_HDR_TRACE_SECRET },
-            14u64 => if is_hdr_content_length(bs, at) { return .None },
-            17u64 => if eq_ci_at(bs, at, b"transfer-encoding") { return .None },
             19u64 => if eq_ci_at(bs, at, b"proxy-authorization") { flags = flags | REQ_HDR_TRACE_SECRET },
             _ => (),
         }
@@ -675,12 +689,17 @@ pub fn http.parse_reply_head_span(rx: [u8], head_only: bool) -> http.ReplyHeadSp
     http.ReplyHeadSpan { status, minor, head_start, head_end, framing, body_start: head_end + 2u64 }
 }
 
-/// Cold fallback for [[http.parse_reply_head]] when `parse_reply_head_span` stops at an `obs-fold`
-/// continuation line. Enforces `MAX_REPLY_HEAD` on the wire bytes before copying the head, unfolds
-/// into a zeroized scratch buffer, and preserves `body_start` as the original offset in `rx`.
+/// Shared cold fallback when [[http.parse_reply_head_span]] stops at an `obs-fold` continuation
+/// line. Enforces `MAX_REPLY_HEAD` on the wire bytes before copying into `tmp` (which the caller
+/// must zeroize), unfolds in place, and returns `(span, wire_end)` where `wire_end` is the original
+/// `body_start` offset in `rx`.
 @cold
-priv fn parse_reply_head_folded(rx: [u8], head_only: bool, first_at: u64) -> http.ReplyHead
-    fails { http.BadReply } {
+priv fn unfold_reply_head_span(
+    rx: [u8],
+    head_only: bool,
+    first_at: u64,
+    mut tmp: std.bytes.Bytes,
+) -> (http.ReplyHeadSpan, u64) fails { http.BadReply } {
     let capped = rx.len() > http.MAX_REPLY_HEAD + 2
     let limit = if capped { http.MAX_REPLY_HEAD + 2 } else { rx.len() }
     if first_at < 2 || first_at >= limit { fail http.BadReply { at: first_at } }
@@ -695,13 +714,24 @@ priv fn parse_reply_head_folded(rx: [u8], head_only: bool, first_at: u64) -> htt
             at: if capped { http.MAX_REPLY_HEAD } else { first_at },
         },
     }
-    let tmp = std.bytes.Bytes.with_capacity(wire_end)
-    defer tmp.zeroize()
+    tmp.clear()
+    tmp.reserve(wire_end)
     tmp.push_bytes(rx[0..wire_end])
     let .Some(unfolded_end) = unfold_reply_head_in_place(mut tmp, wire_end) else {
         fail http.BadReply { at: first_at }
     }
     let sp = http.parse_reply_head_span(tmp.view_of()[0..unfolded_end], head_only)?
+    (sp, wire_end)
+}
+
+/// Cold fallback for [[http.parse_reply_head]] delegating to [[unfold_reply_head_span]] over a
+/// zeroized scratch buffer while preserving `body_start` as the original offset in `rx`.
+@cold
+priv fn parse_reply_head_folded(rx: [u8], head_only: bool, first_at: u64) -> http.ReplyHead
+    fails { http.BadReply } {
+    let tmp = std.bytes.Bytes.new()
+    defer tmp.zeroize()
+    let (sp, wire_end) = unfold_reply_head_span(rx, head_only, first_at, mut tmp)?
     let head = reply_head_at(tmp.view_of(), sp)
     http.ReplyHead {
         status: head.status,

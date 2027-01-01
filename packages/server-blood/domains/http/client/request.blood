@@ -123,6 +123,11 @@ priv fn client_error_wiped(move err: ClientError) -> ClientError {
                     .InvalidHeader(move wiped_header)
                 },
                 .Insecure => .Insecure,
+                .PrivateAddress { host, addr } => {
+                    std.text.zeroize(mut host)
+                    std.text.zeroize(mut addr)
+                    .PrivateAddress { host, addr }
+                },
                 .Downgrade(target) => {
                     std.text.zeroize(mut target)
                     .Downgrade(target)

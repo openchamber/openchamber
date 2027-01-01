@@ -10,6 +10,7 @@ else
 fi
 if [[ ${OC_DEV:-} == 1 ]]; then
   flags+=("-Wl,--disable-new-dtags,-rpath,$work/lib")
+  if [[ $(uname -s) == Linux ]] && command -v ld.lld >/dev/null; then flags+=(-fuse-ld=lld); fi
 elif [[ -n $account ]]; then
   flags+=('-Wl,--disable-new-dtags,-rpath,$ORIGIN/../lib')
 fi

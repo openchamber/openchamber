@@ -18,7 +18,7 @@ const old = realpathSync(checkout);
 const fixedGit = process.env.PARITY_FIXED_GIT === '1';
 // Memory, not disk: both servers sync every settings write.
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
-const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v2/sysroot/usr/lib/x86_64-linux-gnu');
+const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
 const gitWrap = fixedGit ? path.join(root, 'git-wrap') : '';
 if (gitWrap) { mkdirSync(gitWrap); writeFileSync(path.join(gitWrap, 'git'), '#!/bin/sh\n[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z\n[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z\nexec /usr/lib/git-core/git "$@"\n', { mode: 0o755 }); }
 const freePort = () => new Promise<number>((done) => {

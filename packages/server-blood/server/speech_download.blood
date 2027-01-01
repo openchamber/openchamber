@@ -23,7 +23,7 @@ priv fn voice_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     loop {
         let id = ready.recv() ?? break
         let .Some(tree) = voice_tree(id) else { continue }
-        let error = provide { http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } {
+        let error = provide { tls.Unaudited, http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } {
             voice_install(voice_root(config), tree, { done => pages.with_mutex { mut p =>
                 if p.voice_files.jobs.lookup(id) is .Some(job) {
                     p.voice_files.jobs.insert(id.clone(), VoiceJob { running: true, done, total: job.total })

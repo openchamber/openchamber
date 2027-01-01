@@ -1382,7 +1382,8 @@ priv fn project_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, s
         std.sys.Stdio.eprintln("${place.path}/$PROJECT_ACCESS is damaged or not a private file of yours. Nothing is confirmed until it is removed")
         return 78
     }
-    let doc = read ?? ProjectGrants {}
+    let known = read.is_some()
+    let doc = move read ?? ProjectGrants {}
     if doc.profile != own { doc = ProjectGrants { profile: own.clone() } }
     if action == "list" {
         for grant in doc.projects {
@@ -1427,7 +1428,7 @@ priv fn project_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, s
             return 1
         }
         kept.push(pin)
-    } else if kept.len() == doc.projects.len() && read.is_some() {
+    } else if kept.len() == doc.projects.len() && known {
         std.sys.Stdio.eprintln("This folder was not confirmed")
         return 1
     }

@@ -17,7 +17,7 @@ priv fn pull_read(config: Access, url: str) -> Option<PullRead>
 // replaced grant must never be treated as a provider observation.
 priv fn pull_observation(config: Access, url: str, requested: u64) -> Option<(CardStamp,ocwait.Observation)>
     needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         pull_observed(config,url,requested) { target => card_current(config,target) }
     }
 }

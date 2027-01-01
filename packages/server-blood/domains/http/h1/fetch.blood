@@ -24,19 +24,16 @@ priv const FETCH_WAIT_SLICE_NS: u64 = 2_147_483_647_000_000_000;
 priv const FETCH_MAX_INTERIM: u8 = 8;
 
 /// Everything one fetch can fail with: the URL and its policy (`BadUrl`, `Insecure`,
-/// `Downgrade`, `BadRedirect`, `TooManyRedirects`), the address (`NoAddress`, `BadAddress`,
-/// `UnsupportedAddress`, `PrivateAddress`), the transport (`Timeout`, `Cancelled`, `Network`, `Tls`, `Short`)
+/// `BadRedirect`), the address (`NoAddress`, `BadAddress`,
+/// `PrivateAddress`), the transport (`Timeout`, `Cancelled`, `Network`, `Tls`, `Short`)
 /// and the reply (`Reply`, `TooLarge`). A status of 400 or above is not a failure: what a server
 /// answered is the caller's to judge.
 pub enum http.FetchError {
     BadUrl { url: str },
     Insecure { url: str },
-    Downgrade { url: str },
     BadRedirect { why: str },
-    TooManyRedirects { max: u8 },
     NoAddress { host: str },
     BadAddress { addr: str },
-    UnsupportedAddress { addr: str },
     PrivateAddress { host: str, addr: str },
     Timeout {},
     Cancelled {},
@@ -52,12 +49,9 @@ impl std.Show for http.FetchError {
         match x {
             http.FetchError.BadUrl { url } => { s.push("bad url "); s.push(url) },
             http.FetchError.Insecure { url } => { s.push("http is not allowed: "); s.push(url) },
-            http.FetchError.Downgrade { url } => { s.push("https redirect to http: "); s.push(url) },
             http.FetchError.BadRedirect { why } => { s.push("bad redirect: "); s.push(why) },
-            http.FetchError.TooManyRedirects { max } => { s.push("more than "); s.push_u64(max.to_u64()); s.push(" redirects") },
             http.FetchError.NoAddress { host } => { s.push("no address for "); s.push(host) },
             http.FetchError.BadAddress { addr } => { s.push("not an address: "); s.push(addr) },
-            http.FetchError.UnsupportedAddress { addr } => { s.push("address family not dialed: "); s.push(addr) },
             http.FetchError.PrivateAddress { host, addr } => { s.push("private address "); s.push(addr); s.push(" for "); s.push(host) },
             http.FetchError.Timeout {} => s.push("timed out"),
             http.FetchError.Cancelled {} => s.push("cancelled"),
@@ -399,7 +393,7 @@ pub fn http.Reader.reply(r: http.Reader) -> http.Reply fails { http.FetchError }
     if head.status == 205 && body.len() > 0 { fail FetchError.Reply { err: BadReply { at: head.body_start } } }
     let trailers = try { reply_trailers(r.plain.view_of(), r.consumed(), r.decoder.trailer_len)? }
         catch { err => fail FetchError.Reply { err } }
-    http.Reply { status: head.status, headers: head.headers, body, trailers }
+    http.Reply { status: head.status, headers: head.headers.clone(), body, trailers }
 }
 
 /// Number of plaintext bytes in the completed frame. A sequential session
@@ -583,10 +577,55 @@ priv fn http.fetch_redirect(move text: str, normalize: bool) -> http.Url fails {
 
 priv const FETCH_LOC_ALLOWED: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([0xfffffffe00000000u64, 0x7fffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64])
 
-/// The URL a redirect names, read against the URL that sent it (RFC 9110 §10.2.2): absolute URL,
-/// `//host`, rooted path, bare query, relative path, or fragment. Rejects empty values, any
-/// whitespace or control byte (including CR/LF anywhere, even inside a fragment), backslashes in
-/// the authority, userinfo, and any scheme other than `http` or `https`.
+/// Bytes percent-encoded in a redirect `Location` path or query (never the authority): raw
+/// non-ASCII (`0x80..=0xff`, rejecting C1 controls `U+0080..=U+009F` before encoding) and
+/// unencoded `"`, `<`, `>`, `^`, `{`, `|`, `}`. ASCII controls, whitespace, `\`, backtick,
+/// path brackets, and malformed `%` escapes stay untouched for `parse_url` to reject.
+priv const FETCH_LOC_ENCODE: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([
+    0x5000_0004_0000_0000,
+    0x3800_0000_4000_0000,
+    0xffff_ffff_ffff_ffff,
+    0xffff_ffff_ffff_ffff,
+])
+
+/// Appends `tail` to `out`, rejecting UTF-8 C1 controls (`U+0080..=U+009F`) to match
+/// `std.url.parse_view` and percent-encoding runs in [[FETCH_LOC_ENCODE]] via `std.enc`.
+priv fn push_location_tail(mut out: str, tail: str) fails { http.FetchError } {
+    let bs: [u8] = tail
+    let pos = 0
+    while FETCH_LOC_ENCODE.find_first(bs, pos) is .Some(hit) {
+        if hit > pos { out.push(tail[pos..hit]) }
+        let run_end = FETCH_LOC_ENCODE.find_first_not(bs, hit + 1) ?? bs.len()
+        for i in hit..run_end {
+            if bs[i] == 0xc2 && i + 1 < run_end && bs[i + 1] >= 0x80 && bs[i + 1] <= 0x9f {
+                fail .BadRedirect { why: "control byte or whitespace in Location" }
+            }
+        }
+        std.enc.push_percent_bytes(mut out, bs[hit..run_end], .Component)
+        pos = run_end
+    }
+    if pos < bs.len() { out.push(tail[pos..bs.len()]) }
+}
+
+/// Concatenates `a`, `b`, and `tail` into one buffer, percent-encoding [[FETCH_LOC_ENCODE]]
+/// bytes in `tail` via [[push_location_tail]].
+priv fn join_location_tail(a: str, b: str, tail: str) -> str fails { http.FetchError } {
+    let out = std.text.with_capacity(a.len() + b.len() + tail.len())
+    out.push(a)
+    out.push(b)
+    push_location_tail(mut out, tail)?
+    out
+}
+
+/// The URL a redirect names, read against the URL that sent it (RFC 9110 section 10.2.2):
+/// absolute URL, `//host`, rooted path, bare query, relative path, or fragment. Rejects empty
+/// values, ASCII whitespace or control bytes (including CR/LF anywhere, even inside a fragment),
+/// UTF-8 C1 controls (`U+0080..=U+009F`) before `#`, backslashes in the authority, userinfo, and
+/// any scheme other than `http` or `https`. Percent-encodes remaining raw non-ASCII bytes and
+/// unencoded `"`, `<`, `>`, `^`, `{`, `|`, `}` in the path or query (never the authority) before
+/// parsing; `\`, backtick, path brackets, and malformed `%` escapes stay rejected.
+/// Encodes `loc` as valid UTF-8 bytes, so callers passing lossily decoded `Reply.headers` will
+/// encode replacement `U+FFFD` as `%EF%BF%BD`; validate raw `Location` bytes as UTF-8 first.
 pub fn http.resolve_location(base: http.Url, loc: str) -> http.Url fails { http.FetchError } {
     if loc.len == 0 { fail http.FetchError.BadRedirect { why: "an empty Location" } }
     let lb: [u8] = loc
@@ -623,15 +662,23 @@ pub fn http.resolve_location(base: http.Url, loc: str) -> http.Url fails { http.
     let rest: str = loc[0..frag]
     if frag == 0u64 { return fetch_redirect(http.url_text(base), false)? }
     if frag >= 2u64 && lb[0u64] == 47u8 && lb[1u64] == 47u8 {
-        let combined: str = std.text.with_capacity(frag + 6u64)
-        combined.push(if base.scheme is http.Scheme.Https { "https:" } else { "http:" })
-        combined.push(rest)
-        return fetch_redirect(combined, true)?
+        let auth_end = std.bytes.find_byte2(lb, 2, frag, '/', '?')
+        let prefix = if base.scheme is .Https { "https:" } else { "http:" }
+        let combined = join_location_tail(prefix, loc[0..auth_end], loc[auth_end..frag])?
+        return fetch_redirect(move combined, true)?
     }
     if colon < slash && colon < query {
         let scheme: str = loc[0..colon]
         if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
             fail http.FetchError.BadRedirect { why: "a redirect must stay http or https" }
+        }
+        if colon + 2 < frag && lb[colon + 1] == '/' && lb[colon + 2] == '/' {
+            let auth_end = std.bytes.find_byte2(lb, colon + 3, frag, '/', '?')
+            let tail = loc[auth_end..frag]
+            if FETCH_LOC_ENCODE.contains_any(tail) {
+                let combined = join_location_tail(loc[0..auth_end], "", tail)?
+                return fetch_redirect(move combined, true)?
+            }
         }
         return fetch_redirect(rest.clone(), true)?
     }
@@ -652,15 +699,15 @@ pub fn http.resolve_location(base: http.Url, loc: str) -> http.Url fails { http.
             }
             return http.Url { scheme: base.scheme, host: base.host.clone(), port: base_port, target }
         }
-        let origin: str = http.origin(base)
-        return fetch_redirect("$origin$rest", true)?
+        let origin = http.origin(base)
+        return fetch_redirect(join_location_tail(origin, "", rest)?, true)?
     }
     let bt: [u8] = base.target
     let bq: u64 = scan_byte_inner(bt, 0u64, bt.len, 63u8)
     let origin: str = http.origin(base)
     let raw_path: str = base.target[0..bq]
     let path: str = if bq == 0u64 { "/" } else if bt[0u64] != 47u8 { "/$raw_path" } else { raw_path }
-    if lb[0u64] == 63u8 { return fetch_redirect("$origin$path$rest", false)? }
+    if lb[0] == '?' { return fetch_redirect(join_location_tail(origin, path, rest)?, false)? }
     let last_slash: u64 = path.len
     let k: u64 = path.len
     while k > 0u64 {
@@ -668,7 +715,7 @@ pub fn http.resolve_location(base: http.Url, loc: str) -> http.Url fails { http.
         if path.byte(k) == 47u8 { last_slash = k; break }
     }
     let dir: str = if last_slash < path.len { path[0..last_slash + 1u64] } else { "/" }
-    fetch_redirect("$origin$dir$rest", true)?
+    fetch_redirect(join_location_tail(origin, dir, rest)?, true)?
 }
 
 /// Fails `FetchError.Cancelled` when the calling thread's active native task scope (or an
@@ -732,7 +779,7 @@ priv fn http.fetch_close_socket(move fd: std.os.Fd, mut poll: std.sys.Poller) ne
 /// nothing gets up to a second (at most half the remaining request budget).
 /// Never pool a connection on which the stated body was withheld.
 priv fn await_continue(mut io: SocketIO, mut reader: Reader, deadline: u64) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError } {
     fetch_check_cancel()?
     let now = std.sys.Clock.now()
     if now >= deadline { fail FetchError.Timeout }
@@ -758,6 +805,7 @@ priv fn await_continue(mut io: SocketIO, mut reader: Reader, deadline: u64) -> b
 priv struct FetchTimedError {
     priv err: FetchError,
     priv phase: TimeoutPhase,
+    priv stage: FetchWireStage = .PostConnect,
 }
 
 priv struct FetchPhaseBudget {
@@ -815,7 +863,7 @@ priv fn fetch_over_timed(
     head_dl: Option<StreamDeadline>,
     idle_ms: u64,
     total_at: Option<u64>,
-) -> Reply needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchTimedError } {
+) -> Reply needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchTimedError } {
     fetch_check_cancel_timed()?
     let send_now: u64 = std.sys.Clock.now()
     fetch_check_expired(send_now, head_dl)?
@@ -945,7 +993,7 @@ priv fn fetch_client_shared_for_url(u: Url, move roots: std.sync.Shared<tls.Trus
 /// tlsio owns the descriptor from here on. HTTP waits only on backpressure,
 /// always against the original nanosecond deadline.
 priv fn socket_handshake(move initial: tls.io.Handshake, move poll: std.sys.Poller, deadline: u64) -> (SocketIO, Option<str>)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { FetchError } {
     try { socket_handshake_io(move initial, move poll, deadline)? } catch {
         err => fail fetch_fault(move err),
     }
@@ -953,7 +1001,7 @@ priv fn socket_handshake(move initial: tls.io.Handshake, move poll: std.sys.Poll
 
 /// An h2 client requires an explicit match, even if the server omits ALPN.
 priv fn fetch_handshake(move fd: std.os.Fd, move poll: std.sys.Poller, client: tls.Client, protocol: str, deadline: u64) -> SocketIO
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FetchError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { FetchError } {
     if std.tasks.scope_cancelled() {
         fetch_close_socket(move fd, mut poll)
         fail FetchError.Cancelled {}
@@ -970,8 +1018,15 @@ priv fn fetch_handshake(move fd: std.os.Fd, move poll: std.sys.Poller, client: t
         fetch_close_socket(move fd, mut poll)
         fail FetchError.Cancelled {}
     }
-    let hs = tls.io.Handshake.from_client_manual(client, move fd, seed, std.sys.Clock.wall())
+    let hs_res = try tls.io.Handshake.from_client_manual(client, move fd, seed, std.sys.Clock.wall())
     fetch_zero_bytes(mut seed)
+    let hs = match move hs_res {
+        .Ok(h) => h,
+        .Err(err) => {
+            std.sys.Poll.close(mut poll) ?? ()
+            fail FetchError.Tls(err)
+        },
+    }
     let (io, alpn) = socket_handshake(move hs, move poll, deadline)?
     if std.tasks.scope_cancelled() {
         socket_close(move io, true)
@@ -985,7 +1040,7 @@ priv fn fetch_handshake(move fd: std.os.Fd, move poll: std.sys.Poller, client: t
 }
 
 priv fn socket_dial(addrs: Vec<str>, url: Url, client: Option<tls.Client>, protocol: str, deadline: u64) -> SocketIO
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { FetchError } {
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, tls.Tls } fails { FetchError } {
     let (fd, poll) = fetch_open_socket(addrs, url, deadline)?
     if url.scheme is .Https {
         let .Some(c) = client else {
@@ -1016,34 +1071,31 @@ priv fn http.fetch_addresses(allow_private_ips: bool, u: http.Url) -> Vec<str> n
     addrs
 }
 
-/// Dials one IPv4 literal under the remaining wall-clock deadline; maps `ETIMEDOUT` to `Timeout`.
+/// Dials one IPv4 or IPv6 literal under the remaining wall-clock deadline; maps `ETIMEDOUT` to `Timeout`.
 priv fn http.fetch_dial_one(addr: str, port: u16, deadline: u64) -> std.os.Fd needs { std.sys.Net, std.sys.Clock } fails { http.FetchError } {
-    match http.parse_ip(addr) {
+    let ip: std.sys.IpAddr = match http.parse_ip(addr) {
         .None => fail http.FetchError.BadAddress { addr: addr.clone() },
-        Option.Some { value: http.Ip.V6 { hi: _, lo: _ } } => fail http.FetchError.UnsupportedAddress { addr: addr.clone() },
-        Option.Some { value: http.Ip.V4 { addr: ip } } => {
-            let left: u64 = fetch_remaining(deadline)?
-            let timeout: Option<std.os.Timespec> = Option.Some { value: std.os.Timespec { sec: (left / 1000000000).to_i64(), nsec: (left % 1000000000).to_i64() } }
-            let fd: std.os.Fd = try { std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(ip), port), timeout)? } catch {
-                err => {
-                    if err.kind is std.sys.IoKind.TimedOut || std.sys.Clock.now() >= deadline {
-                        fail http.FetchError.Timeout {}
-                    }
-                    fail http.FetchError.Network { err }
-                },
+        Option.Some { value: http.Ip.V4 { addr: v4 } } => .V4(std.sys.Ipv4Addr.from_bits(v4)),
+        Option.Some { value: http.Ip.V6 { hi, lo } } => .V6(std.sys.Ipv6Addr { hi, lo }),
+    }
+    let left: u64 = fetch_remaining(deadline)?
+    let timeout: Option<std.os.Timespec> = Option.Some { value: std.os.Timespec { sec: (left / 1000000000).to_i64(), nsec: (left % 1000000000).to_i64() } }
+    try { std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip, port), timeout)? } catch {
+        err => {
+            if err.kind is std.sys.IoKind.TimedOut || std.sys.Clock.now() >= deadline {
+                fail http.FetchError.Timeout {}
             }
-            fd
+            fail http.FetchError.Network { err }
         },
     }
 }
 
-/// Counts remaining addresses in `addrs[from..]` that `fetch_dial_one` currently supports
-/// dialing (IPv4 literals), so unsupported IPv6 or malformed entries do not shrink the
-/// per-attempt timeout budget.
+/// Counts remaining canonical IPv4 or IPv6 addresses in `addrs[from..]` that `fetch_dial_one`
+/// can dial, so malformed entries are skipped and do not shrink the per-attempt timeout budget.
 priv fn fetch_remaining_dialable(addrs: Vec<str>, from: u64) -> u64 {
     let count: u64 = 0u64
     for j: u64 in from..addrs.len() {
-        if http.parse_ip(addrs[j]) is Option.Some { value: http.Ip.V4 { .. } } {
+        if http.parse_ip(addrs[j]) is .Some { .. } {
             count += 1u64
         }
     }
@@ -1080,9 +1132,9 @@ priv fn http.fetch_dial(addrs: Vec<str>, port: u16, host: str, deadline: u64) ->
             let why: http.FetchError = last ?? http.FetchError.NoAddress { host: host.clone() }
             fail why
         }
-        let is_v4: bool = http.parse_ip(addrs[i]) is Option.Some { value: http.Ip.V4 { .. } }
+        let is_dialable: bool = http.parse_ip(addrs[i]) is .Some { .. }
         let dialed: Option<std.os.Fd> = try {
-            let attempt_dl: u64 = if is_v4 {
+            let attempt_dl: u64 = if is_dialable {
                 fetch_attempt_deadline(deadline, fetch_remaining_dialable(addrs, i))?
             } else {
                 deadline
@@ -1219,7 +1271,7 @@ priv fn prepare_socket(move fd: std.os.Fd) -> (std.os.Fd, std.sys.Poller)
 
 /// One attempt against a fresh socket: dial, `O_NONBLOCK`, poll queue, and cleartext or TLS 1.3 exchange.
 priv fn fetch_attempt(addrs: Vec<str>, u: Url, client: Option<tls.Client>, request: std.bytes.Bytes, deferred: u64, deadline: u64, mut reader: Reader) -> Reply
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { FetchError } {
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, tls.Tls } fails { FetchError } {
     let picked: Option<StreamDeadline> = Option.Some {
         value: StreamDeadline { at_ns: deadline, phase: TimeoutPhase.Total },
     }
@@ -1242,14 +1294,14 @@ priv fn fetch_attempt_timed(
     total_at: Option<u64>,
     mut reader: Reader,
 ) -> Reply
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { FetchTimedError } {
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, tls.Tls } fails { FetchTimedError } {
     fetch_check_cancel_timed()?
     let now0: u64 = std.sys.Clock.now()
     fetch_check_expired(now0, connect_dl)?
     let dial_ns: u64 = fetch_deadline_ns(now0, connect_dl)
     let dial_phase: TimeoutPhase = fetch_deadline_phase(connect_dl, TimeoutPhase.Connect)
     let io = try { socket_dial(addrs, u, client, "http/1.1", dial_ns)? } catch {
-        err => fail FetchTimedError { err, phase: dial_phase },
+        err => fail FetchTimedError { err, phase: dial_phase, stage: .PreWire },
     }
     let reply = try {
         fetch_check_cancel_timed()?
@@ -1271,10 +1323,16 @@ priv fn fetch_attempt_timed(
     }
     socket_close_before(move io, close_ns)
     if std.tasks.scope_cancelled() {
-        pool_reply_zeroize(mut reply)
+        reply_zeroize(mut reply)
         fail FetchTimedError { err: FetchError.Cancelled {}, phase: TimeoutPhase.Total }
     }
     reply
+}
+
+priv fn reply_zeroize(mut r: Reply) {
+    std.text.zeroize(mut r.headers)
+    std.crypto.Wipe.wipe_in_place(mut r.body)
+    std.text.zeroize(mut r.trailers)
 }
 
 /// One single-hop HTTP/1.1 exchange enforcing `allow_http`, host validity, request framing, and
@@ -1294,7 +1352,7 @@ priv fn http.fetch_once_core(
     client: Option<tls.Client>,
     mut reader: Reader,
 ) -> http.Reply
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup }
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup, tls.Tls }
     fails { FetchTimedError } {
     fetch_check_cancel_timed()?
     if u.scheme is http.Scheme.Http && !allow_http {
@@ -1314,7 +1372,7 @@ priv fn http.fetch_once_core(
         err => {
             fetch_check_cancel_timed()?
             fetch_check_expired(std.sys.Clock.now(), connect_dl)?
-            fail FetchTimedError { err, phase: fetch_deadline_phase(connect_dl, TimeoutPhase.Connect) }
+            fail FetchTimedError { err, phase: fetch_deadline_phase(connect_dl, TimeoutPhase.Connect), stage: .PreWire }
         },
     }
     fetch_check_cancel_timed()?
@@ -1374,7 +1432,7 @@ priv fn http.fetch_once(
     allow_private_ips: bool,
     roots: tls.TrustStore,
 ) -> http.Reply
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup }
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup, tls.Tls }
     fails { http.FetchError } {
     fetch_check_cancel()?
     if u.scheme is http.Scheme.Http && !allow_http {
@@ -1413,7 +1471,7 @@ priv fn http.fetch_once_timed_with_client(
     client: Option<tls.Client>,
     mut reader: Reader,
 ) -> http.Reply
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup }
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup, tls.Tls }
     fails { FetchTimedError } {
     let started: u64 = std.sys.Clock.now()
     let total_at: Option<u64> = stream_opt_deadline(started, timeout.total_ms)

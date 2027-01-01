@@ -52,7 +52,7 @@ priv fn merge_map(mut merged: Vec<str>, map: std.json.Value) fails { Invalid } {
 
 priv fn frontmatter(raw: str) -> std.json.Value fails { Invalid } {
     let options = yaml.Options { allow_duplicate_keys: false, validate_aliases: true }
-    let doc = yaml.parse_with(raw, options) catch {
+    let doc = yaml.Doc.parse(raw, options) catch {
         yaml.Error { .. } => {
             let lines: Vec<str> = []
             for line in raw.lines() {
@@ -67,7 +67,7 @@ priv fn frontmatter(raw: str) -> std.json.Value fails { Invalid } {
                 }
                 lines.push(line.clone())
             }
-            yaml.parse_with(std.text.join(lines, "\n"), options) catch { yaml.Error { .. } => fail Invalid {} }
+            yaml.Doc.parse(std.text.join(lines, "\n"), options) catch { yaml.Error { .. } => fail Invalid {} }
         },
     }
     let .Some(root) = doc.doc_root(0) else { fail Invalid {} }

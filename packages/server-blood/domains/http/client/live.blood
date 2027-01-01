@@ -24,7 +24,7 @@ pub const CLIENT_FETCH_NO_TIMEOUT_MS: u64 = 2_000_000_000u64;
 pub struct ClientFetchConfig {
     /// Permits cleartext `http://` requests when `true` (`false` fails with `RequestError.Insecure`).
     pub allow_http: bool = false,
-    /// Permits dialing non-global RFC 6890 addresses when `true` (`false` refuses private IPs).
+    /// Permits dialing non-global RFC 6890 addresses when `true` (`false` fails with `RequestError.PrivateAddress`).
     pub allow_private_ips: bool = false,
 }
 
@@ -113,7 +113,8 @@ priv fn client_fetch_is_connect_io(err: std.sys.IoError) -> bool {
             code == std.os.ECONNREFUSED
                 || code == std.os.EHOSTUNREACH
                 || code == std.os.ENETUNREACH
-                || code == std.os.EADDRNOTAVAIL,
+                || code == std.os.EADDRNOTAVAIL
+                || code == std.os.EAFNOSUPPORT,
         _ => false,
     }
 }
@@ -169,6 +170,7 @@ priv fn client_fetch_tls_io_kind(kind: std.sys.IoKind) -> TlsErrorKind {
         .TimedOut
             | .NotFound
             | .Denied
+            | .NotPermitted
             | .Exists
             | .NotDir
             | .IsDir
@@ -204,16 +206,34 @@ priv fn client_fetch_tls_kind(err: tls.Error) -> TlsErrorKind {
         tls.Error.Protocol { rule, at: _ } => client_fetch_tls_rule_kind(rule),
         tls.Error.Truncated { at: _ } => TlsErrorKind.Closed,
         tls.Error.Io { fault } => client_fetch_tls_io_kind(fault.kind),
+        tls.Error.Disabled => TlsErrorKind.Disabled,
     }
+}
+
+/// Whether a `FetchError` occurred before HTTP request bytes could touch the wire or after
+/// connecting. Only `PreWire` maps connect-like `FetchError.Network` errnos onto
+/// `RequestError.Connect`, because `ClientError.is_retryable` retries `Connect` for every method.
+@derive(Copy)
+priv enum FetchWireStage {
+    PreWire,
+    PostConnect,
 }
 
 /// Maps every `http.FetchError` variant exhaustively onto `ClientError`, tagging the result
 /// with the active request's `method` and `url`.
 ///
 /// `FetchError.Timeout` and `std.sys.IoKind.TimedOut` report `RequestError.Timeout` with `phase`
-/// (the phase that expired). `FetchError.Reply` and `FetchError.TooLarge` do not carry the HTTP
+/// (the phase that expired). Connect-like `FetchError.Network` errnos map to `RequestError.Connect`
+/// only when `stage` is `FetchWireStage.PreWire`; `PostConnect` maps them to
+/// `RequestError.Transport`. `FetchError.Reply` and `FetchError.TooLarge` do not carry the HTTP
 /// status code, so they report `status: 0` on `ClientError.Response`.
-priv fn map_fetch_error_with_phase(method: Method, url: str, err: FetchError, phase: TimeoutPhase) -> ClientError {
+priv fn map_fetch_error_with_phase(
+    method: Method,
+    url: str,
+    err: FetchError,
+    phase: TimeoutPhase,
+    stage: FetchWireStage,
+) -> ClientError {
     match err {
         FetchError.BadUrl { url: bad } => ClientError.Request {
             method,
@@ -225,20 +245,10 @@ priv fn map_fetch_error_with_phase(method: Method, url: str, err: FetchError, ph
             url: client_fetch_error_url(url, bad),
             kind: RequestError.Insecure,
         },
-        FetchError.Downgrade { url: target } => ClientError.Request {
-            method,
-            url: url.clone(),
-            kind: RequestError.Downgrade { target: target.clone() },
-        },
         FetchError.BadRedirect { why } => ClientError.Request {
             method,
             url: url.clone(),
             kind: RequestError.BadRedirect { detail: why.clone() },
-        },
-        FetchError.TooManyRedirects { max } => ClientError.Request {
-            method,
-            url: url.clone(),
-            kind: RequestError.TooManyRedirects { max },
         },
         FetchError.NoAddress { host } => ClientError.Request {
             method,
@@ -250,15 +260,10 @@ priv fn map_fetch_error_with_phase(method: Method, url: str, err: FetchError, ph
             url: url.clone(),
             kind: RequestError.Dns { host: "", detail: "not a canonical address: $addr" },
         },
-        FetchError.UnsupportedAddress { addr } => ClientError.Request {
-            method,
-            url: url.clone(),
-            kind: RequestError.Connect { detail: "address family not supported: $addr" },
-        },
         FetchError.PrivateAddress { host, addr } => ClientError.Request {
             method,
             url: url.clone(),
-            kind: RequestError.Connect { detail: "private address $addr for $host is not allowed" },
+            kind: .PrivateAddress { host: host.clone(), addr: addr.clone() },
         },
         FetchError.Timeout {} => ClientError.Request {
             method,
@@ -273,7 +278,7 @@ priv fn map_fetch_error_with_phase(method: Method, url: str, err: FetchError, ph
         FetchError.Network { err: io } => {
             let kind: RequestError = match io.kind {
                 std.sys.IoKind.TimedOut => RequestError.Timeout { phase },
-                _ => if client_fetch_is_connect_io(io) {
+                _ => if stage is .PreWire && client_fetch_is_connect_io(io) {
                     RequestError.Connect { detail: std.text.show(io) }
                 } else {
                     RequestError.Transport { detail: std.text.show(io) }
@@ -313,10 +318,12 @@ priv fn map_fetch_error_with_phase(method: Method, url: str, err: FetchError, ph
     }
 }
 
-/// Maps every `http.FetchError` variant onto `ClientError` with `TimeoutPhase.Total` for timeout
-/// errors, tagging the result with the active request's `method` and `url`.
+/// Maps every `http.FetchError` variant onto `ClientError` with `TimeoutPhase.Total` and
+/// fail-closed `FetchWireStage.PostConnect` (connect-like `FetchError.Network` errnos become
+/// `RequestError.Transport`). Pre-wire dial callers must call `map_fetch_error_with_phase` with
+/// `FetchWireStage.PreWire`.
 priv fn map_fetch_error_for(method: Method, url: str, err: FetchError) -> ClientError {
-    map_fetch_error_with_phase(method, url, err, TimeoutPhase.Total)
+    map_fetch_error_with_phase(method, url, err, TimeoutPhase.Total, .PostConnect)
 }
 
 /// Maps every `http.FetchError` variant exhaustively onto `ClientError` using `Method.Get` and
@@ -393,10 +400,7 @@ priv fn client_fetch_parse_headers(raw: [u8], method: Method, url: str, status: 
     out
 }
 
-/// Parses CRLF-terminated `Name: value\r\n` response header lines (as returned in
-/// `http.Reply.headers`) into a validated `ClientHeaders`, preserving insertion order,
-/// original ASCII casing, and duplicate header names while trimming optional surrounding HTTP
-/// whitespace (`SP` / `HTAB`) from values.
+/// Parses response header lines. Upstream dropped this after 0.0.23.
 pub fn from_fetch_headers(raw: str) -> ClientHeaders fails { ClientError } {
     client_fetch_parse_headers(raw, Method.Get, "", 0u16)?
 }
@@ -617,7 +621,7 @@ priv fn client_fetch_open(
     cfg: ClientFetchConfig,
     req: ClientRequest,
 ) -> OpenedResponse
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
     fails { ClientError } {
     client_fetch_check_cancel(req.method, req.url)?
     let parsed: Url = client_fetch_parse_url(req.method, req.url)?
@@ -662,9 +666,9 @@ priv fn client_fetch_open(
             mut reader,
         )?
     } catch {
-        FetchTimedError { err, phase } => {
+        FetchTimedError { err, phase, stage } => {
             client_fetch_check_cancel(req.method, req.url)?
-            fail map_fetch_error_with_phase(req.method, req.url, err, phase)
+            fail map_fetch_error_with_phase(req.method, req.url, err, phase, stage)
         },
     }
     let Reply { status, body: reply_body, .. } = move reply
@@ -753,7 +757,7 @@ priv fn client_fetch_execute_one(
     req: ClientRequest,
     kept_bytes: u64,
 ) -> ClientResponse
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
     fails { ClientError } {
     // `fetch_once` buffers the whole body, so it must not be allowed more than the batch has room for.
     let room: u64 = client_batch_room(kept_bytes)
@@ -786,7 +790,7 @@ priv fn client_fetch_execute_all(
     cfg: ClientFetchConfig,
     reqs: [ClientRequest],
 ) -> Vec<Result<ClientResponse, ClientError>>
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let cap: BodyMintCap = client_fetch_cap(store)
     client_batch_run_seq(reqs, |req, kept_bytes| try client_fetch_execute_one(store, cfg, cap, req, kept_bytes))
 }
@@ -796,12 +800,16 @@ priv fn client_fetch_execute_all(
 /// Each `provide { ClientFetch(config) }` creates isolated state with a unique non-zero issuer ID
 /// and the fixed transport policy from `config` (use `ClientFetchConfig.default()` for fail-closed
 /// `allow_http: false`, `allow_private_ips: false`), released when the `provide` scope exits.
-/// Automatic redirects are disabled (`max_redirects: 0`). `ClientTimeout` is enforced per phase:
+/// Each `open` runs on a fresh connection (no pooling or keep-alive reuse) and buffers the entire
+/// response body (up to `req.max_response_bytes`) before returning `OpenedResponse`, so
+/// `read_body` slices from memory; use [[http.Client.Live]], [[Client.Reactor]], or [[HttpStream]]
+/// for incremental streaming (such as SSE). Automatic redirects are disabled (`max_redirects: 0`).
+/// `ClientTimeout` is enforced per phase:
 /// `connect_ms` covers DNS, dial, and TLS handshake; `headers_ms` covers request send and the
 /// response head; `idle_ms` covers each body read; each is capped by `total_ms`. When both the
 /// active phase and `total_ms` are `0`, `CLIENT_FETCH_NO_TIMEOUT_MS` applies. Timeouts report the
 /// expiring `TimeoutPhase`.
-pub layer ClientFetch(config: ClientFetchConfig): Client, ClientFetchCtrl needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+pub layer ClientFetch(config: ClientFetchConfig): Client, ClientFetchCtrl needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let store: std.sync.Mutex<ClientFetchState> = std.sync.Mutex.new<ClientFetchState>(client_fetch_state_new())
     defer client_fetch_state_shutdown(move store)
 
@@ -836,7 +844,7 @@ pub layer ClientFetch(config: ClientFetchConfig): Client, ClientFetchCtrl needs 
 /// [[ClientReactorConfig.default]] (`allow_http: false`, `allow_private_ips: false`).
 /// Use [[Client.Reactor]] directly when customizing transport policy or inspecting
 /// [[ClientReactorCtrl]], or [[ClientFetch]] for a single-hop buffered request without `Tasks`.
-pub layer http.Client.Live: Client needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+pub layer http.Client.Live: Client needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, tls.Tls } {
     let config: ClientReactorConfig = ClientReactorConfig.default()
     let hub: std.sync.Mutex<ReactorHub> = reactor_hub_new()
     defer reactor_hub_shutdown(move hub)
@@ -856,10 +864,12 @@ pub layer http.Client.Live: Client needs { std.sys.Net, std.sys.Clock, std.sys.P
 }
 
 /// Standalone program-root bundle supplying [[http.Client.Live]] together with `std.sys.Host`,
-/// `std.tasks.PoolTasks`, and [[http.DnsLookup]] (fail-closed defaults).
+/// `std.tasks.PoolTasks`, and uncached [[http.DnsLookup]] (fail-closed defaults).
 ///
-/// Because this bundle includes `std.sys.Host`, it may only be provided at a program root
-/// (`main`) or a `test`. Helpers should declare `needs { http.Client }`, and callers that
-/// already provide host/task/DNS layers (or mock them with `SimNet`) should use
-/// [[http.Client.Live]] directly.
+/// Callers must also provide a `tls.Tls` layer, since `tls.Tls` has no default layer. Because this
+/// bundle includes `std.sys.Host`, it may only be provided at a program root (`main`) or a `test`.
+/// Helpers should declare `needs { http.Client }`, and callers that already provide host/task/DNS
+/// layers (or mock them with `SimNet`) should use [[http.Client.Live]] directly. For cached DNS
+/// resolution, provide [[http.HostLookup.Cached]] to the right of [[http.DnsLookup]] alongside
+/// [[http.Client.Live]] or [[http.Client.Reactor]].
 pub bundle http.Client.Host = { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live }

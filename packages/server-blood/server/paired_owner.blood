@@ -205,7 +205,7 @@ priv layer PairedEventWait(local: Access, gate: std.sync.Shared<std.sync.Mutex<H
     guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
     db: std.sync.Mutex<Vec<ocservicehost.Host>>): GuestWait
     needs { ServiceHost, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
-        std.sys.Fs, std.os.Libc, occapabilities.Idna, ochandoff.Channel, LaunchImage, ocruntimebinding.Wire } {
+        std.sys.Fs, std.os.Libc, occapabilities.Idna, ochandoff.Channel, LaunchImage, ocruntimebinding.Wire, tls.Tls } {
     fn read() -> Option<GuestWaitView> {
         guests.with { mut _g => state.with { mut c =>
             if !paired_wait_current(local,gate,c) { return .None }
@@ -305,7 +305,7 @@ priv fn paired_run(access: Access, guests: std.sync.Mutex<GuestOwner>,
         PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
     provide { ManagedZipOwner(access,gate,guests,state,db,portable) } {
         if managed_clock_config(config) is .Some(local) {
-            provide { NativeServiceHost(guests,db,state) } {
+            provide { tls.Unaudited, NativeServiceHost(guests,db,state) } {
                 provide { PairedEventWait(local,gate,guests,state,db) } {
                     owned_run(config,gate,writer,pool,move listener,server,signals)?
                 }

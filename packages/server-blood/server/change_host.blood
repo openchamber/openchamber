@@ -163,7 +163,7 @@ priv fn change_http(req: http.Request, meta: http.RequestMeta, original: Access,
         return problem(503,"Profile unavailable")
     }
     let local = so_local(req,config) || config.scm_fixture
-    let result = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+    let result = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
         change_execute(req,dir,pin,config,meta,pages)
     }
     json(result.status.to_u16(),move result.json)

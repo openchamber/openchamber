@@ -39,9 +39,12 @@ test "blame names the commit of every line and refuses what is not a file of the
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, IndexProcess, ocrepo.Native, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig { routes: [] }) } {
         let config = file_fixture("git-blame")?
+        defer cleanup_fixture(config.clone())
         let root = config.root.clone()
         let home = config.profile.path.clone()
-        let outside = "/tmp/opencode/git-blame-outside"
+        let outside = "${root}-outside"
+        defer cleanup_path(outside.clone())
+        let outside_name = std.path.file_name(outside)?
         shell("/tmp", home, "rm -rf $root $outside; mkdir -p $root $outside; echo secret > $outside/secret.txt")
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
@@ -58,7 +61,7 @@ test "blame names the commit of every line and refuses what is not a file of the
             sent(blame_of(root, "..config/a [b].txt"), 200, "\"lines\":[0]")
             shell(root, home, "ln -s $outside linked; ln -s src inside; ln -s src/a.txt leaf; head -c 1000001 /dev/zero > big; cp big $outside/big; git add big; printf 'a\\0b\\n' > binary; : > empty; printf 'caf\\351\\r\\nb\\r\\n' > legacy; yes '' | head -n 50000 > full; yes '' | head -n 50001 > dense; git add binary empty legacy full dense; git commit -qm more; rm -f gone; echo gone > gone; git add gone; git commit -qm gone; rm gone")
             sent(blame_of(root, "inside/a.txt"), 200, "\"lines\":[0,1,-1]")
-            for path in ["../git-blame-outside/secret.txt", "$outside/secret.txt", "linked/secret.txt", "linked/big", "leaf", "gone", "src", "src/none.txt"] {
+            for path in ["../$outside_name/secret.txt", "$outside/secret.txt", "linked/secret.txt", "linked/big", "leaf", "gone", "src", "src/none.txt"] {
                 sent(blame_of(root, path), 404, r#"{"error":"File not found in repository"}"#)
             }
             sent(blame_of(root, "big"), 200, r#"{"kind":"too-large"}"#)
@@ -95,6 +98,7 @@ test "Initialize Git reaches OpenCode only for a folder of the project that may 
     ] }
     provide { std.sys.Host, std.os.Libc, IndexProcess, ocrepo.Native, occapabilities.Idna, ocpairing.Native, http.Client.Stub(move core) } {
         let config = file_fixture("git-init")?
+        defer cleanup_fixture(config.clone())
         let root = config.root.clone()
         config.upstream = 1
         config.upstream_auth = "Basic fixture"

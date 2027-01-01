@@ -85,6 +85,10 @@ priv fn client_open_capped(
                 Client.open(req)?
             } else {
                 let cloned: ClientRequest = client_mw_clone_request(req)
+                if std.tasks.scope_cancelled() {
+                    client_request_zeroize(mut cloned)
+                    fail client_fetch_cancelled(req.method, req.url)
+                }
                 let post_clone_ns: u64 = try { client_remaining_deadline_ns(req, deadline)? } catch {
                     err => {
                         client_request_zeroize(mut cloned)
@@ -375,13 +379,16 @@ pub layer http.Client.BaseUrl(move base: str): Client needs { Client } {
     ..
 }
 
-/// `req` with `name: value` set, or `None` when it already carries `name`.
+/// `req` with `name: value` set, or `None` when it already carries `name` or `name` is a
+/// sensitive header omitted after a cross-origin redirect.
 priv fn client_default_header_request(
     name: str,
     value: str,
     req: ClientRequest,
 ) -> Option<ClientRequest> fails { ClientError } {
-    if req.headers.contains(name) {
+    if req.headers.contains(name)
+        || (req.headers.omit_default_credentials && is_sensitive_redirect_header(name))
+    {
         return Option.None
     }
     let owned: ClientRequest = client_mw_clone_request(req)
@@ -398,12 +405,14 @@ priv fn client_default_header_request(
 
 /// Sets `name: value` on every outgoing request that does not already carry `name` (ASCII
 /// case-insensitive). Fails with `RequestError.InvalidHeader` if `name` or `value` is invalid.
-/// Zeroizes the owned `value` string when the `provide` scope exits. When carrying
-/// `Authorization`, `Proxy-Authorization`, or `Cookie`, provide to the right of (closer to the
-/// caller than) [[Client.Redirects]] (so cross-origin stripping removes it and does not re-attach
-/// it) and [[Client.Retry]] (so `TRACE` safety checks see it). Custom credential headers such as
-/// `X-Api-Key` are **not** stripped across origins by [[Client.Redirects]] in either order; disable
-/// redirects or avoid attaching them here when following untrusted redirects.
+/// Zeroizes the owned `value` string when the `provide` scope exits. When `name` is
+/// `Authorization`, `Proxy-Authorization`, or `Cookie`, follow-up hops after a cross-origin
+/// redirect with `RedirectConfig.strip_sensitive_cross_origin` enabled do not re-attach it
+/// (across [[Client.Redirects]], [[execute_with_redirects]], and
+/// [[execute_with_retry_and_redirects]]). Still provide it to the right of (closer to the
+/// caller than) [[Client.Retry]] so `TRACE` safety checks see it. Custom credential headers
+/// such as `X-Api-Key` are **not** stripped across origins by [[Client.Redirects]] in either
+/// order; disable redirects or avoid attaching them here when following untrusted redirects.
 pub layer http.Client.DefaultHeader(move name: str, move value: str): Client needs { Client } {
     defer client_layer_drop_secret(move value)
 
@@ -424,9 +433,9 @@ pub layer http.Client.DefaultHeader(move name: str, move value: str): Client nee
 }
 
 /// `req` with `Authorization: Bearer <token>` set, or `None` when it already carries
-/// `Authorization`.
+/// `Authorization` or sensitive defaults are omitted after a cross-origin redirect.
 priv fn client_bearer_request(token: str, req: ClientRequest) -> Option<ClientRequest> fails { ClientError } {
-    if req.headers.contains("Authorization") {
+    if req.headers.contains("Authorization") || req.headers.omit_default_credentials {
         return Option.None
     }
     let owned: ClientRequest = client_mw_clone_request(req)
@@ -442,9 +451,11 @@ priv fn client_bearer_request(token: str, req: ClientRequest) -> Option<ClientRe
 /// Fails with `RequestError.InvalidHeader` if `token` is not a valid bearer token. Zeroizes the
 /// owned `token` string when the `provide` scope exits.
 ///
-/// Provide to the right of (closer to the caller than) [[Client.Redirects]] and [[Client.Retry]].
-/// Providing it to the left of (closer to the transport than) [[Client.Redirects]] re-attaches
-/// `Authorization` after cross-origin stripping and leaks `token` to third-party redirect targets.
+/// Follow-up hops after a cross-origin redirect with
+/// `RedirectConfig.strip_sensitive_cross_origin` enabled do not re-attach `Authorization`
+/// (across [[Client.Redirects]], [[execute_with_redirects]], and
+/// [[execute_with_retry_and_redirects]]). Provide to the right of (closer to the caller than)
+/// [[Client.Redirects]] and [[Client.Retry]] (so `TRACE` safety checks see it).
 pub layer http.Client.Bearer(move token: str): Client needs { Client } {
     defer client_layer_drop_secret(move token)
 
@@ -1113,7 +1124,13 @@ priv fn client_execute_all_retrying(
 /// `RequestError.Timeout { phase: TimeoutPhase.Total }`). Returns the winning [[OpenedResponse]]
 /// without buffering; mid-body `read_body` errors are not retried. Each `open` call receives its
 /// own deadline budget (when provided to the left of [[Client.Redirects]], as shown in the
-/// module example, each redirect hop gets a fresh budget).
+/// module example, each redirect hop gets a fresh budget). `open` checks
+/// `std.tasks.scope_cancelled()` before each attempt, before discarding/sleeping, and after
+/// `Clock.sleep` returns: an already-received response or error is kept if the scope is cancelled
+/// before discarding the body or entering `Clock.sleep`, while an unsent attempt or a retry
+/// cancelled after closing the discarded body or during `Clock.sleep` fails with
+/// `RequestError.Cancelled`. Backoff still calls `std.sys.Clock.sleep` once per wait, so a `Clock`
+/// that ignores cancellation (such as `Clock.Live`) is not woken early.
 ///
 /// `execute_all` gives the whole batch one budget: it sends every request once, then resends the
 /// ones that failed in groups as their own backoff comes due. A retry that could not start before the
@@ -1146,12 +1163,13 @@ pub layer http.Client.Retry(move config: RetryConfig): Client needs { Client, st
         let rng: std.rand.Rng = std.rand.seeded(config.seed)
         let can_retry: bool = client_retry_permitted(req, config.retry_non_idempotent)
         loop {
+            client_fetch_check_cancel(req.method, req.url)?
             let outcome = try client_open_capped(req, abs_deadline)
             match move outcome {
                 .Ok(opened) => {
                     let (status, headers, body): (u16, ClientHeaders, BodyHandle) =
                         OpenedResponse.into_parts(move opened)
-                    if !can_retry || !is_retryable_status(status) {
+                    if !can_retry || !is_retryable_status(status) || std.tasks.scope_cancelled() {
                         break OpenedResponse.new(status, move headers, move body)
                     }
                     let hint: Option<u64> = client_retry_after_hint_headers_ns(
@@ -1164,10 +1182,14 @@ pub layer http.Client.Retry(move config: RetryConfig): Client needs { Client, st
                     match client_retry_next_delay_ns(mut driver, mut rng, hint, abs_deadline) {
                         .None => break OpenedResponse.new(status, move headers, move body),
                         .Some(delay_ns) => {
+                            if std.tasks.scope_cancelled() {
+                                break OpenedResponse.new(status, move headers, move body)
+                            }
                             let wake_at: u64 = sat_add_u64(now_before_close, delay_ns)
                             // Release the discarded attempt's body/connection before backing off.
                             Client.close_body_quiet(move body)
                             client_headers_zeroize(mut headers)
+                            client_fetch_check_cancel(req.method, req.url)?
                             let after_close: u64 = std.sys.Clock.now()
                             let sleep_ns: u64 = std.u64.saturating_sub(wake_at, after_close)
                             match abs_deadline {
@@ -1185,18 +1207,26 @@ pub layer http.Client.Retry(move config: RetryConfig): Client needs { Client, st
                             }
                             if sleep_ns > 0u64 {
                                 std.sys.Clock.sleep(std.time.nanos(sleep_ns))
+                                client_fetch_check_cancel(req.method, req.url)?
                             }
                         },
                     }
                 },
                 .Err(err) => {
-                    if !can_retry || !client_error_is_retryable(err, config.retry_non_idempotent) {
+                    if !can_retry
+                        || !client_error_is_retryable(err, config.retry_non_idempotent)
+                        || std.tasks.scope_cancelled()
+                    {
                         fail err
                     }
-                    if !client_retry_wait(mut driver, mut rng, Option.None, abs_deadline) {
-                        fail err
+                    match client_retry_wait(mut driver, mut rng, .None, abs_deadline) {
+                        .Continue => client_error_zeroize(move err),
+                        .Stop => fail err,
+                        .Cancelled => {
+                            client_error_zeroize(move err)
+                            fail client_fetch_cancelled(req.method, req.url)
+                        },
                     }
-                    client_error_zeroize(move err)
                 },
             }
         }

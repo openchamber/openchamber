@@ -246,7 +246,7 @@ test "reading and stopping waits reach the machine that owns them, and its failu
 
 test "a hung OpenCode holds up waits for one short limit, however many sessions they name" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http:true,allow_private_ips:true }) } {
+    provide { tls.Unaudited, std.sys.Host, std.os.Libc, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http:true,allow_private_ips:true }) } {
         // Connections are accepted by the system and never answered.
         let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions { backlog:64 })?
         defer std.sys.Net.close_quiet(move fd)

@@ -52,7 +52,7 @@ priv fn linear_post(request: oclinear.Request) -> oclinear.Response needs { http
 // The server's proxy client permits private plaintext addresses. Scope DNS,
 // public-address enforcement and single-hop TLS just to the provider.
 priv fn linear_send(request: oclinear.Request) -> oclinear.Response needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, std.sys.Clock } {
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         linear_post(request)
     }
 }

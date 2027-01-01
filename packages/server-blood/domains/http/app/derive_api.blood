@@ -426,21 +426,6 @@ priv fn da_let_pair(
     std.meta.push_expr(mut b, std.meta.ExprNode.Match { scrutinee, arms: [arm] })
 }
 
-priv fn da_fold(mut b: std.meta.Builder, move steps: Vec<std.meta.Step>, tail: std.meta.Expr) -> std.meta.Expr {
-    let acc: std.meta.Expr = tail
-    steps.reverse()
-    for step in move steps {
-        match move step {
-            std.meta.Step.Let { name, ty, value } => {
-                acc = da_let(mut b, move name, ty, value, acc)
-            },
-            std.meta.Step.Do { expr } => {
-                acc = std.meta.push_expr(mut b, std.meta.ExprNode.Block { stmts: [expr], has_tail: true, tail: acc })
-            },
-        }
-    }
-    acc
-}
 
 priv fn da_param_sig(name: str, ty: std.meta.Ty, convention: std.meta.Convention) -> std.meta.ParamSig {
     std.meta.ParamSig { name: name.clone(), ty, convention, attrs: [], refined: .None }
@@ -677,13 +662,7 @@ priv fn da_is_http_token(name: str) -> bool {
     let bs: [u8] = name
     if bs.len() == 0u64 { return false }
     for i in 0u64..bs.len() {
-        let c: u8 = bs[i]
-        if c <= 32u8 || c >= 127u8 { return false }
-        if c == '(' || c == ')' || c == '<' || c == '>' || c == '@' || c == ',' || c == ';'
-            || c == ':' || c == '\\' || c == '"' || c == '/' || c == '[' || c == ']'
-            || c == '?' || c == '=' || c == '{' || c == '}' {
-            return false
-        }
+        if !http.is_tchar(bs[i]) { return false }
     }
     true
 }
@@ -758,18 +737,6 @@ priv fn da_type_name(s: std.meta.Schema, ty: std.meta.Ty, depth: u64) -> str {
             }
         },
         _ => "_",
-    }
-}
-
-priv fn da_has_type_param(s: std.meta.Schema, ty: std.meta.Ty, depth: u64) -> bool {
-    if depth >= 128u64 { return true }
-    if ty.id >= s.types.len() { return false }
-    match s.types[ty.id] {
-        std.meta.TyNode.Param { .. } => true,
-        std.meta.TyNode.Named { args, .. } => for a in args { if da_has_type_param(s, a, depth + 1u64) { break true } } else { false },
-        std.meta.TyNode.Slice { elem } | std.meta.TyNode.Array { elem, .. } | std.meta.TyNode.View { elem } | std.meta.TyNode.Mut { elem } | std.meta.TyNode.Buf { elem } => da_has_type_param(s, elem, depth + 1u64),
-        std.meta.TyNode.Tuple { items } => for it in items { if da_has_type_param(s, it, depth + 1u64) { break true } } else { false },
-        _ => false,
     }
 }
 
@@ -995,6 +962,7 @@ priv fn da_expect_wire_name(owner: str, tag: str, arg: std.meta.AttrArg) -> str 
 }
 
 priv fn da_find_param_index(params: [std.meta.ParamSig], name: str) -> Option<u64> {
+    if name.len() == 0 { return .None }
     for i in 0u64..params.len() {
         if params[i].name == name { return .Some(i) }
     }
@@ -1029,6 +997,9 @@ priv fn da_collect_param_binds(u: ApiUses, owner: str, op: std.meta.OpSig) -> Ve
             fail da_refuse(owner, "`@http.${tag}(...)` on `${owner}` requires at least one parameter name")
         }
         for arg in a.args {
+            if arg.key.len() == 0 {
+                fail da_refuse(owner, "`@http.${tag}(...)` on `${owner}` requires a parameter name, not a positional argument")
+            }
             let .Some(pi) = da_find_param_index(op.sig.params, arg.key) else {
                 fail da_refuse(owner, "`@http.${tag}` names unknown parameter `${arg.key}` on `${owner}`")
             }
@@ -1212,7 +1183,7 @@ priv fn da_plan_leaf(
     let parsed: ApiParsedPath = da_parse_path(owner, full_path, true)?
     if !has_summary { summary = da_first_doc_line(op.doc) }
 
-    if da_has_type_param(s, op.sig.return_type, 0u64) {
+    if std.meta.has_type_param(s, op.sig.return_type) {
         fail da_refuse(owner, "generic return types are not supported on `@derive(http.Api)` operations")
     }
     if da_contains_view_or_mut(s, op.sig.return_type, 0u64) {
@@ -1252,7 +1223,7 @@ priv fn da_plan_leaf(
     for pi in 0u64..op.sig.params.len() {
         let p = op.sig.params[pi]
         let bind = binds[pi]
-        if da_has_type_param(s, p.ty, 0u64) {
+        if std.meta.has_type_param(s, p.ty) {
             fail da_refuse(p.name, "generic parameter types are not supported on `@derive(http.Api)` operations")
         }
         if p.refined is .Some(_) {
@@ -1544,7 +1515,7 @@ priv fn da_plan_mount(
             if !std.meta.is_inout(p.convention) || da_contains_view_or_mut(s, p.ty, 0u64) {
                 fail da_refuse(p.name, "`@http.mount` cursor `${p.name}` must be `mut http.At<R>` without `view`/`mut` wrappers")
             }
-            if da_has_type_param(s, inner, 0u64) {
+            if std.meta.has_type_param(s, inner) {
                 fail da_refuse(p.name, "`@http.mount` table type cannot be generic")
             }
             child_ty = .Some(inner)
@@ -1553,7 +1524,7 @@ priv fn da_plan_mount(
             if std.meta.is_inout(p.convention) {
                 fail da_refuse(p.name, "`@http.mount` path parameter `${p.name}` cannot be `mut`")
             }
-            if da_has_type_param(s, p.ty, 0u64) {
+            if std.meta.has_type_param(s, p.ty) {
                 fail da_refuse(p.name, "generic parameter types are not supported on `@http.mount`")
             }
             if p.refined is .Some(_) {
@@ -1855,12 +1826,11 @@ priv fn da_emit_register_body(mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, 
     let po_val = da_prop(mut b, po_call)
     steps.push(std.meta.Step.Let { name: "api_po", ty: t.u8_ty, value: po_val })
 
-    let cur_name: str = "api_cur_0"
-    steps.push(std.meta.Step.Let { name: "api_cur_0", ty: t.u32_ty, value: base })
-    let cur_idx: u64 = 0u64
+    let cur_name = "api_cur"
+    steps.push(.Let { name: cur_name.clone(), ty: t.u32_ty, value: base })
 
     for lf in plan.leaves {
-        let rb_e = std.meta.param(mut b, 0u32)
+        let rb_e = std.meta.param(mut b, 0)
         let cur_e = std.meta.local(mut b, cur_name)
         let m_e = da_enum(mut b, u.method_enum, lf.method_variant, [])
         let p_e = da_str(mut b, lf.path)
@@ -1874,9 +1844,8 @@ priv fn da_emit_register_body(mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, 
             da_inout(rb_e), da_read(m_e), da_read(p_e), da_read(cur_e),
             da_read(rk_e), da_read(enc_e), da_read(mb_e), da_read(bp_e),
         ])
-        cur_idx += 1u64
-        cur_name = std.meta.numbered("api_cur_", cur_idx)
-        steps.push(std.meta.Step.Let { name: cur_name.clone(), ty: t.u32_ty, value: da_prop(mut b, reg) })
+        let cur_dst = std.meta.local(mut b, cur_name)
+        steps.push(.Do { expr: da_assign(mut b, cur_dst, da_prop(mut b, reg)) })
     }
 
     // Build tail wrapping nested mount tuple destructures inside out.
@@ -1906,7 +1875,7 @@ priv fn da_emit_register_body(mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, 
         let paired = da_let_pair(mut b, call_p, "${m.field_prefix}_tbl", "${m.field_prefix}_en", inner)
         inner = da_let(mut b, "${m.field_prefix}_st", t.u32_ty, prev_cur, paired)
     }
-    da_fold(mut b, move steps, inner)
+    std.meta.seq(mut b, steps, inner)
 }
 
 priv fn da_emit_layout_body(mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Expr {
@@ -1974,26 +1943,46 @@ priv fn da_emit_push_endpoints_body(s: std.meta.Schema, mut b: std.meta.Builder,
                 let lf = plan.leaves[index]
                 let ps_name = std.meta.numbered("api_ps_", pfx_idx)
                 let es_name = std.meta.numbered("api_es_", pfx_idx)
-                pfx_idx += 1u64
-                steps.push(std.meta.Step.Let { name: ps_name.clone(), ty: t.param_vec_ty, value: da_call(mut b, u.new_params, [], []) })
+                pfx_idx += 1
+                let leaf_steps: Vec<std.meta.Step> = []
+                let init_ps = da_call(mut b, u.new_params, [], [])
+                leaf_steps.push(.Let { name: ps_name.clone(), ty: t.param_vec_ty, value: init_ps })
                 for p in lf.params {
                     match p.source {
-                        ApiParamSource.Path { wildcard, .. } => steps.push(da_emit_push_param_step(s, mut b, u, p, "Path", p.name, true, wildcard, ps_name)),
-                        ApiParamSource.Query { key, kind, .. } => steps.push(da_emit_push_param_step(s, mut b, u, p, "Query", key, kind is ApiQueryKind.Req, false, ps_name)),
-                        ApiParamSource.QueryStruct => steps.push(da_emit_push_param_step(s, mut b, u, p, "Query", p.name, false, false, ps_name)),
-                        ApiParamSource.Header { name, optional, .. } => steps.push(da_emit_push_param_step(s, mut b, u, p, "Header", name, !optional, false, ps_name)),
-                        ApiParamSource.Cookie { name, optional, .. } => steps.push(da_emit_push_param_step(s, mut b, u, p, "Cookie", name, !optional, false, ps_name)),
-                        ApiParamSource.Body => steps.push(da_emit_push_param_step(s, mut b, u, p, "Body", p.name, true, false, ps_name)),
-                        ApiParamSource.Form => steps.push(da_emit_push_param_step(s, mut b, u, p, "Form", p.name, true, false, ps_name)),
-                        ApiParamSource.RawBodySlice | ApiParamSource.RawBodyVec => steps.push(da_emit_push_param_step(s, mut b, u, p, "RawBody", p.name, true, false, ps_name)),
-                        ApiParamSource.RequestRef { .. } | ApiParamSource.RequestHeadVal => (),
+                        .Path { wildcard, .. } => leaf_steps.push(da_emit_push_param_step(
+                            s, mut b, u, p, "Path", p.name, true, wildcard, ps_name,
+                        )),
+                        .Query { key, kind, .. } => leaf_steps.push(da_emit_push_param_step(
+                            s, mut b, u, p, "Query", key, kind is .Req, false, ps_name,
+                        )),
+                        .QueryStruct => leaf_steps.push(da_emit_push_param_step(
+                            s, mut b, u, p, "Query", p.name, false, false, ps_name,
+                        )),
+                        .Header { name, optional, .. } => leaf_steps.push(da_emit_push_param_step(
+                            s, mut b, u, p, "Header", name, !optional, false, ps_name,
+                        )),
+                        .Cookie { name, optional, .. } => leaf_steps.push(da_emit_push_param_step(
+                            s, mut b, u, p, "Cookie", name, !optional, false, ps_name,
+                        )),
+                        .Body => leaf_steps.push(da_emit_push_param_step(
+                            s, mut b, u, p, "Body", p.name, true, false, ps_name,
+                        )),
+                        .Form => leaf_steps.push(da_emit_push_param_step(
+                            s, mut b, u, p, "Form", p.name, true, false, ps_name,
+                        )),
+                        .RawBodySlice | .RawBodyVec => leaf_steps.push(da_emit_push_param_step(
+                            s, mut b, u, p, "RawBody", p.name, true, false, ps_name,
+                        )),
+                        .RequestRef | .RequestHeadVal => (),
                     }
                 }
-                steps.push(std.meta.Step.Let { name: es_name.clone(), ty: t.str_vec_ty, value: da_call(mut b, u.new_errors, [], []) })
+                let init_es = da_call(mut b, u.new_errors, [], [])
+                leaf_steps.push(.Let { name: es_name.clone(), ty: t.str_vec_ty, value: init_es })
                 for er in lf.errors {
                     let en = da_str(mut b, er.name)
                     let es_l = std.meta.local(mut b, es_name)
-                    steps.push(std.meta.Step.Do { expr: da_call(mut b, u.push_error, [], [da_inout(es_l), da_move(en)]) })
+                    let call_e = da_call(mut b, u.push_error, [], [da_inout(es_l), da_move(en)])
+                    leaf_steps.push(.Do { expr: call_e })
                 }
                 let on = da_str(mut b, lf.op_name)
                 let me = da_enum(mut b, u.method_enum, lf.method_variant, [])
@@ -2014,9 +2003,14 @@ priv fn da_emit_push_endpoints_body(s: std.meta.Schema, mut b: std.meta.Builder,
                     da_move(on), da_read(me), da_move(pe), da_read(se), da_move(sm), da_read(pb),
                     da_read(mb), da_read(rk), da_read(bp), da_read(ec), da_move(psl), da_move(rt), da_move(esl),
                 ])
-                let out_p = std.meta.param(mut b, 1u32)
-                let pre_p = std.meta.param(mut b, 0u32)
-                steps.push(std.meta.Step.Do { expr: da_call(mut b, u.push_endpoint, [], [da_inout(out_p), da_read(pre_p), da_move(ep)]) })
+                let out_p = std.meta.param(mut b, 1)
+                let pre_p = std.meta.param(mut b, 0)
+                let push_ep = da_call(
+                    mut b, u.push_endpoint, [], [da_inout(out_p), da_read(pre_p), da_move(ep)],
+                )
+                leaf_steps.push(.Do { expr: push_ep })
+                let unit_leaf = da_unit(mut b)
+                steps.push(.Do { expr: std.meta.seq(mut b, leaf_steps, unit_leaf) })
             },
             ApiOpRef.Mount { index } => {
                 let m = plan.mounts[index]
@@ -2030,7 +2024,7 @@ priv fn da_emit_push_endpoints_body(s: std.meta.Schema, mut b: std.meta.Builder,
         }
     }
     let unit_e = da_unit(mut b)
-    da_fold(mut b, move steps, unit_e)
+    std.meta.seq(mut b, steps, unit_e)
 }
 
 /// Returns the argument expression for a URL parameter: parameter `idx` on `Url.<op>` or the
@@ -2060,7 +2054,7 @@ priv fn da_emit_leaf_url_expr(
                 let te = da_str(mut b, text)
                 steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_lit, [], [da_inout(rp_l), da_read(te)]) })
             },
-            ApiPathPart.Param { name } => {
+            ApiPathPart.Param { name } | ApiPathPart.Wildcard { name } => {
                 let pty: std.meta.Ty = t.str_ty
                 let pi: u64 = 0u64
                 for i in 0u64..lf.params.len() {
@@ -2070,21 +2064,10 @@ priv fn da_emit_leaf_url_expr(
                         break
                     }
                 }
+                let ufn = if part is .Wildcard { .. } { u.url_wildcard } else { u.url_param }
                 let vl = da_url_arg_expr(mut b, name, param_indices[pi])
-                steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_param, [pty], [da_inout(rp_l), da_read(vl)]) })
-            },
-            ApiPathPart.Wildcard { name } => {
-                let pty: std.meta.Ty = t.str_ty
-                let pi: u64 = 0u64
-                for i in 0u64..lf.params.len() {
-                    if lf.params[i].name == name {
-                        pty = lf.params[i].ty
-                        pi = i
-                        break
-                    }
-                }
-                let vl = da_url_arg_expr(mut b, name, param_indices[pi])
-                steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_wildcard, [pty], [da_inout(rp_l), da_read(vl)]) })
+                let expr = da_call(mut b, ufn, [pty], [da_inout(rp_l), da_read(vl)])
+                steps.push(std.meta.Step.Do { expr })
             },
         }
     }
@@ -2128,7 +2111,7 @@ priv fn da_emit_leaf_url_expr(
         steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_append_query, [], [da_inout(ol), da_read(ql)]) })
     }
     let tail = std.meta.local(mut b, "api_out")
-    da_fold(mut b, move steps, tail)
+    std.meta.seq(mut b, steps, tail)
 }
 
 /// Emits the mount-prefix URL expression shared by `{T}.Http.Url.of` and `{T}.Http.Url.<op>`.
@@ -2174,7 +2157,7 @@ priv fn da_emit_mount_url_expr(
     let mbl = std.meta.local(mut b, "api_mb")
     let rl = da_url_arg_expr(mut b, "rest", rest_idx)
     let tail = da_call(mut b, u.url_join_mount, [], [da_read(mbl), da_read(rl)])
-    da_fold(mut b, move steps, tail)
+    std.meta.seq(mut b, steps, tail)
 }
 
 priv fn da_emit_url_of_body(mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Expr {
@@ -2377,46 +2360,33 @@ priv fn da_emit_client_op(
             let cur_req: str = "api_req_0"
             let req_seq: u64 = 0u64
 
-            for pi in 0u64..lf.params.len() {
-                let p = lf.params[pi]
-                match p.source {
-                    ApiParamSource.Header { name, optional, inner_ty } => {
-                        let idx: u32 = match param_indices[pi] {
-                            Option.Some(v) => v,
-                            Option.None => 0u32,
-                        }
-                        req_seq += 1u64
-                        let next_req: str = std.meta.numbered("api_req_", req_seq)
-                        let hfn = if optional { u.client_header_opt } else { u.client_header_req }
-                        let cur_l = std.meta.local(mut b, cur_req)
-                        let name_e = da_str(mut b, name)
-                        let val_e = std.meta.param(mut b, idx)
-                        let call_e = da_call(mut b, hfn, [inner_ty], [da_move(cur_l), da_read(name_e), da_read(val_e)])
-                        steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: da_prop(mut b, call_e) })
-                        cur_req = next_req
-                    },
-                    _ => (),
-                }
-            }
-            for pi in 0u64..lf.params.len() {
-                let p = lf.params[pi]
-                match p.source {
-                    ApiParamSource.Cookie { name, optional, inner_ty } => {
-                        let idx: u32 = match param_indices[pi] {
-                            Option.Some(v) => v,
-                            Option.None => 0u32,
-                        }
-                        req_seq += 1u64
-                        let next_req: str = std.meta.numbered("api_req_", req_seq)
-                        let cfn = if optional { u.client_cookie_opt } else { u.client_cookie_req }
-                        let cur_l = std.meta.local(mut b, cur_req)
-                        let name_e = da_str(mut b, name)
-                        let val_e = std.meta.param(mut b, idx)
-                        let call_e = da_call(mut b, cfn, [inner_ty], [da_move(cur_l), da_read(name_e), da_read(val_e)])
-                        steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: da_prop(mut b, call_e) })
-                        cur_req = next_req
-                    },
-                    _ => (),
+            for is_cookie in [false, true] {
+                let opt_fn = if is_cookie { u.client_cookie_opt } else { u.client_header_opt }
+                let req_fn = if is_cookie { u.client_cookie_req } else { u.client_header_req }
+                for pi in 0u64..lf.params.len() {
+                    let src = lf.params[pi].source
+                    if (src is .Cookie { .. }) != is_cookie { continue }
+                    match src {
+                        .Header { name, optional, inner_ty }
+                        | .Cookie { name, optional, inner_ty } => {
+                            let idx: u32 = param_indices[pi] ?? 0u32
+                            req_seq += 1u64
+                            let next_req: str = std.meta.numbered("api_req_", req_seq)
+                            let hfn = if optional { opt_fn } else { req_fn }
+                            let cur_l = std.meta.local(mut b, cur_req)
+                            let name_e = da_str(mut b, name)
+                            let val_e = std.meta.param(mut b, idx)
+                            let call_e = da_call(mut b, hfn, [inner_ty], [
+                                da_move(cur_l), da_read(name_e), da_read(val_e),
+                            ])
+                            let value = da_prop(mut b, call_e)
+                            steps.push(std.meta.Step.Let {
+                                name: next_req.clone(), ty: t.client_req_ty, value,
+                            })
+                            cur_req = next_req
+                        },
+                        _ => (),
+                    }
                 }
             }
             let raw_slice_idx: Option<u64> = Option.None
@@ -2437,10 +2407,7 @@ priv fn da_emit_client_op(
                 Option.None => raw_vec_idx,
             }
             if raw_idx is Option.Some(bi) {
-                let idx: u32 = match param_indices[bi] {
-                    Option.Some(v) => v,
-                    Option.None => 0u32,
-                }
+                let idx: u32 = param_indices[bi] ?? 0u32
                 let default_ct: str = if has_json_body {
                     "application/json"
                 } else if has_form_body {
@@ -2461,31 +2428,18 @@ priv fn da_emit_client_op(
                 let call_e = da_call(mut b, body_fn, [], [da_move(cur_l), da_read(val_e), da_read(ct_e)])
                 steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: da_prop(mut b, call_e) })
                 cur_req = next_req
-            } else if body_idx is Option.Some(bi) {
-                let idx: u32 = match param_indices[bi] {
-                    Option.Some(v) => v,
-                    Option.None => 0u32,
-                }
+            } else if (if body_idx is .Some(_) { body_idx } else { form_idx }) is .Some(bi) {
+                let is_form = body_idx is .None
+                let idx: u32 = param_indices[bi] ?? 0u32
                 req_seq += 1u64
                 let next_req: str = std.meta.numbered("api_req_", req_seq)
                 let pty: std.meta.Ty = lf.params[bi].ty
                 let cur_l = std.meta.local(mut b, cur_req)
                 let val_e = std.meta.param(mut b, idx)
-                let call_e = da_call(mut b, u.client_body_json, [pty], [da_move(cur_l), da_read(val_e)])
-                steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: call_e })
-                cur_req = next_req
-            } else if form_idx is Option.Some(bi) {
-                let idx: u32 = match param_indices[bi] {
-                    Option.Some(v) => v,
-                    Option.None => 0u32,
-                }
-                req_seq += 1u64
-                let next_req: str = std.meta.numbered("api_req_", req_seq)
-                let pty: std.meta.Ty = lf.params[bi].ty
-                let cur_l = std.meta.local(mut b, cur_req)
-                let val_e = std.meta.param(mut b, idx)
-                let call_e = da_call(mut b, u.client_body_form, [pty], [da_move(cur_l), da_read(val_e)])
-                steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: da_prop(mut b, call_e) })
+                let body_fn = if is_form { u.client_body_form } else { u.client_body_json }
+                let call_e = da_call(mut b, body_fn, [pty], [da_move(cur_l), da_read(val_e)])
+                let value = if is_form { da_prop(mut b, call_e) } else { call_e }
+                steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value })
                 cur_req = next_req
             }
 
@@ -2509,7 +2463,7 @@ priv fn da_emit_client_op(
                 let rl = std.meta.local(mut b, "api_resp")
                 da_prop(mut b, da_call(mut b, recv_fn, move recv_args, [da_move(rl)]))
             }
-            let body = da_fold(mut b, move steps, tail)
+            let body = std.meta.seq(mut b, steps, tail)
             std.meta.Item.Fn {
                 name: "${plan.short_name}.Http.Client.${lf.op_name}",
                 params,
@@ -2530,9 +2484,7 @@ priv fn da_rebuild_err_fields(
     fields: Vec<std.meta.Field>,
 ) -> (Vec<std.meta.PatField>, std.meta.Expr) {
     let pfields: Vec<std.meta.PatField> = []
-    let is_tuple: bool = fields.len() > 0u64 && fields[0u64].name.len() > 0u64
-        && fields[0u64].name.byte(0u64) >= '0' && fields[0u64].name.byte(0u64) <= '9'
-    if is_tuple {
+    if std.meta.is_positional(fields.view_of()) {
         let args: Vec<std.meta.CallArg> = []
         for k in 0u64..fields.len() {
             let f = fields[k]
@@ -2682,24 +2634,15 @@ priv fn da_emit_leaf_arm(mut b: std.meta.Builder, target: std.meta.Def, u: ApiUs
                 steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: pv })
                 call_args.push(da_call_arg_for(p.convention, loc))
             },
-            ApiParamSource.Header { name, optional, inner_ty } => {
+            ApiParamSource.Header { name, optional, inner_ty }
+            | ApiParamSource.Cookie { name, optional, inner_ty } => {
                 fallible = true
                 let rp = da_p0_req(mut b)
                 let ne = da_str(mut b, name)
-                let hfn = if optional { u.header_opt } else { u.header_req }
+                let hfn = if p.source is .Cookie { .. } {
+                    if optional { u.cookie_opt } else { u.cookie_req }
+                } else if optional { u.header_opt } else { u.header_req }
                 let c = da_call(mut b, hfn, [inner_ty], [da_read(rp), da_read(ne)])
-                let pv = da_prop(mut b, c)
-                let lname = std.meta.numbered("api_p_", pi)
-                let loc = std.meta.local(mut b, lname)
-                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: pv })
-                call_args.push(da_call_arg_for(p.convention, loc))
-            },
-            ApiParamSource.Cookie { name, optional, inner_ty } => {
-                fallible = true
-                let rp = da_p0_req(mut b)
-                let ne = da_str(mut b, name)
-                let cfn = if optional { u.cookie_opt } else { u.cookie_req }
-                let c = da_call(mut b, cfn, [inner_ty], [da_read(rp), da_read(ne)])
                 let pv = da_prop(mut b, c)
                 let lname = std.meta.numbered("api_p_", pi)
                 let loc = std.meta.local(mut b, lname)
@@ -2771,7 +2714,7 @@ priv fn da_emit_leaf_arm(mut b: std.meta.Builder, target: std.meta.Def, u: ApiUs
     }
     let call_body = da_let(mut b, "api_rv", lf.ret_ty, op_call, encoded)
     let wrapped_call = da_wrap_call_errors(mut b, u, call_body, lf.answers, lf.errors)
-    let full = da_fold(mut b, move steps, wrapped_call)
+    let full = std.meta.seq(mut b, steps, wrapped_call)
     if fallible { da_wrap_answered(mut b, u, full) } else { full }
 }
 
@@ -2826,7 +2769,7 @@ priv fn da_emit_mount_branch(mut b: std.meta.Builder, target: std.meta.Def, u: A
         tail: mres_l,
     })
     let pair_e = da_let_pair(mut b, unpack, "api_br", "api_bt", restore)
-    let body = da_fold(mut b, move steps, pair_e)
+    let body = std.meta.seq(mut b, steps, pair_e)
     if fallible { da_wrap_answered(mut b, u, body) } else { body }
 }
 

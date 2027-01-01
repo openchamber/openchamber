@@ -77,13 +77,22 @@ export function checkServerTypes(root = webRoot, lint = process.argv.includes('-
     const linted = { 'oxlint.config.ts': [...typescript, ...JAVASCRIPT_ENTRIES.filter((file) => fs.existsSync(path.join(root, file)))], 'oxlint.anti-slop.config.ts': typescript };
     for (const [config, configFiles] of Object.entries(linted)) {
       const configPath = path.join(repo, config);
-      for (const [index, batch] of batchByCommandLength(configFiles).entries()) {
+      // oxlint refuses paths with "..", so the shared modules are linted from their own package.
+      const shared = configFiles.filter((file) => path.relative('../host-shared', file).startsWith('lib'));
+      const own = configFiles.filter((file) => !shared.includes(file));
+      for (const [index, batch] of batchByCommandLength(own).entries()) {
         if (cache) {
           const status = lintIncrementally(cache, repo, root, bun, configPath, batch, `server-${config}-${index}.json`);
           if (status === 0) continue;
           if (status !== null) return status;
         }
         const result = spawnSync(bun, ['x', 'oxlint', '-c', configPath, '--report-unused-disable-directives', ...batch], { cwd: root, stdio: 'inherit', windowsHide: true });
+        if (result.error) console.error(result.error.message);
+        if (result.status !== 0) return result.status ?? 1;
+      }
+      const sharedRoot = path.join(root, '../host-shared');
+      for (const batch of batchByCommandLength(shared.map((file) => path.relative('../host-shared', file)))) {
+        const result = spawnSync(bun, ['x', 'oxlint', '-c', configPath, '--report-unused-disable-directives', ...batch], { cwd: sharedRoot, stdio: 'inherit', windowsHide: true });
         if (result.error) console.error(result.error.message);
         if (result.status !== 0) return result.status ?? 1;
       }

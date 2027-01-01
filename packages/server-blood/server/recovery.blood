@@ -10,13 +10,13 @@ priv struct Recovery {
 
 priv const RECOVERY_ID: u64 = std.u64.MAX - 1
 
-priv fn close_refresh(move r: Recovery) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    r.handles.drain_with { move body => let _ = r.core.submit_close(move body, true, std.sys.Clock.now()) }
+priv fn close_refresh(move r: Recovery) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    r.handles.drain_with { move body => let _ = try r.core.submit_close(move body, .Abort, std.sys.Clock.now()) }
     r.core.shutdown()
 }
 
 priv fn stop_refresh(mut e: Events, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let old = std.mem.replace(mut e.recovery, Vec.new_linear<Recovery>())
     old.drain_with { move r =>
         pages.with_mutex { mut p =>
@@ -40,7 +40,7 @@ priv fn refresh_feed(mut p: Pages, read: ocsync.Read, data: [u8], done: bool, no
 }
 
 priv fn advance_refresh(mut r: Recovery, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } {
     let _ = r.core.poll_once(.Some(0)) ?? return false
     let batch = r.core.take_events()
     let more = true
@@ -49,7 +49,7 @@ priv fn advance_refresh(mut r: Recovery, pages: std.sync.Shared<std.sync.Mutex<P
             .Opened { response, .. } => {
                 let (status, headers, body) = response.into_parts()
                 more = status == 200 && (headers.get("content-type") ?? "").starts_with("application/json") &&
-                    r.core.submit_read(body, 65536, now).is_ok()
+                    (try r.core.submit_read(body, 65536, now)).is_ok()
                 r.handles.push_linear(move body)
             }
             .ReadDone { chunk, .. } => {
@@ -60,7 +60,7 @@ priv fn advance_refresh(mut r: Recovery, pages: std.sync.Shared<std.sync.Mutex<P
                 }
                 more = left
                 if committed { r.committed = true }
-                if more { for body in r.handles { more = r.core.submit_read(body, 65536, now).is_ok() } }
+                if more { for body in r.handles { more = (try r.core.submit_read(body, 65536, now)).is_ok() } }
             }
             .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => more = false,
         }
@@ -69,7 +69,7 @@ priv fn advance_refresh(mut r: Recovery, pages: std.sync.Shared<std.sync.Mutex<P
 }
 
 priv fn refresh(mut e: Events, pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, now: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     if e.refresh_at != 0 && now >= e.refresh_at {
         e.refresh_at = now + e.refresh_delay
         if refusal(config, config.root, false).is_some() { return }
@@ -82,7 +82,14 @@ priv fn refresh(mut e: Events, pages: std.sync.Shared<std.sync.Mutex<Pages>>, co
             .Some(p.activity.begin())
         }
         let .Some(snapshot) = read else { prep.zeroize(); core.shutdown(); return }
-        let _ = core.submit_open(move prep, now)
+        if (try core.submit_open(move prep, now)).is_err() {
+            pages.with_mutex { mut p =>
+                p.buffers.cancel(RECOVERY_ID)
+                let _ = p.activity.finish(snapshot, .None)
+            }
+            core.shutdown()
+            return
+        }
         e.refresh_at = 0
         e.recovery.push_linear(Recovery { core, handles: Vec.new_linear<http.BodyHandle>(), read: snapshot })
     }

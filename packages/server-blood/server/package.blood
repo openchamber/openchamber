@@ -30,10 +30,10 @@ Package {
         Dep { name: "ocwindowissuer", caps: [.Fs, .Clock, .Random], allow_ffi: true }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
         Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "ocgit", caps: [.Env, .Fs] }
+        Dep { name: "ocgit", caps: [.Env, .Fs], allow_ffi: true }
         Dep { name: "ocmagic" }
         Dep { name: "ocwarming", caps: [.Fs] }
-        Dep { name: "ocworktrees", caps: [.Env, .Fs] }
+        Dep { name: "ocworktrees", caps: [.Env, .Fs], allow_ffi: true }
         Dep { name: "octree", caps: [.Env, .Fs], allow_ffi: true }
         Dep { name: "ocmove", caps: [.Env, .Fs, .Random], allow_ffi: true }
         Dep { name: "ocorchestrator", allow_ffi: true }

@@ -188,7 +188,7 @@ priv fn card_fetch(config: Access, batch: octracked.Batch) -> Option<(CardGrant,
     }
     let grant = card_grant(config,CardTarget { provider: batch.provider.clone(), instance: batch.instance.clone(),
         account: batch.account.clone(), owner: first.owner.clone(), repo: first.repo.clone() })?
-    let rows = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    let rows = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         (try card_provider(grant,batch.pulls)).ok()
     }
     if !card_valid(config,card_stamp(grant)) { return .None }

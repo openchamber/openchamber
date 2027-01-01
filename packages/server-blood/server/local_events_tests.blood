@@ -53,6 +53,7 @@ priv layer LocalEventClient(config:Access,pages:std.sync.Shared<std.sync.Mutex<P
 test "a managed OFF reader sees the writer and reloads the committed preference" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ImageData } {
         let base = "/tmp/opencode/oc-test-${std.enc.hex_str(std.sys.Random.bytes(4)?)}"
+        defer cleanup_path(base.clone())
         for path in ["$base/root","$base/home","$base/profile",base.clone()] {
             std.sys.Fs.make_dir_all(path)?
             let dir = std.os.DirFd.open_dir(path)?

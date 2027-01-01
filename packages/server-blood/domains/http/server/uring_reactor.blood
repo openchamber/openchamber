@@ -184,6 +184,7 @@ priv struct UrSlot {
     priv tx_ud: u64 = 0u64
     priv tx_aborted: bool = false
     priv tx_dirty: bool = false
+    priv tx_stalled: bool = false
     priv rearm_queued: bool = false
     priv drain_queued: bool = false
     priv poll_ready: bool = false
@@ -318,6 +319,8 @@ priv struct UringState {
     priv wake_armed: bool = false
     priv wake_ud: u64 = 0u64
     priv pending_work: bool = false
+    priv enter_ok: bool = false
+    priv owned_fds_box: u64 = 0u64
 }
 
 /// Whether a queued `http.uring.TAG_TIMEOUT` cancel target still matches the armed timeout.
@@ -362,38 +365,9 @@ pub fn http.uring.take_bytes(mut b: std.bytes.Bytes) -> std.bytes.Bytes {
     out
 }
 
-priv fn ur_put_rx(mut pool: Vec<std.bytes.Bytes>, move b: std.bytes.Bytes) {
-    let buf: std.bytes.Bytes = b
-    let cap: u64 = buf.cap()
-    if cap > IDLE_CAP && cap <= SERVE_READ && pool.len() < RX_POOL_CAP {
-        buf.clear()
-        pool.push(move buf)
-    }
-}
-
-priv fn ur_pop_rx(mut pool: Vec<std.bytes.Bytes>, mut dst: std.bytes.Bytes) {
-    if dst.cap() == 0u64 && pool.len() > 0u64 {
-        if (try pool.pop()).ok() is .Some(pooled) {
-            dst = move pooled
-        }
-    }
-}
-
 priv fn ur_recycle_rx_if_drained(mut pool: Vec<std.bytes.Bytes>, mut slot: UrSlot) {
-    if wants_wipe_rx(slot.conn) && !slot.conn.owed() {
-        conn_zeroize_rx(mut slot.conn)
-        slot.conn.at = 0u64
-        if slot.kind is .Http {
-            clear_wipe_rx(mut slot.conn)
-        }
-    }
-    if slot.conn.at == 0u64 && slot.conn.rx.len() == 0u64 {
-        let cap: u64 = slot.conn.rx.cap()
-        if cap > IDLE_CAP {
-            let old: std.bytes.Bytes = http.uring.take_bytes(mut slot.conn.rx)
-            ur_put_rx(mut pool, move old)
-        }
-    }
+    let mode: WipeMode = if slot.kind is .Http { .IfMarkedClear } else { .IfMarkedKeep }
+    rx_pool_recycle_drained(mut pool, mut slot.conn, mode)
 }
 
 priv fn ur_put_tx(mut pool: Vec<std.bytes.Bytes>, move b: std.bytes.Bytes) {
@@ -431,71 +405,135 @@ pub fn http.uring.flush_sq(mut ring: std.sys.Uring) {
 }
 
 /// True iff `fd` has a native host descriptor under the active `std.sys.Net` layer; shared with `pkg/grpc`.
-pub fn http.uring.is_native_fd(fd: i32) -> bool needs { std.sys.Net } {
-    if fd < 0 { return false }
-    let f: std.os.Fd = std.os.from_raw(fd)
-    let ok: bool = std.sys.Net.native_fd(f) is .Some
-    let _ = std.os.into_raw(move f)
-    ok
+pub fn http.uring.is_native_fd(fd: std.os.BorrowedFd) -> bool needs { std.sys.Net } {
+    std.sys.Net.native_fd_borrowed(fd) is .Some
 }
 
 /// Applies `ring.tune_tcp` to `fd`'s native descriptor when available; shared with `pkg/grpc`.
-pub fn http.uring.tune_tcp(ring: std.sys.Uring, fd: i32) needs { std.sys.Net } {
-    if fd < 0 { return }
-    let f: std.os.Fd = std.os.from_raw(fd)
-    match std.sys.Net.native_fd(f) {
-        .Some { value: nat } => ring.tune_tcp(nat),
-        .None => (),
+pub fn http.uring.tune_tcp(ring: std.sys.Uring, fd: std.os.BorrowedFd) needs { std.sys.Net } {
+    if std.sys.Net.native_fd_borrowed(fd) is .Some(nat) {
+        ring.tune_tcp(nat)
     }
-    let _ = std.os.into_raw(move f)
 }
 
 /// Synchronously invokes `shutdown(2)` for the read half on `fd`'s native descriptor when available; shared with `pkg/grpc`.
-pub fn http.uring.shutdown_rd(ring: std.sys.Uring, fd: i32) needs { std.sys.Net } {
-    if fd < 0 { return }
-    let f: std.os.Fd = std.os.from_raw(fd)
-    match std.sys.Net.native_fd(f) {
-        .Some { value: nat } => ring.shutdown_rd(nat),
-        .None => (),
+pub fn http.uring.shutdown_rd(ring: std.sys.Uring, fd: std.os.BorrowedFd) needs { std.sys.Net } {
+    if std.sys.Net.native_fd_borrowed(fd) is .Some(nat) {
+        ring.shutdown_rd(nat)
     }
-    let _ = std.os.into_raw(move f)
 }
 
 /// Synchronously invokes `shutdown(2)` for the read and write halves on `fd`'s native descriptor when available; shared with `pkg/grpc`.
-pub fn http.uring.shutdown_rdwr(ring: std.sys.Uring, fd: i32) needs { std.sys.Net } {
-    if fd < 0 { return }
-    let f: std.os.Fd = std.os.from_raw(fd)
-    match std.sys.Net.native_fd(f) {
-        .Some { value: nat } => ring.shutdown_rdwr(nat),
-        .None => (),
+pub fn http.uring.shutdown_rdwr(ring: std.sys.Uring, fd: std.os.BorrowedFd) needs { std.sys.Net } {
+    if std.sys.Net.native_fd_borrowed(fd) is .Some(nat) {
+        ring.shutdown_rdwr(nat)
     }
-    let _ = std.os.into_raw(move f)
 }
 
-priv fn ur_shutdown_write(fd: i32) needs { std.sys.Net } {
-    if fd < 0 { return }
-    let f: std.os.Fd = std.os.from_raw(fd)
-    defer { let _ = std.os.into_raw(move f) }
-    std.sys.Net.shutdown_write(f) ?? ()
+priv fn ur_adopt_fd(
+    mut st: UringState,
+    move fd: std.os.Fd,
+) -> Result<i32, std.os.Fd> needs { std.sys.Net } {
+    let box_id: u64 = ensure_fds_box(mut st.owned_fds_box)
+    reactor_fds_insert(box_id, move fd)
 }
 
-priv fn ur_close_fd(fd: i32) needs { std.sys.Net } {
-    if fd < 0 { return }
-    let f: std.os.Fd = std.os.from_raw(fd)
-    std.sys.Net.close(move f) ?? ()
-}
-
-priv fn ur_recv_spare(fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Flow needs { std.sys.Net } {
-    let f: std.os.Fd = std.os.from_raw(fd)
-    defer { let _ = std.os.into_raw(move f) }
-    try {
-        let n: u64 = std.sys.Net.recv_upto(f, mut rx, spare)?
-        if n == 0u64 { Flow.Ended } else { Flow.Moved { n } }
-    } catch {
-        err => {
-            let code: i32 = errno_of(err)
-            if code == std.os.EAGAIN || code == std.os.EINTR { Flow.Blocked } else { Flow.Failed }
+priv fn ur_shutdown_rdwr(ring: std.sys.Uring, fds_box: u64, fd: i32) needs { std.sys.Net } {
+    if fd < 0 || fds_box == 0u64 { return }
+    match std.hot.try_box_ticket<ReactorFds>(fds_box, REACTOR_FDS_KEY) {
+        .Claimed(ticket) => {
+            let (lease, tbl): (std.hot.BoxLease<ReactorFds>, ReactorFds) =
+                std.hot.box_open<ReactorFds>(move ticket)
+            if (try tbl.index.get(fd)) is .Ok(pos) {
+                let view_fds: [std.os.Fd] = tbl.fds.view_linear()
+                if pos < view_fds.len() {
+                    http.uring.shutdown_rdwr(ring, view_fds[pos].borrow())
+                }
+            }
+            std.hot.box_restore<ReactorFds>(move lease, move tbl)
         },
+        .Busy | .Invalid => (),
+    }
+}
+
+priv fn ur_shutdown_write(fds_box: u64, fd: i32) needs { std.sys.Net } {
+    if fd < 0 { return }
+    reactor_fds_shutdown_write(fds_box, fd)
+}
+
+priv fn ur_close_fd(fds_box: u64, fd: i32) needs { std.sys.Net } {
+    if fd < 0 { return }
+    reactor_fds_close(fds_box, fd)
+}
+
+priv fn ur_recv_spare(
+    fds_box: u64,
+    fd: i32,
+    mut rx: std.bytes.Bytes,
+    spare: u64,
+) -> Flow needs { std.sys.Net } {
+    reactor_fds_read(fds_box, fd, mut rx, spare)
+}
+
+priv fn ur_push_poll_slot(
+    mut ring: std.sys.Uring,
+    fds_box: u64,
+    fd: i32,
+    ud: u64,
+) -> bool needs { std.sys.Net } {
+    if fd < 0 || fds_box == 0u64 { return false }
+    match std.hot.try_box_ticket<ReactorFds>(fds_box, REACTOR_FDS_KEY) {
+        .Claimed(ticket) => {
+            let (lease, tbl): (std.hot.BoxLease<ReactorFds>, ReactorFds) =
+                std.hot.box_open<ReactorFds>(move ticket)
+            let ok: bool = match (try tbl.index.get(fd)) {
+                .Ok(pos) => {
+                    let view_fds: [std.os.Fd] = tbl.fds.view_linear()
+                    if pos < view_fds.len() {
+                        http.uring.push_poll(mut ring, view_fds[pos].borrow(), ud)
+                    } else {
+                        false
+                    }
+                },
+                .Err(_) => false,
+            }
+            std.hot.box_restore<ReactorFds>(move lease, move tbl)
+            ok
+        },
+        .Busy | .Invalid => false,
+    }
+}
+
+priv fn ur_push_send_retry_slot(
+    mut ring: std.sys.Uring,
+    fds_box: u64,
+    fd: i32,
+    move tx: std.bytes.Bytes,
+    from: u64,
+    ud: u64,
+) -> http.uring.SendPush needs { std.sys.Net } {
+    if fd < 0 || fds_box == 0u64 { return http.uring.SendPush.InvalidFd { buf: move tx } }
+    match std.hot.try_box_ticket<ReactorFds>(fds_box, REACTOR_FDS_KEY) {
+        .Claimed(ticket) => {
+            let (lease, tbl): (std.hot.BoxLease<ReactorFds>, ReactorFds) =
+                std.hot.box_open<ReactorFds>(move ticket)
+            let res: http.uring.SendPush = match (try tbl.index.get(fd)) {
+                .Ok(pos) => {
+                    let view_fds: [std.os.Fd] = tbl.fds.view_linear()
+                    if pos < view_fds.len() {
+                        http.uring.push_send_retry(
+                            mut ring, view_fds[pos].borrow(), move tx, from, ud,
+                        )
+                    } else {
+                        http.uring.SendPush.InvalidFd { buf: move tx }
+                    }
+                },
+                .Err(_) => http.uring.SendPush.InvalidFd { buf: move tx },
+            }
+            std.hot.box_restore<ReactorFds>(move lease, move tbl)
+            move res
+        },
+        .Busy | .Invalid => http.uring.SendPush.InvalidFd { buf: move tx },
     }
 }
 
@@ -522,15 +560,13 @@ pub fn http.uring.push_cancel(mut ring: std.sys.Uring, mut pending_cancel: Vec<u
     pending_cancel.push(target_ud)
 }
 
-/// Submits one accept SQE for caller-live `lraw` (never invoked once `owned` is closed).
+/// Submits one accept SQE for borrowed `listener` (never invoked once `owned` is closed).
 priv fn ur_push_accept_once(
     mut ring: std.sys.Uring,
-    lraw: i32,
+    listener: std.os.BorrowedFd,
     ud: u64,
 ) -> (bool, bool) needs { std.sys.Net } {
-    let tmp = std.os.from_raw(lraw)
-    defer { let _ = std.os.into_raw(move tmp) }
-    match std.sys.Net.native_fd(tmp) {
+    match std.sys.Net.native_fd_borrowed(listener) {
         .Some(nat) => (ring.push_accept(nat, ud), true),
         .None => (false, false),
     }
@@ -549,13 +585,14 @@ priv fn close_uring_listener_if_drained(
 priv fn ur_maybe_arm_accept(
     mut ring: std.sys.Uring,
     mut st: UringState,
-    lraw: i32,
+    listener: Option<std.os.BorrowedFd>,
 ) needs { std.sys.Net } {
     if !st.running || st.phase is ReactorPhase.Draining || st.accept_armed { return }
     if (st.cfg.queue_at_cap && st.open >= st.max_conns) || st.accept_paused_until is .Some { return }
+    let .Some(lfd) = listener else { return }
     let agen: u64 = http.uring.next_gen(mut st.gen_next)
     let ud = http.uring.user_data(http.uring.TAG_ACCEPT, agen, 0)
-    let (ok0, native0) = ur_push_accept_once(mut ring, lraw, ud)
+    let (ok0, native0) = ur_push_accept_once(mut ring, lfd, ud)
     if !native0 {
         st.fatal_err = Option.Some(std.sys.io(std.sys.IoKind.Invalid, "non-native net listener"))
         st.running = false
@@ -568,7 +605,7 @@ priv fn ur_maybe_arm_accept(
         return
     }
     http.uring.flush_sq(mut ring)
-    let (ok1, native1) = ur_push_accept_once(mut ring, lraw, ud)
+    let (ok1, native1) = ur_push_accept_once(mut ring, lfd, ud)
     if !native1 {
         st.fatal_err = Option.Some(std.sys.io(std.sys.IoKind.Invalid, "non-native net listener"))
         st.running = false
@@ -582,11 +619,13 @@ priv fn ur_maybe_arm_accept(
 }
 
 /// Queues a multishot `POLL_ADD` for `fd`, flushing once on pressure; shared with `pkg/grpc`.
-pub fn http.uring.push_poll(mut ring: std.sys.Uring, fd: i32, ud: u64) -> bool needs { std.sys.Net } {
-    if fd < 0 { return false }
-    let f: std.os.Fd = std.os.from_raw(fd)
-    let ok: bool = match std.sys.Net.native_fd(f) {
-        .Some { value: nat } => if ring.push_poll_mshot(nat, ud) {
+pub fn http.uring.push_poll(
+    mut ring: std.sys.Uring,
+    fd: std.os.BorrowedFd,
+    ud: u64,
+) -> bool needs { std.sys.Net } {
+    match std.sys.Net.native_fd_borrowed(fd) {
+        .Some(nat) => if ring.push_poll_mshot(nat, ud) {
             true
         } else {
             http.uring.flush_sq(mut ring)
@@ -594,14 +633,18 @@ pub fn http.uring.push_poll(mut ring: std.sys.Uring, fd: i32, ud: u64) -> bool n
         },
         .None => false,
     }
-    let _ = std.os.into_raw(move f)
-    ok
 }
 
-priv fn ur_arm_poll(mut ring: std.sys.Uring, mut slot: UrSlot, mut gen_next: u64, idx: u64) -> bool needs { std.sys.Net } {
+priv fn ur_arm_poll(
+    mut ring: std.sys.Uring,
+    fds_box: u64,
+    mut slot: UrSlot,
+    mut gen_next: u64,
+    idx: u64,
+) -> bool needs { std.sys.Net } {
     let rgen: u64 = http.uring.next_gen(mut gen_next)
     let rud = http.uring.user_data(http.uring.TAG_POLL, rgen, idx)
-    if http.uring.push_poll(mut ring, slot.fd, rud) {
+    if ur_push_poll_slot(mut ring, fds_box, slot.fd, rud) {
         ur_slot_arm_rx(mut slot, rud)
         true
     } else {
@@ -610,23 +653,31 @@ priv fn ur_arm_poll(mut ring: std.sys.Uring, mut slot: UrSlot, mut gen_next: u64
 }
 
 /// Tries one `SEND` push for `fd` without flushing; shared with `pkg/grpc`.
-pub fn http.uring.push_send_once(mut ring: std.sys.Uring, fd: i32, move tx: std.bytes.Bytes, from: u64, ud: u64) -> http.uring.SendPush needs { std.sys.Net } {
-    if fd < 0 { return http.uring.SendPush.InvalidFd { buf: move tx } }
-    let f: std.os.Fd = std.os.from_raw(fd)
-    let res: http.uring.SendPush = match std.sys.Net.native_fd(f) {
-        .Some { value: nat } => match ring.push_send(nat, move tx, from, ud) {
+pub fn http.uring.push_send_once(
+    mut ring: std.sys.Uring,
+    fd: std.os.BorrowedFd,
+    move tx: std.bytes.Bytes,
+    from: u64,
+    ud: u64,
+) -> http.uring.SendPush needs { std.sys.Net } {
+    match std.sys.Net.native_fd_borrowed(fd) {
+        .Some(nat) => match ring.push_send(nat, move tx, from, ud) {
             .Queued => http.uring.SendPush.Queued,
             .Empty { buf } => http.uring.SendPush.Empty { buf: move buf },
             .Full { buf } => http.uring.SendPush.Full { buf: move buf },
         },
         .None => http.uring.SendPush.InvalidFd { buf: move tx },
     }
-    let _ = std.os.into_raw(move f)
-    res
 }
 
 /// Pushes `SEND` for `fd`, flushing and retrying once when the SQ is full; shared with `pkg/grpc`.
-pub fn http.uring.push_send_retry(mut ring: std.sys.Uring, fd: i32, move tx: std.bytes.Bytes, from: u64, ud: u64) -> http.uring.SendPush needs { std.sys.Net } {
+pub fn http.uring.push_send_retry(
+    mut ring: std.sys.Uring,
+    fd: std.os.BorrowedFd,
+    move tx: std.bytes.Bytes,
+    from: u64,
+    ud: u64,
+) -> http.uring.SendPush needs { std.sys.Net } {
     match http.uring.push_send_once(mut ring, fd, move tx, from, ud) {
         .Queued => http.uring.SendPush.Queued,
         .Empty { buf } => http.uring.SendPush.Empty { buf: move buf },
@@ -663,7 +714,7 @@ priv fn ur_queue_drain(mut slot: UrSlot, mut list: Vec<u64>, idx: u64) {
 priv fn uring_slot_wants_rx(slot: UrSlot) -> bool {
     match slot.kind {
         .Http => !slot.tx_inflight && interest(slot.conn) == .Read
-        .Stream(s) => !(sse_keeps_reads(s) && slot.conn.owed())
+        .Stream(s) => stream_wants_read(s, slot.conn)
         .ResumeHttp | .Detach => false
     }
 }
@@ -690,11 +741,7 @@ priv fn retire_uring_slot(mut st: UringState, idx: u64) -> i32 {
     if idx < std.sys.TIMER_SLOTS {
         st.timers.set(idx, .None)
     }
-    if wants_wipe_rx(st.slots[idx].conn) {
-        conn_zeroize_rx(mut st.slots[idx].conn)
-    }
-    let old_rx = http.uring.take_bytes(mut st.slots[idx].conn.rx)
-    ur_put_rx(mut st.rx_pool, move old_rx)
+    rx_pool_recycle_on_close(mut st.rx_pool, mut st.slots[idx].conn)
     let old_tx = http.uring.take_bytes(mut st.slots[idx].conn.tx)
     ur_put_tx(mut st.tx_pool, move old_tx)
     if st.slots[idx].tx_staged.take() is .Some(staged) {
@@ -705,7 +752,6 @@ priv fn retire_uring_slot(mut st: UringState, idx: u64) -> i32 {
     st.slots[idx] = ur_slot_empty(st.cfg, ng, ncg)
     st.free.push(idx.to_u32())
     if st.open > 0u64 { st.open -= 1u64 }
-    st.accept_paused_until = .None
     fd
 }
 
@@ -713,9 +759,10 @@ priv fn retire_uring_slot(mut st: UringState, idx: u64) -> i32 {
 priv fn ur_maybe_finish_close(ring: std.sys.Uring, mut st: UringState, idx: u64) needs { std.sys.Net } {
     if idx >= st.slots.len() || st.slots[idx].fd < 0 { return }
     if !ur_slot_can_close(st.slots[idx]) { return }
-    http.uring.shutdown_rdwr(ring, st.slots[idx].fd)
+    ur_shutdown_rdwr(ring, st.owned_fds_box, st.slots[idx].fd)
     let fd = retire_uring_slot(mut st, idx)
-    ur_close_fd(fd)
+    ur_close_fd(st.owned_fds_box, fd)
+    st.accept_paused_until = .None
 }
 
 /// Begins hard teardown on `slots[idx]`: records `reason` once if it is an open stream, cancels
@@ -734,8 +781,8 @@ priv fn begin_uring_close(
             let id = uring_conn_id(st, idx)
             st.closed_streams.push(ClosedStream { id, reason })
             if ss.pause_reads { mark_wipe_rx(mut st.slots[idx].conn) }
-            if reason is .Closed && !(ss.finish is .Open) && !st.slots[idx].tx_inflight {
-                ur_shutdown_write(st.slots[idx].fd)
+            if stream_closes_cleanly(ss, reason) && !st.slots[idx].tx_inflight && !st.slots[idx].tx_aborted && uring_slot_pending(st.slots[idx]) == 0 {
+                ur_shutdown_write(st.owned_fds_box, st.slots[idx].fd)
             }
         }
         st.slots[idx].kind = .Http
@@ -759,7 +806,7 @@ priv fn begin_uring_close(
     if ur_slot_can_close(st.slots[idx]) {
         ur_maybe_finish_close(ring, mut st, idx)
     } else if !already_closing {
-        http.uring.shutdown_rdwr(ring, st.slots[idx].fd)
+        ur_shutdown_rdwr(ring, st.owned_fds_box, st.slots[idx].fd)
     }
 }
 
@@ -776,7 +823,9 @@ priv fn ur_kick_send(mut ring: std.sys.Uring, mut st: UringState, idx: u64) need
     let from: u64 = st.slots[idx].conn.sent
     let unsent: u64 = st.slots[idx].conn.tx.len() - from
     let tx_owned: std.bytes.Bytes = http.uring.take_bytes(mut st.slots[idx].conn.tx)
-    match http.uring.push_send_retry(mut ring, st.slots[idx].fd, move tx_owned, from, ud) {
+    match ur_push_send_retry_slot(
+        mut ring, st.owned_fds_box, st.slots[idx].fd, move tx_owned, from, ud,
+    ) {
         .Queued => {
             st.slots[idx].tx_inflight = true
             st.slots[idx].tx_cancel_pending = false
@@ -823,8 +872,9 @@ priv fn ur_after_phase_change(mut ring: std.sys.Uring, mut st: UringState, idx: 
         ur_begin_close(mut ring, mut st, idx)
         return
     }
+    ur_recycle_rx_if_drained(mut st.rx_pool, mut st.slots[idx])
     if p is Phase.Closing { .. } && !(before is Phase.Closing { .. }) {
-        ur_shutdown_write(st.slots[idx].fd)
+        ur_shutdown_write(st.owned_fds_box, st.slots[idx].fd)
     }
     if interest(st.slots[idx].conn) == Interest.Write {
         if !st.slots[idx].tx_inflight && st.slots[idx].conn.tx.len() > st.slots[idx].conn.sent {
@@ -833,7 +883,7 @@ priv fn ur_after_phase_change(mut ring: std.sys.Uring, mut st: UringState, idx: 
         }
     } else {
         if !st.slots[idx].rx_armed && !st.slots[idx].rearm_queued {
-            if !ur_arm_poll(mut ring, mut st.slots[idx], mut st.gen_next, idx) {
+            if !ur_arm_poll(mut ring, st.owned_fds_box, mut st.slots[idx], mut st.gen_next, idx) {
                 ur_queue_rearm(mut st.slots[idx], mut st.pending_rearm, idx)
             }
         }
@@ -892,18 +942,14 @@ priv fn ur_drain_slot(mut ring: std.sys.Uring, mut st: UringState, router: Route
     let hit_cap: bool = false
     let closed_io: bool = false
     while budget > 0u64 && st.slots[idx].kind is .Http && interest(st.slots[idx].conn) == .Read && !st.slots[idx].tx_inflight {
-        ur_pop_rx(mut st.rx_pool, mut st.slots[idx].conn.rx)
-        let want: u64 = if has_body_len_hint(st.slots[idx].conn) {
-            prepare_rx_for_body(mut st.slots[idx].conn, st.cfg)
-        } else {
-            SERVE_READ
-        }
+        rx_pool_pop(mut st.rx_pool, mut st.slots[idx].conn.rx)
+        let want: u64 = rx_read_spare(mut st.slots[idx].conn, st.cfg)
         let step: u64 = if want == 0u64 { SERVE_READ } else { want }
         let spare: u64 = std.num.min<u64>(step, budget)
         if wants_wipe_rx(st.slots[idx].conn) {
             conn_reserve_rx_wipe(mut st.slots[idx].conn, spare)
         }
-        match ur_recv_spare(st.slots[idx].fd, mut st.slots[idx].conn.rx, spare) {
+        match ur_recv_spare(st.owned_fds_box, st.slots[idx].fd, mut st.slots[idx].conn.rx, spare) {
             Flow.Moved { n } => {
                 ur_drive_service(mut st, router, idx, cur)
                 if !(st.slots[idx].kind is .Http) || interest(st.slots[idx].conn) != .Read {
@@ -935,6 +981,7 @@ priv fn ur_drain_slot(mut ring: std.sys.Uring, mut st: UringState, router: Route
         ur_begin_close(mut ring, mut st, idx)
         return
     }
+    ur_recycle_rx_if_drained(mut st.rx_pool, mut st.slots[idx])
     if hit_cap && st.slots[idx].kind is .Http && interest(st.slots[idx].conn) == .Read && !st.slots[idx].tx_inflight {
         ur_queue_drain(mut st.slots[idx], mut st.pending_drain, idx)
     }
@@ -944,12 +991,13 @@ priv fn ur_drain_slot(mut ring: std.sys.Uring, mut st: UringState, router: Route
 priv fn ur_on_accept_cqe(
     mut ring: std.sys.Uring,
     mut st: UringState,
-    lraw: i32,
+    listener: Option<std.os.BorrowedFd>,
     cqe: std.sys.UringCqe,
     cur_ms: u64,
 ) needs { std.sys.Net } {
+    let accepted: Option<std.os.Fd> = if cqe.res >= 0 { ring.take_accepted_fd() } else { .None }
     if !st.accept_armed || cqe.user_data != st.accept_ud {
-        if cqe.res >= 0 { ur_close_fd(cqe.res) }
+        drop_owned_listener(move accepted)
         return
     }
     let was_cancel: bool = st.accept_cancel_pending
@@ -959,6 +1007,7 @@ priv fn ur_on_accept_cqe(
     let cfd: i32 = cqe.res
     let draining: bool = st.phase is ReactorPhase.Draining
     if cfd < 0 {
+        drop_owned_listener(move accepted)
         if cfd == http.uring.LINUX_ECANCELED && (draining || was_cancel) { return }
         if http.uring.accept_is_fatal(cfd, st.ever_entered) {
             if !draining {
@@ -974,15 +1023,20 @@ priv fn ur_on_accept_cqe(
             st.accept_paused_until = Option.Some(sat_add_ms(cur_ms, UR_ACCEPT_BACKOFF_MS))
             return
         }
-        ur_maybe_arm_accept(mut ring, mut st, lraw)
+        ur_maybe_arm_accept(mut ring, mut st, listener)
         return
     }
     if draining || st.open >= st.max_conns {
-        ur_close_fd(cfd)
+        drop_owned_listener(move accepted)
         return
     }
-    if !http.uring.is_native_fd(cfd) {
-        ur_close_fd(cfd)
+    let .Some(afd) = move accepted else {
+        st.fatal_err = Option.Some(std.sys.io(std.sys.IoKind.Invalid, "missing accepted socket"))
+        st.running = false
+        return
+    }
+    if !http.uring.is_native_fd(afd.borrow()) {
+        std.sys.Net.close_quiet(move afd)
         st.fatal_err = Option.Some(std.sys.io(std.sys.IoKind.Invalid, "non-native accepted socket"))
         st.running = false
         return
@@ -994,15 +1048,23 @@ priv fn ur_on_accept_cqe(
         st.slots.len()
     }
     if slot_idx >= std.sys.TIMER_SLOTS {
-        ur_close_fd(cfd)
+        std.sys.Net.close_quiet(move afd)
         return
     }
-    http.uring.tune_tcp(ring, cfd)
+    http.uring.tune_tcp(ring, afd.borrow())
+    let raw_fd: i32 = match ur_adopt_fd(mut st, move afd) {
+        .Ok(raw) => raw,
+        .Err(back) => {
+            std.sys.Net.close_quiet(move back)
+            st.accept_paused_until = Option.Some(sat_add_ms(cur_ms, UR_ACCEPT_BACKOFF_MS))
+            return
+        },
+    }
     let conn: Conn = Conn.open(st.cfg, cur_ms)
     conn.state.flags = conn.state.flags | STATE_POOL_RX
     let ng: u64 = http.uring.next_gen(mut st.gen_next)
     let cgen: u32 = if slot_idx < st.slots.len() { st.slots[slot_idx].conn_gen } else { 1u32 }
-    let entry: UrSlot = UrSlot { fd: cfd, gen: ng, conn_gen: cgen, conn: move conn }
+    let entry: UrSlot = UrSlot { fd: raw_fd, gen: ng, conn_gen: cgen, conn: move conn }
     if slot_idx == st.slots.len() {
         st.slots.push(move entry)
     } else {
@@ -1011,10 +1073,12 @@ priv fn ur_on_accept_cqe(
     }
     st.open += 1u64
     ur_sync_timer(mut st, slot_idx)
-    if !ur_arm_poll(mut ring, mut st.slots[slot_idx], mut st.gen_next, slot_idx) {
+    if !ur_arm_poll(
+        mut ring, st.owned_fds_box, mut st.slots[slot_idx], mut st.gen_next, slot_idx,
+    ) {
         ur_queue_rearm(mut st.slots[slot_idx], mut st.pending_rearm, slot_idx)
     }
-    ur_maybe_arm_accept(mut ring, mut st, lraw)
+    ur_maybe_arm_accept(mut ring, mut st, listener)
 }
 
 priv fn ur_on_poll_cqe(
@@ -1127,6 +1191,7 @@ priv fn ur_on_send_cqe(
     }
     if http.uring.is_transient_cqe(cqe.res) {
         st.slots[idx].tx_head_uncounted = 0u64
+        st.slots[idx].tx_stalled = true
         st.slots[idx].conn.tx = move tx_buf
         if st.slots[idx].kind is .Stream(s) {
             if uring_slot_pending(st.slots[idx]) > s.max_queue_bytes {
@@ -1157,6 +1222,7 @@ priv fn ur_on_send_cqe(
     let drained: bool = record_write(mut st.slots[idx].conn, n, st.cfg, cur.ms)
     if !drained {
         st.slots[idx].tx_head_uncounted = 0u64
+        st.slots[idx].tx_stalled = true
         if st.slots[idx].kind is .Stream {
             uring_on_stream_send_partial(mut ring, mut st, idx, cur.ms)
         } else {
@@ -1165,6 +1231,7 @@ priv fn ur_on_send_cqe(
         return
     }
     st.slots[idx].tx_head_uncounted = std.u64.saturating_sub(st.slots[idx].tx_head_uncounted, n)
+    st.slots[idx].tx_stalled = false
     ur_recycle_tx_if_drained(mut st.tx_pool, mut st.slots[idx].conn.tx)
     release_drained(mut st.slots[idx].conn)
     match st.slots[idx].kind {
@@ -1301,7 +1368,9 @@ priv fn ur_flush_pending(mut ring: std.sys.Uring, mut st: UringState, router: Ro
             if si < st.slots.len() && st.slots[si].fd >= 0 {
                 st.slots[si].rearm_queued = false
                 if !st.slots[si].closing && !st.slots[si].rx_armed && uring_slot_wants_rx(st.slots[si]) {
-                    if !ur_arm_poll(mut ring, mut st.slots[si], mut st.gen_next, si) {
+                    if !ur_arm_poll(
+                        mut ring, st.owned_fds_box, mut st.slots[si], mut st.gen_next, si,
+                    ) {
                         ur_queue_rearm(mut st.slots[si], mut st.pending_rearm, si)
                     }
                 }
@@ -1328,7 +1397,7 @@ priv fn ur_flush_pending(mut ring: std.sys.Uring, mut st: UringState, router: Ro
 
 priv fn ur_shutdown_drain(mut ring: std.sys.Uring, mut st: UringState) needs { std.sys.Net } {
     for i in 0..st.slots.len() {
-        if st.slots[i].fd >= 0 { http.uring.shutdown_rdwr(ring, st.slots[i].fd) }
+        if st.slots[i].fd >= 0 { ur_shutdown_rdwr(ring, st.owned_fds_box, st.slots[i].fd) }
     }
     let cancel_inflight: bool = false
     let cancel_retries: u32 = 0u32
@@ -1367,7 +1436,7 @@ priv fn ur_shutdown_drain(mut ring: std.sys.Uring, mut st: UringState) needs { s
                     st.accept_armed = false
                     st.accept_ud = 0u64
                 }
-                if cqe.res >= 0 { ur_close_fd(cqe.res) }
+                if cqe.res >= 0 { drop_owned_listener(ring.take_accepted_fd()) }
             } else if tag == http.uring.TAG_STOP {
                 if cqe.user_data == st.wake_ud {
                     st.wake_armed = false
@@ -1417,8 +1486,10 @@ priv fn ur_shutdown_drain(mut ring: std.sys.Uring, mut st: UringState) needs { s
 }
 
 /// Linux `io_uring` server loop for `router` and the provided [[App]] on caller-owned `listener`,
-/// invoked by default from [[serve]], [[serve_with]], and [[serve_on]] when `Net` and `Poll` are
-/// both host-backed. Never closes `listener`. Returns [[UringRunOutcome.Unavailable]] with zero
+/// running the same `io_uring` loop used by default by [[serve]], [[serve_with]], and [[serve_on]]
+/// when `Net` and `Poll` are both host-backed. Unlike [[serve]] and [[serve_with]] (which close
+/// their owned listener on graceful drain), this entry point borrows and never closes `listener`.
+/// Returns [[UringRunOutcome.Unavailable]] with zero
 /// side effects when `io_uring` cannot be opened or entered (callers can fall back to the `Poll`
 /// [[Reactor]]), or [[UringRunOutcome.Stopped]] after `on_tick` returns [[TickAction.Stop]] and
 /// draining ends, or without a drain when the task scope around it is cancelled.
@@ -1436,31 +1507,53 @@ pub fn try_serve_router_uring(
 ) -> UringRunOutcome needs { App, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let none: Option<std.os.Fd> = .None
     defer drop_owned_listener(move none)
-    serve_router_uring_core(listener.borrow().raw_fd(), mut none, router, options, on_tick)?
+    serve_router_uring_core(.Some(listener.borrow()), mut none, router, options, on_tick)?
 }
 
-/// Opens a Linux `io_uring` instance for caller-live `lraw`, returning `.None` on non-Linux hosts,
+/// Opens a Linux `io_uring` instance for borrowed `listener`, returning `.None` on non-Linux hosts,
 /// virtual `Net` layers, or when the kernel refuses ring setup.
-priv fn open_uring(lraw: i32) -> Option<std.sys.Uring> needs { std.sys.Net } {
+priv fn open_uring(listener: std.os.BorrowedFd) -> Option<std.sys.Uring> needs { std.sys.Net } {
     if !std.os.linux() { return .None }
-    let tmp = std.os.from_raw(lraw)
-    defer { let _ = std.os.into_raw(move tmp) }
-    match std.sys.Net.native_fd(tmp) {
+    match std.sys.Net.native_fd_borrowed(listener) {
         .Some(lnat) => std.sys.Uring.open(lnat)
         .None => .None
     }
 }
 
-/// Opens a shared `UringWake` wrapped in [[OffloadWake]] for caller-live `lraw`, returning `.None`
+/// Opens a shared `UringWake` wrapped in [[OffloadWake]] for borrowed `listener`, returning `.None`
 /// when unavailable.
-priv fn open_uring_wake(lraw: i32) -> Option<OffloadWake> needs { std.sys.Net } {
+priv fn open_uring_wake(listener: std.os.BorrowedFd) -> Option<OffloadWake> needs { std.sys.Net } {
     if !std.os.linux() { return .None }
-    let tmp = std.os.from_raw(lraw)
-    defer { let _ = std.os.into_raw(move tmp) }
-    let .Some(lnat) = std.sys.Net.native_fd(tmp) else { return .None }
+    let .Some(lnat) = std.sys.Net.native_fd_borrowed(listener) else { return .None }
     match std.sys.UringWake.open(lnat) {
         .Some(wk) => .Some(OffloadWake.from_uring(move wk))
         .None => .None
+    }
+}
+
+priv fn open_uring_for(
+    borrowed: Option<std.os.BorrowedFd>,
+    owned: Option<std.os.Fd>,
+) -> Option<std.sys.Uring> needs { std.sys.Net } {
+    match owned {
+        .Some(fd) => open_uring(fd.borrow()),
+        .None => match borrowed {
+            .Some(lfd) => open_uring(lfd),
+            .None => .None,
+        },
+    }
+}
+
+priv fn open_uring_wake_for(
+    borrowed: Option<std.os.BorrowedFd>,
+    owned: Option<std.os.Fd>,
+) -> Option<OffloadWake> needs { std.sys.Net } {
+    match owned {
+        .Some(fd) => open_uring_wake(fd.borrow()),
+        .None => match borrowed {
+            .Some(lfd) => open_uring_wake(lfd),
+            .None => .None,
+        },
     }
 }
 
@@ -1518,7 +1611,7 @@ priv fn arm_uring_wake(mut ring: std.sys.Uring, mut st: UringState, wake: Offloa
 priv fn wait_uring_turn(
     mut ring: std.sys.Uring,
     mut st: UringState,
-    lraw: i32,
+    listener: Option<std.os.BorrowedFd>,
     router: Router,
     mut date_cache: DateCache,
     eff_tick: Option<u64>,
@@ -1526,7 +1619,7 @@ priv fn wait_uring_turn(
     wake: OffloadWake,
 ) -> Option<Now> needs { ServiceDispatchOps, std.sys.Net, std.sys.Clock } {
     ur_flush_pending(mut ring, mut st, router, mut date_cache)
-    ur_maybe_arm_accept(mut ring, mut st, lraw)
+    ur_maybe_arm_accept(mut ring, mut st, listener)
     if !st.running { return .None }
 
     let before_ns: u64 = std.sys.Clock.now()
@@ -1534,7 +1627,7 @@ priv fn wait_uring_turn(
     let draining: bool = st.phase is .Draining
     if !draining && st.accept_paused_until is .Some(until) && before_ms >= until {
         st.accept_paused_until = .None
-        ur_maybe_arm_accept(mut ring, mut st, lraw)
+        ur_maybe_arm_accept(mut ring, mut st, listener)
         if !st.running { return .None }
     }
 
@@ -1613,6 +1706,9 @@ priv fn wait_uring_turn(
         st.fatal_err = .Some(std.sys.io_of(-rc, "io_uring enter"))
         return .None
     }
+    if rc >= 0 && ring.sq_pending_count() == 0u32 && !want_accept && !want_wake {
+        st.enter_ok = true
+    }
     .Some(date_cache.now())
 }
 
@@ -1620,15 +1716,16 @@ priv fn wait_uring_turn(
 /// `TAG_STOP` before callers scan shared queues) and runs timer/drain expiry. Yields with
 /// `st.cqe_more = true` whenever `st.detached` is non-empty so callers deliver upgrades before a
 /// later `ACCEPT` can reuse the detached slot and overwrite slot-keyed `ExchangeState.upgrades`.
+/// Returns the number of CQEs reaped.
 priv fn reap_uring_turn(
     mut ring: std.sys.Uring,
     mut st: UringState,
     mut owned: Option<std.os.Fd>,
-    lraw: i32,
+    borrowed: Option<std.os.BorrowedFd>,
     router: Router,
     cur: Now,
     wake: OffloadWake,
-) needs { ServiceDispatchOps, std.sys.Net } {
+) -> u32 needs { ServiceDispatchOps, std.sys.Net } {
     st.cqe_more = false
     let cqe_count: u32 = 0u32
     loop {
@@ -1669,7 +1766,10 @@ priv fn reap_uring_turn(
                 }
             }
         } else if tag == http.uring.TAG_ACCEPT {
-            ur_on_accept_cqe(mut ring, mut st, lraw, cqe, cur.ms)
+            match owned {
+                .Some(fd) => ur_on_accept_cqe(mut ring, mut st, .Some(fd.borrow()), cqe, cur.ms),
+                .None => ur_on_accept_cqe(mut ring, mut st, borrowed, cqe, cur.ms),
+            }
             close_uring_listener_if_drained(st, mut owned)
             if !st.running { break }
         } else if tag == http.uring.TAG_POLL {
@@ -1677,8 +1777,9 @@ priv fn reap_uring_turn(
         }
     }
     ring.commit_cq()
-    if !st.running { return }
+    if !st.running { return cqe_count }
     ur_expire_timers_and_drain(mut ring, mut st, cur)
+    cqe_count
 }
 
 /// Cancels and drains all in-flight SQEs once the reactor has served (or holds open slots), closes
@@ -1709,7 +1810,7 @@ priv fn teardown_uring(move ring: std.sys.Uring, mut st: UringState) needs { std
             if wants_wipe_rx(st.slots[i].conn) {
                 conn_zeroize_rx(mut st.slots[i].conn)
             }
-            ur_close_fd(st.slots[i].fd)
+            ur_close_fd(st.owned_fds_box, st.slots[i].fd)
             st.slots[i].fd = -1
         }
     }
@@ -1717,9 +1818,10 @@ priv fn teardown_uring(move ring: std.sys.Uring, mut st: UringState) needs { std
         let pending = std.mem.replace<Vec<DetachedSlot>>(mut st.detached, Vec.new())
         for d in move pending {
             let DetachedSlot { id: _, fd, buffered: _ } = move d
-            ur_close_fd(fd)
+            ur_close_fd(st.owned_fds_box, fd)
         }
     }
+    reactor_fds_destroy_box(mut st.owned_fds_box)
     st.rx_pool.clear()
     st.tx_pool.clear()
 }
@@ -1745,13 +1847,13 @@ priv fn finish_uring_outcome(kind: http.uring.ExitKind, mut st: UringState) -> U
 
 /// Runs the `io_uring` loop for [[App]], closing `owned` on drain once no accept SQE remains in flight.
 priv fn serve_router_uring_core(
-    lraw: i32,
+    borrowed: Option<std.os.BorrowedFd>,
     mut owned: Option<std.os.Fd>,
     router: Router,
     options: ServeOptions,
     on_tick: u64 -> TickAction,
 ) -> UringRunOutcome needs { App, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
-    let .Some(ring) = open_uring(lraw) else { return .Unavailable }
+    let .Some(ring) = open_uring_for(borrowed, owned) else { return .Unavailable }
     let st = new_uring_state(options.config, options.max_conns, 0u64)
     let no_wake = OffloadWake.none()
     defer no_wake.release()
@@ -1769,10 +1871,20 @@ priv fn serve_router_uring_core(
                     ur_begin_drain(mut ring, mut st, std.sys.Clock.now() / 1_000_000u64, 0u64)
                     break
                 }
-                let .Some(cur) = wait_uring_turn(mut ring, mut st, lraw, router, mut date_cache, eff_tick, next_tick_ms, no_wake) else {
+                let waited: Option<Now> = match owned {
+                    .Some(fd) => wait_uring_turn(
+                        mut ring, mut st, .Some(fd.borrow()), router, mut date_cache,
+                        eff_tick, next_tick_ms, no_wake,
+                    ),
+                    .None => wait_uring_turn(
+                        mut ring, mut st, borrowed, router, mut date_cache,
+                        eff_tick, next_tick_ms, no_wake,
+                    ),
+                }
+                let .Some(cur) = waited else {
                     break
                 }
-                reap_uring_turn(mut ring, mut st, mut owned, lraw, router, cur, no_wake)
+                let _ = reap_uring_turn(mut ring, mut st, mut owned, borrowed, router, cur, no_wake)
                 if !st.running { break }
                 if !(st.phase is .Draining) {
                     if tick_due(eff_tick, cur.ms, next_tick_ms) is .Some(ms) {

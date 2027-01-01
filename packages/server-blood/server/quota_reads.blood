@@ -763,7 +763,7 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
             .Fetch(job) => {
                 let refused = std.sync.Atomic.new(0u32)
                 // This client refuses private addresses, unlike the worker's own.
-                let response = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+                let response = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
                     quota_fetch(job.adapter, config, src, at, quota) { ask =>
                         // The policy, the session or the login can change between two reads.
                         if quota_guard(config, pages, meta, reader, direct).is_some() || quota_stale(quota, job.ticket) {

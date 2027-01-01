@@ -129,14 +129,14 @@ priv fn account_entry(config: Access, id: str) -> Option<std.json.Value> needs {
     try all.get(id)
 }
 
-priv fn account_close(move handles: Vec<http.BodyHandle>, mut core: http.ClientReactorCore) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } {
-    handles.drain_with { move body => let _ = core.submit_close(move body,true,std.sys.Clock.now()) }
+priv fn account_close(move handles: Vec<http.BodyHandle>, mut core: http.ClientReactorCore) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
+    handles.drain_with { move body => let _ = try core.submit_close(move body, .Abort, std.sys.Clock.now()) }
 }
 
 // Only an installer-signed loopback endpoint can use private IPs or a supplied CA.
 // The reactor validates the resolved addresses and connects to those exact IPs.
 priv fn account_send(row: ServiceSnapshot, move request: http.ClientRequest, live: () -> bool)
-    -> Option<(u16,str)> needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    -> Option<(u16,str)> needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     if !request.url.starts_with("https://") || (!request.url.starts_with("${row.bearer_origin}/") &&
         (row.auth != "oauth" || request.url != oauth_target(row).token)) ||
         !row.enabled || !row.guest.granted.contains("network") || row.guest.blocked.contains("network") || !live() { return .None }
@@ -159,7 +159,7 @@ priv fn account_send(row: ServiceSnapshot, move request: http.ClientRequest, liv
         core.shutdown()
     }
     if !live() { prep.zeroize(); return .None }
-    let _ = core.submit_open(move prep,std.sys.Clock.now())
+    let _ = core.submit_open(move prep,std.sys.Clock.now()) ?? return .None
     let bytes = std.bytes.Bytes.new()
     let status: u16 = 0
     let done = false
@@ -173,14 +173,14 @@ priv fn account_send(row: ServiceSnapshot, move request: http.ClientRequest, liv
                 .Opened { response, .. } => {
                     let (code, _, body) = response.into_parts()
                     status = code
-                    ok = core.submit_read(body,65536,std.sys.Clock.now()).is_ok()
+                    ok = (try core.submit_read(body,65536,std.sys.Clock.now())).is_ok()
                     handles.push_linear(move body)
                 }
                 .ReadDone { chunk, .. } => {
                     bytes.push_bytes(chunk.data)
                     done = chunk.done
                     if !done {
-                        for body in handles { ok = core.submit_read(body,65536,std.sys.Clock.now()).is_ok() }
+                        for body in handles { ok = (try core.submit_read(body,65536,std.sys.Clock.now())).is_ok() }
                     }
                 }
                 .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => ok = false,

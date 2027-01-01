@@ -214,7 +214,7 @@ priv fn pipe_take(slot: std.sync.Mutex<Option<PipeInner>>) -> Option<PipeInner> 
     })
 }
 
-priv fn pipe_put(slot: std.sync.Mutex<Option<PipeInner>>, move inner: PipeInner) needs { std.sys.Net } {
+priv fn pipe_put(slot: std.sync.Mutex<Option<PipeInner>>, move inner: PipeInner) needs { std.sys.Net, tls.Tls } {
     let pending: Option<PipeInner> = Option.Some(move inner)
     let prev: Option<PipeInner> = std.sync.Mutex.with<Option<PipeInner>, Option<PipeInner>>(slot, |mut cur: Option<PipeInner>| -> Option<PipeInner> {
         let next: Option<PipeInner> = std.mem.replace<Option<PipeInner>>(mut pending, Option.None)
@@ -224,7 +224,7 @@ priv fn pipe_put(slot: std.sync.Mutex<Option<PipeInner>>, move inner: PipeInner)
     pipe_inner_drop_no_poll_opt(move prev)
 }
 
-priv fn pipe_inner_drop_no_poll_opt(move opt: Option<PipeInner>) needs { std.sys.Net } {
+priv fn pipe_inner_drop_no_poll_opt(move opt: Option<PipeInner>) needs { std.sys.Net, tls.Tls } {
     match move opt {
         .Some(inn) => pipe_inner_drop_no_poll(move inn),
         .None => (),
@@ -238,7 +238,7 @@ priv fn pipe_zeroize_pending_opens(move opens: Vec<PendingPipeOpen>) {
     }
 }
 
-priv fn pipe_inner_drop_no_poll(move inn: PipeInner) needs { std.sys.Net } {
+priv fn pipe_inner_drop_no_poll(move inn: PipeInner) needs { std.sys.Net, tls.Tls } {
     let PipeInner { core, phases, pending_opens, .. } = move inn
     pipe_zeroize_pending_opens(move pending_opens)
     match move core {
@@ -266,7 +266,7 @@ priv fn pipe_inner_drop_no_poll(move inn: PipeInner) needs { std.sys.Net } {
     }
 }
 
-priv fn pipe_state_drop(move slot: std.sync.Mutex<Option<PipeInner>>) needs { std.sys.Net } {
+priv fn pipe_state_drop(move slot: std.sync.Mutex<Option<PipeInner>>) needs { std.sys.Net, tls.Tls } {
     let opt: Option<PipeInner> = std.sync.Mutex.into_inner<Option<PipeInner>>(move slot)
     pipe_inner_drop_no_poll_opt(move opt)
 }
@@ -311,7 +311,7 @@ priv fn pipe_remove_idx(
     idx: u64,
     abort: bool,
     now_ns: u64,
-) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let raw_conn: u64 = inn.metas[idx].conn.raw()
     let _ = inn.conn_to_idx.remove(raw_conn)
     let phase: PipePhase = std.mem.replace<PipePhase>(mut inn.phases[idx], PipePhase.Empty)
@@ -324,7 +324,12 @@ priv fn pipe_remove_idx(
         },
         PipePhase.Streaming { ticket, body, .. } => {
             let _ = inn.ticket_to_idx.remove(pipe_ticket_key(ticket.slot, ticket.gen))
-            let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, abort, now_ns)
+            let mode: ClientReactorCore.CloseMode = if abort { .Abort } else { .Graceful }
+            try {
+                let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, mode, now_ns)?
+            } catch {
+                err => client_error_zeroize(move err),
+            }
             inn.free.push(idx)
         },
     }
@@ -337,7 +342,7 @@ priv fn pipe_remove_conn(
     conn: ConnId,
     abort: bool,
     now_ns: u64,
-) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let raw: u64 = conn.raw()
     if inn.conn_to_idx.get_cloned(raw) is .Some(idx) && idx < inn.metas.len() && inn.metas[idx].conn == conn {
         pipe_remove_idx(mut inn, mut core, mut poll, idx, abort, now_ns)
@@ -420,11 +425,16 @@ priv fn pipe_chunk_size(config: ClientReactorConfig) -> u64 {
     if raw > PIPE_MAX_READ_CHUNK_BYTES { PIPE_MAX_READ_CHUNK_BYTES } else { raw }
 }
 
-priv fn pipe_drop_phase(mut core: ClientReactorState, mut poll: std.sys.Poller, move p: PipePhase, abort: bool, now_ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn pipe_drop_phase(mut core: ClientReactorState, mut poll: std.sys.Poller, move p: PipePhase, abort: bool, now_ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     match move p {
         PipePhase.Empty | PipePhase.Opening { .. } => (),
         PipePhase.Streaming { ticket: _, body, read_in_flight: _ } => {
-            let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, abort, now_ns)
+            let mode: ClientReactorCore.CloseMode = if abort { .Abort } else { .Graceful }
+            try {
+                let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, mode, now_ns)?
+            } catch {
+                err => client_error_zeroize(move err),
+            }
         },
     }
 }
@@ -433,12 +443,12 @@ priv fn pipe_take_phase(mut inn: PipeInner, idx: u64) -> PipePhase from {} {
     std.mem.replace<PipePhase>(mut inn.phases[idx], PipePhase.Empty)
 }
 
-priv fn pipe_put_phase(mut inn: PipeInner, mut core: ClientReactorState, mut poll: std.sys.Poller, idx: u64, move next: PipePhase, now_ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn pipe_put_phase(mut inn: PipeInner, mut core: ClientReactorState, mut poll: std.sys.Poller, idx: u64, move next: PipePhase, now_ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let old: PipePhase = std.mem.replace<PipePhase>(mut inn.phases[idx], move next)
     pipe_drop_phase(mut core, mut poll, move old, true, now_ns)
 }
 
-priv fn pipe_op_claim(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64) -> bool needs { std.sys.Net } {
+priv fn pipe_op_claim(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64) -> bool needs { std.sys.Net, tls.Tls } {
     let .Some(inn) = pipe_take(slot) else { return false }
     let ok: bool = match inn.reactor_id {
         .Some(cur) => cur == reactor_id,
@@ -459,7 +469,7 @@ priv fn pipe_op_claim(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64) 
     ok
 }
 
-priv fn pipe_op_release(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+priv fn pipe_op_release(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     let .Some(inn) = pipe_take(slot) else { return }
     if inn.reactor_id == Option.Some(reactor_id) {
         let opens: Vec<PendingPipeOpen> = std.mem.replace<Vec<PendingPipeOpen>>(mut inn.pending_opens, [])
@@ -502,7 +512,7 @@ priv fn pipe_op_release(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64
     pipe_put(slot, move inn)
 }
 
-priv fn pipe_op_next_deadline(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64) -> Option<u64> needs { std.sys.Net } {
+priv fn pipe_op_next_deadline(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64) -> Option<u64> needs { std.sys.Net, tls.Tls } {
     let .Some(inn) = pipe_take(slot) else { return Option.None }
     let due: Option<u64> = if inn.reactor_id != Option.Some(reactor_id) {
         Option.None
@@ -527,7 +537,7 @@ priv fn pipe_op_enqueue(
     flight: FlightId,
     head_only: bool,
     minor: u8,
-) -> bool needs { std.sys.Net } {
+) -> bool needs { std.sys.Net, tls.Tls } {
     let .Some(inn) = pipe_take(slot) else {
         client_request_zeroize(mut upstream)
         return false
@@ -544,7 +554,7 @@ priv fn pipe_op_enqueue(
     ok
 }
 
-priv fn pipe_op_cancel(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64, conn: ConnId) needs { std.sys.Net } {
+priv fn pipe_op_cancel(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64, conn: ConnId) needs { std.sys.Net, tls.Tls } {
     let .Some(inn) = pipe_take(slot) else { return }
     if inn.reactor_id == Option.Some(reactor_id) {
         inn.pending_cancels.push(conn)
@@ -552,7 +562,7 @@ priv fn pipe_op_cancel(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64,
     pipe_put(slot, move inn)
 }
 
-priv fn pipe_restore_core(mut inn: PipeInner, mut poll: std.sys.Poller, move core: ClientReactorState) needs { std.sys.Net, std.sys.Poll } {
+priv fn pipe_restore_core(mut inn: PipeInner, mut poll: std.sys.Poller, move core: ClientReactorState) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     let prev_c: Option<ClientReactorState> = std.mem.replace<Option<ClientReactorState>>(mut inn.core, Option.Some(move core))
     match move prev_c {
         .Some(old) => client_state_shutdown_shared(move old, mut poll),
@@ -567,7 +577,7 @@ priv fn pipe_op_step(
     ready: [std.sys.PollEvent],
     now_ns: u64,
     mut out: Vec<PipeAction>,
-) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(inn) = pipe_take(slot) else { return false }
     if inn.reactor_id != Option.Some(reactor_id) {
         pipe_put(slot, move inn)
@@ -634,13 +644,15 @@ priv fn pipe_op_step(
         }
         match move prep_res {
             .Ok(prep) => {
-                let ticket: ReactorTicket = client_state_submit_open_with_poll(mut core, mut poll, move prep, now_ns)
-                if ticket.gen == 0u32 {
-                    // Synchronous open failure (slot/gen 0): emit 502 immediately instead of
-                    // inserting into ticket_to_idx where two failures could collide on key 0.
-                    out.push(PipeAction.OpenFailed { conn, meta, status: 502u16, head_only })
-                } else {
-                    pipe_alloc_slot(mut inn, core, conn, meta, flight, up_method, head_only, minor, ticket)
+                match (try client_state_submit_open_with_poll(mut core, mut poll, move prep, now_ns)) {
+                    .Ok(ticket) => {
+                        pipe_alloc_slot(mut inn, core, conn, meta, flight, up_method, head_only, minor, ticket)
+                    },
+                    .Err(err) => {
+                        let status: u16 = pipe_error_status(err)
+                        client_error_zeroize(move err)
+                        out.push(PipeAction.OpenFailed { conn, meta, status, head_only })
+                    },
                 }
             },
             .Err(err) => {
@@ -657,7 +669,11 @@ priv fn pipe_op_step(
                     let tkey: u64 = pipe_ticket_key(eslot, egen)
                     let .Some(idx) = inn.ticket_to_idx.remove(tkey) else {
                         let body: BodyHandle = reactor_take_body_and_wipe_headers(move response)
-                        let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, true, now_ns)
+                        try {
+                            let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, .Abort, now_ns)?
+                        } catch {
+                            err => client_error_zeroize(move err),
+                        }
                         continue
                     }
                     let (status, headers, body): (u16, ClientHeaders, BodyHandle) = OpenedResponse.into_parts(move response)
@@ -669,8 +685,16 @@ priv fn pipe_op_step(
                         pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Streaming { ticket, body, read_in_flight: false }, now_ns)
                         let _ = inn.ticket_to_idx.put(tkey, idx)
                     } else {
-                        let abort_up: bool = has_representation(status) && !(pm.upstream_method is Method.Head)
-                        let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, abort_up, now_ns)
+                        let close_mode: ClientReactorCore.CloseMode = if has_representation(status) && !(pm.upstream_method is Method.Head) {
+                            .Abort
+                        } else {
+                            .Graceful
+                        }
+                        try {
+                            let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, close_mode, now_ns)?
+                        } catch {
+                            err => client_error_zeroize(move err),
+                        }
                         let _ = inn.conn_to_idx.remove(pm.conn.raw())
                         pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Empty, now_ns)
                         inn.free.push(idx)
@@ -717,12 +741,17 @@ priv fn pipe_op_step(
                                                 mut_err = reactor_timeout_err(retry_method, "", phase)
                                             } else {
                                                 refreshed.connect_dl = anchored_connect_dl
-                                                let ticket2: ReactorTicket = client_state_submit_open_with_poll(mut core, mut poll, move refreshed, after_ns)
-                                                if ticket2.gen != 0u32 {
-                                                    pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Opening { ticket: ticket2 }, after_ns)
-                                                    let _ = inn.ticket_to_idx.put(pipe_ticket_key(ticket2.slot, ticket2.gen), idx)
-                                                    client_error_zeroize(move mut_err)
-                                                    continue
+                                                match (try client_state_submit_open_with_poll(mut core, mut poll, move refreshed, after_ns)) {
+                                                    .Ok(ticket2) => {
+                                                        pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Opening { ticket: ticket2 }, after_ns)
+                                                        let _ = inn.ticket_to_idx.put(pipe_ticket_key(ticket2.slot, ticket2.gen), idx)
+                                                        client_error_zeroize(move mut_err)
+                                                        continue
+                                                    },
+                                                    .Err(retry_err) => {
+                                                        client_error_zeroize(move mut_err)
+                                                        mut_err = move retry_err
+                                                    },
                                                 }
                                             }
                                         },
@@ -809,7 +838,7 @@ priv fn pipe_op_refill(
     ready_conns: [ConnId],
     now_ns: u64,
     mut aborts: Vec<ConnId>,
-) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     if ready_conns.len() == 0u64 { return false }
     let .Some(inn) = pipe_take(slot) else { return false }
     if inn.reactor_id != Option.Some(reactor_id) {
@@ -830,12 +859,16 @@ priv fn pipe_op_refill(
             PipePhase.Streaming { ticket, body, read_in_flight } => {
                 if read_in_flight {
                     pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Streaming { ticket, body, read_in_flight: true }, now_ns)
-                } else if client_state_submit_read_with_poll(mut core, mut poll, body, chunk_sz, now_ns) is .Ok(()) {
+                } else if (try client_state_submit_read_with_poll(mut core, mut poll, body, chunk_sz, now_ns)) is .Ok(()) {
                     pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Streaming { ticket, body, read_in_flight: true }, now_ns)
                 } else {
                     let _ = inn.conn_to_idx.remove(conn.raw())
                     let _ = inn.ticket_to_idx.remove(pipe_ticket_key(ticket.slot, ticket.gen))
-                    let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, true, now_ns)
+                    try {
+                        let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, .Abort, now_ns)?
+                    } catch {
+                        err => client_error_zeroize(move err),
+                    }
                     inn.free.push(idx)
                     aborts.push(conn)
                 }
@@ -874,7 +907,7 @@ priv fn pipe_op_finish(
     conn: ConnId,
     abort: bool,
     now_ns: u64,
-) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let .Some(inn) = pipe_take(slot) else { return }
     if inn.reactor_id == Option.Some(reactor_id) {
         let core_opt: Option<ClientReactorState> = std.mem.replace<Option<ClientReactorState>>(mut inn.core, Option.None)
@@ -894,7 +927,7 @@ priv fn pipe_op_finish(
 /// poller descriptors. Host lookup (`http.HostLookup`) and the first HTTPS `std.sys.TlsRoots` load
 /// run synchronously on the ingress reactor thread (see [[PipeConfig]]).
 pub layer http.PipeLane.Live(config: PipeConfig): PipeLane
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
 {
     let slot: std.sync.Mutex<Option<PipeInner>> = pipe_state_new(config)
     defer pipe_state_drop(move slot)

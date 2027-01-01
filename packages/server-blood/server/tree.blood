@@ -248,7 +248,7 @@ priv fn tree_execute(run: TreeRun, ctx: octree.Context, op: octree.Operation, bo
         config.git_store {
         let context = (body.get("changeRequestSource") ?? .Null).get("context") ?? .Null
         let local = config.scm_fixture || field_text(context,"instance").starts_with("http://127.0.0.1:")
-        return provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
+        return provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
             allow_http: local, allow_private_ips: local
         }) } {
             contributor_create(run,ctx,op,body,config,meta,pages,extra,mut pin)

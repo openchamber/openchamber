@@ -113,9 +113,7 @@ priv fn client_plan_redirect_from_base(
         }
     }
     if cfg.strip_sensitive_cross_origin && !http.same_origin(base, next) {
-        headers.remove("Authorization")
-        headers.remove("Proxy-Authorization")
-        headers.remove("Cookie")
+        client_headers_strip_sensitive(mut headers)
     }
     let to_get: bool = http.redirects_to_get(status, method)
     let next_method: Method = if to_get { Method.Get } else { method }

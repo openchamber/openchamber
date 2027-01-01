@@ -16,6 +16,13 @@ priv fn trim(s: str) -> str {
     s[start..end].clone()
 }
 
+priv fn whole_number(s: str) -> bool {
+    let digits = if s.starts_with("-") || s.starts_with("+") { s[1..s.len()] } else { s }
+    if digits.is_empty() { return false }
+    for c in digits.chars() { if c < 48 || c > 57 { return false } }
+    true
+}
+
 priv fn yaml_value(doc: yaml.Doc, id: yaml.NodeId, depth: u64, mut budget: u64) -> std.json.Value fails { Error } {
     if depth > 64 || budget == 0 { fail Error {} }
     budget -= 1
@@ -26,6 +33,10 @@ priv fn yaml_value(doc: yaml.Doc, id: yaml.NodeId, depth: u64, mut budget: u64) 
         if doc.as_i64(node) is .Some(n) { return parse_doc(std.json.encode(n))? }
         if doc.as_f64(node) is .Some(n) { return parse_doc(std.json.encode(n))? }
         let s = doc.as_str(node) ?? fail Error {}
+        // An integer beyond 64 bits is still a number, rounded as JavaScript rounds it.
+        if doc.scalar_style(node) is .Plain && doc.tag(node).is_none() && whole_number(s) {
+            return parse_doc(std.json.encode(std.num.parse_f64_bytes(std.bytes.of_str(s)) ?? fail Error {}))?
+        }
         if s.len() > budget { fail Error {} }
         budget -= s.len()
         return .Str(s)
@@ -58,7 +69,7 @@ pub fn parse_yaml(raw: str) -> Option<std.json.Value> {
 
 priv fn frontmatter(raw: str) -> std.json.Value fails { Error } {
     let options = yaml.Options { allow_duplicate_keys: false, validate_aliases: true }
-    let doc = yaml.parse_with(raw, options) catch { yaml.Error { .. } => fail Error {} }
+    let doc = yaml.Doc.parse(raw, options) catch { yaml.Error { .. } => fail Error {} }
     if doc.doc_count() > 1 { fail Error {} }
     let .Some(root) = doc.doc_root(0) else { return .Null }
     let budget: u64 = 16777216

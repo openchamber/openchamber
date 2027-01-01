@@ -85,22 +85,35 @@ pub struct TlsOpened {
     pub alpn: TlsAlpn,
 }
 
+/// Returned by `http.Tls.connect` and `http.Tls.connect_start` when setup or the handshake fails,
+/// returning the unclosed linear `fd` alongside `error` so the caller retains ownership.
+pub struct TlsConnectError {
+    pub fd: std.os.Fd,
+    pub error: ClientError,
+}
+
 /// Client TLS transport seam decoupling `http.Client` from any concrete TLS implementation.
 ///
 /// Because `http.Tls` sits below the HTTP request line, providers report failures as
 /// `ClientError.Request` carrying `RequestError.Tls` (using `Method.Get` with `server_name`
-/// on `connect`, or `""` on `read` and `write_some`); callers enrich that error with the
-/// active request's method and URL when surfacing it.
+/// on `connect`, or `""` on `read` and `write_some`) or `RequestError.Cancelled` when the
+/// enclosing task scope is cancelled (`std.tasks.scope_cancelled()`); callers enrich that
+/// error with the active request's method and URL when surfacing it.
 pub service http.Tls {
-    /// Starts TLS over an already-connected raw socket descriptor or opaque transport token,
-    /// returning the linear stream handle and negotiated ALPN. On failure the caller retains
-    /// ownership of the underlying descriptor or token.
-    fn connect(fd_raw_or_token: u64, config: TlsConnectConfig) -> TlsOpened from {} fails { ClientError };
-    /// Begins a TLS handshake over an already-connected raw socket descriptor or opaque transport
-    /// token without blocking on handshake I/O, returning a linear `TlsStream` in the handshaking
-    /// state. On failure the caller retains ownership of the underlying descriptor or token; on
-    /// success `TlsStream` owns the descriptor until consumed by `close`.
-    fn connect_start(fd_raw_or_token: u64, config: TlsConnectConfig) -> TlsStream from {} fails { ClientError };
+    /// Starts TLS over an already-connected owned socket descriptor, returning the linear stream
+    /// handle and negotiated ALPN. On failure the descriptor is returned inside `TlsConnectError`.
+    fn connect(
+        move fd: std.os.Fd,
+        config: TlsConnectConfig,
+    ) -> Result<TlsOpened, TlsConnectError> from {}
+    /// Begins a TLS handshake over an already-connected owned socket descriptor without blocking
+    /// on handshake I/O, returning a linear `TlsStream` in the handshaking state. On failure the
+    /// descriptor is returned inside `TlsConnectError`; on success `TlsStream` owns it until
+    /// consumed by `close`.
+    fn connect_start(
+        move fd: std.os.Fd,
+        config: TlsConnectConfig,
+    ) -> Result<TlsStream, TlsConnectError> from {}
     /// Advances an in-progress TLS handshake (including flushing the final client flight) on `s`,
     /// waiting at most `timeout_ns` for this call (`None` sets no per-call wait limit, while the
     /// overall handshake deadline established by `connect_start` still applies). Returns `Some(alpn)` once
@@ -173,12 +186,18 @@ priv fn tls_none_error(url: str) -> ClientError {
 /// Fails `connect`, `read`, and `write_some` with `TlsErrorKind.Disabled` and safely consumes
 /// any `TlsStream` handed to `close`.
 pub layer TlsNone: http.Tls {
-    fn connect(_fd_raw_or_token: u64, config: TlsConnectConfig) -> TlsOpened fails { ClientError } {
-        fail tls_none_error(config.server_name)
+    fn connect(
+        move fd: std.os.Fd,
+        config: TlsConnectConfig,
+    ) -> Result<TlsOpened, TlsConnectError> {
+        .Err(TlsConnectError { fd: move fd, error: tls_none_error(config.server_name) })
     }
 
-    fn connect_start(_fd_raw_or_token: u64, config: TlsConnectConfig) -> TlsStream fails { ClientError } {
-        fail tls_none_error(config.server_name)
+    fn connect_start(
+        move fd: std.os.Fd,
+        config: TlsConnectConfig,
+    ) -> Result<TlsStream, TlsConnectError> {
+        .Err(TlsConnectError { fd: move fd, error: tls_none_error(config.server_name) })
     }
 
     fn handshake_within(_s: TlsStream, _timeout_ns: Option<u64>) -> Option<TlsAlpn> fails { ClientError } {

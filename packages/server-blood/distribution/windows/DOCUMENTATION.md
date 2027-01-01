@@ -2,7 +2,7 @@
 
 Use an offline Linux x64 build namespace with no `packages/web`, a private
 HOME, Bash, Bun, Node, Go 1.27 with the modules pinned in `launcher/go.sum`,
-GNU patch, Clang and LLVM 18, MinGW headers and Blood 0.0.23. Use new output
+GNU patch, Clang and LLVM 18, MinGW headers and Blood 0.0.29. Use new output
 paths. Mount the SDK and compiler inputs read-only. `UI` contains `dist` and
 `ui-dist.sha256` from `bun run build:blood:ui`. Mount the Blood package cache
 with its `.git-*`, `.tag-*` and `.ws-*` receipts at `$HOME/.cache/blood/v1/pkgs`.
@@ -22,7 +22,7 @@ The frozen x64 `KIT` supplies `bin/cc`, `bin/lld-link`, `include/`, `lib/` and t
 linker at the path recorded in `rust-lld.path`. The target must match the
 SDK, including import libraries, DLLs and UTF-8 manifest. The link rejects
 unbacked libraries. `std.go` checks the compiler store digest before reading
-declarations. `nt.patch` binds three NT calls to `ocdirlock/nt.c` inside the
+declarations. `nt.patch` binds four NT calls to `ocdirlock/nt.c` inside the
 private stage. No compiler or shared package files change.
 
 `CHECKS` contains a reference PE, target DLLs and eSpeak data. Pin the

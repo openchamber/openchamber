@@ -8,7 +8,7 @@ priv service PullForge {
 priv layer LivePullForge: PullForge
     needs { std.sys.Env,std.sys.Process,ocrepo.Native,FetchNative,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,std.sys.Fs,std.sys.Clock,std.sys.Random,std.os.Libc } {
     fn observe(config:Access,url:str,now:u64) -> Option<(CardStamp,ocwait.Observation)> {
-        provide { http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {}) } {
+        provide { tls.Unaudited, http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {}) } {
             pull_observed(config,url,now) { target => card_command(config,target) }
         }
     }

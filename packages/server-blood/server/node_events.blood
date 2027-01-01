@@ -221,22 +221,22 @@ priv fn node_event_token(read: NodeRead) -> std.json.Value {
     input.finish()
 }
 
-priv fn node_event_close(move read: NodeRead) needs { PushDisk, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn node_event_close(move read: NodeRead) needs { PushDisk, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     if !read.relay.is_empty() { let _ = relay_call(-1,"machine-events-close",node_event_token(read)) }
     node_connections_close(move read.direct)
     node_connections_close(move read.seed.calls)
 }
 
-priv fn node_connections_close(move connections: Vec<NodeConnection>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn node_connections_close(move connections: Vec<NodeConnection>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     connections.drain_with { move connection =>
-        connection.handles.drain_with { move body => let _ = connection.core.submit_close(move body,true,std.sys.Clock.now()) }
+        connection.handles.drain_with { move body => let _ = try connection.core.submit_close(move body, .Abort, std.sys.Clock.now()) }
         connection.core.shutdown()
     }
 }
 
 priv fn node_event_open(config: Access, book: MachineBook, id: str, key: str) -> Option<NodeRead>
     needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock,
-        http.Client, std.sys.Net, std.sys.Poll, std.sys.Random } {
+        http.Client, std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     let control = key.ends_with(NODE_CONTROL)
     let binding = if control { key[0..key.len()-NODE_CONTROL.len()].clone() } else { key.clone() }
     let path = if control { "/api/openchamber/events" } else { "/api/event" }
@@ -272,7 +272,10 @@ priv fn node_event_open(config: Access, book: MachineBook, id: str, key: str) ->
         core.shutdown()
         return .None
     }
-    let _ = core.submit_open(move prep,std.sys.Clock.now())
+    if (try core.submit_open(move prep,std.sys.Clock.now())).is_err() {
+        core.shutdown()
+        return .None
+    }
     let direct = Vec.new_linear<NodeConnection>()
     direct.push_linear(NodeConnection { core:move core,handles:Vec.new_linear<http.BodyHandle>() })
     .Some(NodeRead { key:key.clone(),control,id:id.clone(),root,binding,direct:move direct,seed:node_seed_new(peer) })
@@ -350,7 +353,7 @@ priv fn node_event_bytes(mut read: NodeRead, config: Access, book: MachineBook, 
 }
 
 priv fn node_event_read(mut read: NodeRead, config: Access, book: MachineBook, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> bool
-    needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     if !read.relay.is_empty() {
         let frame = relay_call(-1,"machine-events-read",node_event_token(read))
         if !frame.is_object() { return false }
@@ -371,13 +374,13 @@ priv fn node_event_read(mut read: NodeRead, config: Access, book: MachineBook, p
                 let (status,headers,body) = response.into_parts()
                 read.permanent = status >= 400 && status < 500 && status != 408 && status != 429
                 ok = status == 200 && (headers.get("content-type") ?? "").starts_with("text/event-stream") &&
-                    connection.core.submit_read(body,65536,now).is_ok()
+                    (try connection.core.submit_read(body,65536,now)).is_ok()
                 if ok { read.since = now }
                 connection.handles.push_linear(move body)
             }
             .ReadDone { chunk, .. } => {
                 ok = node_event_bytes(mut read,config,book,pages,chunk.data) && !chunk.done
-                if ok { for body in connection.handles { ok = connection.core.submit_read(body,65536,now).is_ok() } }
+                if ok { for body in connection.handles { ok = (try connection.core.submit_read(body,65536,now)).is_ok() } }
             }
             .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => ok = false,
         }
@@ -397,7 +400,7 @@ priv struct NodeRetry {
 // Only this task probes the peer. Neither the reactor nor Pages waits for it.
 priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
     needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock,
-        http.Client, std.sys.Net, std.sys.Poll, std.sys.Random } {
+        http.Client, std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     let reads = Vec.new_linear<NodeRead>()
     defer reads.drain_with { move read => node_event_close(move read) }
     let retries = Map.new<str,NodeRetry>()

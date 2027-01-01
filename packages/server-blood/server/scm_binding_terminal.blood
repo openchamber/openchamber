@@ -200,13 +200,13 @@ priv fn sb_helper(args: Vec<str>) -> u8
     }
     let query = data.to_str() ?? return 1
     if args[2] == "ssh-resolve" {
-        let answer = provide { http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let answer = provide { tls.Unaudited, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             sb_ssh_resolve(config,query) ?? return 1
         }
         std.sys.Stdio.write_out(answer) ?? return 1
         return 0
     }
-    let reply = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         sb_terminal_get(config,query) ?? "quit=1\n\n"
     }
     if reply.is_empty() { reply = sb_system_get(query) }

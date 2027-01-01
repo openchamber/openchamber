@@ -169,7 +169,7 @@ priv fn search_step(mut run: SearchRun, config: Access, mut owner: SearchOwner,
 // disconnect and shutdown invalidate an outstanding read even before headers.
 priv fn search_fetch(config: Access, req: ocsearch.Request, run: SearchRun,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
-    -> Option<(u16, str)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    -> Option<(u16, str)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let get = http.ClientRequest.get("http://127.0.0.1:${config.upstream}${req.path}")
     get = get.with_header("Authorization", config.upstream_auth) ?? return .None
     get = get.with_header("accept", "application/json") ?? return .None
@@ -183,12 +183,12 @@ priv fn search_fetch(config: Access, req: ocsearch.Request, run: SearchRun,
     let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return .None }
     let handles = Vec.new_linear<http.BodyHandle>()
     defer {
-        handles.drain_with { move body => let _ = core.submit_close(move body, true, std.sys.Clock.now()) }
+        handles.drain_with { move body => let _ = try core.submit_close(move body, .Abort, std.sys.Clock.now()) }
         core.shutdown()
     }
     let status: u16 = 0
     let bytes = std.bytes.Bytes.new()
-    let _ = core.submit_open(move prep, std.sys.Clock.now())
+    let _ = core.submit_open(move prep, std.sys.Clock.now()) ?? return .None
     let ok = true
     let done = false
     while ok && !done {
@@ -202,7 +202,7 @@ priv fn search_fetch(config: Access, req: ocsearch.Request, run: SearchRun,
                 .Opened { response, .. } => {
                     let (code, _, body) = response.into_parts()
                     status = code
-                    ok = core.submit_read(body, 65536, std.sys.Clock.now()).is_ok()
+                    ok = (try core.submit_read(body, 65536, std.sys.Clock.now())).is_ok()
                     handles.push_linear(move body)
                 }
                 .ReadDone { chunk, .. } => {
@@ -210,7 +210,7 @@ priv fn search_fetch(config: Access, req: ocsearch.Request, run: SearchRun,
                     else { bytes.push_bytes(chunk.data) }
                     done = chunk.done
                     if ok && !done {
-                        for body in handles { ok = core.submit_read(body, 65536, std.sys.Clock.now()).is_ok() }
+                        for body in handles { ok = (try core.submit_read(body, 65536, std.sys.Clock.now())).is_ok() }
                     }
                 }
                 .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => ok = false,
@@ -247,7 +247,7 @@ priv fn search_body(mut run: SearchRun, config: Access, req: ocsearch.Request, b
 
 priv fn search_loop(config: Access, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
-    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocsearch.Native, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocsearch.Native, std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     let run = SearchRun { feed: ocsearch.Feed.new(config.root, 0) }
     while !search.with_mutex({ mut owner => owner.stopped }) {
         let step = search.with_mutex { mut owner => search_step(mut run, config, mut owner, pages) }

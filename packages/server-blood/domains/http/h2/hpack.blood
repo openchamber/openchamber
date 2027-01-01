@@ -57,7 +57,8 @@ pub struct H2GrpcHead {
     pub path_slot: u32 = 0,
     /// 0=missing, 1=application/grpc, 2=application/grpc+proto, 3=bad/duplicate.
     pub content_type_kind: u8 = 0,
-    /// 0=none/identity, 1=gzip, 2=unsupported/malformed (kept if seen first), 3=duplicate.
+    /// 0=none/identity, 1=gzip, 2=unsupported/malformed (kept if seen first), 3=duplicate,
+    /// 4=deflate, 5=zstd.
     pub grpc_encoding_kind: u8 = 0,
     /// 0=ok, 1=h2_protocol, 2=h2_enhance_calm, 3=grpc_unimpl_method,
     /// 4=grpc_invalid_path, 5=grpc_unimpl_ct, 6=grpc_internal_dup_ct,
@@ -833,14 +834,14 @@ priv fn hpack_const_buf(s: str) -> buf<u8> {
 }
 
 priv fn hpack_const_names() -> Vec<buf<u8>> {
-    let out: Vec<buf<u8>> = Vec.with_capacity<buf<u8>>(61u64)
-    for i in 0u64..61u64 { out.push(hpack_const_buf(hpack_static_name(i))) }
+    let out: Vec<buf<u8>> = Vec.with_capacity(HPACK_STATIC_LEN)
+    for i in 0..HPACK_STATIC_LEN { out.push(hpack_const_buf(hpack_static_name(i))) }
     out
 }
 
 priv fn hpack_const_values() -> Vec<buf<u8>> {
-    let out: Vec<buf<u8>> = Vec.with_capacity<buf<u8>>(16u64)
-    for i in 0u64..16u64 { out.push(hpack_const_buf(hpack_static_value(i))) }
+    let out: Vec<buf<u8>> = Vec.with_capacity(HPACK_STATIC_VAL_LEN)
+    for i in 0..HPACK_STATIC_VAL_LEN { out.push(hpack_const_buf(hpack_static_value(i))) }
     out
 }
 
@@ -850,12 +851,12 @@ priv const HPACK_STATIC_VAL_BUFS: Vec<buf<u8>> = hpack_const_values()
 /// Zero-allocation static `Vec<u8>` for RFC 7541 Appendix A entry `idx` (COW-isolated on write).
 @inline(always)
 priv fn hpack_static_name_vec(idx: u64) -> Vec<u8> {
-    if idx < 61u64 { std.Vec<u8> { items: HPACK_STATIC_NAME_BUFS[idx] } } else { [] }
+    if idx < HPACK_STATIC_LEN { Vec { items: HPACK_STATIC_NAME_BUFS[idx].clone() } } else { [] }
 }
 
 @inline(always)
 priv fn hpack_static_value_vec(idx: u64) -> Vec<u8> {
-    if idx < 16u64 { std.Vec<u8> { items: HPACK_STATIC_VAL_BUFS[idx] } } else { [] }
+    if idx < HPACK_STATIC_VAL_LEN { Vec { items: HPACK_STATIC_VAL_BUFS[idx].clone() } } else { [] }
 }
 
 /// First static name index for `name`, or 0 when absent.
@@ -1052,6 +1053,8 @@ priv fn hpack_encode(fields: Vec<H2Field>, first: bool, mut out: std.bytes.Bytes
 /// RFC 7541 Appendix A: 61 static entries. Matched by index so no const array of
 /// non-Copy str values is ever materialized on the stack.
 priv const HPACK_STATIC_LEN: u64 = 61
+/// Number of leading static-table entries with pre-built value buffers (indices 0..16).
+priv const HPACK_STATIC_VAL_LEN: u64 = 16
 
 @inline(always)
 priv fn hpack_static_name(idx: u64) -> str {

@@ -321,7 +321,8 @@ pub fn H2Conn.request(mut c: H2Conn, move message: H2Message, mut out: std.bytes
     if !authority { fail h2_error(id, .Protocol) }
     c.last_request = id
     let window = c.peer_window
-    let slot = h2_stream_push(mut c, H2Stream { id, send_window: window, recv_window: h2_stream_limit(c.cfg), meta })
+    let recv_window = h2_initial_recv_window(c)
+    let slot = h2_stream_push(mut c, H2Stream { id, send_window: window, recv_window, meta })
     h2_enqueue(mut c, slot, move message, mut out)
     id
 }
@@ -336,7 +337,7 @@ pub fn H2Conn.respond(mut c: H2Conn, id: u32, move message: H2Message, mut out: 
         || !(c.streams[slot].incoming is .Complete) { fail h2_error(id, .Protocol) }
     let head_only = c.streams[slot].meta.head_only
     if head_only { std.crypto.Wipe.wipe_in_place(mut message.body) }
-    let meta = h2_validate_send(c, id, message, .Response(head_only))?
+    let meta = h2_validate_send(c, id, message, .Response { head_only, direction: .Outbound })?
     if meta.status < 200 {
         h2_emit(mut c, id, message.headers, false, mut out)
         h2_zeroize_message(mut message)
@@ -379,8 +380,9 @@ pub fn H2Conn.open_stream(mut c: H2Conn, move headers: Vec<H2Field>, end_stream:
     let out_end: H2StreamEnd = if end_stream { .Done } else { .Open }
     c.last_request = id
     let window = c.peer_window
+    let recv_window = h2_initial_recv_window(c)
     let _ = h2_stream_push(mut c, H2Stream {
-        id, send_window: window, recv_window: h2_stream_limit(c.cfg),
+        id, send_window: window, recv_window,
         outgoing, meta, out_length, out_end, out_no_content,
     })
     h2_emit(mut c, id, headers, end_stream, mut out)
@@ -403,7 +405,10 @@ pub fn H2Conn.send_headers(mut c: H2Conn, id: u32, move headers: Vec<H2Field>, e
         fail h2_error(id, .Protocol)
     }
     let head_only = c.streams[slot].meta.head_only
-    let meta = h2_meta(id, headers, .Response(head_only), c.peer_list, h2_send_field_cap(c))?
+    let meta = h2_meta(
+        id, headers, .Response { head_only, direction: .Outbound },
+        c.peer_list, h2_send_field_cap(c),
+    )?
     if meta.status < 200 {
         if end_stream { fail h2_error(id, .Protocol) }
         if meta.status == 100 && !h2_begin_continue(mut c, slot) {
@@ -556,7 +561,7 @@ pub fn H2Conn.release_stream_capacity(mut c: H2Conn, id: u32, consumed: u64, mut
     if consumed == 0 { return }
     if consumed > c.streams[slot].recv_held { fail h2_error(id, .FlowControl) }
     c.streams[slot].recv_held -= consumed
-    c.streams[slot].recv_window += consumed.to_u32()
+    c.streams[slot].recv_window += consumed.to_i64()
     h2_control(mut out, .WindowUpdate, id, consumed.to_u32())
 }
 
@@ -567,17 +572,8 @@ priv fn h2_stream_release_lazy(mut s: H2Stream, id: u32, consumed: u64, target: 
     if s.incoming is .Complete || consumed == 0u64 { return }
     let held: u64 = s.recv_held
     if consumed > held { fail h2_error(id, .FlowControl) }
-    let new_held: u64 = held - consumed
-    s.recv_held = new_held
-    let rwin: u32 = s.recv_window
-    if target > 0u32 && rwin <= (target >> 1) {
-        let avail: u64 = rwin.to_u64() + new_held
-        if avail < target.to_u64() {
-            let delta = (target.to_u64() - avail).to_u32()
-            s.recv_window = rwin + delta
-            h2_control(mut out, .WindowUpdate, id, delta)
-        }
-    }
+    s.recv_held = held - consumed
+    h2_stream_replenish(mut s, target, mut out)
 }
 
 @inline
@@ -597,7 +593,10 @@ pub fn H2Conn.respond_head(mut c: H2Conn, id: u32, headers: Vec<H2Field>, end: b
     if !(c.role is .Server) || c.phase is .Failed || !(c.streams[slot].outgoing is .AwaitReply)
         || !(c.streams[slot].incoming is .Complete) { fail h2_error(id, .Protocol) }
     let head_only = c.streams[slot].meta.head_only
-    let meta = h2_meta(id, headers, .Response(head_only), c.peer_list, h2_send_field_cap(c))?
+    let meta = h2_meta(
+        id, headers, .Response { head_only, direction: .Outbound },
+        c.peer_list, h2_send_field_cap(c),
+    )?
     if meta.connect || (meta.status == 204 && meta.length is .Some { .. })
         || (meta.status == 205 && meta.length is .Some(n) && n != 0) { fail h2_error(id, .Protocol) }
     if meta.status < 200 {
@@ -768,9 +767,9 @@ pub fn H2Conn.stream_pending(c: H2Conn, id: u32) -> u64 {
 
 /// Decoded RFC 7541 §4.1 size and field count of the fixed gRPC OK response HEADERS block:
 /// `:status: 200` (42), `content-type: application/grpc+proto` (66), and
-/// `grpc-accept-encoding: identity,gzip` (65). The trailing `grpc-status: 0` block
+/// `grpc-accept-encoding: identity,gzip,deflate,zstd` (78). The trailing `grpc-status: 0` block
 /// (44 bytes, 1 field) is strictly smaller.
-priv const H2_GRPC_OK_HEADER_BYTES: u64 = 173
+priv const H2_GRPC_OK_HEADER_BYTES: u64 = 186
 priv const H2_GRPC_OK_HEADER_FIELDS: u64 = 3
 
 /// Whether the peer's advertised header-list limit and local outbound field-count cap fit
@@ -806,8 +805,8 @@ priv fn h2_grpc_ok_headers_slow(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes
         out.push_byte(0x40)
         out.push_byte(20)
         out.push_str("grpc-accept-encoding")
-        out.push_byte(13)
-        out.push_str("identity,gzip")
+        out.push_byte(26)
+        out.push_str("identity,gzip,deflate,zstd")
         c.sent_headers = true
         c.grpc_hpack_priming_trailers = true
     } else if c.grpc_hpack_primed && c.peer_table >= HPACK_LIMIT && !c.peer_table_pending_reset && c.sent_headers {
@@ -827,8 +826,8 @@ priv fn h2_grpc_ok_headers_slow(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes
         out.push_byte(0x00)
         out.push_byte(20)
         out.push_str("grpc-accept-encoding")
-        out.push_byte(13)
-        out.push_str("identity,gzip")
+        out.push_byte(26)
+        out.push_str("identity,gzip,deflate,zstd")
         c.sent_headers = true
     }
     let hdr_len = out.len() - hdr_at - 9

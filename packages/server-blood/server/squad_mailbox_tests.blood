@@ -9,7 +9,8 @@ test "a pending report survives a profile reopen but a changed claim or file pol
         let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
         std.sys.Fs.rename(home.path(),path)?
         defer { let _ = try std.sys.Fs.rename(path,home.path()) }
-        let root = "${temporary_prefix()}mail-project"
+        let root = run_path("mail-project")?
+        defer cleanup_path(root.clone())
         let config = Access { port:0,token:"",root:root.clone(),upstream:1,profile:profile(path,root),managed:true,server_id:"test" }
         let turn = MachineTurn { owner:"hub",directory:root.clone(),run:"pool_a",agent:"one",session:"ses_abc",request:"req",
             fingerprint:"hash",baseline:"",schema:"",prompted:true }

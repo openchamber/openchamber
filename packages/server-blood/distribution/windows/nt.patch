@@ -1,34 +1,89 @@
 --- std/sys/pal/win/fs.blood
 +++ std/sys/pal/win/fs.blood
-@@ -485,7 +485,4 @@
+@@ -480,13 +480,10 @@
+     fn find_close(h: u64) -> i32 = "FindClose";
+ }
+ namespace std;
 -/// Indirect calls into dynamically resolved `ntdll.dll` exports (`NtCreateFile`,
--/// `NtSetInformationFile`, and `RtlNtStatusToDosError`, cached once in `RtRoot[ROOT_WIN_NT_*]`
--/// via `std.rt.win_nt_resolve`).
+-/// `NtSetInformationFile`, `NtQueryInformationFile`, and `RtlNtStatusToDosError`, cached once in
+-/// `RtRoot[ROOT_WIN_NT_*]` via `std.rt.win_nt_resolve`).
 +/// Fixed Windows ABI calls. The runtime still checks export availability.
  @target(os: "windows")
  priv shareable extern service WinNtSys {
 -    @indirect fn nt_create_file(
 -        fp: u64,
 +    fn nt_create_file(
-@@ -503,3 +500,2 @@
+         mut out_handle: u64,
+         desired_access: u32,
+         obj_attrs: u64,
+@@ -498,24 +495,22 @@
+         create_opts: u32,
+         ea_buf: u64,
+         ea_len: u32,
 -    ) -> u32;
 -    @indirect fn nt_set_information_file(
 -        fp: u64,
 +    ) -> u32 = "blood_win_nt_create_file";
 +    fn nt_set_information_file(
-@@ -511,2 +507,2 @@
+         file_handle: u64,
+         io_status: u64,
+         file_info: u64,
+         length: u32,
+         file_info_class: u32,
 -    ) -> u32;
--    @indirect fn rtl_ntstatus_to_dos_error(fp: u64, status: u32) -> u32;
+-    @indirect fn nt_query_information_file(
+-        fp: u64,
 +    ) -> u32 = "blood_win_nt_set_information_file";
++    fn nt_query_information_file(
+         file_handle: u64,
+         io_status: u64,
+         file_info: u64,
+         length: u32,
+         file_info_class: u32,
+-    ) -> u32
+-    @indirect fn rtl_ntstatus_to_dos_error(fp: u64, status: u32) -> u32;
++    ) -> u32 = "blood_win_nt_query_information_file";
 +    fn rtl_ntstatus_to_dos_error(status: u32) -> u32 = "blood_win_rtl_ntstatus_to_dos_error";
+ }
+ namespace std;
+ @overflow(trap) priv fn win_basic_info_addr(s: std.sys.WinFileBasicInfo) -> u64 = @intrinsic("atomic_addr");
 --- std/sys/pal/win/fs/open.blood
 +++ std/sys/pal/win/fs/open.blood
-@@ -212 +212 @@
+@@ -314,7 +314,7 @@
+     let mapped: i32 = std.sys.win_ntstatus_to_errno(status)
+     if mapped != std.os.EIO { return mapped }
+     if (std.os.target() is .Windows) && rtl_fp != 0u64 {
 -        let dos: u32 = provide { WinNtSys } { WinNtSys.rtl_ntstatus_to_dos_error(rtl_fp, status) }
 +        let dos: u32 = provide { WinNtSys } { WinNtSys.rtl_ntstatus_to_dos_error(status) }
-@@ -276 +275,0 @@
+         if dos != 0u32 && dos != 317u32 {
+             return std.sys.win32_error_to_errno(dos)
+         }
+@@ -378,7 +378,6 @@
+             let out_h: u64 = 0u64
+             let status: u32 = provide { WinNtSys } {
+                 WinNtSys.nt_create_file(
 -                    nt_fp,
+                     mut out_h,
+                     desired_access,
+                     win_fs_u8_ptr(oa),
 --- std/sys/pal/win/fs/mutate.blood
 +++ std/sys/pal/win/fs/mutate.blood
-@@ -189 +188,0 @@
+@@ -250,7 +250,6 @@
+                 // `NtSetInformationFile` completes synchronously with the final `NTSTATUS`.
+                 let status: u32 = provide { WinNtSys } {
+                     WinNtSys.nt_set_information_file(
 -                        set_info_fp,
+                         h,
+                         win_fs_u64_ptr(iosb),
+                         win_fs_u64_ptr(buf),
+--- std/sys/pal/win/fs/io.blood
++++ std/sys/pal/win/fs/io.blood
+@@ -1096,7 +1096,7 @@
+     let mode_addr = win_fs_u64_ptr(mode)
+     let status = provide { WinNtSys } {
+         WinNtSys.nt_query_information_file(
+-            fp, handle, iosb_addr, mode_addr, 4, NT_FILE_MODE_INFORMATION,
++            handle, iosb_addr, mode_addr, 4, NT_FILE_MODE_INFORMATION,
+         )
+     }
+     let bits = win_fs_load_u64(mode_addr, 0)

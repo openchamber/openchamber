@@ -53,7 +53,7 @@ test "setup and title events carry an id and a title, never a command" {
 }
 
 test "space events are replayed to windows and kept from folder readers and other machines" {
-    provide { std.sys.Host } {
+    provide { tls.Unaudited, std.sys.Host } {
         let root = "/work/app"
         let core = http.ClientReactorCore.open(http.ClientReactorConfig.default())?
         let events = new_events(move core,"space-test",root)

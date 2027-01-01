@@ -79,11 +79,21 @@ pub struct WorkerLimitExceeded {
 pub shareable service WorkerHandler default WorkerHandler.None {
     /// Handles one offloaded [[BodyPlan.Worker]] request and returns its [[Outcome]].
     ///
-    /// `Outcome.Reply` keeps the connection alive unless the client asked to close, it reached
-    /// `Config.max_requests`, the reactor is draining, or [[Exchange.on_send]] adds
-    /// `Connection: close`. Reads pause while the worker runs, so requests pipelined behind this one
-    /// wait for its reply. They are discarded only when the connection closes or the outcome is
-    /// `Outcome.Sse`, `Outcome.Pull` or `Outcome.Pipe`.
+    /// `Outcome.Reply` keeps the connection alive unless the client asked to close, closed its
+    /// sending side, reached `Config.max_requests`, the reactor is draining, or
+    /// [[Exchange.on_send]] adds `Connection: close`. A clean peer write-side EOF after a complete
+    /// request keeps the slot open and stops watching reads until the worker finishes (a socket
+    /// error or reset seen before that EOF closes it immediately; a later one is noticed when
+    /// writing). On an already half-closed slot, a live `Outcome.Sse` closes with
+    /// [[StreamCloseReason.PeerClosed]] after any earlier queued bytes drain, an `Outcome.Pull`
+    /// that stays idle with no bytes written for `Config.write_ms` closes with
+    /// [[StreamCloseReason.PeerClosed]] (`Config { write_ms: 0 }` closes before its first deferred
+    /// `pull`), and an `Outcome.Pipe` still enqueues (bounded by [[PipeConfig]] and
+    /// [[ClientTimeout]]; an explicit all-zero `ClientTimeout` can hold a departed client's slot
+    /// against a silent upstream) because TCP `FIN` cannot distinguish half-close from a full
+    /// close. Reads pause while the worker runs, so requests pipelined
+    /// behind this one wait for its reply. They are discarded only when the connection closes or
+    /// the outcome is `Outcome.Sse`, `Outcome.Pull` or `Outcome.Pipe`.
     ///
     /// `Outcome.Upgrade` is rejected with `501 Not Implemented`. For `Outcome.Sse`, subscribe the
     /// connection in [[Exchange.on_send]]: it is not an open SSE stream while the worker still runs, so

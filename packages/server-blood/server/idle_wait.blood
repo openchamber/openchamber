@@ -129,20 +129,20 @@ priv layer FeedPoll(socket: std.sync.Atomic<i32>): std.sys.Poll needs { std.sys.
 }
 
 priv fn feed_poll(mut core: http.ClientReactorCore, socket: std.sync.Atomic<i32>) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     provide { FeedPoll(socket) } { let _ = core.poll_once(.Some(0)) ?? return false }
     true
 }
 
 // The client stops watching its socket between two reads and starts here again.
 priv fn feed_read(mut core: http.ClientReactorCore, socket: std.sync.Atomic<i32>, body: http.BodyHandle, now: u64) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    provide { FeedPoll(socket) } { core.submit_read(body, 65536, now).is_ok() }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    provide { FeedPoll(socket) } { (try core.submit_read(body, 65536, now)).is_ok() }
 }
 
-priv fn feed_open(mut core: http.ClientReactorCore, socket: std.sync.Atomic<i32>, move request: http.PreparedOpen, now: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    provide { FeedPoll(socket) } { let _ = core.submit_open(move request, now) }
+priv fn feed_open(mut core: http.ClientReactorCore, socket: std.sync.Atomic<i32>, move request: http.PreparedOpen, now: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
+    provide { FeedPoll(socket) } { (try core.submit_open(move request, now)).is_ok() }
 }
 
 // An open stream wakes the reactor, and a pause before the next attempt is long.

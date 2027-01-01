@@ -2,7 +2,7 @@ namespace std;
 
 // Windows 10 1803+ sockaddr_un: little-endian family followed by
 // 108 bytes of UTF-8 including NUL. WinNetSys.bind takes sockaddr_storage.
-pub fn std.os.embedded_listen(path: str, backlog: i32) -> std.os.Fd fails { std.sys.IoError } {
+pub fn std.os.embedded_listen(path: str, backlog: i32) -> std.os.Fd needs { std.os.Libc } fails { std.sys.IoError } {
     let name = path.replace("/", "\\")
     if name.len() < 6 || name.len() >= 108 || name.contains("\0") {
         fail std.sys.io(.Invalid, path)
@@ -32,7 +32,7 @@ pub fn std.os.embedded_listen(path: str, backlog: i32) -> std.os.Fd fails { std.
 }
 
 // Unlike the TCP accept path, never apply TCP_NODELAY to AF_UNIX.
-pub fn std.os.embedded_accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
+pub fn std.os.embedded_accept(listener: std.os.Fd) -> std.os.Fd needs { std.os.Libc } fails { std.sys.IoError } {
     try {
         let pin = win_socket_pin(listener.borrow().raw_fd())?
         defer win_fd_unpin(move pin)

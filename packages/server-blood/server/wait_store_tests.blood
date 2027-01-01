@@ -9,8 +9,9 @@ test "wait.lock excludes a second writer, transfers on close and rejects a repla
         let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
         std.sys.Fs.rename(home.path(),path)?
         defer { let _ = try std.sys.Fs.rename(path,home.path()) }
-        let root = "/tmp/opencode/wait-project"
-        let config = Access { port: 0, token: "", root, upstream: 0, profile: profile(path,root), watch_owner: "ses_owner" }
+        let root = run_path("wait-project")?
+        defer cleanup_path(root.clone())
+        let config = Access { port: 0, token: "", root: root.clone(), upstream: 0, profile: profile(path,root), watch_owner: "ses_owner" }
         let next = config.clone()
         let dir = std.os.DirFd.open_dir(config.profile.path)?
         defer dir.close_quiet()

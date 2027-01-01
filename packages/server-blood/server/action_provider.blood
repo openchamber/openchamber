@@ -121,7 +121,7 @@ priv fn action_save(config: Access, id: str, expected: std.json.Value, replaceme
 
 priv fn action_request(config: Access, row: ServiceSnapshot, cmd: ocguestservice.Command,
     guests: std.sync.Mutex<GuestOwner>, generation: (u64,u64), live: () -> bool)
-    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let disconnected = json(409,r#"{"error":"DISCONNECTED","message":"Not connected."}"#)
     let entry = account_entry(config,row.guest.id) ?? return disconnected
     if field_text(entry,"accessToken").is_empty() || !account_matches(entry.get("target") ?? .Null,row) { return disconnected }

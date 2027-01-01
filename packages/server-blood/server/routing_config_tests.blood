@@ -32,13 +32,14 @@ priv fn routing_set(path: str, body: str) -> http.TestReq {
 }
 
 test "routing settings save, reload and refuse strangers" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, occlassify.Resolver } {
-        let root = "/tmp/opencode/oc-project-routing"
-        let dir = "/tmp/opencode/oc-profile-routing"
+    provide { tls.Unaudited, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, occlassify.Resolver } {
+        let root = run_path("oc-project-routing")?
+        let dir = run_path("oc-profile-routing")?
+        defer { cleanup_path(root.clone()); cleanup_path(dir.clone()) }
         std.sys.Fs.make_dir_all("/tmp/opencode")?
         let parent = std.os.DirFd.open_dir("/tmp/opencode")?
         defer parent.close_quiet()
-        for name in ["oc-project-routing", "oc-profile-routing"] { parent.mkdir_at_bytes(std.bytes.of_str(name), 0o700)? }
+        for name in [std.path.file_name(root)?, std.path.file_name(dir)?] { parent.mkdir_at_bytes(std.bytes.of_str(name), 0o700)? }
         let config = Access { port: 4321, token: "secret", root: root.clone(), upstream: 0, profile: profile(dir, root),
             policy: .Some(occapabilities.PolicyEnv.capture()), options: octrust.Options { home: "/tmp/home", global_dirs: [] } }
         let pages = std.sync.Shared.new_mutex(pages_new())

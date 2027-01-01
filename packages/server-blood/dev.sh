@@ -7,15 +7,15 @@ cd "$(dirname "$0")"
 server=$(pwd -P)
 [[ $# == 0 || $1 == test || ( $# == 1 && $1 == --account-loopback ) || ( $# -gt 1 && $1 == --guest-packages ) ]] ||
   { echo 'Usage: dev.sh [--account-loopback | --guest-packages DIR ... | test TARGET...]' >&2; exit 2; }
-slot=${OC_BLOOD_SLOT:-default}
-[[ $slot =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { echo 'Invalid OC_BLOOD_SLOT' >&2; exit 2; }
+slot=${OC_BLOOD_SLOT:-}
+[[ ${slot:-default} =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { echo 'Invalid OC_BLOOD_SLOT' >&2; exit 2; }
 arch=x64
 if [[ $(uname -m) == aarch64 ]]; then arch=arm64; fi
-kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v2}
-if [[ -z ${BLOOD:-} && -x $HOME/.local/opt/blood-0.0.23/blood ]]; then
-  BLOOD=$HOME/.local/opt/blood-0.0.23/blood
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v3}
+if [[ -z ${BLOOD:-} && -x $HOME/.local/opt/blood-0.0.29/blood ]]; then
+  BLOOD=$HOME/.local/opt/blood-0.0.29/blood
 fi
-BLOOD=$(command -v "${BLOOD:-blood}") || { echo 'Install Blood 0.0.23 or set BLOOD' >&2; exit 1; }
+BLOOD=$(command -v "${BLOOD:-blood}") || { echo 'Install Blood 0.0.29 or set BLOOD' >&2; exit 1; }
 export BLOOD
 export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 if [[ -d $kit ]]; then
@@ -25,16 +25,45 @@ if [[ -d $kit ]]; then
 fi
 source distribution/blood-inputs.sh
 oc_blood_inputs "$server" "$BLOOD"
-cache=$XDG_CACHE_HOME/openchamber/blood/$(printf '%s' "$server" | sha256sum | cut -c1-16)/$slot
-work=$cache/libexec
-mkdir -p "$cache"
-[[ -O $cache && $(stat -c %a "$cache") == 700 && $cache == /* && $cache != "$server/"* ]] || {
-  echo "Expected a private cache outside the checkout: $cache" >&2
-  exit 2
+checkout=$XDG_CACHE_HOME/openchamber/blood/$(printf '%s' "$server" | sha256sum | cut -c1-16)
+take_slot() {
+  cache=$checkout/$1
+  mkdir -p "$cache"
+  [[ -O $cache && $(stat -c %a "$cache") == 700 && $cache == /* && $cache != "$server/"* ]] || {
+    echo "Expected a private cache outside the checkout: $cache" >&2
+    exit 2
+  }
+  exec 8>"$cache/lock"
+  flock -n 8
 }
-exec 8>"$cache/lock"
-flock -n 8 || { echo "Blood slot $slot busy. Set OC_BLOOD_SLOT to your own name." >&2; exit 1; }
+if [[ -n $slot ]]; then
+  take_slot "$slot" || { echo "Blood slot $slot busy. Leave OC_BLOOD_SLOT empty to get a free one." >&2; exit 1; }
+else
+  # Runs without a name take the first free slot, so agents need no agreement.
+  until take_slot default || take_slot auto-2 || take_slot auto-3 || take_slot auto-4 ||
+    take_slot auto-5 || take_slot auto-6 || take_slot auto-7 || take_slot auto-8; do sleep 1; done
+fi
+work=$cache/libexec
 unset BLOOD_DB LD_PRELOAD LD_LIBRARY_PATH oc_native_key
+# A new slot starts as a copy of a checked one, also from another checkout:
+# the compiler compares content, so only what differs is done again.
+# Waiting for a busy donor is cheaper than a first build. Copies share its lock.
+# libexec/handoff names its own slot by absolute path, so it is built anew.
+kind=$(printf '%s\n' "$("$BLOOD" --version)" "$arch" | sha256sum | cut -c1-16)
+if [[ ! -e $cache/libexec && ! -e $cache/tests ]]; then
+  for donor in $(ls -t "$XDG_CACHE_HOME"/openchamber/blood/*/*/tests.checked 2>/dev/null); do
+    from=${donor%/tests.checked}
+    [[ $(<"$donor") == "$kind" && -O $donor && $from != "$cache" ]] || continue
+    if (
+      exec 7<"$from/lock" && flock -s -w 60 7 || exit 1
+      rm -rf "$cache/.seed" && mkdir "$cache/.seed"
+      cp -a "$from/libexec" "$from/tests" "$cache/.seed/" &&
+        rm -rf "$cache/.seed/libexec/handoff" && mv "$cache/.seed/"* "$cache/" &&
+        cp "$donor" "$cache/"
+    ); then echo "Started slot ${cache##*/} from $from" >&2; break; fi
+  done
+  rm -rf "$cache/.seed"
+fi
 export OC_DEV=1 BLOOD_THREADS=${BLOOD_THREADS:-3} BLOOD_STD_SNAPSHOT=0
 export GOCACHE=${GOCACHE:-$XDG_CACHE_HOME/go-build}
 if [[ ! -e /usr/include/openssl/ssl.h && -e /usr/include/node/openssl/ssl.h ]]; then
@@ -74,6 +103,7 @@ if [[ -n ${OC_BLOOD_PACKAGES:-} ]]; then
   done < <(sed -n 's/.*hash: "blake3:\([0-9a-f]*\)".*/\1/p' package.lock)
 fi
 
+source nosync.sh
 account=1
 mkdir -p "$work"/{lib,include}
 source distribution/clang.sh
@@ -86,6 +116,14 @@ trim_store() {
     pruned=$(BLOOD_CACHE_DIR=$cache/empty-cache "$BLOOD" --db "$store" cache prune --max-gb 1 2>&1 </dev/null) ||
       echo "Could not trim $store: $pruned" >&2
   fi
+}
+# Until one whole check has passed, a store accepts no new or renamed function:
+# each makes the compiler check the entire server again, 45 seconds instead of 2.
+settle_store() {
+  local store=$cache/$1
+  [[ -f $store.checked && $(<"$store.checked") == "$kind" && -d $store ]] && return
+  rm -f "$store.checked"
+  if "$BLOOD" --db "$store" check > "$store.check.log" 2>&1; then printf '%s\n' "$kind" > "$store.checked"; fi
 }
 scope=server-store
 if [[ ${1:-} == test ]]; then
@@ -103,7 +141,7 @@ if [[ ${1:-} == test ]]; then
     set -- "${@#domains/}"
     case " $* " in
       *" ocgitlive"*|*" octhemes"*|*" ocunlockedsource"*|*" ocaccountsource"*|*" ocruntimebinding"*) ;;
-      *) trim_store; cd domains; exec "$BLOOD" --db "$cache/domains" "$@" ;;
+      *) trim_store; cd domains; oc_nosync; exec "$BLOOD" --db "$cache/domains" "$@" ;;
     esac
   fi
 fi
@@ -181,7 +219,9 @@ fi
   if [[ $scope == domains ]]; then oc_native_key+="_$handoff_key"; fi
   source distribution/clang.sh
 } >&2
+oc_nosync
 if [[ $scope == domains ]]; then cd domains; fi
+if [[ $scope == tests ]]; then settle_store tests; fi
 if [[ ${1:-} == test ]]; then
   # Tests use fixed names below /tmp/opencode, where other people keep work.
   # Each run gets its own empty folder in that place and removes only that one.

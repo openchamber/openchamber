@@ -31,6 +31,8 @@ pub enum RequestError {
     InvalidUrl { detail: str },
     InvalidHeader { err: InvalidHeader },
     Insecure,
+    /// Resolved address is non-global (RFC 6890) while private IPs are disallowed; never retryable.
+    PrivateAddress { host: str, addr: str },
     Downgrade { target: str },
     BadRedirect { detail: str },
     TooManyRedirects { max: u8 },
@@ -102,6 +104,7 @@ priv fn client_error_is_retryable(err: ClientError, allow_non_idempotent: bool) 
             RequestError.InvalidUrl { .. }
                 | RequestError.InvalidHeader { .. }
                 | RequestError.Insecure
+                | .PrivateAddress
                 | RequestError.Downgrade { .. }
                 | RequestError.BadRedirect { .. }
                 | RequestError.TooManyRedirects { .. }
@@ -134,11 +137,12 @@ pub fn ClientError.is_retryable(err: ClientError) -> bool {
     client_error_is_retryable(err, false)
 }
 
-/// The HTTP status code for a `Response` error, or `None` for a `Request` error.
+/// The HTTP status code for a `Response` error, or `None` for a `Request` error or a
+/// status-less `Response` error (`status == 0`, such as `FetchError.Reply` or `TooLarge`).
 pub fn ClientError.status(err: ClientError) -> Option<u16> {
     match err {
-        ClientError.Request { .. } => Option.None,
-        ClientError.Response { status, .. } => Option.Some(status),
+        .Request => .None,
+        .Response { status, .. } => if status == 0u16 { .None } else { .Some(status) },
     }
 }
 
@@ -191,7 +195,14 @@ priv fn client_request_error_show(kind: RequestError, mut s: str) {
     match kind {
         RequestError.InvalidUrl { detail } => { s.push("invalid url: "); s.push(detail) },
         RequestError.InvalidHeader { err } => { s.push("invalid header: "); client_invalid_header_show(err, mut s) },
-        RequestError.Insecure => s.push("http is not allowed"),
+        RequestError.Insecure => s.push("http is not allowed (set allow_http: true in ClientReactorConfig, ClientFetchConfig, or StreamConfig; Client.Host and Client.Live use defaults)"),
+        .PrivateAddress { host, addr } => {
+            s.push("private address ")
+            s.push(addr)
+            s.push(" for ")
+            s.push(host)
+            s.push(" is not allowed (set allow_private_ips: true in ClientReactorConfig, ClientFetchConfig, or StreamConfig; Client.Host and Client.Live use defaults)")
+        },
         RequestError.Downgrade { target } => { s.push("https redirect to http: "); s.push(target) },
         RequestError.BadRedirect { detail } => { s.push("bad redirect: "); s.push(detail) },
         RequestError.TooManyRedirects { max } => {

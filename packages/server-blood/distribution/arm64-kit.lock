@@ -13,7 +13,7 @@ sysroot 78471032060f3edfd539a01cb69a9ce8560a15e1d9efcd93ac7854731e9d679c https:/
 sysroot 00be138b7f571dce05bcebeef095d61aa0b2c5603fd0084b334490dc305cb6a5 https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libssh2/libssh2-1t64_1.11.0-4.1ubuntu0.24.04.4_arm64.deb
 sysroot 4a7580966f3a9a67dce4ebd580f3060632d276cc7f2ddd94e4682101590302ab https://ports.ubuntu.com/ubuntu-ports/pool/main/h/http-parser/libhttp-parser2.9_2.9.4-6build1_arm64.deb
 sherpa ac29f524c3746ad7f3ec97c5a6ee90fdae5b4bcf74c08aae558f8f89f3d26a19 https://registry.npmjs.org/sherpa-onnx-linux-arm64/-/sherpa-onnx-linux-arm64-2.0.4.tgz
-blood d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-arm64.tar.gz
+blood 7d89c373b932ae318c022644e7101fa9a2cd792ff293e76012c19abcc5b51025 https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-arm64.tar.gz
 go 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb https://go.dev/dl/go1.27.5.linux-arm64.tar.gz
 node 1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.xz
 bun 18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84 https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-aarch64.zip

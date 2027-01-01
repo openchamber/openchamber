@@ -28,6 +28,7 @@ priv layer RelayDesk(config: Access): http.Exchange
     }
 }
 
+@inline
 priv fn relay_bench(name: str, pin: str, enterprise: bool, work: (Access) -> () fails E)
     needs { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna } fails { E, std.sys.IoError, std.os.Errno, std.Malformed, std.NotFound } {
     std.sys.Fs.make_dir_all(temporary_prefix())?

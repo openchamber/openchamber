@@ -5,31 +5,44 @@
 /// its text, `event` and `id` write a break as a space, so no value can start a field of its own.
 namespace http
 
-/// Zero-overhead linear token proving the SSE response head has been written into `tx`.
+/// Linear token proving the SSE response head has been written into `tx`.
 ///
 /// Open one with [[SseWriter.begin]], [[SseWriter.from_response]], or [[ResponseWriter.sse]], write
 /// frames with [[SseWriter.event]], [[SseWriter.send]], [[SseWriter.patch_elements]], or
-/// [[SseWriter.keepalive]], and consume it with [[SseWriter.finish]].
-pub linear struct http.SseWriter { priv _sealed: u8 = 0u8 }
+/// [[SseWriter.keepalive]], and consume it with [[SseWriter.finish]]. For statuses without a
+/// representation (`1xx`, `204`, `205`, `304`), frame writers are no-ops.
+pub linear struct http.SseWriter { priv enabled: bool = false }
 
 /// Transitions `response` into an open Server-Sent Events stream, stripping any prior framing or
 /// conflicting SSE control headers (`Content-Length`, `Transfer-Encoding`, `Content-Type`,
 /// `Cache-Control`, `X-Accel-Buffering`, `Connection`), writing the four SSE headers, and ending
 /// the header block with the blank line.
+///
+/// For statuses without a representation (`1xx`, `204`, `205`, `304`), clears framing and prior
+/// `Connection` headers, omits the SSE streaming headers, writes `Content-Length: 0` on `205` and
+/// `Connection: close` on final statuses (`>= 200`, never interim `1xx`), ends the header block,
+/// and returns a disabled writer whose frame methods emit nothing.
 pub fn SseWriter.from_response(mut tx: std.bytes.Bytes, move response: ResponseWriter) -> SseWriter {
     let start: u64 = response.start
+    let status: u16 = response.status
     clear_framing(mut tx, start)
+    drop_connection_headers(mut tx, start)
+    if !has_representation(status) {
+        if status == 205 { append_length(mut tx, 0) }
+        if status >= 200 { tx.push_str("Connection: close\r\n") }
+        http.finish_headers(mut tx, move response)
+        return http.SseWriter { enabled: false }
+    }
     drop_headers_ci(mut tx, start, "content-type")
     drop_headers_ci(mut tx, start, "cache-control")
     drop_headers_ci(mut tx, start, "x-accel-buffering")
-    drop_headers_ci(mut tx, start, "connection")
     http.push_header_lines(
         mut tx,
         response,
         "Content-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n",
     )
     http.finish_headers(mut tx, move response)
-    http.SseWriter {}
+    http.SseWriter { enabled: true }
 }
 
 /// Starts a `status` response (with optional `date` line) and writes the SSE headers. Delegates to
@@ -40,32 +53,34 @@ pub fn SseWriter.begin(mut tx: std.bytes.Bytes, status: u16, date: [u8]) -> SseW
 }
 
 /// Writes one event frame with optional `event` and `id` and `data` line by line. Delegates to
-/// [[sse_event]].
+/// [[sse_event]]; no-op on a bodyless status.
 @inline
 pub fn SseWriter.event(w: SseWriter, mut tx: std.bytes.Bytes, event: str, id: str, data: str) {
-    let _ = w._sealed
+    if !w.enabled { return }
     http.sse_event(mut tx, event, id, data)
 }
 
-/// Writes a data-only event frame (no `event` or `id` field). Delegates to [[sse_event]].
+/// Writes a data-only event frame (no `event` or `id` field). Delegates to [[sse_event]]; no-op
+/// on a bodyless status.
 @inline
 pub fn SseWriter.send(w: SseWriter, mut tx: std.bytes.Bytes, data: str) {
-    let _ = w._sealed
+    if !w.enabled { return }
     http.sse_event(mut tx, "", "", data)
 }
 
 /// Writes a `datastar-patch-elements` event carrying `markup`. Delegates to
-/// [[sse_patch_elements]].
+/// [[sse_patch_elements]]; no-op on a bodyless status.
 @inline
 pub fn SseWriter.patch_elements(w: SseWriter, mut tx: std.bytes.Bytes, markup: html.Html) {
-    let _ = w._sealed
+    if !w.enabled { return }
     http.sse_patch_elements(mut tx, markup)
 }
 
-/// Writes a `: keepalive` comment frame. Delegates to [[sse_keepalive]].
+/// Writes a `: keepalive` comment frame. Delegates to [[sse_keepalive]]; no-op on a bodyless
+/// status.
 @inline
 pub fn SseWriter.keepalive(w: SseWriter, mut tx: std.bytes.Bytes) {
-    let _ = w._sealed
+    if !w.enabled { return }
     http.sse_keepalive(mut tx)
 }
 
@@ -77,7 +92,8 @@ pub fn SseWriter.finish(move w: SseWriter) {
 
 /// Writes the head of an event stream as `status` (`200`) with the headers that keep a proxy from
 /// buffering it, and `Connection: close`: an event stream never carries a second request, so the
-/// connection ends when the stream does. There is no `Content-Length`.
+/// connection ends when the stream does. There is no `Content-Length` (except `0` on `205`; see
+/// [[SseWriter.from_response]] for bodyless statuses).
 pub fn http.begin_event_stream(mut tx: std.bytes.Bytes, status: u16, date: [u8]) {
     SseWriter.begin(mut tx, status, date).finish()
 }

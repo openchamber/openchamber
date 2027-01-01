@@ -32,12 +32,12 @@ priv fn feed_failed(mut e: Events, now: u64) {
     e.retry = now + feed_pause(e.failures)
 }
 
-priv fn close_feeds(move events: std.sync.Mutex<Vec<Events>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn close_feeds(move events: std.sync.Mutex<Vec<Events>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     events.into_inner().drain_with { move feed => close_events(move feed) }
 }
 
 priv fn Events.start(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     if refusal(config, config.root, false).is_some() { return false }
     let path = if e.seeded { "/api/event" } else { "/api/session" }
     let accept = if e.seeded { "text/event-stream" } else { "application/json" }
@@ -52,20 +52,19 @@ priv fn Events.start(mut e: Events, config: Access, pages: std.sync.Shared<std.s
     req = opencode_send(config, pages, move req) ?? return false
     let prep = e.core.config().prepare_request(move req, .None, ["127.0.0.1"]) ?? return false
     let socket = std.sync.Atomic.new(e.socket)
-    feed_open(mut e.core, socket, move prep, now)
+    e.opening = feed_open(mut e.core, socket, move prep, now)
     e.socket = std.sync.Atomic.into_inner(move socket)
-    e.opening = true
-    true
+    e.opening
 }
 
-priv fn Events.end_read(mut e: Events, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn Events.end_read(mut e: Events, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let handles = std.mem.replace(mut e.handles, Vec.new_linear<http.BodyHandle>())
-    handles.drain_with { move body => let _ = e.core.submit_close(move body, true, now) }
+    handles.drain_with { move body => let _ = try e.core.submit_close(move body, .Abort, now) }
 }
 
 priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, now: u64) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     let socket = std.sync.Atomic.new(e.socket)
     e.fed = false
     if !feed_poll(mut e.core, socket) { return false }
@@ -123,7 +122,7 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
 priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry,
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, wanted: bool, now: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     if !e.waiting.is_empty() {
         let expired: Vec<u64> = []
         e.waiting.for_each { id, sub => if now >= sub.expires { expired.push(id) } }
@@ -223,10 +222,10 @@ priv fn event_heartbeat(mut peer: Peer, now: u64, connected: bool) needs { std.s
     peer.beat = now + peer.interval - ((now - peer.beat) % peer.interval)
 }
 
-priv fn close_events(move e: Events) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn close_events(move e: Events) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     desktop_stop(move e.desk.reads)
     e.recovery.drain_with { move read => close_refresh(move read) }
     e.sockets.drain_with { move peer => std.sys.Net.close_quiet(move peer.fd) }
-    e.handles.drain_with { move body => let _ = e.core.submit_close(move body, true, std.sys.Clock.now()) }
+    e.handles.drain_with { move body => let _ = try e.core.submit_close(move body, .Abort, std.sys.Clock.now()) }
     e.core.shutdown()
 }

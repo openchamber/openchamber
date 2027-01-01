@@ -38,18 +38,18 @@ priv fn usage_path(source: ocusage.Source) -> str {
 
 // log.synced ends the snapshot, even if Core keeps the SSE connection open.
 // Drop message content and unrelated events before returning to the ledger.
-priv fn usage_log(req: http.ClientRequest, ms: u64) -> ocusage.Response needs { std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn usage_log(req: http.ClientRequest, ms: u64) -> ocusage.Response needs { std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let stream = req.clone().with_header("accept","text/event-stream") ?? return .Error("Invalid log request")
     let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
     let prep = cfg.prepare_request(stream,.None,["127.0.0.1"]) ?? return .Error("Invalid log request")
     let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return .Error("Usage log unavailable") }
     let handles = Vec.new_linear<http.BodyHandle>()
     defer {
-        handles.drain_with { move body => let _ = core.submit_close(move body,true,std.sys.Clock.now()) }
+        handles.drain_with { move body => let _ = try core.submit_close(move body, .Abort, std.sys.Clock.now()) }
         core.shutdown()
     }
     let started = std.sys.Clock.now()
-    let _ = core.submit_open(move prep,started)
+    let _ = core.submit_open(move prep,started) ?? return .Error("Usage log request failed")
     let parser = http.SseParser.new()
     let events: Vec<str> = []
     loop {
@@ -62,7 +62,7 @@ priv fn usage_log(req: http.ClientRequest, ms: u64) -> ocusage.Response needs { 
                 .Opened { response, .. } => {
                     let (code, _, body) = response.into_parts()
                     status = code
-                    if code == 200 && !core.submit_read(body,65536,std.sys.Clock.now()).is_ok() { status = 502 }
+                    if code == 200 && !(try core.submit_read(body,65536,std.sys.Clock.now())).is_ok() { status = 502 }
                     handles.push_linear(move body)
                 }
                 .ReadDone { chunk, .. } => received = .Some(move chunk),
@@ -86,12 +86,12 @@ priv fn usage_log(req: http.ClientRequest, ms: u64) -> ocusage.Response needs { 
         }
         if chunk.done { return .Error("Incomplete usage log") }
         for body in handles {
-            if !core.submit_read(body,65536,std.sys.Clock.now()).is_ok() { return .Error("Usage log read failed") }
+            if !(try core.submit_read(body,65536,std.sys.Clock.now())).is_ok() { return .Error("Usage log read failed") }
         }
     }
 }
 
-priv fn usage_fetch(config: Access, ask: ocusage.Request, roots: Vec<str>) -> ocusage.Response needs { http.Client, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn usage_fetch(config: Access, ask: ocusage.Request, roots: Vec<str>) -> ocusage.Response needs { http.Client, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let path = usage_path(ask.source)
     if path.is_empty() { return .Error("Invalid usage request") }
     let .Some(req) = signed_request(config, path, .None) else { return .Error("Invalid usage request") }
@@ -132,7 +132,7 @@ priv fn usage_fetch(config: Access, ask: ocusage.Request, roots: Vec<str>) -> oc
 
 priv fn usage_sync(reports: std.sync.Shared<std.sync.Mutex<Reports>>, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ocusage.Native, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ocusage.Native, http.Client, tls.Tls } {
     if !valid_profile(config) { return problem(503, "Temporary profile unavailable") }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let roots = project_roots(config)

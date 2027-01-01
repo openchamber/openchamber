@@ -166,8 +166,16 @@ priv fn event_ready(mut peer: Peer, hub: ocevents.Hub) {
     send_lines(mut peer)
 }
 
+// Every upgrade here comes from a socket of this server.
+priv fn detached_socket(move conn: http.DetachedConn) -> Option<(std.os.Fd, std.bytes.Bytes)> needs { std.sys.Net } {
+    match move conn.into_fd() {
+        .Ok(parts) => .Some(move parts),
+        .Err(other) => { other.close(); .None },
+    }
+}
+
 priv fn attach_events(events: std.sync.Mutex<Vec<Events>>, id: u64, move conn: http.DetachedConn) needs { std.sys.Net, std.sys.Clock } {
-    let (fd, rx): (std.os.Fd, std.bytes.Bytes) = conn.into_fd()
+    let .Some((fd, rx)) = detached_socket(move conn) else { return }
     let pending = Vec.new_linear<Peer>()
     pending.push_linear(Peer { fd, rx, client: 0 })
     events.with { mut feeds => for e in mut feeds {

@@ -197,7 +197,7 @@ test "a fork does not inherit the question of its source" {
 }
 
 test "the feed hears a quiet compaction end although its turn is hidden, also without a folder" {
-    provide { std.sys.Host,std.os.Libc,occapabilities.Idna,ocrepo.Native } {
+    provide { tls.Unaudited, std.sys.Host,std.os.Libc,occapabilities.Idna,ocrepo.Native } {
         sign_profile() { base,_queue =>
             let config = base.clone()
             config.assist_root = fork_root(config.root)

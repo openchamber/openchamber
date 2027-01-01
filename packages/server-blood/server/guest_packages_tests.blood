@@ -5,6 +5,7 @@ test "interrupted extension updates recover only the registry version actually o
         let tmp = std.r#test.TempDir.with_prefix("oc-checkpoint")?
         defer tmp.close_quiet()
         let config = file_fixture("guest-recovery")?
+        defer cleanup_fixture(config.clone())
         config.local_guests = true
         config.guest_project = fork_root(config.root)
         config.guest_state = private_directory(tmp.path())

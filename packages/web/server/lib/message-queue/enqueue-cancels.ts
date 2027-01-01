@@ -1,4 +1,5 @@
-import { isRecord } from '../shared/object-guards.js';
+import { z } from 'zod';
+import { isRecord, isString } from '../shared/object-guards.js';
 
 const CLIENT_KEY_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 const SETTLED_ENQUEUE_LIMIT = 500;
@@ -17,6 +18,21 @@ const conflict = (message: string) => Object.assign(new Error(message), { status
 type Receipt = { session: string; key: string; id: string };
 export const handleOf = (sessionId: string, clientKey: string) => `${sessionId}\0${clientKey}`;
 
+const receiptRowsSchema = z.unknown().transform((value): Receipt[] | undefined => {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > SETTLED_ENQUEUE_LIMIT) throw new Error('Invalid queue receipts');
+  const restored: Receipt[] = [];
+  for (const row of value) {
+    if (!isRecord(row) || !isString(row.session) || !/^[A-Za-z0-9_-]{4,128}$/.test(row.session)
+      || !isString(row.key) || !isClientKey(row.key) || !isString(row.id) || !row.id) {
+      throw new Error('Invalid queue receipt');
+    }
+    restored.push({ session: row.session, key: row.key, id: row.id });
+  }
+  return restored;
+});
+export const parseQueueReceipts = receiptRowsSchema.parse;
+
 export function createEnqueueCancels(inherited?: ReadonlyMap<string, string>) {
   const cancelled = new Set<string>();
   let delivered = new Map<string, Receipt>();
@@ -32,15 +48,10 @@ export function createEnqueueCancels(inherited?: ReadonlyMap<string, string>) {
   return {
     receipts: () => Array.from(delivered.values()),
     wasDelivered: (sessionId: string, key: string) => Boolean(sentId(handleOf(sessionId, key))),
-    restore: (rows: unknown) => {
+    restore: (rows: Receipt[] | undefined) => {
       if (rows === undefined) return delivered.clear();
-      if (!Array.isArray(rows) || rows.length > SETTLED_ENQUEUE_LIMIT) throw new Error('Invalid queue receipts');
       const restored = new Map<string, Receipt>();
       for (const row of rows) {
-        if (!isRecord(row) || typeof row.session !== 'string' || !/^[A-Za-z0-9_-]{4,128}$/.test(row.session)
-          || typeof row.key !== 'string' || !isClientKey(row.key) || typeof row.id !== 'string' || !row.id) {
-          throw new Error('Invalid queue receipt');
-        }
         const handle = handleOf(row.session, row.key);
         if (restored.has(handle) || (inherited?.has(handle) && inherited.get(handle) !== row.id)) {
           throw new Error('Conflicting queue receipt');

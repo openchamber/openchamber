@@ -67,7 +67,10 @@ pub fn H2Message.response(status: u16, body: [u8]) -> H2Message {
 }
 
 @derive(Copy)
-priv enum H2Section { Request, Response { head_only: bool }, Trailers }
+priv enum H2Direction { Inbound, Outbound }
+
+@derive(Copy)
+priv enum H2Section { Request, Response { head_only: bool, direction: H2Direction }, Trailers }
 
 @derive(Copy)
 priv enum H2Expectation { None, Continue, Unsupported }
@@ -121,22 +124,34 @@ priv fn h2_name(name: [u8]) -> bool {
     true
 }
 
-/// Shared with pkg/grpc: exact 3 ASCII digits in 100..=599.
+/// Exact 3 ASCII digits in `100..=999`, matching HTTP/1.1 client replies.
 @inline
 @overflow(wrap)
-pub fn http.h2.parse_status_bytes(value: [u8]) -> Option<u16> {
-    if value.len() != 3u64 { return .None }
-    let d0: u8 = value[0u64] - 48u8
-    let d1: u8 = value[1u64] - 48u8
-    let d2: u8 = value[2u64] - 48u8
-    if d0 == 0u8 || d0 > 5u8 || d1 > 9u8 || d2 > 9u8 { return .None }
-    .Some((d0.to_u32() * 100u32 + d1.to_u32() * 10u32 + d2.to_u32()).to_u16())
+priv fn h2_parse_status_digits(value: [u8]) -> Option<u16> {
+    if value.len() != 3 { return .None }
+    let d0 = value[0] - 48u8
+    let d1 = value[1] - 48u8
+    let d2 = value[2] - 48u8
+    if d0 == 0 || d0 > 9 || d1 > 9 || d2 > 9 { return .None }
+    .Some((d0.to_u32() * 100 + d1.to_u32() * 10 + d2.to_u32()).to_u16())
 }
 
+/// Shared with pkg/grpc and pkg/http/h3: exact 3 ASCII digits in 100..=599.
+@inline
+pub fn http.h2.parse_status_bytes(value: [u8]) -> Option<u16> {
+    let .Some(code) = h2_parse_status_digits(value) else { return .None }
+    if code > 599 { .None } else { .Some(code) }
+}
+
+/// Parses `:status` for HTTP/2, rejecting `101`; inbound replies allow `100..=999` and
+/// outbound responses stay within `100..=599`.
 @inline(always)
-priv fn h2_status(value: [u8]) -> u16 {
-    let status: u16 = http.h2.parse_status_bytes(value) ?? 0u16
-    if status == 101u16 { 0u16 } else { status }
+priv fn h2_status(value: [u8], direction: H2Direction) -> u16 {
+    let status = match direction {
+        .Inbound => h2_parse_status_digits(value) ?? 0,
+        .Outbound => http.h2.parse_status_bytes(value) ?? 0,
+    }
+    if status == 101 { 0 } else { status }
 }
 
 @inline(always)
@@ -144,10 +159,10 @@ priv fn h2_pseudo(f: H2Field, idx: u64, kind: H2Section, mut ctl: H2Control, mut
     if kind is .Trailers { return false }
     let nb: [u8] = f.name.view_of()
     let vb: [u8] = f.value.view_of()
-    if kind is .Response { .. } {
+    if kind is .Response { direction, .. } {
         if nb.len != 7u64 || meta.status != 0u16 || std.bytes.load_u32_le(nb, 0u64) != 0x6174_733au32
             || std.bytes.load_u16_le(nb, 4u64) != 0x7574u16 || nb[6u64] != 115u8 { return false }
-        meta.status = h2_status(vb)
+        meta.status = h2_status(vb, direction)
         return meta.status != 0u16
     }
     match nb.len {
@@ -247,15 +262,6 @@ priv fn h2_path_cache_ok(value: [u8]) -> bool {
     slashes == 2
 }
 
-/// Whitespace policy immediately after bare `application/grpc` before `;`.
-@derive(Copy, Eq, Show)
-pub enum http.h2.GrpcContentTypeMode {
-    /// Allow optional space/tab (OWS) between `application/grpc` and `;` (HTTP/2 fast path).
-    AllowBaseSemiOws,
-    /// Require `;` immediately after `application/grpc` (strict gRPC metadata check).
-    StrictBaseSemi,
-}
-
 /// Parsed gRPC `content-type` classification returned by [[http.h2.grpc_content_type]].
 @derive(Copy, Eq, Show)
 pub enum http.h2.GrpcContentType {
@@ -264,20 +270,28 @@ pub enum http.h2.GrpcContentType {
     GrpcProto,
 }
 
+/// Reports whether `c` is `application/grpc` or `application/grpc+proto`.
+@inline
+pub fn http.h2.GrpcContentType.is_grpc(c: http.h2.GrpcContentType) -> bool {
+    c is .Grpc || c is .GrpcProto
+}
+
 /// Parsed gRPC `grpc-encoding` value returned by [[http.h2.grpc_encoding]].
 @derive(Copy, Eq, Show)
 pub enum http.h2.GrpcEncoding {
     Identity,
     Gzip,
+    Deflate,
+    Zstd,
     Unsupported,
 }
 
 /// Shared with pkg/grpc: classifies `application/grpc` (parameters allowed) and `application/grpc+proto`.
-/// After `+`, only trailing OWS before `;` is accepted (RFC 9110 §8.3.1):
-/// `application/grpc+ proto` and `application/grpc+\tproto` are rejected. Before `;`,
-/// non-OWS `\r\n\v\f` is rejected in both modes.
+/// Optional SP/HTAB (OWS) is accepted before `;` in both forms (RFC 9110 §5.6.6, §8.3.1);
+/// `application/grpc+ proto`, `application/grpc+\tproto`, and non-OWS `\r\n\v\f`
+/// before `;` are rejected.
 @inline
-pub fn http.h2.grpc_content_type(value: [u8], mode: http.h2.GrpcContentTypeMode) -> http.h2.GrpcContentType {
+pub fn http.h2.grpc_content_type(value: [u8]) -> http.h2.GrpcContentType {
     if value.len == 22u64 && std.bytes.eq(value, b"application/grpc+proto") { return .GrpcProto }
     if value.len == 16u64 && std.bytes.eq(value, b"application/grpc") { return .Grpc }
     let v: [u8] = std.bytes.trim_ascii(value)
@@ -287,7 +301,6 @@ pub fn http.h2.grpc_content_type(value: [u8], mode: http.h2.GrpcContentTypeMode)
     if v.len == base_len { return .Grpc }
     if v[base_len] == ';' { return .Grpc }
     if v[base_len] == ' ' || v[base_len] == '\t' {
-        if !(mode is http.h2.GrpcContentTypeMode.AllowBaseSemiOws) { return .Unsupported }
         let j: u64 = base_len + 1
         while j < v.len && (v[j] == ' ' || v[j] == '\t') { j += 1 }
         return if j < v.len && v[j] == ';' { .Grpc } else { .Unsupported }
@@ -306,47 +319,54 @@ pub fn http.h2.grpc_content_type(value: [u8], mode: http.h2.GrpcContentTypeMode)
 }
 
 priv fn h2_content_type_kind(value: [u8]) -> u8 {
-    match http.h2.grpc_content_type(value, http.h2.GrpcContentTypeMode.AllowBaseSemiOws) {
+    match http.h2.grpc_content_type(value) {
         .Grpc => 1u8, .GrpcProto => 2u8, .Unsupported => 0u8,
     }
 }
 
-/// Shared with pkg/grpc: classifies `grpc-encoding` as identity, gzip or unsupported.
+/// Shared with pkg/grpc: classifies `grpc-encoding` as a supported codec or unsupported.
 @inline
 pub fn http.h2.grpc_encoding(raw: [u8]) -> http.h2.GrpcEncoding {
-    if raw.len == 8u64 && std.bytes.eq(raw, b"identity") { return .Identity }
-    if raw.len == 4u64 && std.bytes.eq(raw, b"gzip") { return .Gzip }
+    if raw.len() == 8u64 && std.bytes.eq(raw, b"identity") { return .Identity }
+    if raw.len() == 4u64 && std.bytes.eq(raw, b"gzip") { return .Gzip }
+    if raw.len() == 7u64 && std.bytes.eq(raw, b"deflate") { return .Deflate }
+    if raw.len() == 4u64 && std.bytes.eq(raw, b"zstd") { return .Zstd }
     let v: [u8] = std.bytes.trim_ascii(raw)
-    if std.bytes.eq_ignore_ascii_case(v, 0, v.len, "identity") { return .Identity }
-    if std.bytes.eq_ignore_ascii_case(v, 0, v.len, "gzip") { return .Gzip }
+    if std.bytes.eq_ignore_ascii_case(v, 0, v.len(), "identity") { return .Identity }
+    if std.bytes.eq_ignore_ascii_case(v, 0, v.len(), "gzip") { return .Gzip }
+    if std.bytes.eq_ignore_ascii_case(v, 0, v.len(), "deflate") { return .Deflate }
+    if std.bytes.eq_ignore_ascii_case(v, 0, v.len(), "zstd") { return .Zstd }
     .Unsupported
 }
 
 priv fn h2_encoding_kind(value: [u8]) -> u8 {
     match http.h2.grpc_encoding(value) {
         .Identity => 0u8, .Gzip => 1u8, .Unsupported => 2u8,
+        .Deflate => 4u8, .Zstd => 5u8,
     }
 }
 
-/// Shared with pkg/grpc: whether a comma-separated grpc-accept-encoding value lists gzip.
+/// Shared with pkg/grpc: whether a comma-separated grpc-accept-encoding value lists `encoding`.
+/// Parameters such as `;q=0` do not match, and empty tokens are ignored.
 @inline
-pub fn http.h2.grpc_accepts_gzip(value: [u8]) -> bool {
-    if value.len == 13u64 && std.bytes.eq(value, b"identity,gzip") { return true }
-    if value.len == 4u64 && std.bytes.eq(value, b"gzip") { return true }
-    if value.len == 8u64 && std.bytes.eq(value, b"identity") { return false }
-    let n: u64 = value.len
+pub fn http.h2.grpc_accepts_encoding(value: [u8], encoding: http.h2.GrpcEncoding) -> bool {
+    if encoding is .Unsupported { return false }
+    let n = value.len()
+    if n == 26 && std.bytes.eq(value, b"identity,gzip,deflate,zstd") { return true }
+    if n == 13 && std.bytes.eq(value, b"identity,gzip") {
+        return encoding is .Identity || encoding is .Gzip
+    }
     let start: u64 = 0
-    while start <= n {
-        let at: u64 = if start < n { std.bytes.find_byte(value, start, n, 44u8) } else { n }
-        let token: [u8] = std.bytes.trim_ascii(value[start..at])
-        if std.bytes.eq_ignore_ascii_case(token, 0, token.len, "gzip") { return true }
-        if at >= n { break }
+    while start < n {
+        let at = std.bytes.find_byte(value, start, n, 44u8)
+        if http.h2.grpc_encoding(value[start..at]) == encoding { return true }
+        if at == n { break }
         start = at + 1
     }
     false
 }
 
-priv fn h2_accepts_gzip_value(value: [u8]) -> bool { http.h2.grpc_accepts_gzip(value) }
+priv fn h2_accepts_gzip_value(value: [u8]) -> bool { http.h2.grpc_accepts_encoding(value, .Gzip) }
 
 /// Shared with pkg/grpc: strict 1..=8 digit grpc-timeout with H/M/S/m/u/n, saturating at u64.MAX.
 @inline
@@ -503,7 +523,7 @@ priv fn h2_meta(id: u32, fields: Vec<H2Field>, kind: H2Section, limit: u64, max_
     }
     match kind {
         .Request => if !h2_request_meta(fields, ctl, mut meta) { fail h2_error(id, .Protocol) },
-        .Response(head_only) => {
+        .Response { head_only, .. } => {
             let code = meta.status
             if code == 0 || (code < 200 && meta.length is .Some { .. }) { fail h2_error(id, .Protocol) }
             // RFC 9110 §8.6: a 204 never carries Content-Length, and a 205 only when it is zero.

@@ -942,10 +942,10 @@ let resolvedOpencodeBinarySource: OpenCodeEnvState['resolvedOpencodeBinarySource
 let resolvedNodeBinary: Exclude<OpenCodeEnvState['resolvedNodeBinary'], undefined> = null;
 let resolvedBunBinary: Exclude<OpenCodeEnvState['resolvedBunBinary'], undefined> = null;
 let resolvedGitBinary: Exclude<OpenCodeEnvState['resolvedGitBinary'], undefined> = null;
-let useWslForOpencode: Exclude<OpenCodeEnvState['useWslForOpencode'], undefined> = false;
-let resolvedWslBinary: Exclude<OpenCodeEnvState['resolvedWslBinary'], undefined> = null;
-let resolvedWslOpencodePath: Exclude<OpenCodeEnvState['resolvedWslOpencodePath'], undefined> = null;
-let resolvedWslDistro: Exclude<OpenCodeEnvState['resolvedWslDistro'], undefined> = null;
+let useWslForOpencode = false;
+let resolvedWslBinary: string | null = null;
+let resolvedWslOpencodePath: string | null = null;
+let resolvedWslDistro: string | null = null;
 
 const openCodeEnvState = {
   get cachedLoginShellEnvSnapshot() { return cachedLoginShellEnvSnapshot; },

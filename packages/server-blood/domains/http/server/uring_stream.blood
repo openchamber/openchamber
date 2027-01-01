@@ -4,8 +4,9 @@
 ///
 /// Used by [[serve_exchange]], [[serve_exchange_on]], and [[BoundServer.run]] when
 /// [[PipeLane.is_active]] is `false`. Reuses [[SseSlot]], [[StreamFinish]], [[sse_slot_from_config]],
-/// [[reconfigure_sse_slot]], [[sse_keeps_reads]], [[sse_deadline]], [[next_beat_at]],
-/// [[arm_sse_close]], [[prepare_drive_transition]], [[stream_drain_close_reason]], and
+/// [[reconfigure_sse_slot]], [[sse_keeps_reads]], [[stream_wants_read]], [[sse_deadline]],
+/// [[stream_idle_deadline]], [[latch_peer_eof]], [[finish_close_reason]], [[arm_sse_close]],
+/// [[prepare_drive_transition]], [[stream_drain_close_reason]], and
 /// [[into_detached_conns]].
 namespace http
 
@@ -25,7 +26,6 @@ priv service UringControl {
     fn clear_wake()
     fn is_stopping() -> bool
     fn mark_ready()
-    fn clear_ready()
     fn mark_draining()
     fn maybe_reload(mut seen_gen: u64, mut router: Router)
 }
@@ -36,7 +36,6 @@ priv layer UringControl.None: UringControl {
     fn clear_wake() {}
     fn is_stopping() -> bool { false }
     fn mark_ready() {}
-    fn clear_ready() {}
     fn mark_draining() {}
     fn maybe_reload(mut _seen_gen: u64, mut _router: Router) {}
 }
@@ -106,7 +105,7 @@ priv fn uring_sync_stream_rx(mut ring: std.sys.Uring, mut st: UringState, idx: u
     if !(st.slots[idx].kind is .Stream) { return }
     if uring_slot_wants_rx(st.slots[idx]) {
         if !st.slots[idx].rx_armed && !st.slots[idx].rearm_queued {
-            if !ur_arm_poll(mut ring, mut st.slots[idx], mut st.gen_next, idx) {
+            if !ur_arm_poll(mut ring, st.owned_fds_box, mut st.slots[idx], mut st.gen_next, idx) {
                 ur_queue_rearm(mut st.slots[idx], mut st.pending_rearm, idx)
             }
         }
@@ -118,8 +117,8 @@ priv fn uring_sync_stream_rx(mut ring: std.sys.Uring, mut st: UringState, idx: u
     }
 }
 
-priv fn uring_arm_stream_close(mut st: UringState, idx: u64, s: SseSlot) -> SseSlot {
-    let next = arm_sse_close(mut st.slots[idx].conn, s)
+priv fn uring_arm_stream_close(mut st: UringState, idx: u64, s: SseSlot, finish: StreamFinish) -> SseSlot {
+    let next = arm_sse_close(mut st.rx_pool, mut st.slots[idx].conn, s, finish)
     st.slots[idx].kind = .Stream(next)
     next
 }
@@ -134,7 +133,7 @@ priv fn close_drained_uring_stream(
     s: SseSlot,
 ) -> bool needs { std.sys.Net } {
     if !(s.finish is .Open) {
-        begin_uring_close(mut ring, mut st, idx, .Closed)
+        begin_uring_close(mut ring, mut st, idx, finish_close_reason(s.finish))
         return true
     }
     if st.phase is .Draining && !s.is_pull {
@@ -181,7 +180,7 @@ priv fn uring_drain_stream(mut ring: std.sys.Uring, mut st: UringState, idx: u64
         begin_uring_close(mut ring, mut st, idx, .IoError)
         return
     }
-    if st.slots[idx].peer_hup {
+    if st.slots[idx].peer_hup && s.peer_read is .Open {
         begin_uring_close(mut ring, mut st, idx, .PeerClosed)
         return
     }
@@ -194,13 +193,15 @@ priv fn uring_drain_stream(mut ring: std.sys.Uring, mut st: UringState, idx: u64
         begin_uring_close(mut ring, mut st, idx, .Shutdown)
         return
     }
-    let keeps = sse_keeps_reads(s)
-    let wipe_discarded = s.pause_reads || wants_wipe_rx(st.slots[idx].conn)
-    if keeps && st.slots[idx].conn.owed() {
-        st.slots[idx].poll_ready = true
+    if !stream_wants_read(s, st.slots[idx].conn) {
+        if !(s.peer_read is .Ended) {
+            st.slots[idx].poll_ready = true
+        }
         uring_sync_stream_rx(mut ring, mut st, idx)
         return
     }
+    let keeps = sse_keeps_reads(s)
+    let wipe_discarded = s.pause_reads || wants_wipe_rx(st.slots[idx].conn)
     let budget = RX_BODY_READ_MAX
     let hit_cap = false
     while budget > 0u64 {
@@ -209,22 +210,21 @@ priv fn uring_drain_stream(mut ring: std.sys.Uring, mut st: UringState, idx: u64
         } else {
             std.num.min<u64>(SERVE_READ, budget)
         }
+        if cap > IDLE_CAP {
+            rx_pool_pop(mut st.rx_pool, mut st.slots[idx].conn.rx)
+        }
         if wipe_discarded {
             conn_reserve_rx_wipe(mut st.slots[idx].conn, cap)
         }
-        match ur_recv_spare(st.slots[idx].fd, mut st.slots[idx].conn.rx, cap) {
+        match ur_recv_spare(st.owned_fds_box, st.slots[idx].fd, mut st.slots[idx].conn.rx, cap) {
             .Moved { n } => {
                 if keeps {
                     // Keep the first pipelined read and pause RX poll as backpressure.
                     st.slots[idx].poll_ready = true
                     break
                 }
-                if wipe_discarded { conn_zeroize_rx(mut st.slots[idx].conn) }
-                if st.slots[idx].conn.rx.cap() > IDLE_CAP {
-                    st.slots[idx].conn.rx = std.bytes.Bytes.new()
-                } else {
-                    st.slots[idx].conn.rx.clear()
-                }
+                // Keep capacity across reads; wipe runs once after the loop (or on close/realloc).
+                st.slots[idx].conn.rx.clear()
                 st.slots[idx].conn.at = 0u64
                 if n >= budget {
                     hit_cap = true
@@ -233,8 +233,13 @@ priv fn uring_drain_stream(mut ring: std.sys.Uring, mut st: UringState, idx: u64
                 budget -= n
             }
             .Ended => {
-                let clean = uring_slot_pending(st.slots[idx]) == 0u64 && !(s.finish is .Open)
-                let reason: StreamCloseReason = if clean { .Closed } else { .PeerClosed }
+                if s.peer_read is .AllowEof {
+                    s = latch_peer_eof(s, now_ms)
+                    st.slots[idx].kind = .Stream(s)
+                    break
+                }
+                let clean = uring_slot_pending(st.slots[idx]) == 0 && !(s.finish is .Open)
+                let reason: StreamCloseReason = if clean { finish_close_reason(s.finish) } else { .PeerClosed }
                 begin_uring_close(mut ring, mut st, idx, reason)
                 return
             }
@@ -248,6 +253,8 @@ priv fn uring_drain_stream(mut ring: std.sys.Uring, mut st: UringState, idx: u64
             }
         }
     }
+    let wipe_mode: WipeMode = if wipe_discarded { .AlwaysKeep } else { .IfMarkedKeep }
+    rx_pool_recycle_drained(mut st.rx_pool, mut st.slots[idx].conn, wipe_mode)
     if hit_cap {
         ur_queue_drain(mut st.slots[idx], mut st.pending_drain, idx)
     }
@@ -262,7 +269,7 @@ priv fn uring_on_stream_send_partial(mut ring: std.sys.Uring, mut st: UringState
     }
     s.write_deadline = .Some(sat_add_ms(now_ms, s.write_timeout_ms))
     if s.finish is .Open {
-        s.next_heartbeat = next_beat_at(now_ms, s.heartbeat_ms)
+        s.next_heartbeat = stream_idle_deadline(s, now_ms)
     }
     st.slots[idx].kind = .Stream(s)
     ur_kick_send(mut ring, mut st, idx)
@@ -279,7 +286,7 @@ priv fn uring_on_stream_send_drained(mut ring: std.sys.Uring, mut st: UringState
             st.slots[idx].conn.sent = 0u64
             s.write_deadline = .Some(sat_add_ms(now_ms, s.write_timeout_ms))
             if s.finish is .Open {
-                s.next_heartbeat = next_beat_at(now_ms, s.heartbeat_ms)
+                s.next_heartbeat = stream_idle_deadline(s, now_ms)
             }
             st.slots[idx].kind = .Stream(s)
             ur_kick_send(mut ring, mut st, idx)
@@ -293,7 +300,7 @@ priv fn uring_on_stream_send_drained(mut ring: std.sys.Uring, mut st: UringState
     st.slots[idx].tx_head_uncounted = 0u64
     if close_drained_uring_stream(mut ring, mut st, idx, s) { return }
     s.write_deadline = .None
-    s.next_heartbeat = next_beat_at(now_ms, s.heartbeat_ms)
+    s.next_heartbeat = stream_idle_deadline(s, now_ms)
     st.slots[idx].kind = .Stream(s)
     uring_sync_stream_rx(mut ring, mut st, idx)
     ur_sync_timer(mut st, idx)
@@ -315,6 +322,14 @@ priv fn uring_stream_on_timer(mut ring: std.sys.Uring, mut st: UringState, idx: 
     if s.write_deadline is .Some {
         s.write_deadline = .None
         st.slots[idx].kind = .Stream(s)
+    }
+    if s.is_pull {
+        if s.next_heartbeat is .Some(due) && now_ms >= due {
+            begin_uring_close(mut ring, mut st, idx, .PeerClosed)
+        } else if idx < std.sys.TIMER_SLOTS {
+            st.timers.set(idx, s.next_heartbeat)
+        }
+        return
     }
     if s.heartbeat_ms == 0u64 {
         if idx < std.sys.TIMER_SLOTS { st.timers.set(idx, .None) }
@@ -358,6 +373,7 @@ priv fn uring_promote_resume_http(
     }
     st.slots[idx].kind = .Http
     st.slots[idx].tx_head_uncounted = 0u64
+    st.slots[idx].tx_stalled = false
     ur_recycle_rx_if_drained(mut st.rx_pool, mut st.slots[idx])
     let keep = !(st.phase is .Draining)
     // The staged worker reply is non-empty, so resume_http_reply enters .Writing; ur_on_send_cqe
@@ -462,12 +478,12 @@ priv fn uring_queue_stream_bytes(
     true
 }
 
-priv fn uring_finish_stream(mut ring: std.sys.Uring, mut st: UringState, id: ConnId) -> bool needs { std.sys.Net } {
+priv fn uring_finish_stream(mut ring: std.sys.Uring, mut st: UringState, id: ConnId, reason: StreamCloseReason) -> bool needs { std.sys.Net } {
     let .Some((idx, s)) = uring_resolve_stream(st, id) else { return false }
     if s.finish is .Close { return true }
-    let _ = uring_arm_stream_close(mut st, idx, s)
+    let _ = uring_arm_stream_close(mut st, idx, s, .Close(reason))
     if uring_slot_pending(st.slots[idx]) == 0u64 {
-        begin_uring_close(mut ring, mut st, idx, .Closed)
+        begin_uring_close(mut ring, mut st, idx, reason)
     }
     true
 }
@@ -485,7 +501,7 @@ priv fn uring_kick_stream(
         next.write_deadline = .Some(sat_add_ms(now_ms, next.write_timeout_ms))
     }
     if finish is .Open {
-        next.next_heartbeat = next_beat_at(now_ms, next.heartbeat_ms)
+        next.next_heartbeat = stream_idle_deadline(next, now_ms)
     }
     st.slots[idx].kind = .Stream(next)
     ur_kick_send(mut ring, mut st, idx)
@@ -510,14 +526,14 @@ priv fn uring_push_stream_raw(
     let pending = uring_slot_pending(st.slots[idx])
     if bytes.len() == 0u64 {
         return match finish {
-            .Close => if uring_finish_stream(mut ring, mut st, id) { .Closed } else { .Stale }
+            .Close => if uring_finish_stream(mut ring, mut st, id, .Closed) { .Closed } else { .Stale }
             .Open => if pending == 0u64 { .Sent } else { .Queued }
         }
     }
     if !uring_queue_stream_bytes(mut ring, mut st, idx, s.max_queue_bytes, bytes, .Body) {
         return .Overflow
     }
-    let cur_s = if finish is .Close { uring_arm_stream_close(mut st, idx, s) } else { s }
+    let cur_s = if finish is .Close { uring_arm_stream_close(mut st, idx, s, .Close(.Closed)) } else { s }
     if pending > 0u64 {
         return .Queued
     }
@@ -541,7 +557,7 @@ priv fn uring_push_stream_head(
     let pending = uring_slot_pending(st.slots[idx])
     if head.len() == 0u64 {
         return match finish {
-            .Close => if uring_finish_stream(mut ring, mut st, id) { .Closed } else { .Stale }
+            .Close => if uring_finish_stream(mut ring, mut st, id, .Closed) { .Closed } else { .Stale }
             .Open => if pending == 0u64 { .Sent } else { .Queued }
         }
     }
@@ -551,7 +567,7 @@ priv fn uring_push_stream_head(
     } else if !uring_queue_stream_bytes(mut ring, mut st, idx, s.max_queue_bytes, head, .Full) {
         return .Overflow
     }
-    let cur_s = if finish is .Close { uring_arm_stream_close(mut st, idx, s) } else { s }
+    let cur_s = if finish is .Close { uring_arm_stream_close(mut st, idx, s, .Close(.Closed)) } else { s }
     if pending > 0u64 {
         return .Queued
     }
@@ -568,13 +584,24 @@ priv fn uring_update_stream_config(
 ) -> bool needs { std.sys.Net } {
     let .Some((idx, prev)) = uring_resolve_stream(st, id) else { return false }
     if !(prev.finish is .Open) { return false }
-    let queue: StreamQueue = if uring_slot_pending(st.slots[idx]) > 0u64 { .Pending } else { .Empty }
+    let has_pending = uring_slot_pending(st.slots[idx]) > 0
+    if role is .Sse && prev.peer_read is .Ended {
+        if has_pending {
+            let _ = uring_arm_stream_close(mut st, idx, prev, .Close(.PeerClosed))
+            uring_settle_stream(mut ring, mut st, idx, now_ms)
+        } else {
+            begin_uring_close(mut ring, mut st, idx, .PeerClosed)
+        }
+        return false
+    }
+    let queue: StreamQueue = if has_pending { .Pending } else { .Empty }
     let s = reconfigure_sse_slot(st.cfg, prev, scfg, role, queue, now_ms)
     st.slots[idx].kind = .Stream(s)
     ur_sync_timer(mut st, idx)
     if prev.pause_reads {
         mark_wipe_rx(mut st.slots[idx].conn)
         drop_rx(mut st.slots[idx].conn)
+        ur_recycle_rx_if_drained(mut st.rx_pool, mut st.slots[idx])
         uring_sync_stream_rx(mut ring, mut st, idx)
     }
     true
@@ -639,9 +666,20 @@ priv fn uring_stream_op(
             .None => .None
         })
         .UpdateConfig { id, config, role } => .Flag(uring_update_stream_config(mut ring, mut st, id, config, role, now_ms))
-        .PushPull { id, finish } => .Push(uring_push_stream_raw(mut ring, mut st, id, bytes, now_ms, .Pull, finish))
+        .PushPull { id, finish } => {
+            let res = uring_push_stream_raw(mut ring, mut st, id, bytes, now_ms, .Pull, finish)
+            if res is .Queued && finish is .Open {
+                if uring_resolve_stream(st, id) is .Some((idx, _)) {
+                    if st.slots[idx].tx_inflight && !st.slots[idx].tx_stalled && !st.slots[idx].tx_dirty {
+                        return .PushAsync { queued: uring_slot_pending(st.slots[idx]) }
+                    }
+                }
+            }
+            .Push(res)
+        }
         .PushHead { id, finish } => .Push(uring_push_stream_head(mut ring, mut st, id, bytes, now_ms, finish))
         .FinishWorkerKeepalive(id) => .Push(uring_finish_worker_keepalive(mut ring, mut st, id, bytes, now_ms))
+        .Finish { id, reason } => .Flag(uring_finish_stream(mut ring, mut st, id, reason))
         .Close { id, reason } => match uring_resolve_stream(st, id) {
             .Some((idx, _)) => {
                 begin_uring_close(mut ring, mut st, idx, reason)
@@ -660,7 +698,7 @@ priv fn uring_deliver_exchange(
     if st.closed_streams.is_empty() && st.detached.is_empty() { return }
     let closed = std.mem.replace<Vec<ClosedStream>>(mut st.closed_streams, Vec.new())
     let raw_detached = std.mem.replace<Vec<DetachedSlot>>(mut st.detached, Vec.new())
-    let detached = into_detached_conns(move raw_detached)
+    let detached = into_detached_conns(move raw_detached, st.owned_fds_box)
     let unconsumed = exchange_deliver_events(session, reactor_id, move closed, move detached)
     for leftover in move unconsumed {
         leftover.close()
@@ -701,7 +739,7 @@ priv fn uring_exchange_begin_drain(
 /// Runs [[serve_exchange_uring_core]] without a [[ServerHandle]] (for [[serve_exchange]] and
 /// [[serve_exchange_on]]).
 priv fn serve_exchange_uring_plain(
-    lraw: i32,
+    borrowed: Option<std.os.BorrowedFd>,
     mut owned: Option<std.os.Fd>,
     mut router: Router,
     session: ExchangeSession,
@@ -711,7 +749,7 @@ priv fn serve_exchange_uring_plain(
 } fails { std.sys.IoError } {
     let seen_gen = 0u64
     provide { UringControl.None } {
-        serve_exchange_uring_core(lraw, mut owned, mut router, mut seen_gen, session, options)?
+        serve_exchange_uring_core(borrowed, mut owned, mut router, mut seen_gen, session, options)?
     }
 }
 
@@ -720,7 +758,7 @@ priv fn serve_exchange_uring_plain(
 /// [[UringControl]] draining when the ring or wake descriptor cannot be opened or entered before
 /// serving, so the caller can fall back cleanly to the `Poll` [[Reactor]].
 priv fn serve_exchange_uring_core(
-    lraw: i32,
+    borrowed: Option<std.os.BorrowedFd>,
     mut owned: Option<std.os.Fd>,
     mut router: Router,
     mut seen_gen: u64,
@@ -729,10 +767,10 @@ priv fn serve_exchange_uring_core(
 ) -> UringRunOutcome needs {
     Exchange, Ticker, SseHub, WorkerLane, PipeLane, UringControl, std.sys.Net, std.sys.Clock
 } fails { std.sys.IoError } {
-    let .Some(ring) = open_uring(lraw) else { return .Unavailable }
+    let .Some(ring) = open_uring_for(borrowed, owned) else { return .Unavailable }
     let need_wake = UringControl.needs_wake() || SseHub.is_active() || WorkerLane.is_active()
     let wake: OffloadWake = if need_wake {
-        match open_uring_wake(lraw) {
+        match open_uring_wake_for(borrowed, owned) {
             .Some(w) => w
             .None => {
                 std.sys.Uring.close(move ring)
@@ -775,10 +813,13 @@ priv fn serve_exchange_uring_core(
         .Some(iv) => sat_add_ms(start_ms, iv)
         .None => 0u64
     }
+    // Only UringControl layers that publish readiness (needs_wake) need the startup probe turn.
+    let ready_marked = !UringControl.needs_wake()
     if UringControl.is_stopping() {
         uring_exchange_begin_drain(mut ring, mut st, mut owned, session, start_ms, options.drain_ms, .AlreadyFlushed)
-    } else {
-        UringControl.mark_ready()
+    } else if !ready_marked {
+        // Submit the initial ACCEPT and wake POLL_ADD without blocking before publishing readiness.
+        st.pending_work = true
     }
 
     provide { ExchangeDispatchOps(session, rid) } {
@@ -798,7 +839,18 @@ priv fn serve_exchange_uring_core(
                 // post-wait check and wake.drain() in reap_uring_turn cannot be slept past.
                 UringControl.maybe_reload(mut seen_gen, mut router)
             }
-            let .Some(cur) = wait_uring_turn(mut ring, mut st, lraw, router, mut date_cache, eff_tick, next_tick_ms, wake) else {
+            let probe_turn = !ready_marked && !(st.phase is .Draining)
+            let waited: Option<Now> = match owned {
+                .Some(fd) => wait_uring_turn(
+                    mut ring, mut st, .Some(fd.borrow()), router, mut date_cache,
+                    eff_tick, next_tick_ms, wake,
+                ),
+                .None => wait_uring_turn(
+                    mut ring, mut st, borrowed, router, mut date_cache,
+                    eff_tick, next_tick_ms, wake,
+                ),
+            }
+            let .Some(cur) = waited else {
                 if st.fatal_err is .None {
                     uring_deliver_exchange(mut st, session, rid)
                 }
@@ -811,10 +863,18 @@ priv fn serve_exchange_uring_core(
                     UringControl.maybe_reload(mut seen_gen, mut router)
                 }
             }
-            reap_uring_turn(mut ring, mut st, mut owned, lraw, router, cur, wake)
+            let reaped = reap_uring_turn(mut ring, mut st, mut owned, borrowed, router, cur, wake)
             if st.fatal_err is .Some { break }
             uring_deliver_exchange(mut st, session, rid)
             if !st.running { break }
+            if !ready_marked && !(st.phase is .Draining) {
+                if st.enter_ok {
+                    UringControl.mark_ready()
+                    ready_marked = true
+                } else {
+                    st.pending_work = true
+                }
+            }
 
             if (pump_exchange_pulls_with(session) { op, bytes =>
                 uring_stream_op(mut ring, mut st, op, bytes, cur.ms)
@@ -833,9 +893,11 @@ priv fn serve_exchange_uring_core(
             uring_deliver_exchange(mut st, session, rid)
 
             if !(st.phase is .Draining) {
+                // Keep a synthetic probe turn from firing on_tick or latching ever_entered early.
+                let skip_tick = probe_turn && (!st.enter_ok || (eff_tick is .None && reaped == 0u32))
                 if UringControl.is_stopping() {
                     uring_exchange_begin_drain(mut ring, mut st, mut owned, session, cur.ms, options.drain_ms, .FlushFirst)
-                } else if tick_due(eff_tick, cur.ms, next_tick_ms) is .Some(ms) {
+                } else if !skip_tick && tick_due(eff_tick, cur.ms, next_tick_ms) is .Some(ms) {
                     st.ever_entered = true
                     let action = Ticker.on_tick(ms)
                     uring_flush_sse_hub(mut ring, mut st, cur.ms)
@@ -860,9 +922,7 @@ priv fn serve_exchange_uring_core(
     if attached_workers {
         WorkerLane.release_reactor(rid)
     }
-    if exit_kind is .Unavailable {
-        UringControl.clear_ready()
-    } else {
+    if !(exit_kind is .Unavailable) {
         UringControl.mark_draining()
     }
     UringControl.clear_wake()

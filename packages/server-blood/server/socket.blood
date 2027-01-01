@@ -47,7 +47,7 @@ priv fn close_peer(move peer: Peer, reg: octerminal.Registry) needs { std.sys.Ne
 }
 
 priv fn attach(move conn: http.DetachedConn, reg: octerminal.Registry, peers: std.sync.Mutex<Vec<Peer>>, browser: u64) needs { std.sys.Net } {
-    let (fd, rx): (std.os.Fd, std.bytes.Bytes) = conn.into_fd()
+    let .Some((fd, rx)) = detached_socket(move conn) else { return }
     let client = octerminal.connect(reg)
     if client == 0 {
         std.sys.Net.close_quiet(move fd)

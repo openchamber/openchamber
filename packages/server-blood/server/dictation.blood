@@ -67,7 +67,7 @@ priv struct VoiceHost {
 priv fn voice_attach(host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, sockets: std.sync.Mutex<Vec<Peer>>,
     move conn: http.DetachedConn, browser: u64) needs { std.sys.Net } {
     let client = host.with_mutex { mut h => h.serial += 1; h.serial }
-    let (fd, rx): (std.os.Fd, std.bytes.Bytes) = conn.into_fd()
+    let .Some((fd, rx)) = detached_socket(move conn) else { return }
     let pending = Vec.new_linear<Peer>()
     pending.push_linear(Peer { fd, rx, client, browser })
     sockets.with { mut list =>

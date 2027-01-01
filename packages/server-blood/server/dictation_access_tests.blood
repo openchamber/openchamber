@@ -25,10 +25,11 @@ priv fn dictation_status_of(config: Access, move req: http.TestReq, signed: bool
 
 test "a server started by npm or the CLI speaks and listens with its own OpenCode, after a sign-in only" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
-        let root = "/tmp/opencode/dictation-access"
-        let home = "/tmp/opencode/oc-profile-dictation-access"
+        let root = run_path("dictation-access")?
+        let home = run_path("oc-profile-dictation-access")?
         std.sys.Fs.make_dir_all(root)?
         std.sys.Fs.make_dir_all(home)?
+        defer { cleanup_path(root.clone()); cleanup_path(home.clone()) }
         let dir = std.os.DirFd.open_dir(home)?
         defer dir.close_quiet()
         std.os.fchmod(dir.raw_fd(), 0o700)?

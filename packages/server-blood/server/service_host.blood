@@ -4,7 +4,7 @@ namespace server
 // here. service_proxy must release both locks before sending SDK requests.
 priv layer NativeServiceHost(guests: std.sync.Mutex<GuestOwner>,
     services: std.sync.Mutex<Vec<ocservicehost.Host>>, state: std.sync.Mutex<LocalCatalog>): ServiceHost
-    needs { std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
+    needs { tls.Tls, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
     fn catalog(profile: str, root: str) -> Option<Vec<ServiceSnapshot>> {
         services.with { mut slots =>
             if slots.len() != 1 { return .None }

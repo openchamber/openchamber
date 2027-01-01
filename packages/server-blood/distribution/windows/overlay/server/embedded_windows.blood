@@ -2,7 +2,7 @@ namespace server
 
 // Keep the native Windows poller and HTTP reactor, including detached
 // WebSocket connections. The stock Unix layer refuses Windows.
-priv layer EmbeddedSockets: std.sys.Unix needs { std.sys.Unix } {
+priv layer EmbeddedSockets: std.sys.Unix needs { std.sys.Unix, std.os.Libc } {
     fn listen(path: str, backlog: i32) -> std.os.Fd fails { std.sys.IoError } {
         std.os.embedded_listen(path, backlog)?
     }

@@ -133,8 +133,8 @@ which can exceed the 90-second limit for Whisper.
 
 ```bash
 bash distribution/with-stage.sh --toolchain \
-  "$HOME/.local/opt/blood-0.0.23" "$(command -v bun)" \
-  "$source" "$HOME/.local/share/openchamber-build/linux-x64-v2" bash /src/run.sh
+  "$HOME/.local/opt/blood-0.0.29" "$(command -v bun)" \
+  "$source" "$HOME/.local/share/openchamber-build/linux-x64-v3" bash /src/run.sh
 ```
 
 The owner checks for 12 GiB free before staging. It removes its own scratch
@@ -151,11 +151,11 @@ Run `bash distribution/scratch-test.sh` for the small Linux cleanup check.
 ## Linux release runners
 
 Use an ephemeral native runner with the toolchain below. `runner-kit.sh`
-checks `OC_BLOOD_KIT` or `~/.local/share/openchamber-build/linux-ARCH-v2`,
+checks `OC_BLOOD_KIT` or `~/.local/share/openchamber-build/linux-ARCH-v3`,
 where `ARCH` is `x64` or `arm64`. Supply `SHA256SUMS`, `blood/pkgs`, `sdk`
 and `sysroot/usr` with libraries under `lib/x86_64-linux-gnu` or
 `lib/aarch64-linux-gnu`. The host needs `/usr/bin/node` 24 for the installed
-server, npm, Go 1.27, Blood 0.0.23 and Bun 1.4.5 on PATH.
+server, npm, Go 1.27, Blood 0.0.29 and Bun 1.4.5 on PATH.
 
 On hosted Ubuntu, set `OPENCHAMBER_LINUX_X64_KIT_URL` and
 `OPENCHAMBER_LINUX_X64_KIT_SHA256` or their `ARM64` equivalents to an HTTPS
@@ -180,7 +180,7 @@ are required to validate this target.
 ### Assemble the arm64 runner kit on Ubuntu 24.04 x64
 
 Use Ubuntu Clang and Clang++ 18.1.3, `dpkg-deb`, `readelf`, `curl`,
-`unzip` and GNU tar. Pass the verified v2 offline inputs below. The builder
+`unzip` and GNU tar. Pass the verified v3 offline inputs below. The builder
 uses only `blood/pkgs` with receipts and the architecture-independent voice
 sources and data. It checks their manifests and downloads the toolchains,
 Sherpa and Ubuntu packages in `arm64-kit.lock`. The cross compiler uses
@@ -188,12 +188,12 @@ a temporary libc and C++ sysroot. The runner receives the native Git and
 sodium development prefix and the four ARM voice libraries.
 
 ```bash
-kit="$HOME/.local/share/openchamber-build/linux-arm64-v2"
+kit="$HOME/.local/share/openchamber-build/linux-arm64-v3"
 bash packages/server-blood/distribution/arm64-kit.sh "$inputs" "$kit"
 set -o pipefail
 LC_ALL=C tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-  --mode='u+rwX,go-rwx' -C "$kit" -cf - . | gzip -n > linux-arm64-v2.tar.gz
-sha256sum linux-arm64-v2.tar.gz
+  --mode='u+rwX,go-rwx' -C "$kit" -cf - . | gzip -n > linux-arm64-v3.tar.gz
+sha256sum linux-arm64-v3.tar.gz
 ```
 
 The cross-built SDK pin for `OPENCHAMBER_LINUX_ARM64_VOICE_SHA256` is
@@ -201,7 +201,7 @@ The cross-built SDK pin for `OPENCHAMBER_LINUX_ARM64_VOICE_SHA256` is
 Run the release checks on native Ubuntu 24.04 arm64 before distribution.
 The host still supplies the build tools below, OpenSSL 3, ICU and SQLite
 development files, zlib, `libgssapi-krb5-2` and `libpcre2-8-0`. Blood
-0.0.23 requires a Graviton2 or Raspberry Pi 5 class processor or newer.
+0.0.29 requires a Graviton2 or Raspberry Pi 5 class processor or newer.
 For lock updates, verify Ubuntu Noble and Noble Updates `InRelease` with
 the Ubuntu archive keyring and match package SHA256 entries in the signed
 indexes. Match the Sherpa tarball to the SHA512 in `bun.lock`. Use the
@@ -242,7 +242,7 @@ The interactive Electron dev launcher still needs the web workspace.
 No `.git`, `.blood`, `node_modules`, prior
 `dist` or OpenCode installation is required. Build as an unprivileged user
 with a writable `/tmp/opencode` and only loopback networking. The tested
-Linux x86_64 toolchain is Blood 0.0.23 with its standard library, Clang
+Linux x86_64 toolchain is Blood 0.0.29 with its standard library, Clang
 18.1.3, GCC/G++ 13.3, Go 1.27 with cgo, Node 24.22.3 and Bun 1.4.5.
 `build.sh` stops at once if `bun` on PATH is another version, because
 `build.sh` ships that executable as `libexec/owner-bun`.
@@ -258,7 +258,7 @@ to its absolute path. All input paths must be absolute.
 
 ```bash
 set -eu
-inputs="$HOME/.local/share/openchamber-build/linux-x64-v2"
+inputs="$HOME/.local/share/openchamber-build/linux-x64-v3"
 export OC_BLOOD_PACKAGES="$inputs/blood/pkgs"
 export OC_VOICE_SOURCE="$inputs/voice"
 if [[ -d "$inputs/sysroot/usr" ]]; then export OC_NATIVE_PREFIX="$inputs/sysroot/usr"; fi
@@ -540,9 +540,9 @@ bash distribution/with-stage.sh --cache /tmp/opencode/my-build-cache --toolchain
 ```
 
 `build.sh` then keeps the Blood store of `server.main` there and compiles in
-`/tmp/opencode/oc-dist.cached`. The fixed path matters. Blood ties a store to one
-checkout, and from another path it only warns and builds the sources at the old
-one. The build stops if the store belongs to a different path.
+`/tmp/opencode/oc-dist.cached`. The fixed path keeps the staged source and
+store together. Blood compares content, so a copied store is valid from
+another path.
 
 One build can use a cache at a time. Parallel builds need separate directories.
 Compilers, the pinned dependency list and system headers and libraries select the
