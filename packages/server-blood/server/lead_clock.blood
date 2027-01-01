@@ -29,6 +29,11 @@ priv fn lead_clock_event(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     told
 }
 
+// What ended while nobody listened is looked at as soon as OpenCode answers again.
+priv fn lead_recover(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) {
+    queue.with_mutex { mut q => q.team_due = 0; q.squad_due = 0; q.hurry = true }
+}
+
 priv fn lead_clock_load(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> bool
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
     pages.with_mutex { mut p => p.lead_time.loading() }
@@ -48,6 +53,7 @@ priv fn lead_clock_load(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     }
     if !pages.with_mutex({ mut p => p.lead_time.has_leads() }) {
         pages.with_mutex { mut p => p.lead_time.restore([],Map.new(),now) }
+        lead_recover(queue)
         return true
     }
     let active = dispatch_active(config) ?? return false
@@ -66,6 +72,7 @@ priv fn lead_clock_load(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     pages.with_mutex { mut p => p.lead_time.restore(ids,waiting,machine_time()) }
     lead_clock_jobs(config,pages)
     lead_replies_tick(config,queue)
+    lead_recover(queue)
     true
 }
 

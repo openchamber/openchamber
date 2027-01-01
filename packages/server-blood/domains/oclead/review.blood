@@ -110,6 +110,17 @@ priv fn json_row(db: ocorchestrator.Db, sql: str, args: Vec<ocorchestrator.Value
     if found.is_empty() { .Null } else { parsed(string_cell(found[0],0)?) }
 }
 
+// The same numbers as JavaScript writes them: 0 and not 0.0.
+priv fn whole(v: std.json.Value) -> std.json.Value {
+    let out: std.json.Value = parsed("{}")
+    for key in ["tokens","cost","missing","own"] {
+        let value = field(v,key)
+        if value.as_f64() is .Some(n) && n >= 0.0 && n < 9000000000000000.0 && n.to_u64().to_f64() == n { value = number(n.to_u64()) }
+        out = put(out,key,value)
+    }
+    out
+}
+
 // How the interval went in numbers, and the longest waits with their first reason.
 priv fn review_window(db: ocorchestrator.Db, owner: str, through: u64, end: u64, mut starts: Vec<std.json.Value>) -> std.json.Value
     needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
@@ -290,7 +301,7 @@ pub fn review_context(db: ocorchestrator.Db, s: Scope, brief: str, session: std.
     picture.push("id",.Str(board_id.clone()))
     picture.push("at",number(board.at))
     picture.push("text",.Str(ends_of(board_text(board,[],"",""),6000)))
-    picture.push("spend",board.spend.clone())
+    picture.push("spend",whole(board.spend))
     let shown = picture.finish()
     let excess = units(review_prompt(interval,activity,earlier,goal,shown,notes,partial,open,[starts.clone(),decisions.clone(),questions.clone(),replies.clone(),scoped.clone(),reports.clone()])).to_i64() - 48000
     for i in 0..scoped.len() {
@@ -312,7 +323,7 @@ pub fn review_context(db: ocorchestrator.Db, s: Scope, brief: str, session: std.
     let known: Vec<str> = []
     for list in [reports.clone(),scoped.clone(),starts.clone()] { for row in list { if !known.contains(text(row,"id")) { known.push(text(row,"id")) } } }
     known.push(board_id.clone())
-    for list in [questions.clone(),replies.clone(),decisions.clone()] { for row in list { known.push(text(row,"id")) } }
+    for list in [questions.clone(),replies.clone(),decisions.clone()] { for row in list { if !known.contains(text(row,"id")) { known.push(text(row,"id")) } } }
     let sources: Vec<std.json.Value> = [parsed("{\"id\":${quoted(board_id)},\"kind\":\"board\"}")]
     for (list,kind,key) in [(questions.clone(),"question","question"),(replies.clone(),"reply","text"),(scoped.clone(),"squad","goal")] {
         for row in list { sources.push(parsed("{\"id\":${quoted(text(row,"id"))},\"kind\":\"$kind\",\"text\":${quoted(text(row,key))}}")) }

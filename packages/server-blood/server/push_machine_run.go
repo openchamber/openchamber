@@ -7,12 +7,35 @@ import (
 	"crypto/elliptic"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 )
 
 const commandOutput = 1 << 20
+
+// ssh runs programs of the person, such as a ProxyCommand. They must not see the
+// passwords and tokens of this server, nor load its libraries.
+func machineEnvironment(own []string) []string {
+	var env []string
+	library := ""
+	for _, line := range own {
+		name, value, _ := strings.Cut(line, "=")
+		upper := strings.ToUpper(name)
+		if upper == "OPENCHAMBER_LOCAL_LIBRARY_PATH" {
+			library = value
+		}
+		if strings.HasPrefix(upper, "OPENCHAMBER_") || upper == "OPENCODE_JWT_SECRET" || upper == "LD_LIBRARY_PATH" {
+			continue
+		}
+		env = append(env, line)
+	}
+	if library != "" {
+		env = append(env, "LD_LIBRARY_PATH="+library)
+	}
+	return env
+}
 
 // One command on a machine over ssh, for adding it.
 func machineRun(in relayFrame) ([]byte, error) {
@@ -27,6 +50,7 @@ func machineRun(in relayFrame) ([]byte, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ssh", ask.Args...)
 	hideMachineCommand(cmd)
+	cmd.Env = machineEnvironment(os.Environ())
 	// A shared ssh connection stays behind and keeps the pipes open.
 	cmd.WaitDelay = time.Second
 	out, said := &cutText{}, &cutText{}

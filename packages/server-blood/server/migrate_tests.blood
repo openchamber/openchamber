@@ -3,7 +3,7 @@ namespace server
 priv fn mfield(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
 
 priv fn mread(path: str) -> std.json.Value needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read_text(path) catch { _ => return .Null }
+    let raw = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => return .Null, std.Malformed { .. } => return .Null }
     std.json.Value.parse(raw) ?? .Null
 }
 

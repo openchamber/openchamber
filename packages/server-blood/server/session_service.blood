@@ -562,6 +562,8 @@ priv fn service_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync
     }
     let base = "/api/session/${service_part(id)}"
     if !routed {
+        // A chat that is gone is told apart before anything is written to it.
+        let _ = service_session(config, id)?
         let model = ControlSelection { provider: choice.model.provider.clone(), model: choice.model.id.clone(), agent: "", variant: choice.variant.clone() }
         let _ = service_call(config, "$base/model", .Some("{\"model\":${control_model(model).encode()}}"))?
         if !choice.agent.is_empty() { let _ = service_call(config, "$base/agent", .Some("{\"agent\":${std.json.encode(choice.agent)}}"))? }
@@ -924,7 +926,7 @@ priv fn service_inherit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     }
     let patch = service_links(metadata)
     if patch.len() == 0 { return }
-    service_mark(config, pages, id, std.json.Value.parse("{\"openchamber\":${patch.encode()}}") ?? .Null) catch { ServiceStop { .. } => {} }
+    service_mark(config, pages, id, std.json.Value.parse("{\"openchamber\":${patch.encode()}}") ?? .Null) catch { ServiceStop { .. } => { return } }
 }
 
 priv fn service_rows(config: Access, id: str) -> Vec<(str, str)> needs { http.Client, std.sys.Clock } fails { ServiceStop } {
@@ -984,7 +986,7 @@ priv fn service_pins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
         if next.is_empty() || held.contains(next) { continue }
         out.push(fork_replace(fork_replace(pin, "id", .Str(next)), "sessionID", .Str(id.clone())))
     }
-    service_mark(config, pages, id, std.json.Value.parse("{\"openchamber\":{\"context_obligatory_messages\":${std.json.encode(out)}}}") ?? .Null) catch { ServiceStop { .. } => {} }
+    service_mark(config, pages, id, std.json.Value.parse("{\"openchamber\":{\"context_obligatory_messages\":${std.json.encode(out)}}}") ?? .Null) catch { ServiceStop { .. } => { return } }
 }
 
 // An archived chat comes back when someone writes to it, with its subsessions.
