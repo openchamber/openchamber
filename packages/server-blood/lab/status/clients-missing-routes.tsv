@@ -2,8 +2,6 @@ method	path	what a person notices
 DELETE	/api/config/external-opencode-plugin/global-config	Прибрати міст для зовнішнього OpenCode не виходить
 POST	/api/config/external-opencode-plugin/global-config	Увімкнути міст для зовнішнього OpenCode не виходить
 DELETE	/api/debug/location	Перезавантаження теки в OpenCode після змін не спрацьовує
-PUT	/api/environment	Зберегти змінні середовища для всіх проєктів не виходить
-GET	/api/environment/claude-sign-in	Не видно, чи збережені змінні впливають на вхід Claude
 GET	/api/experimental/blob/{}/content	Частина зображень з історії не завантажується
 GET	/api/experimental/flag	Вбудовані вікна MCP не дізнаються, чи вони ввімкнені
 GET	/api/experimental/generate/video/{}	Стан створюваного відео не оновлюється

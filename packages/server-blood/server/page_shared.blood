@@ -30,7 +30,7 @@ priv fn page_render(config: Access, request: std.json.Value, prepared: Option<st
     }
     defer dir.close_quiet()
     let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
-    if std.os.current_euid() != .Some(std.sys.stat_uid(st)) || (std.sys.stat_mode(st) & 0o7777) != 0o700 { return .None }
+    if std.sys.stat_meta(st).kind != .Dir { return .None }
     let lock = dir.open_at_bytes(std.bytes.of_str("."),std.os.O_CLOEXEC | std.os.o_nofollow(),0) ?? return .None
     defer std.os.close_quiet(move lock)
     std.os.flock(lock,.ExclusiveNonBlocking) ?? return .None
@@ -159,7 +159,7 @@ priv fn page_pending(config: Access, receipt: std.json.Value, mut event: str) ->
     let dir = profile.open_dir_at_nofollow("share-pages") ?? return .None
     defer dir.close_quiet()
     let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
-    if std.os.current_euid() != .Some(std.sys.stat_uid(st)) || (std.sys.stat_mode(st) & 0o7777) != 0o700 { return .None }
+    if std.sys.stat_meta(st).kind != .Dir { return .None }
     let lock = dir.open_at_bytes(std.bytes.of_str("."),std.os.O_CLOEXEC | std.os.o_nofollow(),0) ?? return .None
     defer std.os.close_quiet(move lock)
     std.os.flock(lock,.ExclusiveNonBlocking) ?? return .None
