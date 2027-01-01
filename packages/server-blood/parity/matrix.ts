@@ -135,6 +135,7 @@ const shards = await Promise.all(stands.map(async (stand, shard) => {
       dirty = false;
     }
     let result: Awaited<ReturnType<Pair['step']>>;
+    const began = performance.now();
     try {
       result = await pair.step(call);
     } catch (error) {
@@ -144,6 +145,8 @@ const shards = await Promise.all(stands.map(async (stand, shard) => {
       continue;
     }
     compared += 1;
+    const took = Math.round(performance.now() - began);
+    if (took > 3000) console.error(`slow ${took} ms: ${call.method} ${call.target} ${call.auth} ${call.frame ?? 'plain'}`);
     const [old, now] = result.seen as [Seen, Seen];
     for (const diff of result.diffs) {
       lines.push(lineOf(call, old, now, diff));

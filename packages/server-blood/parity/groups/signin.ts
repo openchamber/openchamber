@@ -42,7 +42,10 @@ export const signin: Group = {
       return content;
     }
     if (file === 'ui-passkeys.json' && content && typeof content === 'object' && !Array.isArray(content)) {
-      return { ...content, userID: '<passkey user>', passwordBinding: '<binding>' };
+      // A passkey added a moment ago has no customLabel, and the next read gives it null. Both mean no name.
+      const rows = (content as { passkeys?: unknown }).passkeys;
+      const passkeyRows = Array.isArray(rows) ? { passkeys: rows.map((row) => (row && typeof row === 'object' ? { customLabel: null, ...row } : row)) } : {};
+      return { ...content, ...passkeyRows, userID: '<passkey user>', passwordBinding: '<binding>' };
     }
     if (file === 'client-pairing-sessions.json' && content && typeof content === 'object' && !Array.isArray(content)) {
       const rows = (content as { sessions?: unknown }).sessions;

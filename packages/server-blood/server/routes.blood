@@ -904,11 +904,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                     return http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required"))
                 }
             }
-            if req.header("authorization") is .Some(auth) && auth.starts_with("Bearer oc_client_") &&
+            if req.method() != .Options && req.header("authorization") is .Some(auth) && auth.starts_with("Bearer oc_client_") &&
                 (key_read(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "") || relayed(req, config)) {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 // A live cookie wins, and then nobody looked at the key.
                 if losing_credential(fields, scope, current, _meta.route_id, false) != "authorization" && scope_state.scope is .Local && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
+                    settle_credentials(mut fields, scope, current, _meta.route_id, scope_state.tunnel_session)
                     if config.desktop_channel { restore_device(fields, scope, mut current) }
                     else { restore_device(fields, config, mut current) }
                 }
