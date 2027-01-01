@@ -4,6 +4,8 @@ namespace server
 // It asks on a listener of its own, so that nothing else of this server answers there.
 
 priv const EXT_CALL_MAX: u64 = 6200000
+// A longer body sent in pieces is taken this far, so that it is refused in our words.
+priv const EXT_CALL_TAKEN: u64 = 25165824
 priv const EXT_CALL: u32 = 1
 priv const EXT_TITLE_MAX: u64 = 120
 
@@ -25,11 +27,11 @@ priv fn ext_call_bearer(req: http.Request) -> str {
 
 priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange needs { occrypt.Crypto, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(http.Method.Post, "/service/call", 1, ext_plan(EXT_CALL_MAX + 65536))?
-        b.add(http.Method.Post, "/notifications/outbound", 2, ext_plan(EXT_CALL_MAX + 65536))?
+        b.add(http.Method.Post, "/service/call", 1, ext_plan(EXT_CALL_TAKEN))?
+        b.add(http.Method.Post, "/notifications/outbound", 2, ext_plan(EXT_CALL_TAKEN))?
         b.add(http.Method.Get, "/api/*path", 3, ext_plan(0))?
-        b.add(http.Method.Post, "/source-control/outbound", 5, ext_plan(EXT_CALL_MAX + 65536))?
-        b.add(http.Method.Post, "/tracker/outbound", 6, ext_plan(EXT_CALL_MAX + 65536))?
+        b.add(http.Method.Post, "/source-control/outbound", 5, ext_plan(EXT_CALL_TAKEN))?
+        b.add(http.Method.Post, "/tracker/outbound", 6, ext_plan(EXT_CALL_TAKEN))?
     }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         if (std.text.from_utf8_slice(req.path()) ?? "").starts_with("/api/") { return if ext_read_refusal(pages, req) is .Some(reply) { .Reply(reply) } else { .Proceed } }
@@ -164,7 +166,7 @@ priv fn ext_own(config: Access, method: str, path: str, body: Option<std.json.Va
         sent = .Some(ext_bytes(value.encode()))
     }
     if !folder.is_empty() { headers.push(("x-opencode-directory", service_part(folder))) }
-    match ext_fetch(ExtFetch { url: "http://127.0.0.1:${config.port}$path", method: method.clone(), headers, body: sent, timeout_ms, limit: 50331648 }, || false) {
+    match ext_fetch(ExtFetch { url: "${own_url(config)}$path", method: method.clone(), headers, body: sent, timeout_ms, limit: 50331648 }, || false) {
         .Ok(got) => .Some((got.status, std.json.Value.parse_bytes(got.body.clone()) ?? .Null)),
         .Err(_) => .None,
     }

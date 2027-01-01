@@ -182,9 +182,12 @@ Run the checkout binary or `bin/openchamber-server --port 0` from an
 unpacked release with the profile and project below.
 
 Port 0 (the default) asks the OS for a free port. Read the bound URL from stderr.
-The listener defaults to IPv4 loopback. Docker publishing and explicit desktop
-LAN access require a private persistent profile, UI authentication and network
-access under machine policy. Desktop accepts a nonblank saved password. Only
+The listener defaults to IPv4 loopback. `--host`, `--hostname`, `--lan` and
+`OPENCHAMBER_HOST` accept a name, an IPv4 or an IPv6 address in the foreground,
+in the background and in a saved startup service. Without a UI password any
+other address than loopback needs `OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true`.
+Machine policy can forbid it. Docker publishing and explicit desktop LAN access
+follow the same rule. Desktop accepts a nonblank saved password. Only
 the current desktop window can save LAN or password changes, which take effect
 after restart. HTTP LAN browsers use an IPv4 address and the bound port. When
 Fetch Metadata is absent, session requests need the matching Origin or a

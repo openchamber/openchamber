@@ -28,6 +28,10 @@ export type Step = {
   // What a socket sends, and how long its answers are collected.
   say?: Json[];
   listen?: number;
+  // Folders `look` leaves out whose temporary files are listed after this step.
+  left?: string[];
+  // Requests of other people that stay open while this step is asked. Nobody reads their answers.
+  crowd?: { times: number; step: Step };
 };
 export type Scene = {
   id: string;

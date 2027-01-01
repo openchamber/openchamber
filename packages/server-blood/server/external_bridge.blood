@@ -273,7 +273,7 @@ priv fn bridge_write(config: Access, name: str, failover: bool, given: Vec<str> 
     out.push("version", .from_u64(1))
     out.push("pid", .from_u64(pid))
     out.push("instance", if instance.is_empty() { .Null } else { .Str(instance) })
-    out.push("url", .Str("http://127.0.0.1:${config.port}/api/openchamber/agent-tool"))
+    out.push("url", .Str("${own_url(config)}/api/openchamber/agent-tool"))
     out.push("token", .Str(config.limit_token.clone()))
     out.push("failoverEnabled", .Bool(failover))
     out.push("tools", bridge_tools(config, doc))

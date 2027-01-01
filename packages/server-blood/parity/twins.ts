@@ -10,7 +10,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { scenes as base } from './twins-scenes.ts';
 import { stores } from './twins-stores.ts';
-const scenes = [...base, ...stores];
+import { workflows } from './twins-workflows.ts';
+const scenes = [...base, ...stores, ...workflows];
 
 process.umask(0o077);
 const [checkout = '', blood = '', out = '', ...rest] = process.argv.slice(2);

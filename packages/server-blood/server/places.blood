@@ -27,7 +27,7 @@ priv fn place_take(mut durable: Durable) -> ProfileWriter
         let taken: Result<ProfileWriter, std.os.Errno> = try durable_lock(mut durable, if place_lives(durable.profile.path, durable.place) { 1 } else { 20 })
         match move taken {
             .Ok(holder) => {
-                if at > 1 && private_directory(place_root(durable.profile.path, durable.place)).path.is_empty() {
+                if at > 1 && durable_pin(place_root(durable.profile.path, durable.place)).path.is_empty() {
                     ocdirlock.make_private(holder.dir, durable.place[0..durable.place.len() - 1]) catch {
                         std.os.Errno { code } => { writer_close(move holder); fail std.os.Errno { code } },
                     }

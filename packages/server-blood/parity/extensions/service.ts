@@ -158,4 +158,38 @@ export const service = (): Scene[] => [
       get('/api/guests'),
     ],
   },
+  {
+    id: 'service callback of any length',
+    files: fullSeed(),
+    steps: [
+      approve('full', GRANTS),
+      ...[6_200_000, 6_200_001, 9_000_000].map((size) => post('/api/guests/full/service/request', { method: 'GET', path: `/callback-big?size=${size}` })),
+    ],
+  },
+  {
+    // More requests wait for an answer than the server has places for work.
+    id: 'long answers leave room for others',
+    files: seeds(['busy', 'quick', 'later'].map((id) => ({ id, options: { name: id, service: true } }))),
+    steps: [
+      approve('busy', ['service']), approve('quick', ['service']), approve('later', ['service']),
+      post('/api/guests/busy/service/request', { method: 'GET', path: '/state' }),
+      post('/api/guests/quick/service/request', { method: 'GET', path: '/state' }, { crowd: { times: 40, step: post('/api/guests/busy/service/request', { method: 'GET', path: '/hang' }) } }),
+      post('/api/guests/quick/service/request', { method: 'GET', path: '/state' }, { crowd: { times: 40, step: send('POST', '/api/guests/busy/service/transfer', { bytes: transferFrame({ method: 'GET', path: '/hang', responseType: 'bytes' }) }) } }),
+      post('/api/guests/later/service/request', { method: 'GET', path: '/state' }),
+      send('POST', '/api/guests/later/service/transfer', { bytes: transferFrame({ method: 'GET', path: '/state', responseType: 'bytes' }) }),
+      get('/api/guests'),
+    ],
+  },
+  {
+    // A panel asks for its next picture all the time, and a still picture takes the service as long as it likes.
+    id: 'many open panels leave room for others',
+    files: withFiles(seeds([...Array.from({ length: 26 }, (_, n) => ({ id: `p${n + 1}`, options: { name: 'Panel', service: true, surface: true }, extra: { grants: ['service'] } })), { id: 'nimble', options: { name: 'nimble', service: true } }]), { 'tmp/still': 'yes' }),
+    steps: [
+      approve('nimble', ['service']),
+      ...Array.from({ length: 26 }, (_, n) => approve(`p${n + 1}`, ['service'])),
+      get('/api/guests', { crowd: { times: 26, step: send('WS', '/api/guests/p{{n}}/surface/ws?viewer=c') }, settle: 6000 }),
+      post('/api/guests/nimble/service/request', { method: 'GET', path: '/state' }),
+      post('/api/guests/p3/service/request', { method: 'GET', path: '/state' }),
+    ],
+  },
 ];
