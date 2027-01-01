@@ -39,10 +39,8 @@ priv fn task_target(config: Access, project: str, session: str, archived_too: bo
     let held = archive_kept(config, session) is .Some(at) && !at.is_null()
     if held && !archived_too { fail task_refused(409, "Scheduled target is archived") }
     let row = service_session(config, session) catch {
-        ServiceStop { status, message, code, .. } => {
-            if code == "SessionNotFoundError" || code == "NotFoundError" { fail task_refused(404, "Scheduled target not found") }
-            fail ServiceStop { status: 0, message, code }
-        },
+        // Also a chat that is gone: web did not recognise that answer and passed its text on.
+        ServiceStop { message, code, .. } => fail ServiceStop { status: 0, message, code },
     }
     let id = field_text(row, "id")
     if id.is_empty() { fail task_refused(404, "Scheduled target not found") }

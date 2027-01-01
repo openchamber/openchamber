@@ -117,15 +117,15 @@ priv fn task_raw(config: Access, project: str) -> std.json.Value needs { std.sys
     std.json.object().finish()
 }
 
-priv fn task_rules(id: str, touch: bool) -> octasks.Rules needs { std.sys.Fs, std.sys.Clock } {
-    octasks.Rules { zone: managed_clock_zone(), now: machine_time(), id: id.clone(), touch }
+priv fn task_rules(config: Access, id: str, touch: bool) -> octasks.Rules needs { std.sys.Fs, std.sys.Clock } {
+    octasks.Rules { zone: task_zone(config), now: machine_time(), id: id.clone(), touch }
 }
 
 priv fn task_load(config: Access, project: str) -> TaskFile needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let out = TaskFile { raw: task_raw(config, project)?, tasks: [], stored: Map.new() }
     for row in octasks.rows(queue_value(out.raw, "scheduledTasks")) {
         let fresh = if octasks.text(row, "id").is_empty() { memory_uuid() } else { "" }
-        if (try octasks.normalize(row, .Null, task_rules(fresh, false))) is .Ok(task) {
+        if (try octasks.normalize(row, .Null, task_rules(config, fresh, false))) is .Ok(task) {
             out.stored.insert(octasks.text(task, "id"), row.clone())
             out.tasks.push(task)
         }
@@ -260,7 +260,7 @@ priv fn task_upsert(config: Access, project: str, given: std.json.Value, how: Ta
     let input = given.clone()
     octasks.set(mut input, "loopFile", octasks.get(old, "loopFile"))
     octasks.within_limits(input) catch { octasks.Invalid { message } => fail task_fault(message) }
-    let task = octasks.normalize(input, old, task_rules(memory_uuid(), true)) catch { octasks.Invalid { message } => fail task_fault(message) }
+    let task = octasks.normalize(input, old, task_rules(config, memory_uuid(), true)) catch { octasks.Invalid { message } => fail task_fault(message) }
     if guard(old) is .Some(stop) { fail stop.clone() }
     octasks.set(mut task, "state", octasks.keep_state(task, old, how.consumed))
     let devices = task_devices(config)
@@ -338,7 +338,7 @@ priv fn task_reconcile(config: Access, project: str, loops: Vec<octasks.LoopEntr
     let ids: Vec<str> = []
     for _ in 0..loops.len() { ids.push(memory_uuid()) }
     let devices = task_devices(config)
-    let result = octasks.adopt(file.tasks, loops, octasks.get(file.raw, "loopApprovals"), devices, managed_clock_zone(), machine_time(), ids)
+    let result = octasks.adopt(file.tasks, loops, octasks.get(file.raw, "loopApprovals"), devices, task_zone(config), machine_time(), ids)
     let gone: Vec<str> = []
     for task in file.tasks {
         if !octasks.text(task, "loopFile").is_empty() || !devices.synced(task) { continue }
@@ -415,4 +415,15 @@ priv fn task_cleanup_change(config: Access, project: str, session: str, decide: 
     octasks.set(mut doc, "scheduledWorktreeCleanups", if rows.is_empty() { .Null } else { octasks.list(rows) })
     task_write_raw(config, project, doc)?
     true
+}
+
+/// The zone of this computer. TZ comes before the system's setting.
+priv fn task_zone(config: Access) -> str needs { std.sys.Fs } {
+    for entry in config.shell_env {
+        if entry.name != "TZ" { continue }
+        let zone = entry.value.trim()
+        if zone.starts_with(":") { zone = zone[1..zone.len()].clone() }
+        if zone == "UTC" || ocschedule.known_zone(zone) { return ocschedule.zone_name(zone) }
+    }
+    managed_clock_zone()
 }

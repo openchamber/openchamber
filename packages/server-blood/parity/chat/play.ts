@@ -119,6 +119,10 @@ export class Names {
     return `<${kind} ${count}>`;
   }
   text(value: string): string {
+    // Random names of worktrees and their branches, and which process ran a task.
+    if (this.timeline) value = value
+      .replace(/(?<=\/worktree\/[0-9a-f]{40}\/|\bopenchamber\/)[a-z]+-[a-z]+(-\d+)?\b/g, (all) => this.name('tree', all))
+      .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>');
     return value
       .replace(/\b(local|repository):[a-z0-9]{1,40}\.(\d+)\b/g, '$1:<run>.$2')
       .replace(new RegExp(`(?<![\\w-])${HOST}(?![\\w-])`, 'g'), '<this computer>')
@@ -145,6 +149,7 @@ export class Names {
       // Random names a workflow webhook is known by.
       : this.timeline && typeof item === 'string' && /^(secret|ref|deliveryKey|hookId)$/.test(key) && /^[\w-]{16,64}$/.test(item) ? this.name(key === 'hookId' ? 'hook' : key, item)
       : this.timeline && key === 'id' && typeof item === 'string' && this.seen.has(item) ? this.name('id', item)
+      : this.timeline && (key === 'directoryIdentity' || ((key === 'pid' || key === 'ownerPID') && typeof item === 'number')) ? `<${key}>`
       // How much SQLite keeps in its log depends on when it last folded it in.
       : key === 'sizeBytes' && typeof item === 'number' && item > 0 ? '<size>' : this.value(item)]));
     return value;

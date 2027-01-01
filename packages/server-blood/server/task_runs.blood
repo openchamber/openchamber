@@ -42,9 +42,9 @@ priv fn task_message(stop: ServiceStop) -> str {
 
 priv fn task_nullable(text: str) -> std.json.Value { if text.is_empty() { .Null } else { .Str(text.clone()) } }
 
-priv fn task_title(task: std.json.Value, now: u64) -> str needs { std.sys.Fs } {
+priv fn task_title(config: Access, task: std.json.Value, now: u64) -> str needs { std.sys.Fs } {
     let zone = octasks.text(octasks.get(task, "schedule"), "timezone")
-    let stamp = ocschedule.stamp(if zone.is_empty() { managed_clock_zone() } else { zone }, now)
+    let stamp = ocschedule.stamp(if zone.is_empty() { task_zone(config) } else { zone }, now)
     let name = octasks.text(task, "name")
     if name.is_empty() { name = "Scheduled task" }
     "${octasks.clip(name, 103)} $stamp"
@@ -278,7 +278,7 @@ priv fn task_fresh(config: Access, meta: http.RequestMeta, pages: std.sync.Share
         let auto = service_auto(choice.model)
         if !auto { task_agent_ready(scope, choice.agent)? }
         let input = std.json.object()
-        input.push("title", .Str(task_title(task, started)))
+        input.push("title", .Str(task_title(config, task, started)))
         input.push("location", octasks.fields([("directory", .Str(place.clone()))]))
         input.push("metadata", std.json.Value.parse("{\"openchamber\":{\"kind\":\"scheduled\"}}") ?? .Null)
         if !choice.model.provider.is_empty() && !choice.model.id.is_empty() && !auto {

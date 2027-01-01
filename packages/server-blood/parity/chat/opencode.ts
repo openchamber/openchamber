@@ -158,8 +158,10 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
         const told = typeof body.id === 'string' ? body.id : messageID;
         const { id: _id, delivery: _way, resume: _resume, ...payload } = body;
         const message: Message = { id: messageID, type: 'user', text: '', ...payload, time: { created: now() } } as Message;
-        if ([...listOf(id), ...inbox.get(id) ?? []].some((entry) => entry.id === messageID)) return answer(200, { data: { id: told, sessionID: id } });
+        if ([...listOf(id), ...inbox.get(id) ?? []].some((entry) => entry.id === messageID)) return what !== 'prompt' ? answer(204) : answer(200, { data: { id: told, sessionID: id } });
         admit(id, message, payload);
+        // The client of OpenCode takes only an empty answer for these two.
+        if (what !== 'prompt') return answer(204);
         return answer(200, { data: { id: told, sessionID: id, type: 'user', data: payload, delivery: body.delivery ?? 'steer', timeCreated: now() } });
       }
       case 'synthetic': {

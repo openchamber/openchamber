@@ -422,7 +422,10 @@ priv fn task_request(req: http.Request, meta: http.RequestMeta, config: Access, 
             for key in ["task", "busy"] { octasks.set(mut out, key, octasks.get(about, key)) }
             return task_answer(stop.status, out)
         }
-        task_answer(200, octasks.patch(octasks.fields([("ok", .Bool(true))]), run))
+        let out = std.json.object()
+        out.push("ok", .Bool(true))
+        if run is .Object { keys, values } { for i in 0..keys.len() { out.push(keys[i], values[i]) } }
+        task_answer(200, out.finish())
     }
 }
 
@@ -576,4 +579,26 @@ priv fn task_lanes(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<s
         for _ in 0..TASK_SWEEPS { tasks.push_linear(fork { task_lane(config, env, pages, queue, sweep, true) }) }
         tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
     }
+}
+
+/// The refusal of an address whose project or task ID is blank. The router
+/// leaves such addresses to the proxy.
+priv fn task_blank(method: http.Method, path: str) -> Option<http.Response> {
+    let parts = path.split("/")
+    if parts.len() < 5 || parts[1] != "api" || parts[2] != "projects" || parts[4] != "scheduled-tasks" { return .None }
+    let last = parts[parts.len() - 1]
+    let fits = match parts.len() {
+        5 => method == .Get || method == .Put,
+        6 => method == .Delete,
+        7 => last == "run" && method == .Post || last == "loop-file" && (method == .Patch || method == .Delete) || parts[5] == "targets" && last == "eligible" && method == .Post,
+        _ => false,
+    }
+    if !fits { return .None }
+    for (at, name) in [(3u64, "projectId"), (5u64, "taskId")] {
+        if at >= parts.len() { continue }
+        let plain = ""
+        std.enc.push_percent_decode(mut plain, parts[at]) ?? return .None
+        if octasks.trim(plain).is_empty() { return .Some(problem(400, "$name is required")) }
+    }
+    .None
 }

@@ -567,7 +567,6 @@ priv fn managed_clock_zone() -> str needs { std.sys.Fs } {
     let path = std.sys.Fs.resolve("/etc/localtime") ?? ""
     let prefix = "/usr/share/zoneinfo/"
     let zone = if path.starts_with(prefix) { path[prefix.len()..path.len()].clone() } else { "UTC" }
-    // The names web gave these zones.
-    match zone { "Etc/UTC" | "Etc/UCT" | "UCT" | "Etc/Zulu" | "Zulu" | "Etc/Universal" | "Universal" | "Etc/GMT" | "GMT" => "UTC", _ => zone }
+    ocschedule.zone_name(zone)
 }
 

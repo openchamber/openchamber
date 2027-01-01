@@ -43,9 +43,10 @@ export const scenes: Scene[] = [
   scene('zone-of-the-computer', [save('Daily', { kind: 'daily', times: ['12:15'] }), save('Cron', { kind: 'cron', cron: '15 12 * * *' }), all], { env: { TZ: 'Europe/Kyiv' } }),
   scene('fires-once', [soon, save('Daily', daily()), status, fires, status, end('Done.', 'ses_stub00000001'), all, wait(3000), { restart: 'stop' }, all, wait(3000), all]),
   scene('missed-while-stopped', [save('Daily', daily()), save('Once', once()), save('Cron', cron('15 10 * * *')), { restart: 'stop', clock: '2026-03-02T10:20:10Z' }, all, wait(4000), all, status]),
-  scene('due-right-after-start', [save('Daily', daily()), save('Once', once('10:15')), { restart: 'kill', clock: '2026-03-02T10:14:42Z' }, fires, fires, wait(1500), all]),
+  scene('due-right-after-start', [save('Daily', daily()), { restart: 'kill', clock: '2026-03-02T10:14:42Z' }, fires, wait(1500), all]),
+  scene('once-due-right-after-start', [save('Once', once('10:15')), { restart: 'kill', clock: '2026-03-02T10:14:42Z' }, fires, wait(1500), all]),
   // Half an hour of sleep, and the timer finds out within a minute.
-  scene('computer-slept', [at('2026-03-02T10:14:10Z'), save('Daily', daily()), at('2026-03-02T10:44:10Z'), sent('POST /api/session/[^/]+/prompt', 70_000), wait(1500), all]),
+  scene('computer-slept', [at('2026-03-02T10:14:10Z'), save('Daily', daily()), at('2026-03-02T10:44:03Z'), sent('POST /api/session/[^/]+/prompt', 70_000), wait(1500), all]),
   scene('once-is-used-up', [soon, save('Once', once()), fires, end('Done.', 'ses_stub00000001'), all, { method: 'PUT', path: base, body: { task: { id: '{{once}}', name: 'Once', enabled: true, schedule: once(), execution } } }, { method: 'PUT', path: base, body: { task: { id: '{{once}}', name: 'Once', enabled: true, schedule: once('10:40'), execution } } }, all]),
   scene('run-now', [save('Daily', daily('18:00')), run('daily'), sent('/prompt'), all, run('daily'), end('Done.', 'ses_stub00000001'), { method: 'PUT', path: base, body: { task: { id: '{{daily}}', name: 'Daily', enabled: false, schedule: daily('18:00'), execution } } }, run('daily'), all, status]),
   scene('run-while-running', [save('Daily', daily('18:00')), { opencode: { do: 'answer', match: 'POST .*/prompt', delay: 2500, times: 1 } }, { ...run('daily'), later: 'first' }, sent('/prompt'), status, run('daily'), remove('daily'), { answer: 'first' }, all, status]),

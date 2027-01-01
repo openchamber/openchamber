@@ -946,6 +946,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if update_route(req.route_id) { return update_admit(req, fields, config, valid) }
+    if valid && task_blank(req.method(), path) is .Some(answer) { return .Reply(move answer) }
     if req.rejected_blank_tail == 177 && valid { return .Reply(json(400, r#"{"error":"delete"}"#)) }
     if ((req.route_id >= 42 && req.route_id <= 45 && req.route_id != 43) || req.route_id == 167) && valid && !authorized(fields, config.token) {
         return .Reply(problem(403, "Owner access required"))
