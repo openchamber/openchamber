@@ -60,7 +60,7 @@ priv fn local_occurrence(root: str, c: ClockRun, id: str, kind: str, args: str, 
     -> Reply needs { std.sys.Fs } {
     if c.index >= 10 || !token(c.name,"name",64) || c.source == "" || units(c.source) > 100000 ||
         c.fingerprint != std.enc.hex_32(std.crypto.sha256(c.source)) ||
-        !c.directory.starts_with("/") || c.directory.contains("\0") { return error(403,"Invalid local workflow occurrence") }
+        !ocdirlock.rooted(c.directory) || c.directory.contains("\0") { return error(403,"Invalid local workflow occurrence") }
     let dir = private_dir(root) ?? return error(503,"Missing workflow journal")
     let key = hash("${c.directory}\0${c.name}")
     let trigger = "{\"kind\":\"$kind\",\"index\":${c.index},\"key\":\"$key\"}"

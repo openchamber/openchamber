@@ -145,10 +145,7 @@ priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocfo
 priv fn forge_run(name: str, args: Vec<str>, extra: Vec<(str, str)>, ms: u64) -> ocforge.Ran
     needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let missing = ocforge.Ran { code: -1, err: "spawn $name ENOENT" }
-    let program = ""
-    for folder in (std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":") {
-        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/$name") ?? false) { program = "$folder/$name"; break }
-    }
+    let program = path_program(std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin", name)
     if program.is_empty() { return missing }
     let cmd = std.sys.command(program)
     let env: Vec<str> = []

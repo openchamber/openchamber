@@ -1,5 +1,12 @@
 namespace ocsnippetsync
 
+priv fn rooted_path(path: str) -> bool {
+    if std.os.target() is .Windows {
+        return path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\')
+    }
+    path.starts_with("/")
+}
+
 @derive(std.Eq)
 pub struct Binding {
     pub profile: str
@@ -35,7 +42,7 @@ pub enum Delivery {
 priv fn active(owner: Binding, live: Live) -> bool {
     live.account_sync && live.snippets && owner == live.binding &&
         owner.generation != 0 && !owner.account.trim().is_empty() &&
-        owner.profile.starts_with("/") && owner.config.starts_with("/")
+        rooted_path(owner.profile) && rooted_path(owner.config)
 }
 
 pub fn receive(status: u64, global_snippets_changed: bool, owner: Binding, live: Live) -> Option<Notice> {

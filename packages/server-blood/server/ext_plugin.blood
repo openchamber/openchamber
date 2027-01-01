@@ -89,8 +89,8 @@ priv fn ext_real(path: str) -> Option<str> needs { std.sys.Fs } { if std.sys.Fs.
 
 // Node's path.resolve(root, name).
 priv fn ext_under(root: str, name: str) -> str {
-    let path = std.path.normalize(if name.starts_with("/") { name.clone() } else { "$root/$name" })
-    if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path }
+    let path = ocdirlock.joined(root, ocdirlock.wire(name))
+    if path.len() > 1 && path.ends_with("/") && !(std.os.target() is .Windows && path.len() == 3 && path.byte(1) == ':') { path[0..path.len() - 1].clone() } else { path }
 }
 
 // The folder of a plugin inside its package, empty when it is not one.

@@ -80,9 +80,9 @@ pub fn disk_skills(p: SkillPaths) -> Vec<Skill> needs { std.sys.Fs } {
         }
     }
     for path in skill_paths(p.files) ?? [] {
-        let full = if path.starts_with("~/") { "${p.home}/${path[2..path.len()]}" } else if path.starts_with("/") { path.clone() }
-            else { "${if p.files.directory.is_empty() { p.cwd.clone() } else { p.files.directory.clone() }}/$path" }
-        roots.push((std.path.normalize(full), "project", "opencode"))
+        let full = if path.starts_with("~/") { "${p.home}/${path[2..path.len()]}" } else if rooted_path(path) { wire_path(path) }
+            else { "${if p.files.directory.is_empty() { p.cwd.clone() } else { p.files.directory.clone() }}/${wire_path(path)}" }
+        roots.push((std.path.normalize(wire_path(full)), "project", "opencode"))
     }
     let stores: Vec<str> = if p.cache.is_empty() { [] } else { ["${p.cache}/opencode/skills"] }
     for base in [".cache", "Library/Caches"] { stores.push("${p.home}/$base/opencode/skills") }

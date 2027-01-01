@@ -44,10 +44,10 @@ priv fn ext_folders(config: Access, value: std.json.Value) -> Option<Vec<str>> {
     for i in 0..value.len() {
         let raw = occonfig.js_trim((value.at(i) ?? .Null).as_str()?)
         if raw.is_empty() || occonfig.js_length(raw) > 512 || raw.contains("\0") { return .None }
-        let full = ocext.expand_home(raw, gh_home(config))
-        if !full.starts_with("/") { return .None }
-        let path = std.path.normalize(full)
-        if path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+        let full = ocdirlock.wire(ocext.expand_home(raw, gh_home(config)))
+        if !ocdirlock.rooted(full) { return .None }
+        let path = ocdirlock.normalized(full)
+        if path.len() > 1 && path.ends_with("/") && !(std.os.target() is .Windows && path.len() == 3 && path.byte(1) == ':') { path = path[0..path.len() - 1].clone() }
         if !out.contains(path) { out.push(path) }
     }
     .Some(out)
@@ -208,7 +208,7 @@ priv fn ext_install(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 
 priv fn ext_install_path(place: ocext.Place, pages: std.sync.Shared<std.sync.Mutex<Pages>>, path: str, wanted: ocext.Wanted) -> http.Response
     needs { ocext.Host, std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    if !path.starts_with("/") { return ext_installed(pages, .Some(ocext.failed("invalid-path"))) }
+    if !ocdirlock.rooted(path) { return ext_installed(pages, .Some(ocext.failed("invalid-path"))) }
     let missing: Option<ocext.Installed> = .Some(ocext.failed("not-found"))
     let .Some(st) = ocext.stat_of(path) else { return ext_installed(pages, missing) }
     if st.kind == .File && std.text.ascii_lower_str(path).ends_with(".zip") {

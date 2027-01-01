@@ -1,5 +1,12 @@
 namespace ocext
 
+priv fn rooted_path(path: str) -> bool {
+    if std.os.target() is .Windows {
+        return path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\')
+    }
+    path.starts_with("/")
+}
+
 // What the extension files need from the running server.
 pub shareable service Host {
     // The lock files the old server takes. Empty when another owner keeps it longer than `wait_ms`.
@@ -107,7 +114,7 @@ pub fn icon_ref(parts: Vec<str>) -> bool {
 pub fn reserved_id(id: str) -> bool { id.starts_with("openchamber-builtin-") }
 
 pub fn package_root(raw: str) -> Option<str> needs { std.sys.Fs } {
-    if !raw.starts_with("/") || raw.contains("\0") { return .None }
+    if !rooted_path(raw) || raw.contains("\0") { return .None }
     let root = real(raw)?
     if is_dir(root) { .Some(root) } else { .None }
 }

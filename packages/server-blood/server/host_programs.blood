@@ -20,6 +20,18 @@ priv fn git_home() -> str needs { std.sys.Env } {
     if set.is_empty() { host_home() } else { set }
 }
 
+// The first program of this name on a PATH. Windows starts only .exe and .com without a shell.
+priv fn path_program(path: str, name: str) -> str needs { std.sys.Fs } {
+    let windows = std.os.target() is .Windows
+    let names: Vec<str> = if windows { ["$name.exe", "$name.com"] } else { [name.clone()] }
+    for entry in path.split(if windows { ";" } else { ":" }) {
+        let folder = if windows { entry.replace("\"", "") } else { entry.clone() }
+        if !ocdirlock.rooted(folder) { continue }
+        for file in names { if std.sys.Fs.exists("$folder/$file") ?? false { return "$folder/$file" } }
+    }
+    ""
+}
+
 // The folders Git is looked for in, in the order of web's getGitBinary: the
 // person's choice, their PATH, then the folders of an ordinary installation.
 // A program is never taken out of the folder a command runs in.

@@ -35,7 +35,19 @@ priv fn skipped_folder(name: str) -> bool {
     }
 }
 
+priv fn rooted_path(path: str) -> bool {
+    if std.os.target() is .Windows {
+        return path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\')
+    }
+    path.starts_with("/")
+}
+
 priv fn resolved(base: str, path: str) -> str {
+    if std.os.target() is .Windows {
+        let named = path.replace("\\", "/")
+        if rooted_path(named) { return std.path.normalize_in(.Windows, named).replace("\\", "/") }
+        return std.path.normalize_in(.Windows, "$base/$named").replace("\\", "/")
+    }
     std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(base, path) })
 }
 
