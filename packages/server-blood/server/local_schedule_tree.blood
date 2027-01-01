@@ -48,14 +48,17 @@ priv fn loop_tree_stamp(config:Access,run:str,path:str) -> Option<str> needs { s
     if !loop_tree_leaf(run) || !valid_profile(config) { return .None }
     let origin = loop_tree_origin(config)?
     let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
-    if origin.root != config.root || path != "${config.profile.path}/worktrees/$key/schedule-$run" ||
+    if origin.root != config.root || !path.ends_with("/schedule-$run") ||
         resolved_path(path) != path || refusal(config,config.root,false).is_some() { return .None }
     let source = refs_stamp(origin)
     if source.is_empty() { return .None }
     let runtime = if config.managed { "managed" } else if config.external_core { "external" } else { "local:${config.upstream}" }
     let profile = config.profile
     let owner = std.enc.hex_32(std.crypto.sha256("${profile.path}:${profile.dev}:${profile.inode}:$runtime:$source"))
-    let marker = "${profile.path}/worktrees-$key.json.${std.enc.hex_32(std.crypto.sha256(path))}.owner"
+    let state = tree_state(config)
+    if state.is_empty() { return .None }
+    // Written only by loop_tree_create, so it also proves where the checkout may be.
+    let marker = "$state/$key.json.${std.enc.hex_32(std.crypto.sha256(path))}.owner"
     let rows = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { ocworktrees.registry(config.root) ?? return .None }
     for row in rows.rows {
         if row.path != path { continue }
@@ -159,14 +162,14 @@ priv fn loop_tree_claim(view:LocalSchedule,id:str) -> std.json.Value {
 // A restart after Git created the directory but before the scheduler saved
 // its identity must still find the marker. Never infer ownership from a name.
 priv fn loop_tree_plan(mut project:ocschedule.Project,config:Access,task:std.json.Value,entry:Creation)
-    needs { std.sys.Fs,std.os.Libc } {
+    needs { std.sys.Fs,std.os.Libc,ocrepo.Native } {
     if !queue_flag(task,"runInWorktree") { return }
     let origin = loop_tree_origin(config) ?? return
-    let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
+    let root = tree_worktree_root(config,origin) ?? return
     let branch = "schedule-${entry.run}"
     let record = squad_fields([("run",.Str(entry.run.clone())),("owner",.Str(config.profile.path.clone())),
         ("root",.Str(config.root.clone())),("task",.Str(entry.task.clone())),("branch",.Str(branch.clone())),
-        ("directory",.Str("${config.profile.path}/worktrees/$key/$branch"))])
+        ("directory",.Str("$root/$branch"))])
     project.config = lead_merge(project.config,squad_fields([("nativeScheduleTrees",squad_fields([(entry.run.clone(),record)]))]))
 }
 

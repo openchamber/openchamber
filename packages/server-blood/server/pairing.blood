@@ -57,9 +57,10 @@ priv fn key_admission(req: http.Request, scope: Access, mut current: BrowserSess
         first = admission(req, scope, current, false, state)
         current.machine = false
     }
-    // Whatever rule turned it away, the old server named the real reason.
-    if first is .Reply(answer) && (answer.status == 401 || answer.status == 403) && answer.header("x-oc-frame").is_none() &&
-        machine_transit(req) && hub(req, scope).is_some() { return .Reply(transit()) }
+    // Whatever rule turned it away, the old server named the real reason. And it
+    // never let a machine name a third one, whatever the address does with the folder.
+    let passes = if first is .Reply(answer) { (answer.status == 401 || answer.status == 403) && answer.header("x-oc-frame").is_none() } else { true }
+    if passes && machine_transit(req) && hub(req, scope).is_some() { return .Reply(transit()) }
     move first
 }
 

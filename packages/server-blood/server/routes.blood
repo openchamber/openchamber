@@ -888,6 +888,9 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             p.diagnostic_routes.insert(_meta.request_id,(http.method_name(req.method()),label.clone()))
             p.admission.closed
         }) { return .Reply(problem(503, "Server stopping")) }
+        if _meta.route_id == 404 && !helper_peer(config, route_peer(pages, _meta.conn_id)) {
+            return .Reply(http.Response { status: 403, content_type: "", headers: "Cache-Control: no-store\r\n", body: .Empty })
+        }
         // A cookie expiring just after admission must still produce a browser
         // ticket with its deadline, never a lifetime-unlimited client ticket.
         let key: Option<UrlPass> = .None
@@ -900,6 +903,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         let started = std.sys.Clock.now()
         let stale = key_stale(req, config)
+        key_passed(req, config)
         let verdict = session.with { mut current =>
             current.stale = stale
             defer current.stale = false
