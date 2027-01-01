@@ -1,124 +1,89 @@
 namespace ocproviderconfig
 
-pub struct Layer {
-    /// Empty when the layer does not exist for this request.
-    pub path: str = ""
-    pub doc: std.json.Value = .Null
-    pub invalid: bool = false
-    pub read_only: bool = false
-}
+// Port of providers.ts: where a provider is defined, and how its entry is
+// saved, switched off and removed.
 
-pub struct Snapshot {
-    pub id: str
-    pub user: Layer
-    pub overlay: Layer = Layer {}
-    pub project: Layer = Layer {}
-    pub custom: Layer = Layer {}
-    /// Other files OpenCode merges for this checkout.
-    pub extra: Vec<Layer> = []
-    /// A merged file exists where the host has no authority to read it.
-    pub blocked: bool = false
-}
+/// What the route answers when an entry cannot be saved.
+pub struct Refusal { pub status: u16, pub message: str }
 
-pub struct Change { pub path: str, pub doc: std.json.Value }
+priv fn refused(message: str) -> Refusal { Refusal { status: 400, message: message.clone() } }
 
-pub struct Plan {
-    pub status: u16 = 200
-    pub body: str
-    pub changes: Vec<Change> = []
-}
+// A broken file, a file that cannot be written.
+priv fn broken(message: str) -> Refusal { Refusal { status: 500, message: message.clone() } }
 
-priv fn failure(status: u16, message: str, code: str = "") -> Plan {
-    let body = put(.Null, "error", .Str(message.clone()))
-    if !code.is_empty() { body = put(body, "code", .Str(code.clone())) }
-    Plan { status, body: body.encode() }
-}
-
-priv fn secret_failure() -> Plan {
-    failure(409, "This provider keeps a key, header value or password in its configuration. Change it in the OpenCode config file.", "provider_secret_fields")
-}
-
-priv fn priority(s: Snapshot) -> Vec<Layer> {
-    [s.custom.clone(), s.project.clone(), s.overlay.clone(), s.user.clone()]
-}
-
-priv fn section(doc: std.json.Value, id: str) -> str {
-    for k in ["providers", "provider"] { if get(doc, k).is_object() && has(get(doc, k), id) { return k.clone() } }
-    ""
+priv fn priority(layers: occonfig.Layers) -> Vec<occonfig.Layer> {
+    [layers.custom.clone(), layers.project.clone(), layers.other.clone(), layers.user.clone()]
 }
 
 priv fn entry(doc: std.json.Value, id: str) -> std.json.Value {
-    let key = section(doc, id)
-    if key.is_empty() { .Null } else { get(get(doc, key), id) }
+    if occonfig.read_entry(doc, "providers", id) is .Some(found) { found.value.clone() } else { .Null }
 }
 
-priv fn without(doc: std.json.Value, id: str, key: str) -> std.json.Value {
-    let group = get(doc, key)
-    if !group.is_object() || !has(group, id) { return doc.clone() }
-    let rest = drop(group, id)
-    if rest.len() == 0 { drop(doc, key) } else { put(doc, key, rest) }
+priv fn defined(doc: std.json.Value, id: str) -> bool { occonfig.read_entry(doc, "providers", id).is_some() }
+
+priv fn user_layer(layers: occonfig.Layers, id: str) -> occonfig.Layer {
+    if !layers.other.path.is_empty() && defined(layers.other.config, id) { layers.other.clone() } else { layers.user.clone() }
 }
 
-priv fn holds_secret(doc: std.json.Value, id: str) -> bool {
-    secrets(get(get(doc, "providers"), id)) || secrets(get(get(doc, "provider"), id))
+// Two layers may be one file. Every reader takes the custom one first.
+priv fn same_file(layers: occonfig.Layers, path: str) -> occonfig.Layer {
+    for layer in priority(layers) { if layer.path == path { return layer.clone() } }
+    layers.user.clone()
 }
 
-priv fn unwritable(layer: Layer) -> Option<Plan> {
-    if layer.invalid {
-        return .Some(failure(500, "OpenCode configuration at ${layer.path} contains invalid JSONC and cannot be loaded safely"))
-    }
-    if layer.read_only { return .Some(failure(500, "OpenCode configuration at ${layer.path} is read-only")) }
-    .None
-}
-
-priv fn allowed(doc: std.json.Value, id: str) -> std.json.Value {
-    let old = get(doc, "disabled_providers")
+/// The providers the user turned off.
+pub fn disabled(paths: occonfig.Paths) -> std.json.Value needs { std.sys.Fs } fails { occonfig.Failure } {
+    let layers = occonfig.read_layers(paths)?
+    let stored = get(same_file(layers, layers.user.path).config, "disabled_providers")
     let items: Vec<std.json.Value> = []
-    for i in 0..old.len() {
-        let item = old.at(i) ?? .Null
-        if item.as_str() != .Some(id.clone()) { items.push(item) }
+    for i in 0..stored.len() {
+        let item = stored.at(i) ?? .Null
+        if !(item.as_str() ?? "").is_empty() { items.push(item) }
     }
     list(items)
 }
 
-pub fn toggle(s: Snapshot, disabled: std.json.Value) -> Plan {
-    let .Some(off) = disabled.as_bool() else { return failure(400, "disabled must be true or false") }
-    if !provider_id(s.id) { return failure(400, "Invalid provider ID") }
-    if unwritable(s.user).is_some() { return failure(500, "Failed to update disabled providers") }
-    let old = get(s.user.doc, "disabled_providers")
-    let next = if old.is_array() { allowed(s.user.doc, s.id) } else { list([]) }
+priv fn others(stored: std.json.Value, id: str) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    if stored.is_array() {
+        for i in 0..stored.len() {
+            let item = stored.at(i) ?? .Null
+            if item.as_str() != .Some(id.clone()) { items.push(item) }
+        }
+    }
+    list(items)
+}
+
+/// Turns a provider off or on and returns the list after it.
+pub fn toggle(paths: occonfig.Paths, id: str, off: bool) -> std.json.Value needs { std.sys.Fs, std.os.Libc } fails { Refusal } {
+    if !provider_id(id) { fail refused("Invalid provider ID") }
+    let layers = occonfig.read_layers(paths) catch { occonfig.Failure { message, .. } => fail broken(message) }
+    let doc = same_file(layers, layers.user.path).config
+    let next = others(get(doc, "disabled_providers"), id)
     if off {
         let items: Vec<std.json.Value> = []
         for i in 0..next.len() { items.push(next.at(i) ?? .Null) }
-        items.push(.Str(s.id.clone()))
+        items.push(.Str(id.clone()))
         next = list(items)
     }
-    let doc = if next.len() == 0 { drop(s.user.doc, "disabled_providers") } else { put(s.user.doc, "disabled_providers", next) }
-    let body = std.json.object()
-    body.push("providers", next)
-    body.push("success", .Bool(true))
-    body.push("message", .Str("Provider updated."))
-    Plan { body: body.finish().encode(), changes: [Change { path: s.user.path.clone(), doc }] }
+    let changed = if next.len() == 0 { drop(doc, "disabled_providers") } else { put(doc, "disabled_providers", next) }
+    occonfig.write_config(layers.user.path, changed) catch { occonfig.Failure { message, .. } => fail broken(message) }
+    next
 }
 
-priv fn user_layer(s: Snapshot) -> Layer {
-    if !s.overlay.path.is_empty() && !section(s.overlay.doc, s.id).is_empty() { s.overlay.clone() } else { s.user.clone() }
-}
-
-priv fn place(layer: Layer, id: str) -> std.json.Value {
+priv fn place(layer: occonfig.Layer, id: str) -> std.json.Value {
     let out = std.json.object()
-    out.push("exists", .Bool(!section(layer.doc, id).is_empty()))
+    out.push("exists", .Bool(defined(layer.config, id)))
     out.push("path", if layer.path.is_empty() { .Null } else { .Str(layer.path.clone()) })
     out.finish()
 }
 
-priv fn inherited(s: Snapshot) -> std.json.Value {
+priv fn inherited(layers: occonfig.Layers, id: str) -> std.json.Value {
     let owned = false
-    for layer in priority(s) {
-        let key = section(layer.doc, s.id)
-        if key.is_empty() { continue }
+    for layer in priority(layers) {
+        if !defined(layer.config, id) { continue }
         if owned && !layer.path.is_empty() {
-            let canonical = text(entry(layer.doc, s.id), "canonical")
+            let canonical = text(provider_entity(entry(layer.config, id)), "canonical")
             if !canonical.is_empty() { return put(put(.Null, "provider", .Str(canonical)), "path", .Str(layer.path.clone())) }
         }
         owned = true
@@ -126,42 +91,32 @@ priv fn inherited(s: Snapshot) -> std.json.Value {
     .Null
 }
 
-priv fn places(s: Snapshot) -> std.json.Value {
-    let sources = std.json.object()
-    sources.push("user", place(user_layer(s), s.id))
-    sources.push("project", place(s.project, s.id))
-    sources.push("custom", place(s.custom, s.id))
-    sources.finish()
+/// Where a provider is defined. Another machine learns that, but not how.
+pub struct Source {
+    pub places: std.json.Value
+    pub config: std.json.Value = .Null
+    pub inherited: std.json.Value
 }
 
-/// The view a paired computer reads: where the provider is defined, never how.
-pub fn machine_source(s: Snapshot, editable: bool) -> Plan {
-    let body = std.json.object()
-    body.push("providerId", .Str(s.id.clone()))
-    body.push("sources", put(places(s), "editableLabels", .Bool(editable)))
-    body.push("config", .Null)
-    body.push("inheritedCanonical", inherited(s))
-    Plan { body: body.finish().encode() }
-}
-
-/// `auth` is absent because the host cannot see the credential store.
-pub fn source(s: Snapshot) -> Plan {
+pub fn source(paths: occonfig.Paths, id: str) -> Source needs { std.sys.Fs } fails { occonfig.Failure } {
+    let layers = occonfig.read_layers(paths)?
     let config: std.json.Value = .Null
-    let hidden = false
-    for layer in priority(s) {
-        if section(layer.doc, s.id).is_empty() { continue }
-        let raw = entry(layer.doc, s.id)
-        hidden = secrets(raw)
-        config = visible(provider_entity(raw))
+    for layer in priority(layers) {
+        if !defined(layer.config, id) { continue }
+        config = provider_entity(entry(layer.config, id))
+        let settings = get(config, "settings")
+        if has(settings, "apiKey") {
+            settings = drop(settings, "apiKey")
+            config = if settings.len() == 0 { drop(config, "settings") } else { put(config, "settings", settings) }
+        }
         break
     }
-    let body = std.json.object()
-    body.push("providerId", .Str(s.id.clone()))
-    body.push("sources", places(s))
-    body.push("config", config)
-    body.push("inheritedCanonical", inherited(s))
-    if hidden { body.push("secretFieldsHidden", .Bool(true)) }
-    Plan { body: body.finish().encode() }
+    let places = std.json.object()
+    places.push("auth", put(.Null, "exists", .Bool(false)))
+    places.push("user", place(same_file(layers, user_layer(layers, id).path), id))
+    places.push("project", place(layers.project, id))
+    places.push("custom", place(layers.custom, id))
+    Source { places: places.finish(), config, inherited: inherited(layers, id) }
 }
 
 priv fn renamed(stored: std.json.Value, models: std.json.Value) -> std.json.Value {
@@ -212,7 +167,7 @@ priv fn merged_model(old: std.json.Value, next: std.json.Value, image: bool, swi
     }
     if has(next, "limit") {
         let limit = merge(get(old, "limit"), get(next, "limit"))
-        for k in ["context", "output"] { if get(limit, k).is_null() { limit = drop(limit, k) } }
+        for k in ["context", "output"] { if has(get(next, "limit"), k) && get(get(next, "limit"), k).is_null() { limit = drop(limit, k) } }
         row = if limit.len() == 0 { drop(row, "limit") } else { put(row, "limit", limit) }
     }
     if has(next, "capabilities") {
@@ -240,122 +195,160 @@ priv fn unknown_modality(id: str, old: std.json.Value, next: std.json.Value) -> 
     ""
 }
 
-/// Set `credential` only when the caller states that a credential is stored.
-pub fn save(s: Snapshot, config: std.json.Value, scope: str, credential: bool) -> Plan {
-    if s.id.is_empty() { return failure(400, "Provider ID is required") }
-    if !config.is_object() { return failure(400, "Provider config is required") }
-    let target = match scope {
-        "user" => user_layer(s),
-        "project" => s.project.clone(),
-        "custom" => s.custom.clone(),
-        _ => return failure(400, "Invalid scope"),
-    }
-    if scope == "project" && target.path.is_empty() { return failure(400, "Working directory is required") }
-    if target.path.is_empty() { return failure(500, "Custom config path (OPENCODE_CONFIG) is not set") }
-    let legacy = section(target.doc, s.id) == "provider"
-    let raw = entry(target.doc, s.id)
-    let checked = check(s, config, text(provider_entity(raw), "package"), credential)
-    if !checked.error.is_empty() { return failure(400, checked.error) }
-    if !checked.credentials {
-        return failure(503, "Stored credentials cannot be checked here. Name an environment variable for the key.", "credential_check_unavailable")
-    }
-    if secrets(config) {
-        return failure(403, "Keys, passwords and header values cannot be saved through provider settings. Use an environment variable.", "provider_secret_refused")
-    }
-    if unwritable(target) is .Some(bad) { return bad }
-    if holds_secret(target.doc, s.id) { return secret_failure() }
-    let next = checked.config
+pub struct Saved { pub path: str, pub config: std.json.Value }
+
+// The entry to write for a checked config.
+priv fn merged_entry(raw: std.json.Value, legacy: bool, next: std.json.Value) -> std.json.Value fails { Refusal } {
     let stored = renamed(raw, get(next, "models"))
     let old = provider_entity(stored)
     let was = text(old, "package")
     let now = text(next, "package")
-    let rows = std.json.object()
+    let rows = empty()
     for id in keys(get(next, "models")) {
         let model = get(get(next, "models"), id)
         let before = get(get(old, "models"), id)
         let bad = unknown_modality(id, before, model)
-        if !bad.is_empty() { return failure(400, bad) }
-        rows.push(id, merged_model(before, model, image_capable(now), image_capable(was) && anthropic(now)))
+        if !bad.is_empty() { fail refused(bad) }
+        rows = put(rows, id, merged_model(before, model, image_capable(now), image_capable(was) && anthropic(now)))
     }
     let settings = merge(get(old, "settings"), get(next, "settings"))
     if get(settings, "tls").is_null() { settings = drop(settings, "tls") }
-    let all = put(put(merge(old, next), "settings", settings), "models", rows.finish())
+    let all = put(put(merge(old, next), "settings", settings), "models", rows)
     for k in ["headers", "env"] { if !has(next, k) { all = drop(all, k) } }
     let result = provider_entity(all)
     if !legacy { result = restore(stored, result) }
     if has(all, "discovery") && get(all, "discovery").is_null() { result = drop(result, "discovery") }
-    let native = get(target.doc, "providers")
-    let doc = put(target.doc, "providers", put(if native.is_object() { native } else { empty() }, s.id, result))
-    doc = without(doc, s.id, "provider")
-    if get(doc, "disabled_providers").is_array() { doc = put(doc, "disabled_providers", allowed(doc, s.id)) }
-    let changes: Vec<Change> = [Change { path: target.path.clone(), doc }]
-    if target.path == s.overlay.path && get(s.user.doc, "disabled_providers").is_array() {
-        let left = allowed(s.user.doc, s.id)
-        if left.len() != get(s.user.doc, "disabled_providers").len() {
-            if unwritable(s.user) is .Some(bad) { return bad }
-            changes.push(Change { path: s.user.path.clone(), doc: put(s.user.doc, "disabled_providers", left) })
+    result
+}
+
+/// Saves a provider. `written` runs right before the file changes.
+pub fn save(paths: occonfig.Paths, id: str, config: std.json.Value, scope: str, credential: bool,
+    written: std.json.Value -> bool) -> Saved needs { std.sys.Fs, std.os.Libc } fails { Refusal } {
+    let layers = occonfig.read_layers(paths) catch { occonfig.Failure { message, .. } => fail broken(message) }
+    let path = match scope {
+        "user" => user_layer(layers, id).path,
+        "project" => {
+            if paths.directory.is_empty() { fail Refusal { status: 500, message: "Working directory is required for project scope" } }
+            layers.project.path
+        },
+        _ => {
+            if layers.custom.path.is_empty() { fail Refusal { status: 500, message: "Custom config path (OPENCODE_CONFIG) is not set" } }
+            layers.custom.path
+        },
+    }
+    let doc = same_file(layers, path).config
+    let found = occonfig.read_entry(doc, "providers", id) ?? occonfig.Found {}
+    let checked = check(layers, id, config, text(provider_entity(found.value), "package"), credential)
+    if !checked.error.is_empty() { fail refused(checked.error) }
+    let result = merged_entry(found.value, found.legacy, checked.config)?
+    let next = occonfig.write_entry(doc, "providers", id, result)
+    if get(next, "disabled_providers").is_array() { next = put(next, "disabled_providers", others(get(next, "disabled_providers"), id)) }
+    if !written(result) { fail Refusal { status: 500, message: "The provider was not saved" } }
+    occonfig.write_config(path, next) catch { occonfig.Failure { message, .. } => fail broken(message) }
+    let off = get(layers.user.config, "disabled_providers")
+    if path == layers.other.path && off.is_array() {
+        let left = others(off, id)
+        if left.len() != off.len() {
+            occonfig.write_config(layers.user.path, put(layers.user.config, "disabled_providers", left)) catch {
+                occonfig.Failure { message, .. } => fail broken(message),
+            }
         }
     }
-    let body = std.json.object()
-    body.push("success", .Bool(true))
-    body.push("message", .Str("Provider ${s.id} saved."))
-    body.push("providerId", .Str(s.id.clone()))
-    body.push("path", .Str(target.path.clone()))
-    body.push("config", result)
-    Plan { body: body.finish().encode(), changes: move changes }
+    Saved { path, config: result }
 }
 
-/// `.None` means the configuration could not be read or is read-only.
-priv fn removable(s: Snapshot) -> Option<bool> {
-    if s.blocked { return .None }
-    for layer in s.extra { if layer.invalid || !section(layer.doc, s.id).is_empty() { return .None } }
+/// The entry after every file is merged, as it is stored. Fails on a broken file.
+pub fn stored_entry(paths: occonfig.Paths, id: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { occonfig.Failure } {
+    for layer in priority(occonfig.read_layers(paths)?) { occonfig.sound(layer)? }
+    if occonfig.read_entry(occonfig.merged_config(paths)?, "providers", id) is .Some(found) { .Some(found.value.clone()) } else { .None }
+}
+
+/// Every file OpenCode merges for these paths, lowest first. A repeated path stays.
+pub fn source_files(paths: occonfig.Paths) -> Vec<str> needs { std.sys.Fs } {
+    let result: Vec<str> = ["${paths.config}/opencode.json", "${paths.config}/opencode.jsonc"]
+    if !paths.custom.is_empty() { result.push(paths.custom.clone()) }
+    for path in occonfig.folder_files(paths) { result.push(path.clone()) }
+    result
+}
+
+/// Whether the provider can be removed. Fails when a file cannot be read or is read-only.
+pub fn removable(paths: occonfig.Paths, id: str) -> bool needs { std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    let layers = occonfig.read_layers(paths)?
+    let known = priority(layers)
+    for path in source_files(paths) {
+        let ours = false
+        for layer in known { if layer.path == path { ours = true } }
+        if ours { continue }
+        let layer = occonfig.read_layer(path)?
+        if !layer.broken.is_empty() || defined(layer.config, id) {
+            fail occonfig.Failure { message: "Provider has an additional configuration source" }
+        }
+    }
     let found = false
-    for layer in priority(s) {
+    for layer in known {
         if layer.path.is_empty() { continue }
-        if layer.invalid { return .None }
-        if section(layer.doc, s.id).is_empty() { continue }
-        if layer.read_only { return .None }
+        occonfig.sound(layer)?
+        if !defined(layer.config, id) { continue }
+        occonfig.refuse_read_only(layer.path)?
         found = true
     }
-    .Some(found)
+    found
 }
 
-pub fn removal_check(s: Snapshot) -> Plan {
-    let .Some(found) = removable(s) else {
-        return failure(409, "The provider configuration could not be read or is read-only.")
-    }
-    Plan { body: put(.Null, "removable", .Bool(found)).encode() }
+priv fn remove_one(paths: occonfig.Paths, id: str, scope: str) -> bool needs { std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    let layers = occonfig.read_layers(paths)?
+    let path = match scope { "project" => layers.project.path, "custom" => layers.custom.path, _ => user_layer(layers, id).path }
+    if path.is_empty() { return false }
+    let .Some(next) = occonfig.delete_entry(same_file(layers, path).config, "providers", id) else { return false }
+    occonfig.write_config(path, next)?
+    true
 }
 
-pub fn remove(s: Snapshot, scope: str, checkout: bool) -> Plan {
-    let layers: Vec<Layer> = match scope {
-        "auth" => return failure(409, "OpenCode 2 stores provider credentials itself. Disconnect the provider in Settings, which asks OpenCode to remove it.", "PROVIDER_CREDENTIAL_OWNED_BY_OPENCODE"),
-        "user" => [user_layer(s)],
-        "project" => [s.project.clone()],
-        "custom" => [s.custom.clone()],
-        "machine" => {
-            // Machine-wide removal also deletes accounts.
-            if !checkout { return failure(503, "The credential store is unavailable.") }
-            if removable(s) != .Some(true) || section(s.project.doc, s.id).is_empty() {
-                return failure(409, "No removable configuration in the selected checkout.")
-            }
-            [s.project.clone()]
-        },
-        "all" => [s.overlay.clone(), s.user.clone(), s.project.clone(), s.custom.clone()],
-        _ => return failure(400, "Invalid scope"),
+/// Removes the entry of one scope, or every entry for `all`.
+pub fn remove(paths: occonfig.Paths, id: str, scope: str) -> bool needs { std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    if scope != "all" { return remove_one(paths, id, scope)? }
+    let removed = false
+    while remove_one(paths, id, "user")? { removed = true }
+    if !paths.directory.is_empty() && remove_one(paths, id, "project")? { removed = true }
+    if remove_one(paths, id, "custom")? { removed = true }
+    removed
+}
+
+/// One stored entry and the file and section it was in, kept to put it back.
+pub struct Original { path: str, section: str, value: std.json.Value }
+
+pub fn originals(files: Vec<str>, id: str) -> Vec<Original> needs { std.sys.Fs } fails { occonfig.Failure } {
+    let result: Vec<Original> = []
+    let seen: Vec<str> = []
+    for path in files {
+        if seen.contains(path) { continue }
+        seen.push(path.clone())
+        let layer = occonfig.read_layer(path)?
+        occonfig.sound(layer)?
+        for section in ["providers", "provider"] {
+            let group = get(layer.config, section)
+            if group.is_object() && has(group, id) { result.push(Original { path: path.clone(), section: section.clone(), value: get(group, id) }) }
+        }
     }
-    let changes: Vec<Change> = []
-    for layer in layers {
-        if layer.path.is_empty() || section(layer.doc, s.id).is_empty() { continue }
-        let seen = false
-        for change in changes { if change.path == layer.path { seen = true } }
-        if seen { continue }
-        if unwritable(layer).is_some() { return failure(500, "Failed to write OpenCode configuration") }
-        if holds_secret(layer.doc, s.id) { return secret_failure() }
-        changes.push(Change { path: layer.path.clone(), doc: without(without(layer.doc, s.id, "providers"), s.id, "provider") })
+    result
+}
+
+pub fn restore_originals(rows: Vec<Original>, id: str) needs { std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    for row in rows {
+        let layer = occonfig.read_layer(row.path)?
+        if !layer.broken.is_empty() || defined(layer.config, id) { continue }
+        let group = get(layer.config, row.section)
+        if has(layer.config, row.section) && !group.is_object() { continue }
+        occonfig.write_config(row.path, put(layer.config, row.section, put(if group.is_object() { group } else { empty() }, id, row.value)))?
     }
-    if changes.is_empty() {
-        return Plan { body: r#"{"success":true,"removed":false,"requiresReload":false,"message":"Provider was not connected"}"# }
+}
+
+/// Whether one of these files defines the provider. Fails on a broken file.
+pub fn defined_in(files: Vec<str>, id: str) -> bool needs { std.sys.Fs } fails { occonfig.Failure } {
+    for path in files {
+        let layer = occonfig.read_layer(path)?
+        occonfig.sound(layer)?
+        if defined(layer.config, id) { return true }
     }
-    Plan { body: r#"{"success":true,"removed":true,"message":"Provider disconnected successfully."}"#, changes: move changes }
+    false
 }

@@ -112,12 +112,12 @@ priv fn entity_request(req: http.Request, config: Access, order: (str, str) -> O
     let paths = config_paths(found.config, found.named)
     let covered = false
     if (route == 188 || route == 189) && found.named {
-        if route == 189 && occonfig.mcp_switches_on(paths, name, body) {
+        if route == 189 && occonfig.mcp_switches_on(paths, name, body) && trust_disabled(found.config, name) {
             if folder_trust(found.config, found.config.root, true, name) is .Some(answer) { return answer }
         }
         covered = folder_trust(found.config, found.config.root, true, name).is_none()
     }
-    let before = if covered { trust_prints(found.config, name) } else { [] }
+    let write: Option<TrustWrite> = if covered { trust_write(found.config, paths, name, body) } else { .None }
     let reply = entity_apply(req, config, paths, name, body, order) catch {
         occonfig.Failure { message, .. } => {
             let fixed = entity_failure(route)
@@ -125,6 +125,6 @@ priv fn entity_request(req: http.Request, config: Access, order: (str, str) -> O
             return problem(status, if fixed.is_empty() { message } else { fixed })
         },
     }
-    if covered && reply.status == 200 { trust_follow(found.config, before, trust_prints(found.config, name)) }
+    if write is .Some(saved) && reply.status == 200 { trust_follow(found.config, saved) }
     json(reply.status, move reply.json)
 }

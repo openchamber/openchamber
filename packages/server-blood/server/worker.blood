@@ -429,13 +429,11 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if git_init_route(meta.route_id) { return git_init(req, meta, config, home, pages) }
         if repo_route(meta.route_id) { return .Reply(repo_request(req, meta, config, home, pages, repo)) }
         if provider_config_route(meta.route_id) {
-            return writes.with { mut _guard =>
-                reader.with { mut _settings => http.Outcome.Reply(provider_config_request(req, meta, config, pages)) }
-            }
+            return .Reply(provider_config_request(req, meta, config, pages, writes, models, models_turn, reader, search_order))
         }
-        if provider_read_route(meta.route_id) {
+        if provider_choice_route(meta.route_id) {
             return writes.with { mut _guard =>
-                reader.with { mut _settings => http.Outcome.Reply(provider_read(req, meta, config, pages)) }
+                reader.with { mut _settings => http.Outcome.Reply(provider_choice(req, meta, config, pages)) }
             }
         }
         if entity_route(meta.route_id) {
@@ -554,7 +552,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if catalog_view_route(meta.route_id) { return .Reply(catalog_view_read(req, meta, config, pages)) }
         if behavior_route(meta.route_id) {
             return writes.with { mut _guard =>
-                http.Outcome.Reply(if meta.route_id <= 1651 { agents_md(req, meta, config, pages) }
+                http.Outcome.Reply(if meta.route_id <= 1651 { agents_md(req, config) }
                     else { behavior_settings(req, meta, config, pages, reader) })
             }
         }

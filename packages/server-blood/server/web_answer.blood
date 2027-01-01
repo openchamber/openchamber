@@ -211,11 +211,11 @@ priv fn web_hex(value: u64) -> str {
 priv fn web_private(path: str) -> bool {
     for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
         "/api/fs/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
-        "/api/config/themes/", "/api/provider/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/push/", "/api/preview/",
+        "/api/config/themes/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/push/", "/api/preview/",
         "/api/openchamber/sessions/", "/api/secrets"] {
         if path.starts_with(prefix) { return true }
     }
-    path == "/api/openchamber/update-shells" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
+    path == "/api/openchamber/update-shells" || path == "/api/opencode/trust" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
 }
 
 priv fn web_vary(mut headers: http.ClientHeaders, name: str) {
@@ -287,8 +287,8 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || route == 1653 || route == 1673 || route == 1674 || route == 1677 || route == 151 || route == 1773 || route == 1775 ||
-        entity_route(route) || skill_write_route(route) || config_switch_route(route) || plugin_config_route(route)
+    route == 851 || route == 1653 || route == 1673 || route == 1674 || route == 1677 || route == 151 || route == 1773 || route == 1775 || trust_route(route) ||
+        entity_route(route) || skill_write_route(route) || config_switch_route(route) || plugin_config_route(route) || provider_body_route(route)
 }
 
 priv fn web_json_typed(kind: str) -> bool { kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") }

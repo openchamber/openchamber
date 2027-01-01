@@ -38,14 +38,9 @@ The compatibility target is [web assessment](../../../web/server/lib/opencode-tr
 JSONC and YAML agent frontmatter feed a shared rule reader. Plugin hashing
 follows literal local imports, including TypeScript resolution and previously
 missing dependencies. It does not resolve installed package names, TypeScript
-path aliases or arbitrary code. Unsupported dynamic imports, incomplete reads,
-malformed documents and unsafe metadata can refuse assessment rather than
-offer the web prompt for an unreadable source. A user config with nothing
-but space and comments holds no rules. A project config like that, or one with a
-byte order mark, is a `config` finding, as on web. A link to nothing or to
-itself in an agent folder holds no rules. A config linked to a missing file
-inside its config folder or the project is a missing config, any other broken
-link there refuses assessment. Inputs are limited to 64 MiB
-per file, 32,768 files per plugin, 65,536 names in agent folders,
+path aliases or arbitrary code. What the web server cannot read is a `config` finding of the project, never
+a refusal. The same file of the user holds no rules. A missing folder holds
+nothing. Only a plugin file that cannot be read refuses assessment. Inputs
+are limited to 64 MiB per file, 65,536 names in agent folders,
 128 nested directories and a bounded YAML
 expansion. Path and ordering behavior is tested on Linux.

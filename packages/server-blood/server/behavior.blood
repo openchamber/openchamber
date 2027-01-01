@@ -2,21 +2,6 @@ namespace server
 
 priv fn behavior_route(id: u32) -> bool { (id >= 1650 && id <= 1655) || mcp_apps_route(id) || config_switch_route(id) }
 
-priv fn behavior_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool, owned: bool = false) -> http.ExchangeHeadVerdict {
-    if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() {
-        return .Reply(problem(404, "Not found"))
-    }
-    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-        return .Reply(problem(400, "Ambiguous credentials"))
-    }
-    if !valid { return .Reply(problem(401, "Authentication required")) }
-    if req.method() == http.Method.Put &&
-        !web_json_request(req.route_id, fields.get("content-type") ?? "") {
-        return .Reply(problem(415, "Expected application/json"))
-    }
-    .Proceed
-}
-
 // OPENCODE_CONFIG_DIR, when the launcher set one, replaces the default folder.
 priv fn agents_md_path(config: Access) -> str {
     let dirs = config.options.global_dirs
@@ -24,41 +9,31 @@ priv fn agents_md_path(config: Access) -> str {
     "$dir/AGENTS.md"
 }
 
-priv fn agents_md(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    let changing = req.method() == http.Method.Put
-    let body: std.json.Value = .Null
-    if changing {
-        let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
-        if env.policy().enterpriseMode { return json(403, r#"{"error":"Configuration changes are disabled","code":"enterprise_mode"}"#) }
-        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-        // Web saves an empty file here. A malformed request must not erase instructions.
-        if !(body.get("content") ?? .Null).is_str() { return problem(400, "Expected AGENTS.md content") }
-    }
-    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+priv fn agents_md(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
     let path = agents_md_path(config)
-    let failed = if changing { "Failed to write AGENTS.md" } else { "Failed to read AGENTS.md" }
-    let .Some(before) = agent_file(path) else { return problem(500, failed) }
-    if !changing {
+    if req.method() != http.Method.Put {
+        let there = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok()
+        let text = if there { occonfig.read_open(path) ?? return problem(500, "Failed to read AGENTS.md") } else { "" }
         let out = std.json.object()
-        out.push("content", .Str(before.raw.clone() ?? ""))
-        out.push("exists", .Bool(before.raw.is_some()))
+        out.push("content", .Str(text))
+        out.push("exists", .Bool(there))
         out.push("path", .Str(path))
         return json(200, out.finish().encode())
     }
-    let conflict = r#"{"error":"AGENTS.md changed on disk since it was loaded","code":"AGENTS_MD_CONFLICT"}"#
-    let conditional = body.get_view("expectedContent").is_some()
-    if conditional {
-        let current: std.json.Value = if before.raw is .Some(raw) { .Str(raw.clone()) } else { .Null }
-        if (body.get("expectedContent") ?? .Null) != current { return json(409, conflict) }
+    let body = if req.body_bytes().is_empty() { std.json.Value.Null } else { std.json.Value.parse_bytes(req.body_bytes()) ?? .Null }
+    let content = occonfig.text(body, "content")
+    if occonfig.js_length(content) > 1048576 { return problem(413, "Content exceeds maximum size of 1048576 bytes") }
+    if occonfig.has(body, "expectedContent") {
+        let current: std.json.Value = .Null
+        if occonfig.exists(path) {
+            current = .Str(occonfig.read_open(path) catch { occonfig.Failure { message, .. } => return problem(500, message) })
+        }
+        if occonfig.field(body, "expectedContent") != current {
+            return json(409, r#"{"error":"AGENTS.md changed on disk since it was loaded","code":"AGENTS_MD_CONFLICT"}"#)
+        }
     }
-    if before.raw.is_some() && (before.mode & 0o200) == 0 { return problem(500, failed) }
-    let content = (body.get("content") ?? .Null).as_str() ?? ""
-    if !agent_publish(config, meta, pages, AgentEdit { before: before.clone(), after: .Some(content) }, .None) {
-        if conditional && agent_file(path) is .Some(now) && now.raw != before.raw { return json(409, conflict) }
-        return problem(500, failed)
-    }
+    occonfig.write_prompt(path, content) catch { occonfig.Failure { message, .. } => return problem(500, message) }
     json(200, r#"{"success":true,"message":"AGENTS.md saved."}"#)
 }
 

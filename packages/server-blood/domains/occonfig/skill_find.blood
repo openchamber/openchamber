@@ -25,10 +25,6 @@ pub struct Skill {
 
 priv const BUILT_IN: str = "<built-in>"
 
-priv fn truthy(v: std.json.Value) -> bool {
-    !(v.is_null() || v == .Bool(false) || v.as_str() == .Some("") || v.as_f64() == .Some(0.0))
-}
-
 priv fn inside(path: str, root: str) -> bool { path == root || path.starts_with(if root.ends_with("/") { root.clone() } else { "$root/" }) }
 
 priv fn project_folders(directory: str) -> Vec<str> needs { std.sys.Fs } {

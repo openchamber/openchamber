@@ -1,26 +1,20 @@
 namespace ocproviderconfig
 
-priv fn found(raw: str) -> str { list(found_models(doc(raw)) ?? []).encode() }
-
-test "the models URL keeps the base path and refuses a path that could leave it" {
-    assert models_url("https://example.test/v1/?a=b", "/models") == .Some("https://example.test/v1/models")
-    assert models_url("https://example.test/", "/models") == .Some("https://example.test/models")
-    for path in ["models", "//evil.test/models", "/models?key=1", "/models#a"] { assert models_url("https://example.test/", path).is_none() }
-}
+priv fn found(raw: str) -> str { list(found_models(doc(raw), { a, b => a.cmp(b) }) ?? []).encode() }
 
 test "listed models keep usable fields only and each ID once" {
     assert found(r#"{"data":[{"id":" b ","display_name":"B","max_model_len":1,"context_length":10,"max_completion_tokens":5},"a",{"id":"a","name":"Again"},{"name":"no id"},7]}"#) ==
-        r#"[{"id":"b","name":"B","limit":{"context":10,"output":5}},{"id":"a","name":"a"}]"#
+        r#"[{"id":"a","name":"a"},{"id":"b","name":"B","limit":{"context":10,"output":5}}]"#
     assert found(r#"[{"id":"m","modalities":{"input":["text/plain","image/*",3]},"supports_tool_call":true,"cost":{"input":1,"output":2,"cache_read":0.5}}]"#) ==
         r#"[{"id":"m","name":"m","capabilities":{"tools":true,"input":["text","image/*"]},"cost":{"input":1,"output":2,"cache":{"read":0.5}}}]"#
     assert found(r#"[{"id":"m","cost":{"input":1,"output":2,"cache_read":-1}},{"id":"n","cost":{"input":1,"output":2,"tier":{}}}]"#) ==
         r#"[{"id":"m","name":"m"},{"id":"n","name":"n"}]"#
-    assert found_models(doc(r#"{"models":[]}"#)).is_none()
+    assert found_models(doc(r#"{"models":[]}"#), { a, b => a.cmp(b) }).is_none()
 }
 
 test "catalog data is applied on an exact match and only suggested otherwise" {
     let catalog = doc(r#"{"one":{"models":{"m":{"name":"M","limit":{"context":9}},"big":{"name":"Big"}}},"two":{"id":"second","models":{"m":{"name":"M2"}}}}"#)
-    let models = found_models(doc(r#"["m","vendor/big-latest","other"]"#)) ?? []
+    let models = found_models(doc(r#"["m","vendor/big-latest","other"]"#), { a, b => a.cmp(b) }) ?? []
     let reply = discovery_reply(models, true, .Some(catalog.clone()), false, "second")
     assert get(reply, "enrichment").encode() == r#"{"requested":true,"available":true,"stale":false}"#
     let rows = get(reply, "models")

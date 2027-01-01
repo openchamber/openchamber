@@ -333,7 +333,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
     }
     let node_signin = (node_event_request(req) || node_provider_route(req.route_id) || node_project_read(req) || node_save(req) || node_create(req) || node_wait(req) || node_session_write(req) || node_view(req)) && request_folder(req).starts_with("/nodes/")
-    let loose_folder = (req.route_id >= 33 && req.route_id <= 35) || req.route_id == 828 || req.route_id == 1708 || req.route_id == 1872 || req.route_id == 2213
+    let loose_folder = (req.route_id >= 33 && req.route_id <= 35) || req.route_id == 828 || req.route_id == 1708 || req.route_id == 1872 || req.route_id == 2213 || trust_route(req.route_id)
     if node_signin {
         if !(if node_view(req) { node_view_scope(req, fields) } else { node_oauth_scope(req, fields) }) { return .Reply(problem(403, "Directory not authorized")) }
     } else if node_preview_away(req) {
@@ -490,7 +490,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(json(403,r#"{"error":"A paired device is a local way in; add it after signing in with the password","code":"account_session"}"#))
     }
     if device_route(req.route_id) && config.supervised.is_none() { return device_admit(req, fields, config, valid) }
-    if behavior_route(req.route_id) { return behavior_admit(req, fields, config, valid, ACCOUNT_IMAGE && owned) }
     if (req.route_id >= 601 && req.route_id <= 608) || req.route_id == 1740 || (req.route_id >= 1795 && req.route_id <= 1797) {
         // A paired device reads and answers pages sent to this owner. Publishing and the relay stay with the owner.
         if (device && !(req.route_id >= 601 && req.route_id <= 604)) || session.keyed.is_some() { return .Reply(problem(403,"Owner access required")) }
@@ -792,16 +791,16 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
-    if settings_view_route(req.route_id) { return settings_view_admit(req, fields, config, valid) }
     // The old server gave every signed-in caller these settings, and another
     // machine too. MCP answers leave the secrets out for a machine.
-    if entity_route(req.route_id) || skill_route(req.route_id) || config_switch_route(req.route_id) || plugin_config_route(req.route_id) {
+    if entity_route(req.route_id) || skill_route(req.route_id) || config_switch_route(req.route_id) || plugin_config_route(req.route_id) ||
+        provider_config_route(req.route_id) || provider_choice_route(req.route_id) || trust_route(req.route_id) || settings_view_route(req.route_id) ||
+        catalog_view_route(req.route_id) || behavior_route(req.route_id) || req.route_id == 1872 || req.route_id == 2213 {
         if !valid && hub(req, config).is_none() {
             return .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
         }
         return .Proceed
     }
-    if catalog_view_route(req.route_id) { return catalog_view_admit(req, fields, config, valid) }
     if project_context_route(req.route_id) {
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400,"Ambiguous credentials"))

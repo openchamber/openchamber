@@ -74,9 +74,9 @@ priv fn websearch_read(req: http.Request, config: Access) -> http.Response needs
     if !found.named && folder_in_query(req) { return problem(404, "The selected checkout is unavailable.") }
     let source = occonfig.websearch_override(config_paths(found.config, found.named)).encode()
     if query_values(req, "view") != ["selection"] { return json(200, "{\"projectPath\":$source}") }
-    let .Some(entries) = mcp_apps_call(found.config, "/api/config", if found.named { found.config.root } else { "" }) else {
-        fail occonfig.Failure { message: "Failed to read the web search config source" }
-    }
+    let call = ProviderCall { config: found.config.clone(), named: found.named, paths: config_paths(found.config, found.named), machine: false }
+    let entries = provider_ask(call, ProviderAsk { path: "/api/config" }) catch { FolderWrong { why } => fail occonfig.Failure { message: why } }
+    if !entries.is_array() { fail occonfig.Failure { message: "(intermediate value).flatMap is not a function" } }
     let value = std.json.Value.Null
     for i in 0..entries.len() {
         let entry = entries.at(i) ?? .Null

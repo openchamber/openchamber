@@ -135,6 +135,12 @@ pub fn stringify(v: std.json.Value) -> str {
     v.as_str() ?? v.encode()
 }
 
+// Whether a value counts as set in a JavaScript condition.
+pub fn truthy(v: std.json.Value) -> bool {
+    if v.is_null() || v.as_bool() == .Some(false) || v.as_str() == .Some("") { return false }
+    v.as_f64() != .Some(0.0)
+}
+
 // The value JSON.parse and JSON.stringify leave: doubles, one member a name.
 pub fn plain(v: std.json.Value) -> std.json.Value {
     if v.is_array() {
@@ -236,3 +242,10 @@ priv fn secret(v: std.json.Value, key: str, parent: str) -> bool {
 pub fn has_secrets(v: std.json.Value) -> bool { secret(v, "", "") }
 
 priv fn among(s: str, list: Vec<str>) -> bool { list.contains(s) }
+
+// The length JavaScript counts.
+pub fn js_length(value: str) -> u64 {
+    let units: u64 = 0
+    for c in value.chars() { units += if c > 65535 { 2 } else { 1 } }
+    units
+}

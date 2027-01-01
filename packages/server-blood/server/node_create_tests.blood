@@ -166,3 +166,9 @@ test "session creation always reaches the worker that knows paired machines" {
         }
     }
 }
+
+priv fn told(answer: http.TestRes, status: u16, text: str) needs { std.sys.Stdio, std.test.Asserts } {
+    let body = std.text.from_utf8_slice(answer.body) ?? ""
+    if answer.status != status || !body.contains(text) { std.sys.Stdio.eprintln("expected $status $text, got ${answer.status} $body") }
+    assert answer.status == status && body.contains(text)
+}

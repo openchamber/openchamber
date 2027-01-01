@@ -5,21 +5,6 @@ namespace server
 // 1722: which OpenCode program runs. 1723: how OpenCode gets OpenChamber's plugin.
 priv fn settings_view_route(id: u32) -> bool { id >= 1720 && id <= 1723 }
 
-priv fn settings_view_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
-        return .Reply(problem(404, "Not found"))
-    }
-    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-        return .Reply(problem(400, "Ambiguous credentials"))
-    }
-    if valid { return .Proceed }
-    let .Some(identity) = hub(req, config) else { return .Reply(problem(401, "Authentication required")) }
-    identity.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return .Reply(transit())
-    if req.route_id != 1720 && req.route_id != 1721 { return .Reply(problem(403, "Owner access required")) }
-    .Proceed
-}
-
 // Copies these text fields. None when one has another type or a required one is missing.
 priv fn settings_view_text(doc: std.json.Value, required: Vec<str>, optional: Vec<str>) -> Option<std.json.ObjectBuilder> {
     if !doc.is_object() { return .None }
@@ -94,23 +79,12 @@ priv fn settings_view_documents(entries: std.json.Value) -> Option<str> {
 
 priv fn settings_view_config(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    let dirs = config.options.global_dirs
-    if !valid_profile(config) || dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    let access = call_access(req, config)
-    if access.authority is .Denied { return problem(401, "Unauthorized") }
-    let paired = access.authority is .Hub(_)
-    if config.upstream == 0 { return problem(503, "OpenCode unavailable") }
-    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
-    // Machine settings leave the project's own configuration out.
-    let place = config.clone()
-    if settings_global(req) { place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() } }
-    else { place = (settings_folder(req, config) catch { FolderWrong { why } => return problem(400, why) }).config.clone() }
-    let failed = problem(502, "OpenCode configuration is unavailable")
-    let .Some(ask) = signed_request(place, "/api/config", .None) else { return failed }
-    // Two workers serve every request, so a silent OpenCode may hold one only briefly.
+    let failed = web_send_status(502)
+    if !valid_profile(config) || config.upstream == 0 || !call_live(pages, meta) { return failed }
+    let query = std.text.from_utf8_lossy(req.query())
+    let .Some(ask) = signed_request(view_place(req, config), if query.is_empty() { "/api/config" } else { "/api/config?$query" }, .None) else { return failed }
     let reply = http.Client.execute(ask.with_max_response_bytes(16777216).with_timeout(page_timeout())) ?? return failed
-    if !call_live(pages, meta) || (paired && hub(req, config).is_none()) { return problem(401, "Unauthorized") }
-    if reply.status < 200 || reply.status > 299 { return problem(reply.status, "OpenCode refused to show its configuration") }
+    if reply.status < 200 || reply.status > 299 { return web_send_status(reply.status) }
     json(200, settings_view_documents(std.json.Value.parse_bytes(reply.body) ?? return failed) ?? return failed)
 }
 

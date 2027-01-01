@@ -115,6 +115,12 @@ priv fn back_up(path: str, raw: std.Vec<u8>) -> bool needs { std.sys.Fs, std.os.
     (try std.os.fchmod(fd.borrow().raw_fd(), (st.mode & 0o7777).to_u32())).is_ok()
 }
 
+pub fn refuse_read_only(path: str) needs { std.os.Libc } fails { Failure } {
+    if writable(path) is .Some(code) {
+        fail Failure { message: if code == std.os.EACCES || code == std.os.EPERM || code == std.os.EROFS { "OpenCode configuration at $path is read-only" } else { "EIO: i/o error, access '$path'" } }
+    }
+}
+
 pub fn write_config(path: str, config: std.json.Value, backup: bool = true) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
     let broken = Failure { message: "Failed to write OpenCode configuration" }
     let raw = ""
@@ -144,6 +150,7 @@ pub fn prompt_file(value: str, config_dir: str) -> str {
     let text = js_trim(value)
     if text.len() < 8 || !std.text.ascii_lower_str(text).starts_with("{file:") || !text.ends_with("}") || text.contains("\n") { return "" }
     let target = js_trim(text[6..text.len() - 1].clone())
+    if target.is_empty() { return "" }
     if target.starts_with("./") { target = target[2..target.len()].clone() }
     else if target.starts_with("/") { return target }
     std.path.normalize("$config_dir/$target")

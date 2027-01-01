@@ -155,7 +155,7 @@ priv fn managed_local_request(req:http.Request, meta:http.RequestMeta, config:Ac
                 magic_request(req,meta,config,pages,mut reader)
             }
         },
-        1650 | 1651 => agents_md(req,meta,config,pages),
+        1650 | 1651 => agents_md(req,config),
         1652 | 1653 => {
             let reader = settings_reader(config)
             defer { let _ = reader.into_inner() }

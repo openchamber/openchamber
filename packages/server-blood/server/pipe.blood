@@ -29,6 +29,9 @@ priv struct Pages {
     priv desktop_token: str = "",
     priv desktop_notices: WindowNotices = WindowNotices {},
     priv label_key: Vec<u8> = [],
+    // Providers that are being created or get another address.
+    priv provider_makes: Set<str> = Set.new(),
+    priv provider_moves: Set<str> = Set.new(),
     priv notice_window: NoticeWindow = NoticeWindow {},
     priv tree_releasing: bool = false,
     priv session_folders: Map<str, ForwardFolder> = Map.new(),

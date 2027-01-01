@@ -267,8 +267,8 @@ priv fn quota_sources(config: Access, id: str, aliases: Vec<str>) -> Option<Quot
 priv fn quota_settings(config: Access, ids: Vec<str>) -> Vec<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
     let found: Vec<std.json.Value> = []
     if config.options.global_dirs.is_empty() { return found }
-    let files = provider_files(config, "", false) ?? return found
-    for doc in [files.snap.custom.doc, files.snap.overlay.doc, files.snap.user.doc] {
+    let layers = occonfig.read_layers(config_paths(config, false)) ?? return found
+    for doc in [layers.custom.config.clone(), layers.other.config.clone(), layers.user.config.clone()] {
         for section in ["providers", "provider"] {
             let group = doc.get(section) ?? .Null
             for id in ids {

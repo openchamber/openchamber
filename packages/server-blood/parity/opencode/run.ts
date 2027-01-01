@@ -21,7 +21,7 @@ if (!other) throw new Error(`No server ${target}`);
 
 // Files of the running process and of other groups.
 const quiet = [/^data\/(logs|run|bin|plugins|backups|chats|worktrees)\//, /^data\/(runtime-bridge|projects|session-|sessions|message-|queue|notif|push|update|usage|models|skills-catalog-cache|dispatch|relay|jwt|ui-|remote|client|cloudflare|satellites)/,
-  /\.sqlite(-shm|-wal)?$|\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp\b/, /^home\/\.(cache|npm|local\/state)\//, /^tmp\//];
+  /\.sqlite(-shm|-wal)?$|guest-plugin-secret-bindings\.json$|\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp\b/, /^home\/\.(cache|npm|local\/state)\//, /^tmp\//, /^home\/\.claude/];
 type Entry = { mode: number; text?: string; link?: string };
 const look = (root: string, at = '', into = new Map<string, Entry>()) => {
   for (const entry of readdirSync(path.join(root, at), { withFileTypes: true })) {
@@ -73,15 +73,22 @@ const settingsOf = (text: string): string => {
 };
 const isSettings = (name: string) => name === 'data/settings.json' || name === 'data/preferences.json';
 const describe = (entry?: Entry) => (!entry ? '<removed>' : entry.link !== undefined ? `-> ${entry.link}` : `${entry.mode.toString(8)} ${entry.text ?? 'folder'}`);
+const parse = (text: string): Json | undefined => { try { return JSON.parse(text); } catch { return undefined; } };
+// Each server signs what it showed with a secret of its own, so a later step repeats what this one answered.
+const shown = new Map<string, Record<string, string>>();
+const repeat = (server: Server, text: string) => text.replaceAll(/<shown (version|fingerprint)>/g, (_, key: string) => shown.get(server.name)?.[key] ?? 'nothing');
 const ask = async (server: Server, step: Step, before: Map<string, Entry>): Promise<Seen> => {
   const headers: Record<string, string> = { 'accept-encoding': 'identity', ...auth(server, step.who), ...step.headers };
   const init: RequestInit = { method: step.method, headers, redirect: 'manual', signal: AbortSignal.timeout(20_000) };
   if (step.raw !== undefined || step.body !== undefined) {
-    init.body = step.raw ?? JSON.stringify(step.body);
+    init.body = repeat(server, step.raw ?? JSON.stringify(step.body));
     headers['content-type'] ??= 'application/json';
   }
   const answer = await fetch(server.url + step.target, init);
-  const text = calmText(await answer.text(), server);
+  const said = await answer.text();
+  const row = parse(said);
+  if (row && typeof row === 'object' && !Array.isArray(row)) for (const key of ['version', 'fingerprint']) if (typeof row[key] === 'string') shown.set(server.name, { ...shown.get(server.name), [key]: row[key] });
+  const text = calmText(said, server).replaceAll(/"version":"[0-9a-f]{64}"/g, '"version":"<signed>"');
   const seen: Seen = { status: answer.status, headers: {}, text, files: {}, sent: [] };
   for (const [name, value] of answer.headers) if (!(name in quietHeaders)) seen.headers[name] = name === 'etag' ? '<etag>' : calmText(value, server);
   if (step.method !== 'GET') await Bun.sleep(step.settle ?? (step.target.startsWith('/api/config/mcp/') ? 60 : 15));
@@ -101,11 +108,10 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>): Prom
   seen.sent = log.filter((item) => !/^\/api\/(info|health|event|location|plugin|project|session|session\/active|experimental\/automation)(\?|$)/.test(item.path) || item.method !== 'GET')
     // The skill list is refreshed in the background too.
     .filter((item) => step.target.includes('skill') || !item.path.startsWith('/api/skill'))
-    .map((item) => `${item.method} ${item.path}${item.headers['x-opencode-directory'] ? ` in ${item.headers['x-opencode-directory']}` : ''}${item.body ? ` ${item.body}` : ''}`).sort();
+    .map((item) => `${item.method} ${item.path}${item.headers['x-opencode-directory'] ? ` in ${item.headers['x-opencode-directory']}` : ''}${item.body ? ` ${item.body.replace(/"nonce":"[^"]+"/, '"nonce":"<nonce>"')}` : ''}`).sort();
   return seen;
 };
 type Diff = { scene: string; step: number; request: string; what: string; old: string; now: string };
-const parse = (text: string): Json | undefined => { try { return JSON.parse(text); } catch { return undefined; } };
 const inside = (a: Json | undefined, b: Json | undefined, at: string, add: (what: string, a: unknown, b: unknown) => void): void => {
   if (Bun.deepEquals(a, b, true)) return;
   if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b) && (!Array.isArray(a) || a.length === (b as Json[]).length)) {

@@ -75,7 +75,7 @@ pub fn read_layers(p: Paths) -> Layers needs { std.sys.Fs } fails { Failure } {
     }
 }
 
-priv fn sound(layer: Layer) fails { Failure } {
+pub fn sound(layer: Layer) fails { Failure } {
     if !layer.broken.is_empty() { fail Failure { message: layer.broken.clone(), invalid: true } }
 }
 
