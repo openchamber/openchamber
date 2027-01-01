@@ -35,6 +35,8 @@ priv struct Access {
     writer_pin: Profile = Profile {},
     writer_generation: str = "",
     watch_owner: str = "",
+    // The session the user hands to a lead right now.
+    handing: str = "",
     lead_private: bool = false,
     move_session: str = "",
     fork_root: Profile = Profile {},

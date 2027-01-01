@@ -1,4 +1,4 @@
-// Outgoing TLS. `Live` is a fork of pkg/tls/awslc from Blood 0.0.29 that also speaks TLS 1.2, as the
+// Outgoing TLS. `Live` is a fork of pkg/tls/awslc from Blood 0.0.30 that also speaks TLS 1.2, as the
 // old server did through Node. Its C half and AWS-LC itself are in occrypt.
 Package {
     name: "octls"

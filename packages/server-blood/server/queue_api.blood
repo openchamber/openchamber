@@ -5,6 +5,8 @@ namespace server
 priv struct QueueOwner {
     priv squad_due: u64 = 0
     priv team_due: u64 = 0
+    // Work of a lead changed just now, so the next pass does not wait for its second.
+    priv hurry: bool = false
     priv projects: Vec<QueueOwner> = []
     priv visible_revision: u64 = 0
     priv schedule_notices: Vec<ScheduleNotice> = []
@@ -911,6 +913,8 @@ priv fn queue_event(mut q: QueueOwner, config: Access, payload: std.json.Value, 
     if event == "session.idle" || event == "session.execution.succeeded" || event == "session.execution.failed" ||
         event == "session.execution.interrupted" || event == "session.deleted" {
         q.team_due = 0
+        q.squad_due = 0
+        q.hurry = true
     }
     let location = field_text(queue_value(payload, "location"), "directory")
     let folder = if location.is_empty() || location == "global" { source.clone() } else { location.clone() }

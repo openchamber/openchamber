@@ -89,7 +89,7 @@ priv fn page(mut out: std.json.Value, field: str, list: Vec<std.json.Value>, raw
     put(mut out,"hasMore",more)
     if !messages { put(mut out,"truncated",more) }
 }
-priv fn status_task(t: std.json.Value, full: bool, now: u64) -> std.json.Value {
+priv fn status_task(t: std.json.Value, full: bool, now: u64, usage: std.json.Value = .Null) -> std.json.Value {
     let out = if full { omit(t,"attempt machine") } else {
         pick(t,"key title role state attempts accepted outcome phaseIndex reworks verifies escalated requireAcceptance replyTo replyAttempt queuedAt startedAt finishedAt dependsOn resources dependencyConditions worker model sessionId")
     }
@@ -97,7 +97,15 @@ priv fn status_task(t: std.json.Value, full: bool, now: u64) -> std.json.Value {
     let history = items(t,"history")
     if !history.is_empty() { out = merge(out,pick(history[history.len()-1],"worker context")) }
     let spent = merge(json(r#"{"tokens":0,"cost":0,"missing":false}"#),pick(get(t,"spent"),"tokens cost missing"))
-    if !has(t,"spent") && has(t,"sessionId") || has(a,"sessionId") { put(mut spent,"missing",true) }
+    if !has(t,"spent") && has(t,"sessionId") { put(mut spent,"missing",true) }
+    let live = get(usage,text(a,"sessionId"))
+    if has(a,"sessionId") {
+        let current = attempt_spend(a,live)
+        put(mut spent,"tokens",num(spent,"tokens") + num(current,"tokens"))
+        put(mut spent,"cost",(get(spent,"cost").as_f64() ?? 0.0) + (get(current,"cost").as_f64() ?? 0.0))
+        put(mut spent,"missing",flag(spent,"missing") || flag(current,"missing"))
+    }
+    if get(t,"resources").len() == 0 { out = omit(out,"resources") }
     put(mut out,"spent",spent)
     put(mut out,"working",member_working(a))
     if parked(a) {
@@ -110,6 +118,8 @@ priv fn status_task(t: std.json.Value, full: bool, now: u64) -> std.json.Value {
     if !a.is_null() {
         out = merge(omit(out,"context sessionId"),pick(a,"worker sessionId claimedAt progressAt waitSince lastOutputAt"))
         out = merge(out,pick(get(a,"profile"),"model"))
+        let progress = std.num.max(num(a,"progressAt"),num(live,"updatedAt"))
+        if progress > 0 { put(mut out,"progressAt",progress) }
         if !has(a,"sessionId") { put(mut out,"starting",true) }
         if has(a,"report") { put(mut out,"reported",true) }
         if has(a,"resolution") { put(mut out,"stopping",text(get(a,"resolution"),"decision")) }
@@ -176,12 +186,22 @@ priv fn results(mut out: std.json.Value, list: Vec<std.json.Value>, raw: std.jso
     append(mut out,"tasks",t)
     ok(out)
 }
-priv fn overview(db: ocorchestrator.Db, p: std.json.Value, s: Scope, owner: bool, full: bool, raw: std.json.Value) -> Response needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
-    let unit = only(raw,"view") && text(raw,"view") == "unit"
-    if full && !unit && (!only(raw,"key attempt after limit all") || !range(raw,"attempt",1,9007199254740991) ||
-        has(raw,"attempt") && (!has(raw,"key") || has(raw,"after") || has(raw,"limit")) || has(raw,"key") && !valid_text(text(raw,"key"),96)) { return bad("Invalid result query") }
+// The chats of the workers on this computer that run now.
+pub fn live_sessions(db: ocorchestrator.Db, owner: str, squad: str) -> Vec<str> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let out: Vec<str> = []
+    let id = if squad.starts_with("squad_") { "pool_${squad[6..squad.len()]}" } else { squad.clone() }
+    for row in db.all("SELECT body FROM pools WHERE owner=? AND (id=? OR ?='')",[.Text(owner.clone()),.Text(id.clone()),.Text(id.clone())])? {
+        let .Text(raw) = row[0] else { continue }
+        for t in items(json(raw),"tasks") {
+            let a = get(t,"attempt")
+            if has(a,"sessionId") && !has(a,"placed") { out.push(text(a,"sessionId")) }
+        }
+    }
+    out
+}
+
+priv fn live_status(p: std.json.Value, pools: Vec<std.json.Value>, now: u64, owner: bool, full: bool = false, usage: std.json.Value = .Null) -> std.json.Value {
     let out = projection(p,true)
-    let pools = active(db)?
     let list: Vec<std.json.Value> = []
     let claimable: u64 = 0
     let oldest: u64 = 0
@@ -189,7 +209,7 @@ priv fn overview(db: ocorchestrator.Db, p: std.json.Value, s: Scope, owner: bool
     let tokens: u64 = 0
     let cost: f64 = 0.0
     for t in items(p,"tasks") {
-        let row = status_task(t,full,s.now)
+        let row = status_task(t,full,now,usage)
         let spent = get(row,"spent")
         missing = missing || flag(spent,"missing")
         tokens += num(spent,"tokens")
@@ -197,6 +217,11 @@ priv fn overview(db: ocorchestrator.Db, p: std.json.Value, s: Scope, owner: bool
         if text(t,"state") == "queued" {
             let waiting = blockers(p,t,pools,owner)
             put(mut row,"waitingFor",waiting)
+            if owner {
+                let reasons = queue_reasons(p,waiting,pools)
+                put(mut row,"reasons",reasons)
+                put(mut row,"why",reasons_text(reasons))
+            }
             if !has(t,"replyTo") && !(has(p,"requests") && text(t,"key") == "coordinator") {
                 if waiting.is_empty() { claimable += 1 }
                 if has(t,"queuedAt") && (oldest == 0 || num(t,"queuedAt") < oldest) { oldest = num(t,"queuedAt") }
@@ -204,16 +229,24 @@ priv fn overview(db: ocorchestrator.Db, p: std.json.Value, s: Scope, owner: bool
         }
         list.push(move row)
     }
-    let limit = num(p,"limit")
-    let running = num(out,"running")
-    put(mut out,"now",s.now)
-    put(mut out,"limit",limit)
-    put(mut out,"free",if running >= limit { 0 } else { limit-running })
+    put(mut out,"now",now)
+    put(mut out,"limit",num(p,"limit"))
     put(mut out,"claimable",claimable)
     if oldest > 0 { put(mut out,"oldestQueuedAt",oldest) }
     put(mut out,"tokens",tokens)
     put(mut out,"cost",cost)
     put(mut out,"spendMissing",missing)
+    put(mut out,"tasks",list)
+    out
+}
+priv fn overview(db: ocorchestrator.Db, p: std.json.Value, s: Scope, owner: bool, full: bool, raw: std.json.Value) -> Response needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let unit = only(raw,"view") && text(raw,"view") == "unit"
+    if full && !unit && (!only(raw,"key attempt after limit all") || !range(raw,"attempt",1,9007199254740991) ||
+        has(raw,"attempt") && (!has(raw,"key") || has(raw,"after") || has(raw,"limit")) || has(raw,"key") && !valid_text(text(raw,"key"),96)) { return bad("Invalid result query") }
+    let pools = active(db)?
+    let out = live_status(p,pools,s.now,owner,full,s.usage)
+    let list = items(out,"tasks")
+    out = omit(out,"tasks")
     if unit && owner {
         put(mut out,"tasks",list)
         return unit_status(p,out,full)
@@ -233,11 +266,32 @@ priv fn overview(db: ocorchestrator.Db, p: std.json.Value, s: Scope, owner: bool
     put(mut out,"tasks",list)
     ok(out)
 }
+// A message to a part that already ended would reach nobody.
+priv fn finished_recipient(p: std.json.Value, raw: std.json.Value) -> str {
+    let to = get(raw,"to")
+    let named = strings(to,"tasks")
+    if has(to,"task") { named.push(text(to,"task")) }
+    for key in named {
+        let t = task(p,key)
+        if t.is_null() || has(p,"requests") && key == "coordinator" { continue }
+        let report = get(get(t,"attempt"),"report")
+        if !"done cancelled".split(" ").contains(text(t,"state")) && !(text(report,"state") == "done" && text(report,"outcome") != "ready") { continue }
+        let outcome = get(report,"outcome").as_str() ?? get(t,"outcome").as_str() ?? if report.is_null() { text(t,"state") } else { "pass" }
+        let line = get(report,"summary").as_str() ?? get(t,"summary").as_str() ?? get(t,"reason").as_str() ?? text(t,"brief")
+        return "Task \"${get(t,"title").as_str() ?? key.clone()}\" has finished: $outcome, ${team_line(line,8000)}. Nothing was delivered."
+    }
+    ""
+}
+
 priv fn view(db: ocorchestrator.Db, s: Scope, mut p: std.json.Value, key: str, action: str, raw: std.json.Value) -> Response needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
     let full = action == "squad.result"
     if full && only(raw,"batch") && has(raw,"batch") && (key == "" || key == "coordinator" && has(p,"requests")) {
         if !range(raw,"batch",1,9007199254740991) { return bad("Invalid batch") }
         return assignment_result(p,num(raw,"batch"))
+    }
+    if action == "squad.messages" || action == "squad.knowledge" {
+        let refused = input_error(action,raw)
+        if refused != "" { return bad(refused) }
     }
     if !range(raw,"after",0,9007199254740991) || !range(raw,"limit",1,if full { 200 } else { 50 }) { return bad("Invalid page") }
     if full { return overview(db,p,s,key == "",true,raw)? }
@@ -251,7 +305,6 @@ priv fn view(db: ocorchestrator.Db, s: Scope, mut p: std.json.Value, key: str, a
         return response
     }
     if action == "squad.messages" {
-        if !only(raw,"after limit") { return bad("Invalid message query") }
         let list = items(p,"messages")
         for m in mut list { m = public_message(m) }
         let out = obj()
@@ -292,6 +345,8 @@ priv fn view(db: ocorchestrator.Db, s: Scope, mut p: std.json.Value, key: str, a
             return response
         }
         let before = get(p,"messages").len()
+        let refused = finished_recipient(p,raw)
+        if refused != "" { return bad(refused) }
         let response = message(mut p,sender,raw,s)
         if response.status == 200 && get(p,"messages").len() != before {
             if !open { return bad("This squad is closing or finished") }
@@ -304,8 +359,8 @@ priv fn view(db: ocorchestrator.Db, s: Scope, mut p: std.json.Value, key: str, a
     let response = ok(.Null)
     let lines = strings(raw,"knowledge")
     if has(raw,"team") || has(raw,"key") {
-        if key != "coordinator" || !has(p,"requests") { return bad("Only the coordinator can publish team facts") }
-        if !flag(raw,"team") || !valid_key(text(raw,"key")) || lines.len() != 1 { return bad("A team fact is one text under a key") }
+        if key != "coordinator" || !has(p,"requests") { return bad("Members do not publish team facts. Put the fact in knowledge in your report; your coordinator decides whether the whole team needs it.") }
+        if !flag(raw,"team") || !valid_key(text(raw,"key")) || lines.len() != 1 { return bad("A team fact is one text under a key: squad.knowledge {team:true,key,text}.") }
         team_fact(db,p,text(raw,"key"),trimmed(lines[0]),s.now)?
         return ok(json(r#"{"recorded":true}"#))
     }

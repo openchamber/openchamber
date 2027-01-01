@@ -100,7 +100,7 @@ test "agent actions keep search pagination, nullable sidebar targets and wake op
         ["folder.move", r#"{"folder":null,"sessionId":"s"}"#],
         ["file.open", r#"{"path":"my result.md"}"#],
         ["lead.wake", r#"{"item":"s","wakeOnDone":false}"#],
-        ["squad.enqueue", r#"{"squadId":"group","wakeOnDone":{"note":"check"}}"#],
+        ["squad.enqueue", r#"{"squadId":"group","wakeOnDone":false}"#],
         ["watch.stop", r#"{"all":true}"#], ["wait.stop", r#"{"all":true}"#]
     ] {
         assert control_actions().contains(pair[0])

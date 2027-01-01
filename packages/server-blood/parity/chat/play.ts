@@ -1,6 +1,7 @@
 // Plays one scene on one server and writes down what it did: answers, events,
 // files and requests to OpenCode. Every scene gets a new server with a new
 // profile, so scenes do not see each other and can stop it in the middle.
+import { Database } from 'bun:sqlite';
 import { spawn, type Subprocess } from 'bun';
 import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -34,6 +35,8 @@ export type Step = Ask
   // Waits for a write to OpenCode or an event. The text is a regular expression over `METHOD path body` or the event.
   | { until: { sent?: string; event?: string; times?: number }; within?: number }
   | { sleep: number }
+  // Minutes that pass for the server and OpenCode at once. Timers keep their real pace.
+  | { pass: number }
   | { answer: string }
   | { together: Ask[] }
   // A socket of its own. Frames since the last look are compared.
@@ -59,12 +62,15 @@ export type Scene = { id: string; steps: Step[];
   // /p/project is a Git repository; these commands follow its first commit.
   repo?: string[][];
   // The wall clock of the server when the scene begins. Whole minutes are then compared exactly, files of
-  // projects are compared too, and no name of the internet resolves.
-  clock?: string;
+  // projects are compared too, and no name of the internet resolves. `true` keeps the clock of this
+  // computer until `pass` moves it.
+  clock?: string | true;
   // Files of the profile this scene is not about.
   skip?: string[];
   // Files another group writes and this one owns: patterns over names in the profile.
   watch?: string[];
+  // Tables of openchamber.sqlite this scene is about: a pattern over their names.
+  tables?: string;
   // Folders beside the profile whose files count too, such as project/.openchamber.
   trees?: string[];
   // Public names lead to a stand-in with these answers, and what the server asks there is compared.
@@ -75,7 +81,7 @@ export type Took = { at: string; status?: number; headers?: Record<string, strin
 export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[]; asked?: string[] };
 
 process.umask(0o077);
-const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
+const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
 const DOOR = `#!/usr/bin/node
 const net = require('node:net');
 const args = process.argv.slice(2);
@@ -110,8 +116,9 @@ const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^pl
 // Who of several at once got which ID is chance.
 const unnamed = <T>(value: T): T => JSON.parse(JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|<uuid \d+>/g, '<some uuid>')) as T;
 
+// Elapsed time is right to the minute: both servers did the same work in it.
+const spans = /^(elapsed|activeMs|nextReviewInMs|idleMs|ageMs|waitedMs|elapsedMs)$/;
 export class Names {
-  constructor(private timeline?: Timeline, private chosen: ReadonlyMap<string, string> = new Map()) {}
   private seen = new Map<string, string>();
   private counts = new Map<string, number>();
   private name(kind: string, value: string) {
@@ -122,6 +129,12 @@ export class Names {
     this.seen.set(value, `<${kind} ${count}>`);
     return `<${kind} ${count}>`;
   }
+  constructor(private given: ReadonlyMap<string, string> = new Map(), private posted: ReadonlyMap<string, string> = new Map(), private timeline?: Timeline) {}
+  // Events name a message as the stand-in counts it.
+  event(value: string): string {
+    for (const [id, name] of this.posted) value = value.replaceAll(`"inboxID":"${id}"`, `"inboxID":"${name}"`);
+    return value;
+  }
   text(value: string): string {
     // Random names of worktrees and their branches, and which process ran a task.
     if (this.timeline) value = value
@@ -129,6 +142,7 @@ export class Names {
       .replace(/(?<=%2Fworktree%2F[0-9a-f]{40}%2F)[a-z]+-[a-z]+(-\d+)?\b/g, '<tree>')
       .replace(/\bproject-[a-z]+-[a-z]+\b/g, 'project-<tree>')
       .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>');
+    for (const [id, name] of this.given) value = value.replaceAll(id, name);
     return value
       .replace(/\b(local|repository):[a-z0-9]{1,40}\.(\d+)\b/g, '$1:<run>.$2')
       .replace(new RegExp(`(?<![\\w-])${HOST}(?![\\w-])`, 'g'), '<this computer>')
@@ -136,7 +150,6 @@ export class Names {
       .replace(/\n?hint: [^\n]*/g, '')
       .replace(/queued-\d{13}-[a-z0-9]+/g, (all) => this.name('queued', all))
       .replace(/attachment-(\d{13}|queued|<queued)[-a-z0-9 >]*/g, (all) => this.name('attachment', all))
-      .replace(/\bses_[A-Za-z0-9]{12,}\b/g, (all) => this.chosen.get(all) ?? all)
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
       .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
       // A start of a process, written down with the boot of this computer.
@@ -159,7 +172,8 @@ export class Names {
       : this.timeline && key === 'id' && typeof item === 'string' && this.seen.has(item) ? this.name('id', item)
       : this.timeline && (key === 'directoryIdentity' || ((key === 'pid' || key === 'ownerPID') && typeof item === 'number')) ? `<${key}>`
       // How much SQLite keeps in its log depends on when it last folded it in.
-      : key === 'sizeBytes' && typeof item === 'number' && item > 0 ? '<size>' : this.value(item)]));
+      : key === 'sizeBytes' && typeof item === 'number' && item > 0 ? '<size>'
+      : spans.test(key) && typeof item === 'number' ? `<${Math.round(item / 60_000)} min>` : this.value(item)]));
     return value;
   }
 }
@@ -185,7 +199,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   };
   for (const place of ['project', 'other']) put(`${place}/opencode.json`, '{}');
   put('data/settings.json', { projects: ['/p/project', '/p/other'].map((place) => ({ id: idOf(place), path: place, label: place.slice(3), addedAt: 1700000000000 })), activeProjectId: idOf('/p/project'), lastDirectory: '/p/project', ...scene.settings });
-  const timeline = scene.clock ? new Timeline(scene.clock, path.join(root, 'clock')) : undefined;
+  const timeline = typeof scene.clock === 'string' ? new Timeline(scene.clock, path.join(root, 'clock')) : undefined;
   const now = () => Date.now() + (timeline?.shift ?? 0);
   const stub = startOpenCode(['/p/project', '/p/other'], now);
   for (const [name, content] of Object.entries(scene.files ?? {})) put(name, typeof content === 'string' ? content : JSON.stringify(content, null, 2).replace(':STUB/', `:${stub.port}/`));
@@ -196,7 +210,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
-  const names = new Names(timeline, stub.chosen);
+  const names = new Names(stub.given, stub.posted, timeline);
   const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -211,6 +225,13 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     cpSync(clockLibrary(), path.join(root, 'clock.so'));
     Object.assign(env, { LD_PRELOAD: '/p/clock.so', PARITY_CLOCK: '/p/clock' });
     for (const [name, text] of [['resolv.conf', ''], ['nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files\n']] as const) { writeFileSync(path.join(root, name), text, { mode: 0o644 }); offline.push('--ro-bind', path.join(root, name), `/etc/${name}`); }
+  const clockFile = path.join(root, 'tmp/clock');
+  let ahead = 0;
+  const setClock = (minutes: number) => { ahead += minutes * 60_000; writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(ahead)]).buffer), { flag: 'r+' }); stub.ahead(ahead); };
+  if (scene.clock === true) {
+    writeFileSync(clockFile, new Uint8Array(8));
+    cpSync(clockLibrary(), path.join(root, 'tmp/clock.so'));
+    Object.assign(env, { LD_PRELOAD: '/p/tmp/clock.so', PARITY_CLOCK: '/p/tmp/clock' });
   }
   let command: string[];
   const mounts: string[] = [];
@@ -308,10 +329,29 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const kept = new Map<string, string>();
   // What the server gave to the OpenCode it started.
   const agentToken = () => String(fieldOf(JSON.parse(readFileSync(path.join(root, 'tmp/opencode-env.json'), 'utf8')) as Json, 'env.OPENCHAMBER_AGENT_TOOL_TOKEN') ?? 'missing');
-  const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken() : kept.get(name) ?? `missing-${name}`);
+  const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken()
+    // What proves a squad member, as OpenCode keeps it with the chat.
+    : name.startsWith('fence_') ? String(fieldOf(stub.chats.get(fill(name.slice(6))) as Json | undefined, 'metadata.openchamber.poolFence') ?? 'missing') : kept.get(name) ?? `missing-${name}`).replace(/ses_stub\d{8}/g, (name) => [...stub.given].find(([, called]) => called === name)?.[0] ?? name);
   const marks = new Map<string, string>();
   // A restarted server writes before and after this looks, so a deaf scene is judged by what the server answers and sends.
   let hushed = false;
+  const tablesNow = (): Record<string, Json> => {
+    const file = path.join(root, 'data/openchamber.sqlite');
+    if (!scene.tables || !existsSync(file)) return {};
+    const wanted = new RegExp(scene.tables);
+    let db: Database | undefined;
+    try {
+      db = new Database(file, { readonly: true });
+      const found: Record<string, Json> = {};
+      for (const { name } of db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as { name: string }[]) {
+        if (!wanted.test(name)) continue;
+        const rows = (db.query(`SELECT * FROM "${name}"`).all() as Record<string, unknown>[]).map((row) => names.value(Object.fromEntries(Object.entries(row).map(([key, value]) =>
+          [key, value instanceof Uint8Array ? `<${value.length} bytes>` : typeof value === 'string' && /^[[{]/.test(value) ? parse(clean(value)) : value as Json]))));
+        if (rows.length > 0) found[`table ${name}`] = rows;
+      }
+      return found;
+    } catch { return {}; } finally { db?.close(); }
+  };
   const filesNow = () => {
     // A file that is being written has its lock beside it. Look when the writer is done.
     const tasks = path.join(root, 'data/projects');
@@ -339,6 +379,13 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     };
     walk('');
     for (const tree of scene.trees ?? []) walk('', tree);
+    for (const [name, rows] of Object.entries(tablesNow())) {
+      now.add(name);
+      const mark = JSON.stringify(rows);
+      if (marks.get(name) === mark) continue;
+      marks.set(name, mark);
+      out[name] = rows;
+    }
     for (const name of [...marks.keys()]) if (!now.has(name)) { marks.delete(name); out[names.text(name)] = '<removed>'; }
     return hushed ? {} : out;
   };
@@ -376,9 +423,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const reads: string[] = [];
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
-  // The new server names its prompts itself, so that a repeated request cannot arrive twice.
+  // The new server names its prompts and the chats of squad workers itself, so that a repeated request cannot arrive twice.
   const plain = (item: { path: string; body?: unknown }) => { const { id: _id, ...rest } = item.body as Record<string, Json>; return rest; };
-  const sent = () => writes().filter((item) => !(timeline && /\/generate\/text$/.test(item.path))).map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
+  const sent = () => writes().filter((item) => !(timeline && /\/generate\/text$/.test(item.path))).map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)|^\/api\/session$/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
   try {
     await start();
     // Both servers rewrite the profile of a new start. Scenes begin after that.
@@ -414,7 +461,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         await settle();
         // A run writes its file while the request goes out. The next step compares it.
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow() });
-      } else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
+      } else if ('pass' in step) { setClock(step.pass); continue; }
+      else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
       else if ('socket' in step) {
@@ -455,7 +503,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     await settle();
     if (process.env.PARITY_TIME) console.error(`${scene.id}: start ${(clock[1] as number) - (clock[0] as number)} ms, scene ${Date.now() - (clock[1] as number)} ms`);
     await gatherWorld();
-    const tidy = (line: string) => JSON.stringify(names.value(parse(line)));
+    const tidy = (line: string) => JSON.stringify(names.value(parse(names.event(line))));
     // Background writers announce themselves when they are done, so their order against the turn is chance.
     const aside = /"type":"(openchamber:session-metadata|openchamber:auto-review\.updated|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:session-archived|session.archived|session.unarchived|openchamber:render-later\.updated)"|"phase":"idle"/;
     // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
@@ -486,3 +534,4 @@ function packageOf(binary: string) {
   process.on('exit', () => { if (place.includes('/parity-chat-package-')) rmSync(place, { recursive: true, force: true }); });
   return place;
 }
+

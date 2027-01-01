@@ -1,0 +1,70 @@
+namespace ocdispatch
+
+// The results file of the server before this one, `dispatch-results.json`.
+
+priv fn imported(row: std.json.Value) -> Option<Entry> {
+    let child = text(row,"sessionId")
+    let parent = text(row,"parentSessionId")
+    let owner = row.get("remoteOwner") ?? .Null
+    let remote: Option<Remote> = .None
+    if owner.is_object() {
+        let found = Remote { hub:text(owner,"hub"),label:text(owner,"hubLabel"),session:parent.clone(),auto:flag(row,"chosenByAuto") }
+        parent = found.key()
+        remote = .Some(move found)
+    }
+    if child == "" || parent == "" || parent == child || flag(row,"closing") || flag(row,"lastMessage") { return .None }
+    let after = row.get("afterIdleId") ?? .Null
+    let cursor = after.as_str() ?? ""
+    // Without a known last turn only the time of the prompt tells old answers from new ones.
+    if row.get_view("afterIdleId").is_none() { cursor = "@lead-by-time:${(row.get("dispatchedAt") ?? .Null).as_u64() ?? 0}" }
+    let follow = flag(row,"follow")
+    let standing = new_standing()
+    standing.watching = flag(row,"watching")
+    standing.unreported = flag(row,"unreported")
+    let out = Entry { parent,child:child.clone(),cursor:cursor.clone(),follow,standing:.Some(standing),remote }
+    if flag(row,"deliveryProblem") { out.delivery_problem_at = (row.get("dispatchedAt") ?? .Null).as_u64() }
+    let message = text(row,"messageId")
+    let sent = row.get("outgoing") ?? .Null
+    let idle = text(row,"targetIdleId")
+    if message != "" && idle != "" && sent.is_object() && (idle != cursor || follow) {
+        let body = std.json.object()
+        body.push("id",.Str(message.clone()))
+        for key in ["text","description","metadata"] { body.push(key.clone(),sent.get(key) ?? .Null) }
+        body.push("delivery",.Str("steer"))
+        body.push("resume",.Bool(!flag(row,"silent")))
+        out.message = message
+        out.watch_end = idle == cursor
+        out.idle = idle
+        out.silent = flag(row,"silent")
+        out.outgoing = body.finish().encode()
+    }
+    let provider = row.get("provider") ?? .Null
+    let handoff = provider.get("handoff") ?? .Null
+    if follow && out.remote.is_none() && text(handoff,"text") != "" {
+        out.provider = .Some(Provider { assignment:text(handoff,"text"),authority:text(handoff,"authority"),agent:text(handoff,"agent"),
+            progress:(provider.get("progress") ?? .Null).as_u64() ?? 0,attempt:std.num.min((provider.get("attempt") ?? .Null).as_u64() ?? 0,2) })
+    }
+    .Some(move out)
+}
+
+/// Adds entries of the old file. Rows nobody can read are left out, as the old server did.
+pub fn Journal.import_old(mut journal: Journal, rows: std.json.Value) {
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let entry = imported(row) ?? continue
+        journal.adopt(Journal { entries:[entry],revision:1 })
+    }
+}
+
+/// Takes over every entry this journal does not have yet.
+pub fn Journal.adopt(mut journal: Journal, other: Journal) {
+    for entry in other.entries {
+        let known = false
+        for mine in journal.entries { if mine.parent == entry.parent && mine.child == entry.child { known = true } }
+        if known || journal.entries.len() >= 200 { continue }
+        let tried = Journal { entries:[entry.clone()],revision:1 }
+        if Journal.decode(tried.encode()).is_none() { continue }
+        journal.entries.push(entry.clone())
+        journal.advance()
+    }
+}

@@ -1,0 +1,434 @@
+namespace oclead
+
+// One row of the work board, whatever it stands for.
+priv struct Work {
+    id: str
+    kind: str
+    title: str
+    state: str
+    outcome: str = ""
+    stuck: bool = false
+    since: u64 = 0
+    why: str = ""
+    said: str = ""
+    cause: std.json.Value = .Null
+    worker: str = ""
+    machine: str = ""
+    node: str = ""
+    attempts: u64 = 0
+    tokens: Option<f64> = .None
+    cost: Option<f64> = .None
+    resultAt: u64 = 0
+    settled: str = ""
+    owed: str = ""
+    session: str = ""
+    pool: str = ""
+    key: str = ""
+    wake: str = ""
+}
+
+priv fn one_line(value: str, limit: u64) -> str {
+    let line = normalized(value,false)
+    if units(line) > limit { "${cut(line,limit-1)}…" } else { line }
+}
+
+priv fn because(code: str, name: str = "", at: u64 = 0) -> std.json.Value {
+    let out = put(.Null,"code",.Str(code.clone()))
+    if name != "" { out = put(out,"name",.Str(name.clone())) }
+    if at > 0 { out = put(out,"at",number(at)) }
+    out
+}
+priv fn code(w: Work) -> str { text(w.cause,"code") }
+priv fn minutes_between(from: u64, to: u64) -> u64 { if to > from { (to-from)/60000 } else { 0 } }
+priv fn last_row(v: std.json.Value) -> std.json.Value { if v.len() == 0 { .Null } else { v.at(v.len()-1) ?? .Null } }
+
+priv fn iso(ms: u64) -> str {
+    let full = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1000000 })
+    let part = "${1000 + ms % 1000}"
+    "${full[0..19]}.${part[1..4]}Z"
+}
+
+priv fn waiting_for(what: str, since: u64, output: u64) -> str {
+    let start = if since == 0 { "" } else { " since ${iso(since)}" }
+    let last = if output == 0 { "" } else { ", last output ${iso(output)}" }
+    "waits for ${one_line(what,82)}$start$last"
+}
+
+priv fn both(a: std.json.Value, b: std.json.Value) -> Option<f64> {
+    if a.as_f64().is_none() && b.as_f64().is_none() { return .None }
+    .Some((a.as_f64() ?? 0.0) + (b.as_f64() ?? 0.0))
+}
+
+priv fn idle_work(m: std.json.Value, now: u64, mut w: Work) {
+    let assigned = count(m,"assignedAt")
+    let report = field(m,"lastReport")
+    w.state = "stopped"
+    if !report.is_null() && count(report,"at") >= assigned {
+        w.since = count(report,"at")
+        w.cause = because("noResult")
+        if text(report,"state") != "waiting" { w.why = "ended its turn without a result"; return }
+        w.said = text(report,"summary")
+        w.why = "its wait ended and nothing it started runs: ${w.said}"
+        return
+    }
+    w.since = std.num.max(count(m,"stateSince"),assigned)
+    if assigned == 0 && (field(m,"tokens").as_f64() ?? 0.0) == 0.0 {
+        w.state = "planned"
+        w.why = "created without a prompt"
+        w.cause = because("notStarted")
+    } else if w.since > 0 && w.since + 120000 > now {
+        w.state = "working"
+        w.why = "between turns"
+    } else {
+        w.cause = because("idle")
+        w.why = if assigned > 0 && !report.is_null() { "no result since your last message, ${minutes_between(assigned,now)} min ago" }
+            else { "idle and never reported a result" }
+    }
+}
+
+priv fn session_work(m: std.json.Value, now: u64) -> Work {
+    let report = field(m,"lastReport")
+    let said = text(report,"summary")
+    let state = text(m,"state")
+    let wait = field(m,"wait")
+    let below = field(m,"subtree")
+    let id = text(m,"sessionId")
+    let title = one_line(field(m,"title").as_str() ?? id.clone(),100)
+    let w = Work { id:id.clone(), session:id, kind:"session", state:"working", title:title.clone(), outcome:title, since:count(m,"stateSince"),
+        node:text(m,"machineId"), machine:text(m,"machine"), worker:text(m,"model"), attempts:count(m,"assignments"),
+        tokens:both(field(m,"tokens"),field(below,"tokens")), cost:both(field(m,"cost"),field(below,"cost")),
+        resultAt:std.num.max(count(report,"at"),count(m,"assignedAt")) }
+    if has(m,"providerStall") {
+        w.state = "stopped"
+        w.stuck = true
+        w.since = count(field(m,"providerStall"),"since")
+        w.why = "stalled-on-provider"
+        w.cause = because("silent","",w.since)
+    } else if state == "blocked" {
+        w.state = "needs decision"
+        w.why = "waits for an answer or an approval in its session"
+        w.cause = because("asksInSession")
+    } else if state == "needs-decision" {
+        w.state = "needs decision"
+        w.why = said.clone()
+        w.said = said
+        w.cause = because("needsLead")
+    } else if state == "working" || state == "waiting" {
+        let running = std.text.join(strings(field(wait,"running")),", ")
+        let named = text(wait,"for")
+        if !wait.is_null() || state == "waiting" {
+            let what = if named != "" { named.clone() } else if running != "" { running.clone() } else if count(below,"active") > 0 { "child sessions" } else { "background work" }
+            let since = if count(wait,"since") > 0 { count(wait,"since") } else if state == "waiting" { w.since } else { 0 }
+            w.why = waiting_for(what,since,count(wait,"lastOutputAt"))
+        }
+        if !wait.is_null() {
+            w.cause = because("waits",one_line(if field(wait,"for").is_str() { named } else { running },160),count(wait,"since"))
+            if !field(wait,"firstEstimate").is_null() { w.cause = put(w.cause,"of",field(wait,"firstEstimate")) }
+        }
+    } else if state == "done" {
+        w.state = "submitted"
+        w.why = said.clone()
+        w.said = said
+        w.cause = because("toJudge")
+    } else if state == "failed" {
+        w.state = "stopped"
+        w.cause = because("failed")
+        if text(report,"state") == "error" { w.why = "failed without a report" }
+        else { w.why = "failed: ${if report.is_null() { "no reason given" } else { said.clone() }}"; w.said = said }
+    } else if state == "unknown" {
+        w.since = count(report,"at")
+        w.why = "state not confirmed yet, its machine has not answered"
+        w.cause = because("machineSilent")
+    } else { idle_work(m,now,mut w) }
+    w
+}
+
+priv fn shown_pool(id: str) -> str { if id.starts_with("pool_") { "squad_${id[5..id.len()]}" } else { id.clone() } }
+priv fn stored_pool(id: str) -> str { if id.starts_with("squad_") { "pool_${id[6..id.len()]}" } else { id.clone() } }
+priv fn pool_task(pool: std.json.Value, key: str) -> std.json.Value {
+    for t in rows(field(pool,"tasks")) { if text(t,"key") == key { return t.clone() } }
+    .Null
+}
+priv fn task_title(pool: std.json.Value, key: str) -> str { one_line(field(pool_task(pool,key),"title").as_str() ?? key.clone(),100) }
+
+priv fn queued_work(reasons: std.json.Value, why: str, mut w: Work) {
+    let first: std.json.Value = .Null
+    let waits: u64 = 0
+    for r in rows(reasons) {
+        if "dependsOn waits".split(" ").contains(text(r,"code")) {
+            if waits == 0 { first = r.clone() }
+            waits += 1
+        } else if first.is_null() { first = r.clone() }
+    }
+    w.state = if waits > 0 { "planned" } else { "ready" }
+    w.why = if why == "" { "Ready to start" } else { why.clone() }
+    if first.is_null() { return }
+    w.cause = because(text(first,"code"),text(first,"name"))
+    if has(first,"of") { w.cause = put(w.cause,"of",field(first,"of")) }
+    if waits > 1 { w.cause = put(w.cause,"count",number(waits-1)) }
+    else if has(first,"count") { w.cause = put(w.cause,"count",field(first,"count")) }
+}
+
+priv fn running_work(attempt: std.json.Value, now: u64, mut w: Work) {
+    let updates = rows(field(attempt,"updates"))
+    let last = if updates.is_empty() { std.json.Value.Null } else { updates[updates.len()-1].clone() }
+    let progress = field(attempt,"progressAt").as_u64() ?? count(attempt,"claimedAt")
+    let since = count(attempt,"waitSince")
+    w.state = "working"
+    w.since = count(attempt,"claimedAt")
+    let wait: std.json.Value = .Null
+    let waits = ""
+    if text(last,"state") == "waiting" {
+        let at = updates.len()-1
+        while at > 0 && text(updates[at-1],"state") == "waiting" { at -= 1 }
+        let what = one_line(field(last,"waitingFor").as_str() ?? text(last,"summary"),140)
+        wait = because("waits",what,since)
+        if has(updates[at],"minutes") { wait = put(wait,"of",field(updates[at],"minutes")) }
+        waits = waiting_for(what,since,count(attempt,"lastOutputAt"))
+    }
+    if ocsquad.is_parked(attempt) {
+        w.state = "planned"
+        if since > 0 { w.since = since }
+        w.why = "parked, needs: ${text(last,"summary")} (${if since == 0 { 0 } else { minutes_between(since,now) }} min)"
+        w.cause = wait
+    } else if has(attempt,"resolution") {
+        w.said = one_line(text(field(attempt,"resolution"),"reason"),140)
+        w.why = "being stopped: ${w.said}"
+        w.cause = because("stopping")
+    } else if has(attempt,"providerStall") {
+        w.state = "stopped"
+        w.stuck = true
+        w.since = count(field(attempt,"providerStall"),"since")
+        w.why = "stalled-on-provider"
+        w.cause = because("silent","",w.since)
+    } else if !wait.is_null() {
+        w.why = waits
+        w.cause = wait
+    } else if has(attempt,"stallAt") && count(attempt,"stallAt") >= progress {
+        w.stuck = true
+        w.cause = because("silent","",progress)
+        w.why = "no sign of work for ${minutes_between(progress,now)} min"
+    } else if !last.is_null() {
+        w.said = one_line(text(last,"summary"),160)
+        w.why = w.said.clone()
+    }
+}
+
+priv fn finished_work(pool: std.json.Value, t: std.json.Value, mut w: Work) {
+    let outcome = text(t,"outcome")
+    if flag(t,"accepted") { w.state = "landed"; return }
+    if text(pool,"state") == "stopped" { w.state = "dropped"; w.why = "its squad was stopped"; return }
+    if has(pool,"closedAt") { w.state = "landed"; w.why = "its squad was closed"; return }
+    w.said = one_line(text(t,"summary"),240)
+    let why = "${if outcome != "" && outcome != "pass" { "ended as $outcome: " } else { "" }}${w.said}"
+    let ended: std.json.Value = .Null
+    for check in rows(field(pool,"tasks")) {
+        if text(check,"verifies") != w.key || text(check,"state") == "cancelled" || flag(check,"accepted") { continue }
+        if text(check,"state") != "done" {
+            w.state = "working"
+            w.why = "done, its check ${text(check,"key")} is ${text(check,"state")}"
+            w.cause = because("checkRuns",task_title(pool,text(check,"key")))
+            return
+        }
+        if ended.is_null() { ended = check.clone() }
+    }
+    if outcome == "pass" {
+        if !ended.is_null() {
+            w.state = "planned"
+            w.why = "passed, its check ${text(ended,"key")} ended as ${field(ended,"outcome").as_str() ?? "no verdict"} and is yours to settle"
+            w.cause = because("settlesCheck",task_title(pool,text(ended,"key")))
+            w.said = one_line(text(ended,"summary"),240)
+            return
+        }
+        w.why = "passed, waits for your acceptance: $why"
+        w.cause = because("waitsAcceptance")
+        w.owed = "work"
+        w.settled = "squad.accept or squad.rework"
+        return
+    }
+    if text(t,"question") != "" {
+        let limit = flag(t,"escalated")
+        w.state = "needs decision"
+        w.why = "${if limit { "correction limit reached; " } else { "work after it is held; " }}$why"
+        w.cause = because(if limit { "correctionLimit" } else { "needsLead" })
+        w.settled = if limit { "squad.resolve" } else { "squad.rework or squad.resolve with decision \"close\"" }
+        return
+    }
+    w.why = why
+    w.cause = because("toJudge")
+    w.owed = if outcome == "fail" { "verdict" } else if outcome != "" { "work" } else { "" }
+}
+
+priv fn place_task(pool: std.json.Value, t: std.json.Value, status: std.json.Value, now: u64, mut w: Work) {
+    let state = text(t,"state")
+    w.since = count(t,"finishedAt")
+    if state == "queued" {
+        w.since = count(t,"queuedAt")
+        queued_work(field(status,"reasons"),text(status,"why"),mut w)
+    } else if state == "running" && has(t,"attempt") { running_work(field(t,"attempt"),now,mut w) }
+    else if state == "blocked" {
+        if text(pool,"state") == "stopped" { w.state = "dropped"; w.why = "its squad was stopped"; return }
+        let report = field(last_row(field(t,"history")),"report")
+        let asks = text(report,"question") != "" || text(report,"state") == "needs-decision" || text(report,"outcome") == "blocked"
+        w.state = if asks { "needs decision" } else { "stopped" }
+        w.said = one_line(text(t,"question"),240)
+        w.why = w.said.clone()
+        w.cause = because(if asks { "needsLead" } else { "failed" })
+        w.settled = "squad.answer or squad.resolve with decision \"close\""
+    } else if state == "cancelled" {
+        w.state = "dropped"
+        w.said = one_line(text(t,"reason"),240)
+        w.why = w.said.clone()
+    } else { finished_work(pool,t,mut w) }
+}
+
+priv fn task_work(pool: std.json.Value, t: std.json.Value, status: std.json.Value, now: u64) -> Work {
+    let key = text(t,"key")
+    let pool_id = text(pool,"poolId")
+    let spent = field(status,"spent")
+    let worker = text(status,"worker")
+    let session = text(status,"sessionId")
+    let w = Work { id:"${shown_pool(pool_id)}/$key", pool:pool_id, kind:"task", state:"submitted", title:one_line(field(t,"title").as_str() ?? key.clone(),100),
+        outcome:one_line(field(t,"acceptance").as_str() ?? field(t,"title").as_str() ?? text(t,"brief"),240), key:key.clone(),
+        worker:if worker != "" && worker != "fresh" { worker } else { session.clone() }, machine:text(status,"machine"),
+        attempts:count(t,"attempts"), resultAt:count(t,"finishedAt"),
+        session:if session != "" { session } else { text(last_row(field(t,"history")),"sessionId") } }
+    if !flag(spent,"missing") || (field(spent,"tokens").as_f64() ?? 0.0) > 0.0 {
+        w.tokens = .Some(field(spent,"tokens").as_f64() ?? 0.0)
+        w.cost = .Some(field(spent,"cost").as_f64() ?? 0.0)
+    }
+    place_task(pool,t,status,now,mut w)
+    w
+}
+
+// What an alarm on a whole squad counts, without the live status.
+pub fn task_state(pool: std.json.Value, t: std.json.Value) -> (str,bool) {
+    let w = Work { id:"", kind:"task", title:"", state:"submitted", key:text(t,"key") }
+    let status = if text(t,"state") == "queued" && ocsquad.unmet_dependency(pool,t) != "" { parsed(r#"{"reasons":[{"code":"dependsOn"}]}"#) } else { std.json.Value.Null }
+    place_task(pool,t,status,0,mut w)
+    (w.state.clone(),w.stuck)
+}
+
+priv fn unit_tasks(unit: ocsquad.Unit, now: u64) -> Vec<Work> {
+    let out: Vec<Work> = []
+    let status: Map<str,std.json.Value> = Map.new()
+    for row in rows(field(unit.status,"tasks")) { status.insert(text(row,"key"),row.clone()) }
+    for t in ocsquad.board_members(unit.pool) {
+        if status.lookup(text(t,"key")) is .Some(row) { out.push(task_work(unit.pool,t,row,now)) }
+    }
+    out
+}
+
+priv fn squad_work(unit: ocsquad.Unit) -> Work {
+    let pool = unit.pool.clone()
+    let result = unit.result.clone()
+    let why = ocsquad.unit_why(pool)
+    let state = text(pool,"state")
+    let goal = text(pool,"goal")
+    let stall: std.json.Value = .Null
+    for t in rows(field(pool,"tasks")) {
+        if stall.is_null() && has(field(t,"attempt"),"providerStall") { stall = put(field(field(t,"attempt"),"providerStall"),"key",field(t,"key")) }
+    }
+    let pool_id = text(pool,"poolId")
+    let w = Work { id:shown_pool(pool_id), kind:"squad", state:"working", title:one_line(field(pool,"title").as_str() ?? goal.clone(),100), outcome:goal,
+        attempts:1, since:count(unit.status,"startedAt"), resultAt:count(result,"at"), stuck:!stall.is_null(),
+        tokens:field(unit.status,"tokens").as_f64(), cost:field(unit.status,"cost").as_f64() }
+    if state == "stopped" { w.state = "stopped" }
+    else if why != "" && !has(pool,"requests") { w.state = "needs decision" }
+    else if !result.is_null() { w.state = "submitted" }
+    else if why != "" { w.state = "needs decision" }
+    let lines: Vec<str> = []
+    if !result.is_null() { w.since = count(result,"at") }
+    w.said = why.clone()
+    if !stall.is_null() {
+        w.since = count(stall,"since")
+        w.said = "The model provider stopped responding"
+        if w.state == "working" { w.state = "stopped" }
+        lines.push("${text(stall,"key")}: stalled-on-provider")
+    }
+    if result.is_null() {
+        let (planned,ended) = ocsquad.unit_pace(pool)
+        lines.push("$state, $ended of $planned ended")
+    } else {
+        lines.push("${text(result,"conclusion")}: ${text(result,"summary")}")
+        if has(pool,"requests") || why != "" || text(result,"conclusion") != "met" { w.owed = "verdict" }
+    }
+    if why != "" { lines.push("Needs you: $why") }
+    w.why = std.text.join(lines,". ")
+    w
+}
+
+priv fn squad_detail(unit: ocsquad.Unit, now: u64) -> str {
+    let why = ocsquad.unit_why(unit.pool)
+    let lines: Vec<str> = ["${shown_pool(text(unit.pool,"poolId"))}: ${text(unit.pool,"goal")} (${text(unit.pool,"state")})"]
+    if !unit.result.is_null() { lines.push(ocsquad.result_lines(unit.result)) }
+    lines.push("Spent: ${amount(field(unit.status,"tokens").as_f64() ?? 0.0)} tokens, $$${fixed(field(unit.status,"cost").as_f64() ?? 0.0,2)}${if flag(unit.status,"spendMissing") { " (partial)" } else { "" }}.")
+    if why != "" { lines.push("Needs you: $why") }
+    for w in unit_tasks(unit,now) {
+        if w.stuck || "stopped,needs decision,planned".split(",").contains(w.state) { lines.push("${w.id}: ${if w.why == "" { w.state.clone() } else { w.why.clone() }}") }
+    }
+    std.text.join(lines,"\n")
+}
+
+priv fn run_work(run: std.json.Value) -> Work {
+    let state = text(run,"state")
+    let agents = rows(field(run,"agents"))
+    let name = text(run,"name")
+    let brief = text(run,"description")
+    let w = Work { id:text(run,"id"), kind:"run", state:"working", title:one_line(name,100), outcome:one_line(if brief == "" { name } else { brief },240),
+        since:field(run,"endedAt").as_u64() ?? field(run,"startedAt").as_u64() ?? count(run,"createdAt"),
+        worker:"workflow, ${agents.len()} agents", attempts:count(run,"attempt"), resultAt:count(run,"endedAt") }
+    let done: u64 = 0
+    let failed = false
+    let machines: Vec<str> = []
+    for agent in agents {
+        if text(agent,"state") == "completed" { done += 1 }
+        if text(agent,"state") == "failed" { failed = true }
+        let machine = text(field(agent,if has(agent,"machine") { "machine" } else { "node" }),"name")
+        if machine != "" && !machines.contains(machine) { machines.push(machine) }
+        let used = field(agent,"usage")
+        if used.is_null() { continue }
+        let tokens = w.tokens ?? 0.0
+        for key in ["input","output","reasoning","cacheRead","cacheWrite"] { tokens += field(used,key).as_f64() ?? 0.0 }
+        w.tokens = .Some(tokens)
+        w.cost = .Some((w.cost ?? 0.0) + (field(used,"cost").as_f64() ?? 0.0))
+    }
+    w.machine = std.text.join(machines,", ")
+    let counted = "$done of ${agents.len()} started agents done"
+    let reason = one_line(text(run,"error"),200)
+    if state == "completed" {
+        w.state = "submitted"
+        w.why = counted
+        w.cause = because("toJudge")
+        if failed { w.owed = "work" }
+    } else if state == "awaiting-approval" {
+        w.state = "needs decision"
+        w.since = count(run,"createdAt")
+        w.why = "waits for the user to approve it in the chat"
+    } else if state == "failed" {
+        w.state = "stopped"
+        w.why = "failed: ${if has(run,"error") { reason.clone() } else { "no reason given" }}"
+        w.cause = because("failed")
+        w.said = reason
+    } else if state == "stopped" {
+        w.state = "dropped"
+        w.why = if reason == "" { "stopped" } else { reason.clone() }
+        w.said = reason
+    } else if state == "declined" {
+        w.state = "dropped"
+        w.why = "the user declined it"
+        w.cause = because("declined")
+    } else {
+        for question in rows(field(run,"questions")) {
+            if has(question,"answeredAt") { continue }
+            w.state = "needs decision"
+            w.since = count(question,"askedAt")
+            w.why = "asks the user: ${one_line(text(question,"question"),200)}"
+            return w
+        }
+        w.said = one_line(text(run,"currentPhase"),60)
+        w.why = "${if w.said == "" { "" } else { "phase ${w.said}, " }}$counted"
+        w.cause = put(put(because("agents"),"count",number(done)),"of",number(agents.len()))
+    }
+    w
+}

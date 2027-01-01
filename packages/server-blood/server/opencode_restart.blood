@@ -663,6 +663,7 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             due = if down { std.sys.Clock.now() + opencode_pause(step) } else { 0 }
             step = if down { step + 1 } else { 0 }
         }
+        resume_tick(config, pages)
         bells_rest(bells,.Opencode,due == 0 && !pages.with_mutex({ mut p => p.opencode.wanted }),25000000)
     }
 }

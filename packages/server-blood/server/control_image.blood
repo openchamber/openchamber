@@ -28,6 +28,10 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         return control_service(call, launch, meta, pages, writes, queue, hub_id, label)
     }
     if call.action.starts_with("schedule.") { return task_control(req, call, launch, meta, pages, reader, queue) }
+    if lead_user_action(call.action) { return lead_user(call, launch, meta, pages, queue) }
+    if call.action == "lead.board" {
+        return call_error(call, 400, "lead.board shows the work of the session that calls it, so it needs a calling session")
+    }
     let config = control_scoped(launch, call)
     if meta.route_id == 182 && call.action == "machines.list" && !(call.input.get("target") ?? .Null).is_null() {
         return call_error(call, 400, "machines.list does not take target")
@@ -45,23 +49,6 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     if !anywhere && (!dir.is_empty() && dir != config.root) || !anywhere && (!call.directory.is_empty() && call.directory != config.root) ||
         !(call.input.get("target") ?? .Null).is_null() { return call_error(call, 403, "Directory not authorized") }
     if !dir.is_empty() && !project.is_empty() { return call_error(call, 400, "Provide only one of projectId or directory") }
-    if call.caller is .Hub(_) && call.action == "lead.board" {
-        return call_error(call, 400, "lead.board shows the work of the session that calls it, so it needs a calling session")
-    }
-    // Control authenticates the owner, but carries no trusted calling session.
-    if meta.route_id == 182 && lead_panel_action(call.action) {
-        if !config.managed || !(call.caller is .Human(_) || call.caller is .Cli(_)) || !project.is_empty() {
-            return call_error(call,403,"Owner access required")
-        }
-        let scoped = config.clone()
-        scoped.watch_owner = field_text(call.input,"sessionId")
-        scoped.lead_private = true
-        provide { AnswerGate(meta,pages) } {
-            let reply = lead_panel_read(scoped,call.action,call.input)
-            if reply.status != 200 { return call_error(call,reply.status,reply.body.as_str() ?? "Lead unavailable") }
-            return call_data(call,reply.body.clone())
-        }
-    }
     if meta.route_id == 182 && call.action.starts_with("workflow.") {
         return call_error(call, 400, "Workflow actions need the calling session")
     }
