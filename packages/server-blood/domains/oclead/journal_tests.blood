@@ -25,3 +25,29 @@ test "only the same lead can supersede a decision once and history keeps the lin
         assert(result.is_some())
     }
 }
+
+priv fn open_jobs(db: ocorchestrator.Db) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    string_cell(db.all("SELECT coalesce(group_concat(id),'') FROM lead_assignments WHERE superseded IS NULL",[])?[0],0)?
+}
+
+priv fn late_prompt() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    db.run("INSERT INTO lead_assignments(owner,id,member,sent) VALUES('ses_a','one','ses_b',100),('ses_a','two','ses_b',200)",[])?
+    let _ = save_prompt(db,Prompt { owner:"ses_a",member:"ses_b",id:"one",peer:false,at:101 },false)?
+    assert(open_jobs(db)? == "one,two")
+    let _ = save_prompt(db,Prompt { owner:"ses_a",member:"ses_b",id:"two",peer:false,at:201 },false)?
+    assert(open_jobs(db)? == "two")
+    save_worker(db,"ses_a",std.json.Value.parse(r#"{"node":"node-1","id":"ses_far","parent":"ses_a","name":"Studio"}"#) ?? fail .Invalid)?
+    save_worker(db,"ses_a",std.json.Value.parse(r#"{"node":"node-1","id":"ses_far","parent":"ses_a","tokens":15,"cost":0.5}"#) ?? fail .Invalid)?
+    assert(string_cell(db.all("SELECT member||machine||tokens||cost FROM lead_workers",[])?[0],0)? == "node-1:ses_farStudio150.5")
+}
+
+test "a prompt seen late leaves the newer assignment open, and a worker elsewhere keeps its name beside what it spent" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try late_prompt()
+        assert(result.is_some())
+    }
+}

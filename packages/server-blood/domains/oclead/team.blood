@@ -73,6 +73,9 @@ priv fn member(db: ocorchestrator.Db, s: Scope, worker: std.json.Value, below: V
     let assignment: std.json.Value = if assignments.is_empty() { .Null } else { std.json.Value.parse(string_cell(assignments[0],0)?) ?? fail .Invalid }
     let mut_state = if count(report,"at") >= count(assignment,"sent") { text(report,"state") } else { "" }
     if mut_state == "error" || mut_state == "cancelled" { mut_state = "failed" }
+    // The stream of another computer can tell the end after the report came.
+    let live = field(worker,"live")
+    if machine != "" && mut_state != "" && count(report,"at") >= count(worker,"live") { live = .Null }
     let active: u64 = 0
     if connected {
         for row in below { if !archived_worker(row) && field(row,"live").as_u64().is_some() { active += 1 } }
@@ -142,9 +145,9 @@ priv fn member(db: ocorchestrator.Db, s: Scope, worker: std.json.Value, below: V
         stamp = delivery
         report = parsed("{\"at\":$at,\"state\":\"failed\",\"text\":\"Result delivery failed to register. Retrying automatically.\"}")
     } else if (connected && flag(worker,"held")) || flag(waiting,"blocked") { state = "blocked" }
-    else if connected && field(worker,"live").as_u64().is_some() {
+    else if connected && live.as_u64().is_some() {
         state = "working"
-        stamp = field(worker,"live")
+        stamp = live.clone()
     } else if standing {
         state = "waiting"
         stamp = if since.is_null() && remote { field(report,"at") } else { since }

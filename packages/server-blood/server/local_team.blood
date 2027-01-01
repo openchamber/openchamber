@@ -347,7 +347,7 @@ priv fn local_team_action(config: Access, call: occaller.Call, pages: std.sync.S
     let scoped = config.clone()
     scoped.watch_owner = call.session.clone()
     scoped.lead_private = true
-    scoped.lead_jobs = far_jobs(pages,call.session)
+    scoped.lead_jobs = far_jobs(config,pages,call.session)
     provide { LocalLead(scoped,queue) } {
         let db = orchestrator(scoped)
         let timer = std.sync.Mutex.new(WatchTimer {})

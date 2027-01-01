@@ -45,6 +45,8 @@ pub struct Remote {
     pub node: str
     pub session: str
     pub parent: str
+    /// Its computer is being followed.
+    pub linked: bool = false
     pub known: bool = false
     pub busy: bool = false
 }
@@ -401,7 +403,7 @@ pub fn Team.remotes(mut t: Team, rows: Vec<Remote>, now: u64) {
         let key = "${row.node}:${row.session}"
         let _ = open.insert(key.clone())
         t.kin.insert(key.clone(),Kin { lead:false,parent:row.parent.clone(),archived:false })
-        if row.known { let _ = t.seen.insert(key.clone()) } else { let _ = t.seen.remove(key) }
+        if row.known { let _ = t.seen.insert(key.clone()) } else if !row.linked { let _ = t.seen.remove(key) }
         if row.busy { let _ = t.busy.insert(key.clone()) } else { let _ = t.busy.remove(key) }
         t.place(key,now)
     }
@@ -483,8 +485,9 @@ pub fn save_prompt(db: ocorchestrator.Db, p: Prompt, continued: bool) -> (str,bo
             [.Text(p.owner.clone()),.Text(p.member.clone())])?
         if !open.is_empty() { let id = string_cell(open[0],0)?; if id != p.id { kept = id } }
     }
-    db.run("UPDATE lead_assignments SET superseded=? WHERE member=? AND superseded IS NULL AND id<>?",
-        [.Integer(p.at.to_i64()),.Text(p.member.clone()),.Text(p.id.clone())])?
+    // A message can be looked at after the next assignment was already handed out.
+    db.run("UPDATE lead_assignments SET superseded=? WHERE member=? AND superseded IS NULL AND id<>? AND sent<=?",
+        [.Integer(p.at.to_i64()),.Text(p.member.clone()),.Text(p.id.clone()),.Integer(p.at.to_i64())])?
     (kept,!p.peer && (continued || db.scalar("SELECT changes()")? != 0))
 }
 

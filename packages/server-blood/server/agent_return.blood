@@ -328,13 +328,14 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             if !dispatch_allowed(config) { continue }
             team_pass(config,mut team)
             if config.server_id.is_empty() { continue }
-            let wrote = remote_pass(config,mut remote,pages.with_mutex({ mut p => std.mem.take(mut p.remote_ended) }))
+            remote_pass(config,mut remote,pages.with_mutex({ mut p => std.mem.take(mut p.remote_ended) }))
+            let wrote = outbox_news(config,mut remote)
             if !wrote.is_empty() {
                 pages.with_mutex { mut p =>
                     for hub in wrote { outbox_hint(mut p,hub) }
                 }
             }
-            far_team(config,pages,queue)
+            far_team(config,pages)
             if leads(config) { return_pass(config,queue,mut watch,pages.with_mutex { mut p => std.mem.replace(mut p.node_events.outboxes,Set.new<str>()) }) }
         }
     }

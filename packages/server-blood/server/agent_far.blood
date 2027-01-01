@@ -157,32 +157,35 @@ priv fn far_send(config: Access, call: occaller.Call, link: AgentLink, node: str
 }
 
 // Where the agents of every lead on other computers stand, from the streams of those computers.
-priv fn far_team(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { ocorchestrator.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn far_look(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !lead_clock_kept(config) || !pages.with_mutex({ mut p => p.lead_time.has_leads() }) { return }
     let book = return_book(config) ?? return
     let open = book.open()
     let now = machine_time()
-    let (told,spent,busy) = pages.with_mutex { mut p =>
+    pages.with_mutex { mut p =>
         let rows: Vec<oclead.Remote> = []
         for row in open {
-            let known = false
-            let works = false
+            let item = oclead.Remote { node:row.node.clone(),session:row.session.clone(),parent:row.parent.clone() }
             if p.node_events.remotes.get_view(row.node) is .Some(remote) {
-                known = remote.activity.knows(row.session)
-                works = !(remote.activity.status(row.session) is .Idle) && !remote.activity.waiting(row.session)
+                item.linked = true
+                item.known = remote.activity.knows(row.session)
+                item.busy = !(remote.activity.status(row.session) is .Idle) && !remote.activity.waiting(row.session)
             }
-            rows.push(oclead.Remote { node:row.node.clone(),session:row.session.clone(),parent:row.parent.clone(),known,busy:works })
+            rows.push(item)
         }
         p.lead_time.remotes(rows,now)
-        (lead_told(mut p.lead_time),std.mem.take(mut p.node_events.spent),p.lead_time.unwritten())
+        for frame in lead_told(mut p.lead_time) { p.routing_events.push(frame.clone()) }
     }
-    if busy || !told.is_empty() { queue.with_mutex { mut q => q.hurry = true } }
-    if !told.is_empty() { pages.with_mutex { mut p => for frame in told { p.routing_events.push(frame.clone()) } } }
+}
+
+priv fn far_team(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { ocorchestrator.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    far_look(config,pages)
+    let spent = pages.with_mutex { mut p => std.mem.take(mut p.node_events.spent) }
     if spent.is_empty() { return }
+    let book = return_book(config) ?? return
     let db = ocorchestrator.open(config.profile.path) ?? return
     defer db.close()
-    for row in open {
+    for row in book.open() {
         let used = spent.lookup((row.node.clone(),row.session.clone())) ?? continue
         let owner = pages.with_mutex { mut p => p.lead_time.owner(row.parent) }
         if owner.is_empty() { continue }
@@ -193,7 +196,8 @@ priv fn far_team(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
 }
 
 // Who of a team works and since when. `known:` marks an agent on another computer whose state is known.
-priv fn far_jobs(pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: str) -> Map<str,u64> {
+priv fn far_jobs(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: str) -> Map<str,u64> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    far_look(config,pages)
     pages.with_mutex { mut p =>
         let out = p.lead_time.background(owner)
         for key in p.lead_time.known().items_view() { out.insert("known:$key",0) }

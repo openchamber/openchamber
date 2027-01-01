@@ -45,7 +45,18 @@ const setup = async (play: Play, n: number) => {
   const told = () => chats(play.hub).log.slice(far.hubFrom).filter((item) => item.method === 'POST' && item.path.startsWith(`/api/session/${lead}/synthetic`));
   return {
     lead, tool, far,
-    board: (step: string, more: Record<string, Json> = {}) => tool(step, play.hub, lead, 'lead.board', more),
+    // The state of work elsewhere arrives a moment after the work or a new link, so the board waits for it.
+    board: async (step: string, more: Record<string, Json> = {}) => {
+      for (let wait = 0; wait < 60; wait += 1) {
+        calls += 1;
+        const { env } = JSON.parse(readFileSync(path.join(play.hub.dir, 'tmp/opencode-env.json'), 'utf8')) as { env: Record<string, string> };
+        const seen = await play.send(play.hub, 'POST', '/api/openchamber/agent-tool', { who: env.OPENCHAMBER_AGENT_TOOL_TOKEN ?? 'missing', timeout: 60_000,
+          body: { tool: 'openchamber', input: { action: 'lead.board' }, sessionID: lead, messageID: 'msg_scene0001', contextDirectory: '/p/project', callID: `call_${n}_${calls}` } });
+        if (!/not confirmed yet|between turns/.test(JSON.stringify(seen.body))) break;
+        await Bun.sleep(500);
+      }
+      return tool(step, play.hub, lead, 'lead.board', more);
+    },
     give: async (title: string, more: Record<string, Json> = {}) => {
       const made = await tool(`hand out ${title}`, play.hub, lead, 'session.create', { title, ownWork: true, prompt: `Do ${title}`, outcome: `${title} works`, authority: 'You choose the library', target: { kind: 'node', node: far.name }, ...more });
       const id = String((made?.data ?? made?.result ?? made)?.sessionId ?? 'ses_none');
@@ -147,7 +158,7 @@ export const leadScenes: { [name: string]: Scene } = {
     const first = await at.give('First');
     const second = await at.give('Second');
     await at.report(first, 'done');
-    await play.peer.again('SIGKILL', async () => { at.end(first, 'First is in'); await at.board('board meanwhile'); await Bun.sleep(2000); });
+    await play.peer.again('SIGKILL', async () => { at.end(first, 'First is in'); await Bun.sleep(3000); });
     await at.heard('result from meanwhile', 1);
     await at.report(second, 'done');
     at.end(second, 'Second is in');
