@@ -896,7 +896,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             ScopeState { peer: pages.with_mutex { mut p => peer_of(p.peers, _meta.conn_id) } }
         }
         let started = std.sys.Clock.now()
+        let stale = key_stale(req, config)
         let verdict = session.with { mut current =>
+            current.stale = stale
+            defer current.stale = false
             if _meta.route_id != 2210 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 if scope_state.scope is .Local && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
@@ -946,7 +949,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
             if !folder_away(request_folder(req)) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
-            let surplus = session.with { mut current => losing_credential(fields, scope, current, _meta.route_id, scope_state.tunnel_session) }
+            let surplus = session.with { mut current =>
+                current.stale = stale
+                let name = losing_credential(fields, scope, current, _meta.route_id, scope_state.tunnel_session)
+                current.stale = false
+                name
+            }
             if !surplus.is_empty() { let _ = fields.remove(surplus) }
             let grant = session.with { mut current => browser_grant(fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
             if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || _meta.route_id == 831 || _meta.route_id == 832) && grant.is_none() && key.is_none() && !scope_state.tunnel_session && !authorized(fields, scope.token) &&
@@ -1070,6 +1078,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         relay_strip(mut req,config)
         url_strip(mut req)
         credential_strip(mut req, meta, pages)
+        visitor_cookie(mut req, config)
         if meta.route_id == 1348 {
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
             return .Reply(remote_connect(req, meta, fields, config, pages))

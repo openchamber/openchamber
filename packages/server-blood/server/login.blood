@@ -84,6 +84,8 @@ priv struct BrowserSession {
     // The account session of the request being admitted, see account_state.
     account_state: i32 = 0,
     account_ready: bool = false,
+    // The request being admitted brought a device key that is over.
+    stale: bool = false,
     // A server without a password. Everyone who reaches it directly is the owner.
     open: bool = false,
 }
@@ -132,11 +134,52 @@ priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, webso
 }
 
 
+// Without a password only a device key means something, and the addresses that
+// ask who is there take anybody else for the local visitor.
+priv fn open_losing(fields: http.ClientHeaders, config: Access, session: BrowserSession, route: u32) -> str {
+    let auth = fields.get("authorization") ?? return ""
+    let spare = if fields.get("cookie").is_some() { "cookie" } else { "" }
+    if authorized(fields, config.token) { return spare }
+    if !auth.starts_with("Bearer oc_client_") { return "authorization" }
+    let asks = device_route(route) || route == SYSTEM_INFO
+    if session.stale && (asks || route == 1800) { return "authorization" }
+    let name = sc_session_cookie_name(fields)
+    for raw in (fields.get("cookie") ?? "").split(";") {
+        let pair = raw.trim()
+        if (asks || route == 1901) && pair.starts_with("$name=") && pair.len() > name.len() + 1 { return "authorization" }
+    }
+    spare
+}
+
+// A device key that opens nothing any more.
+priv fn key_stale(req: http.Request, config: Access) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let auth = req.header("authorization") ?? ""
+    config.open_ui && auth.starts_with("Bearer oc_client_") && !std.crypto.ct_eq(auth, "Bearer ${config.token}") &&
+        device_key(auth, config, relayed(req, config)).is_none() && hub(req, config).is_none()
+}
+
+// Handlers know a person by the cookie that admission let through. A visitor of
+// a server without a password may have none, so the request gets one here.
+priv fn visitor_cookie(mut req: http.Request, config: Access) {
+    if !config.open_ui || relayed(req, config) || req.header("cookie").is_some() || req.header("authorization").is_some() { return }
+    let start = req.head.headers.off.to_u64()
+    let block = std.bytes.Bytes.new()
+    block.push_bytes(req.rx.view_range(start, start + req.head.headers.len.to_u64()))
+    if block.len() > 0 && block.byte(block.len() - 1) != '\n' { block.push_str("\r\n") }
+    block.push_str("cookie: oc_ui_session=visitor\r\n")
+    let at = req.rx.len()
+    req.rx.push_bytes(block.view_of())
+    req.head.headers = std.bytes.Span { off: at.to_u32(), len: block.len().to_u32() }
+    req.head.header_count += 1
+}
+
 // A request may carry both a session cookie and a bearer key. As in the old
 // server, a live session cookie decides and otherwise the key does. Names the
 // header that loses, or nothing when only one was sent.
 priv fn losing_credential(fields: http.ClientHeaders, config: Access, session: BrowserSession, route: u32, tunnel: bool) -> str
     needs { std.sys.Clock } {
+    if session.open && !relay_carried(fields) { return open_losing(fields, config, session, route) }
     if fields.get("cookie").is_none() || fields.get("authorization").is_none() { return "" }
     // Managing devices asks who signed in first, and the tunnel after that.
     if tunnel { return if device_route(route) || route == 1800 { "cookie" } else { "authorization" } }
@@ -154,7 +197,7 @@ priv fn settle_credentials(mut fields: http.ClientHeaders, config: Access, sessi
 
 // Runs before any handler, so each of them sees only the credential that admitted the request.
 priv fn credential_strip(mut req: http.Request, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
-    if req.header("cookie").is_none() || req.header("authorization").is_none() { return }
+    if req.header("authorization").is_none() { return }
     let name = pages.with_mutex { mut p =>
         if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id { ticket.surplus.clone() } else { "" }
     }

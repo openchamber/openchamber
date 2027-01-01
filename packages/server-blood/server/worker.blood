@@ -48,6 +48,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
         }
         url_strip(mut req)
         credential_strip(mut req, meta, pages)
+        visitor_cookie(mut req, config)
         if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
         let remote_wait = node_wait(req) && request_folder(req).starts_with("/nodes/")
         if node_wait(req) && !remote_wait && paired_wait_ended(req,config,pages) { return .Reply(problem(401,"Authentication required")) }

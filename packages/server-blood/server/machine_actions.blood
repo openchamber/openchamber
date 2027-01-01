@@ -48,7 +48,7 @@ priv fn machine_action_admit(req: http.Request, config: Access, fields: http.Cli
         return .Reply(problem(400, "Ambiguous credentials"))
     }
     if req.route_id == 1901 {
-        if fields.get("authorization").is_none() && fields.get("cookie").is_none() {
+        if fields.get("authorization").is_none() && fields.get("cookie").is_none() && !config.open_ui {
             return .Reply(problem(401, "Authentication required"))
         }
         if carried_hub(req, fields, config).is_some() { return .Reply(problem(403, "A hub token cannot be exchanged")) }

@@ -199,6 +199,10 @@ priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> ht
     let .Text(text) = res.body else { return res }
     if text != r#"{"error":"Authentication required"}"# && text != r#"{"error":"UI authentication required","locked":true}"# &&
         text != r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"# { return res }
+    if rules.open {
+        return http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
+            body: .Text(r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#) }
+    }
     let removed = res.header("x-oc-account-removed").is_some()
     let out = if web_sign_in_json_route(ask.route) || ask.accept.contains("application/json") {
         http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
@@ -318,6 +322,7 @@ priv fn web_cors(rules: WebRules, ask: WebAsk, forwarded: bool, mut headers: htt
 
 priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.ResponseHead) {
     if head.headers.get("x-oc-raw-error").is_some() {
+        if head.headers.get("x-oc-frame").is_some() { head.headers.remove("cache-control") }
         head.headers.remove("x-oc-raw-error")
         head.headers.remove("x-oc-signed-out")
         head.headers.remove("x-oc-account-removed")
@@ -523,8 +528,9 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.
         http.Exchange.on_send(meta, mut head)
         let ask = asks.with { mut list => list.lookup(meta.conn_id.slot) ?? WebAsk {} }
         let current = if ask.id == meta.request_id { ask } else { WebAsk {} }
+        let framed = head.headers.get("x-oc-frame").is_some()
         web_head(rules, current, forward_proxy(meta.route_id), mut head)
-        let visitor = if head.status < 400 || ask.route == 1901 { web_visitor(rules, current) } else { "" }
+        let visitor = if framed || head.status >= 500 || (head.status == 401 && ask.route != 1901) { "" } else { web_visitor(rules, current) }
         if !visitor.is_empty() { head.headers.append("set-cookie", visitor) ?? () }
     }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {

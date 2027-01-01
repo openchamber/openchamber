@@ -318,7 +318,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             let refusal = sc_host_refusal(host)
             if upgrade { return .Reply(ws_plain(403, refusal)) }
             return .Reply(http.Response { status: 403, content_type: "text/plain; charset=utf-8",
-                headers: "X-Content-Type-Options: nosniff\r\nConnection: close\r\nX-Oc-Raw-Error: 1\r\n", body: .Text(refusal) })
+                headers: "X-Content-Type-Options: nosniff\r\nConnection: close\r\nX-Oc-Raw-Error: 1\r\nX-Oc-Frame: 1\r\n", body: .Text(refusal) })
         }
         return .Reply(problem(403, "Cross-origin request denied").with_header("X-Oc-Frame", "1"))
     }

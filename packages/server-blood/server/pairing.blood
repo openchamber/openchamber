@@ -275,7 +275,7 @@ priv fn device_request_handle(req: http.Request, config: Access, mut ended: Vec<
             .Ok(value) => value,
             .Err(message) => return problem(400, message),
         }
-        let method = if req.header("authorization").is_some() { "desktop" } else { "password" }
+        let method = if req.header("authorization").is_some() { "desktop" } else if config.open_ui { "open" } else { "password" }
         let grant = store.create(ocpairing.NewClient { label: field_text(input, "label"), kind, key, method }) catch {
             ocpairing.Error.Policy => return problem(400, "This client kind or dedupe key is not allowed here"),
             ocpairing.Error.Invalid => return problem(400, "This client kind or dedupe key is not allowed here"),
