@@ -506,6 +506,7 @@ priv fn merge_settings(old: str, prefs: str, update: std.json.Value, options: Op
         }
     }
     profile.insert("fields", document(fields))
+    if !instance.contains("securityScopedBookmarks") { instance.insert("securityScopedBookmarks", "[]") }
     let next = document(instance)
     let payload = document(profile)
     if !checked_document(next, false) || !checked_document(payload, true) { fail Refused {} }
@@ -601,6 +602,7 @@ priv fn publish_settings(reader: Reader, dev: u64, inode: u64, update: std.json.
         if !allowed || !project_live() { fail Refused {} }
     }
     let (next, payload) = merge_settings(old, prefs, update, options, now, registered)?
+    if next == old && payload == prefs { return }
     let (pid, nonce) = std.sys.Fs.temp_seed(SETTINGS)
     let a = ".settings.$pid.$nonce.new"
     let b = ".preferences.$pid.$nonce.new"

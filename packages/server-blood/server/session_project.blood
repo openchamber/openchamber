@@ -5,14 +5,14 @@ namespace server
 // 1743 POST /api/session-knowledge/sync
 // 1744 POST /api/session-knowledge/pin
 // 1748 GET  /api/sessions/{id}/status, retired in web too
-// None of these can authorize a folder, see project_access.blood.
 priv fn session_project_route(id: u32) -> bool { (id >= 1741 && id <= 1744) || id == 1748 }
 
 priv fn session_project_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
     let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
     b.add_with_plan(http.Method.Get, "/api/sessions/{id}/status", 1748, read)?
-    b.add_with_plan(http.Method.Post, "/api/projects/session-directory", 1741, .Worker { max_bytes: .Some(65536) })?
+    b.add(http.Method.Post, "/api/projects/session-directory", 1741, large_body(WEB_WIRE))?
+    b.take_any_param(1741)
     b.add_with_plan(http.Method.Get, "/api/environment/projects/{project}", 1742, read)?
     b.add(http.Method.Post, "/api/session-knowledge/sync", 1743, large_body(WEB_WIRE))?
     b.add(http.Method.Post, "/api/session-knowledge/pin", 1744, large_body(WEB_WIRE))?
@@ -95,21 +95,32 @@ priv struct SessionFolder {
     canonical: str
 }
 
-// `.Err` is the answer for a folder this server may not use or cannot read.
-priv fn session_folder(config: Access, raw: str) -> Result<SessionFolder, http.Response> needs { std.sys.Fs } {
-    let path = std.path.normalize(raw)
-    if !raw.starts_with("/") || raw.contains("\0") || !(path == config.root || path.starts_with("${config.root}/")) {
-        return .Err(problem(403, "Directory not authorized"))
+// The real path of the folder a request names the way a shell would, or why it cannot be used.
+priv fn session_folder(config: Access, raw: str) -> Result<str, http.Response> needs { std.sys.Fs, std.os.Libc } {
+    let path = named_path(config, raw)
+    for (root, owner) in [("/nodes", "another machine"), ("/spaces", "an isolated space")] {
+        if path == root || path.starts_with("$root/") {
+            return .Err(problem(400, "A directory under $root/ belongs to $owner and is named in the query or the directory header of a request to it"))
+        }
     }
-    let real = std.sys.Fs.resolve(path) ?? return .Err(problem(400, "Failed to validate directory"))
-    if !(real == config.root || real.starts_with("${config.root}/")) { return .Err(problem(403, "Directory not authorized")) }
-    let info = std.sys.Fs.stat(real) catch {
-        std.sys.IoError { kind: .NotFound, .. } => return .Err(problem(400, "Directory not found")),
-        std.sys.IoError { .. } => return .Err(problem(400, "Failed to validate directory")),
+    let real = directory(resolved_path(path))
+    if real.is_empty() { .Err(problem(400, if path.contains("\0") { "Failed to validate directory" } else { folder_error(path) })) } else { .Ok(real) }
+}
+
+// A relative path starts at the folder this server was launched in.
+priv fn named_path(config: Access, raw: str) -> str {
+    let path = wire_path(file_path(raw, config.options.home))
+    if path.is_empty() || path_rooted(path) { normalized_path(path) } else { normalized_path("${config.root}/$path") }
+}
+
+// The folder that holds the `.git` file of a linked worktree.
+priv fn linked_worktree(path: str) -> str needs { std.os.Libc } {
+    let at = path.clone()
+    loop {
+        if (try std.os.lstat(std.path.join(at, ".git"))) is .Ok(st) { return if std.sys.stat_meta(st).kind == .File { at } else { "" } }
+        if at == "/" { return "" }
+        at = std.path.parent(at) ?? return ""
     }
-    if info.kind != .Dir { return .Err(problem(400, "Specified path is not a directory")) }
-    let canonical = checked_path(config, path) ?? return .Err(problem(403, "Directory not authorized"))
-    .Ok(SessionFolder { requested: path, canonical })
 }
 
 priv fn session_recorded(config: Access, id: str) -> Option<str> needs { http.Client } {
@@ -134,33 +145,66 @@ priv fn session_directory(req: http.Request, meta: http.RequestMeta, config: Acc
     if id.is_empty() || raw.is_empty() || place == "/spaces" || place.starts_with("/spaces/") {
         return problem(400, "A host session directory is required")
     }
-    let folder = match session_folder(config, raw) {
-        .Ok(found) => found,
-        .Err(answer) => return answer,
-    }
+    let folder = match session_folder(config, raw) { .Ok(found) => found, .Err(answer) => return answer }
     if config.upstream == 0 || !valid_profile(config) || !safe_id(id) { return failed }
     let recorded = session_recorded(config, id) ?? return failed
-    let respelled = recorded != folder.canonical
+    let respelled = recorded != folder
+    // Another spelling of this folder is followed. Any other folder is not.
     if respelled {
-        // Another spelling of this folder is followed. Any other folder is not.
         let .Ok(old) = session_folder(config, recorded) else { return changed }
-        if old.canonical != folder.canonical { return changed }
-        if refusal(config, recorded, false) is .Some(answer) { return answer }
+        if old != folder { return changed }
     }
-    if refusal(config, folder.canonical, false) is .Some(answer) { return answer }
+    let asked: Vec<str> = if respelled { [recorded.clone(), folder.clone()] } else { [folder.clone()] }
+    for path in asked {
+        if folder_trust(config, path, false, "").is_none() { continue }
+        return json(403, "{\"code\":\"opencode_trust_required\",\"directory\":${std.json.encode(path)}}")
+    }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
-    let found = writes.with { mut _guard => reader.with { mut state => session_project(config, mut state, folder.canonical) } }
+    let worktree = ""
+    let found = writes.with { mut _guard => reader.with { mut state =>
+        let settings = session_project_rows(config, mut state) ?? .Null
+        if session_project_in(settings, folder).is_none() {
+            if session_project_beside(config, settings, folder) is .Some(row) {
+                worktree = field_text(row, "path")
+                return Result.Ok(row)
+            }
+        }
+        session_project(config, mut state, folder, false, false, true)
+    } }
     let project = match found {
         .Ok(row) => row,
         .Err(answer) => return answer,
     }
     if respelled {
         if session_recorded(config, id) != .Some(recorded) { return changed }
-        let data = "{\"directory\":${std.json.encode(folder.canonical)}}"
+        let data = "{\"directory\":${std.json.encode(folder)}}"
         let moved = execute(config, "/api/session/$id/move", .Some(data)) ?? return failed
         if moved.status < 200 || moved.status >= 300 { return failed }
     }
-    json(200, "{\"project\":${project.encode()},\"directory\":${std.json.encode(folder.canonical)}}")
+    if !worktree.is_empty() {
+        let folders: Vec<str> = [worktree, folder.clone()]
+        pages.with_mutex { mut p =>
+            p.routing_events.push("{\"type\":\"openchamber:worktree-changed\",\"properties\":{\"directories\":${std.json.encode(folders)},\"at\":${machine_time()}}}")
+        }
+    }
+    json(200, "{\"project\":${project.encode()},\"directory\":${std.json.encode(folder)}}")
+}
+
+// The listed checkout whose linked worktree holds the folder.
+priv fn session_project_beside(config: Access, settings: std.json.Value, path: str) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    let scan = (assess_folder(config, path) ?? return .None).scan
+    if scan.repository == path { return .None }
+    let root = linked_worktree(path)
+    if root.is_empty() { return .None }
+    let rows = settings.get("projects") ?? return .None
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let place = field_text(row, "path")
+        if place == root || place.starts_with("$root/") { continue }
+        let other = (assess_folder(config, place) ?? continue).scan
+        if other.repository == scan.repository { return .Some(row) }
+    }
+    .None
 }
 
 priv fn session_project_rows(config: Access, mut state: ocsettings.Reader) -> Option<std.json.Value> needs { std.sys.Fs } {
@@ -187,14 +231,14 @@ priv fn session_project_in(settings: std.json.Value, path: str) -> Option<std.js
 
 // Only the authorized root can become a project. The settings writer refuses
 // any other path, and a listed project grants nothing by itself.
-priv fn session_project(config: Access, mut state: ocsettings.Reader, path: str, initial: bool = false, exact: bool = false) -> Result<std.json.Value, http.Response>
+priv fn session_project(config: Access, mut state: ocsettings.Reader, path: str, initial: bool = false, exact: bool = false, any: bool = false) -> Result<std.json.Value, http.Response>
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let failed = problem(503, "Session project could not be registered")
     let settings = session_project_rows(config, mut state) ?? return .Err(failed)
     if session_project_in(settings, path) is .Some(row) {
         if !exact || field_text(row, "path") == path { return .Ok(row) }
     }
-    if path != config.root { return .Err(problem(403, "Project not authorized")) }
+    if path != config.root && !any { return .Err(problem(403, "Project not authorized")) }
     let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
     let id = ocknowledge.project_id(path)
     let parts = path.split("/")
@@ -208,7 +252,7 @@ priv fn session_project(config: Access, mut state: ocsettings.Reader, path: str,
     let revision = (settings.get("projectMembershipRevision") ?? .Null).as_u64() ?? 0
     let active = if initial { ",\"activeProjectId\":${std.json.encode(id)},\"lastDirectory\":${std.json.encode(path)}" } else { "" }
     let update = std.json.Value.parse("{\"projects\":[${row.finish().encode()}],\"projectAdditions\":{${std.json.encode(id)}:$revision}$active}") ?? return .Err(failed)
-    let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
+    let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone(), opened: if any { [path.clone()] } else { [] } }
     if !valid_profile(config) || !state.save(config.profile.dev, config.profile.inode, update, options, now, occomposer.profile_key,
         false, { => false }) {
         return .Err(failed)

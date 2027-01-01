@@ -11,7 +11,8 @@ priv const WEB_SQUEEZE_FROM: u64 = 1024
 priv const WEB_INLINE_GZIP: u64 = 262144
 // What a group address takes from the wire. web_limit then refuses in the old
 // words; past this the connection itself refuses.
-priv const WEB_WIRE: u64 = 52428800
+// A little more than the limit itself, so that a handler words the refusal.
+priv const WEB_WIRE: u64 = 53477376
 
 priv struct WebRules {
     frames: str = "",
@@ -379,7 +380,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 || agent_callback(route) || chat_json(route) ||
+    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 || agent_callback(route) || chat_json(route) || knowledge_body(route) || route == 1741 || route == 2624 ||
         (route >= 1541 && route <= 1546) || (route >= 1761 && route <= 1764) || route == 1298 || route == CREDENTIAL_SAVE || route == GIFT_USE ||
         route == 42 || route == 43 || route == 47 || route == 50 || (route >= 202 && route <= 205) || route == 207 || route == 1800 ||
         route == 1806 || route == 1808 || route == 1901 || route == 1908 || route == 1931 || route == 1910 || route == 1929 ||
@@ -481,8 +482,9 @@ priv fn web_limit(route: u32) -> u64 {
         172 | 302 | 1298 | CREDENTIAL_SAVE | GIFT_USE => 16384,
         292 => 65536,
         293 => 524288,
+        1251 | 1252 | 1253 | 1255 | 1256 | 1258 | 1260 | 1261 | 1265 => knowledge_limit(route),
         182 | 183 | 301 | 303 | 304 | 305 | 306 | 307 | 308 | 61 | 1743 | 1744 => 1048576,
-        _ => std.u64.MAX,
+        _ => 52428800,
     }
 }
 

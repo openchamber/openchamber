@@ -108,6 +108,22 @@ priv fn entry_json(e: EnvironmentEntry) -> std.json.Value {
     out.finish()
 }
 
+// Gives `target` what `source` had. A name both have keeps the target's value.
+pub fn EnvironmentFile.adopt(mut file: EnvironmentFile, source: str, target: str) -> bool fails { EnvironmentError } {
+    if source == target || (file.projects.find_index { row => row.0 == source }).is_none() { return false }
+    let from = file.project(source)
+    let into = file.project(target)
+    let known = (file.projects.find_index { row => row.0 == target }).is_some()
+    let out = EnvironmentEntry { variables: from.variables.clone(), secrets: from.secrets.clone(),
+        command: if into.command.is_some() { into.command.clone() } else { from.command.clone() }, agents: if known && !into.agents { false } else { from.agents } }
+    for item in into.variables { put(mut out.variables, item.name, item.value) }
+    for item in into.secrets { put(mut out.secrets, item.name, item.value) }
+    file.projects = file.projects.filter { row => row.0 != source && row.0 != target }
+    if !entry_empty(out) { file.projects.push((target.clone(), out)) }
+    let _ = describe(std.bytes.of_str(file.text() ?? "").view_of(), target)?
+    true
+}
+
 pub fn EnvironmentFile.text(file: EnvironmentFile) -> Option<str> {
     let out = std.json.object()
     out.push("version", std.json.Value.from_u64(1))

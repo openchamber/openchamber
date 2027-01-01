@@ -149,7 +149,7 @@ priv struct Access {
 }
 
 priv fn directory_scope(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<http.Response> needs { std.sys.Fs } {
-    if git_group_route(req.route_id) { return .None }
+    if git_group_route(req.route_id) || knowledge_group(req.route_id) { return .None }
     // Any folder may be named elsewhere, see folder_open. The answer to a wrong one waits for the sign-in.
     if !folder_fixed(config) { return .None }
     let marker = fields.get("x-opencode-directory-encoding")
@@ -560,7 +560,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     // A device key opens what a browser session opens. It never manages others.
     let device = (!in_tunnel || session.machine) && valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
-    if git_group_route(req.route_id) {
+    if git_group_route(req.route_id) || knowledge_group(req.route_id) {
         // Repository credentials authenticate themselves in their handler.
         if req.route_id == 404 || valid || device_request(req, config) || (hub(req, config).is_some() && !machine_transit(req)) { return .Proceed }
         if config.web_session && !config.ui_password.is_empty() {
@@ -909,15 +909,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if catalog_view_route(req.route_id) { return catalog_view_admit(req, fields, config, valid) }
-    if project_context_route(req.route_id) {
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400,"Ambiguous credentials"))
-        }
-        if !authorized(fields,config.token) && (owned || (!device && (!config.web_session || fields.get("cookie").is_none() || !valid))) {
-            return .Reply(problem(401,"Local authorization required"))
-        }
-        return .Proceed
-    }
     if quota_credential_route(req.route_id) { return quota_credential_admit(req, fields, config, valid) }
     if provider_account_route(req.route_id) { return provider_account_admit(req, fields, config, valid) }
     if call_route(req.route_id) || mcp_route(req.route_id) || profile_read(req.route_id) || repo_route(req.route_id) || agent_route(req.route_id) {

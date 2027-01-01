@@ -131,3 +131,28 @@ test "a route that takes any tail gets every well-formed last segment and no oth
         assert r.match_bytes(Method.Get, bytes, mut spans) is MatchResult.NotFound
     }
 }
+
+test "a route that takes any parameter gets every segment and its neighbours do not" {
+    let b: RouterBuilder = RouterBuilder.new()
+    try {
+        b.add(Method.Get, "/p/{project}/notes/{note}", 1)?
+        b.add(Method.Get, "/p/{project}/strict", 2)?
+        b.add(Method.Get, "/p/{project}/strict/{note}", 3)?
+    } catch {
+        _ => assert false,
+    }
+    b.take_any_param(1)
+    let r = rest_compile(move b)
+    for path in ["/p/a%2Fb/notes/n", "/p/%20/notes/a%2Fb", "/p/a/notes/%20n%20", "/p/a/notes/n", "/p/a./notes/..", "/p/a/notes/n/"] {
+        let spans = rest_spans()
+        let bytes: [u8] = path
+        assert r.match_bytes(Method.Get, bytes, mut spans) is MatchResult.Found { index: 1, .. }
+        let hit = rest_spans()
+        assert r.match_target_bytes(Method.Get, bytes, mut hit) is TargetMatch.Found { .. }
+    }
+    for path in ["/p//notes/n", "/p/a/notes/n//", "/p/a/strict/", "/p/a%2Fb/strict", "/p/%20/strict", "/p/a/strict/%20", "/p/a%zz/notes/n"] {
+        let spans = rest_spans()
+        let bytes: [u8] = path
+        assert r.match_bytes(Method.Get, bytes, mut spans) is MatchResult.NotFound
+    }
+}

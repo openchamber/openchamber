@@ -391,24 +391,25 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/usage-history", 195, read)?
         b.add_with_plan(http.Method.Post, "/api/usage-history/sync", 1299, write)?
         b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}", 1250, read)?
-        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, .Worker { max_bytes: .Some(4194304) })?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, write)?
-        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, write)?
+        b.add(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, large_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, large_body(WEB_WIRE))?
+        b.add(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, large_body(WEB_WIRE))?
         b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, read)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, write)?
-        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, write)?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, large_body(WEB_WIRE))?
+        b.add(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, large_body(WEB_WIRE))?
         b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, read)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, write)?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, large_body(WEB_WIRE))?
         b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, read)?
-        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, .Worker { max_bytes: .Some(4194304) })?
-        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, write)?
+        b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, large_body(WEB_WIRE))?
+        b.add(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, large_body(WEB_WIRE))?
         b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, read)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, write)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, write)?
-        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, write)?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, large_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, large_body(WEB_WIRE))?
+        b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, large_body(WEB_WIRE))?
         b.add_with_plan(http.Method.Get, "/api/projects/{project}/config", 1266, read)?
-        b.add_with_plan(http.Method.Put, "/api/projects/{project}/config", 1267, write)?
-        b.add_with_plan(http.Method.Put, "/api/projects/{project}/config/shared", 1268, write)?
+        b.add(http.Method.Put, "/api/projects/{project}/config", 1267, large_body(WEB_WIRE))?
+        b.add(http.Method.Put, "/api/projects/{project}/config/shared", 1268, large_body(WEB_WIRE))?
+        for id in 1250u32..1269 { b.take_any_param(id) }
         b.add_with_plan(http.Method.Get, "/api/routing", 1600, read)?
         b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(262144) })?
         b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?

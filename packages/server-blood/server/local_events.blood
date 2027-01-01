@@ -64,7 +64,7 @@ priv fn managed_settings_save(req:http.Request,meta:http.RequestMeta,config:Acce
 priv fn managed_local_reply(req:http.Request,meta:http.RequestMeta,config:Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,move reply:http.Response,current:bool)
     -> http.Response needs { std.sys.Clock } {
-    if !current || !call_live(pages,meta) { return project_context_receipt(meta.route_id,reply) ?? problem(503,"Server stopping") }
+    if !current || !call_live(pages,meta) { return problem(503,"Server stopping") }
     if LOCAL_EVENTS && config.image.api.is_empty() && !config.image.dev_sync &&
         (reply.status == 200 && (meta.route_id == 851 || meta.route_id == 55) || reply.status == 204 && meta.route_id == 1653) {
         if local_notice(req,reply) is .Some(frame) {
