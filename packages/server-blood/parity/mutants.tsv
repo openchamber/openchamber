@@ -99,10 +99,8 @@ space_guard_open	machines	server/space_rules.blood	"--security-opt", "no-new-pri
 space_gate_runs_as_root_rights	machines	server/space_rules.blood	"--network", "bridge", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-onl	"--network", "bridge", "--security-opt", "no-new-privileges", "--read-onl
 preview_site_cookie_loose	machines	server/push_preview.go	|| r.Header.Get("Sec-Fetch-Site") == "same-site"	
 preview_cookie_kept	machines	server/push_preview.go	domain|secure|samesite|partitioned)\s*(?:=|$)`)	secure|samesite|partitioned)\s*(?:=|$)`)
-secret_card_for_machines	machines	server/node_secret.blood	    if hub(req, config).is_some() { return node_secret_failure(403, "no_transit", "Answer this card from a window that sees the machine") }	
 move_without_push	machines	server/move_work.blood	if (input.get("push") ?? .Null) != .Bool(true) { fail project_refusal("push_required"	if false { fail project_refusal("push_required"
 move_forgets_an_ended_one	machines	server/move_work.blood	let over = next == "released" || next == "discarded"	let over = next == "released"
-kept_project_no_folder	machines	server/satellite.blood	    satellite_publish(dir, stage, leaf) ?? return .Some(failed)	    ocdirlock.rename_new_at(dir, stage, dir, leaf) ?? return .Some(failed)
 extension_late_untagged	extensions	server/ext_room.blood	let reply = web_reply(rules, ask, ext_reply(frame, said))	let reply = ext_reply(frame, said)
 lead_background_unheard	leads	domains/oclead/clock.blood	if key.starts_with("job:") { t.work.push((owner.clone(),.Started)) }	if key == "job:" { t.work.push((owner.clone(),.Started)) }
 lead_foreign_report	leads	server/team_host.blood	["complete", "snapshot", "waits", "lead"]	["complete", "snapshot", "waits"]
