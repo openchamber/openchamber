@@ -10,6 +10,7 @@ priv struct RemoteWork {
     returns: bool = true,
     authority: str = "",
     rules: str = "",
+    auto: bool = false,
 }
 
 // What dispatch_session reports as the parent of this work.
@@ -39,7 +40,7 @@ priv fn remote_note(config: Access, work: RemoteWork, id: str) needs { DispatchG
     let meta = std.json.object()
     meta.push("source",.Str("openchamber-operator-child"))
     if work.own {
-        text = "Your parent agent runs this session. Send questions to the parent with openchamber_report. End every turn with a report.\n\n$text"
+        text = "$CHILD_NOTE\n\n$text"
         meta.push("parentSessionID",.Str(work.owner.session.clone()))
     }
     let note = squad_fields([("metadata",meta.finish()),("text",.Str(text)),
@@ -91,7 +92,9 @@ priv fn remote_end(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pen
 
 priv fn remote_scopes(config: Access) -> Vec<Access> needs { std.sys.Fs,std.os.Libc } {
     let out: Vec<Access> = []
-    for root in project_roots(config) {
+    let roots = project_roots(config)
+    for folder in peer_folders(config) { if !roots.contains(folder) { roots.push(folder.clone()) } }
+    for root in roots {
         let scope = project_scoped(config,root)
         if std.sys.Fs.exists("${config.profile.path}/${project_state(scope,root,RESULTS)}") ?? false { out.push(scope) }
     }

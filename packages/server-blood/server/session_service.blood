@@ -651,20 +651,20 @@ priv fn service_chat_folder(config: Access) -> str needs { std.sys.Fs, std.sys.R
     folder
 }
 
-priv fn service_create(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool) -> std.json.Value
+priv fn service_create(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool, remote: Option<RemoteWork> = .None) -> std.json.Value
     needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let project = service_text(body, "projectId")
     if project.is_empty() { project = service_text(body, "projectID") }
-    if project != CHATS_SCOPE { return service_create_in(config, meta, pages, body, by_user, "")? }
+    if project != CHATS_SCOPE { return service_create_in(config, meta, pages, body, by_user, "", remote)? }
     if !service_text(body, "directory").is_empty() { fail ServiceStop { status: 400, message: "Provide only one of projectId or directory" } }
     if body.get_view("worktree").is_some() || body.get_view("pullRequest").is_some() {
         fail ServiceStop { status: 400, message: "Chats cannot create a worktree; choose a project" }
     }
-    service_create_in(config, meta, pages, body, by_user, service_chat_folder(config)?)?
+    service_create_in(config, meta, pages, body, by_user, service_chat_folder(config)?, remote)?
 }
 
-priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool, chat: str) -> std.json.Value
+priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool, chat: str, remote: Option<RemoteWork> = .None) -> std.json.Value
     needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     let id = ""
@@ -696,7 +696,7 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
         let checked = service_validate(scope, asked.model, if prompt.is_empty() { "" } else { asked.agent.clone() }, asked.variant, prompt.is_empty())?
         if prompt.is_empty() { choice.model = checked }
     }
-    if body.get_view("pullRequest").is_some() { fail ServiceStop { status: 501, message: "Worktrees from pull requests are not available here" } }
+    if body.get_view("pullRequest").is_some() { service_pull_refused(place.folder)? }
     let made = std.json.Value.Null
     let setup = TreesSetup { skipped: .Null }
     if asks is .Some(tree) {
@@ -738,13 +738,40 @@ priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.syn
     let lead = !by_user && queue_value(body, "lead") == .Bool(true)
     if !title.is_empty() {
         input.push("title", .Str(title.clone()))
-        if by_user { input.push("metadata", std.json.Value.parse("{\"openchamber\":{\"workTitle\":{\"title\":${std.json.encode(title)},\"by\":\"user\"}}}") ?? .Null) }
     }
-    if lead { input.push("metadata", std.json.Value.parse("{\"openchamber\":{\"lead\":{\"at\":${machine_time()}}}}") ?? .Null) }
+    let notes = std.json.object()
+    let away = if remote is .Some(work) { work.own } else { false }
+    if remote is .Some(work) && away {
+        notes.push("kind", .Str("operator-child"))
+        notes.push("remoteOwner", if work.auto { fork_replace(work.owner.metadata(), "chosenByAuto", .Bool(true)) } else { work.owner.metadata() })
+    }
+    if !title.is_empty() && by_user { notes.push("workTitle", std.json.Value.parse("{\"title\":${std.json.encode(title)},\"by\":\"user\"}") ?? .Null) }
+    if remote is .Some(work) && away && !work.authority.is_empty() { notes.push("authority", .Str(work.authority.clone())) }
+    if lead { notes.push("lead", std.json.Value.parse("{\"at\":${machine_time()}}") ?? .Null) }
+    let noted = notes.finish()
+    if noted.len() > 0 {
+        let metadata = std.json.object()
+        metadata.push("openchamber", noted)
+        input.push("metadata", metadata.finish())
+    }
+    if away { input.push("permissions", std.json.Value.parse(OPERATOR_RULES) ?? .Null) }
     id = service_text(service_data(service_call(scope, "/api/session", .Some(input.finish().encode()))?), "id")
     if id.is_empty() { fail ServiceStop { status: 500, message: "failed to create session" } }
     let sent = ServiceSent { choice: choice.clone(), error: "-" }
-    if !prompt.is_empty() {
+    if remote is .Some(work) {
+        // A hub's chat exists by now, so a prompt that fails is told beside it.
+        provide { AnswerGate(meta, pages) } { remote_note(scope, work, id) }
+        try {
+            provide { AnswerGate(meta, pages) } { peer_prepare(scope, work, id)? }
+            if !prompt.is_empty() {
+                let marked = false
+                sent = service_dispatch(scope, meta, pages, place, id, prompt, goal, choice, false, true, service_text(body, "promptedBySessionId"), mut marked)?
+            }
+        } catch { ServiceStop { message, .. } => {
+            sent.error = if message.is_empty() { "Could not start the prompt" } else { message }
+        } }
+        if !sent.error.is_empty() { provide { AnswerGate(meta, pages) } { peer_unfollow(scope, work, id) } }
+    } else if !prompt.is_empty() {
         let marked = false
         sent = service_dispatch(scope, meta, pages, place, id, prompt, goal, choice, false, true, service_text(body, "promptedBySessionId"), mut marked)?
     }
@@ -781,6 +808,13 @@ priv fn service_choose(scope: Access, place: ServicePlace, asked: ServiceChoice,
         choice.model = service_validate(scope, if asked.model.id.is_empty() { choice.model.clone() } else { asked.model.clone() }, "", asked.variant, true)?
     }
     choice
+}
+
+priv fn service_pull_refused(folder: str) needs { SessionTrees } fails { ServiceStop } {
+    if SessionTrees.git(folder, ["remote"]).out.trim().is_empty() {
+        fail ServiceStop { status: 409, message: "No connected GitHub, GitLab, Gitea, Gerrit or Forgejo account can read this project" }
+    }
+    fail ServiceStop { status: 501, message: "Worktrees from pull requests are not available here" }
 }
 
 priv fn service_refused(answer: http.Response) -> ServiceStop {

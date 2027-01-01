@@ -157,15 +157,30 @@ priv layer SessionContext(config: Access, session: str):
     }
 }
 
-priv fn context_enqueue(mut q: QueueOwner, payload: std.json.Value, hint: str) {
+// A chat works in its own folder; the journal and the right to send stay those of this server.
+priv fn context_scope(config: Access, id: str) -> Access needs { http.Client } {
+    let signed = signed_request(config, "/api/session/$id", .None) ?? return config.clone()
+    let reply = opencode_execute(signed.with_timeout(http.ClientTimeout { connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000 })) ?? return config.clone()
+    let row = context_field(std.json.Value.parse_bytes(reply.body) ?? .Null, "data")
+    let folder = context_string(context_field(row, "location"), "directory")
+    if folder.is_empty() { return config.clone() }
+    let scope = project_scoped(config, folder)
+    scope.session_work_root = config.session_work_root.clone()
+    scope
+}
+
+priv fn context_enqueue(mut q: QueueOwner, payload: std.json.Value) {
     if q.stopped { return }
-    let .Some(id) = context_event(payload, hint, q.root) else { return }
+    let .Some(id) = context_event(payload) else { return }
     if work_id(id) { context_add(mut q.context_jobs, id) }
 }
 
-priv fn context_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+priv fn context_loop(launch: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let config = launch.clone()
+    if config.session_work_root.path.is_empty() { config.session_work_root = launch.automation_root.clone() }
     if config.session_work_root.path.is_empty() { return }
+    config.related_work = true
     let pending: Map<str, std.json.Value> = Map.new()
     provide { ContextGate(config, queue) } {
         // A restart need not receive a second compaction event. Recovery
@@ -173,9 +188,11 @@ priv fn context_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
         if context_pending(config) is .Some(rows) {
             let checked: Set<str> = Set.new()
             for row in rows {
-                if row.root != config.root || !checked.insert(row.session.clone()) { continue }
+                if !checked.insert(row.session.clone()) { continue }
                 if !dispatch_allowed(config) { break }
-                provide { SessionContext(config, row.session) } { context_restore(row.session, mut pending, true) }
+                let scope = context_scope(config, row.session)
+                if scope.root != row.root { continue }
+                provide { SessionContext(scope, row.session) } { context_restore(row.session, mut pending, true) }
             }
         }
         while !queue.with_mutex({ mut q => q.stopped }) {
@@ -194,7 +211,8 @@ priv fn context_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
             }
             let job = queue.with_mutex { mut q => context_take(mut q.context_jobs) }
             if job is .Some(id) {
-                provide { SessionContext(config, id) } { context_restore(id, mut pending) }
+                let scope = context_scope(config, id)
+                provide { SessionContext(scope, id) } { context_restore(id, mut pending) }
                 queue.with_mutex { mut q => context_finish(mut q.context_jobs, id) }
             } else {
                 bells_rest(bells,.Context,!queue.with_mutex({ mut q => context_calls(config,q) }),50000000)

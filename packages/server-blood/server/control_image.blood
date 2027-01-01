@@ -16,9 +16,16 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
     reader: std.sync.Mutex<ocsettings.Reader>, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
     home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response needs { SessionTrees, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
-    if call.caller is .Hub(_) && meta.route_id != 183 && call.action != "models.search" { return call_error(call, 403, "Owner access required") }
-    if (meta.route_id == 183 || !(call.caller is .Hub(_))) && control_serves(call.action) {
-        return control_service(call, launch, meta, pages, writes, queue)
+    let asks = call.input.get_view("remoteOwner").is_some() || call.input.get_view("requireSlot").is_some()
+    if control_serves(call.action) || asks {
+        let hub_id = ""
+        let label = ""
+        if call.caller is .Hub(_) {
+            let peer = hub(req, launch) ?? return problem(401, "Unauthorized")
+            hub_id = peer.server_id.clone()
+            label = peer_label(launch, peer.client_id)
+        }
+        return control_service(call, launch, meta, pages, writes, queue, hub_id, label)
     }
     let config = control_scoped(launch, call)
     if meta.route_id == 182 && call.action == "machines.list" && !(call.input.get("target") ?? .Null).is_null() {
@@ -41,6 +48,9 @@ priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestM
         if folder_validation(call, dir, project) is .Some(error) { return error }
     } else if !dir.is_empty() && !project.is_empty() {
         return call_error(call, 400, if call.action == "folder.list" { "Provide either projectId or directory, not both" } else { "Provide only one of projectId or directory" })
+    }
+    if call.caller is .Hub(_) && call.action == "lead.board" {
+        return call_error(call, 400, "lead.board shows the work of the session that calls it, so it needs a calling session")
     }
     // Control authenticates the owner, but carries no trusted calling session.
     if meta.route_id == 182 && lead_panel_action(call.action) {
@@ -221,13 +231,7 @@ priv fn control_request(req: http.Request, meta: http.RequestMeta, config: Acces
         }
     }
     if peer_gate(req, call, config, reader) is .Some(answer) { return answer }
-    let scoped = config.clone()
-    if call.caller is .Hub(_) && req.route_id == 182 {
-        scoped = match peer_scope(config,call) { .Ok(found) => found.clone(), .Err(reason) => return call_reply(occaller.finish(call,.Error(reason.clone()))) }
-    }
-    let response = if call.caller is .Hub(_) && call.action == "session.create" {
-        metadata.with { mut _guard => peer_create(req, call, scoped, meta, pages, reader) }
-    } else { control_read(req, call, meta, scoped, pages, reader, writes, queue, metadata, session_work, quota, home, repo) }
+    let response = control_read(req, call, meta, config, pages, reader, writes, queue, metadata, session_work, quota, home, repo)
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     if peer_gate(req, call, config, reader) is .Some(answer) { return answer }
     if response.status == 200 {

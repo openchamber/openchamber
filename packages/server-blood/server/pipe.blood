@@ -36,6 +36,8 @@ priv struct Pages {
     priv tree_busy: Vec<str> = [],
     // Worktrees a chat waits to move into while their setup commands run, by what was asked.
     priv trees_waiting: Map<str,str> = Map.new(),
+    // Chats whose model is Auto, whoever chose it: the person, the queue.
+    priv autos: Set<str> = Set.new(),
     // Network operations that run with the person's own Git, see net_run.blood.
     priv net_ops: Map<str,NetOp> = Map.new(),
     priv net_fresh: Map<str,NetFresh> = Map.new(),

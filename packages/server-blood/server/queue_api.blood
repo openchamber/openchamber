@@ -1564,11 +1564,13 @@ priv fn queue_select(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
     if !compact && ocproxy.auto_selection(payload) {
         let router = ocrouting.Router.new()
         if !(router.note(t.session, payload) ?? false) || !queue_can_send(config, owner, t) { return false }
+        auto_noted(pages, t.session, true)
         let selected: Option<ocrouting.Model> = .None
         let stop = select_auto(config, mut router, t.session, prompt, mut selected, pages,{ => queue_can_send(config, owner, t) })
         if stop.is_some() { return false }
     } else if compact || !queue_flag(selection, "keepSessionModel") {
         if !(queue_post(config, owner, t, "model", payload) is .Accepted) { return false }
+        auto_noted(pages, t.session, false)
     }
     let agent = field_text(selection, "agent")
     if !compact && !agent.is_empty() && !queue_flag(selection, "keepSessionAgent") {

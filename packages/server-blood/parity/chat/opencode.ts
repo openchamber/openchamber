@@ -167,7 +167,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
         admit(id, { id: messageID, type: 'compaction', time: { created: Date.now() } }, {});
         return answer(200, { data: { id: messageID, sessionID: id, type: 'compaction' } });
       }
-      case 'interrupt': if (active.has(id)) end(id, 'interrupted'); return answer(204);
+      case 'interrupt': { const runs = active.has(id); if (runs) end(id, 'interrupted'); return answer(200, { interrupted: runs }); }
       case 'model': chat.model = body.model; emit('session.model.switched', { sessionID: id, model: body.model as Json }, directory); return answer(204);
       case 'agent': chat.agent = body.agent; emit('session.agent.switched', { sessionID: id, agent: body.agent as Json }, directory); return answer(204);
       case 'view': chat.time.viewed = typeof body.idle === 'number' ? body.idle : Date.now(); emit('session.viewed', { sessionID: id, idle: chat.time.viewed }, directory); return answer(204);

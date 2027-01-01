@@ -62,7 +62,8 @@ priv fn call_access(req: http.Request, config: Access) -> occaller.Access
 priv fn peer_gate(req: http.Request, call: occaller.Call, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Response>
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Hub(id) = call.caller else { return .None }
-    if req.route_id != 183 && !(req.route_id == 182 && peer_control(call.action)) { return .Some(problem(403, "Owner access required")) }
+    if req.route_id != 183 && req.route_id != 182 { return .Some(problem(403, "Owner access required")) }
+    if req.route_id == 182 && peer_route_action(call.action) { return .Some(problem(403, "Use the paired hub agent route for this action.")) }
     let access = call_access(req, config)
     let .Hub(current) = access.authority else { return .Some(problem(401, "Unauthorized")) }
     if current != id || !access.allow_remote { return .Some(problem(403, "Hub access was revoked on this computer")) }
@@ -70,7 +71,7 @@ priv fn peer_gate(req: http.Request, call: occaller.Call, config: Access, reader
         return .Some(call_error(call, 403, "This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user.", "refused_by_policy"))
     }
     // The tool switch covers this computer's own agents and the peer actions.
-    if req.route_id == 182 { return .None }
+    if req.route_id == 182 && call.action != "session.status" { return .None }
     let snapshot = reader.with { mut state =>
         state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
     }

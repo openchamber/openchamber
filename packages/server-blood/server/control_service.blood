@@ -14,13 +14,21 @@ priv fn control_serves(action: str) -> bool {
 }
 
 priv fn control_service(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str = "", label: str = "") -> http.Response
     needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation } {
     let input = if call.input.is_object() { call.input.clone() } else { std.json.object().finish() }
-    let answer = control_run(call, input, config, meta, pages, writes, queue) catch { ServiceStop { status, message, code, partial, session, folder } =>
+    let answer = control_served(call, input, config, meta, pages, writes, queue, hub, label) catch { ServiceStop { status, message, code, partial, session, folder } =>
         return service_error(ServiceStop { status, message: if message.is_empty() { "Failed to execute ${call.action}" } else { message }, code, partial, session, folder }, true)
     }
     service_json(200, answer)
+}
+
+priv fn control_served(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    fails { ServiceStop } {
+    if peer_run(call, input, config, meta, pages, writes, queue, hub, label)? is .Some(done) { return done }
+    control_run(call, input, config, meta, pages, writes, queue)?
 }
 
 priv fn control_scope_once(input: std.json.Value) fails { ServiceStop } {
@@ -218,7 +226,8 @@ priv fn control_payload(input: std.json.Value, folder: str) -> std.json.Value {
 }
 
 priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    remote: Option<RemoteWork> = .None, returned: bool = false) -> std.json.Value
     needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
     fails { ServiceStop } {
     control_flags(call.action, input)?
@@ -242,7 +251,7 @@ priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Acces
         let (own, wanted) = control_target(config, call, input, "", "")?
         scope = own
         place = wanted
-        result = service_create(config, meta, pages, payload, false)?
+        result = service_create(config, meta, pages, payload, false, remote)?
     } else {
         if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
         let send = call.action == "session.send"
@@ -266,7 +275,9 @@ priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Acces
         }
     }
     let baseline = field_text(result, "baselineAssistantMessageId")
-    for key in ["baselineAssistantMessageId", "baselineIdleRecordId", "commandPosition"] { result = marks_without(result, key) }
+    for key in ["baselineAssistantMessageId", "baselineIdleRecordId", "commandPosition"] {
+        if !returned || key == "baselineAssistantMessageId" { result = marks_without(result, key) }
+    }
     if create && !place.is_null() {
         let named = input.get_view("folder").is_some()
         let path = field_text(queue_value(result, "worktree"), "path")

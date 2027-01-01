@@ -26,7 +26,7 @@ const move = (input: Record<string, Json>, more: Partial<Ask> = {}) => ctl('sess
 export const scenes: Scene[] = [
   scene('trees-create', [create({ title: 'In a tree', prompt: 'Hello', worktree: { name: 'task-one' } }, tree), ...look]),
   scene('trees-create-empty', [create({ worktree: { name: 'task-one', branchName: 'feature/one', startRef: 'main' }, setUpstream: false }, tree), ...look]),
-  scene('trees-create-by-control', [ctl('session.create', { directory: '/p/project', prompt: 'Hello', worktree: 'task-one', branch: 'feature/one', folder: 'Work' }, tree), ...look]),
+  scene('trees-create-by-control', [ctl('session.create', { directory: '/p/project', worktree: 'task-one', branch: 'feature/one', folder: 'Work' }, tree), ...look]),
   scene('trees-create-existing-branch', [create({ worktree: { name: 'old', existingBranch: 'old' } }, tree), ...look, create({ worktree: { name: 'none', existingBranch: 'missing' } })], { repo: [...who, ['branch', 'old']] }),
   scene('trees-create-refused', [
     create({ worktree: { name: 'task', branchName: 'bad..name' } }), create({ worktree: { name: 'task', startRef: 'nowhere' } }), create({ worktree: { name: 'task', branchName: 'main' } }),
@@ -63,3 +63,42 @@ export const scenes: Scene[] = [
     ctl('folder.move', { directory: '/p/other', folder: 'There' }), ctl('folder.move', { sessionId: S, directory: '/p/other', folder: 'There' }), ctl('folder.list', {}), ctl('folder.move', { folder: 'x' }),
   ], { files: { ...files, ...folders([]) } }),
 ];
+
+const pinned = { openchamber: { context_obligatory_messages: [{ id: 'msg_scene_two', createdAt: 1700000000200, role: 'assistant' }, { id: 'msg_scene_one', createdAt: 1700000000100, role: 'user' }, { id: 7 }] } };
+const said = [{ id: 'msg_scene_one', type: 'user', text: ' First words ', time: { created: 1700000000100 } }, { id: 'msg_scene_two', type: 'assistant', content: [{ type: 'text', text: 'Reply' }, { type: 'tool', id: 'x' }, { type: 'text', text: ' more ' }], time: { created: 1700000000200 } }];
+const keeps = (id: string, where: string, more: Partial<Scene> = {}): Scene => ({
+  id, chats: [{ ...chat(S, { directory: where, metadata: pinned }), messages: said } as Control], steps: [
+    { opencode: { do: 'compact', id: S } }, { until: { sent: `/${S}/synthetic` } }, { sleep: 300 },
+    { opencode: { do: 'compact', id: S } }, { sleep: 400 }, { path: `/api/openchamber/sessions/${S}/metadata` },
+  ], ...more,
+});
+scenes.push(
+  keeps('pinned-context', '/p/project'), keeps('pinned-context-elsewhere', '/p/other'),
+  scene('trees-create-from-another-machine', [create({ prompt: 'Hello', worktree: { name: 'x' } }, { as: 'hub' }), { path: '/api/openchamber/control', as: 'hub', body: { action: 'session.create', input: { directory: '/p/project', prompt: 'Hello', worktree: 'task', branch: 'feature/hub' } }, ...tree }, ...look]),
+  scene('hub-creates-anywhere', ['/p/other', '/p/project/sub', '/p/none', '/p/home', 'rel'].map((directory) => ({ path: '/api/openchamber/control', as: 'hub' as const, body: { action: 'session.create', input: { directory, prompt: 'Hello' } } }))),
+);
+
+const far = { sessionId: 'ses_remote01', chosenByAuto: true };
+const hub = (action: string, input: Json, more: Partial<Ask> = {}) => ctl(action, input, { as: 'hub', ...more });
+const mine = { keep: { id: 'sessionId' } };
+scenes.push(
+  scene('hub-acts-like-the-owner', [
+    hub('projects.list', {}), hub('session.list', {}), hub('session.list', { directory: '/p/project' }), hub('session.messages', { sessionId: S }), hub('session.send', { sessionId: S, prompt: 'Hi' }), hub('session.status', { sessionId: S }),
+    hub('models.search', { directory: '/p/project' }), hub('folder.list', { directory: '/p/project' }), hub('folder.create', { directory: '/p/project', name: 'Hub' }), hub('knowledge.list', { directory: '/p/project' }), hub('session.fork', { sessionId: S, prompt: 'Go' }),
+    hub('work.name', { sessionId: S, title: 'x' }), hub('session.archive', { sessionId: S }), hub('session.stop', { sessionId: S }), hub('session.nothing', {}), hub('lead.board', { sessionId: S }), hub('session.compact', { sessionId: S }),
+  ]),
+  scene('hub-owned-chat', [
+    hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: { ...far, authority: 'You decide: all', teamRules: 'Be kind' }, requireSlot: true }, mine),
+    hub('session.status', { sessionId: '{{id}}', remoteOwner: far }), hub('session.status', { sessionId: '{{id}}' }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' } },
+    hub('session.send', { sessionId: '{{id}}', prompt: 'More', remoteOwner: far }), { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done again' } }, { sleep: 900 }, { path: '/api/openchamber/node/outbox', as: 'hub' },
+    hub('session.send', { sessionId: '{{id}}', prompt: 'Quietly', remoteOwner: { ...far, returnResult: false } }), hub('session.send', { sessionId: '{{id}}', prompt: 'Not mine', remoteOwner: { sessionId: 'ses_other001' } }),
+    hub('session.send', { sessionId: '{{id}}', remoteOwner: { ...far, teamRules: 'New', rulesOnly: true } }), hub('session.send', { sessionId: '{{id}}', prompt: 'Loose', remoteOwner: { sessionId: 'ses_other001', returnResult: false } }),
+    hub('session.stop', { sessionId: '{{id}}' }), hub('session.stop', { sessionId: '{{id}}', remoteOwner: far }), hub('session.archive', { sessionId: '{{id}}' }), { path: `/api/openchamber/sessions/{{id}}/metadata` },
+  ]),
+  scene('hub-owned-chat-variants', [
+    hub('session.create', { directory: '/p/project', prompt: 'a', remoteOwner: { sessionId: 'ses_remote01', ownWork: false } }), hub('session.create', { directory: '/p/project', prompt: 'b', remoteOwner: { sessionId: 'ses_remote01', returnResult: false } }),
+    hub('session.create', { directory: '/p/project', remoteOwner: { sessionId: 'ses_remote01' } }), hub('session.create', { directory: '/p/project', prompt: 'c', remoteOwner: 'x' }), hub('session.create', { directory: '/p/project', prompt: 'c', requireSlot: 'yes' }),
+    hub('session.create', { directory: '/p/project', prompt: 'c', remoteOwner: {} }), ctl('session.create', { directory: '/p/project', prompt: 'c', remoteOwner: far }), hub('session.fork', { sessionId: S, requireSlot: true }), hub('session.stop', {}), hub('session.archive', {}),
+    { opencode: { do: 'answer', match: '/prompt$', status: 500, times: 1 } }, hub('session.create', { directory: '/p/project', prompt: 'fails', remoteOwner: far }),
+  ]),
+);

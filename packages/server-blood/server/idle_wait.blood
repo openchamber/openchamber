@@ -186,7 +186,7 @@ priv fn assist_calls(q: QueueOwner, now: u64) -> bool {
 
 // Without session work that loop has ended, but limit notices are still kept for it.
 priv fn context_calls(config: Access, q: QueueOwner) -> bool {
-    !config.session_work_root.path.is_empty() && (!q.notices.is_empty() || !q.context_jobs.waiting.is_empty())
+    !(config.session_work_root.path.is_empty() && config.automation_root.path.is_empty()) && (!q.notices.is_empty() || !q.context_jobs.waiting.is_empty())
 }
 
 priv fn warming_calls(p: Pages, now: u64) -> bool {

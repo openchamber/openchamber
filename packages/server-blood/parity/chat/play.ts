@@ -36,6 +36,8 @@ export type Scene = { id: string; steps: Step[];
   files?: Record<string, Json>; settings?: Record<string, Json>; chats?: Control[]; env?: Record<string, string>;
   // OpenCode as the package brings it, so that the agent gets OpenChamber's tools.
   bundled?: boolean;
+  // Requests sent together finish in either order, so only what is left at the end counts.
+  racing?: boolean;
   // /p/project is a Git repository; these commands follow its first commit.
   repo?: string[][];
   // Events this scene is not about.
@@ -67,7 +69,7 @@ const freePort = () => new Promise<number>((done) => {
 // Headers and files that say nothing about this group.
 const quietHeaders = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag']);
 const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^runtime-bridge/, /^managed-opencode/,
-  /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
+  /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
 export class Names {
   private seen = new Map<string, string>();
@@ -124,8 +126,8 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   const stub = startOpenCode(['/p/project', '/p/other']);
   for (const act of scene.chats ?? []) stub.control(act);
   // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
-  const door = scene.bundled ? 'bin/opencode-server/serve.mjs' : 'bin/opencode';
-  put(door, (scene.bundled ? DOOR.replace('\n', "\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n") : DOOR).replace('STUB', String(stub.port)));
+  const door = scene.bundled !== false ? 'bin/opencode-server/serve.mjs' : 'bin/opencode';
+  put(door, (scene.bundled !== false ? DOOR.replace('\n', "\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n") : DOOR).replace('STUB', String(stub.port)));
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
@@ -322,7 +324,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: filesNow() });
       } else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
-      else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...all, { at: 'after all', files: filesNow() }); }
+      else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })) : all), { at: 'after all', files: filesNow() }); }
       else if ('socket' in step) {
         if (step.close) { open.get(step.socket)?.close(); continue; }
         const list = (gather.sockets[step.socket] ??= []);
@@ -364,7 +366,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     const queued = /"type":"openchamber:message-queue/;
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });
     const note = /^PATCH \/api\/session\/[^/ ]+ \{"metadata"/;
-    return { scene: scene.id, took, events: gather.raw.filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: gather.raw.filter((line) => queued.test(line)).map(tidy), aside: gather.raw.filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
+    return { scene: scene.id, took, events: gather.raw.filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: gather.raw.filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: gather.raw.filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
       sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads };
   } finally {
     await halt('SIGKILL').catch(() => {});

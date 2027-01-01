@@ -380,7 +380,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     }
     if !config.assist_root.path.is_empty() && !home.is_empty() { assist_event(config, queue, payload, home) }
     if !config.session_work_root.path.is_empty() && accepted.directory == config.root {
-        queue.with_mutex { mut owner => context_enqueue(mut owner, payload, accepted.directory) }
+        queue.with_mutex { mut owner => context_enqueue(mut owner, payload) }
     }
     live_event(mut e, delivery, payload, now)
     show_notices(mut e, heard.each, delivery.audience, field_text(payload,"type") == "session.execution.started")
