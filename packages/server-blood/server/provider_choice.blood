@@ -92,7 +92,6 @@ priv fn choice_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
         }
     } else if choice.as_bool() == .Some(true) { files.values.insert(id.clone(), .Null) } else { let _ = files.values.shift_remove(id) }
     let next = choice_value(files.values, icons)
-    if next == choice_value(before, icons) { return choice_reply(files.values, id, icons) }
     let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
     let key = if icons { "customProviderIcons" } else { "accountSwitchProviders" }
     let .Some(docs) = occomposer.profile_documents(files.source, key, next, now) else { return bad }

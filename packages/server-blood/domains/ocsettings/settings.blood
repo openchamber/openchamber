@@ -11,7 +11,7 @@ pub struct Options {
     pub surface: str = ""
     pub overview: bool = false
     pub outbound_proxy: bool = false
-    pub desktop_network: bool = false
+    pub post_save: bool = false
     pub local_control: bool = false
     pub local_render: bool = false
     pub local_workflow: bool = false
@@ -173,7 +173,8 @@ pub fn Reader.read(mut reader: Reader, options: Options) -> Snapshot needs { std
     }
     // The surface reader reopens the stored view after base migrations. When
     // either source is unreadable, those migrations were never published.
-    let migrated = !surface_name(surface) || (!unreadable(settings, reader.instance) && !unreadable(preferences, reader.profile))
+    let migrated = !options.post_save &&
+        (!surface_name(surface) || (!unreadable(settings, reader.instance) && !unreadable(preferences, reader.profile)))
     let json = response(merged, options, migrated).encode()
     Snapshot { json, settings, preferences }
 }

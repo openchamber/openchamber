@@ -112,16 +112,48 @@ priv fn models(list: std.json.Value, limit: u64) -> std.json.Value {
 }
 
 pub fn hostname(raw: str) -> str {
-    let parts = trim(raw).split("://")
-    let authority = parts[parts.len() - 1].split("/")[0].split("?")[0].split("#")[0].clone()
-    let segments = authority.split("@")
-    let host = segments[segments.len() - 1].split(":")[0].clone()
-    for c in host.chars() {
-        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') {
-            return ""
+    let trimmed = trim(raw)
+    if trimmed.is_empty() { return "" }
+    let address = if trimmed.contains("://") { trimmed.clone() } else { "https://${trimmed}" }
+    let parsed = std.url.parse(address) ?? return ""
+    let host = std.text.ascii_lower_str(trim(parsed.host))
+    host
+}
+
+pub fn remote_presets(value: std.json.Value) -> std.json.Value {
+    let items = Vec.new<std.json.Value>()
+    if value.is_array() {
+        let ids = Set.new<str>()
+        let hosts = Set.new<str>()
+        for i in 0..value.len() {
+            let .Some(preset) = value.at_view(i) else { continue }
+            let id = trim(text(preset, "id"))
+            let name = trim(text(preset, "name"))
+            let host = hostname(text(preset, "hostname"))
+            if id.is_empty() || name.is_empty() || host.is_empty() || ids.contains(id) || hosts.contains(host) { continue }
+            let _ = ids.insert(id.clone())
+            let _ = hosts.insert(host.clone())
+            let item = std.json.object()
+            item.push("id", .Str(id))
+            item.push("name", .Str(name))
+            item.push("hostname", .Str(host))
+            items.push(item.finish())
         }
     }
-    std.text.ascii_lower_str(host)
+    .List { items: items.items }
+}
+
+pub fn remote_tokens(value: std.json.Value) -> std.json.Value {
+    let entries = Map.new<str, std.json.Value>()
+    if value.is_object() {
+        for raw in keys_of(value) {
+            let id = trim(raw)
+            let .Some(text_value) = field(value, raw).as_str() else { continue }
+            let token = trim(text_value)
+            if !id.is_empty() && !token.is_empty() { entries.insert(id, .Str(token)) }
+        }
+    }
+    object(entries)
 }
 
 priv fn tunnels(data: Map<str, std.json.Value>, mut out: Map<str, std.json.Value>, migrated: bool) {
@@ -130,24 +162,7 @@ priv fn tunnels(data: Map<str, std.json.Value>, mut out: Map<str, std.json.Value
         if !migrated && !data.contains(key) { continue }
         let value = data.get(key) ?? (data.get("namedTunnel$suffix") ?? .Null)
         if suffix == "Presets" && value.is_array() {
-            let items = Vec.new<std.json.Value>()
-            let ids = Set.new<str>()
-            let hosts = Set.new<str>()
-            for i in 0..value.len() {
-                let .Some(preset) = value.at_view(i) else { continue }
-                let id = trim(text(preset, "id"))
-                let name = trim(text(preset, "name"))
-                let host = hostname(text(preset, "hostname"))
-                if id.is_empty() || name.is_empty() || host.is_empty() || ids.contains(id) || hosts.contains(host) { continue }
-                let _ = ids.insert(id.clone())
-                let _ = hosts.insert(host.clone())
-                let item = std.json.object()
-                item.push("id", .Str(id))
-                item.push("name", .Str(name))
-                item.push("hostname", .Str(host))
-                items.push(item.finish())
-            }
-            out.insert(key, .List { items: items.items })
+            out.insert(key, remote_presets(value))
         } else if suffix != "Presets" {
             let raw = value.as_str() ?? ""
             let s = if suffix == "Hostname" { hostname(raw) } else { trim(raw) }

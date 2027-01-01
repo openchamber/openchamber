@@ -57,11 +57,11 @@ priv fn list_value(values: Vec<str>) -> std.json.Value {
 }
 
 priv fn templates(input: std.json.Value, migrated: bool) -> std.json.Value {
+    if !migrated { return input.clone() }
     let result = Map.new<str, std.json.Value>()
     let seeded = true
     for k in ["completion", "error", "question", "subtask", "workDone", "waitingOnYou"] {
         let entry = field(input, k)
-        if !migrated && !entry.is_object() { continue }
         let title = text(entry, "title")
         let message = text(entry, "message")
         if k == "completion" || k == "subtask" {
@@ -70,11 +70,11 @@ priv fn templates(input: std.json.Value, migrated: bool) -> std.json.Value {
             seeded = seeded && title == (if k == "error" { "Tool error" } else { "Input needed" }) && message == "{last_message}"
         }
         let item = std.json.object()
-        if migrated || field(entry, "title").is_str() { item.push("title", .Str(title)) }
-        if migrated || field(entry, "message").is_str() { item.push("message", .Str(message)) }
+        item.push("title", .Str(title))
+        item.push("message", .Str(message))
         result.insert(k.clone(), item.finish())
     }
-    if migrated && seeded {
+    if seeded {
         let empty = std.json.object()
         empty.push("title", .Str(""))
         empty.push("message", .Str(""))
@@ -105,7 +105,15 @@ priv fn project_scalar(mut out: Map<str, std.json.Value>, k: str, v: std.json.Va
         if v.is_null() { out.insert(k.clone(), .Null); return }
         let (low, high) = range
         let n = std.num.clamp(v.as_f64() ?? 0.0, low.to_f64(), high.to_f64())
-        out.insert(k.clone(), std.json.Value.from_u64((n + 0.5).to_u64()))
+        out.insert(k.clone(), std.json.Value.from_u64(std.f64.round(n).to_u64()))
+        return
+    }
+    if k == "summaryThreshold" || k == "summaryLength" || k == "maxLastMessageLength" {
+        let low: f64 = if k == "summaryThreshold" { 0.0 } else { 10.0 }
+        let n = v.as_f64() ?? return
+        let rounded = std.f64.round(if n < low { low } else { n })
+        if rounded <= 9007199254740991.0 { out.insert(k.clone(), std.json.Value.from_u64(rounded.to_u64())) }
+        else { out.insert(k.clone(), std.json.Value.from_f64(rounded)) }
         return
     }
     if !choices(k).is_empty() {
@@ -270,11 +278,15 @@ priv fn response(data: Map<str, std.json.Value>, options: Options, migrated: boo
     out.insert("mobileKeyboardMode", .Str("native"))
     out.insert("overviewFeatureAvailable", .Bool(options.overview))
     let surface = trim(options.surface)
-    out.insert("outboundProxySupported", .Bool(options.outbound_proxy && surface != "mobile" && surface != "vscode"))
+    if options.outbound_proxy {
+        out.insert("outboundProxySupported", .Bool(surface != "mobile" && surface != "vscode"))
+    }
     out.insert("securityScopedBookmarks", list_value([]))
     out.insert("pinnedDirectories", list_value([]))
-    if migrated || data.contains("notificationTemplates") {
-        out.insert("notificationTemplates", templates(data.get("notificationTemplates") ?? .Null, migrated))
+    if migrated {
+        out.insert("notificationTemplates", templates(data.get("notificationTemplates") ?? .Null, true))
+    } else if data.get_view("notificationTemplates") is .Some(value) && (value.is_object() || value.is_array()) {
+        out.insert("notificationTemplates", value.to_owned())
     }
     let token = if !migrated || data.contains("managedRemoteTunnelToken") { "managedRemoteTunnelToken" } else { "namedTunnelToken" }
     out.insert("hasManagedRemoteTunnelToken", .Bool(!trim(string_value(data, token)).is_empty()))

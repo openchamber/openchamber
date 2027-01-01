@@ -29,8 +29,8 @@ from `OPENCHAMBER_OVERVIEW_ENABLED` at launch. The proxy flag stays
 off on mobile and VS Code. This projection targets the web test instance.
 Desktop environment fields, policy overrides, credential management,
 watching, preference seeding and general settings saves belong outside this reader. The
-hostname and proxy parsers support ASCII hostnames, not full WHATWG URL
-canonicalization. Display settings never grant access.
+hostname parser follows WHATWG URL normalization; proxy addresses support
+ASCII origins. Display settings never grant access.
 
 After `read`, `reader.relay()` returns the relay choice, which the display
 response omits, and the public half of a signing key left in `settings.json`.
@@ -42,12 +42,12 @@ update. A stored 0 or negative budget still makes the file invalid.
 ## Settings requests
 
 Pass the parsed body through `usable_update(update, registered)` before any
-other check of its fields. As on web, it leaves out unknown fields and invalid
-values, so one bad field does not cost the user the rest of the request. Three
-things still refuse the whole request: a usable setting this server leaves to
-another owner, a malformed project or catalog row, and a repeated field. A new
-persisted setting has to be added to the profile, instance or `unserved` list,
-otherwise the request succeeds without saving it.
+other check of its fields. As on web, it leaves out unknown fields, device
+settings and invalid values, so one bad field does not cost the user the rest
+of the request. A repeated key keeps its last value. `save_failure` names the
+inputs that make web throw after validation, so the route answers 500 without
+writing. A new persisted setting has to be added to the profile or instance
+list, otherwise the request succeeds without saving it.
 
 ## Legacy session mode writes
 

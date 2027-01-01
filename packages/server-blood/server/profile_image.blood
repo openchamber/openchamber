@@ -15,7 +15,9 @@ priv fn checked_settings(req: http.Request, config: Access, reader: std.sync.Mut
         if name == "surface" { surface = value.clone() }
         else if name != "client" { return problem(400, "Invalid query") }
     }
-    let options = ocsettings.Options { surface, overview: config.overview, home: config.profile.path.clone(), cwd: config.root.clone() }
+    let home = if config.options.home.is_empty() { config.profile.path.clone() } else { config.options.home.clone() }
+    let options = ocsettings.Options { surface, overview: config.overview, outbound_proxy: req.method() == http.Method.Get,
+        home, cwd: config.root.clone() }
     if ACCOUNT_IMAGE && owned {
         options.selection = choice.paths.clone()
         options.missing = choice.missing.clone()
@@ -25,6 +27,7 @@ priv fn checked_settings(req: http.Request, config: Access, reader: std.sync.Mut
     let opened: Vec<str> = []
     if SETTINGS_SAVE && req.method() == http.Method.Put {
         update = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        if update.is_array() { return problem(500, "Failed to save settings") }
         if !update.is_object() { return problem(400, "Expected a settings object") }
         update = ocsettings.usable_update(update, occomposer.profile_key)
         if !owned && ocsettings.project_change(update) && project_confirms(config) {
@@ -43,30 +46,18 @@ priv fn checked_settings(req: http.Request, config: Access, reader: std.sync.Mut
             managed_tool_host(config) && local_answer_listener(config) { options.local_render = true }
         if tool_owner && !owned && managed_tool_host(config) && env.policy().workflows.enabled &&
             env.policy().policyError.is_none() && automation_owner(config) { options.local_workflow = true }
-        if update.get_view("desktopUiPassword").is_some() || update.get_view("desktopLanAccessEnabled").is_some() {
-            let fields = request_headers(req) ?? return problem(400,"Invalid headers")
-            if !config.desktop_embedded || !authorized(fields,config.token) { return problem(403,"Desktop window required") }
-            options.desktop_network = true
-        }
-        let catalog = update.get_view("skillCatalogs").is_some()
-        if ACCOUNT_IMAGE && catalog && !owned {
-            let fields = request_headers(req) ?? return problem(400,"Invalid headers")
-            if !authorized(fields,config.token) { return problem(401,"Authentication required") }
-        }
-        if ACCOUNT_IMAGE && !ocsettings.local_update(update,owned,occomposer.profile_key) {
-            return problem(400, "Invalid or unsupported setting")
-        }
         if update.get_view("outboundProxyUrl").is_some() {
             if env.policy().enterpriseMode { return json(403, r#"{"error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode.","code":"enterprise_mode"}"#) }
             if !ocsettings.valid_proxy_update(update) { return problem(400, "Enter an HTTP or HTTPS proxy URL without credentials or a path.") }
             if options.surface.trim() == "mobile" || options.surface.trim() == "vscode" { return problem(403, "The outbound proxy cannot be changed from this client.") }
-            return problem(501, "This server runtime cannot apply a saved outbound proxy. Configure the launch environment instead.")
         }
+        if ocsettings.save_failure(update, options) { return problem(500, "Failed to save settings") }
         if !ocsettings.accepts_update(update, options, occomposer.profile_key) { return problem(400, "Invalid or unsupported setting") }
         if ACCOUNT_IMAGE && !owned && ocsettings.project_change(update) {
             let stored = reader.with { mut state => state.read(options).json.clone() }
             if project_unconfirmed(config, stored, update, opened) is .Some(path) { return project_confirmation(path) }
         }
+        options.post_save = true
     }
     let project_edit = owned && ocsettings.project_change(update)
     if project_edit && !project_live() { return problem(403,"Project permission required") }

@@ -4,9 +4,9 @@ priv fn selection_field(key: str) -> bool {
     key.starts_with("default") || key.starts_with("fallback")
 }
 
-test "control permission is instance only and grants no other tool settings" {
+test "agent control and workflow switches save as instance booleans" {
     let update = std.json.Value.parse(r#"{"agentControlToolEnabled":false}"#) ?? .Null
-    assert !accepts_update(update, Options {}, selection_field)
+    assert accepts_update(update, Options {}, selection_field)
     let owner = Options { local_control:true }
     let old = r#"{"agentScheduleToolEnabled":true}"#
     let (saved, prefs) = merge_settings(old, "", update, owner, 91, selection_field) ?? ("", "")
@@ -15,7 +15,7 @@ test "control permission is instance only and grants no other tool settings" {
     assert field(settings,"agentScheduleToolEnabled") == .Bool(true)
     assert field(std.json.Value.parse(prefs) ?? .Null,"fields").len() == 0
     let mixed = std.json.Value.parse(r#"{"agentControlToolEnabled":true,"agentWorkflowAutoApprove":true}"#) ?? .Null
-    assert !accepts_update(mixed, owner, selection_field)
+    assert accepts_update(mixed, owner, selection_field)
 }
 
 test "switching folders remembers local paths without syncing them to another machine" {
@@ -44,8 +44,7 @@ test "changing the model clears the old variant and disabling failover leaves a 
     assert text(field(fields, "defaultModel"), "value") == "demo/new"
     for key in ["defaultVariant", "defaultAgent", "fallbackModel", "fallbackVariant"] {
         assert settings.get_view(key).is_none()
-        assert field(fields, key).get_view("value").is_none()
-        assert field(field(fields, key), "updatedAt").encode() == "91"
+        assert fields.get_view(key).is_none()
     }
     let invalid = std.json.Value.parse(r#"{"fallbackModel":null}"#) ?? .Null
     assert !accepts_update(invalid, Options {}, selection_field)
