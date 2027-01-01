@@ -613,6 +613,7 @@ priv fn goal_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     loop {
         let ticket = ready.recv() ?? break
+        if queue.with_mutex({ mut q => q.stopped }) { break }
         while !owner.with_mutex({ mut o => o.sessions.insert(ticket.id.clone()) }) {
             std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
         }

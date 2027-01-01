@@ -21,7 +21,7 @@ pub fn record_result(list: Vec<std.json.Value>) -> std.json.Value {
             let lines: Vec<str> = []
             if has(t,"summary") { lines.push(text(t,"summary")) }
             for line in strings(t,"evidence") { lines.push(line.clone()) }
-            evidence.push(clip("$key ($outcome): ${std.text.join(lines,"; ")}",8000))
+            evidence.push(clip("$key ($outcome): ${std.text.join(lines,"; ")}",8000).trim())
         }
     }
     put(mut result,"source","records")

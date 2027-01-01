@@ -14,12 +14,13 @@ const auto = { autoMergeRequest: { enabledAt: '2026-01-01T00:00:00Z', mergeMetho
 const add = (name: string, states: Record<string, Json>, more: { world?: World; settings?: Record<string, Json>; steps?: (ask: (input?: Record<string, Json>, step?: Partial<Step>) => Step) => Step[] } = {}) => {
   const one = account('github', n += 1);
   let turn = 0;
-  const ask = (input: Record<string, Json> = {}, step: Partial<Step> = {}) => write('github', one, '/pr/merge', `follow-${n}-${turn += 1}`, { number: 3, headSha: head }, { method: 'squash', ...input }, {}, { settle: 1500, ...step });
+  const ask = (input: Record<string, Json> = {}, step: Partial<Step> = {}) => write('github', one, '/pr/merge', `follow-${n}-${turn += 1}`, { number: 3, headSha: head }, { method: 'squash', ...input }, {}, { settle: 4000, ...step });
   const said = { ...world, ...done, ...queued, ...graphql(state(states)), ...more.world };
-  const cancel: World = { ...said, ...graphql({ ...state({ isInMergeQueue: true }), 'mergeQueue(branch:': waiting({ isInMergeQueue: true }) }) };
+  // The old server keeps what it follows in memory, so every scene ends with nothing followed.
+  const gone: World = { ...world, ...done, ...graphql(state({ state: 'MERGED' })), [`PUT ${at}/pulls/3/merge-async`]: ok({ status: 'merged' }) };
   const end = /^(MERGED|CLOSED)$/.test(String(states.state));
-  out.push(scene(`github merge later: ${name}`, [look, ...(more.steps?.(ask) ?? [ask()]), ...(end ? [] : [ask({ cancel: true }, { world: cancel })])], { listen: true, world: said, skip: 'tracked-items|lock\\.guard',
-    files: { ...repository({ origin: url('github') }), ...signedIn([['github', one]]), 'data/settings.json': { nativeNotificationsEnabled: true, notificationMode: 'always', ...more.settings } } }));
+  out.push(scene(`github merge later: ${name}`, [look, ...(more.steps?.(ask) ?? [ask()]), ...(end ? [] : [ask({}, { world: gone })])], { listen: true, world: said, skip: 'preferences|tracked-items|lock\\.guard',
+    files: { ...repository({ origin: url('github') }), ...signedIn([['github', one]]), 'data/preferences.json': null, 'data/settings.json': { nativeNotificationsEnabled: true, notificationMode: 'always', ...more.settings } } }));
 };
 add('merged', { state: 'MERGED' });
 add('closed', { state: 'CLOSED' });

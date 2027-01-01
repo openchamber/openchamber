@@ -289,6 +289,7 @@ priv fn lead_user_run(call: occaller.Call, config: Access, pages: std.sync.Share
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
     needs { occrypt.Crypto, FetchNative, DispatchGate, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock, occapabilities.Idna } fails { ServiceStop } {
     let input = if call.input.is_object() { call.input.clone() } else { std.json.object().finish() }
+    if !queue_value(input,"target").is_null() { fail lead_stop(400,"${call.action} does not take target") }
     match call.action {
         "lead.answer" => return lead_answered(config,input,pages,queue)?,
         "lead.avatar" => return lead_face(config,input,pages)?,
@@ -298,7 +299,11 @@ priv fn lead_user_run(call: occaller.Call, config: Access, pages: std.sync.Share
     }
     lead_panel_shape(call.action,input)?
     let id = field_text(input,"sessionId")
-    let row = lead_required(config,id)?
+    let row = lead_required(config,id) catch { ServiceStop { status, message, code, .. } => {
+        // A chat nobody knows is no lead either.
+        if call.action == "lead.strategy" && status == 404 { fail lead_stop(409,LEAD_ONLY) }
+        fail ServiceStop { status, message, code }
+    } }
     if call.action == "lead.overview" { lead_overview_shape(input)? }
     if call.action == "lead.strategy" {
         if !review_switch(config,pages,queue,id,queue_flag(input,"enabled")) { fail lead_stop(500,"Lead unavailable") }

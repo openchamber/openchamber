@@ -210,7 +210,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     writeFileSync(file, bytes ?? (typeof content === 'string' ? content : JSON.stringify(content)), { mode: 0o600 });
   }
   const set = async (core: Core | undefined, world: Scene['world']) => Promise.all([
-    core && fetch(server.stub, { method: 'PUT', body: JSON.stringify(core) }), world && fetch(server.world ?? '', { method: 'PUT', body: JSON.stringify(world) })]);
+    core && fetch(server.stub, { method: 'PUT', body: JSON.stringify(core).replaceAll('<port>', new URL(server.url).port) }), world && fetch(server.world ?? '', { method: 'PUT', body: JSON.stringify(world) })]);
   await set(scene.core ?? {}, scene.world ?? {});
   const heard: Json[] = [];
   const end = new AbortController();
@@ -236,17 +236,17 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const names: string[] = [];
   const named = (text: string) => text.replace(/("(?:keyId|openaiCompatibleKeyId)":")([\w-]{43})"/g, (_, head: string, id: string) => { if (!names.includes(id)) names.push(id); return `${head}<key ${names.indexOf(id)}>"`; });
   const taken = new Map<string, string>();
-  const filled = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, name) => taken.get(name as string) ?? `<no ${name as string}>`);
+  const filled = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, name) => taken.get(name as string) ?? (name === 'agentToken' ? readFileSync(path.join(server.dir, 'agent-token'), 'utf8') : undefined) ?? `<no ${name as string}>`);
   const ask = async (step: Step): Promise<Json> => {
     if (step.core || step.world) await set(step.core, step.world);
     if (step.events) await fetch(`${server.stub}/events`, { method: 'POST', body: JSON.stringify(step.events) });
     if (!step.target) { await Bun.sleep(step.settle ?? 0); return null; }
-    const headers: Record<string, string> = { origin: server.url, 'sec-fetch-site': 'same-origin', 'accept-encoding': 'identity', ...step.headers };
+    const headers: Record<string, string> = { origin: server.url, 'sec-fetch-site': 'same-origin', 'accept-encoding': 'identity', ...Object.fromEntries(Object.entries(step.headers ?? {}).map(([name, value]) => [name, filled(value)])) };
     if (step.auth === 'device' || step.auth === 'hub') headers.authorization = `Bearer ${await client(server, step.auth)}`;
     if (step.both || !step.auth || step.auth === 'owner') headers.cookie = server.cookie;
     if (step.talk) return converse(server, step, headers);
     const init: RequestInit = { method: step.method ?? 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(40_000) };
-    if (step.body !== undefined) { init.body = filled(JSON.stringify(step.body)).replace(/"=(\d+)"/g, '$1').replace('<account>', account).replace(/<key (\d)>/g, (_, at: string) => names[Number(at)] ?? '<unknown>'); headers['content-type'] ??= 'application/json'; }
+    if (step.body !== undefined) { init.body = filled(JSON.stringify(step.body)).replaceAll('<port>', new URL(server.url).port).replace(/"=(\d+)"/g, '$1').replace('<account>', account).replace(/<key (\d)>/g, (_, at: string) => names[Number(at)] ?? '<unknown>'); headers['content-type'] ??= 'application/json'; }
     if (step.raw !== undefined) init.body = step.raw;
     let reply: Json;
     try {
@@ -292,6 +292,9 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const hide = (text: string) => marks.reduce((all, [mark, name]) => all.replaceAll(mark, name), text)
     .replace(/(\\"at\\":)\d{13}/g, '$1\\"<now ms>\\"')
     .replace(/\bidentity-\d{13}-[a-z0-9]+/g, 'identity-<id>')
+    // Both hold the random id of the repository.
+    .replace(/worktree_[\w-]{43}(?![\w-])/g, 'worktree_<id>')
+    .replace(/("inputDigest":")[0-9a-f]{64}/g, '$1<digest>')
     .replace(/plugin-([0-9a-f]{16})/g, (whole, tag) => (pluginTags.includes(tag as string) ? whole : 'plugin-<random>'));
   const plain = (value: Json) => JSON.parse(hide(JSON.stringify(value)).replaceAll(token, '<session>').replaceAll(key, '<session hash>').replaceAll(uuid, '<uuid>').replace(moment, (text) => (Math.abs(Number(text) - Date.now()) < 300_000 ? '<now>' : text))) as Json;
   return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body) && !hush?.test(item.body) && !skip?.test(`${item.method} ${item.url}`)).map(formed).map(bare).map(unseal).map(phones)

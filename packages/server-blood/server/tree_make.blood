@@ -6,7 +6,7 @@ namespace server
 // The body is that of POST /api/git/worktrees.
 priv fn tree_make(config: Access, folder: str, body: std.json.Value, home: str, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+    needs { occapabilities.Idna, occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     tree_ask(272, config, folder, body, home, meta, pages, owner)
 }
@@ -14,7 +14,7 @@ priv fn tree_make(config: Access, folder: str, body: std.json.Value, home: str, 
 // The task title of a worktree. `by` is user or agent, `session` may be empty.
 priv fn tree_title_set(config: Access, folder: str, title: str, by: str, session: str, home: str, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+    needs { occapabilities.Idna, occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let body = service_replace(net_pair("title", title), "by", .Some(.Str(by.clone())))
     if !session.is_empty() { body = service_replace(body, "session", .Some(.Str(session.clone()))) }
@@ -25,7 +25,7 @@ priv fn tree_title_set(config: Access, folder: str, title: str, by: str, session
 
 priv fn tree_ask(id: u32, config: Access, folder: str, body: std.json.Value, home: str, asked: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+    needs { occapabilities.Idna, occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let scope = git_group_scope(config, folder)
     let .Some(bound) = repo_bind(scope.root) else { return legacy_git_error(id, write_dir_error(scope.root)) }
@@ -39,6 +39,18 @@ priv fn tree_ask(id: u32, config: Access, folder: str, body: std.json.Value, hom
         return problem(403, "Worktree not authorized")
     }
     let pin = scope.git_live.pin.clone()
+    let input = body.clone()
+    let pull = octree.Pull {}
+    if id == 272 && tree is .Some(place) && !(body.get("changeRequestSource") ?? .Null).is_null() {
+        if tree_claims_fork(body, config.git_store) {
+            return json(400, r#"{"error":"Invalid contributor worktree request","code":"INVALID_CONTRIBUTOR_WORKTREE"}"#)
+        }
+        let ready = pull_prepare(scope, scope.root, home, body, true, pages) { data, wish =>
+            let look = http.RequestMeta { request_id: asked.request_id, conn_id: asked.conn_id, route_id: 270 }
+            owner.with { mut state => tree_queued(mut state, bound, .Commit, data, place, scope, home, look, pages, mut pin, wish) }
+        }
+        match ready { .Ok(plan) => { input = plan.body.clone(); pull = plan.pull.clone() }, .Err(answer) => return answer.clone() }
+    }
     owner.with { mut state =>
         repo_select(mut state, scope.root)
         if state.checkout.is_none() {
@@ -48,7 +60,7 @@ priv fn tree_ask(id: u32, config: Access, folder: str, body: std.json.Value, hom
         if state.checkout != .Some(bound.clone()) { return problem(409, "Checkout changed") }
         let .Some(queue) = state.queue else { return problem(409, "Checkout unavailable") }
         let q = queue.clone()
-        let result = git_apply(mut q, bound, .Commit, body, tree, scope, home, meta, pages, mut pin)
+        let result = git_apply(mut q, bound, .Commit, input, tree, scope, home, meta, pages, mut pin, false, false, pull)
         state.queue = .Some(move q)
         move result
     }

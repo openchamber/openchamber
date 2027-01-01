@@ -181,7 +181,7 @@ priv fn folder_asked(req: http.Request) -> bool {
 priv fn settings_skills(req: http.Request, config: Access) -> SettingsFolder needs { std.sys.Fs, std.os.Libc } fails { FolderWrong } {
     let found = settings_folder(req, config)?
     if found.named || machine_only(req) { return found }
-    settings_checkout(req, config) catch { _why => found }
+    settings_checkout(req, config) catch { FolderWrong { .. } => found }
 }
 
 // A settings request for a machine this server does not know. None when it may go on.

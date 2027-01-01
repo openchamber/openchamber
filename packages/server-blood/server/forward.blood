@@ -2,8 +2,7 @@ namespace server
 
 pub const FORWARD: u32 = 2700
 pub const FORWARD_OPTIONS: u32 = 2701
-priv const FORWARD_WORKERS: u64 = 128
-priv const FORWARD_WAITERS: u64 = 64
+priv const FORWARD_WAITERS: u64 = 24
 
 priv fn forward_route(id: u32) -> bool {
     id == FORWARD || id == FORWARD_OPTIONS
@@ -396,12 +395,16 @@ priv fn forward_lookup_session(config: Access, pages: std.sync.Shared<std.sync.M
 priv fn forward_ready(prompt: bool, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> Option<http.Outcome> needs { std.sys.Clock } {
     let deadline = std.sys.Clock.now() + 6000000000
+    let counted = false
+    defer { if counted { forward_rest(pages) } }
     loop {
         let waiting = pages.with_mutex { mut p => (config.managed && p.opencode.port == 0) || config.upstream == 0 }
         if !waiting { return .None }
         if meta.cancelled || !call_live(pages, meta) { return .Some(.Abort) }
         let now = std.sys.Clock.now()
-        if now >= deadline {
+        // OPTIONS come here without a sign-in, so they are counted too.
+        if !counted { counted = forward_wait(pages) }
+        if now >= deadline || !counted {
             let answer = json(503, r#"{"error":"OpenCode is restarting","restarting":true}"#)
             if prompt { return .Some(.Reply(answer.with_header("x-openchamber-error", "opencode-unreachable"))) }
             return .Some(.Reply(move answer))
