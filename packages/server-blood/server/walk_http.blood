@@ -27,7 +27,8 @@ priv fn walk_owner(config: Access) -> std.sync.Mutex<WalkOwner> {
 priv fn walk_reply(r: ocwalkthrough.Reply) -> http.Response {
     if r.mime == "text/plain" {
         return http.Response { status: r.status, content_type: "text/plain; charset=utf-8",
-            headers: "Cache-Control: no-store\r\n", body: .Text(r.body.clone()) }
+            // The shared answer path leaves an empty body without a tag. Express tags it.
+            headers: if r.body.is_empty() { "Cache-Control: no-store\r\nETag: W/\"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk\"\r\n" } else { "Cache-Control: no-store\r\n" }, body: .Text(r.body.clone()) }
     }
     json(r.status,r.body.clone())
 }
@@ -68,7 +69,7 @@ priv fn walk_untracked(root: str) -> Vec<str> needs { std.sys.Process, std.sys.C
 }
 
 // Every read starts at the top of the repository, wherever in it the request points.
-priv layer WalkReader(top: str, config: Access): ocwalkthrough.Reader needs { http.Client, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native } {
+priv layer WalkReader(top: str, config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, whole: std.sys.EnvMap): ocwalkthrough.Reader needs { http.Client, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, occrypt.Crypto, std.sys.Net, std.sys.Random, occapabilities.Idna } {
     fn patch(_directory: str, op: ocwalkthrough.Read) -> Result<str,ocwalkthrough.Reply> {
         let directory = top
         if op is .Staged || op is .Working { return walk_diff(directory,op is .Staged) }
@@ -88,20 +89,13 @@ priv layer WalkReader(top: str, config: Access): ocwalkthrough.Reader needs { ht
             return .Ok(walk_field(doc,"diff"))
         }
         let .ChangePatch(request) = op else { return .Err(walk_failed(500,"Pull request diffs are unavailable")) }
-        let ask = std.json.Value.parse(request) ?? .Null
-        let binding = walk_forge_binding(config,ask)
-        provide { WalkForgeWire(binding,config) } {
-            try { .Ok(walk_forge_patch(binding,ask)?) } catch { WalkFault { reply } => .Err(reply.clone()) }
+        match walk_change(config,home,pages,whole,request,false) {
+            .Ok(read) => .Ok(walk_field(read,"patch")),
+            .Err(refused) => .Err(refused.clone()),
         }
     }
     fn untracked(_directory: str) -> Result<Vec<str>,ocwalkthrough.Reply> { .Ok(walk_untracked(top)) }
-    fn file(_directory: str, request: str) -> Result<std.json.Value,ocwalkthrough.Reply> {
-        let ask = std.json.Value.parse(request) ?? .Null
-        let binding = walk_forge_binding(config,ask)
-        provide { WalkForgeWire(binding,config) } {
-            try { .Ok(walk_forge_file(binding,ask)?) } catch { WalkFault { reply } => .Err(reply.clone()) }
-        }
-    }
+    fn file(_directory: str, request: str) -> Result<std.json.Value,ocwalkthrough.Reply> { walk_change(config,home,pages,whole,request,true) }
 }
 
 // A repeated parameter was a list for the old handlers, so it counted as absent.
@@ -263,7 +257,7 @@ priv layer WalkLane(pages: std.sync.Shared<std.sync.Mutex<Pages>>, signal: std.s
             if p.walk_joins.waiting.is_empty() { return [] }
             walk_drain(mut p,std.sys.Clock.now(),limit)
         }
-        for r in ready { out.push(http.OffloadResult { conn: r.conn, value: .Reply(walk_reply(r.reply)) }) }
+        for r in ready { out.push(http.OffloadResult { conn: r.conn, value: .Reply(web_tagged(walk_reply(r.reply))) }) }
         out.len() - before
     }
 }
@@ -281,15 +275,15 @@ priv fn walk_take(mut owner: WalkOwner) -> Option<WalkJob> {
     owner.queued.remove(first)
 }
 
-priv fn walk_loop(_config: Access, home: str, walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
+priv fn walk_loop(_config: Access, home: str, whole: std.sys.EnvMap, walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, signal: std.sync.Mutex<http.OffloadWake>)
-    needs { std.sys.Fs, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocrepo.Native, FetchNative, std.sys.Process, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks } {
+    needs { std.sys.Fs, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocrepo.Native, FetchNative, std.sys.Process, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks, occrypt.Crypto, std.sys.Net, std.sys.Random, occapabilities.Idna } {
     let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
     provide { std.sys.Env.Fixed(move env) } {
         while true {
             let _ = try { pending.recv()? } catch { std.sync.ChannelClosed { .. } => return }
             let .Some(job) = walks.with({ mut owner => walk_take(mut owner) }) else { continue }
-            let result = walk_run(job.config,job.ticket,walks)
+            let result = walk_run(job.config,home,pages,whole,job.ticket,walks)
             pages.with_mutex { mut p => walk_publish(mut p.walk_joins,job.ticket.id,result) }
             let wake = signal.with { mut slot => slot.share() }
             wake.signal()
@@ -298,10 +292,10 @@ priv fn walk_loop(_config: Access, home: str, walks: std.sync.Mutex<WalkOwner>, 
     }
 }
 
-priv fn walk_run(config: Access, t: ocwalkthrough.Ticket, walks: std.sync.Mutex<WalkOwner>) -> ocwalkthrough.Reply
-    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocrepo.Native, FetchNative, std.sys.Process, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks } {
+priv fn walk_run(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, whole: std.sys.EnvMap, t: ocwalkthrough.Ticket, walks: std.sync.Mutex<WalkOwner>) -> ocwalkthrough.Reply
+    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocrepo.Native, FetchNative, std.sys.Process, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks, occrypt.Crypto, std.sys.Net, std.sys.Random, occapabilities.Idna } {
     let data = walk_description(config,t)
-    provide { WalkReader(t.top(),config) } { ocwalkthrough.collect_diff(t,mut data) }
+    provide { WalkReader(t.top(),config,home,pages,whole) } { ocwalkthrough.collect_diff(t,mut data) }
     let step = walks.with { mut owner => owner.engine.collected(t.clone(),data) }
     while true {
         match step {
@@ -321,9 +315,9 @@ priv fn walk_run(config: Access, t: ocwalkthrough.Ticket, walks: std.sync.Mutex<
     walk_invalid()
 }
 
-priv fn walk_http(req: http.Request, meta: http.RequestMeta, config: Access, walks: std.sync.Mutex<WalkOwner>,
+priv fn walk_http(req: http.Request, meta: http.RequestMeta, config: Access, home: str, whole: std.sys.EnvMap, walks: std.sync.Mutex<WalkOwner>,
     pending: std.sync.Channel<u64>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, http.Client, FetchNative, ocrepo.Native } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, http.Client, FetchNative, ocrepo.Native, occrypt.Crypto, std.sys.Net, std.sys.Random, occapabilities.Idna } {
     let path = walk_path(req.route_id)
     let method = if req.method() == http.Method.Post { "POST" } else { "GET" }
     let input = walk_input(req) ?? return problem(400,"Invalid request")
@@ -334,16 +328,17 @@ priv fn walk_http(req: http.Request, meta: http.RequestMeta, config: Access, wal
     let source = input.get("source") ?? .Null
     if source is .Str(text) { source = std.json.Value.parse(text) ?? .Null }
     if walk_field(source,"kind") == "pr" {
-        match walk_binding(config,named.trim(),input) {
+        let asked = service_replace(input,"directory",.Some(.Str(named.trim())))
+        match walk_context(config,home,pages,whole,asked) {
             .Err(refused) => { auth.denied = .Some(refused.clone()) },
             .Ok(bound) => {
                 config.git_origin = repo_bind(config.root)
-                auth.binding = bound.clone()
-                auth.directory = walk_field(bound,"directory")
-                auth.patch = true
-                auth.revisions = walk_field(bound,"provider") == "gerrit"
-                auth.top_level = auth.revisions
-                auth.label = walk_label(walk_field(bound,"provider"))
+                auth.binding = bound.get("context") ?? .Null
+                auth.directory = walk_field(auth.binding,"directory")
+                auth.patch = change_field(bound,"patch") == .Bool(true)
+                auth.revisions = change_field(bound,"revisions") == .Bool(true)
+                auth.top_level = change_field(bound,"topLevel") == .Bool(true)
+                auth.label = walk_field(bound,"label")
             },
         }
     }
@@ -357,5 +352,5 @@ priv fn walk_http(req: http.Request, meta: http.RequestMeta, config: Access, wal
     }
     if step is .Join(_) { return http.Response.status(202) }
     let .Collect(t) = step else { return problem(500,"Unexpected walkthrough state") }
-    walk_reply(walk_run(config,t,walks))
+    walk_reply(walk_run(config,home,pages,whole,t,walks))
 }

@@ -140,18 +140,13 @@ priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<
             out.lines.push("wait: ${w.source()}")
         }
     }
-    let project = ocknowledge.project_id(config.root)
-    let journal = local_wait_journal(dir,project)?
-    let tokens: Vec<str> = []
-    for item in journal.pending() { if item.source == "pr" && item.session == id { tokens.push(item.token.clone()) } }
-    if !tokens.is_empty() {
-        let scope = ocdispatch.Scope { caller:.Human,allowed:true,owner:config.profile.path.clone(),project,directory:config.root.clone(),now }
-        let watched = journal.only_pulls(tokens)
-        let pulls = queue_value(std.json.Value.parse(watched.apply(scope,.GetPulls,.Null,ocwait.Context {}).json) ?? .Null,"watches")
-        for i in 0..pulls.len() {
-            let pull = pulls.at(i) ?? continue
-            out.add("wait",field_text(pull,"waitId"),field_text(pull,"title"))
-            out.lines.push("wait: ${field_text(pull,"title")}")
+    let pulls = result_raw(dir,PULLS_FILE)?
+    if !pulls.trim().is_empty() {
+        let (rows,_) = ocwait.watched_read(pulls) ?? return .None
+        for w in rows {
+            if w.session != id { continue }
+            out.add("wait",w.url,w.label())
+            out.lines.push("wait: ${w.label()}")
         }
     }
     let runs = ocflow.board_runs(config.profile.path,config.root,id,"") ?? .Null

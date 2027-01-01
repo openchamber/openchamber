@@ -18,6 +18,9 @@ priv struct ForgeMemory {
     // For the cards: what to read again, and the pull requests to follow when that list changed.
     priv touched: Vec<std.json.Value> = [],
     priv follows: Option<Vec<std.json.Value>> = .None,
+    // The same for pull requests chats wait on, and what was read of them.
+    priv watching: Option<Vec<std.json.Value>> = .None,
+    priv seen: Vec<octracked.Heard> = [],
     // Merges being cancelled right now.
     priv cancelling: Vec<str> = [],
     // Folders where a chat just finished, with the moment windows hear of it.

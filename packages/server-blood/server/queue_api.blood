@@ -58,6 +58,7 @@ priv struct QueueOwner {
     priv moving: Map<str, str> = Map.new()
     priv tasks: TaskBoard = TaskBoard {}
     priv waits: WaitBoard = WaitBoard {}
+    priv pulls: PullBoard = PullBoard {}
     // Messages of scheduled tasks by their ID, why their last attempt failed
     // and how they ended.
     priv scheduled: Map<str, ocqueue.Task> = Map.new()
