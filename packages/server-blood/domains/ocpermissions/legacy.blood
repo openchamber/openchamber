@@ -96,6 +96,9 @@ priv fn Runtime.full(mut rt: Runtime, s: Snapshot, now: u64) -> Response {
     Response { status: 200, body: "{\"sessions\":${s.sessions},\"modes\":${s.modes},\"revision\":${rt.revision}}" }
 }
 
+/// An older client reads the modes, so it must hear of their changes.
+pub fn Runtime.watch(mut rt: Runtime) { rt.seen = true }
+
 pub fn Runtime.get(mut rt: Runtime, index: Option<Vec<Session>>, policy: Policy, now: u64) -> Response {
     rt.seen = true
     let .Some(s) = snapshot(index, policy, .None) else {

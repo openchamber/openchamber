@@ -5,7 +5,7 @@ pub fn control_actions() -> Vec<str> {
 }
 
 priv fn resolve(tool: str, requested: str) -> str {
-    if !tool.starts_with("openchamber") || requested.is_empty() { return "" }
+    if requested.is_empty() { return "" }
     let found = ""
     for candidate in actions(tool).split(" ") {
         if candidate == requested { return candidate.clone() }
@@ -21,6 +21,17 @@ priv fn work_tool(tool: str, action: str) -> bool {
     let tools: Vec<str> = ["openchamber_web", "openchamber_memory", "openchamber_knowledge",
         "openchamber_image", "openchamber_usage", "openchamber_terminal", "openchamber_actions"]
     action != "knowledge.show" && tools.contains(tool)
+}
+
+/// The tool a squad worker needs for an action. Empty when no tool allows it,
+/// `.None` when the action is always open to a worker.
+pub fn worker_tool(action: str) -> Option<str> {
+    if listed("@worker", action) || action == "report.send" { return .None }
+    for tool in ["openchamber_web", "openchamber_memory", "openchamber_knowledge",
+        "openchamber_image", "openchamber_usage", "openchamber_terminal", "openchamber_actions"] {
+        if work_tool(tool, action) && listed(tool, action) { return .Some(tool.clone()) }
+    }
+    .Some("")
 }
 
 priv fn placeholder(value: std.json.Value) -> bool {
@@ -257,12 +268,33 @@ priv fn plugin(inv: Invocation, body: std.json.Value, input: std.json.Value) -> 
         || text(body, "callID") != inv.call_id || text(body, "tool") != inv.tool {
         return refuse(403, "The invoking session does not match this call.", "")
     }
-    let requested = text(input, "action")
+    accept(inv, body, input)
+}
+
+/// A call over HTTP. The agent token already proved who sends it, so the body
+/// itself names the session, and a call without one is still a call.
+pub fn callback(body: std.json.Value) -> Result<Call, Reply> {
+    let input = body.get("input") ?? .Null
+    if !input.is_object() { input = std.json.object().finish() }
+    let inv = Invocation { session: trim(text(body, "sessionID")), message: trim(text(body, "messageID")),
+        call_id: trim(text(body, "callID")), directory: trim(text(body, "contextDirectory")), tool: trim(text(body, "tool")) }
+    let result = accept(inv, body, input)
+    if result is .Ok(call) {
+        if automatic(input.get("target") ?? .Null) { return usage(call.action, AUTO_ERROR) }
+    }
+    result
+}
+
+// The list that answers a call naming no known tool.
+priv fn tool_key(tool: str) -> str { if actions(tool).is_empty() || tool.starts_with("@") { "@control" } else { tool.clone() } }
+
+priv fn accept(inv: Invocation, body: std.json.Value, input: std.json.Value) -> Result<Call, Reply> {
+    let requested = trim(text(input, "action"))
     if requested.starts_with("pool.") { requested = "squad.${requested[5..requested.len()]}" }
-    let action = resolve(inv.tool, requested)
+    let action = resolve(tool_key(inv.tool), requested)
     if action.is_empty() {
         let name = if requested.is_empty() { "missing" } else { requested.clone() }
-        let choices = actions(inv.tool).replace(" ", ", ")
+        let choices = actions(tool_key(inv.tool)).replace(" ", ", ")
         return usage(requested, "Unsupported OpenChamber action: $name. Use one of: $choices")
     }
     let report = action == "report.send"

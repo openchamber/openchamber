@@ -43,6 +43,10 @@ test "a finished remote turn enters its hub's outbox once, even if the journal l
             assert(remote_start(node,work))
             let row = remote_row(node.root,work.owner.metadata().encode())
             remote_run(node,remote_core(row,"[]"))
+            // Its one reminder went out with an earlier answer.
+            let kept = std.sys.Fs.read_text("${node.profile.path}/$RESULTS") ?? ""
+            assert(kept.contains("\"unreported\":false"))
+            std.sys.write_text("${node.profile.path}/$RESULTS",kept.replace("\"unreported\":false","\"unreported\":true")) ?? fail std.NotFound {}
             assert(remote_entries(node).len() == 0 && remote_pending(node) == 1)
             let journal = std.sys.Fs.read_text("${node.profile.path}/$RESULTS") ?? ""
             remote_run(node,remote_core(row,REMOTE_TURN))

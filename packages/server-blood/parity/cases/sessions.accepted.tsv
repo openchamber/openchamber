@@ -1,0 +1,26 @@
+# Deliberate differences of the sessions group: <scene> <tab> <difference>, as chat/run.ts prints them.
+# drafts-bad-store: a damaged drafts file gets a fixed message; the old one repeats the parser text of V8
+drafts-bad-store	1 GET /api/session-drafts answer.error: Expected property name or '}' in JSON at position 1 (line 1 column 2) -> Session drafts unavailable
+drafts-bad-store	2 PUT /api/session-drafts/d1 answer.error: Expected property name or '}' in JSON at position 1 (line 1 column 2) -> Session drafts unavailable
+drafts-bad-store	3 DELETE /api/session-drafts/d1 answer.error: Expected property name or '}' in JSON at position 1 (line 1 column 2) -> Session drafts unavailable
+drafts-bad-store	4 GET /api/session-drafts/d1/attachments/a1 answer.error: Expected property name or '}' in JSON at position 1 (line 1 column 2) -> Session drafts unavailable
+# queue-callers: a broken body without sign-in is refused before it is read
+queue-callers	13 POST /api/message-queue/sessions/ses_scene0001/items as wrong cookie status: 400 <!DOCTYPE html>⏎<html lang="en">⏎<head>⏎<meta charset="utf-8">⏎<title>Error</title>⏎</head>⏎<body>⏎<pre>Bad Request</pre>⏎</body>⏎</html>⏎ -> 401 Authentication required
+queue-callers	43 POST /api/message-queue/sessions/ses_scene0001/items as revoked status: 400 <!DOCTYPE html>⏎<html lang="en">⏎<head>⏎<meta charset="utf-8">⏎<title>Error</title>⏎</head>⏎<body>⏎<pre>Bad Request</pre>⏎</body>⏎</html>⏎ -> 401 Authentication required
+queue-callers	7 POST /api/message-queue/sessions/ses_scene0001/items as none status: 400 <!DOCTYPE html>⏎<html lang="en">⏎<head>⏎<meta charset="utf-8">⏎<title>Error</title>⏎</head>⏎<body>⏎<pre>Bad Request</pre>⏎</body>⏎</html>⏎ -> 401 Authentication required
+# queue-chat-moves-and-send-fails: the same
+queue-chat-moves-and-send-fails	4 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
+queue-chat-moves-and-send-fails	queue event 4 added: {"directory":"global","payload":{"properties":{"revision":"<now>","session":{"directory":"/p/project","items":[{"attachments":[],"content":"First","createdAt":"<now>","id":"<queued 1>","sendConfig":{"agent":"build","modelID":"alpha","providerID":"stub"},"text":"First"},{"attachments":[],"content":"Second","createdAt":"<now>","id":"<queued 2>","sendConfig":{"agent":"build","modelID":"alpha","provid
+queue-chat-moves-and-send-fails	queue event 4 lost: {"directory":"global","payload":{"properties":{"revision":"<now>","session":{"directory":"/p/other","items":[{"attachments":[],"content":"First","createdAt":"<now>","id":"<queued 1>","sendConfig":{"agent":"build","modelID":"alpha","providerID":"stub"},"text":"First"},{"attachments":[],"content":"Second","createdAt":"<now>","id":"<queued 2>","sendConfig":{"agent":"build","modelID":"alpha","provider
+# queue-chat-moves-while-sending: the same, and the queue changes its folder when the send ends, not in the middle of it
+queue-chat-moves-while-sending	4 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
+queue-chat-moves-while-sending	queue event 4 added: {"directory":"global","payload":{"properties":{"revision":"<now>","session":{"directory":"/p/project","items":[{"attachments":[],"content":"Second","createdAt":"<now>","id":"<queued 2>","sendConfig":{"agent":"build","modelID":"alpha","providerID":"stub"},"text":"Second"}],"sendingId":null,"sessionId":"ses_scene0001"}},"type":"openchamber:message-queue.updated"},"type":"event"}
+queue-chat-moves-while-sending	queue event 4 lost: {"directory":"global","payload":{"properties":{"revision":"<now>","session":{"directory":"/p/other","items":[{"attachments":[],"content":"First","createdAt":"<now>","id":"<queued 1>","sendConfig":{"agent":"build","modelID":"alpha","providerID":"stub"},"text":"First"},{"attachments":[],"content":"Second","createdAt":"<now>","id":"<queued 2>","sendConfig":{"agent":"build","modelID":"alpha","provider
+# queue-refused-by-opencode: the same
+queue-refused-by-opencode	3 wait for /agent file message-queue.json: nothing -> {"revision":"<now>","sessions":{"ses_scene0001":{"directory":"/p/project","items":[{"attachments":[],"content":"Try me","context":[],"createdAt":"<now>","id":"<queued 1>","sendConfig":{"agent":"build","modelID":"alpha","providerID":"stub"},"text":"Try me"}]}},"version":1}
+# queue-retries-after-a-failure: a prompt on its way is taken out of the shared queue file, so an old server after a crash does not send it twice
+queue-retries-after-a-failure	3 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
+# queue-slow-send: the same
+queue-slow-send	4 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
+# review-holds-the-queue: the review names its message itself, so a repeated request cannot arrive twice
+review-holds-the-queue	1 1200 ms later file auto-review.json.runs.0.awaiting.messageID: nothing -> <msg 1>

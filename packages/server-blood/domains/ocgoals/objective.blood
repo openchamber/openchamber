@@ -144,6 +144,9 @@ pub fn Store.delete(s: Store, id: str) -> Reply needs { std.sys.Fs } {
     Reply { status: 200, body: r#"{"ok":true}"# }
 }
 
+/// A copy of a chat keeps the objective of its source.
+pub fn Store.keep(s: Store, id: str, text: str) -> bool needs { std.sys.Fs } { write(s, id, text) }
+
 priv fn write(s: Store, id: str, text: str) -> bool needs { std.sys.Fs } {
     if !valid_id(id) || !folder(s, true) { return false }
     let path = "${s.dir}/$id.md"

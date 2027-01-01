@@ -1,7 +1,6 @@
 namespace ocfolders
 
-@derive(Copy)
-pub enum Error { Invalid, Corrupt, TooLarge, Io }
+pub enum Error { Invalid(str), TooLarge(str), Corrupt(str), Io }
 
 pub struct Snapshot {
     pub exists: bool,
@@ -49,13 +48,13 @@ priv enum Change {
 pub struct Batch { changes: Vec<Change> }
 
 priv fn decode<T: std.Json>(text: str) -> T fails { Error } {
-    std.json.decode<T>(text) catch { std.json.Bad { .. } => fail .Invalid }
+    std.json.decode<T>(text) catch { std.json.Bad { .. } => fail .Invalid("Invalid session folder changes") }
 }
 
 // Never rewrite a lone UTF-16 escape as U+FFFD in a folder id or an extension field.
 priv fn validate_text(text: str) fails { Error } {
     let _ = std.json.Doc.parse_with(text, std.json.ParseOptions { surrogates: .Reject }) catch {
-        std.json.Bad { .. } => { fail .Invalid },
+        std.json.Bad { .. } => { fail .Invalid("Invalid session folder changes") },
     }
 }
 
@@ -64,7 +63,7 @@ priv fn value<T: std.Json>(item: T) -> std.json.Value {
 }
 
 priv fn required<T: std.Json>(fields: Map<str, std.json.Value>, key: str) -> T fails { Error } {
-    let .Some(item) = fields.get_view(key) else { fail .Invalid }
+    let .Some(item) = fields.get_view(key) else { fail .Invalid("Invalid session folder changes") }
     decode<T>(std.json.encode(item))?
 }
 
@@ -78,7 +77,7 @@ priv fn folder_map(fields: Map<str, std.json.Value>) -> Map<str, Vec<Folder>> fa
     let scopes = Map.new<str, Vec<Folder>>()
     for key in raw.keys_view() {
         let folders = Vec.new<Folder>()
-        let .Some(rows) = raw.get_view(key) else { fail .Invalid }
+        let .Some(rows) = raw.get_view(key) else { fail .Invalid("Invalid session folder changes") }
         for row in rows.view_of() {
             let _ = required<f64>(row, "createdAt")?
             folders.push(Folder {
@@ -99,7 +98,7 @@ priv fn folder_map(fields: Map<str, std.json.Value>) -> Map<str, Vec<Folder>> fa
 priv fn state(text: str) -> State fails { Error } {
     validate_text(text)?
     let fields = decode<Map<str, std.json.Value>>(text)?
-    if required<f64>(fields, "version")? != 1.0 { fail .Invalid }
+    if required<f64>(fields, "version")? != 1.0 { fail .Invalid("Invalid session folder changes") }
     let _ = fields.shift_remove("machineSessions")
     State {
         scopes: folder_map(fields)?,
@@ -157,12 +156,12 @@ priv fn trimmed(raw: str) -> str {
 
 priv fn checked(raw: str, limit: u64) -> str fails { Error } {
     let text = trimmed(raw)
-    if text.is_empty() { fail .Invalid }
+    if text.is_empty() { fail .Invalid("Invalid session folder changes") }
     let units: u64 = 0
     for c in text.chars() {
         units += 1
         if c > 65535 { units += 1 }
-        if units > limit { fail .Invalid }
+        if units > limit { fail .Invalid("Invalid session folder changes") }
     }
     text
 }
@@ -173,7 +172,7 @@ priv fn id_field(fields: Map<str, std.json.Value>, key: str) -> str fails { Erro
 
 priv fn ids(fields: Map<str, std.json.Value>, key: str) -> Vec<str> fails { Error } {
     let items = required<Vec<str>>(fields, key)?
-    if items.is_empty() || items.len() > 10000 { fail .Invalid }
+    if items.is_empty() || items.len() > 10000 { fail .Invalid("Invalid session folder changes") }
     let result = Vec.new<str>()
     for item in items { result.push(checked(item, 32768)?) }
     result
@@ -228,7 +227,7 @@ priv fn change(row: Map<str, std.json.Value>) -> Change fails { Error } {
                 target: if kind == "assign" { .Some(id_field(row, "folderId")?) } else { .None },
             })
         },
-        _ => fail .Invalid,
+        _ => fail .Invalid("Invalid session folder changes"),
     }
 }
 
@@ -236,7 +235,7 @@ pub fn parse(body: str) -> Batch fails { Error } {
     validate_text(body)?
     let fields = decode<Map<str, std.json.Value>>(body)?
     let rows = required<Vec<Map<str, std.json.Value>>>(fields, "changes")?
-    if rows.is_empty() || rows.len() > 1000 { fail .Invalid }
+    if rows.is_empty() || rows.len() > 1000 { fail .Invalid("Invalid session folder changes") }
     let changes = Vec.new<Change>()
     for row in rows { changes.push(change(row)?) }
     Batch { changes }

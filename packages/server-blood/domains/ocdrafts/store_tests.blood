@@ -25,7 +25,7 @@ priv fn exercise(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError }
     assert(reopened.list()?.len() == 3)
     assert(a.discard("d")? && !a.discard("d")?)
     assert(!std.sys.Fs.exists("$dir/session-drafts/d/f")?)
-    assert((try reopened.attachment("d", "f")) is .Err(.Missing))
+    assert((try reopened.attachment("d", "f")) is .Err(.Missing("Attachment not found")))
     assert(a.list()?.len() == 1 && b.list()?.len() == 1)
 }
 
@@ -33,19 +33,27 @@ priv fn invalid(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let s = Store.new(dir, .Profile)
     let input = r#"{"directory":"d","text":"ok","attachments":[{"id":"ok","mimeType":"","filename":"","size":0,"dataUrl":"data:;base64,YQ=="},{"id":"bad","mimeType":"","filename":"bad","size":0,"dataUrl":"data:,no"}]}"#
     for id in ["", ".", "..", ".x", "a/b", "a\\b", "_a", "-a"] {
-        assert((try s.save(id, input, 0)) is .Err(.Invalid))
+        assert((try s.save(id, input, 0)) is .Err(.Invalid("Invalid session draft")))
     }
-    assert((try s.save("d", input, 0)) is .Err(.InvalidData("bad")))
+    assert((try s.save("d", input, 0)) is .Err(.InvalidData("Attachment bad is not a base64 data URL")))
+    assert((try s.discard("_bad")) is .Err(.Invalid("Invalid session draft id")))
+    assert((try s.attachment("_bad", "a")) is .Err(.Invalid("Invalid attachment")))
+    assert((try s.attachment("d", "_bad")) is .Err(.Invalid("Invalid attachment")))
     assert(!std.sys.Fs.exists("$dir/session-drafts/d/ok")?)
     assert((try parse(r#"{"text":"\ud800"}"#)).is_err())
     assert((try parse(r#"{"text":"\udfff"}"#)).is_err())
     assert((try parse(r#"{"text":"\\ud800\ud83d\ude00"}"#)).is_ok())
     let file = "$dir/session-drafts.json"
-    for bad in ["{", "null", r#"{"version":1,"drafts":[{}]}"#, r#"{"version":2,"drafts":[]}"#] {
+    std.sys.write_text(file, "{")?
+    assert((try s.list()) is .Err(.Parse))
+    assert((try s.discard("d")) is .Err(.Parse))
+    assert((try s.save("d", input, 0)) is .Err(.Parse))
+    assert(std.sys.Fs.read(file)? == std.bytes.of_str("{"))
+    for bad in ["null", r#"{"version":1,"drafts":[{}]}"#, r#"{"version":2,"drafts":[]}"#] {
         std.sys.write_text(file, bad)?
-        assert((try s.list()) is .Err(.Corrupt))
-        assert((try s.discard("d")) is .Err(.Corrupt))
-        assert((try s.save("d", input, 0)) is .Err(.Corrupt))
+        assert((try s.list()) is .Err(.Corrupt("Stored session drafts are malformed")))
+        assert((try s.discard("d")) is .Err(.Corrupt("Stored session drafts are malformed")))
+        assert((try s.save("d", input, 0)) is .Err(.Corrupt("Stored session drafts are malformed")))
         assert(std.sys.Fs.read(file)? == std.bytes.of_str(bad))
     }
 }
@@ -58,13 +66,13 @@ priv fn imported(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError }
     let view = drafts[0].public_value(.Some("new"))
     assert(text(view, "targetFolderId") == "new")
     assert(!std.json.encode(view).contains("private") && view.get_view("detachedAttachments").is_none())
-    assert((try s.attachment("d", "x")) is .Err(.Pending))
-    assert((try s.attachment("d", "y")) is .Err(.Missing))
+    assert((try s.attachment("d", "x")) is .Err(.Pending("Attachment not found")))
+    assert((try s.attachment("d", "y")) is .Err(.Missing("Attachment not found")))
     let body = r#"{"directory":"d","text":"edit","attachments":[{"id":"x","filename":"","mimeType":"","size":0}]}"#
     let changed = s.save("d", body, 10)?
     assert(field(changed.public_value(.None), "attachmentNotes").len() == 1)
     let large = body.replace("[", r#"[{"id":"n","filename":"","mimeType":"","size":0,"dataUrl":"data:;base64,YQ=="},"#)
-    assert((try s.save("d", large, 11)) is .Err(.TooLarge))
+    assert((try s.save("d", large, 11)) is .Err(.TooLarge("The draft's attachments are too large")))
     assert(!std.sys.Fs.exists("$dir/session-drafts/d/n")?)
 }
 
@@ -77,7 +85,7 @@ priv fn limits(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let file = r#"{"version":1,"drafts":[ROWS]}"#.replace("ROWS", std.text.join(rows, ","))
     std.sys.write_text("$dir/session-drafts.json", file)?
     let input = r#"{"directory":"d","text":"ok"}"#
-    assert((try s.save("new", input, 10)) is .Err(.Limit))
+    assert((try s.save("new", input, 10)) is .Err(.Limit("At most 200 drafts are kept; send or discard one first")))
     let _ = s.save("199", input, 11)?
     assert(s.list()?.len() == 200)
     // Lengths count UTF-16 units: two for an emoji, one for a two-byte letter.
@@ -86,6 +94,10 @@ priv fn limits(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
         let name = unit.repeat(most)
         assert(bounded(.Str(name.clone()), 1024) && !bounded(.Str("${name}a"), 1024))
     }
+    rows.push(r#"{"id":"200","directory":"d","projectId":null,"text":"","mentions":[],"attachments":[],"createdAt":1,"updatedAt":2}"#)
+    std.sys.write_text("$dir/session-drafts.json", r#"{"version":1,"drafts":[ROWS]}"#.replace("ROWS", std.text.join(rows, ",")))?
+    assert((try s.save("199", input, 12)) is .Err(.SaveLimit("Session draft limit reached")))
+    assert((try s.save("new", input, 13)) is .Err(.Limit("At most 200 drafts are kept; send or discard one first")))
 }
 
 // Each save and read opens the store again, as a restarted server does.
@@ -115,13 +127,13 @@ priv fn notes(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     assert(note_save(dir, "")? == "aclip=clip-2.mp4")
     for bad in [",\"attachmentNotes\":[${clip.replace("too-large", "machine-bound")}]", r#","attachmentNotes":null"#,
         r#","removedAttachmentNotes":["../x"]"#, r#","removedAttachmentNotes":"amap""#] {
-        assert((try note_save(dir, bad)) is .Err(.Invalid))
+        assert((try note_save(dir, bad)) is .Err(.Invalid("Invalid session draft")))
     }
     let many: Vec<str> = []
     for i in 0..20 { many.push(clip.replace("aclip", "n$i")) }
     assert(note_save(dir, ",\"attachmentNotes\":[${std.text.join(many, ",")}]")?.starts_with("n0=clip.mp4 n1="))
     many.push(clip.clone())
-    assert((try note_save(dir, ",\"attachmentNotes\":[${std.text.join(many, ",")}]")) is .Err(.Invalid))
+    assert((try note_save(dir, ",\"attachmentNotes\":[${std.text.join(many, ",")}]")) is .Err(.Invalid("Invalid session draft")))
     let ids: Vec<str> = []
     for i in 0..20 { ids.push("\"n$i\"") }
     assert(note_save(dir, ",\"removedAttachmentNotes\":[\"aclip\",${std.text.join(ids, ",")}]")?.is_empty())

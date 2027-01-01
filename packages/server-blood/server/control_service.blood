@@ -1,0 +1,714 @@
+namespace server
+
+// The session actions of /api/openchamber/control for a caller that is not a
+// session itself: a browser, a paired device or the command line.
+
+priv const CONTROL_SENT_NOTE: str = "The session is waiting for the user to answer what waitingOn lists. Your prompt is in its inbox, and its agent may not read it until the user answers there. Send the user to that session to answer; don't report the prompt as read."
+priv const CONTROL_UNKNOWN_NOTE: str = "The prompt was sent, but whether the session waits for the user could not be read. Its agent may not read the prompt until the user answers a request open in that session; check it with session.status before reporting the prompt as read."
+
+priv fn control_serves(action: str) -> bool {
+    let known: Vec<str> = ["session.create", "session.send", "session.fork", "session.link", "session.unlink", "session.track", "session.markDone",
+        "session.list", "session.status", "session.messages", "session.archive", "session.stop", "session.moveToWorktree", "work.name",
+        "folder.list", "folder.create", "folder.move"]
+    known.contains(action)
+}
+
+priv fn control_service(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str = "", label: str = "") -> http.Response
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation } {
+    let input = if call.input.is_object() { call.input.clone() } else { std.json.object().finish() }
+    let answer = control_served(call, input, config, meta, pages, writes, queue, hub, label) catch { ServiceStop { status, message, code, partial, session, folder } =>
+        return service_error(ServiceStop { status, message: if message.is_empty() { "Failed to execute ${call.action}" } else { message }, code, partial, session, folder }, true)
+    }
+    service_json(200, answer)
+}
+
+priv fn control_served(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    fails { ServiceStop } {
+    if peer_run(call, input, config, meta, pages, writes, queue, hub, label)? is .Some(done) { return done }
+    control_run(call, input, config, meta, pages, writes, queue)?
+}
+
+priv fn control_scope_once(input: std.json.Value) fails { ServiceStop } {
+    if !service_text(input, "projectId").is_empty() && !service_text(input, "directory").is_empty() {
+        fail ServiceStop { status: 400, message: "Provide only one of projectId or directory" }
+    }
+}
+
+// The folder a read is about, "" for none.
+priv fn control_folder(config: Access, call: occaller.Call, input: std.json.Value) -> str needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    control_scope_once(input)?
+    let project = service_text(input, "projectId")
+    if !project.is_empty() {
+        if project == CHATS_SCOPE { return chats_root(config) }
+        let only = std.json.object()
+        only.push("projectId", .Str(project))
+        return service_place(config, only.finish())?.folder
+    }
+    let given = service_text(input, "directory")
+    if given.is_empty() { context_trim(call.directory) } else { given }
+}
+
+// Where a chat lives, "" when OpenCode does not know it.
+priv fn control_home(config: Access, id: str) -> str needs { http.Client } {
+    let row = service_session(config, id) catch { ServiceStop { .. } => .Null }
+    let home = service_text(queue_value(row, "location"), "directory")
+    if home.is_empty() { home = service_text(row, "directory") }
+    if !home.is_empty() { return home }
+    let query = ""
+    let seen: Set<str> = Set.new()
+    loop {
+        let page = service_call(config, "/api/session$query") catch { ServiceStop { .. } => return "" }
+        let rows = page.get("data") ?? .Null
+        for i in 0..rows.len() {
+            let found = rows.at_view(i) ?? continue
+            if field_text(found, "id") == id { return service_text(queue_value(found, "location"), "directory") }
+        }
+        let next = service_text(queue_value(page, "cursor"), "next")
+        if next.is_empty() || !seen.insert(next.clone()) { return "" }
+        query = "?cursor=${service_part(next)}"
+    }
+}
+
+priv fn control_exists(config: Access, id: str) -> std.json.Value needs { http.Client } fails { ServiceStop } {
+    service_session(config, id) catch { ServiceStop { message, code, .. } => {
+        if code == "SessionNotFoundError" || code == "InvalidRequestError" { fail ServiceStop { status: 404, message: "Session not found: $id", code: "session_not_found" } }
+        fail ServiceStop { status: 503, message: "Could not check whether session $id exists: $message" }
+    } }
+}
+
+priv fn control_active(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value needs { http.Client } fails { ServiceStop } {
+    let rows = service_data(service_call(config, "/api/session/active")?)
+    let .Object { keys, values } = rows else { fail ServiceStop { status: 500, message: "Invalid session status response" } }
+    let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
+    let out = std.json.object()
+    for i in 0..keys.len() { if !hidden.contains(keys.get(i)) { out.push(keys.get(i), values.get(i)) } }
+    out.finish()
+}
+
+// What a running chat waits for, from what this server saw OpenCode ask.
+priv fn control_waits(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, active: std.json.Value, id: str) -> Vec<std.json.Value>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let _ = pages
+    let bytes: u64 = 0
+    let out: Vec<std.json.Value> = []
+    let waiting = call_waiting(config, active, id, mut bytes) ?? return out
+    let rows = waiting.get(id) ?? .Null
+    for i in 0..rows.len() { out.push(rows.at(i) ?? .Null) }
+    out
+}
+
+priv fn control_state(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, active: std.json.Value, id: str) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let out = std.json.object()
+    if queue_value(active, id).is_null() { out.push("type", .Str("idle")); return out.finish() }
+    let waits = control_waits(config, pages, active, id)
+    out.push("type", .Str(if waits.is_empty() { "busy" } else { "waiting" }))
+    if !waits.is_empty() { out.push("waitingOn", std.json.Value.parse(std.json.encode(waits)) ?? .Null) }
+    out.finish()
+}
+
+priv fn control_timeout(input: std.json.Value) -> u64 fails { ServiceStop } {
+    if queue_value(input, "timeout").is_null() { return 600 }
+    let seconds = ocsession.positive(input, "timeout")
+    if seconds < 1 || seconds > 86400 { fail ServiceStop { status: 400, message: "timeout must be from 1 to 86400 seconds" } }
+    seconds
+}
+
+priv fn control_wait(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, seconds: u64,
+    activity: bool, baseline: str, started: u64) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let until = std.sys.Clock.now() + seconds * 1000000000
+    let observed = false
+    loop {
+        if !call_live(pages, meta) { fail ServiceStop { status: 499, message: "OpenChamber action was cancelled" } }
+        let state = control_state(config, pages, control_active(config, pages)?, id)
+        let kind = field_text(state, "type")
+        if kind == "waiting" { return state }
+        if kind == "busy" { observed = true } else if !activity || observed { return state } else {
+            let last = control_texts(config, id, "assistant", 1, 0)?
+            if last.len() > 0 {
+                let at = queue_value(last[0], "completedAt").as_f64() ?? 0.0
+                if at > 0.0 && (if baseline.is_empty() { at >= started.to_f64() } else { field_text(last[0], "id") != baseline }) { return state }
+            }
+        }
+        let now = std.sys.Clock.now()
+        if now >= until { fail ServiceStop { status: 500, message: "Session did not become idle within $seconds seconds" } }
+        std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(500000000, until - now).to_i64() })
+    }
+}
+
+// The newest messages with text, oldest first. A limit of 0 reads them all.
+priv fn control_texts(config: Access, id: str, role: str, limit: u64, skip: u64) -> Vec<std.json.Value> needs { http.Client } fails { ServiceStop } {
+    let size: u64 = if limit == 0 { 200 } else { std.num.clamp((limit + skip) * 4, 100, 200) }
+    let base = "/api/session/${service_part(id)}/message?limit=$size"
+    let query = if limit == 0 { "" } else { "&order=desc" }
+    let seen: Set<str> = Set.new()
+    let out: Vec<std.json.Value> = []
+    loop {
+        let page = service_call(config, "$base$query")?
+        let rows = page.get("data") ?? .Null
+        for i in 0..rows.len() { if ocsession.message(rows.at(i) ?? continue, role) is .Some(text) { out.push(text) } }
+        let next = service_text(queue_value(page, "cursor"), "next")
+        if next.is_empty() || rows.len() == 0 || seen.contains(next) || (limit > 0 && out.len() >= limit + skip) { break }
+        seen.insert(next.clone())
+        query = "&cursor=${service_part(next)}"
+    }
+    out.sort_by { a, b =>
+        let x = queue_value(a, "createdAt").as_f64() ?? 0.0
+        let y = queue_value(b, "createdAt").as_f64() ?? 0.0
+        if x < y { .Less } else if x > y { .Greater } else { field_text(a, "id").cmp(field_text(b, "id")) }
+    }
+    if limit == 0 { return out }
+    let end = out.len() - std.num.min(skip, out.len())
+    out.slice(if out.len() > limit + skip { out.len() - limit - skip } else { 0 }, end)
+}
+
+priv fn control_on(input: std.json.Value, name: str) -> bool { queue_value(input, name) == .Bool(true) }
+
+priv fn control_flags(action: str, input: std.json.Value) fails { ServiceStop } {
+    for name in ["wait", "returnResult", "ownWork", "lead", "answerNow"] {
+        if input.get_view(name) is .Some(value) && !value.is_bool() { fail ServiceStop { status: 400, message: "$name must be a boolean" } }
+    }
+    let create = action == "session.create"
+    if control_on(input, "answerNow") && action != "session.send" { fail ServiceStop { status: 400, message: "answerNow applies only to session.send" } }
+    if control_on(input, "lead") && !create { fail ServiceStop { status: 400, message: "lead applies only to session.create. Only the user turns an existing session into a lead, from its menu" } }
+    if control_on(input, "lead") && control_on(input, "ownWork") {
+        fail ServiceStop { status: 400, message: "lead cannot be combined with ownWork: a lead is a session the user follows and talks to; create it without ownWork" }
+    }
+    if input.get_view("timeout").is_some() && !control_on(input, "wait") { fail ServiceStop { status: 400, message: "timeout requires wait" } }
+    if control_on(input, "lastAssistant") && !control_on(input, "wait") { fail ServiceStop { status: 400, message: "lastAssistant requires wait" } }
+    control_scope_once(input)?
+    if input.get_view("pullRequest").is_some() && !create { fail ServiceStop { status: 400, message: "pullRequest applies only to session.create" } }
+    if input.get_view("folder").is_some() && !create {
+        fail ServiceStop { status: 400, message: "folder applies only to session.create, session.moveToWorktree, and folder.move" }
+    }
+    if input.get_view("existingBranch").is_some() {
+        if service_text(input, "existingBranch").is_empty() { fail ServiceStop { status: 400, message: "existingBranch must be a non-empty branch name" } }
+        if !create { fail ServiceStop { status: 400, message: "existingBranch applies only to session.create or session.moveToWorktree" } }
+        if input.get_view("pullRequest").is_none() && service_text(input, "worktree").is_empty() {
+            fail ServiceStop { status: 400, message: "existingBranch needs worktree: pass the folder name for the worktree that checks the branch out" }
+        }
+    }
+    if control_on(input, "ownWork") {
+        if !create { fail ServiceStop { status: 400, message: "ownWork applies only to session.create" } }
+        fail ServiceStop { status: 400, message: "ownWork needs a calling session to nest the new session under" }
+    }
+    if control_on(input, "returnResult") {
+        if control_on(input, "wait") { fail ServiceStop { status: 400, message: "returnResult cannot be combined with wait" } }
+        fail ServiceStop { status: 400, message: "returnResult needs a calling session to deliver the result to" }
+    }
+}
+
+priv fn control_payload(input: std.json.Value, folder: str) -> std.json.Value {
+    let out = std.json.object()
+    if !folder.is_empty() { out.push("directory", .Str(folder.clone())) }
+    for key in ["projectId", "title", "prompt", "model", "agent", "variant", "messageId"] {
+        let value = service_text(input, key)
+        if !value.is_empty() { out.push(key, .Str(value)) }
+    }
+    if queue_value(input, "goal") == .Bool(true) { out.push("goal", .Bool(true)) }
+    if input.get_view("goalTokenBudget") is .Some(value) { out.push("goalTokenBudget", value) }
+    let tree = std.json.object()
+    for (key, from) in [("name", "worktree"), ("branchName", "branch"), ("startRef", "startRef"), ("existingBranch", "existingBranch")] {
+        let value = service_text(input, from)
+        if !value.is_empty() { tree.push(key, .Str(value)) }
+    }
+    if !service_text(input, "worktree").is_empty() || !service_text(input, "existingBranch").is_empty() || input.get_view("pullRequest").is_some() {
+        out.push("worktree", tree.finish())
+    }
+    if queue_value(input, "setUpstream").is_bool() { out.push("setUpstream", queue_value(input, "setUpstream")) }
+    if input.get_view("pullRequest") is .Some(value) { out.push("pullRequest", value) }
+    if queue_value(input, "lead") == .Bool(true) { out.push("lead", .Bool(true)) }
+    out.finish()
+}
+
+priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    remote: Option<RemoteWork> = .None, returned: bool = false) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    fails { ServiceStop } {
+    control_flags(call.action, input)?
+    let id = service_text(input, "sessionId")
+    let create = call.action == "session.create"
+    let folder = service_text(input, "directory")
+    let scoped = !folder.is_empty() || !queue_value(input, "projectId").is_null()
+    if folder.is_empty() && queue_value(input, "projectId").is_null() { folder = context_trim(call.directory) }
+    if !id.is_empty() && !create && !scoped {
+        let home = control_home(config, id)
+        if !home.is_empty() { folder = home }
+    }
+    let payload = control_payload(input, folder)
+    // A chat that writes to itself is not named as the sender.
+    if !call.session.is_empty() && (call.action != "session.send" || id != call.session) { payload = fork_replace(payload, "promptedBySessionId", .Str(call.session.clone())) }
+    let started = machine_time()
+    let result = std.json.Value.Null
+    let scope = ""
+    let place = std.json.Value.Null
+    if create {
+        let (own, wanted) = control_target(config, call, input, "", "")?
+        scope = own
+        place = wanted
+        result = service_create(config, meta, pages, payload, false, remote)?
+    } else {
+        if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
+        let send = call.action == "session.send"
+        let running: Option<bool> = .Some(false)
+        if send {
+            running = .None
+            try { running = .Some(!queue_value(control_active(config, pages)?, id).is_null()) } catch { ServiceStop { .. } => {} }
+        }
+        result = service_existing(config, meta, pages, id, payload, !send)?
+        if send && queue_value(result, "promptDispatched") == .Bool(true) && running != .Some(false) {
+            if running.is_none() {
+                result = fork_replace(fork_replace(result, "waitingOnUnknown", .Bool(true)), "note", .Str(CONTROL_UNKNOWN_NOTE.clone()))
+            } else {
+                let only = std.json.object()
+                only.push(id, .Bool(true))
+                let open = control_waits(config, pages, only.finish(), id)
+                if !open.is_empty() {
+                    result = fork_replace(fork_replace(result, "waitingOn", std.json.Value.parse(std.json.encode(open)) ?? .Null), "note", .Str(CONTROL_SENT_NOTE.clone()))
+                }
+            }
+        }
+    }
+    let baseline = field_text(result, "baselineAssistantMessageId")
+    for key in ["baselineAssistantMessageId", "baselineIdleRecordId", "commandPosition"] {
+        if !returned || key == "baselineAssistantMessageId" { result = marks_without(result, key) }
+    }
+    if create && !place.is_null() {
+        let named = input.get_view("folder").is_some()
+        let path = field_text(queue_value(result, "worktree"), "path")
+        let id = field_text(result, "sessionId")
+        let (_, member, tree) = if path.is_empty() { control_member(config, field_text(result, "directory"), id) } else { (scope.clone(), "worktree:$path", path.clone()) }
+        if !path.is_empty() || tree.is_empty() || named { result = control_file(config, writes, queue, result, scope, place, member, tree, named) }
+    }
+    if queue_value(input, "wait") != .Bool(true) { return result }
+    let target = field_text(result, "sessionId")
+    let state = control_wait(config, meta, pages, target, control_timeout(input)?, queue_value(result, "promptDispatched") == .Bool(true), baseline, started)?
+    if queue_value(input, "lastAssistant") == .Bool(true) {
+        let last = control_texts(config, target, "assistant", 1, 0)?
+        result = fork_replace(result, "lastAssistantMessage", last.get_cloned(0) ?? .Null)
+    }
+    fork_replace(result, "sessionStatus", state)
+}
+
+// Where a chat and its checkout stand in the sidebar: the project, and the member a folder holds.
+priv fn control_member(config: Access, folder: str, id: str) -> (str, str, str) needs { SessionTrees, std.sys.Fs, std.os.Libc } {
+    if control_chatty(config, folder) { return (chats_root(config), id.clone(), "") }
+    let place = service_place(config, net_pair("directory", folder)) catch { ServiceStop { .. } => ServicePlace { folder: folder.clone() } }
+    let scope = if place.path.is_empty() { folder.clone() } else { place.path.clone() }
+    let top = trees_top(folder)
+    if top != scope && !scope.starts_with("$top/") { return (scope, "worktree:$top", top) }
+    (scope, id.clone(), "")
+}
+
+// The sidebar folder that already holds a chat, or its worktree, inside one project.
+priv fn control_holder(config: Access, scope: str, folder: str, id: str) -> str needs { SessionTrees, http.Client, std.sys.Fs, std.os.Libc } {
+    let place = if folder.is_empty() && !id.is_empty() { control_home(config, id) } else { folder.clone() }
+    if place.is_empty() { return "" }
+    let (own, member, _) = control_member(config, place, id)
+    if own != scope || member.is_empty() { return "" }
+    let snapshot = ocfolders.read(config.profile.path) ?? return ""
+    let rows = queue_value(queue_value(std.json.Value.parse(snapshot.json) ?? .Null, "foldersMap"), scope)
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let held = queue_value(row, "sessionIds")
+        for n in 0..held.len() { if (held.at(n) ?? .Null) == .Str(member.clone()) { return field_text(row, "id") } }
+    }
+    ""
+}
+
+// The folder a new or moved chat goes to: the named one, else the one of the chat it comes from.
+priv fn control_target(config: Access, call: occaller.Call, input: std.json.Value, source: str, home: str) -> (str, std.json.Value)
+    needs { ModelCollation, SessionTrees, http.Client, std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    let wanted = input.get("folder") ?? .Bool(false)
+    if wanted.is_null() { return ("", .Null) }
+    let moving = !source.is_empty()
+    let scoped = input.clone()
+    if moving { scoped = net_pair("directory", home) }
+    else if service_text(input, "projectId").is_empty() && service_text(input, "directory").is_empty() { scoped = net_pair("directory", call.directory) }
+    if input.get_view("folder").is_some() {
+        if !wanted.is_str() { fail ServiceStop { status: 400, message: "folder must be a folder id or name, or null" } }
+        if context_trim(wanted.as_str() ?? "").is_empty() { fail ServiceStop { status: 400, message: "folder must be a non-empty folder id or name, or null" } }
+        let (scope, _, _) = control_member(config, control_folder(config, call, scoped)?, "")
+        let snapshot = ocfolders.read(config.profile.path) ?? fail ServiceStop { status: 500, message: "Failed to read sidebar folders" }
+        control_folder_name(queue_value(queue_value(std.json.Value.parse(snapshot.json) ?? .Null, "foldersMap"), scope), wanted.as_str() ?? "")?
+        return (scope, wanted)
+    }
+    let folder = control_folder(config, call, scoped) catch { ServiceStop { .. } => return ("", .Null) }
+    if folder.is_empty() { return ("", .Null) }
+    let (scope, _, _) = control_member(config, folder, "")
+    let found = ""
+    if moving { found = control_holder(config, scope, home, source) }
+    if found.is_empty() && !call.session.is_empty() && call.session != source { found = control_holder(config, scope, "", call.session) }
+    if found.is_empty() && !moving && call.session.is_empty() { found = control_holder(config, scope, call.directory, "") }
+    if found.is_empty() { ("", .Null) } else { (scope, .Str(found)) }
+}
+
+// The project a folder action is about.
+priv fn control_scope_key(config: Access, call: occaller.Call, input: std.json.Value) -> str needs { SessionTrees, std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    if !service_text(input, "projectId").is_empty() && !service_text(input, "directory").is_empty() { fail ServiceStop { status: 400, message: "Provide either projectId or directory, not both" } }
+    let folder = control_folder(config, call, input)?
+    if folder.is_empty() { fail ServiceStop { status: 400, message: "directory or projectId is required" } }
+    if !service_text(input, "projectId").is_empty() { return folder }
+    control_member(config, folder, "").0
+}
+
+priv fn control_folders(call: occaller.Call, input: std.json.Value, config: Access) -> std.json.Value
+    needs { SessionTrees, http.Client, std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    let scope = control_scope_key(config, call, input)?
+    let snapshot = ocfolders.read(config.profile.path) catch {
+        ocfolders.Error.Corrupt(_) => fail ServiceStop { status: 500, message: "Stored session folders are malformed" },
+        ocfolders.Error.Invalid(_) | ocfolders.Error.Io | ocfolders.Error.TooLarge(_) => fail ServiceStop { status: 500, message: "Failed to read sidebar folders" },
+    }
+    let rows = queue_value(queue_value(std.json.Value.parse(snapshot.json) ?? .Null, "foldersMap"), scope)
+    let here = if call.session.is_empty() { "" } else { control_home(config, call.session) }
+    let holder = control_holder(config, scope, if here.is_empty() { context_trim(call.directory) } else { here }, call.session)
+    let current = std.json.Value.Null
+    let shown: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let item = std.json.object()
+        for key in ["id", "name"] { item.push(key, queue_value(row, key)) }
+        if !holder.is_empty() && field_text(row, "id") == holder { current = item.clone().finish() }
+        item.push("parentId", queue_value(row, "parentId"))
+        item.push("memberCount", std.json.Value.from_u64(queue_value(row, "sessionIds").len()))
+        shown.push(item.finish())
+    }
+    let out = std.json.object()
+    out.push("scopeKey", .Str(scope))
+    out.push("folders", queue_list(shown))
+    out.push("currentFolder", current)
+    out.finish()
+}
+
+priv fn control_folder_write(call: occaller.Call, input: std.json.Value, config: Access, writes: std.sync.Mutex<u64>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { SessionTrees, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ModelCollation } fails { ServiceStop } {
+    let asked = call.clone()
+    asked.input = input.clone()
+    // The chat a folder would hold, "" for the checkout itself, and where it stands.
+    let id = ""
+    let scope = ""
+    let home = ""
+    if call.action == "folder.create" {
+        let name = service_text(input, "name")
+        if name.is_empty() { fail ServiceStop { status: 400, message: "name is required for folder.create" } }
+        let units: u64 = 0
+        for c in name.chars() { units += if c > 65535 { 2 } else { 1 } }
+        if units > 10000 { fail ServiceStop { status: 400, message: "name is too long" } }
+        let parent = queue_value(input, "parentId")
+        if !parent.is_null() && !parent.is_str() { fail ServiceStop { status: 400, message: "parentId must be a folder id or null" } }
+        scope = control_scope_key(config, call, input)?
+    } else {
+        let folder = input.get("folder") ?? fail ServiceStop { status: 400, message: "folder is required for folder.move (a folder id or name, or null to remove from a folder)" }
+        if !folder.is_null() && !folder.is_str() { fail ServiceStop { status: 400, message: "folder must be a folder id or name, or null" } }
+        let project = service_text(input, "projectId")
+        let named = service_text(input, "directory")
+        if !project.is_empty() && !named.is_empty() { fail ServiceStop { status: 400, message: "Provide either projectId or directory, not both" } }
+        id = service_text(input, "sessionId")
+        let given = !id.is_empty()
+        if !given && named.is_empty() { id = call.session.clone() }
+        if given {
+            home = control_home(config, id)
+            if home.is_empty() { fail ServiceStop { status: 404, message: "Session not found: $id" } }
+            scope = control_member(config, home, id).0
+            if (!project.is_empty() || !named.is_empty()) && control_scope_key(config, call, input)? != scope {
+                fail ServiceStop { status: 400, message: "sessionId belongs to a different project than the requested scope" }
+            }
+        } else if !named.is_empty() {
+            home = named
+            scope = control_scope_key(config, call, input)?
+        } else {
+            if !call.session.is_empty() { home = control_home(config, call.session) }
+            if home.is_empty() { home = context_trim(call.directory) }
+            if !project.is_empty() && !home.is_empty() { fail ServiceStop { status: 400, message: "Provide either projectId or directory, not both" } }
+            scope = control_scope_key(config, call, if home.is_empty() { input.clone() } else { net_pair("directory", home) })?
+        }
+    }
+    let member = id.clone()
+    let tree = ""
+    if call.action == "folder.move" {
+        if !home.is_empty() {
+            let (_, found, top) = control_member(config, home, id)
+            member = found
+            tree = top
+        }
+        if member.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required to move a session in the project root; pass a worktree directory to move a worktree" } }
+    }
+    let answer = writes.with { mut _guard => queue.with_mutex { mut q => folder_commit(asked, config.profile.path, scope, member, mut q, tree) } }
+    let told = std.json.Value.parse_bytes(answer.body.as_bytes()) ?? .Null
+    if answer.status != 200 { fail ServiceStop { status: answer.status, message: field_text(told, "error") } }
+    told
+}
+
+priv fn control_folder_name(rows: std.json.Value, raw: str) needs { ModelCollation } fails { ServiceStop } {
+    let name = context_trim(raw)
+    let matches: Vec<str> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        if field_text(row, "id") == name { return }
+        if search_lower(context_trim(field_text(row, "name"))) == search_lower(name) { matches.push("${field_text(row, "name")} (${field_text(row, "id")})") }
+    }
+    if matches.len() > 1 { fail ServiceStop { status: 400, message: "Multiple sidebar folders match \"$name\": ${std.text.join(matches, ", ")}. Pass the folder id from folder.list" } }
+}
+
+// Files a chat or its worktree under a sidebar folder and adds the outcome to the answer.
+priv fn control_file(config: Access, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, result: std.json.Value,
+    scope: str, place: std.json.Value, member: str, tree: str, named: bool, gone: str = "") -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ModelCollation } {
+    let only = std.json.object()
+    only.push("sessionId", .Str(member.clone()))
+    only.push("folder", place)
+    let call = occaller.Call { caller: .Human("local"), action: "folder.move", directory: scope.clone(), input: only.finish() }
+    let answer = writes.with { mut _guard => queue.with_mutex { mut q => folder_commit(call, config.profile.path, scope, member, mut q, tree, gone) } }
+    let told = std.json.Value.parse_bytes(answer.body.as_bytes()) ?? .Null
+    if answer.status == 200 { return fork_replace(result, "folder", queue_value(told, "folder")) }
+    if named { fork_replace(result, "folderError", .Str(field_text(told, "error"))) } else { result.clone() }
+}
+
+priv fn control_move(call: occaller.Call, input: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ModelCollation } fails { ServiceStop } {
+    control_scope_once(input)?
+    let id = service_text(input, "sessionId")
+    if id.is_empty() { id = call.session.clone() }
+    if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
+    let home = control_home(config, id)
+    if home.is_empty() { home = context_trim(call.directory) }
+    let (scope, place) = control_target(config, call, input, id, home)?
+    let moved = trees_move(config, pages, id, home, input)?
+    let path = field_text(queue_value(moved, "worktree"), "path")
+    if service_text(input, "existingBranch").is_empty() { trees_carry_title(config, id, path) }
+    if place.is_null() { return moved }
+    control_file(config, writes, queue, moved, scope, place, "worktree:$path", path, input.get_view("folder").is_some(), id)
+}
+
+// The chat a call names, or the one that calls.
+priv fn control_caller(call: occaller.Call, input: std.json.Value) -> str {
+    let id = service_text(input, "sessionId")
+    if id.is_empty() && call.caller is .Agent { call.session.clone() } else { id }
+}
+
+priv fn control_links(call: occaller.Call, input: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    control_scope_once(input)?
+    let add = call.action == "session.link"
+    let id = control_caller(call, input)
+    let folder = service_text(input, "directory")
+    if folder.is_empty() && !id.is_empty() { folder = control_home(config, id) }
+    if folder.is_empty() { folder = context_trim(call.directory) }
+    if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required when the call does not come from a session" } }
+    let link = queue_value(input, "link")
+    if link.is_null() { link = input.clone() }
+    let wanted = match control_link(link, add, machine_time()) {
+        .Ok(value) => value,
+        .Err(message) => fail ServiceStop { status: 400, message },
+    }
+    let change = ocsession.LinkChange { status: 200, body: "", patch: .Null }
+    let _ = marks_change(config, pages, id, folder, false, { metadata =>
+        change = ocsession.change_links(metadata, id, wanted, add)
+        change.patch.clone()
+    })?
+    let told = std.json.Value.parse(change.body) ?? .Null
+    if change.status != 200 { fail ServiceStop { status: change.status, message: field_text(told, "error") } }
+    told
+}
+
+priv fn control_work(doc: std.json.Value) -> ocsession.Work {
+    ocsession.Work { enabled: queue_value(doc, "sessionWorkEnabled") != .Bool(false), pinned_in_work: queue_value(doc, "sessionWorkIncludesPinned") == .Bool(true),
+        done_hint: queue_value(doc, "sessionDoneHintEnabled") != .Bool(false) }
+}
+
+priv fn control_chatty(config: Access, folder: str) -> bool {
+    for root in [chats_root(config), "${config.profile.path}/chats", "${config.options.home}/.config/openchamber/chats"] {
+        if folder == root || folder.starts_with("$root/") { return true }
+    }
+    false
+}
+
+priv fn control_mark(call: occaller.Call, input: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let work = control_work(service_settings(config))
+    if !work.enabled { fail ServiceStop { status: 409, message: "In work is turned off in Settings" } }
+    let id = control_caller(call, input)
+    if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
+    let open = call.action == "session.track"
+    let row = control_exists(config, id)?
+    let folder = service_text(queue_value(row, "location"), "directory")
+    let kept = archive_kept(config, id)
+    let archived = if kept is .Some(value) { value.clone() } else { queue_value(queue_value(row, "time"), "archived") }
+    let pinned = queue_value(queue_value(queue_value(queue_value(row, "metadata"), "openchamber"), "pinned"), "at").is_number()
+    if open && !ocsession.can_work(row, control_chatty(config, folder)) {
+        fail ServiceStop { status: 400, message: "$id cannot be in work: subsessions, Chats, reviews, /btw questions and scheduled runs never are" }
+    }
+    if open && archived.is_number() { fail ServiceStop { status: 409, message: "$id is archived; In work shows no archived sessions" } }
+    if open && !work.pinned_in_work && (pinned || (!folder.is_empty() && turn_tree_pinned(folder))) {
+        fail ServiceStop { status: 409, message: "$id is pinned, or its worktree is; pinned sessions are kept out of In work by the user's sidebar setting" }
+    }
+    let (_, changed) = marks_change(config, pages, id, folder, false, { metadata => ocsession.mark_work(metadata, open, machine_time(), work.pinned_in_work) })?
+    let out = std.json.object()
+    out.push("sessionId", .Str(id))
+    out.push("directory", .Str(folder))
+    let title = service_text(row, "title")
+    out.push("title", if title.is_empty() { .Null } else { .Str(title) })
+    out.push("inWork", .Bool(open))
+    out.push("changed", .Bool(changed))
+    out.finish()
+}
+
+priv fn control_list(call: occaller.Call, input: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    control_scope_once(input)?
+    if control_on(input, "mine") && control_on(input, "peers") { fail ServiceStop { status: 400, message: "Use mine or peers, not both" } }
+    if control_on(input, "mine") { fail ServiceStop { status: 400, message: "mine lists the sessions the calling session created, so it needs a calling session" } }
+    if control_on(input, "peers") { fail ServiceStop { status: 400, message: "peers lists the other sessions of the agent that runs the calling session, so it needs a calling session" } }
+    let scoped = !service_text(input, "projectId").is_empty() || !service_text(input, "directory").is_empty()
+    let folder = if control_on(input, "allProjects") && !scoped { "" } else { control_folder(config, call, input)? }
+    let limit: u64 = 10
+    if !queue_value(input, "limit").is_null() {
+        limit = ocsession.positive(input, "limit")
+        if limit == 0 { fail ServiceStop { status: 400, message: "limit must be a positive integer" } }
+    }
+    let after = service_text(input, "cursor")
+    let reached = after.is_empty()
+    let work = control_work(service_settings(config))
+    if control_on(input, "inWork") && !work.enabled { fail ServiceStop { status: 409, message: "In work is turned off in Settings" } }
+    let words = std.text.split_whitespace(std.text.lower(service_text(input, "query")))
+    let status = control_on(input, "busy") || control_on(input, "withStatus")
+    let active = if status { control_active(config, pages) catch { ServiceStop { .. } => std.json.Value.Null } } else { std.json.Value.Null }
+    if control_on(input, "busy") && !active.is_object() { fail ServiceStop { status: 503, message: "Could not read which sessions are running" } }
+    let running = if control_on(input, "busy") { active.len() } else { 0 }
+    let seen_running: u64 = 0
+    let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
+    let out: Vec<std.json.Value> = []
+    let seen: Set<str> = Set.new()
+    let cursors: Set<str> = Set.new()
+    let cursor = ""
+    while !(control_on(input, "busy") && seen_running >= running) {
+        let query: Vec<str> = []
+        if !folder.is_empty() { query.push("directory=${service_part(folder)}") }
+        if !control_on(input, "children") { query.push("parentID=null") }
+        if control_on(input, "inWork") || control_on(input, "busy") || control_on(input, "leads") || words.len() > 0 { query.push("limit=200") }
+        if !cursor.is_empty() { query.push("cursor=${service_part(cursor)}") }
+        let page = service_call(config, "/api/session${if query.is_empty() { "" } else { "?" }}${std.text.join(query, "&")}")?
+        let rows = page.get("data") ?? .Null
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? continue
+            let id = service_text(row, "id")
+            if hidden.contains(id) || queue_value(queue_value(row, "metadata"), "hidden") == .Bool(true) { continue }
+            if !reached { reached = id == after; continue }
+            if !control_on(input, "children") && ocsession.child(row) { continue }
+            if !id.is_empty() && !seen.insert(id.clone()) { continue }
+            let runs = !queue_value(active, id).is_null()
+            if runs { seen_running += 1 }
+            if archive_kept(config, id) is .Some(at) { row = fork_replace(row, "time", if at.is_null() { marks_without(queue_value(row, "time"), "archived") } else { fork_replace(queue_value(row, "time"), "archived", at) }) }
+            if !control_on(input, "all") && (queue_value(queue_value(row, "time"), "archived").as_f64() ?? 0.0) != 0.0 { continue }
+            if control_on(input, "busy") && !runs { continue }
+            let lead = !ocsession.child(row) && queue_value(queue_value(queue_value(queue_value(row, "metadata"), "openchamber"), "lead"), "at").is_number()
+            if control_on(input, "leads") && !lead { continue }
+            let title = std.text.lower(service_text(row, "title"))
+            let matches = true
+            for word in words { if !title.contains(word) { matches = false } }
+            if !matches { continue }
+            let own = work
+            own.chat = control_chatty(config, service_text(queue_value(row, "location"), "directory"))
+            if control_on(input, "inWork") && !ocsession.in_work(row, own) { continue }
+            out.push(ocsession.listed_session(row, own, lead))
+            if out.len() > limit { break }
+        }
+        if out.len() > limit { break }
+        cursor = service_text(queue_value(page, "cursor"), "next")
+        if cursor.is_empty() || rows.len() == 0 || !cursors.insert(cursor.clone()) { break }
+    }
+    if !reached { fail ServiceStop { status: 400, message: "The session cursor is no longer available. Start again without cursor." } }
+    let more = out.len() > limit
+    if more { out = out.slice(0, limit) }
+    let next = if more { std.json.Value.Str(field_text(out[limit - 1], "id")) } else { std.json.Value.Null }
+    if status {
+        let shown: Vec<std.json.Value> = []
+        for row in out {
+            let state = if active.is_object() { control_state(config, pages, active, field_text(row, "id")) } else { std.json.Value.parse("{\"type\":\"unknown\"}") ?? .Null }
+            shown.push(fork_replace(row, "status", state))
+        }
+        out = shown
+    }
+    let answer = std.json.object()
+    answer.push("sessions", std.json.Value.parse(std.json.encode(out)) ?? .Null)
+    answer.push("limit", std.json.Value.from_u64(limit))
+    answer.push("cursor", next)
+    answer.push("directory", if folder.is_empty() { .Null } else { .Str(folder) })
+    answer.push("archived", .Str(if control_on(input, "all") { "included" } else { "excluded" }))
+    answer.finish()
+}
+
+priv fn control_look(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let id = service_text(input, "sessionId")
+    if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
+    let folder = ""
+    if service_text(input, "projectId").is_empty() && service_text(input, "directory").is_empty() { folder = control_home(config, id) }
+    if folder.is_empty() { folder = control_folder(config, call, input)? }
+    let out = std.json.object()
+    out.push("sessionId", .Str(id.clone()))
+    if call.action == "session.status" {
+        let row = control_exists(config, id)?
+        if folder.is_empty() { folder = service_text(queue_value(row, "location"), "directory") }
+        if folder.is_empty() { fail ServiceStop { status: 400, message: "directory is required" } }
+        out.push("directory", .Str(folder))
+        out.push("sessionStatus", control_state(config, pages, control_active(config, pages)?, id))
+        return out.finish()
+    }
+    if folder.is_empty() { fail ServiceStop { status: 400, message: "directory is required" } }
+    if input.get_view("timeout").is_some() && !control_on(input, "wait") { fail ServiceStop { status: 400, message: "timeout requires wait" } }
+    let role = if control_on(input, "lastAssistant") { "assistant" } else { service_text(input, "role") }
+    if role.is_empty() { role = "all" }
+    if role != "all" && role != "user" && role != "assistant" { fail ServiceStop { status: 400, message: "role must be all, user, or assistant" } }
+    let last = control_on(input, "last") || control_on(input, "lastAssistant")
+    let limited = input.get_view("limit").is_some()
+    if control_on(input, "all") && (last || limited) { fail ServiceStop { status: 400, message: "all cannot be combined with last or limit" } }
+    if last && !control_on(input, "lastAssistant") && limited { fail ServiceStop { status: 400, message: "last cannot be combined with limit" } }
+    let _ = control_exists(config, id)?
+    let state = if control_on(input, "wait") { control_wait(config, meta, pages, id, control_timeout(input)?, false, "", 0)? }
+        else { control_state(config, pages, control_active(config, pages)?, id) }
+    let limit: u64 = if control_on(input, "all") { 0 } else if last { 1 } else { 10 }
+    if !control_on(input, "all") && !last && !queue_value(input, "limit").is_null() {
+        limit = ocsession.positive(input, "limit")
+        if limit == 0 { fail ServiceStop { status: 400, message: "limit must be a positive integer" } }
+    }
+    let skip: u64 = 0
+    let offset = queue_value(input, "offset")
+    if !offset.is_null() && offset != .Bool(false) && offset != .Str("") && (offset.as_f64() ?? 1.0) != 0.0 {
+        skip = ocsession.positive(input, "offset")
+        if skip == 0 { fail ServiceStop { status: 400, message: "offset must be a positive integer" } }
+    }
+    out.push("directory", .Str(folder))
+    out.push("role", .Str(role.clone()))
+    out.push("sessionStatus", state)
+    out.push("messages", std.json.Value.parse(std.json.encode(control_texts(config, id, role, limit, skip)?)) ?? .Null)
+    out.finish()
+}
+
+priv fn control_run(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    fails { ServiceStop } {
+    match call.action {
+        "session.create" | "session.send" | "session.fork" => control_submit(call, input, config, meta, pages, writes, queue)?,
+        "session.link" | "session.unlink" => control_links(call, input, config, pages)?,
+        "session.track" | "session.markDone" => control_mark(call, input, config, pages)?,
+        "session.list" => control_list(call, input, config, pages)?,
+        "folder.list" => control_folders(call, input, config)?,
+        "folder.create" | "folder.move" => control_folder_write(call, input, config, writes, queue)?,
+        "session.moveToWorktree" => control_move(call, input, config, pages, writes, queue)?,
+        "work.name" => {
+            let id = service_text(input, "sessionId")
+            trees_name(config, pages, if id.is_empty() { call.session.clone() } else { id }, input)?
+        },
+        "session.archive" | "session.stop" => fail ServiceStop { status: 400, message: "${call.action} needs a calling session" },
+        _ => control_look(call, input, config, meta, pages)?,
+    }
+}

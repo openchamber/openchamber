@@ -3,9 +3,8 @@ namespace server
 test "raw and translated events coalesce until completion" {
     let raw = std.json.Value.parse(r#"{"type":"session.compaction.ended","data":{"sessionID":"ses_a"}}"#)?
     let wire = std.json.Value.parse(r#"{"type":"session.compacted","properties":{"directory":"/r","sessionID":"ses_a"}}"#)?
-    assert(context_event(raw, "/r", "/r") == .Some("ses_a"))
-    assert(context_event(wire, "", "/r") == .Some("ses_a"))
-    assert(context_event(wire, "/other", "/other").is_none())
+    assert(context_event(raw) == .Some("ses_a"))
+    assert(context_event(wire) == .Some("ses_a"))
     let jobs = ContextJobs { waiting: [], busy: Set.new() }
     context_add(mut jobs, "ses_a")
     context_add(mut jobs, "ses_a")

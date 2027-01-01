@@ -164,14 +164,18 @@ priv fn local_catalog(config: Access, call: occaller.Call, doc: std.json.Value) 
 priv fn search_catalog(call: occaller.Call, config: Access, doc: std.json.Value,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> http.Response
     needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc, ModelCollation } {
-    let (status,models) = model_catalog(config,true,true)
-    if status == 403 { return call_error(call,403,field_text(models,"error"),field_text(models,"code")) }
-    if status != 200 || !models.is_array() { return call_error(call,503,"Model catalog unavailable") }
+    let (ready,refused) = model_plugins(config,true)
+    if ready == 403 { return call_error(call,403,field_text(refused,"error"),field_text(refused,"code")) }
+    let (status,reply) = model_wire(config,"/api/model",.None,10000)
+    if status == 403 { return call_error(call,403,field_text(reply,"error"),field_text(reply,"code")) }
+    if status != 200 { return call_error(call,500,"UnexpectedStatus: $status") }
+    let models = catalog_rows(reply,config.root) ?? .Null
+    if !models.is_array() { return call_error(call,502,"Invalid model catalog") }
     if !call_live(pages,meta) { return problem(401,"Unauthorized") }
     if refusal(config,config.root,false) is .Some(answer) { return answer }
     let (code,providers) = model_wire(config,"/api/provider",.None,10000)
     if code == 403 { return call_error(call,403,field_text(providers,"error"),field_text(providers,"code")) }
-    if code != 200 { return call_error(call,503,"Provider catalog unavailable") }
+    if code != 200 { return call_error(call,500,"UnexpectedStatus: $code") }
     let page = catalog_page(call.input,doc,models,catalog_rows(providers,config.root) ?? .Null) ?? return call_error(call,502,"Invalid model catalog")
     if !call_live(pages,meta) { return problem(401,"Unauthorized") }
     if refusal(config,config.root,false) is .Some(answer) { return answer }

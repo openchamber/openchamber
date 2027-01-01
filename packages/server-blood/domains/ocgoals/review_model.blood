@@ -2,7 +2,6 @@ namespace ocgoals
 
 @derive(Eq)
 pub struct ReviewPair {
-    pub owner: str,
     pub original: str,
     pub reviewer: str,
     pub directory: str,
@@ -54,18 +53,19 @@ priv struct ReviewRun {
 priv fn quoted(s: str) -> str { std.json.encode(s) }
 
 // The web schema distinguishes omitted keys from null for optional strings.
-priv fn run_json(run: ReviewRun, private_fields: bool, activated: bool = false) -> str {
+priv fn run_json(run: ReviewRun, private_fields: bool) -> str {
     let out = "{\"originalSessionID\":${quoted(run.originalSessionID)},\"reviewSessionID\":${quoted(run.reviewSessionID)},\"directory\":${quoted(run.directory)}"
     out.push(",\"status\":${quoted(run.status)},\"step\":${quoted(run.step)},\"round\":${run.round},\"startedAt\":${run.startedAt},\"updatedAt\":${run.updatedAt}")
     if run.error is .Some(reason) && reason != "" { out.push(",\"error\":${quoted(reason)}") }
     if run.dispute is .Some(reason) && reason != "" { out.push(",\"dispute\":${quoted(reason)}") }
     if private_fields {
-        if activated { out.push(",\"ownerActivated\":true") }
         out.push(",\"prompts\":${std.json.encode(run.prompts)},\"awaiting\":${std.json.encode(run.awaiting)},\"send\":")
         if run.send is .Some(send) {
             out.push("{\"sessionID\":${quoted(send.sessionID)},\"text\":${quoted(send.text)},\"context\":${std.json.encode(send.context)}")
             if send.messageID is .Some(id) {
-                out.push(",\"messageID\":${quoted(id)},\"contextIDs\":${std.json.encode(send.contextIDs)},\"afterIdleID\":${std.json.encode(send.afterIdleID)}")
+                out.push(",\"messageID\":${quoted(id)}")
+                if send.contextIDs is .Some(keys) { out.push(",\"contextIDs\":${std.json.encode(keys)}") }
+                out.push(",\"afterIdleID\":${std.json.encode(send.afterIdleID)}")
             }
             if send.settle is .Some(status) { out.push(",\"settle\":${quoted(status)}") }
             out.push("}")
@@ -85,10 +85,9 @@ priv fn valid_message(id: str) -> bool {
 }
 
 priv fn fits_prompt(value: str) -> bool {
-    if value.len() <= 100000 { return true }
     let length: u64 = 0
-    for _ in value.chars() {
-        length += 1
+    for c in value.chars() {
+        length += if c > 65535 { 2 } else { 1 }
         if length > 100000 { return false }
     }
     true
@@ -104,24 +103,20 @@ priv fn watched(r: ReviewRun) -> str {
 
 priv fn valid_run(r: ReviewRun) -> bool {
     let statuses: Vec<str> = ["running", "stopped", "failed", "clean", "disputed", "limit"]
-    if !statuses.contains(r.status) || !valid_templates(r.prompts) || r.originalSessionID == r.reviewSessionID { return false }
+    if !statuses.contains(r.status) || !valid_templates(r.prompts) || !valid_id(r.originalSessionID) ||
+        !valid_id(r.reviewSessionID) || r.directory.is_empty() { return false }
     if r.step != "review" && r.step != "implement" && r.step != "handoff" { return false }
-    if r.status != "running" { return r.send.is_none() && r.awaiting.is_none() }
-    if r.send.is_some() == r.awaiting.is_some() { return false }
     if r.awaiting is .Some(wait) {
+        if !valid_id(wait.sessionID) || wait.afterIdleID == .Some("") { return false }
         if wait.messageID is .Some(id) && !valid_message(id) { return false }
-        return wait.sessionID == watched(r) && wait.afterIdleID != .Some("")
     }
-    let .Some(send) = r.send else { return false }
-    if send.sessionID != watched(r) || send.afterIdleID == .Some("") { return false }
-    if send.settle.is_some() && (send.settle != .Some("clean") || r.step != "implement") { return false }
-    let .Some(id) = send.messageID else { return send.contextIDs.is_none() }
-    let .Some(context) = send.contextIDs else { return false }
-    if !valid_message(id) || context.len() != send.context.len() { return false }
-    let previous = ""
-    for key in context {
-        if !valid_message(key) || key <= previous || key >= id { return false }
-        previous = key.clone()
+    if r.send is .Some(send) {
+        if !valid_id(send.sessionID) || send.afterIdleID == .Some("") { return false }
+        if send.messageID is .Some(id) && !valid_message(id) { return false }
+        if send.contextIDs is .Some(keys) {
+            for key in keys { if !valid_message(key) { return false } }
+        }
+        if send.settle is .Some(status) && status != "clean" { return false }
     }
     true
 }
@@ -174,7 +169,7 @@ priv fn required_prompt(v: std.json.Value, key: str) -> str fails { Reply } {
     value
 }
 
-priv fn new_run(pair: ReviewPair, body: std.json.Value, now: u64) -> ReviewRun fails { Reply } {
+priv fn new_run(body: std.json.Value, now: u64) -> ReviewRun fails { Reply } {
     if !body.is_object() { fail type_error("object", received(body)) }
     let original = required_id(body, "originalSessionID")?
     let reviewer = required_id(body, "reviewSessionID")?
@@ -197,12 +192,19 @@ priv fn new_run(pair: ReviewPair, body: std.json.Value, now: u64) -> ReviewRun f
         responseToReviewer: required_prompt(fields, "responseToReviewer")?,
     }
     if original == reviewer { fail error(400, "a session cannot review itself") }
-    if pair.original != original || pair.reviewer != reviewer || pair.directory != directory { fail error(403, "Forbidden") }
     let step = if initial.is_some() { "handoff" } else { "review" }
     let send = initial ?? ReviewSend { sessionID: reviewer.clone(), text: prompts.reviewStart.clone(), context: [prompts.reviewRules.clone(), loop_rules()] }
     ReviewRun {
         originalSessionID: original, reviewSessionID: reviewer, directory,
         status: "running", step, round: 0, prompts, send: .Some(send), awaiting: .None,
         startedAt: now, updatedAt: now,
+    }
+}
+
+pub fn validate_start(body: std.json.Value, now: u64) -> Option<Reply> {
+    let parsed = try new_run(body, now)
+    match parsed {
+        .Ok(_) => .None,
+        .Err(reply) => .Some(move reply),
     }
 }

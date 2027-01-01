@@ -55,6 +55,14 @@ func pcRandom() string {
 	return hex.EncodeToString(b[:])
 }
 
+func pcUUID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&15 | 64
+	b[8] = b[8]&63 | 128
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
 var pcRun = pcRandom()
 
 func pcString(v any) string { s, _ := v.(string); return s }
@@ -537,7 +545,7 @@ func (s *pcStore) todos(c pcCall, b pcObject, now int64) int {
 			return 400
 		}
 		if id == "" || pcFind(old, id) >= 0 {
-			id = pcRandom()
+			id = pcUUID()
 		}
 		if len(rows) >= 500 || text == "" {
 			return 400
@@ -605,7 +613,7 @@ func (s *pcStore) notes(c pcCall, b pcObject, now int64) (int, pcObject) {
 		if source != "manual" && source != "selection" && source != "agent" {
 			return 400, nil
 		}
-		row = pcObject{"id": pcRandom(), "createdAt": now, "source": source, "pinned": false}
+		row = pcObject{"id": pcUUID(), "createdAt": now, "source": source, "pinned": false}
 		if v, ok := b["origin"]; ok {
 			o, _ := v.(pcObject)
 			session := pcText(o["sessionId"], 512)
@@ -966,7 +974,7 @@ func (s *pcStore) movePlan(c pcCall, row pcObject, data []byte, external bool, n
 		row["title"], _ = pcMarkdown(string(data))
 	}
 	if external {
-		id := pcRandom()
+		id := pcUUID()
 		row["id"], row["createdAt"] = id, now
 		s.doc["plans"] = slices.Insert(s.rows("plans"), 0, any(row))
 		s.relink(c.Item, id)
@@ -1069,9 +1077,28 @@ func (s *pcStore) plan(c pcCall, b pcObject, now int64) (int, pcObject) {
 		if slug == "" {
 			slug = "plan"
 		}
-		id := pcRandom()
-		s.file = fmt.Sprintf("%d-%s-%s.md", now, slug, id[:8])
+		base := fmt.Sprintf("%d-%s", now, slug)
+		s.file = base + ".md"
+		for attempt := 1; ; attempt++ {
+			used := false
+			for _, v := range rows {
+				entry, _ := v.(pcObject)
+				if entry["shared"] != true && pcString(entry["file"]) == s.file {
+					used = true
+					break
+				}
+			}
+			if !used {
+				break
+			}
+			s.file = fmt.Sprintf("%s-%d.md", base, attempt)
+		}
+		id := pcUUID()
 		s.newPlan = []byte(raw)
+		// The web writes over an unindexed file at the chosen name.
+		if existing, readErr := pcRead(s.plans, s.file, 16<<20); readErr == nil && existing != nil {
+			s.oldPlan = existing
+		}
 		link := pcObject{"id": id, "file": s.file, "createdAt": now, "title": title, "pinned": false}
 		s.doc["plans"] = slices.Insert(rows, 0, any(link))
 		return 201, pcObject{"plan": pcPlan(link)}
@@ -2066,7 +2093,7 @@ func pcKnowledgeInput(c *pcCall, in pcObject) (pcObject, string) {
 		c.Route = 1253
 		if create {
 			c.Route = 1252
-			b["id"] = pcRandom()
+			b["id"] = pcUUID()
 		}
 		if !has("body") && !has("completed") && !has("planId") && !has("dependsOn") {
 			return nil, "body, completed, planId or dependsOn is required to change a todo"

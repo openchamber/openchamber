@@ -87,7 +87,7 @@ priv fn agent_transfer_allowed(config:Access, saved:AgentTransfer, frame:ocinvoc
     let directory = field_text(queue_value(row,"location"),"directory")
     let reader = settings_reader(config)
     defer { let _ = reader.into_inner() }
-    let stored = permission_stored(config,reader) ?? return false
+    let stored = mode_stored(config)
     let session = permission_row(row,directory,stored) ?? return false
     let mode = session.own() ?? .Ask
     if permission_policy(config).limit(mode) != mode { return false }

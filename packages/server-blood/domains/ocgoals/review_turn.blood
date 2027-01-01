@@ -90,6 +90,172 @@ priv fn advance(mut r: ReviewRun, reply: str) {
     }
 }
 
+priv struct ReviewIdle {
+    priv index: u64,
+    priv id: str,
+    priv outcome: str,
+}
+
+priv struct ReviewReply {
+    priv text: str,
+    priv error: str,
+}
+
+priv struct ReviewOutcome {
+    priv state: str,
+    priv text: str,
+    priv error: str,
+}
+
+priv fn record_type(record: std.json.Value) -> Option<str> {
+    if !record.is_object() { return .None }
+    let value = field(record, "type")
+    let .Some(kind) = value.as_str() else { return .None }
+    .Some(kind.clone())
+}
+
+priv fn review_idle(record: std.json.Value, index: u64) -> Option<ReviewIdle> {
+    if !record.is_object() { return .None }
+    let id = field(record, "id")
+    let .Some(id_text) = id.as_str() else { return .None }
+    if id_text.is_empty() { return .None }
+    let kind = field(record, "type")
+    if kind.as_str() != .Some("idle") { return .None }
+    let outcome = field(record, "outcome")
+    let .Some(outcome_text) = outcome.as_str() else { return .None }
+    if outcome_text != "succeeded" && outcome_text != "failed" && outcome_text != "interrupted" { return .None }
+    let time = field(record, "time")
+    if !time.is_object() { return .None }
+    let created = field(time, "created")
+    let .Some(seconds) = created.as_f64() else { return .None }
+    if !seconds.is_finite() || seconds < 0.0 { return .None }
+    .Some(ReviewIdle { index, id: id_text.clone(), outcome: outcome_text.clone() })
+}
+
+priv fn review_reply(record: std.json.Value) -> Option<ReviewReply> {
+    if !record.is_object() { return .None }
+    let kind = field(record, "type")
+    if kind.as_str() != .Some("assistant") { return .None }
+    let time = field(record, "time")
+    if !time.is_object() { return .None }
+    let created = field(time, "created")
+    let .Some(seconds) = created.as_f64() else { return .None }
+    if !seconds.is_finite() || seconds < 0.0 { return .None }
+    let content = field(record, "content")
+    let parts: Vec<std.json.Value> = []
+    if record.get_view("content").is_some() {
+        if !content.is_array() { return .None }
+        for i in 0..content.len() { parts.push(content.at(i) ?? .Null) }
+    }
+    let error_message = ""
+    if record.get_view("error").is_some() {
+        let error = field(record, "error")
+        if !error.is_null() {
+            if !error.is_object() { return .None }
+            if error.get_view("message").is_some() {
+                let message = field(error, "message")
+                let .Some(raw) = message.as_str() else { return .None }
+                error_message = js_trim(raw)
+            }
+        }
+    }
+    let text = ""
+    for part in parts {
+        if !part.is_object() { continue }
+        if field(part, "type").as_str() != .Some("text") { continue }
+        let value = field(part, "text")
+        let .Some(raw) = value.as_str() else { continue }
+        text.push(raw)
+    }
+    .Some(ReviewReply { text: js_trim(text), error: error_message })
+}
+
+priv fn review_compaction_only(records: std.json.Value, idles: Vec<ReviewIdle>, position: u64) -> bool {
+    if position + 1 >= idles.len() { return false }
+    let idle = idles[position]
+    let older = idles[position + 1]
+    let compaction = false
+    let turn = false
+    if older.index <= idle.index { return false }
+    for i in idle.index + 1..older.index {
+        let record = records.at(i) ?? .Null
+        match record_type(record) {
+            .Some(kind) => {
+                if kind == "compaction" { compaction = true }
+                if kind == "assistant" || kind == "user" || kind == "synthetic" { turn = true }
+            },
+            .None => {},
+        }
+    }
+    compaction && !turn
+}
+
+priv fn newest_idle_id(records: std.json.Value) -> Option<str> {
+    for i in 0..records.len() {
+        let record = records.at(i) ?? continue
+        if !record.is_object() { continue }
+        let kind = field(record, "type")
+        if kind.as_str() != .Some("idle") { continue }
+        if record.get_view("id") is .Some(id) {
+            let .Some(value) = id.as_str() else { continue }
+            if !value.is_empty() { return .Some(value.clone()) }
+        }
+        return .None
+    }
+    .None
+}
+
+priv fn read_outcome(records: std.json.Value, baseline: Option<str>) -> Option<ReviewOutcome> {
+    let idles: Vec<ReviewIdle> = []
+    let first_idle: Option<u64> = .None
+    for i in 0..records.len() {
+        let record = records.at(i) ?? .Null
+        if first_idle.is_none() && record_type(record) == .Some("idle") { first_idle = .Some(i) }
+        if review_idle(record, i) is .Some(idle) { idles.push(idle) }
+    }
+    if idles.is_empty() { return .None }
+    let .Some(first_index) = first_idle else { return .None }
+    let position: u64 = 0
+    if idles[0].index != first_index { return .None }
+    let baseline_id = baseline ?? ""
+    let has_baseline = baseline.is_some()
+    while !(has_baseline && idles[position].id == baseline_id) && review_compaction_only(records, idles.clone(), position) {
+        if position + 1 >= idles.len() { break }
+        position += 1
+    }
+    let idle = idles[position]
+    if has_baseline && idle.id == baseline_id { return .None }
+    let baseline_index: Option<u64> = .None
+    if has_baseline {
+        for i in 0..records.len() {
+            let record = records.at(i) ?? .Null
+            if !record.is_object() { continue }
+            let value = field(record, "id")
+            if value.as_str() == .Some(baseline_id.clone()) { baseline_index = .Some(i); break }
+        }
+    }
+    let start = idle.index + 1
+    let end = baseline_index ?? records.len()
+    let replies: Vec<ReviewReply> = []
+    if start < end {
+        for i in start..end {
+            if review_reply(records.at(i) ?? .Null) is .Some(reply) { replies.push(reply) }
+        }
+    }
+    let reply: Option<ReviewReply> = if replies.is_empty() { .None } else { .Some(replies[0].clone()) }
+    let text_reply = ""
+    for item in replies {
+        if !item.text.is_empty() { text_reply = item.text.clone(); break }
+    }
+    let state = if idle.outcome == "succeeded" { "completed" }
+        else if idle.outcome == "failed" { "error" } else { "cancelled" }
+    let error = match reply {
+        .Some(found) => found.error.clone(),
+        .None => "",
+    }
+    .Some(ReviewOutcome { state, text: text_reply, error })
+}
+
 priv fn newest_idle(records: std.json.Value) -> Option<u64> {
     for i in 0..records.len() {
         if text(records.at(i) ?? .Null, "type") == "idle" { return .Some(i) }
@@ -102,7 +268,8 @@ priv fn who(r: ReviewRun) -> str {
 }
 
 priv fn has_time(v: std.json.Value) -> bool {
-    (field(field(v, "time"), "created").as_f64() ?? -1.0) >= 0.0
+    let created = field(field(v, "time"), "created").as_f64() ?? -1.0
+    created.is_finite() && created >= 0.0
 }
 
 // Shutdown can persist the aborted assistant without its trailing idle.
@@ -131,48 +298,23 @@ priv fn aborted_review(records: std.json.Value, message: str) -> bool {
 }
 
 // REVIEW consumes the newest idle and the newest nonempty text since the
-// previous baseline. SEND followers instead consume the oldest unseen idle.
+// previous baseline.
 priv fn consume(mut run: ReviewRun, records: std.json.Value) -> bool {
     let .Some(wait) = run.awaiting else { return false }
     if wait.messageID is .Some(message) && aborted_review(records, message) {
         finish_review(mut run, "stopped", "")
         return true
     }
-    let index = newest_idle(records) ?? return false
-    let idle = records.at(index) ?? .Null
-    let id = text(idle, "id")
-    if id == "" || !has_time(idle) || wait.afterIdleID == .Some(id) { return false }
-    let outcome = text(idle, "outcome")
-    if outcome == "interrupted" {
-        finish_review(mut run, "stopped", "")
-        return true
-    }
-    if outcome != "failed" && outcome != "succeeded" { return false }
-    let reply = ""
-    let failure: Option<str> = .None
-    for i in index + 1..records.len() {
-        let record = records.at(i) ?? .Null
-        if wait.afterIdleID == .Some(text(record, "id")) { break }
-        if text(record, "type") != "assistant" || !has_time(record) { continue }
-        let parts = field(record, "content")
-        if !parts.is_array() && record.get_view("content").is_some() { continue }
-        let err = field(record, "error")
-        if !err.is_null() && !err.is_object() { continue }
-        if failure.is_none() { failure = .Some(js_trim(text(err, "message"))) }
-        for j in 0..parts.len() {
-            let part = parts.at(j) ?? .Null
-            if text(part, "type") == "text" { reply.push(text(part, "text")) }
-        }
-        reply = js_trim(reply)
-        if reply != "" { break }
-    }
+    let .Some(outcome) = read_outcome(records, wait.afterIdleID) else { return false }
     let role = who(run)
-    if outcome == "failed" {
-        let detail = failure ?? ""
+    if outcome.state == "cancelled" {
+        finish_review(mut run, "stopped", "")
+    } else if outcome.state == "error" {
+        let detail = outcome.error.clone()
         let suffix = if detail == "" { "." } else { ": $detail" }
         finish_review(mut run, "failed", "The $role's turn failed$suffix")
-    } else if reply == "" {
+    } else if outcome.text == "" {
         finish_review(mut run, "failed", "The $role finished without a text reply.")
-    } else { advance(mut run, reply) }
+    } else { advance(mut run, outcome.text.clone()) }
     true
 }

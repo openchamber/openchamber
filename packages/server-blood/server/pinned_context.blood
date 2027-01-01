@@ -44,13 +44,10 @@ priv struct ContextEntry {
 priv fn context_field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
 priv fn context_string(v: std.json.Value, key: str) -> str { context_field(v, key).as_str() ?? "" }
 
-priv fn context_event(payload: std.json.Value, hint: str, root: str) -> Option<str> {
+priv fn context_event(payload: std.json.Value) -> Option<str> {
     let kind = context_string(payload, "type")
     if kind != "session.compacted" && kind != "session.compaction.ended" { return .None }
     let props = payload.get("data") ?? context_field(payload, "properties")
-    let directory = context_string(props, "directory")
-    if directory.is_empty() { directory = hint.clone() }
-    if directory != root { return .None }
     let id = context_string(props, "sessionID")
     if id.is_empty() { return .None }
     .Some(move id)

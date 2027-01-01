@@ -19,12 +19,12 @@ priv fn read_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Err
 
 priv fn read_all(s: Store) -> Vec<Draft> needs { std.sys.Fs } fails { Error } {
     let .Some(raw) = read_file("${s.dir}/session-drafts.json")? else { return [] }
-    let root = parse(raw.view_of()) ?? fail .Corrupt
+    let root = parse(raw.view_of())?
     let items = field(root, "drafts")
-    if field(root, "version").as_f64() != .Some(1.0) || !items.is_array() { fail .Corrupt }
+    if field(root, "version").as_f64() != .Some(1.0) || !items.is_array() { fail .Corrupt("Stored session drafts are malformed") }
     let drafts: Vec<Draft> = []
     for i in 0..items.len() {
-        let draft = stored(items.at(i) ?? .Null) ?? fail .Corrupt
+        let draft = stored(items.at(i) ?? .Null) ?? fail .Corrupt("Stored session drafts are malformed")
         drafts.push(draft)
     }
     drafts
@@ -61,13 +61,13 @@ priv fn snapshot(drafts: Vec<Draft>, id: str, replacement: std.json.Value) -> st
 }
 
 priv fn folder(s: Store, id: str, create: bool) -> str needs { std.sys.Fs } fails { Error } {
-    if !valid_id(id) { fail .Invalid }
+    if !valid_id(id) { fail .Invalid("Invalid session draft id") }
     let root = "${s.dir}/session-drafts"
     let dir = "$root/$id"
     for path in [root, dir.clone()] {
         let info = std.sys.Fs.stat(path) catch {
             std.sys.IoError { kind: .NotFound, .. } => {
-                if !create { fail .Missing }
+                if !create { fail .Missing("Attachment not found") }
                 std.sys.Fs.create_dir_mode(path, 0o700) ?? fail .Io
                 continue
             },
@@ -110,14 +110,14 @@ priv fn commit(s: Store, plan: Plan, json: str) needs { std.sys.Fs } fails { Err
     if plan.uploads.len() != 0 {
         let dir = folder(s, plan.draft.id, true)?
         for id in plan.uploads.keys_view() {
-            if !valid_id(id) { fail .Invalid }
+            if !valid_id(id) { fail .Invalid("Invalid attachment id") }
             let path = "$dir/$id"
             let bytes = read_file(path)?
             backups.push(Backup { path, bytes })
         }
         let written: u64 = 0
         for id in plan.uploads.keys_view() {
-            let data = plan.uploads.get(id) ?? fail .Invalid
+            let data = plan.uploads.get(id) ?? fail .Invalid("Invalid attachment id")
             if (try std.sys.Fs.write("$dir/$id", data)).is_err() {
                 return rollback(backups.slice(0, written))?
             }
@@ -131,20 +131,28 @@ priv fn commit(s: Store, plan: Plan, json: str) needs { std.sys.Fs } fails { Err
 }
 
 pub fn Store.save(s: Store, id: str, body: str, now_ms: u64) -> Draft needs { std.sys.Fs } fails { Error } {
-    if !valid_id(id) { fail .Invalid }
-    let input = validate_body(parse(body)?)?
+    if !valid_id(id) { fail .Invalid("Invalid session draft") }
+    let parsed = parse(body) catch {
+        Error.Parse => fail .Invalid("Invalid session draft"),
+        other => fail other,
+    }
+    let input = validate_body(parsed)?
     if !allowed(s.scope, draft_of(input)) { fail .OutsideScope }
     let drafts = read_all(s)?
     let previous = current(s, drafts, id)?
-    if previous.is_null() && drafts.len() >= 200 { fail .Limit }
-    if drafts.len() > 200 { fail .Corrupt }
+    if previous.is_null() && drafts.len() >= 200 { fail .Limit("At most 200 drafts are kept; send or discard one first") }
     let plan = prepare(id, input, previous, now_ms)?
+    let matching: u64 = 0
+    for draft in drafts.view_of() {
+        if draft.id == id { matching += 1 }
+    }
+    if drafts.len() - matching + 1 > 200 { fail .SaveLimit("Session draft limit reached") }
     commit(s, plan, snapshot(drafts, id, plan.draft.record))?
     plan.draft
 }
 
 pub fn Store.discard(s: Store, id: str) -> bool needs { std.sys.Fs } fails { Error } {
-    if !valid_id(id) { fail .Invalid }
+    if !valid_id(id) { fail .Invalid("Invalid session draft id") }
     let drafts = read_all(s)?
     let exists = !current(s, drafts, id)?.is_null()
     if exists {
@@ -155,12 +163,12 @@ pub fn Store.discard(s: Store, id: str) -> bool needs { std.sys.Fs } fails { Err
 }
 
 pub fn Store.attachment(s: Store, id: str, attachment_id: str) -> Blob needs { std.sys.Fs } fails { Error } {
-    if !valid_id(id) || !valid_id(attachment_id) { fail .Invalid }
+    if !valid_id(id) || !valid_id(attachment_id) { fail .Invalid("Invalid attachment") }
     let draft = current(s, read_all(s)?, id)?
-    let .Some(item) = find(field(draft, "attachments"), attachment_id, true) else { fail .Missing }
-    if item.get_view("pending").is_some() { fail .Pending }
+    let .Some(item) = find(field(draft, "attachments"), attachment_id, true) else { fail .Missing("Attachment not found") }
+    if item.get_view("pending").is_some() { fail .Pending("Attachment not found") }
     let dir = folder(s, id, false)?
-    let .Some(bytes) = read_file("$dir/$attachment_id")? else { fail .Missing }
+    let .Some(bytes) = read_file("$dir/$attachment_id")? else { fail .Missing("Attachment not found") }
     let mime = text(item, "mimeType")
     Blob { bytes, mime: if mime.is_empty() { "application/octet-stream" } else { mime } }
 }

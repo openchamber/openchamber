@@ -41,7 +41,8 @@ priv const WAIT_SPEECH: u64 = 6
 // Reads of provider usage, see quota_reads.blood.
 priv const WAIT_USAGE: u64 = 7
 priv const WAIT_FORWARD: u64 = 8
-priv const WAIT_GROUPS: u64 = 9
+priv const WAIT_CONTROL: u64 = 9
+priv const WAIT_GROUPS: u64 = 10
 
 priv struct WaitLine {
     groups: Vec<std.VecDeque<WaitItem>> = [],
@@ -76,6 +77,7 @@ priv fn wait_group(line: WaitLine, meta: http.RequestMeta, req: http.Request) ->
         .Speech => WAIT_SPEECH,
         .Usage => WAIT_USAGE,
         .Forward => WAIT_FORWARD,
+        .Control => WAIT_CONTROL,
         .Network => WAIT_NETWORK,
         .Repository => WAIT_REPOSITORY,
         .Cancel => if !line.transfer.is_empty() && req.param(0) == .Some(line.transfer.clone()) { WAIT_INTERRUPT } else { WAIT_CANCEL },

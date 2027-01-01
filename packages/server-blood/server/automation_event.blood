@@ -193,7 +193,7 @@ priv fn event_guest(config: Access, timer: AutomationTimer, wait: EventWait) -> 
 
 priv fn event_admitted(config: Access, dir: std.os.DirFd, timer: AutomationTimer, source: str)
     -> Option<(str,std.json.Value)> needs { AutomationLease, std.os.Libc } {
-    if !AutomationLease.current() || !writer_dir(config,dir) || !work_clean(config.profile.path) ||
+    if !AutomationLease.current() || !writer_dir(config,dir) ||
         source == "" || std.enc.hex_32(std.crypto.sha256(source)) != timer.fingerprint ||
         automation_script(config,timer.name)? != source { return .None }
     let file = AutomationFile { directory:config.root.clone(), name:timer.name.clone(),

@@ -19,9 +19,6 @@ pub fn Queue.portable(q: Queue) -> (str, std.json.Value) {
         }
         let entry = std.json.object()
         entry.push("directory", .Str(session.directory.clone()))
-        // Main reconstructs entries from directory and items on every write.
-        // Even a reorder followed by its inverse must invalidate our digest.
-        if session.rows[0].item.compact { entry.push("compactBarrier", .Bool(true)) }
         entry.push("items", .List { items: move items })
         sessions.push(session.id, entry.finish())
     }
