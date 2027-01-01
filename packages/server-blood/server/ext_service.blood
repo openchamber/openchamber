@@ -413,6 +413,8 @@ priv fn ext_running(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     }
     loop {
         if ext_start_said(pages, ticket) is .Some(said) { return said }
+        // Nobody finishes a start of a server that ends.
+        if (pages.with_mutex { mut p => p.extensions.services.closed }) { break }
         std.sys.Clock.sleep(EXT_LOOK)
     }
     ext_refused("NO_SERVICE", EXT_CUT)

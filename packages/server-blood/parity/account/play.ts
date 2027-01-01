@@ -166,6 +166,12 @@ export class Play {
   async drained(at: Machine) { await this.told('', at); this.records.pop(); this.lastTold.delete(at); }
   async told(step: string, at: Machine, type = /^openchamber:account/, brief = false) {
     await Bun.sleep(300);
+    // Both servers tell the state of sync at most once a second, so an early look finds kinds
+    // they had not come to yet. The event that says what the server answers by now is the last.
+    if (String(type).includes('sync-changed')) {
+      const states = (status: any) => JSON.stringify(Object.entries(status?.namespaces ?? {}).map(([name, kind]: any) => [name, kind.state]).sort());
+      await this.until('', at, '/sync/status', (body) => !body.configured || states(body.status) === states((at.events as any[]).findLast((event) => type.test(event?.type ?? ''))?.properties?.status), 5);
+    }
     const list = at.events.slice(at.from).filter((event: any) => type.test(event?.type ?? event?.payload?.type ?? ''));
     at.from = at.events.length;
     const shown: string[] = [];

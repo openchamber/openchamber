@@ -25,6 +25,8 @@ pub struct Got {
 // NO_SERVICE, DISABLED, SERVICE_FAILED, REQUEST_FAILED, RESPONSE_TOO_LARGE, ...
 pub shareable service Service {
     fn ask(guest: std.json.Value, request: Ask) -> Result<Got, (str, str)>;
+    // The same of several extensions together. The answers keep the order.
+    fn ask_all(rows: Vec<(std.json.Value, Ask)>) -> Vec<Result<Got, (str, str)>>;
 }
 
 priv fn error_body(code: str) -> std.json.Value {

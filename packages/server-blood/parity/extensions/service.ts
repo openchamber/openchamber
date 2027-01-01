@@ -181,6 +181,14 @@ export const service = (): Scene[] => [
     ],
   },
   {
+    id: 'an answer of many megabytes',
+    files: seedFiles('onlysvc', { name: 'Only service', service: true }),
+    steps: [
+      put('/api/guests/onlysvc/capabilities', { granted: ['service'] }),
+      ...['60000000', '67108864', '67108865'].map((size) => send('POST', '/api/guests/onlysvc/service/transfer', { bytes: transferFrame({ method: 'GET', path: '/make', query: { size }, responseType: 'bytes' }) })),
+    ],
+  },
+  {
     // A panel asks for its next picture all the time, and a still picture takes the service as long as it likes.
     id: 'many open panels leave room for others',
     files: withFiles(seeds([...Array.from({ length: 26 }, (_, n) => ({ id: `p${n + 1}`, options: { name: 'Panel', service: true, surface: true }, extra: { grants: ['service'] } })), { id: 'nimble', options: { name: 'nimble', service: true } }]), { 'tmp/still': 'yes', 'tmp/linux.sock': '', 'tmp/acme.sock': '' }),
