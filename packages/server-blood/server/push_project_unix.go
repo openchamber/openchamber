@@ -27,10 +27,6 @@ func projectSingle(_ *os.File, info os.FileInfo) bool {
 	return info.Sys().(*syscall.Stat_t).Nlink == 1
 }
 
-func projectCandidate(_ *os.Root, _ string, info os.FileInfo) bool {
-	return projectSingle(nil, info)
-}
-
 func projectTemp(dir *os.Root, name string) (*os.File, error) {
 	return dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 }

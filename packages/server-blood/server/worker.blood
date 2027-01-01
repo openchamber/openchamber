@@ -500,7 +500,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if node_secret_route(meta.route_id) { return .Reply(node_secret_http(req, meta, config, pages, answers)) }
         if machine_action(meta.route_id) && meta.route_id != 1901 {
             if machine_project(meta.route_id) {
-                return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { project_send(req, meta, config, pages, file_owner, reader) })
+                return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { project_send(req, meta, config, pages, reader) })
             }
             if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
             if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }

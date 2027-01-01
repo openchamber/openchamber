@@ -173,8 +173,8 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                     if who == "hub" && i == open.len() + 2 { continue }
                     // Its windows answer the browser requests of this computer's sessions, see node_view.blood.
                     if who == "hub" && i == open.len() + 7 { continue }
-                    // A hub may read release notes; a request without version gets the handler's 400.
-                    if who == "hub" && i == 8 { continue }
+                    // A hub may read release notes and ask for the version of OpenCode.
+                    if who == "hub" && (i == 8 || i == 9) { continue }
                     // The old server opens its Git addresses to a paired hub as to any other device.
                     if who == "hub" && ((i >= 10 && i <= 13) || (i >= 16 && i < open.len())) { continue }
                     if status == 401 || status == 403 { continue }

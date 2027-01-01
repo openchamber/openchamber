@@ -267,7 +267,8 @@ func (b *machineBridge) rewrite(p *httputil.ProxyRequest) {
 			h.Del("Accept")
 		}
 		h["User-Agent"] = nil
-	} else if h.Get("User-Agent") == "" {
+	} else if agent := h.Get("User-Agent"); agent == "" || agent == "blood" {
+		// The second is this server itself, not the window.
 		h["User-Agent"] = nil
 	}
 	h.Set("Accept-Encoding", "identity")

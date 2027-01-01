@@ -135,7 +135,7 @@ priv fn machine_http(port: u16, token: str, path: str, body: Option<str>, pollin
     } else { http.ClientRequest.get(url) }
     if !token.is_empty() { req = req.with_header("Authorization", "Bearer $token") ?? return .None }
     if path == MACHINE_ICON || path.starts_with("/api/openchamber/node/outbox") { req = req.with_header("Accept","application/json") ?? return .None }
-    let transfer = path == "/api/openchamber/node/projects/clone" || path == "/api/openchamber/node/projects/files/sealed-copy"
+    let transfer = path == "/api/openchamber/node/projects/files/sealed-copy"
     let timeout: u64 = if wait != 0 { wait } else if transfer { 60000 } else if polling { 5000 } else { 15000 }
     try http.Client.execute(req.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms: timeout }))
 }

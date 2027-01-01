@@ -376,8 +376,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             http.RoutePolicy { max_body: .Some(12582912), body_plan: .Worker { max_bytes: .Some(12582912) } })?
         b.add(http.Method.Post, "/api/openchamber/node/projects/files/copy", 2672,
             http.RoutePolicy { max_body: .Some(12582912), body_plan: .Worker { max_bytes: .Some(12582912) } })?
-        b.add_with_plan(http.Method.Post, "/api/openchamber/node/projects/register", 1926, .Worker { max_bytes: .Some(4096) })?
-        b.add_with_plan(http.Method.Post, "/api/openchamber/node/projects/clone", 1927, .Worker { max_bytes: .Some(12288) })?
+        b.add(http.Method.Post, "/api/openchamber/node/projects/register", 1926,
+            http.RoutePolicy { max_body: .Some(16777216), body_plan: .Worker { max_bytes: .Some(16777216) } })?
         b.add_with_plan(http.Method.Get, "/api/openchamber/nodes/{id}/sessions/{sessionId}/move", 1940, read)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/sessions/{sessionId}/move", 1941, .Worker { max_bytes: .Some(8192) })?
         b.add(http.Method.Post, "/api/openchamber/node/session-move/v3", 1942,
