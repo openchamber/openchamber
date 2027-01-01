@@ -78,7 +78,7 @@ export const filesScenes: Scene[] = [
   { id: 'list-roles', steps: [...everyone(get(`list?path=${P}/src`, { sorted: true })), ...everyone(get('list?path=/p/out', { sorted: true }))] },
 
   { id: 'directory-stat', steps: [...paths.map((item) => get(`directory-stat?path=${enc(item)}`)), ...wrongQueries('directory-stat'), ...everyone(get(`directory-stat?path=${P}`)), ...everyone(get('directory-stat?path=/p/out'))] },
-  { id: 'directory-stats-closed', ...closed, steps: [post('directory-stats', { paths: shut }, { loose: ['fileId'] })] },
+  { id: 'directory-stats-closed', ...closed, steps: [post('directory-stats', { paths: shut }, { loose: ['fileId'] }), post('directory-stats', { paths: [`${P}/closed/in.txt`, `${P}/closed/new.txt`, `${P}/closed.txt`] })] },
   { id: 'directory-stat-closed', ...closed, steps: shut.map((item) => get(`directory-stat?path=${enc(item)}`)) },
   { id: 'directory-stats', steps: [...paths.map((item) => post('directory-stats', { paths: [item] }, { loose: ['fileId'] })), post('directory-stats', { paths: paths.slice(0, 30) }, { loose: ['fileId'] }), post('directory-stats', { paths: [P, null, 5, true, {}, ['a'], '', ' /p/out '] }, { loose: ['fileId'] }), post('directory-stats', { paths: Array.from({ length: 200 }, () => P) }, { loose: ['fileId'] }), post('directory-stats', { paths: Array.from({ length: 201 }, () => P) }),
     post('directory-stats', { paths: 'x' }), ...wrongBodies('directory-stats', { paths: [P] }).map((step) => ({ ...step, loose: ['fileId'] })), ...everyone(post('directory-stats', { paths: [P, '/p/out'] }, { loose: ['fileId'] })), post('directory-stats?directory=/p/out', { paths: [P] }, { loose: ['fileId'] })] },
