@@ -1,0 +1,22 @@
+namespace ocextwork
+
+test "event rate windows count events and characters like the old limiter" {
+    let r = Rate.new(2, 10)
+    assert r.allow("a", 100, 0)
+    assert !r.allow("a", 1, 0)
+    assert r.allow("b", 1, 0)
+    assert !r.allow("a", 1, 999)
+    assert r.allow("a", 1, 1000)
+    assert !r.allow("a", 10, 1000)
+    assert !r.allow("a", 1, 1000)
+    assert r.allow("a", 5, 2000)
+    // Time going backwards stays in the running window.
+    assert !r.allow("a", 6, 1999)
+    let events = Rate.new(3, 100)
+    assert events.allow("k", 0, 0)
+    assert events.allow("k", 0, 0)
+    assert events.allow("k", 0, 0)
+    assert !events.allow("k", 0, 0)
+    assert events.allow("k", 0, 1000)
+    assert EVENT_CHARS_PER_SECOND == 256000
+}
