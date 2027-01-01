@@ -25,6 +25,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { guestActionsWhere, type GuestActionEntry } from '@/lib/guests/actions';
 import { INTERNAL_FILE_PATH_TYPE } from '@/components/chat/composer/attachments/dataTransfer';
 import { cn } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import {
   FileTreeChevron,
@@ -287,7 +288,7 @@ const FileRow: React.FC<FileRowProps> = ({
         ) : (
           <FileTypeIcon filePath={node.path} extension={node.extension} className="ms-0.5 size-3.5" />
         )}
-        <span className="oc-file-tree-row-name typography-meta" title={node.path}>
+        <span className="oc-file-tree-row-name typography-meta" title={machinePathOf(node.path)}>
           {node.name}
         </span>
         <FileTreeRowEnd className="pe-2">

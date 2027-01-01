@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import type { I18nKey } from "@/lib/i18n";
+import { machinePathOf } from "@/lib/locations/location";
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -72,7 +73,7 @@ export function formatPathForDisplay(path: string | null | undefined, homeDirect
     return "";
   }
 
-  const normalizedPath = normalizePath(path);
+  const normalizedPath = normalizePath(machinePathOf(path));
   if (normalizedPath === "/") {
     return "/";
   }
@@ -97,7 +98,7 @@ export function formatDirectoryName(path: string | null | undefined, homeDirecto
     return "/";
   }
 
-  const normalizedPath = normalizePath(path);
+  const normalizedPath = normalizePath(machinePathOf(path));
   if (!normalizedPath || normalizedPath === "/") {
     return "/";
   }

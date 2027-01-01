@@ -11,6 +11,7 @@ import { PROJECT_ICONS, PROJECT_ICON_MAP, ProjectIconImage, iconBackgroundForPro
 import { CustomColorPicker } from '@/components/sections/shared/SettingsColorField';
 import { COLOR_PRESETS, isHexColor } from '@/lib/colorPresets';
 import { cn } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -236,8 +237,8 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
                 placeholder={t('projectEditDialog.field.namePlaceholder')}
                 className="h-11"
               />
-              <p className="truncate typography-meta text-muted-foreground" title={project.path}>
-                {project.path}
+              <p className="truncate typography-meta text-muted-foreground" title={machinePathOf(project.path)}>
+                {machinePathOf(project.path)}
               </p>
             </div>
 

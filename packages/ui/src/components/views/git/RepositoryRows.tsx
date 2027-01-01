@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import type { ProjectRepository, RepositoryFileAction } from '@/lib/projectRepositories';
 import { cn } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 import { FileTreeChevron } from '../files/FileTreeRowParts';
 import { ROW_ACTION_CLASS } from './rowAction';
 
@@ -83,7 +84,7 @@ export const RepositoryRow = React.memo<{
       aria-current={repository.isActive ? 'true' : undefined}
       className={cn(ROW_CLASS, follows && 'mt-2', rowFill(repository.isActive))}
       style={ROW_STYLE}
-      title={repository.directory}
+      title={machinePathOf(repository.directory)}
     >
       {count > 0 ? (
         <button

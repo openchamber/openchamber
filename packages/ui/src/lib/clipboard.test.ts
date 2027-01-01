@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { copyMarkdownToClipboard, readClipboardText } from './clipboard';
+import { copyPathToClipboard, copyMarkdownToClipboard, readClipboardText } from './clipboard';
 import { flattenAssistantTextParts } from './messages/messageText';
 
 const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -19,6 +19,21 @@ afterEach(() => {
   restoreGlobal('navigator', originalNavigator);
   restoreGlobal('ClipboardItem', originalClipboardItem);
   restoreGlobal('window', originalWindow);
+});
+
+describe('copyPathToClipboard', () => {
+  test('copies a machine path without its key prefix', async () => {
+    let written = '';
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { clipboard: { writeText: async (text: string) => { written = text; } } },
+    });
+
+    const result = await copyPathToClipboard('/nodes/a1b2c3d4e5f6/home/me/app/a.ts');
+
+    expect(result).toEqual({ ok: true, method: 'clipboard' });
+    expect(written).toBe('/home/me/app/a.ts');
+  });
 });
 
 describe('copyMarkdownToClipboard', () => {

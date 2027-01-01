@@ -1,6 +1,12 @@
+import { machinePathOf } from '@/lib/locations/location';
+
 export type ClipboardCopyResult =
   | { ok: true; method: 'clipboard' | 'execCommand' }
   | { ok: false; error: string };
+
+export async function copyPathToClipboard(path: string): Promise<ClipboardCopyResult> {
+  return copyTextToClipboard(machinePathOf(path));
+}
 
 export async function copyTextToClipboard(text: string): Promise<ClipboardCopyResult> {
   let clipboardError: string | null = null;

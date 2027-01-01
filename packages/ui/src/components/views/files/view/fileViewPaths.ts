@@ -1,4 +1,5 @@
 import type { FileNode } from './fileViewTypes';
+import { machinePathOf } from '@/lib/locations/location';
 
 export const getParentDirectoryPath = (path: string): string => {
   const normalized = normalizePath(path);
@@ -117,7 +118,7 @@ export const getDisplayPath = (root: string | null, path: string): string => {
 
   const normalizedFilePath = normalizePath(path);
   if (!root || !isPathWithinRoot(normalizedFilePath, root)) {
-    return normalizedFilePath;
+    return machinePathOf(normalizedFilePath);
   }
 
   const relative = normalizedFilePath.slice(root.length);

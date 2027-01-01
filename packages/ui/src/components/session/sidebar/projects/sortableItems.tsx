@@ -15,7 +15,7 @@ import { DeferredTooltip } from '@/components/ui/row-tooltip';
 import { Icon } from '@/components/icon/Icon';
 import { cn, getRevealLabelKey } from '@/lib/utils';
 import type { FileManager } from '@/lib/api/files-api';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { copyPathToClipboard } from '@/lib/clipboard';
 import { toast } from '@/components/ui';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
@@ -25,7 +25,6 @@ import { useProjectFolderMissing } from './useProjectFolderMissing';
 import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { useHasPairedMachines } from '@/hooks/useMachines';
 import { traitsOf } from '@/lib/locations/traits';
-import { machinePathOf } from '@/lib/locations/location';
 import { ProjectMachineMark } from '../works/MachineStatus';
 
 type ProjectIdentityProps = {
@@ -240,7 +239,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
 
   const handleCopyPath = React.useCallback(() => {
     if (!projectDirectory) return;
-    void copyTextToClipboard(machinePathOf(projectDirectory))
+    void copyPathToClipboard(projectDirectory)
       .then((result) => {
         if (result.ok) {
           toast.success(t('sessions.sidebar.project.copyPath.success'));

@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { DelegatedTooltip } from '@/components/ui/row-tooltip';
 import { GitignoredToggleButton } from '@/components/layout/GitignoredToggleButton';
 import { cn } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { fileTreeRowStateClassName } from '../fileTreeRow';
 import { Icon } from '@/components/icon/Icon';
@@ -139,7 +140,7 @@ export function renderFileTreePanel({ fileDirectory, fileOpening, fileTreeRender
                     <span
                       className="oc-ui-start-align min-w-0 flex-1 truncate typography-meta"
                       style={{ direction: 'rtl' }}
-                      title={node.path}
+                      title={machinePathOf(node.path)}
                     >
                       {node.relativePath ?? node.path}
                     </span>

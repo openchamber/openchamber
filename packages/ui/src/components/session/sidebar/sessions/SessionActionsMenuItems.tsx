@@ -16,7 +16,7 @@ import { runGuestSessionAction } from '@/lib/guests/session-action';
 import { getChatsRootFromDirectory } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { traitsOf } from '@/lib/locations/traits';
-import { nodeIdOfLocation } from '@/lib/locations/location';
+import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { MenuAvailability } from '@/components/ui/menu-availability';
 import { useMachineActionUnavailable } from '../works/useMachineActionUnavailable';
 import { movedToOf } from '@/lib/locations/machine-work-api';
@@ -307,13 +307,13 @@ export function SessionActionsMenuItems({
             const targetPath = normalizePath(target.metadata.path ?? null) ?? target.metadata.path;
             const itemLabel = target.isPrimary
               ? t('sessions.sidebar.session.moveToWorktree.main')
-              : (target.metadata.label || target.metadata.branch || target.metadata.name || target.metadata.path);
+              : (target.metadata.label || target.metadata.branch || target.metadata.name || machinePathOf(target.metadata.path));
             const isDisabled = target.isCurrent || target.metadata.worktreeStatus !== 'ready';
             return (
               <Item
                 key={targetPath}
                 disabled={isDisabled}
-                title={target.metadata.path}
+                title={machinePathOf(target.metadata.path)}
                 data-session-worktree-target={targetPath}
                 onClick={() => {
                   if (isDisabled) return;

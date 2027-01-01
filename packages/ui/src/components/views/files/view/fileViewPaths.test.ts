@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { getAncestorPaths, getDisplayPath, isPathWithinRoot, normalizePath } from './fileViewPaths';
 
+const NODE = 'a1b2c3d4e5f6';
+const ROOT = `/nodes/${NODE}/home/me/app`;
+
 describe('file view paths at a filesystem root', () => {
   test('a file under the unix root is inside it', () => {
     expect(normalizePath('/')).toBe('/');
@@ -34,5 +37,10 @@ describe('file view paths at a filesystem root', () => {
     expect(getDisplayPath('/', '/a/b.ts')).toBe('a/b.ts');
     expect(getDisplayPath('C:/', 'C:/Users/person')).toBe('Users/person');
     expect(getDisplayPath('/repo', '/elsewhere/a.ts')).toBe('/elsewhere/a.ts');
+  });
+
+  test('a machine key display path is relative under its root and stripped outside it', () => {
+    expect(getDisplayPath(ROOT, `${ROOT}/src/a.ts`)).toBe('src/a.ts');
+    expect(getDisplayPath(ROOT, `/nodes/${NODE}/elsewhere/a.ts`)).toBe('/elsewhere/a.ts');
   });
 });

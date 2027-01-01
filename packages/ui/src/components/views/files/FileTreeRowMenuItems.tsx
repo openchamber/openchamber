@@ -2,7 +2,7 @@ import React from 'react';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { copyPathToClipboard } from '@/lib/clipboard';
 import { isDesktopLocalOriginActive } from '@/lib/desktop';
 import { startFileDownload } from '@/lib/fileDownloadManager';
 import type { GuestActionEntry } from '@/lib/guests/actions';
@@ -36,7 +36,7 @@ export const FileTreeRowMenuItems: React.FC<{
   const { canRename, canCreateFile, canCreateFolder, canDelete, canReveal } = permissions;
   const stop = (action: () => void) => (event: React.MouseEvent) => { event.stopPropagation(); action(); };
   const copy = (text: string, successMessage: I18nKey) => {
-    void copyTextToClipboard(text).then((result) => {
+    void copyPathToClipboard(text).then((result) => {
       if (result.ok) {
         toast.success(t(successMessage));
         return;

@@ -10,6 +10,7 @@ import { INTERNAL_FILE_PATH_TYPE } from '@/components/chat/composer/attachments/
 import type { FileContentSearchMatch } from '@/lib/api/types';
 import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 import { useI18n } from '@/lib/i18n';
 import { recordFileTreeDragStart, shouldTreatFileTreeDragEndAsClick } from '../fileTreeDragClick';
 import { setFileTreeDragSource } from '../fileTreeMoveDrag';
@@ -95,7 +96,7 @@ export const FileTreeFallbackList: React.FC<{
                     'flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-start transition-colors',
                     fileTreeRowStateClassName(isActive)
                   )}
-                  title={node.path}
+                  title={machinePathOf(node.path)}
                 >
                   <FileTypeIcon filePath={node.path} extension={node.extension} className="size-3.5" />
                   <span

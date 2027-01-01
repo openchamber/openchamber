@@ -5,6 +5,7 @@ import { useResumeOpenCodeFolder } from '@/components/projects/useOpenCodeTrustP
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import { formatDirectoryName } from '@/lib/utils';
+import { machinePathOf } from '@/lib/locations/location';
 
 export const SessionTrustPausedRow: React.FC<{ directory: string }> = React.memo(({ directory }) => {
     const { t } = useI18n();
@@ -13,7 +14,7 @@ export const SessionTrustPausedRow: React.FC<{ directory: string }> = React.memo
     return (
         <div role="group" className="flex oc-composer-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5">
             <Icon name="alert" className="size-3.5 shrink-0 text-status-warning" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground" title={directory}>
+            <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground" title={machinePathOf(directory)}>
                 {t('chat.trustPaused.text', { name: formatDirectoryName(directory) })}
             </span>
             <Button
