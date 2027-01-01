@@ -1,6 +1,6 @@
 # sessions: old server at ee5b826bb2 against `blood`
 
-The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 249 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
+The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 254 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
 
 | Address | Requests | Scenes | Callers | Differences | Accepted |
 |---|---:|---:|---|---:|---:|
@@ -24,7 +24,7 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/openchamber/agent-tool/lead-compaction` | 9 | 2 | none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/lead-review` | 10 | 3 | hub, none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/subagent-context` | 11 | 3 | device, none, owner | 0 | 0 |
-| `POST /api/openchamber/control` | 217 | 34 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/control` | 225 | 38 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `GET /api/openchamber/message-search` | 33 | 9 | foreign origin, no origin, none, owner | 0 | 0 |
 | `DELETE /api/openchamber/message-search/index` | 6 | 4 | foreign origin, owner | 0 | 0 |
 | `GET /api/openchamber/message-search/sessions` | 27 | 6 | owner | 0 | 0 |
@@ -45,7 +45,7 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/openchamber/sessions/{}/fork` | 7 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/links` | 15 | 2 | owner | 0 | 0 |
 | `GET /api/openchamber/sessions/{}/metadata` | 26 | 11 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
-| `POST /api/openchamber/sessions/{}/metadata` | 17 | 6 | owner | 0 | 0 |
+| `POST /api/openchamber/sessions/{}/metadata` | 20 | 9 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/metadata/compare-and-set` | 14 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/send` | 14 | 2 | owner | 0 | 0 |
 | `GET /api/permission-auto-accept` | 11 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
@@ -109,4 +109,4 @@ Results of child sessions that an old server still held when it stopped stay in 
 
 ## Faults
 
-`mutants.tsv` holds 15 deliberate faults of this group. Built into one server they give differences in 53 scenes, and each one shows in the scene made for it.
+`mutants.tsv` holds 17 deliberate faults of this group. Built into one server they give differences in 53 scenes, and each one shows in the scene made for it.
