@@ -334,7 +334,6 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
     if node && !plugin.preload.is_empty() { for arg in preload_args() { cmd.args.push(arg.clone()) } }
     // The preload has no part in the length of this line, see `windows_line`.
     if node { cmd.args.push(if direct { "$folder/serve.mjs" } else { binary.clone() }) }
-    if windows && plugin.hostname != "127.0.0.1" { fail .Invalid }
     for arg in serve_args(windows, plugin.hostname, "${plugin.port}") { cmd.args.push(arg.clone()) }
     cmd.cwd = profile.clone()
     if !windows {
@@ -355,7 +354,9 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
         let env = windows_managed(windows_directory()?, user, plugin, config_file.replace("/", "\\"), secret)
         if direct { for line in preload_lines(plugin.preload) { env.push(line.clone()) } }
         cmd.env = .Some(move env)
-        return spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
+        let child = spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
+        child.hostname = plugin.hostname.clone()
+        return move child
     }
     if !plugin.variables.is_empty() { fail .Invalid }
     let env = windows_env(windows_directory()?, profile)
@@ -365,7 +366,9 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
     }
     if direct { for line in preload_lines(plugin.preload) { env.push(line.clone()) } }
     cmd.env = .Some(move env)
-    spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
+    let child = spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
+    child.hostname = plugin.hostname.clone()
+    move child
 }
 
 pub fn stop(move c: Child) needs { std.sys.Process, std.os.Libc } {
