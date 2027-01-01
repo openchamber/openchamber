@@ -98,3 +98,45 @@ func TestEmptyStateIsRemovedAndSingleIsObject(t *testing.T) {
 		t.Fatalf("empty state file kept: %v", err)
 	}
 }
+
+func TestProtectRejectsBlankFileAndReadsLocalPassword(t *testing.T) {
+	dir := t.TempDir()
+	blank := filepath.Join(dir, "blank")
+	if err := os.WriteFile(blank, []byte(" \r\n\t"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&options{}).protect(&launch{File: blank}); err == nil {
+		t.Fatal("blank password file was accepted")
+	}
+	oldUI, hadUI := os.LookupEnv("OPENCHAMBER_UI_PASSWORD")
+	oldLocal, hadLocal := os.LookupEnv("OPENCHAMBER_LOCAL_UI_PASSWORD")
+	oldFile, hadFile := os.LookupEnv("OPENCHAMBER_UI_PASSWORD_FILE")
+	defer func() {
+		for name, pair := range map[string]struct {
+			value string
+			had   bool
+		}{
+			"OPENCHAMBER_UI_PASSWORD":       {oldUI, hadUI},
+			"OPENCHAMBER_LOCAL_UI_PASSWORD": {oldLocal, hadLocal},
+			"OPENCHAMBER_UI_PASSWORD_FILE":  {oldFile, hadFile},
+		} {
+			if pair.had {
+				os.Setenv(name, pair.value)
+			} else {
+				os.Unsetenv(name)
+			}
+		}
+	}()
+	os.Unsetenv("OPENCHAMBER_UI_PASSWORD")
+	os.Unsetenv("OPENCHAMBER_UI_PASSWORD_FILE")
+	os.Setenv("OPENCHAMBER_LOCAL_UI_PASSWORD", "local-password-12345678901234567890")
+	s := launch{}
+	if err := (&options{}).protect(&s); err != nil || s.Password != "local-password-12345678901234567890" {
+		t.Fatalf("local password not used: %v %q", err, s.Password)
+	}
+	os.Setenv("OPENCHAMBER_UI_PASSWORD", "ui-password-12345678901234567890")
+	s = launch{}
+	if err := (&options{}).protect(&s); err != nil || s.Password != "ui-password-12345678901234567890" {
+		t.Fatalf("UI password not preferred: %v %q", err, s.Password)
+	}
+}
