@@ -1,0 +1,836 @@
+namespace server
+
+// The background service of an extension: its process, its life and requests to it.
+// One task, ext_supervise, owns every process. A request asks it for a start or a
+// stop through ExtServices and watches the result. Nothing holds a lock meanwhile.
+
+priv const EXT_IDLE_MS: u64 = 600000
+priv const EXT_ANSWER_MAX: u64 = 8000000
+priv const EXT_ASK_MS: u64 = 20000
+priv const EXT_BYTES_MAX: u64 = 67108864
+priv const EXT_HEAD_MAX: u64 = 262144
+priv const EXT_KILL_NS: u64 = 5000000000
+priv const EXT_READY_NS: u64 = 15000000000
+priv const EXT_LOOK: std.time.Duration = std.time.Duration { ns: 5000000 }
+
+priv struct ExtLaunch { program: str, args: Vec<str>, cwd: str, env: Vec<str> }
+
+@derive(Copy, Eq)
+priv enum ExtLife { Starting, Ready, Failed, Stopped }
+
+priv struct ExtRun {
+    seq: u64, id: str, port: u16, token: str, entry: str
+    life: ExtLife = .Starting
+    launch: Option<ExtLaunch> = .None
+    spawned: bool = false
+    stop: bool = false
+    gone: bool = false
+    output: str = ""
+}
+
+priv struct ExtIdle { ms: u64, due: u64, inflight: u64 = 0 }
+priv struct ExtFailure { at: u64, output: str }
+// A start every request that came meanwhile shares.
+priv struct ExtStart { done: bool = false, run: u64 = 0, code: str = "", message: str = "" }
+
+priv struct ExtServices {
+    seq: u64 = 0
+    runs: Vec<ExtRun> = []
+    current: Map<str, u64> = Map.new()
+    starting: Map<str, u64> = Map.new()
+    starts: Map<u64, ExtStart> = Map.new()
+    epochs: Map<str, u64> = Map.new()
+    failures: Map<str, ExtFailure> = Map.new()
+    idle: Map<str, ExtIdle> = Map.new()
+    holds: Map<str, u64> = Map.new()
+    // Extensions whose service has ended since ext_supervise last looked.
+    ended: Vec<str> = []
+    node: str = ""
+    callback: u16 = 0
+    swept: bool = false
+    closed: bool = false
+}
+
+priv fn ExtServices.find(s: ExtServices, seq: u64) -> Option<ExtRun> {
+    for run in s.runs { if run.seq == seq { return .Some(run.clone()) } }
+    .None
+}
+
+priv fn ExtServices.of(s: ExtServices, id: str) -> Option<ExtRun> { s.find(s.current.lookup(id)?) }
+
+priv fn ExtServices.change(mut s: ExtServices, seq: u64, act: (mut ExtRun) -> ()) {
+    for i in 0..s.runs.len() { if s.runs[i].seq == seq { act(mut s.runs[i]) } }
+}
+
+priv fn ExtServices.epoch(s: ExtServices, id: str) -> u64 { s.epochs.lookup(id) ?? 0 }
+
+// Takes the running service away from its extension and asks for its end.
+priv fn ExtServices.drop(mut s: ExtServices, id: str) -> Option<u64> {
+    let seq = s.current.lookup(id)?
+    let _ = s.current.shift_remove(id)
+    s.change(seq) { mut run => run.life = .Stopped; run.stop = true }
+    s.ended.push(id.clone())
+    .Some(seq)
+}
+
+priv fn ExtServices.arm(mut s: ExtServices, id: str, ms: u64, now: u64) {
+    let inflight = if s.idle.lookup(id) is .Some(row) { row.inflight } else { 0 }
+    s.idle.insert(id.clone(), ExtIdle { ms, due: now + ms * 1000000, inflight })
+}
+
+// A frame keeps the service of its extension alive between requests.
+priv fn ExtServices.hold(mut s: ExtServices, id: str) { s.holds.insert(id.clone(), (s.holds.lookup(id) ?? 0) + 1) }
+
+priv fn ExtServices.unhold(mut s: ExtServices, id: str, now: u64) {
+    let left = (s.holds.lookup(id) ?? 1) - 1
+    if left > 0 { s.holds.insert(id.clone(), left); return }
+    let _ = s.holds.shift_remove(id)
+    if s.idle.lookup(id) is .Some(row) && s.current.lookup(id).is_some() { s.arm(id, row.ms, now) }
+}
+
+// Work that only ext_supervise can do.
+priv fn ext_calls(s: ExtServices) -> bool {
+    if !s.ended.is_empty() { return true }
+    for run in s.runs { if run.launch.is_some() { return true } }
+    false
+}
+
+priv fn ExtServices.by_token(s: ExtServices, token: str) -> str {
+    for run in s.runs {
+        if s.current.lookup(run.id) == .Some(run.seq) && (run.life == .Starting || run.life == .Ready) && std.crypto.ct_eq(run.token, token) { return run.id.clone() }
+    }
+    ""
+}
+
+// ---- Stop
+
+// As the old server waited: until the process is gone, or was killed after five seconds.
+priv fn ext_wait_end(pages: std.sync.Shared<std.sync.Mutex<Pages>>, seq: u64) needs { std.sys.Clock } {
+    let end = std.sys.Clock.now() + EXT_KILL_NS + 1000000000
+    while std.sys.Clock.now() < end {
+        let live = pages.with_mutex { mut p => if p.extensions.services.find(seq) is .Some(run) { !run.gone } else { false } }
+        if !live { return }
+        std.sys.Clock.sleep(EXT_LOOK)
+    }
+}
+
+priv fn ext_discard(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { std.sys.Clock } {
+    let _ = pages.with_mutex { mut p => p.extensions.services.drop(id) }
+    ext_wait_ending(pages, id)
+}
+
+priv fn ext_wait_ending(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { std.sys.Clock } {
+    let waiting: Vec<u64> = pages.with_mutex { mut p =>
+        let out: Vec<u64> = []
+        for run in p.extensions.services.runs { if run.id == id && run.stop && !run.gone { out.push(run.seq) } }
+        out
+    }
+    for seq in waiting { ext_wait_end(pages, seq) }
+}
+
+priv fn ext_stop(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { std.sys.Clock } {
+    pages.with_mutex { mut p =>
+        p.extensions.services.epochs.insert(id.clone(), p.extensions.services.epoch(id) + 1)
+        let _ = p.extensions.services.idle.shift_remove(id)
+    }
+    ext_discard(pages, id)
+}
+
+// ---- Start
+
+priv fn ext_letters(s: str) -> bool {
+    for c in std.bytes.of_str(s).view_of() { if !std.text.is_ascii_alpha(c) { return false } }
+    true
+}
+
+priv fn ext_mixed(s: str) -> bool {
+    for c in std.bytes.of_str(s).view_of() { if !std.text.is_ascii_alpha(c) && !(c >= 48 && c <= 57) { return false } }
+    !s.is_empty()
+}
+
+priv fn ext_region_digits(s: str) -> bool {
+    for c in s.chars() { if c < '0' || c > '9' { return false } }
+    s.len() == 3
+}
+
+// The form of a language tag, which is what Intl.getCanonicalLocales checks.
+priv fn ext_locale_ok(value: str) -> bool {
+    if value.is_empty() || value.len() > 32 { return false }
+    let parts = value.split("-")
+    let first = parts[0].len()
+    if !ext_letters(parts[0]) || !(first == 2 || first == 3 || (first >= 5 && first <= 8)) { return false }
+    let at: u64 = 1
+    if at < parts.len() && parts[at].len() == 4 && ext_letters(parts[at]) { at += 1 }
+    if at < parts.len() && ((parts[at].len() == 2 && ext_letters(parts[at])) || ext_region_digits(parts[at])) { at += 1 }
+    let seen: Vec<str> = []
+    while at < parts.len() && parts[at].len() != 1 {
+        let part = std.text.ascii_lower_str(parts[at])
+        let digit = !part.is_empty() && part.byte(0) >= 48 && part.byte(0) <= 57
+        if !ext_mixed(part) || part.len() > 8 || !(part.len() >= 5 || (part.len() == 4 && digit)) || seen.contains(part) { return false }
+        seen.push(part)
+        at += 1
+    }
+    let single: Vec<str> = []
+    while at < parts.len() {
+        let mark = std.text.ascii_lower_str(parts[at])
+        if mark.len() != 1 || !ext_mixed(mark) || single.contains(mark) { return false }
+        single.push(mark.clone())
+        at += 1
+        let start = at
+        while at < parts.len() && (parts[at].len() > 1 || mark == "x") {
+            if !ext_mixed(parts[at]) || parts[at].len() > 8 { return false }
+            at += 1
+        }
+        if at == start { return false }
+    }
+    true
+}
+
+priv fn ext_locale(config: Access, asked: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if ext_locale_ok(asked) { return asked.clone() }
+    let saved = ocext.text(limit_settings(config), "locale")
+    if ext_locale_ok(saved) { saved } else { "en" }
+}
+
+priv const EXT_ENV: str = "PATH HOME USER LOGNAME SHELL TMPDIR TEMP TMP TZ LANG LANGUAGE LC_ALL LC_CTYPE LC_MESSAGES XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_RUNTIME_DIR USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA PROGRAMDATA SYSTEMROOT SYSTEMDRIVE COMSPEC PATHEXT WINDIR"
+
+priv fn ext_service_env(env: std.sys.EnvMap) -> Vec<str> {
+    let known = EXT_ENV.split(" ")
+    let out: Vec<str> = []
+    for (name, value) in (provide { std.sys.Env.Fixed(env.clone()) } { std.sys.Env.vars() }) {
+        if known.contains(std.text.ascii_upper_str(name)) { out.push("$name=$value") }
+    }
+    out
+}
+
+// The old server ran a service with its own Node. This one uses the Node of OpenCode, then one on the computer, then Bun.
+priv fn ext_node(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let known = pages.with_mutex { mut p => p.extensions.services.node.clone() }
+    if !known.is_empty() && program_runs(known) { return known }
+    let found = opencode_node(config, config.opencode_binary)
+    if found.is_empty() { found = program_runtime(config, "node") }
+    if found.is_empty() { found = program_runtime(config, "bun") }
+    pages.with_mutex { mut p => p.extensions.services.node = found.clone() }
+    found
+}
+
+// Stopped since the request began, or the server is ending.
+priv fn ext_halted(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, epoch: u64) -> bool {
+    pages.with_mutex { mut p => p.extensions.services.closed || p.extensions.services.epoch(id) != epoch }
+}
+
+priv fn ext_dead(pages: std.sync.Shared<std.sync.Mutex<Pages>>, seq: u64) -> bool {
+    pages.with_mutex { mut p => if p.extensions.services.find(seq) is .Some(run) { run.gone } else { true } }
+}
+
+priv fn ext_refused(code: str, message: str) -> Result<u64, (str, str)> { .Err((code.clone(), message.clone())) }
+
+priv const EXT_CUT: str = "The service was stopped before it became ready."
+
+priv fn ext_start(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, overrides: std.json.Value, epoch: u64) -> Result<u64, (str, str)>
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let id = ocext.text(guest, "id")
+    while !(pages.with_mutex { mut p => p.extensions.services.swept || p.extensions.services.closed }) { std.sys.Clock.sleep(EXT_LOOK) }
+    if (pages.with_mutex { mut p => p.extensions.services.closed }) { return ext_refused("NO_SERVICE", "The host is shutting down.") }
+    ext_wait_ending(pages, id)
+    ext_discard(pages, id)
+    let root = std.path.normalize(ocext.text(guest, "packageRoot"))
+    let entry = std.path.normalize(std.path.join(root, ocext.text(ocext.field(guest, "service"), "entry")))
+    if !ocext.inside(root, entry) { return ext_refused("NO_SERVICE", "Service entry must stay inside the package.") }
+    if !ocext.exists(entry) { return ext_refused("NO_SERVICE", "Service entry is missing.") }
+    if ext_halted(pages, id, epoch) { return ext_refused("NO_SERVICE", EXT_CUT) }
+    let port = listen_port(0)
+    if port == 0 { return ext_refused("", "No loopback port") }
+    let token = ocext.random_hex(24)
+    let data = "${config.profile.path}/guest-data/$id"
+    for folder in ["${config.profile.path}/guest-data", data.clone()] {
+        if !ocext.is_dir(folder) { std.sys.Fs.create_dir_mode(folder, 0o700) ?? () }
+    }
+    if !ocext.is_dir(data) { return ext_refused("SERVICE_FAILED", "The service's data folder could not be created.") }
+    let callback = ext_callback(pages)
+    let vars = ext_service_env(env)
+    vars.push("OPENCHAMBER_SERVICE_PORT=$port")
+    vars.push("OPENCHAMBER_SERVICE_TOKEN=$token")
+    vars.push("OPENCHAMBER_SERVICE_DATA_DIR=$data")
+    vars.push("OPENCHAMBER_LOCALE=${ext_locale(config, "")}")
+    vars.push("ELECTRON_RUN_AS_NODE=1")
+    let sockets = std.json.object()
+    let known = false
+    for row in ocext.items(ocext.socket_bindings(guest, overrides, gh_home(config))) {
+        let found = ocext.text(row, "resolved")
+        if !found.is_empty() { sockets.push(ocext.text(row, "id"), .Str(found)); known = true }
+    }
+    if known { vars.push("OPENCHAMBER_SERVICE_SOCKETS=${sockets.finish().encode()}") }
+    vars.push("OPENCHAMBER_HOST_CALLBACK_URL=http://127.0.0.1:$callback")
+    let program = ext_node(config, pages)
+    if program.is_empty() { return ext_refused("SERVICE_FAILED", "The extension's service failed to start. Node.js was not found.") }
+    let args: Vec<str> = []
+    let name = std.path.file_name(program) ?? ""
+    if !name.starts_with("bun") { args.push("--title=OpenChamber Extension $id") }
+    args.push(entry.clone())
+    if ext_halted(pages, id, epoch) { return ext_refused("NO_SERVICE", EXT_CUT) }
+    let seq = pages.with_mutex { mut p =>
+        p.extensions.services.seq += 1
+        p.extensions.services.runs.push(ExtRun { seq: p.extensions.services.seq, id: id.clone(), port, token: token.clone(), entry: entry.clone(),
+            launch: .Some(ExtLaunch { program: program.clone(), args: args.clone(), cwd: root.clone(), env: vars.clone() }) })
+        p.extensions.services.current.insert(id.clone(), p.extensions.services.seq)
+        p.extensions.services.seq
+    }
+    let end = std.sys.Clock.now() + EXT_READY_NS
+    let ready = false
+    while !ready && std.sys.Clock.now() < end && !ext_halted(pages, id, epoch) && !ext_dead(pages, seq) {
+        let up = pages.with_mutex { mut p => if p.extensions.services.find(seq) is .Some(run) { run.spawned } else { false } }
+        if up {
+            let ask = ExtFetch { url: "http://127.0.0.1:$port/health", headers: [("Accept", "application/json"), ("Authorization", "Bearer $token")],
+                timeout_ms: 1500, limit: EXT_ANSWER_MAX }
+            if ext_fetch(ask, || ext_halted(pages, id, epoch) || ext_dead(pages, seq)) is .Ok(got) && got.status == 200 { ready = true; break }
+            for _ in 0..20 { if !ext_halted(pages, id, epoch) && !ext_dead(pages, seq) { std.sys.Clock.sleep(std.time.Duration { ns: 10000000 }) } }
+        } else { std.sys.Clock.sleep(EXT_LOOK) }
+    }
+    if ext_halted(pages, id, epoch) {
+        if (pages.with_mutex { mut p => p.extensions.services.current.lookup(id) == .Some(seq) }) { ext_discard(pages, id) }
+        return ext_refused("NO_SERVICE", EXT_CUT)
+    }
+    if !ready || ext_dead(pages, seq) {
+        let detail = pages.with_mutex { mut p => if p.extensions.services.find(seq) is .Some(run) { run.output.clone() } else { "" } }
+        let at = machine_time()
+        pages.with_mutex { mut p => p.extensions.services.failures.insert(id.clone(), ExtFailure { at, output: detail.clone() }) }
+        ext_discard(pages, id)
+        return ext_refused("SERVICE_FAILED", if detail.is_empty() { "The extension's service failed to start." } else { "The extension's service failed to start. $detail" })
+    }
+    pages.with_mutex { mut p =>
+        p.extensions.services.change(seq) { mut run => run.life = .Ready }
+        let _ = p.extensions.services.failures.shift_remove(id)
+    }
+    .Ok(seq)
+}
+
+// The port services call back to. Its listener opens with the first service.
+priv fn ext_callback(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u16 { pages.with_mutex { mut p => p.extensions.services.callback } }
+
+// The running service, started when it does not run. Requests that come together share one start.
+priv fn ext_running(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, overrides: std.json.Value, epoch: u64) -> Result<u64, (str, str)>
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let id = ocext.text(guest, "id")
+    let root = ocext.text(guest, "packageRoot")
+    let (seq, ticket, mine): (u64, u64, bool) = pages.with_mutex { mut p =>
+        if p.extensions.services.of(id) is .Some(run) && run.life == .Ready && !run.gone { return (run.seq, 0, false) }
+        if p.extensions.services.starting.lookup(id) is .Some(ticket) { return (0, ticket, false) }
+        p.extensions.services.seq += 1
+        let ticket = p.extensions.services.seq
+        p.extensions.services.starting.insert(id.clone(), ticket)
+        p.extensions.services.starts.insert(ticket, ExtStart {})
+        (0, ticket, true)
+    }
+    if seq != 0 { return .Ok(seq) }
+    if mine {
+        let result = if ext_memory(pages).is_unloaded(root) { ext_refused("NO_SERVICE", "The extension is being rebuilt; try again once its build finishes.") }
+            else { ext_start(config, pages, env, guest, overrides, epoch) }
+        let row = match result { .Ok(run) => ExtStart { done: true, run }, .Err((code, message)) => ExtStart { done: true, code: code.clone(), message: message.clone() } }
+        pages.with_mutex { mut p =>
+            p.extensions.services.starts.insert(ticket, row.clone())
+            let _ = p.extensions.services.starting.shift_remove(id)
+            // Those who wait read it within moments.
+            let old: Vec<u64> = []
+            for at in p.extensions.services.starts.keys_view() { if at + 1000 < p.extensions.services.seq { old.push(at) } }
+            for at in old { let _ = p.extensions.services.starts.shift_remove(at) }
+        }
+        return result
+    }
+    loop {
+        let row = pages.with_mutex { mut p => if p.extensions.services.starts.lookup(ticket) is .Some(row) { row.clone() } else { ExtStart { done: true, code: "NO_SERVICE", message: EXT_CUT.clone() } } }
+        if row.done { return if row.run != 0 { .Ok(row.run) } else { .Err((row.code.clone(), row.message.clone())) } }
+        std.sys.Clock.sleep(EXT_LOOK)
+    }
+    ext_refused("NO_SERVICE", EXT_CUT)
+}
+
+// ---- Requests
+
+priv struct ExtAsk {
+    method: str, path: str
+    query: std.json.Value = .Null
+    body: Option<Vec<u8>> = .None
+    binary: bool = false
+    accept: str = "application/json"
+    headers: Vec<(str, str)> = []
+    locale: str = ""
+    timeout_ms: u64 = EXT_ASK_MS
+    idle_ms: u64 = 0
+    max: u64 = EXT_ANSWER_MAX
+}
+
+// One request to the service of an extension, which starts when needed. The error is
+// a code of the old server and its text. An empty code is a fault of this server.
+priv fn ext_service(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value, ask: ExtAsk, gone: () -> bool) -> Result<ocextauth.Got, (str, str)>
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let id = ocext.text(guest, "id")
+    let root = ocext.text(guest, "packageRoot")
+    let (closed, epoch) = pages.with_mutex { mut p => (p.extensions.services.closed, p.extensions.services.epoch(id)) }
+    if closed { return .Err(("NO_SERVICE", "The host is shutting down.")) }
+    if !"GET POST PUT PATCH DELETE".split(" ").contains(ask.method) { return .Err(("BAD_METHOD", "Unsupported request method.")) }
+    if !ocextauth.is_guest_request_path(ask.path) { return .Err(("BAD_PATH", "Request path must stay on the service.")) }
+    let locale = ext_locale(config, ask.locale)
+    let .Some(store) = ocext.read_store(ext_file(config)) else { return .Err(("", "Extension storage is unavailable.")) }
+    if ocext.is_true(ocext.section(store, "disabledGuests"), id) {
+        let name = occonfig.js_trim(ocext.text(guest, "name"))
+        return .Err(("DISABLED", "${if name.is_empty() { "This extension" } else { name }} is disabled in Settings → Extensions."))
+    }
+    let portable = ocext.field(ocext.section(store, "portableSources"), root)
+    let allowed = ocext.granted(guest).contains("service")
+    if allowed && occonfig.truthy(portable) {
+        allowed = !occonfig.truthy(ocext.field(portable, "pinPending")) && ocext.strings(ocext.field(ocext.section(store, "capabilityGrants"), id)).contains("service")
+    }
+    if !allowed { return .Err(("NO_SERVICE", "Allow this extension's local service in Settings → Extensions.")) }
+    let overrides = ocext.field(ocext.section(store, "serviceSocketOverrides"), id)
+    let seq = match ext_running(config, pages, env, guest, overrides, epoch) { .Ok(seq) => seq, .Err((code, message)) => return .Err((code.clone(), message.clone())) }
+    let run: Option<ExtRun> = pages.with_mutex { mut p => if p.extensions.services.closed || p.extensions.services.epoch(id) != epoch { .None } else { p.extensions.services.find(seq) } }
+    let .Some(service) = run else { return .Err(("NO_SERVICE", "The service was stopped before the request could run.")) }
+    let origin = "http://127.0.0.1:${service.port}"
+    let .Some(url) = ocextauth.join_guest_request_url(origin, ask.path, ask.query) else { return .Err(("BAD_PATH", "Request path must stay on the service.")) }
+    let headers = ask.headers.clone()
+    headers.push(("Accept", ask.accept.clone()))
+    headers.push(("Authorization", "Bearer ${service.token}"))
+    headers.push(("x-openchamber-locale", locale))
+    let body: Option<Vec<u8>> = if ask.method == "GET" { .None } else { ask.body.clone() }
+    if body.is_some() { headers.push(("Content-Type", if ask.binary { "application/octet-stream" } else { "application/json" })) }
+    if ask.idle_ms != 0 {
+        let now = std.sys.Clock.now()
+        pages.with_mutex { mut p =>
+            p.extensions.services.arm(id, ask.idle_ms, now)
+            if p.extensions.services.idle.lookup(id) is .Some(row) { p.extensions.services.idle.insert(id.clone(), ExtIdle { ms: row.ms, due: row.due, inflight: row.inflight + 1 }) }
+        }
+    }
+    let answer = ext_fetch(ExtFetch { url, method: ask.method.clone(), headers, body, timeout_ms: ask.timeout_ms, limit: ask.max }, gone)
+    if ask.idle_ms != 0 {
+        let now = std.sys.Clock.now()
+        pages.with_mutex { mut p =>
+            if p.extensions.services.idle.lookup(id) is .Some(row) && row.inflight > 0 { p.extensions.services.idle.insert(id.clone(), ExtIdle { ms: row.ms, due: row.due, inflight: row.inflight - 1 }) }
+            if p.extensions.services.current.lookup(id) == .Some(seq) { p.extensions.services.arm(id, ask.idle_ms, now) }
+        }
+    }
+    match answer {
+        .Ok(got) => .Ok(got.clone()),
+        .Err(reason) => {
+            if reason == "cancelled" { return .Err(("CANCELLED", "The request was cancelled.")) }
+            if reason == "too-large" { return .Err(("RESPONSE_TOO_LARGE", "The service answered with more than ${ask.max} bytes.")) }
+            pages.with_mutex { mut p =>
+                p.extensions.services.change(seq) { mut run => run.life = .Failed }
+                p.extensions.services.ended.push(id.clone())
+            }
+            .Err(("REQUEST_FAILED", "Guest service request failed."))
+        },
+    }
+}
+
+// ---- Routes
+
+priv fn ext_service_fault(code: str, message: str, internal: str) -> http.Response {
+    if code.is_empty() { return ext_failed(internal) }
+    let body = std.json.object()
+    body.push("error", .Str(code.clone()))
+    body.push("message", .Str(message.clone()))
+    ext_answer(if "SERVICE_FAILED REQUEST_FAILED RESPONSE_TOO_LARGE".split(" ").contains(code) { 502 } else { 400 }, body.finish())
+}
+
+priv fn ext_panel_idle(guest: std.json.Value) -> u64 { if occonfig.truthy(ocext.field(ocext.field(guest, "service"), "keepRunning")) { 0 } else { EXT_IDLE_MS } }
+
+priv fn ext_call_left(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool {
+    !(pages.with_mutex { mut p => p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id })
+}
+
+priv fn ext_query(req: http.Request, name: str) -> str {
+    let rows = query_values(req, name)
+    if rows.len() == 1 { rows[0].clone() } else { "" }
+}
+
+// .None for a field that is there and wrong.
+priv fn ext_viewer(body: std.json.Value) -> Option<str> {
+    if !occonfig.has(body, "viewerId") { return .Some("") }
+    let id = ocext.field(body, "viewerId").as_str()?
+    let size = occonfig.js_length(id)
+    if size < 1 || size > 128 { .None } else { .Some(id.clone()) }
+}
+
+priv fn ext_service_route(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, id: str, body: std.json.Value) -> http.Response
+    needs { ocext.Host, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let internal = match meta.route_id {
+        365 => "Failed to read guest service failure",
+        366 => "Failed to read guest service status",
+        380 => "Failed to update guest service socket path",
+        _ => "Failed to proxy guest service request",
+    }
+    let .Some(guest) = ext_find(config, pages, id) else { return ext_failed(internal) }
+    if !occonfig.truthy(ocext.field(guest, "service")) { return problem(404, "not-found") }
+    match meta.route_id {
+        365 => {
+            let failure = pages.with_mutex { mut p =>
+                let .Some(row) = p.extensions.services.failures.get_view(id) else { return std.json.Value.Null }
+                let out = std.json.object()
+                out.push("at", std.json.Value.from_u64(row.at))
+                out.push("output", .Str(row.output.clone()))
+                out.finish()
+            }
+            ext_answer(200, ocext.one("failure", failure))
+        },
+        366 => {
+            let life = pages.with_mutex { mut p => if p.extensions.services.of(id) is .Some(run) { run.life } else { ExtLife.Stopped } }
+            ext_answer(200, ocext.one("status", .Str(match life { .Starting => "starting", .Ready => "ready", .Failed => "failed", .Stopped => "stopped" })))
+        },
+        375 => {
+            let .Some(input) = ocextauth.parse_request_body(body) else { return problem(400, "invalid-request") }
+            let .Some(viewer) = ext_viewer(body) else { return problem(400, "invalid-request") }
+            let sent: Option<Vec<u8>> = if input.body is .Some(text) { .Some(ext_bytes(text)) } else { .None }
+            let ask = ExtAsk { method: input.method.clone(), path: input.path.clone(), query: input.query.clone(), body: sent, idle_ms: ext_panel_idle(guest),
+                headers: ext_viewer_headers(pages, id, viewer), locale: ext_query(req, "locale") }
+            match ext_service(config, pages, env, guest, ask, || false) {
+                .Ok(got) => {
+                    let out = std.json.object()
+                    out.push("status", std.json.Value.from_u64(got.status.to_u64()))
+                    out.push("body", .Str(std.text.from_utf8_lossy(got.body.view_of())))
+                    ext_answer(200, out.finish())
+                },
+                .Err((code, message)) => ext_service_fault(code, message, internal),
+            }
+        },
+        376 => ext_transfer(req, meta, config, pages, env, guest),
+        _ => ext_socket_path(config, pages, guest, body),
+    }
+}
+
+// A request and its answer as bytes: a JSON head, then what the panel sent.
+priv fn ext_transfer(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value) -> http.Response
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let frame = req.body_bytes()
+    let .Some((head, at)) = ext_frame_head(frame) else { return problem(400, "invalid-request") }
+    let .Some(input) = ocextauth.parse_request_body(head) else { return problem(400, "invalid-request") }
+    let .Some(viewer) = ext_viewer(head) else { return problem(400, "invalid-request") }
+    let kind = ocext.field(head, "responseType")
+    let marked = occonfig.has(head, "bytes")
+    if at - 4 > EXT_HEAD_MAX || (marked && ocext.field(head, "bytes").as_bool() != .Some(true)) || (marked && (input.body.is_some() || input.method == "GET")) ||
+        (occonfig.has(head, "responseType") && kind.as_str() != .Some("text") && kind.as_str() != .Some("bytes")) ||
+        frame.len() - at > (if marked { EXT_BYTES_MAX } else { 0 }) { return problem(400, "invalid-request") }
+    let wants = kind.as_str() == .Some("bytes")
+    let sent: Option<Vec<u8>> = if marked { .Some(frame[at..frame.len()].to_vec()) } else if input.body is .Some(text) { .Some(ext_bytes(text)) } else { .None }
+    let ask = ExtAsk { method: input.method.clone(), path: input.path.clone(), query: input.query.clone(), body: sent, binary: marked, idle_ms: ext_panel_idle(guest),
+        accept: if wants { "*/*" } else { "application/json" }, timeout_ms: 300000, max: if wants { EXT_BYTES_MAX } else { EXT_ANSWER_MAX },
+        headers: ext_viewer_headers(pages, ocext.text(guest, "id"), viewer), locale: ext_query(req, "locale") }
+    match ext_service(config, pages, env, guest, ask, || ext_call_left(pages, meta)) {
+        .Ok(got) => {
+            let out = ext_frame_bytes("{\"status\":${got.status}}")
+            out.push_bytes(got.body.view_of())
+            http.Response { status: 200, content_type: "application/octet-stream", headers: "", body: .Bytes(std.bytes.Bytes.into_vec(move out)) }
+        },
+        .Err((code, message)) => ext_service_fault(code, message, "Failed to proxy guest service request"),
+    }
+}
+
+priv fn ext_socket_path(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, body: std.json.Value) -> http.Response
+    needs { ocext.Host, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let id = ocext.text(guest, "id")
+    let name = occonfig.js_trim((ocext.field(body, "id")).as_str() ?? "")
+    if !ocext.valid_id(name) || name.len() > 64 { return problem(400, "invalid-request") }
+    let given = ocext.field(body, "path")
+    let path = occonfig.js_trim(given.as_str() ?? "")
+    if !given.is_null() && given.as_str() != .Some("") && (given.as_str().is_none() || path.is_empty() || occonfig.js_length(path) > 512 || path.contains("\0")) { return problem(400, "invalid-request") }
+    let declared = false
+    for row in ocext.items(ocext.field(ocext.field(ocext.field(guest, "service"), "permissions"), "sockets")) { if ocext.text(row, "id") == name { declared = true } }
+    if !declared { return ext_answer(400, ocext.assign(ocext.one("error", .Str("unknown-socket")), "message", .Str("Socket id is not declared by this service."))) }
+    let internal = "Failed to update guest service socket path"
+    let .Some(turn) = ocext.store_open(ext_file(config)) else { return ext_failed(internal) }
+    let all = ocext.section(turn.store, "serviceSocketOverrides")
+    let own = ocext.section(all, id)
+    own = if path.is_empty() { ocext.without(own, name) } else { ocext.assign(own, name, .Str(path)) }
+    let next = if ocext.names(own).is_empty() { ocext.without(all, id) } else { ocext.assign(all, id, own) }
+    if !ocext.store_close(turn, .Some(ocext.assign(turn.store, "serviceSocketOverrides", next))) { return ext_failed(internal) }
+    ext_stop(pages, id)
+    ext_announce(pages)
+    let .Some(now) = ext_find(config, pages, id) else { return ext_failed(internal) }
+    ext_row(now)
+}
+
+// Filled by the surface bridge.
+priv fn ext_viewer_headers(_pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str, _viewer: str) -> Vec<(str, str)> { [] }
+
+// ---- The processes
+
+priv struct ExtChild {
+    seq: u64
+    child: std.sys.IoChild
+    record: str
+    out: str = ""
+    err: str = ""
+    reading: bool = true
+    noisy: bool = true
+    kill_at: u64 = 0
+    killed: bool = false
+}
+
+priv fn ext_tail(text: str, more: std.bytes.Bytes) -> str {
+    let all = "$text${std.text.from_utf8_lossy(more.view_of())}"
+    if all.len() <= 2000 { return all }
+    // JavaScript counts a character outside the basic plane as two.
+    let left = occonfig.js_length(all)
+    let at: u64 = 0
+    for c in all.chars() {
+        if left <= 2000 { break }
+        left -= if c > 65535 { 2 } else { 1 }
+        at += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    all[at..all.len()].clone()
+}
+
+priv fn ExtChild.drain(mut c: ExtChild) {
+    for _ in 0..64 {
+        if !c.reading { break }
+        let fresh = std.bytes.Bytes.new()
+        let state = c.child.read_stdout_within(mut fresh, 1) catch { std.sys.IoError { kind: .TimedOut, .. } => 1, std.sys.IoError { .. } => 0 }
+        if state == 0 { c.reading = false }
+        if fresh.is_empty() { break }
+        c.out = ext_tail(c.out, fresh)
+    }
+    for _ in 0..64 {
+        if !c.noisy { break }
+        let fresh = std.bytes.Bytes.new()
+        let state = c.child.read_stderr_within(mut fresh, 1) catch { std.sys.IoError { kind: .TimedOut, .. } => 1, std.sys.IoError { .. } => 0 }
+        if state == 0 { c.noisy = false }
+        if fresh.is_empty() { break }
+        c.err = ext_tail(c.err, fresh)
+    }
+}
+
+priv fn ExtChild.said(c: ExtChild) -> str {
+    let out = occonfig.js_trim(c.out)
+    let err = occonfig.js_trim(c.err)
+    if !out.is_empty() && !err.is_empty() { "$err\n$out" } else if err.is_empty() { out } else { err }
+}
+
+priv fn ext_signal_name(number: u8) -> str {
+    let names = "SIGHUP SIGINT SIGQUIT SIGILL SIGTRAP SIGABRT SIGBUS SIGFPE SIGKILL SIGUSR1 SIGSEGV SIGUSR2 SIGPIPE SIGALRM SIGTERM".split(" ")
+    if std.os.target() is .MacOs { names[6] = "SIGEMT".clone(); names[9] = "SIGBUS".clone(); names[11] = "SIGSYS".clone() }
+    if number >= 1 && number.to_u64() <= names.len() { names[number.to_u64() - 1].clone() } else { "SIG$number" }
+}
+
+priv fn ext_spawn(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, run: ExtRun, mut children: Vec<ExtChild>)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let .Some(launch) = run.launch else { return }
+    let cmd = std.sys.command(launch.program)
+    for arg in launch.args { cmd.args.push(arg.clone()) }
+    cmd.cwd = launch.cwd.clone()
+    cmd.env = .Some(launch.env.clone())
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    let made = try std.sys.spawn_io(cmd, options)
+    match move made {
+        .Ok(child) => {
+            let record = ext_record(config, run, child.pid().to_u64(), launch.program)
+            children.push_linear(ExtChild { seq: run.seq, child: move child, record })
+            pages.with_mutex { mut p => p.extensions.services.change(run.seq) { mut row => row.spawned = true; row.launch = .None } }
+        },
+        .Err(_) => pages.with_mutex { mut p => p.extensions.services.change(run.seq) { mut row => row.launch = .None; row.gone = true; row.life = .Failed } },
+    }
+}
+
+// Its process has ended. The same words the old server kept about the last failure.
+priv fn ext_gone(pages: std.sync.Shared<std.sync.Mutex<Pages>>, c: ExtChild, exit: std.sys.Exit) needs { std.sys.Fs, std.sys.Clock } {
+    if !c.record.is_empty() { std.sys.Fs.remove(c.record) ?? () }
+    let (bad, name) = match exit { .Code { code } => (code != 0, ""), .Signal { number } => (true, ext_signal_name(number)), .Unknown => (false, "") }
+    let said = c.said()
+    let at = machine_time()
+    pages.with_mutex { mut p =>
+        let .Some(run) = p.extensions.services.find(c.seq) else { return }
+        p.extensions.services.change(c.seq) { mut row => row.gone = true; row.output = said.clone() }
+        if p.extensions.services.current.lookup(run.id) != .Some(c.seq) { return }
+        if bad {
+            let note = if name.is_empty() { "" } else { "Stopped by $name." }
+            let output = if said.is_empty() || note.is_empty() { "$said$note" } else { "$said\n$note" }
+            p.extensions.services.failures.insert(run.id.clone(), ExtFailure { at, output })
+        }
+        p.extensions.services.change(c.seq) { mut row => row.life = if row.life == .Starting { ExtLife.Failed } else { ExtLife.Stopped } }
+        p.extensions.services.ended.push(run.id.clone())
+    }
+}
+
+priv fn ext_end_idle(mut s: ExtServices, now: u64) {
+    let due: Vec<str> = []
+    for id in s.idle.keys_view() {
+        let .Some(row) = s.idle.get_view(id) else { continue }
+        if row.due != 0 && row.due <= now { due.push(id.clone()) }
+    }
+    for id in due {
+        let row = s.idle.lookup(id) ?? continue
+        if row.inflight > 0 || (s.holds.lookup(id) ?? 0) > 0 { s.idle.insert(id.clone(), ExtIdle { ms: row.ms, due: 0, inflight: row.inflight }); continue }
+        let _ = s.idle.shift_remove(id)
+        let _ = s.drop(id)
+    }
+}
+
+priv fn ext_supervise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    ext_sweep(config, pages)
+    pages.with_mutex { mut p => p.extensions.services.swept = true }
+    let children = Vec.new_linear<ExtChild>()
+    defer children.drain_with { move c => std.sys.IoChild.abort(move c.child) }
+    loop {
+        let now = std.sys.Clock.now()
+        let (closed, orders, ended) = pages.with_mutex { mut p =>
+            if p.extensions.services.closed { let ids: Vec<str> = []; for id in p.extensions.services.current.keys_view() { ids.push(id.clone()) }; for id in ids { let _ = p.extensions.services.drop(id) } }
+            ext_end_idle(mut p.extensions.services, now)
+            let orders: Vec<ExtRun> = []
+            for run in p.extensions.services.runs { if run.launch.is_some() { orders.push(run.clone()) } }
+            (p.extensions.services.closed, orders, std.mem.replace(mut p.extensions.services.ended, []))
+        }
+        for id in ended { ext_ended(pages, id) }
+        for run in orders {
+            if closed || run.stop { pages.with_mutex { mut p => p.extensions.services.change(run.seq) { mut row => row.launch = .None; row.gone = true } } }
+            else { ext_spawn(pages, config, run, mut children) }
+        }
+        now = std.sys.Clock.now()
+        let brisk = false
+        let at: u64 = 0
+        while at < children.len() {
+            children[at].drain()
+            let exit: Option<std.sys.Exit> = children[at].child.try_wait() ?? .Some(std.sys.Exit.Unknown)
+            if exit is .Some(how) {
+                children[at].drain()
+                ext_gone(pages, children[at], how)
+                let over = children.swap_remove(at) ?? break
+                let ExtChild { child, .. } = move over
+                std.sys.IoChild.abort(move child)
+                continue
+            }
+            let seq = children[at].seq
+            let (stop, starting) = pages.with_mutex { mut p => if p.extensions.services.find(seq) is .Some(run) { (run.stop, run.life == .Starting) } else { (true, false) } }
+            let pid = children[at].child.pid().to_u64()
+            if stop && children[at].kill_at == 0 {
+                std.sys.Process.kill(pid, std.os.SIGTERM) ?? ()
+                children[at].kill_at = now + EXT_KILL_NS
+            } else if stop && now >= children[at].kill_at && !children[at].killed {
+                std.sys.Process.kill(pid, std.sys.SIGKILL) ?? ()
+                children[at].killed = true
+            }
+            if stop || starting { brisk = true }
+            at += 1
+        }
+        pages.with_mutex { mut p =>
+            let keep: Vec<ExtRun> = []
+            for run in p.extensions.services.runs { if !run.gone || p.extensions.services.current.lookup(run.id) == .Some(run.seq) { keep.push(run.clone()) } }
+            p.extensions.services.runs = keep
+        }
+        if closed && children.is_empty_linear() { break }
+        if closed { std.sys.Clock.sleep(EXT_LOOK); continue }
+        let quiet = !(pages.with_mutex { mut p => ext_calls(p.extensions.services) })
+        bells_rest(bells, .Extensions, quiet, 1000000, if children.is_empty_linear() { BELL_NS } else if brisk { 10000000 } else { 100000000 })
+    }
+}
+
+// What else of an extension ends with its service.
+priv fn ext_ended(_pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) {}
+
+// ---- Services a server that crashed left behind
+
+priv fn ext_records(config: Access) -> str { "${config.profile.path}/guest-services" }
+
+// So that the next start can stop the process when this server does not get to it.
+priv fn ext_record(config: Access, run: ExtRun, pid: u64, program: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process } {
+    let dir = ext_records(config)
+    std.sys.Fs.make_dir_all(dir) ?? return ""
+    let launch = ocext.new_uuid() ?? return ""
+    let body = std.json.object()
+    body.push("pid", std.json.Value.from_u64(pid))
+    body.push("ownerPid", std.json.Value.from_u64(std.sys.Process.pid().to_u64()))
+    body.push("guestId", .Str(run.id.clone()))
+    body.push("tokenSha256", .Str(ocext.digest_text(run.token)))
+    body.push("execPath", .Str(program.clone()))
+    body.push("entry", .Str(run.entry.clone()))
+    body.push("startedAt", std.json.Value.from_u64(machine_time()))
+    body.push("launchId", .Str(launch.clone()))
+    let path = "$dir/$pid-$launch.json"
+    if ocext.write_private(path, body.finish().encode(), "tmp-${std.sys.Process.pid()}-${ocext.random_hex(4)}") { path } else { "" }
+}
+
+// What follows the name of the program, which may itself hold brackets.
+priv fn ext_after_name(stat: str) -> str {
+    let parts = stat.split(")")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn ext_pid_alive(pid: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if std.os.target() is .Linux {
+        let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? return false
+        let state = ext_after_name(stat).trim()
+        return !state.starts_with("Z") && !state.starts_with("X")
+    }
+    (try std.sys.Process.kill(pid, 0)).is_ok()
+}
+
+// The parent and the service token of a process, .None when they cannot be read.
+priv fn ext_process(pid: u64) -> Option<(u64, str)> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let mark = "OPENCHAMBER_SERVICE_TOKEN="
+    if std.os.target() is .Linux {
+        let raw = std.sys.Fs.read("/proc/$pid/environ") ?? return .None
+        let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? return .None
+        let token = ""
+        for line in std.text.from_utf8_lossy(raw.view_of()).split("\0") { if token.is_empty() && line.starts_with(mark) { token = line[mark.len()..line.len()].clone() } }
+        let rest = ext_after_name(stat).trim().split(" ")
+        return .Some((if rest.len() > 1 { std.num.parse_u64(rest[1]) ?? 0 } else { 0 }, token))
+    }
+    let line = claude_output("ps", ["-E", "-ww", "-o", "ppid=,command=", "-p", "$pid"], [], 5000).trim()
+    let words = line.split(" ")
+    let parent = std.num.parse_u64(words[0]) ?? return .None
+    for word in words { if word.starts_with(mark) { return .Some((parent, word[mark.len()..word.len()].clone())) } }
+    .Some((parent, ""))
+}
+
+@derive(Copy, Eq)
+priv enum ExtOrphan { Gone, Owned, Orphaned, Unknown }
+
+priv fn ext_inspect(pid: u64, owner: u64, digest: str) -> ExtOrphan needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !ext_pid_alive(pid) { return .Gone }
+    let .Some((parent, token)) = ext_process(pid) else { return .Unknown }
+    if token.is_empty() || ocext.digest_text(token) != digest { return .Unknown }
+    if parent == owner { .Owned } else { .Orphaned }
+}
+
+// Ten seconds at most, as in the old server.
+priv fn ext_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let dir = ext_records(config)
+    let end = std.sys.Clock.now() + 10000000000
+    for item in std.sys.Fs.list(dir) ?? [] {
+        let name = item.name.clone()
+        if std.sys.Clock.now() >= end || (pages.with_mutex { mut p => p.extensions.services.closed }) { return }
+        let file = "$dir/$name"
+        if name.contains(".json.tmp-") {
+            let writer = std.num.parse_u64(name.split(".json.tmp-")[1].split("-")[0]) ?? 0
+            if writer != 0 && !ext_pid_alive(writer) { std.sys.Fs.remove(file) ?? () }
+            continue
+        }
+        if !name.ends_with(".json") { continue }
+        let raw = std.sys.Fs.read_text(file) ?? continue
+        let row = std.json.Value.parse(raw) ?? .Null
+        let pid = ocext.field(row, "pid").as_u64() ?? 0
+        let owner = ocext.field(row, "ownerPid").as_u64() ?? 0
+        let digest = ocext.text(row, "tokenSha256")
+        let started = ocext.field(row, "startedAt").as_u64()
+        let launch = ocext.text(row, "launchId")
+        if pid < 2 || owner < 2 || pid > 2147483647 || owner > 2147483647 || !ocext.lower_hex(digest, 64) || ocext.text(row, "execPath").is_empty() || ocext.text(row, "entry").is_empty() {
+            std.sys.Fs.remove(file) ?? ()
+            continue
+        }
+        if name != "$pid.json" && name != "$pid-${if launch.is_empty() { "${started ?? 0}" } else { launch }}.json" { continue }
+        let state = ext_inspect(pid, owner, digest)
+        if state == .Owned || state == .Unknown { continue }
+        if state == .Orphaned {
+            if started.is_none() { continue }
+            std.sys.Process.kill(pid, std.os.SIGTERM) ?? ()
+            let limit = std.sys.Clock.now() + EXT_KILL_NS
+            while ext_pid_alive(pid) && std.sys.Clock.now() < limit { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }) }
+            if ext_inspect(pid, owner, digest) == .Orphaned {
+                std.sys.Process.kill(pid, std.sys.SIGKILL) ?? ()
+                std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+            }
+            if ext_pid_alive(pid) { continue }
+        }
+        if (std.sys.Fs.read_text(file) ?? "") == raw { std.sys.Fs.remove(file) ?? () }
+    }
+}

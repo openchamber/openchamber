@@ -1,0 +1,954 @@
+namespace ocextplugin
+
+pub enum UpdateResult {
+    Ok { projected: std.json.Value },
+    Failed { error: str, message: str },
+}
+
+pub struct SecretOptions {
+    pub markers: std.json.Value
+    pub binding: Option<Binding>
+}
+
+priv struct PendingDeletion {
+    pub guest_id: str
+    pub installation_id: str
+    pub field_id: str
+    pub version: str
+}
+
+priv struct SecretAction {
+    pub field_id: str
+    pub delete: bool
+    pub value: str
+}
+
+priv struct StagedWrite {
+    pub field_id: str
+    pub version: str
+    pub value: str
+}
+
+priv struct ActiveFields {
+    pub fields: Vec<(str, str)>
+    pub cleanup: Vec<PendingDeletion>
+}
+
+priv struct AttemptResult {
+    pub remaining: Vec<PendingDeletion>
+    pub failures: Vec<(str, str, str)>
+}
+
+pub fn options_file(data_dir: str) -> Result<str, str> {
+    if data_dir.is_empty() || data_dir.contains("\0") || !host_absolute(data_dir) {
+        return .Err("Guest plugin options need an absolute OpenChamber data dir")
+    }
+    .Ok(node_join(data_dir, "guest-plugin-options.json"))
+}
+
+pub fn options_file_from_extensions(extensions_path: str) -> str {
+    node_join(node_dirname(extensions_path), "guest-plugin-options.json")
+}
+
+pub fn read_store(file: str) -> Result<std.json.Value, str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(file) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Ok(empty_store()),
+        std.sys.IoError { .. } => return .Err("Could not read guest plugin options store"),
+    }
+    let text = occonfig.js_trim(std.text.from_utf8_lossy(bytes.view_of()))
+    let .Some(parsed) = parse_store(text) else { return .Err("Invalid guest plugin options store") }
+    .Ok(parsed)
+}
+
+priv fn empty_store() -> std.json.Value {
+    let out = std.json.object()
+    out.push("guests", std.json.object().finish())
+    out.push("secrets", std.json.object().finish())
+    out.push("pendingSecretDeletions", ocext.list([]))
+    out.finish()
+}
+
+priv fn is_option_value(v: std.json.Value) -> bool {
+    if v.is_str() || v.is_bool() { return true }
+    if v.is_number() { if v.as_f64() is .Some(n) { return n.is_finite() } }
+    false
+}
+
+priv fn canonical_options(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let names = ocext.names(v)
+    if names.len() > 32 { return .None }
+    let out = std.json.object()
+    for key in names {
+        if !valid_option_key(key.clone()) { return .None }
+        let value = ocext.field(v, key.clone())
+        if !is_option_value(value.clone()) { return .None }
+        out.push(key, plain_value(value))
+    }
+    let finished = out.finish()
+    if plain_value(finished.clone()).encode().len() > 65536 { return .None }
+    .Some(finished)
+}
+
+priv fn canonical_fields(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    for key in ocext.names(v) {
+        if !valid_field_id(key.clone()) { return .None }
+        let .Some(text_value) = ocext.field(v, key.clone()).as_str() else { return .None }
+        if !valid_secret_version(text_value.clone()) { return .None }
+        out.push(key, .Str(text_value.clone()))
+    }
+    .Some(out.finish())
+}
+
+priv fn canonical_state(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    if !occonfig.has(v, "installationId") || !occonfig.has(v, "fields") { return .None }
+    let installation_value = ocext.field(v, "installationId")
+    let .Some(installation) = installation_value.as_str() else { return .None }
+    if !valid_installation_id(installation.clone()) { return .None }
+    let .Some(fields) = canonical_fields(occonfig.field(v, "fields")) else { return .None }
+    let out = std.json.object()
+    out.push("installationId", .Str(installation.clone()))
+    out.push("fields", fields)
+    .Some(out.finish())
+}
+
+priv fn canonical_pending(v: std.json.Value) -> Option<PendingDeletion> {
+    if !v.is_object() { return .None }
+    for key in ["guestId", "installationId", "fieldId", "version"] { if !occonfig.has(v, key) { return .None } }
+    let .Some(guest_id) = ocext.field(v, "guestId").as_str() else { return .None }
+    let .Some(installation_id) = ocext.field(v, "installationId").as_str() else { return .None }
+    let .Some(field_id) = ocext.field(v, "fieldId").as_str() else { return .None }
+    let .Some(version) = ocext.field(v, "version").as_str() else { return .None }
+    if !valid_panel_id(guest_id.clone()) || !valid_installation_id(installation_id.clone()) ||
+        !valid_field_id(field_id.clone()) || !valid_secret_version(version.clone()) { return .None }
+    .Some(PendingDeletion { guest_id: guest_id.clone(), installation_id: installation_id.clone(), field_id: field_id.clone(), version: version.clone() })
+}
+
+priv fn parse_store(raw: str) -> Option<std.json.Value> {
+    let parsed = std.json.Value.parse(raw) ?? return .None
+    let doc = dedupe_json(parsed)
+    if !doc.is_object() || !occonfig.has(doc, "guests") { return .None }
+    let guests_value = ocext.field(doc, "guests")
+    if !guests_value.is_object() { return .None }
+    let guests = std.json.object()
+    for id in ocext.names(guests_value) {
+        if !valid_panel_id(id.clone()) { return .None }
+        let .Some(options) = canonical_options(occonfig.field(guests_value, id.clone())) else { return .None }
+        guests.push(id, options)
+    }
+    let secrets = std.json.object()
+    if occonfig.has(doc, "secrets") {
+        let secrets_value = ocext.field(doc, "secrets")
+        if !secrets_value.is_object() { return .None }
+        for id in ocext.names(secrets_value) {
+            if !valid_panel_id(id.clone()) { return .None }
+            let .Some(state) = canonical_state(occonfig.field(secrets_value, id.clone())) else { return .None }
+            secrets.push(id, state)
+        }
+    }
+    let pending: Vec<PendingDeletion> = []
+    if occonfig.has(doc, "pendingSecretDeletions") {
+        let pending_value = ocext.field(doc, "pendingSecretDeletions")
+        if !pending_value.is_array() { return .None }
+        for i in 0..pending_value.len() {
+            let item = pending_value.at(i) ?? return .None
+            let .Some(entry) = canonical_pending(item) else { return .None }
+            pending.push(entry)
+        }
+    }
+    let out = std.json.object()
+    out.push("guests", guests.finish())
+    out.push("secrets", secrets.finish())
+    out.push("pendingSecretDeletions", pending_list_value(dedupe_pending(pending)))
+    .Some(out.finish())
+}
+
+priv fn pending_list_value(rows: Vec<PendingDeletion>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for row in rows {
+        let item = std.json.object()
+        item.push("guestId", .Str(row.guest_id.clone()))
+        item.push("installationId", .Str(row.installation_id.clone()))
+        item.push("fieldId", .Str(row.field_id.clone()))
+        item.push("version", .Str(row.version.clone()))
+        out.push(item.finish())
+    }
+    ocext.list(out)
+}
+
+priv fn pending_key(row: PendingDeletion) -> str {
+    "${row.guest_id}\0${row.installation_id}\0${row.field_id}\0${row.version}"
+}
+
+priv fn dedupe_pending(rows: Vec<PendingDeletion>) -> Vec<PendingDeletion> {
+    let seen: Vec<str> = []
+    let out: Vec<PendingDeletion> = []
+    for row in rows {
+        let key = pending_key(row.clone())
+        if seen.contains(key.clone()) { continue }
+        seen.push(key)
+        out.push(row.clone())
+    }
+    out
+}
+
+priv fn store_pending(store: std.json.Value) -> Vec<PendingDeletion> {
+    let out: Vec<PendingDeletion> = []
+    let value = ocext.field(store, "pendingSecretDeletions")
+    if !value.is_array() { return out }
+    for i in 0..value.len() {
+        let item = value.at(i) ?? .Null
+        if canonical_pending(item) is .Some(row) { out.push(row.clone()) }
+    }
+    out
+}
+
+priv fn replace_store_pending(store: std.json.Value, pending: Vec<PendingDeletion>) -> std.json.Value {
+    ocext.assign(store, "pendingSecretDeletions", pending_list_value(pending))
+}
+
+priv fn store_payload(store: std.json.Value) -> Option<std.json.Value> {
+    let text = plain_value(store).encode()
+    let .Some(normalized) = parse_store(text) else { return .None }
+    let guests = ocext.field(normalized, "guests")
+    let secrets = ocext.field(normalized, "secrets")
+    let pending = ocext.field(normalized, "pendingSecretDeletions")
+    let out = std.json.object()
+    out.push("guests", guests)
+    if ocext.names(secrets.clone()).len() > 0 { out.push("secrets", secrets) }
+    if ocext.items(pending.clone()).len() > 0 { out.push("pendingSecretDeletions", pending) }
+    .Some(out.finish())
+}
+
+priv fn write_store_locked(file: str, store: std.json.Value) -> Result<(), str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some(payload) = store_payload(store) else { return .Err("Invalid guest plugin options store") }
+    let text = "${pretty_value(payload)}\n"
+    let folder = ocext.folder_of(file)
+    std.sys.Fs.make_dir_all(if folder.is_empty() { "." } else { folder }) catch {
+        std.sys.IoError { .. } => return .Err("Could not write guest plugin options store"),
+    }
+    if !write_private(file, text) { return .Err("Could not write guest plugin options store") }
+    .Ok(())
+}
+
+priv fn take_store_lock(file: str) -> Result<str, str> needs { std.sys.Fs, ocext.Host } {
+    let folder = ocext.folder_of(file)
+    std.sys.Fs.make_dir_all(if folder.is_empty() { "." } else { folder }) catch {
+        std.sys.IoError { .. } => return .Err("Could not create guest plugin options folder"),
+    }
+    let token = ocext.Host.lock("$file.lock", 2000)
+    if token.is_empty() { return .Err("Source control lock ${ocext.base_of(file)}.lock is busy. Retry in a moment.") }
+    .Ok(token)
+}
+
+priv fn release_store_lock(file: str, token: str) needs { ocext.Host } {
+    ocext.Host.unlock("$file.lock", token)
+}
+
+priv fn guest_id(guest: std.json.Value) -> str { ocext.text(guest, "id") }
+
+priv fn provided_installation(guest: std.json.Value) -> Option<str> {
+    let value = ocext.field(guest, "storageId")
+    if value.as_str() is .Some(text_value) && valid_installation_id(text_value.clone()) { return .Some(text_value.clone()) }
+    .None
+}
+
+priv fn option_fields(guest: std.json.Value) -> Vec<std.json.Value> {
+    let plugin = ocext.field(guest, "opencodePlugin")
+    if !plugin.is_object() { return [] }
+    let options = ocext.field(plugin, "options")
+    if !options.is_array() { return [] }
+    ocext.items(options)
+}
+
+priv fn declared_secret_ids(guest: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for field in option_fields(guest.clone()) {
+        if field.is_object() && occonfig.field(field, "secret").as_bool() == .Some(true) {
+            out.push(ocext.text(field, "id"))
+        }
+    }
+    out
+}
+
+priv fn field_by_id(fields: Vec<std.json.Value>, id: str) -> Option<std.json.Value> {
+    let found: Option<std.json.Value> = .None
+    for field in fields {
+        if field.is_object() && ocext.text(field.clone(), "id") == id { found = .Some(field.clone()) }
+    }
+    found
+}
+
+priv fn resolve_defaults(fields: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.json.object().finish()
+    for field in fields {
+        if !field.is_object() { continue }
+        if !occonfig.has(field.clone(), "default") { continue }
+        if occonfig.truthy(occonfig.field(field.clone(), "secret")) { continue }
+        out = occonfig.assign(out, ocext.text(field.clone(), "id"), occonfig.field(field, "default"))
+    }
+    out
+}
+
+priv fn field_value_error(field: std.json.Value, value: std.json.Value) -> Option<str> {
+    let key = ocext.text(field.clone(), "id")
+    let kind = ocext.text(field.clone(), "type")
+    if kind == "string" {
+        let .Some(text_value) = value.as_str() else { return .Some("Option \"$key\" must be a string.") }
+        if occonfig.field(field.clone(), "secret").as_bool() != .Some(true) && contains_substitution(text_value.clone()) {
+            return .Some("Option \"$key\" cannot contain {file:…} or {env:…}, which OpenCode replaces when it loads the config.")
+        }
+        return .None
+    }
+    if kind == "boolean" {
+        if value.as_bool().is_some() { return .None }
+        return .Some("Option \"$key\" must be a boolean.")
+    }
+    if kind == "number" {
+        let .Some(number) = value.as_f64() else { return .Some("Option \"$key\" must be a finite number.") }
+        if !number.is_finite() { return .Some("Option \"$key\" must be a finite number.") }
+        if occonfig.has(field.clone(), "min") {
+            if ocext.field(field.clone(), "min").as_f64() is .Some(minimum) && number < minimum {
+                return .Some("Option \"$key\" must be at least ${occonfig.decimal(minimum)}.")
+            }
+        }
+        if occonfig.has(field.clone(), "max") {
+            if ocext.field(field.clone(), "max").as_f64() is .Some(maximum) && number > maximum {
+                return .Some("Option \"$key\" must be at most ${occonfig.decimal(maximum)}.")
+            }
+        }
+        return .None
+    }
+    if kind == "select" {
+        let .Some(text_value) = value.as_str() else { return .Some("Option \"$key\" must match one of the declared choices.") }
+        let choices = ocext.field(field.clone(), "choices")
+        if choices.is_array() {
+            for i in 0..choices.len() {
+                let choice = choices.at(i) ?? .Null
+                if choice.is_object() && ocext.text(choice.clone(), "value") == text_value.clone() { return .None }
+            }
+        }
+        return .Some("Option \"$key\" must match one of the declared choices.")
+    }
+    .None
+}
+
+pub fn effective_options(guest: std.json.Value, stored: std.json.Value) -> std.json.Value {
+    let fields = option_fields(guest)
+    let effective = resolve_defaults(fields.clone())
+    if !stored.is_object() { return effective }
+    for key in ocext.names(stored.clone()) {
+        let .Some(field) = field_by_id(fields.clone(), key.clone()) else { continue }
+        if occonfig.field(field.clone(), "secret").as_bool() == .Some(true) { continue }
+        let value = occonfig.field(stored.clone(), key.clone())
+        if field_value_error(field, value.clone()).is_some() { continue }
+        effective = occonfig.assign(effective, key, value)
+    }
+    effective
+}
+
+priv fn active_state_for(store: std.json.Value, guest: std.json.Value) -> Option<std.json.Value> {
+    let secrets = ocext.section(store, "secrets")
+    let id = guest_id(guest.clone())
+    if !occonfig.has(secrets.clone(), id.clone()) { return .None }
+    let state = occonfig.field(secrets, id)
+    if !state.is_object() { return .None }
+    if provided_installation(guest) is .Some(provided) && ocext.text(state.clone(), "installationId") != provided { return .None }
+    .Some(state)
+}
+
+priv fn state_type(state: std.json.Value, key: str) -> str { ocext.text(state, key) }
+
+priv fn state_fields(state: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let fields = ocext.field(state, "fields")
+    if !fields.is_object() { return out }
+    for key in ocext.names(fields.clone()) { out.push((key.clone(), ocext.text(fields.clone(), key))) }
+    out
+}
+
+priv fn stored_secret_fields(store: std.json.Value, guest: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let .Some(state) = active_state_for(store, guest.clone()) else { return out }
+    let declared = declared_secret_ids(guest)
+    for (field_id, version) in state_fields(state) {
+        if declared.contains(field_id.clone()) { out.push((field_id.clone(), version.clone())) }
+    }
+    out
+}
+
+priv fn fields_object(fields: Vec<(str, str)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in fields { out.push(key.clone(), .Str(value.clone())) }
+    out.finish()
+}
+
+priv fn field_get(fields: Vec<(str, str)>, key: str) -> Option<str> {
+    for (k, v) in fields { if k == key { return .Some(v.clone()) } }
+    .None
+}
+
+priv fn field_set(fields: Vec<(str, str)>, key: str, value: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let found = false
+    for (k, v) in fields {
+        if k == key { out.push((key.clone(), value.clone())); found = true }
+        else { out.push((k.clone(), v.clone())) }
+    }
+    if !found { out.push((key.clone(), value.clone())) }
+    out
+}
+
+priv fn field_delete(fields: Vec<(str, str)>, key: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (k, v) in fields {
+        if k != key { out.push((k.clone(), v.clone())) }
+    }
+    out
+}
+
+priv fn secret_storage(vault: Vault, versions: Vec<(str, str)>) -> str {
+    if vault.reason == "invalid-credential" { return "locked" }
+    if !vault.available { return "unavailable" }
+    for (_field, version) in versions.clone() {
+        if !accepts_version(vault.clone(), version) { return "locked" }
+    }
+    if !vault.version_prefix.is_empty() { "mounted" } else { "system" }
+}
+
+priv fn project_options(guest: std.json.Value, store: std.json.Value, vault: Vault, include_storage: bool) -> Result<std.json.Value, str> needs { std.sys.Fs, Tool } {
+    let versions = stored_secret_fields(store.clone(), guest.clone())
+    let stored_options = if occonfig.has(ocext.section(store.clone(), "guests"), guest_id(guest.clone())) {
+        occonfig.field(ocext.section(store.clone(), "guests"), guest_id(guest.clone()))
+    } else {
+        std.json.Value.Null
+    }
+    let secrets_set: Vec<str> = []
+    for (field_id, _version) in versions.clone() { secrets_set.push(field_id.clone()) }
+    let projected = ocext.assign(ocext.assign(std.json.object().finish(), "options", effective_options(guest.clone(), stored_options)), "secretsSet", ocext.string_list(secrets_set.clone()))
+    let state = active_state_for(store, guest.clone())
+    if include_storage && !declared_secret_ids(guest.clone()).is_empty() {
+        projected = ocext.assign(projected, "secretStorage", .Str(secret_storage(vault.clone(), versions.clone())))
+    }
+    if state is .Some(state_value) && !vault.version_prefix.is_empty() {
+        let unreadable = unreadable_fields(vault.clone(), guest_id(guest.clone()), state_type(state_value.clone(), "installationId"), fields_object(versions))
+        if !unreadable.is_empty() {
+            let kept: Vec<str> = []
+            for field_id in secrets_set { if !unreadable.contains(field_id.clone()) { kept.push(field_id.clone()) } }
+            projected = ocext.assign(projected, "secretsSet", ocext.string_list(kept))
+            if include_storage { projected = ocext.assign(projected, "unreadableSecrets", ocext.string_list(unreadable)) }
+        }
+    }
+    .Ok(projected)
+}
+
+priv fn vault_for(file: str, vault: Option<Vault>) -> Vault needs { std.sys.Fs, std.sys.Env, Tool } {
+    if vault is .Some(actual) { return actual.clone() }
+    let data_dir = ocext.folder_of(node_resolve(file))
+    create_vault(VaultOptions { data_dir: data_dir })
+}
+
+pub fn read_options(guest: std.json.Value, file: str, vault: Option<Vault> = .None, include_storage: bool = false) -> Result<std.json.Value, str> needs { std.sys.Fs, std.sys.Env, Tool } {
+    let actual = vault_for(file.clone(), vault)
+    let store = read_store(file)?
+    project_options(guest, store, actual, include_storage)
+}
+
+pub fn secret_options(guest: std.json.Value, plugin_directory: str, file: str, vault: Option<Vault> = .None) -> Result<SecretOptions, str> needs { std.sys.Fs, std.sys.Env, Tool } {
+    let empty = std.json.object().finish()
+    if declared_secret_ids(guest.clone()).is_empty() { return .Ok(SecretOptions { markers: empty, binding: .None }) }
+    let store = read_store(file.clone())?
+    let .Some(state) = active_state_for(store.clone(), guest.clone()) else {
+        return .Ok(SecretOptions { markers: empty, binding: .None })
+    }
+    let fields = stored_secret_fields(store, guest.clone())
+    if fields.is_empty() { return .Ok(SecretOptions { markers: empty, binding: .None }) }
+    let actual = vault_for(file, vault)
+    let binding = Binding {
+        directory: node_resolve(plugin_directory),
+        guest_id: guest_id(guest.clone()),
+        installation_id: state_type(state.clone(), "installationId"),
+        fields: fields_object(fields.clone()),
+    }
+    let markers = std.json.object()
+    for (field_id, version) in fields {
+        if accepts_version(actual.clone(), version) { markers.push(field_id, create_marker()) }
+    }
+    .Ok(SecretOptions { markers: markers.finish(), binding: .Some(binding) })
+}
+
+// The old rememberGuestPluginSecretKeys wrote to a Map in memory. The caller owns
+// that map (plugin package -> keys in insertion order) and merges through this.
+pub fn merge_secret_keys(remembered: Vec<str>, keys: Vec<str>) -> Vec<str> {
+    if keys.is_empty() { return remembered.clone() }
+    let out = remembered.clone()
+    for key in keys { if !out.contains(key.clone()) { out.push(key.clone()) } }
+    out
+}
+
+priv fn js_type_name(v: std.json.Value) -> str {
+    if v.is_null() { return "null" }
+    if v.is_bool() { return "boolean" }
+    if v.is_number() { return "number" }
+    if v.is_str() { return "string" }
+    if v.is_array() { return "array" }
+    "object"
+}
+
+priv fn payload_object(update: std.json.Value) -> Result<std.json.Value, str> {
+    let value = dedupe_json(update)
+    if !value.is_object() { return .Err("Invalid input: expected object, received ${js_type_name(value)}") }
+    let options_value = std.json.object().finish()
+    let unset_value: Vec<str> = []
+    let replace_value = false
+    if occonfig.has(value.clone(), "options") {
+        let raw = occonfig.field(value.clone(), "options")
+        if !raw.is_object() { return .Err("Invalid input: expected record, received ${js_type_name(raw)}") }
+        let names = ocext.names(raw.clone())
+        for key in names.clone() {
+            if !valid_option_key(key.clone()) { return .Err("Invalid key in record") }
+            let item = ocext.field(raw.clone(), key.clone())
+            if !is_option_value(item.clone()) { return .Err("Invalid input") }
+        }
+        if names.len() > 32 { return .Err("Plugin options hold at most 32 fields.") }
+        let canonical = std.json.object()
+        for key in names { canonical.push(key.clone(), plain_value(occonfig.field(raw.clone(), key))) }
+        let finished = canonical.finish()
+        if plain_value(finished.clone()).encode().len() > 65536 { return .Err("Plugin options exceed 64 KiB.") }
+        options_value = finished
+    }
+    if occonfig.has(value.clone(), "unset") {
+        let raw = occonfig.field(value.clone(), "unset")
+        if !raw.is_array() { return .Err("Invalid input: expected array, received ${js_type_name(raw)}") }
+        for i in 0..raw.len() {
+            let item = raw.at(i) ?? .Null
+            let .Some(entry) = item.as_str() else { return .Err("Invalid input: expected string, received ${js_type_name(item)}") }
+            if !valid_option_key(entry.clone()) { return .Err("option key is invalid.") }
+            unset_value.push(entry.clone())
+        }
+        if unset_value.len() > 32 { return .Err("Too big: expected array to have <=32 items") }
+    }
+    if occonfig.has(value.clone(), "replace") {
+        let raw = occonfig.field(value.clone(), "replace")
+        let .Some(flag) = raw.as_bool() else { return .Err("Invalid input: expected boolean, received ${js_type_name(raw)}") }
+        replace_value = flag
+    }
+    let unknown: Vec<str> = []
+    for key in ocext.names(value.clone()) {
+        if key != "options" && key != "unset" && key != "replace" { unknown.push(key.clone()) }
+    }
+    if unknown.len() == 1 { return .Err("Unrecognized key: \"${unknown[0]}\"") }
+    if unknown.len() > 1 {
+        let quoted: Vec<str> = []
+        for key in unknown { quoted.push("\"${key}\"") }
+        return .Err("Unrecognized keys: ${std.text.join(quoted, ", ")}")
+    }
+    let out = std.json.object()
+    out.push("options", options_value)
+    out.push("unset", ocext.string_list(unset_value))
+    out.push("replace", .Bool(replace_value))
+    .Ok(out.finish())
+}
+
+priv fn validate_update_fields(input: std.json.Value, fields: Vec<std.json.Value>) -> Option<str> {
+    let options = ocext.field(input.clone(), "options")
+    for key in ocext.names(options.clone()) {
+        if field_by_id(fields.clone(), key.clone()).is_none() { return .Some("Option \"$key\" is not declared by this extension.") }
+    }
+    for key in ocext.strings(occonfig.field(input.clone(), "unset")) {
+        if field_by_id(fields.clone(), key.clone()).is_none() { return .Some("Option \"$key\" is not declared by this extension.") }
+    }
+    for key in ocext.names(options.clone()) {
+        let .Some(field) = field_by_id(fields.clone(), key.clone()) else { continue }
+        if field_value_error(field, occonfig.field(options.clone(), key)) is .Some(error) { return .Some(error.clone()) }
+    }
+    .None
+}
+
+priv fn upsert_action(actions: Vec<SecretAction>, field_id: str, delete: bool, value: str) -> Vec<SecretAction> {
+    let out: Vec<SecretAction> = []
+    let found = false
+    for action in actions {
+        if action.field_id == field_id {
+            out.push(SecretAction { field_id: field_id.clone(), delete: delete, value: value.clone() })
+            found = true
+        } else { out.push(action.clone()) }
+    }
+    if !found { out.push(SecretAction { field_id: field_id.clone(), delete: delete, value: value.clone() }) }
+    out
+}
+
+priv fn secret_actions_from_input(input: std.json.Value, secret_ids: Vec<str>) -> Vec<SecretAction> {
+    let actions: Vec<SecretAction> = []
+    for key in ocext.strings(occonfig.field(input.clone(), "unset")) {
+        if secret_ids.contains(key.clone()) { actions = upsert_action(actions, key, true, "") }
+    }
+    let options = ocext.field(input, "options")
+    for key in ocext.names(options.clone()) {
+        if !secret_ids.contains(key.clone()) { continue }
+        let .Some(value) = occonfig.field(options.clone(), key.clone()).as_str() else { continue }
+        if value.is_empty() { actions = upsert_action(actions, key, true, "") }
+        else { actions = upsert_action(actions, key, false, value) }
+    }
+    actions
+}
+
+priv fn count_secret_writes(actions: Vec<SecretAction>) -> u64 {
+    let count: u64 = 0
+    for action in actions { if !action.delete { count += 1 } }
+    count
+}
+
+priv fn active_fields_with_cleanup(store: std.json.Value, guest: std.json.Value, installation_id: Option<str>) -> ActiveFields {
+    let secrets = ocext.section(store, "secrets")
+    let id = guest_id(guest.clone())
+    if !occonfig.has(secrets.clone(), id.clone()) { return ActiveFields { fields: [], cleanup: [] } }
+    let state = occonfig.field(secrets, id)
+    if !state.is_object() { return ActiveFields { fields: [], cleanup: [] } }
+    let state_installation = state_type(state.clone(), "installationId")
+    if installation_id is .Some(wanted) && state_installation != wanted {
+        let cleanup: Vec<PendingDeletion> = []
+        for (field_id, version) in state_fields(state) {
+            cleanup.push(PendingDeletion { guest_id: guest_id(guest.clone()), installation_id: state_installation.clone(), field_id: field_id.clone(), version: version.clone() })
+        }
+        return ActiveFields { fields: [], cleanup: cleanup }
+    }
+    let declared = declared_secret_ids(guest.clone())
+    let fields: Vec<(str, str)> = []
+    let cleanup: Vec<PendingDeletion> = []
+    for (field_id, version) in state_fields(state) {
+        if declared.contains(field_id.clone()) { fields.push((field_id.clone(), version.clone())) }
+        else {
+            cleanup.push(PendingDeletion { guest_id: guest_id(guest.clone()), installation_id: state_installation.clone(), field_id: field_id.clone(), version: version.clone() })
+        }
+    }
+    ActiveFields { fields: fields, cleanup: cleanup }
+}
+
+priv fn attempt_pending_deletions(vault: Vault, pending: Vec<PendingDeletion>) -> AttemptResult needs { std.sys.Fs, Tool } {
+    let remaining: Vec<PendingDeletion> = []
+    let failures: Vec<(str, str, str)> = []
+    if !vault.available { return AttemptResult { remaining: dedupe_pending(pending), failures: failures } }
+    for entry in dedupe_pending(pending) {
+        if !accepts_version(vault.clone(), entry.version.clone()) {
+            remaining.push(entry.clone())
+            continue
+        }
+        let key = PluginSecretKey { guest_id: entry.guest_id.clone(), installation_id: entry.installation_id.clone(), field_id: entry.field_id.clone(), version: entry.version.clone() }
+        match vault_delete(vault.clone(), key) {
+            .Ok(_) => (),
+            .Err(failure) => {
+                remaining.push(entry.clone())
+                failures.push((entry.guest_id.clone(), entry.field_id.clone(), failure.message.clone()))
+            },
+        }
+    }
+    AttemptResult { remaining: remaining, failures: failures }
+}
+
+priv fn log_pending_failures(failures: Vec<(str, str, str)>) needs { ocext.Host } {
+    if failures.is_empty() { return }
+    let details: Vec<str> = []
+    for (guest_id_value, field_id_value, message) in failures.clone() {
+        details.push("${guest_id_value}/${field_id_value}: ${message}")
+    }
+    ocext.Host.warn("[guests] Could not clean up ${failures.len()} pending OpenCode plugin secret(s): ${std.text.join(details, "; ")}")
+}
+
+priv fn flush_pending_locked(store: std.json.Value, file: str, vault: Vault, log_failures: bool) -> Result<std.json.Value, str>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    let pending = store_pending(store.clone())
+    if !vault.available || pending.is_empty() { return .Ok(store.clone()) }
+    let attempt = attempt_pending_deletions(vault, pending.clone())
+    if log_failures { log_pending_failures(attempt.failures) }
+    if attempt.remaining.len() == pending.len() { return .Ok(store.clone()) }
+    let next = replace_store_pending(store, attempt.remaining)
+    write_store_locked(file, next.clone())?
+    .Ok(next)
+}
+
+priv fn cleanup_after_commit(store: std.json.Value, file: str, vault: Vault) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    if !vault.available || store_pending(store.clone()).is_empty() { return store.clone() }
+    match flush_pending_locked(store.clone(), file, vault, true) {
+        .Ok(next) => next,
+        .Err(message) => {
+            ocext.Host.warn("[guests] Could not finish OpenCode plugin secret cleanup: ${message}")
+            store.clone()
+        },
+    }
+}
+
+priv fn cleanup_staged_intents(store: std.json.Value, file: str, vault: Vault, staged: Vec<PendingDeletion>) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    if !vault.available || staged.is_empty() { return store.clone() }
+    let attempt = attempt_pending_deletions(vault, staged.clone())
+    log_pending_failures(attempt.failures)
+    let remaining_keys: Vec<str> = []
+    for row in attempt.remaining.clone() { remaining_keys.push(pending_key(row)) }
+    let staged_keys: Vec<str> = []
+    for row in staged.clone() { staged_keys.push(pending_key(row)) }
+    let current = store_pending(store.clone())
+    let next_pending: Vec<PendingDeletion> = []
+    for row in current.clone() {
+        let key = pending_key(row.clone())
+        if !staged_keys.contains(key.clone()) || remaining_keys.contains(key) { next_pending.push(row.clone()) }
+    }
+    if next_pending.len() == current.len() { return store.clone() }
+    let next = replace_store_pending(store.clone(), next_pending)
+    match write_store_locked(file, next.clone()) {
+        .Ok(_) => next,
+        .Err(message) => {
+            ocext.Host.warn("[guests] Could not clean up staged OpenCode plugin secrets: ${message}")
+            store.clone()
+        },
+    }
+}
+
+pub fn flush_deletions(file: str, vault: Option<Vault> = .None) -> Result<(), str>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    let actual = vault_for(file.clone(), vault)
+    if !actual.available { return .Ok(()) }
+    let initial = read_store(file.clone())?
+    if store_pending(initial).is_empty() { return .Ok(()) }
+    let token = take_store_lock(file.clone())?
+    let result = try_flush_deletions(file.clone(), actual)
+    release_store_lock(file, token)
+    result
+}
+
+priv fn try_flush_deletions(file: str, vault: Vault) -> Result<(), str>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    let store = read_store(file.clone())?
+    if store_pending(store.clone()).is_empty() { return .Ok(()) }
+    let _ = flush_pending_locked(store, file, vault, true)?
+    .Ok(())
+}
+
+pub fn update_options(guest: std.json.Value, update: std.json.Value, file: str, vault: Option<Vault> = .None, include_storage: bool = false, supports_secrets: bool = true) -> Result<UpdateResult, str>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    let input = match payload_object(update) {
+        .Ok(value) => value,
+        .Err(message) => return .Ok(UpdateResult.Failed { error: "invalid-options", message: message }),
+    }
+    let fields = option_fields(guest.clone())
+    if validate_update_fields(input.clone(), fields.clone()) is .Some(message) {
+        return .Ok(UpdateResult.Failed { error: "invalid-options", message: message.clone() })
+    }
+    let secret_ids = declared_secret_ids(guest.clone())
+    let actions = secret_actions_from_input(input.clone(), secret_ids.clone())
+    let writes = count_secret_writes(actions.clone())
+    let actual = vault_for(file.clone(), vault)
+    if writes > 0 && !supports_secrets {
+        return .Ok(UpdateResult.Failed { error: "vault-unavailable", message: "Plugin secrets require the bundled OpenCode server." })
+    }
+    if writes > 0 && !actual.available {
+        return .Ok(UpdateResult.Failed { error: "vault-unavailable", message: "Protected secret storage is not available on this server." })
+    }
+    let token = take_store_lock(file.clone())?
+    let result = update_locked(guest, input, file.clone(), actual, include_storage, actions, fields, secret_ids, writes)
+    release_store_lock(file, token)
+    result
+}
+
+priv fn update_locked(guest: std.json.Value, input: std.json.Value, file: str, vault: Vault, include_storage: bool,
+    actions: Vec<SecretAction>, fields: Vec<std.json.Value>, secret_ids: Vec<str>, writes: u64) -> Result<UpdateResult, str>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    let store = read_store(file.clone())?
+    let id = guest_id(guest.clone())
+    let guests = ocext.section(store.clone(), "guests")
+    let current = if occonfig.has(guests.clone(), id.clone()) { occonfig.field(guests, id.clone()) } else { std.json.object().finish() }
+    let replace = occonfig.field(input.clone(), "replace").as_bool() == .Some(true)
+    let next_options = std.json.object().finish()
+    for key in ocext.names(current.clone()) {
+        if field_by_id(fields.clone(), key.clone()).is_some() && !secret_ids.contains(key.clone()) && !replace {
+            next_options = occonfig.assign(next_options, key.clone(), occonfig.field(current.clone(), key))
+        }
+    }
+    for key in ocext.strings(occonfig.field(input.clone(), "unset")) {
+        next_options = occonfig.without(next_options, key)
+    }
+    let options_input = occonfig.field(input.clone(), "options")
+    for key in ocext.names(options_input.clone()) {
+        if !secret_ids.contains(key.clone()) {
+            next_options = occonfig.assign(next_options, key.clone(), plain_value(occonfig.field(options_input.clone(), key)))
+        }
+    }
+    if !is_options_object(next_options.clone()) || !is_options_object(effective_options(guest.clone(), next_options.clone())) {
+        return .Ok(UpdateResult.Failed { error: "invalid-options", message: "Plugin options exceed 32 keys or 65536 bytes." })
+    }
+    let provided = provided_installation(guest.clone())
+    let secrets = ocext.section(store.clone(), "secrets")
+    let previous_state: Option<std.json.Value> = if occonfig.has(secrets.clone(), id.clone()) { .Some(occonfig.field(secrets, id.clone())) } else { .None }
+    let installation: Option<str> = .None
+    if provided is .Some(value) { installation = .Some(value.clone()) }
+    else if previous_state is .Some(state) { installation = .Some(state_type(state.clone(), "installationId")) }
+    else if writes > 0 {
+        let uuid = ocext.new_uuid() ?? return .Err("Could not create installation identity")
+        installation = .Some("inst-$uuid")
+    }
+    let active = active_fields_with_cleanup(store.clone(), guest.clone(), installation.clone())
+    if writes > 0 && secret_storage(vault.clone(), active.fields.clone()) == "locked" {
+        return .Ok(UpdateResult.Failed { error: "vault-unavailable", message: "Restore the original plugin secret storage before replacing secrets." })
+    }
+    let next_fields = active.fields.clone()
+    let pending = dedupe_pending(append_pending(store_pending(store.clone()), active.cleanup.clone()))
+    let staged: Vec<StagedWrite> = []
+    for action in actions.clone() {
+        let current_version = field_get(next_fields.clone(), action.field_id.clone())
+        if action.delete {
+            if current_version is .Some(version) && installation is .Some(inst) {
+                let extra: Vec<PendingDeletion> = [PendingDeletion { guest_id: id.clone(), installation_id: inst.clone(), field_id: action.field_id.clone(), version: version.clone() }]
+                pending = dedupe_pending(append_pending(pending, extra))
+            }
+            next_fields = field_delete(next_fields, action.field_id.clone())
+        } else {
+            let uuid = ocext.new_uuid() ?? return .Err("Could not create plugin secret version")
+            let version = "${vault.version_prefix}${uuid}"
+            staged.push(StagedWrite { field_id: action.field_id.clone(), version: version.clone(), value: action.value.clone() })
+            if current_version is .Some(old_version) && installation is .Some(inst) {
+                let extra: Vec<PendingDeletion> = [PendingDeletion { guest_id: id.clone(), installation_id: inst.clone(), field_id: action.field_id.clone(), version: old_version.clone() }]
+                pending = dedupe_pending(append_pending(pending, extra))
+            }
+            next_fields = field_set(next_fields, action.field_id.clone(), version)
+        }
+    }
+    if !staged.is_empty() && installation is .Some(inst) {
+        let staged_pending: Vec<PendingDeletion> = []
+        for write in staged.clone() {
+            staged_pending.push(PendingDeletion { guest_id: id.clone(), installation_id: inst.clone(), field_id: write.field_id.clone(), version: write.version.clone() })
+        }
+        let intent_pending = dedupe_pending(append_pending(store_pending(store.clone()), staged_pending.clone()))
+        let intent_store = replace_store_pending(store.clone(), intent_pending)
+        write_store_locked(file.clone(), intent_store.clone())?
+        let failed: Option<str> = .None
+        for write in staged.clone() {
+            let key = PluginSecretKey { guest_id: id.clone(), installation_id: inst.clone(), field_id: write.field_id.clone(), version: write.version.clone() }
+            match vault_set(vault.clone(), key, write.value.clone()) {
+                .Ok(_) => (),
+                .Err(failure) => {
+                    failed = .Some(failure.message)
+                    break
+                },
+            }
+        }
+        if failed is .Some(message) {
+            let _ = cleanup_staged_intents(intent_store, file.clone(), vault.clone(), staged_pending)
+            return .Ok(UpdateResult.Failed { error: "vault-unavailable", message: message.clone() })
+        }
+    }
+    let active_keys: Vec<str> = []
+    for (field_id, version) in next_fields.clone() { active_keys.push("${field_id}\0${version}") }
+    let filtered: Vec<PendingDeletion> = []
+    for entry in pending.clone() {
+        let drop = entry.guest_id == id && installation is .Some(inst) && entry.installation_id == inst && active_keys.contains("${entry.field_id}\0${entry.version}")
+        if !drop { filtered.push(entry.clone()) }
+    }
+    let final_pending = dedupe_pending(filtered)
+    let next_secrets = ocext.section(store.clone(), "secrets")
+    let final_secrets = if installation is .Some(inst) && !next_fields.is_empty() {
+        let state = std.json.object()
+        state.push("installationId", .Str(inst.clone()))
+        state.push("fields", fields_object(next_fields.clone()))
+        occonfig.assign(next_secrets, id.clone(), state.finish())
+    } else {
+        occonfig.without(next_secrets, id.clone())
+    }
+    let final_guests = if ocext.names(next_options.clone()).is_empty() {
+        occonfig.without(guests, id.clone())
+    } else {
+        occonfig.assign(guests, id.clone(), next_options)
+    }
+    let next_store = std.json.object()
+    next_store.push("guests", final_guests)
+    next_store.push("secrets", final_secrets)
+    next_store.push("pendingSecretDeletions", pending_list_value(final_pending))
+    let built = next_store.finish()
+    write_store_locked(file.clone(), built.clone())?
+    let cleaned = cleanup_after_commit(built, file, vault.clone())
+    let projected = project_options(guest, cleaned, vault, include_storage)?
+    .Ok(UpdateResult.Ok { projected: projected })
+}
+
+priv fn append_pending(base: Vec<PendingDeletion>, extra: Vec<PendingDeletion>) -> Vec<PendingDeletion> {
+    let out = base.clone()
+    for row in extra { out.push(row.clone()) }
+    out
+}
+
+priv fn same_pending(a: Vec<PendingDeletion>, b: Vec<PendingDeletion>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if pending_key(a[i].clone()) != pending_key(b[i].clone()) { return false } }
+    true
+}
+
+priv fn is_options_object(v: std.json.Value) -> bool {
+    if !v.is_object() { return false }
+    let names = ocext.names(v.clone())
+    if names.len() > 32 { return false }
+    for key in names {
+        if !valid_option_key(key.clone()) { return false }
+        if !is_option_value(occonfig.field(v.clone(), key)) { return false }
+    }
+    plain_value(v).encode().len() <= 65536
+}
+
+pub fn forget_options(id: str, file: str, vault: Option<Vault> = .None) -> bool
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    let actual = vault_for(file.clone(), vault)
+    let token = match take_store_lock(file.clone()) { .Ok(t) => t, .Err(_) => return false }
+    let ok = forget_locked(id, file.clone(), actual)
+    release_store_lock(file, token)
+    ok
+}
+
+priv fn forget_locked(id: str, file: str, vault: Vault) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Tool, ocext.Host } {
+    let .Ok(store) = read_store(file.clone()) else { return false }
+    let secrets = ocext.section(store.clone(), "secrets")
+    let state: Option<std.json.Value> = if occonfig.has(secrets.clone(), id.clone()) { .Some(occonfig.field(secrets.clone(), id.clone())) } else { .None }
+    let next_secrets = occonfig.without(secrets, id.clone())
+    let old_pending = store_pending(store.clone())
+    let pending = dedupe_pending(old_pending.clone())
+    if state is .Some(state_value) {
+        let extra: Vec<PendingDeletion> = []
+        for (field_id, version) in state_fields(state_value.clone()) {
+            extra.push(PendingDeletion { guest_id: id.clone(), installation_id: state_type(state_value.clone(), "installationId"), field_id: field_id.clone(), version: version.clone() })
+        }
+        pending = dedupe_pending(append_pending(pending, extra))
+    }
+    let legacy = node_join(node_join(node_dirname(file.clone()), "guest-plugin-secrets"), id.clone())
+    std.sys.Fs.remove_tree(legacy) catch {
+        std.sys.IoError { kind: .NotFound, .. } => (),
+        std.sys.IoError { .. } => return false,
+    }
+    let guests = ocext.section(store.clone(), "guests")
+    let next_guests = occonfig.without(guests.clone(), id.clone())
+    let pending_same = same_pending(pending.clone(), old_pending.clone())
+    let changed = occonfig.has(guests, id.clone()) || state.is_some() || !pending_same
+    if changed {
+        let next = std.json.object()
+        next.push("guests", next_guests.clone())
+        next.push("secrets", next_secrets.clone())
+        next.push("pendingSecretDeletions", pending_list_value(pending.clone()))
+        if write_store_locked(file.clone(), next.finish()).is_err() { return false }
+    }
+    if vault.available && !pending.is_empty() {
+        let cleanup_store = std.json.object()
+        cleanup_store.push("guests", next_guests.clone())
+        cleanup_store.push("secrets", next_secrets.clone())
+        cleanup_store.push("pendingSecretDeletions", pending_list_value(pending.clone()))
+        let _ = cleanup_after_commit(cleanup_store.finish(), file.clone(), vault)
+    }
+    let data_dir = ocext.folder_of(node_resolve(file))
+    let bindings = read_bindings(data_dir.clone())
+    let remaining: Vec<Binding> = []
+    for binding in bindings.clone() { if binding.guest_id != id { remaining.push(binding.clone()) } }
+    if remaining.len() != bindings.len() {
+        if write_bindings(data_dir, remaining).is_err() { return false }
+    }
+    true
+}

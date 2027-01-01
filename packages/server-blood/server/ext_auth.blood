@@ -19,31 +19,72 @@ priv fn ext_job(id: u64) -> Option<Vec<u8>> needs { FetchNative, std.sys.Clock }
     .Some(std.bytes.Bytes.into_vec(move bytes))
 }
 
-priv fn ext_send(config: Access, ask: ocextauth.Ask) -> Result<ocextauth.Got, str> needs { FetchNative, std.sys.Clock, std.sys.Fs, occapabilities.Idna } {
+priv struct ExtFetch {
+    url: str, method: str = "GET", headers: Vec<(str, str)> = [], body: Option<Vec<u8>> = .None,
+    timeout_ms: u64, limit: u64, follow: bool = false, proxy: str = "",
+}
+
+// Error "timeout", "too-large", "cancelled" or "failed". `gone` says that nobody waits for the answer any more.
+priv fn ext_fetch(ask: ExtFetch, gone: () -> bool) -> Result<ocextauth.Got, str> needs { FetchNative, std.sys.Clock } {
     let request = std.json.object()
     request.push("url", .Str(ask.url.clone()))
     request.push("method", .Str(ask.method.clone()))
     let headers: Vec<std.json.Value> = []
     for (name, value) in ask.headers { headers.push(ocext.list([.Str(name.clone()), .Str(value.clone())])) }
     request.push("headers", ocext.list(headers))
-    if ask.body is .Some(body) { request.push("body", .Str(body.clone())) }
+    request.push("has_body", .Bool(ask.body.is_some()))
     request.push("timeout_ms", std.json.Value.from_u64(ask.timeout_ms))
-    request.push("limit", std.json.Value.from_u64(ask.max_bytes))
+    request.push("limit", std.json.Value.from_u64(ask.limit))
     request.push("follow", .Bool(ask.follow))
-    request.push("proxy", .Str(outbound_proxy_raw(config, ask.url)))
-    let raw = request.finish().encode()
-    let .Some(bytes) = ext_job(FetchNative.outside(std.bytes.of_str(raw))) else { return .Err("failed") }
-    let reply = std.json.Value.parse_bytes(bytes.view_of()) ?? return .Err("failed")
-    let wrong = ocext.text(reply, "error")
+    request.push("proxy", .Str(ask.proxy.clone()))
+    let frame = ext_frame_bytes(request.finish().encode())
+    if ask.body is .Some(sent) { frame.push_bytes(sent.view_of()) }
+    let id = FetchNative.outside(frame.view_of())
+    let size = FetchNative.models_state(id)
+    let left = false
+    while size == 0 {
+        if !left && gone() { left = true; FetchNative.outside_cancel(id) }
+        std.sys.Clock.sleep(NATIVE_WAIT)
+        size = FetchNative.models_state(id)
+    }
+    if size < 0 { return .Err("failed") }
+    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+    FetchNative.models_read(id, mut bytes.slice_mut(0, size.to_u64()))
+    if left { return .Err("cancelled") }
+    let .Some((head, at)) = ext_frame_head(bytes.view_of()) else { return .Err("failed") }
+    let wrong = ocext.text(head, "error")
     if !wrong.is_empty() { return .Err(wrong) }
     let rows: Vec<(str, str)> = []
-    for pair in ocext.items(ocext.field(reply, "headers")) {
+    for pair in ocext.items(ocext.field(head, "headers")) {
         let parts = ocext.strings(pair)
         if parts.len() == 2 { rows.push((parts[0].clone(), parts[1].clone())) }
     }
-    let encoded = ocext.text(reply, "body")
-    let body: Vec<u8> = if encoded.is_empty() { [] } else { std.enc.base64_decode_vec(encoded, .Standard) ?? return .Err("failed") }
-    .Ok(ocextauth.Got { status: (ocext.field(reply, "status").as_u64() ?? 0).to_u16(), headers: rows, body })
+    .Ok(ocextauth.Got { status: (ocext.field(head, "status").as_u64() ?? 0).to_u16(), headers: rows, body: bytes.view_of()[at..size.to_u64()].to_vec() })
+}
+
+priv fn ext_bytes(text: str) -> Vec<u8> { std.bytes.of_str(text).view_of().to_vec() }
+
+// A JSON head with its size before it in four bytes, the largest first.
+priv fn ext_frame_bytes(head: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for shift in [24u64, 16, 8, 0] { out.push_byte(((head.len() >> shift) & 255).to_u8()) }
+    out.push_bytes(std.bytes.of_str(head).view_of())
+    out
+}
+
+// The head and where the bytes after it begin.
+priv fn ext_frame_head(frame: [u8]) -> Option<(std.json.Value, u64)> {
+    if frame.len() < 4 { return .None }
+    let size: u64 = 0
+    for i in 0..4 { size = size * 256 + frame[i].to_u64() }
+    if size > frame.len() - 4 { return .None }
+    .Some((std.json.Value.parse_bytes(frame[4..4 + size]) ?? return .None, 4 + size))
+}
+
+priv fn ext_send(config: Access, ask: ocextauth.Ask) -> Result<ocextauth.Got, str> needs { FetchNative, std.sys.Clock, std.sys.Fs, occapabilities.Idna } {
+    let body: Option<Vec<u8>> = if ask.body is .Some(text) { .Some(ext_bytes(text)) } else { .None }
+    ext_fetch(ExtFetch { url: ask.url.clone(), method: ask.method.clone(), headers: ask.headers.clone(), body, timeout_ms: ask.timeout_ms,
+        limit: ask.max_bytes, follow: ask.follow, proxy: outbound_proxy_raw(config, ask.url) }) { false }
 }
 
 // The account of the server itself. Only Linear lends one to extensions.

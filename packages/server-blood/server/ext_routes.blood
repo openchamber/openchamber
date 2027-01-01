@@ -77,6 +77,7 @@ priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, p
             351 => ext_capabilities(config, pages, id, body),
             352 | 354 => ext_switch(config, pages, id, body, meta.route_id == 354),
             353 => ext_save_folders(config, pages, id, body),
+            365 | 366 | 375 | 376 | 380 => ext_service_route(req, meta, config, pages, env, id, body),
             355 => turn.with { mut _held => ext_storage(req, config, pages, id) },
             _ => problem(404, "Not found"),
         }

@@ -1,6 +1,6 @@
 namespace ocextauth
 
-priv fn is_guest_request_path(value: str) -> bool {
+pub fn is_guest_request_path(value: str) -> bool {
     if !value.starts_with("/") || value.contains("\0") || value.contains("\\") || value.contains("://") {
         return false
     }
@@ -23,7 +23,7 @@ priv fn send_raw(
     Wire.send(Ask { method, url, headers, body, timeout_ms, max_bytes, follow })
 }
 
-priv fn join_guest_request_url(api_origin: str, path: str, query: std.json.Value) -> Option<str> {
+pub fn join_guest_request_url(api_origin: str, path: str, query: std.json.Value) -> Option<str> {
     if !is_guest_request_path(path) { return .None }
     let resolved: std.url.Url = std.url.resolve("${api_origin}/", path) catch {
         std.Malformed { .. } => return .None,
@@ -93,14 +93,14 @@ priv fn read_capped_body(got: Got) -> str fails { Fault } {
     std.text.from_utf8_lossy(got.body.view_of())
 }
 
-priv struct RequestInput {
+pub struct RequestInput {
     pub method: str,
     pub path: str,
     pub query: std.json.Value,
     pub body: Option<str>,
 }
 
-priv fn parse_request_body(body: std.json.Value) -> Option<RequestInput> {
+pub fn parse_request_body(body: std.json.Value) -> Option<RequestInput> {
     if !body.is_object() || !occonfig.has(body, "method") || !occonfig.has(body, "path") { return .None }
     let method_item = occonfig.field(body, "method")
     let .Some(method) = method_item.as_str() else { return .None }

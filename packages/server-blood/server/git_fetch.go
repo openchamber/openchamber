@@ -955,6 +955,8 @@ type modelsJob struct {
 	done chan struct{}
 	body []byte
 	code int64
+	// Only a request that its caller may give up has one.
+	cancel context.CancelFunc
 }
 
 // Guest archives use the same bounded job protocol as model metadata, but
@@ -1048,7 +1050,7 @@ type outsideRequest struct {
 	URL       string      `json:"url"`
 	Method    string      `json:"method"`
 	Headers   [][2]string `json:"headers"`
-	Body      *string     `json:"body"`
+	HasBody   bool        `json:"has_body"`
 	TimeoutMS uint64      `json:"timeout_ms"`
 	Limit     int64       `json:"limit"`
 	Follow    bool        `json:"follow"`
@@ -1058,7 +1060,6 @@ type outsideRequest struct {
 type outsideReply struct {
 	Status  int         `json:"status"`
 	Headers [][2]string `json:"headers"`
-	Body    []byte      `json:"body"`
 	Error   string      `json:"error,omitempty"`
 }
 
@@ -1067,35 +1068,53 @@ type outsideReply struct {
 //
 //export ocfetch_outside
 func ocfetch_outside(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
-	job, raw := &modelsJob{done: make(chan struct{})}, C.GoBytes(input, C.int(n))
+	ctx, cancel := context.WithCancel(modelsLife)
+	job, raw := &modelsJob{done: make(chan struct{}), cancel: cancel}, C.GoBytes(input, C.int(n))
 	go func() {
 		defer close(job.done)
-		var q outsideRequest
+		defer cancel()
 		reply := outsideReply{Error: "failed"}
-		if json.Unmarshal(raw, &q) == nil {
-			reply = outsideFetch(q)
+		var body []byte
+		if size := len(raw); size >= 4 {
+			if head := uint64(binary.BigEndian.Uint32(raw)); head <= uint64(size-4) {
+				var q outsideRequest
+				if json.Unmarshal(raw[4:4+head], &q) == nil {
+					reply, body = outsideFetch(ctx, q, raw[4+head:])
+				}
+			}
 		}
-		job.body, _ = json.Marshal(reply)
+		head, _ := json.Marshal(reply)
+		job.body = append(binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(head)+len(body)), uint32(len(head))), head...)
+		job.body = append(job.body, body...)
 	}()
 	return C.uint64_t(cgo.NewHandle(job))
 }
 
-func outsideFetch(q outsideRequest) outsideReply {
+// Its caller still reads the end of the job, which is now near.
+//
+//export ocfetch_outside_cancel
+func ocfetch_outside_cancel(id C.uint64_t) {
+	if job := cgo.Handle(id).Value().(*modelsJob); job.cancel != nil {
+		job.cancel()
+	}
+}
+
+func outsideFetch(life context.Context, q outsideRequest, sent []byte) (outsideReply, []byte) {
 	failed := outsideReply{Error: "failed"}
 	via, ok := outboundProxyURL(q.Proxy)
 	u, err := url.Parse(q.URL)
 	if !ok || err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" || q.TimeoutMS == 0 {
-		return failed
+		return failed, nil
 	}
-	ctx, cancel := context.WithTimeout(modelsLife, time.Duration(q.TimeoutMS)*time.Millisecond)
+	ctx, cancel := context.WithTimeout(life, time.Duration(q.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	var body io.Reader
-	if q.Body != nil {
-		body = strings.NewReader(*q.Body)
+	if q.HasBody {
+		body = bytes.NewReader(sent)
 	}
 	req, err := http.NewRequestWithContext(ctx, q.Method, u.String(), body)
 	if err != nil {
-		return failed
+		return failed, nil
 	}
 	for name, value := range map[string]string{"Accept": "*/*", "Accept-Language": "*", "Sec-Fetch-Mode": "cors", "User-Agent": "node", "Accept-Encoding": "gzip, deflate"} {
 		req.Header.Set(name, value)
@@ -1118,18 +1137,18 @@ func outsideFetch(q outsideRequest) outsideReply {
 		return nil
 	}}
 	res, err := client.Do(req)
-	late := func() outsideReply {
+	late := func() (outsideReply, []byte) {
 		if ctx.Err() == context.DeadlineExceeded {
-			return outsideReply{Error: "timeout"}
+			return outsideReply{Error: "timeout"}, nil
 		}
-		return failed
+		return failed, nil
 	}
 	if err != nil {
 		return late()
 	}
 	defer res.Body.Close()
 	if res.ContentLength > q.Limit {
-		return outsideReply{Error: "too-large"}
+		return outsideReply{Error: "too-large"}, nil
 	}
 	stream := io.Reader(res.Body)
 	codings := strings.Split(strings.ToLower(res.Header.Get("Content-Encoding")), ",")
@@ -1159,13 +1178,13 @@ func outsideFetch(q outsideRequest) outsideReply {
 		return late()
 	}
 	if int64(len(out)) > q.Limit {
-		return outsideReply{Error: "too-large"}
+		return outsideReply{Error: "too-large"}, nil
 	}
-	reply := outsideReply{Status: res.StatusCode, Body: out}
+	reply := outsideReply{Status: res.StatusCode}
 	for name, values := range res.Header {
 		reply.Headers = append(reply.Headers, [2]string{strings.ToLower(name), strings.Join(values, ", ")})
 	}
-	return reply
+	return reply, out
 }
 
 // Starts a download and returns at once. Ask ocfetch_models_state for its end.

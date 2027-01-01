@@ -32,6 +32,7 @@ priv struct ExtState {
     checks: Map<str, ExtCheck> = Map.new(),
     signins: Vec<ExtSignin> = [],
     held: Vec<str> = [],
+    services: ExtServices = ExtServices {},
 }
 
 // Every ordinary release. A pinned catalogue and a supervised server answer for themselves.
@@ -220,7 +221,10 @@ priv layer ExtHost(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         defer dir.close_quiet()
         source_lock_release(dir, Profile { path: std.path.file_name(path) ?? "", dev: std.num.parse_u64(parts[0]) ?? 0, inode: std.num.parse_u64(parts[1]) ?? 0 })
     }
-    fn stop(_id: str) {}
+    fn stop(id: str) {
+        ext_stop(pages, id)
+        pages.with_mutex { mut p => let _ = p.extensions.services.failures.shift_remove(id) }
+    }
     fn forget_options(_id: str) {}
     fn warn(text: str) { pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(), text, 0, "") } }
     fn git(args: Vec<str>, timeout_ms: u64) -> ocext.Ran {
