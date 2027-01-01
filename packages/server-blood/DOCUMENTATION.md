@@ -243,10 +243,13 @@ so chats, sign-ins and settings are shared with the user's other OpenCode.
 - Each start joins what servers that are gone left in other places into its own
   files, under their lock and before it reads its queue. State that cannot be
   joined stays where it is and the log names it.
-- Squads, workflow runs and triggers, results of other machines, memory
-  dreaming and the Relay connection must happen once. The server with
-  `leader.lock` does them (`leads`). Another one tries the lock every second and
-  goes on when the leader is gone. `leader.wake` calls the leader.
+- Squads, results of other machines, memory dreaming and the Relay connection
+  must happen once. The server with `leader.lock` does them (`leads`). Another
+  one tries the lock every second and goes on when the leader is gone.
+  `leader.wake` calls the leader. Workflow runs, recurring tasks and moves of
+  chats name the process that works on them, and trigger claims are files.
+- A server of a build before places signs no `server.json` and takes no turns,
+  so a start beside it is refused with "Another server already uses".
 - On Linux web takes the same exclusive
   `server.lock` with `/usr/bin/flock` when the file exists. Before first use web publishes
   `run/instances/PID-*` and checks again for the lock. Blood checks those

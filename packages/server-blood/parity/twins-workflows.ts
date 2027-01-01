@@ -32,18 +32,36 @@ log('tick');
 return { ok: true };
 `;
 
+const fromSecond: Scene = {
+  name: 'workflow clock of the second',
+  seed: (place) => seed(place),
+  async play(place, note) {
+    const [first, second] = await both(place);
+    note('ready', [await first.ready(), await second.ready()]);
+    note('workflows on', (await second.ask('PUT', '/api/config/settings', { agentWorkflowToolEnabled: true })).status);
+    const saved = await second.ask('GET', `/api/openchamber/workflows/saved?directory=${encodeURIComponent(place.project)}`);
+    const fingerprint = (saved.body?.workflows ?? []).find((one: any) => one?.name === 'tick')?.fingerprint;
+    note('turned on', (await second.ask('POST', '/api/openchamber/workflows/saved/triggers', { directory: place.project, name: 'tick', enabled: true, fingerprint })).status);
+    note('runs', await until(async () => (await runsOf(second, place)).some((run: any) => run.status === 'completed' || run.state === 'completed'), 100));
+    note('most in a minute', stats(await runsOf(second, place)).most);
+  },
+};
+
+const seed = (place: Place) => {
+  const folder = path.join(place.project, '.openchamber/workflows');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, 'tick.js'), tick);
+  const env = { PATH: '/usr/bin:/bin', HOME: place.home, GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=lab', '-c', 'user.email=lab@example.invalid', ...args], { cwd: place.project, env });
+  git('add', '-A');
+  git('commit', '-qm', 'add tick workflow');
+};
+
 export const workflows: Scene[] = [
+  fromSecond,
   {
     name: 'workflow clock',
-    seed(place) {
-      const folder = path.join(place.project, '.openchamber/workflows');
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(path.join(folder, 'tick.js'), tick);
-      const env = { PATH: '/usr/bin:/bin', HOME: place.home, GIT_CONFIG_NOSYSTEM: '1' };
-      const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=lab', '-c', 'user.email=lab@example.invalid', ...args], { cwd: place.project, env });
-      git('add', '-A');
-      git('commit', '-qm', 'add tick workflow');
-    },
+    seed,
     async play(place, note) {
       const [first, second] = await both(place);
       note('ready', [await first.ready(), await second.ready()]);

@@ -85,7 +85,7 @@ export const scenes: Scene[] = [
       const at = `/api/projects/${encodeURIComponent(place.projectId)}/scheduled-tasks`;
       const task = (name: string) => ({ task: { name, enabled: false, schedule: { kind: 'daily', times: ['03:00'], timezone: 'UTC' }, execution: { prompt: 'Lab', providerID: 'lab', modelID: 'lab' } } });
       const made = await Promise.all(Array.from({ length: 20 }, (_, n) => (n % 2 ? first : second).ask('PUT', at, task(`task ${n}`))));
-      note('tasks wrote', made.map((one) => one.status));
+      note('tasks wrote', made.map((one) => one.status === 200 ? 200 : `${one.status} ${one.body?.error ?? ''}`));
       for (const [name, twin] of [['first', first], ['second', second]] as const) note(`tasks ${name}`, ((await twin.ask('GET', at)).body?.tasks ?? []).length);
     },
   },
