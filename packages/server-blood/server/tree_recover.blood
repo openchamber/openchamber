@@ -55,7 +55,7 @@ priv fn tree_promised(dir: str) -> Option<(str, str)> needs { std.sys.Process, s
     if part.promise.len() != 1 || part.url.len() != 1 || !net_in(["1", "true", "yes", "on"], std.text.ascii_lower_str(part.promise[0])) { return .None }
     let url = part.url[0].clone()
     if url.is_empty() || url != url.trim() || url.starts_with("-") || net_controls(url, true) { return .None }
-    if !std.text.ascii_lower_str(url).starts_with("file://") { let _ = net_discovery(url, true) catch { _ => return .None } }
+    if !std.text.ascii_lower_str(url).starts_with("file://") { let _ = net_discovery(url, true) catch { NetStop { .. } => return .None } }
     .Some((part.name.clone(), url))
 }
 
@@ -106,16 +106,16 @@ priv fn tree_fetch_files(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
     if missing.is_empty() { return true }
     if !tree_promise_safe(dir) { return false }
     let (remote, url) = tree_promised(dir) ?? return false
-    let repo = net_repository(config, dir) catch { _ => return false }
-    net_bound(config, mut repo) catch { _ => return false }
-    let auth = net_authorize(repo, repo.id, repo.revision, repo.config, remote, false) catch { _ => return false }
+    let repo = net_repository(config, dir) catch { NetFault { .. } => return false }
+    net_bound(config, mut repo) catch { NetFault { .. } => return false }
+    let auth = net_authorize(repo, repo.id, repo.revision, repo.config, remote, false) catch { NetFault { .. } => return false }
     if auth.endpoint != url { return false }
     let op = NetOp { id: "git_${net_uuid()}", config: config.clone(), root: dir.clone(), action: "checkout-hydration", repository: repo.id.clone(), binding: repo.revision,
         revision: repo.config.clone(), runtime: tree_runtime_id(config), mode: auth.mode.clone(), credential: auth.credential.clone(),
         part: NetPart { remote, endpoint: url, finger: auth.finger.clone(), transport: repo.transport.clone(), mode: auth.mode.clone(), credential: auth.credential.clone() },
         created: machine_time(), bare: true, objects: missing }
     if !net_room(pages, op) || !net_saved(op) { return false }
-    let done = net_start(pages, op.id) catch { _ => return false }
+    let done = net_start(pages, op.id) catch { NetFault { .. } => return false }
     if done.state != "succeeded" { return false }
     let left = tree_missing(dir) ?? return false
     left.is_empty()

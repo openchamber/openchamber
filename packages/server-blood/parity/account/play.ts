@@ -2,6 +2,7 @@
 // It runs in a network of its own, because the address of the service is fixed.
 //   unshare -rn sh -c 'ip link set lo up; bun account/play.ts <chain> <kind-kind> <old checkout> <blood binary> <out.json>'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { hubIdentity, peerIdentity, startServer, stopAll, type Server } from '../machines/world.ts';
 import { PASSWORD } from '../fixtures.ts';
@@ -46,6 +47,9 @@ const openCode = () => {
 };
 export type Machine = { server: Server; kind: Kind; code: ReturnType<typeof openCode>; events: Json[]; from: number; listening: AbortController };
 
+// The old checkout and this one: a release must not show as a difference.
+const versions = new Set([path.join(process.argv[2] ?? '.', 'package.json'), path.join(import.meta.dir, '../../../../package.json')].filter(existsSync).map((file) => JSON.parse(readFileSync(file, 'utf8')).version as string));
+
 export class Play {
   records: Record[] = [];
   private names = new Map<string, string>();
@@ -73,6 +77,8 @@ export class Play {
       let text = value;
       for (const [own, name] of [[this.a.server.url, '<a>'], [this.b.server.url, '<b>'], [this.a.server.serverId, '<a id>'], [this.b.server.serverId, '<b id>'], [API, '<service>'], [PASSWORD, '<password>']] as const) text = text.replaceAll(own, name);
       if (key === 'notesTodosStore') return text.replace(/local:\w+/, 'local:<store>');
+      text = text.replaceAll(os.hostname(), '<computer>').replace(/(?<=OpenChamber\/)\d+\.\d+\.\d+/g, '<version>');
+      if (/version$/i.test(key) && versions.has(text)) return '<version>';
       return text.replace(/ssh_candidate_\w+/g, 'ssh_candidate_<id>').replace(/SHA256:[\w+/]{43}/g, (found) => this.name('fingerprint', found)).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<now>')
         .replace(/\b1[789]\d{11}\b/g, '<now>').replace(/openchamber-export-\d{4}-\d\d-\d\d/g, 'openchamber-export-<day>')
         // Express prints its own stack there, with paths on the disk.
@@ -133,7 +139,8 @@ export class Play {
     const list = this.service.log.slice(this.seen);
     this.seen = this.service.log.length;
     const shown = new Map<string, Json>();
-    for (const item of list.filter(keep)) {
+    // The phone is played here, and how often it looks for its answer is a matter of speed.
+    for (const item of list.filter((entry) => keep(entry) && !entry.headers['user-agent']?.startsWith('Bun/'))) {
       const name = `${item.who} ${item.method} ${String(this.calm(item.path))} ${item.status}`;
       shown.set(name, this.calm({ headers: item.headers, body: item.body }));
     }
@@ -159,8 +166,9 @@ export class Play {
     const shown: string[] = [];
     // Which kind was on its way when an event left is a matter of milliseconds.
     for (const event of list as any[]) for (const item of [event?.properties?.status, ...Object.values(event?.properties?.status?.namespaces ?? {})] as any[]) if (item && ['syncing', 'idle'].includes(item.state)) { item.state = 'idle or syncing'; if ('lastSyncedAt' in item) item.lastSyncedAt = Date.now(); }
-    // The old server names a waiting device a moment after it first shows it.
-    const named = list.filter((event: any) => !(event?.properties?.accounts ?? []).some((account: any) => account.pendingEnrolments?.some((item: any) => item.deviceName === null)));
+    // The old server names a waiting device a moment after it first shows it. One that
+    // came through an invitation waits only until the same look lets it in.
+    const named = list.filter((event: any) => !(event?.properties?.accounts ?? []).some((account: any) => account.pendingEnrolments?.some((item: any) => item.deviceName === null) || account.invitation && account.pendingEnrolments?.length));
     // The last state may be told again, and whether that is before or after this look is chance.
     const last = this.lastTold.get(at);
     for (const event of named) { const text = JSON.stringify(this.calm(event)); if ((shown.at(-1) ?? last) !== text) shown.push(text); }
@@ -198,6 +206,8 @@ export class Play {
     await Promise.race([at.server.child.exited, Bun.sleep(8000)]);
     at.server.child.kill('SIGKILL');
     await at.server.child.exited;
+    // The server inside its box ends a moment after the box, and another one refuses a folder in use.
+    await Bun.sleep(1000);
     await open(at, kind, this.options, at.server.name, true);
   }
 }

@@ -132,10 +132,10 @@ priv fn review(db: ocorchestrator.Db, s: Scope, v: std.json.Value, io: Request -
         let known = strings(field(state,"ids"))
         let reports = rows(field(state,"reports"))
         for report in rows(field(page,"reports")) {
-            known.push(text(report,"id"))
+            if !known.contains(text(report,"id")) { known.push(text(report,"id")) }
             reports.push(report.clone())
         }
-        if source == "decisions" { for row in rows(field(page,"rows")) { known.push(text(row,"id")) } }
+        if source == "decisions" { for row in rows(field(page,"rows")) { if !known.contains(text(row,"id")) { known.push(text(row,"id")) } } }
         state = put(state,"ids",parsed(std.json.encode(known)))
         state = put(state,"reports",parsed(std.json.encode(reports)))
         state = put(state,"spent",number(spent + units(page.encode())))
@@ -153,8 +153,12 @@ priv fn review(db: ocorchestrator.Db, s: Scope, v: std.json.Value, io: Request -
     let accepted: Vec<std.json.Value> = []
     for entry in rows(list) {
         if !only(entry,"kind action reason check evidenceIds objectiveQuote taskKey feasibilityQuote") { return save_review(io,id,state,invalid) }
-        let item = entry.clone()
-        for key in ["action","reason","check","objectiveQuote","taskKey","feasibilityQuote"] {
+        let item = parsed("{}")
+        for key in ["kind","action","reason","check","evidenceIds","objectiveQuote","taskKey","feasibilityQuote"] {
+            if key == "kind" || key == "evidenceIds" {
+                if has(entry,key) { item = put(item,key,field(entry,key)) }
+                continue
+            }
             if key != "action" && key != "reason" && key != "check" && !has(entry,key) { continue }
             let value = text(entry,key).trim()
             if !valid_text(value,600) { return save_review(io,id,state,invalid) }

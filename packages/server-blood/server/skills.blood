@@ -235,7 +235,7 @@ priv fn skill_request(req: http.Request, config: Access, skills: std.sync.Shared
         } else { .None }
         return skill_reply(occonfig.skill_list_reply(list, occonfig.managed_roots(call.paths), disabled))
     }
-    let reply = occonfig.skill_detail(call.paths, name, skill_known(call, name, true)) catch { _why => return problem(500, "Failed to get skill configuration metadata") }
+    let reply = occonfig.skill_detail(call.paths, name, skill_known(call, name, true)) catch { occonfig.Failure { .. } => return problem(500, "Failed to get skill configuration metadata") }
     skill_reply(move reply)
 }
 

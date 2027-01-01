@@ -1,144 +1,261 @@
 namespace server
 
-// Resolve provider authority again on each read. Only an exact same-origin
-// repository verified against the change request can supply Git objects.
-priv fn contributor_grant(dir: std.os.DirFd, config: Access, source: std.json.Value) -> Option<ScmGrant>
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
-    if config.scm_fixture {
-        return try std.json.decode<ScmGrant>(result_raw(dir,"scm-local-account.json")?)
-    }
-    let c = source.get("context") ?? return .None
-    let project = source.get("project") ?? return .None
-    let binding = ScmBinding { provider: field_text(c,"provider"), instance: field_text(c,"instance"),
-        directory: field_text(c,"directory"), repositoryId: field_text(c,"repositoryId"),
-        primaryRemote: field_text(c,"primaryRemote"), bindingRevision: gl_id(c,"bindingRevision"),
-        accountId: field_text(c,"accountId"), owner: field_text(project,"owner"), repo: field_text(project,"name") }
-    if !scm_project_part(binding.repo) || binding.owner.is_empty() { return .None }
-    for part in binding.owner.split("/") { if !scm_project_part(part) { return .None } }
-    let access = scm_access(dir,config,binding)?
-    let grant = access.grant.clone()
-    grant.projectId = gl_number(field_text(project,"id"))?
-    .Some(grant)
+// Worktrees made from a change request. The service says where the branch is,
+// a saved credential brings its commits, and the checkout remembers whose they are.
+
+priv struct PullPlan {
+    body: std.json.Value
+    pull: octree.Pull
 }
 
-priv fn contributor_live(g: ScmGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
-    if config.scm_fixture { return gl_current(g,dir,config,meta,pages) }
-    let access = scm_access(dir,config,g.binding) ?? return false
-    repo_live(config,meta,pages) && access.grant.credentialRevision == g.credentialRevision &&
-        access.grant.providerUserId == g.providerUserId
+priv fn pull_failed(status: u16, message: str, code: str, remote: str = "") -> http.Response {
+    let out = net_pair("error", message)
+    if !code.is_empty() { out = service_replace(out, "code", .Some(.Str(code.clone()))) }
+    if !remote.is_empty() { out = service_replace(out, "remoteName", .Some(.Str(remote.clone()))) }
+    json(status, out.encode())
 }
 
-priv fn contributor_get(g: ScmGrant, path: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
-    let b = g.binding
-    if config.scm_fixture {
-        if b.provider == "gitlab" { return gl_call(g,path,.Get,.Null,dir,config,meta,pages) }
-        return fr_get(g,path,dir,config,meta,pages)
-    }
-    let access = scm_access(dir,config,b)?
-    if !repo_live(config,meta,pages) || access.grant.credentialRevision != g.credentialRevision ||
-        access.grant.providerUserId != g.providerUserId { return .None }
-    let suffix = if b.provider == "gitlab" { "/api/v4/projects/$path" }
-        else if b.provider == "github" { "/repos/${b.owner}/${b.repo}$path" }
-        else { "/api/v1/repos/${b.owner}/${b.repo}$path" }
-    let req = http.ClientRequest.get("${access.base}$suffix").with_header("Authorization",access.authorization) ?? return .None
-    let res = http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
-        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
-    })) ?? return .None
-    if res.status != 200 || !contributor_live(g,dir,config,meta,pages) { return .None }
-    let doc = std.json.Value.parse_bytes(res.body) ?? return .None
-    if !doc.is_object() || !answer_unique(doc) { return .None }
-    .Some(move doc)
+// Who the change request belongs to is asked of its service every time.
+priv fn pull_source(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, input: std.json.Value) -> std.json.Value
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, http.Client, occapabilities.Idna }
+    fails { ocforge.Fail } {
+    let turn = std.sync.Shared.new_mutex(ForgeTurn {})
+    defer turn.release_mutex()
+    provide { ForgeHost(config, home, pages, turn, so_cli_env()) } { ocforge.change_source(input)? }
 }
 
-priv fn contributor_source(g: ScmGrant, source: std.json.Value, setup: str, dir: std.os.DirFd,
-    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<(std.json.Value,str)>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
-    let b = g.binding
-    let actor = g.providerUserId.split("#")
-    let context = source.get("context") ?? return .None
-    let project = source.get("project") ?? return .None
-    let number = gl_id(source,"number")
-    let sha = std.text.ascii_lower_str(field_text(source,"expectedHeadSha"))
-    if !g.ready || !g.writable || g.credentialRevision == 0 || g.credentialRevision > 9007199254740991 ||
-        g.projectId == 0 || g.projectId > 9007199254740991 || b.bindingRevision == 0 || b.bindingRevision >= 9007199254740991 ||
-        !scm_project_part(b.repo) || b.accountId.is_empty() || b.accountId.len() > 256 ||
-        (b.provider != "gitea" && b.provider != "forgejo" && b.provider != "gitlab" && b.provider != "github") ||
-        actor.len() != 2 || actor[0] != b.instance ||
-        gl_number(actor[1]).is_none() || number == 0 || sha.len() != 40 || !change_sha(sha) ||
-        field_text(project,"id") != "${g.projectId}" || field_text(project,"owner") != b.owner ||
-        field_text(project,"name") != b.repo || field_text(context,"provider") != b.provider ||
-        field_text(context,"instance") != b.instance || field_text(context,"accountId") != b.accountId ||
-        field_text(context,"directory") != b.directory || field_text(context,"repositoryId") != b.repositoryId ||
-        field_text(context,"primaryRemote") != b.primaryRemote || gl_id(context,"bindingRevision") != b.bindingRevision ||
-        !git_current(config) || !contributor_live(g,dir,config,meta,pages) { return .None }
-    for part in b.owner.split("/") { if !scm_project_part(part) { return .None } }
-    let origin = sa_origin(b.provider,b.instance,config.port.to_u64(),config.upstream.to_u64())?
-    let (owner,name,id,endpoint,branch) = if b.provider == "gitlab" {
-        let primary = contributor_get(g,"${g.projectId}",dir,config,meta,pages)?
-        let _ = up_gitlab_project(b,primary)?
-        if gl_id(primary,"id") != g.projectId || field_text(primary,"path_with_namespace") != "${b.owner}/${b.repo}" ||
-            field_text(primary,"http_url_to_repo") != "${b.instance}/${b.owner}/${b.repo}.git" { return .None }
-        let mr = contributor_get(g,"${g.projectId}/merge_requests/$number",dir,config,meta,pages)?
-        let source_id = gl_id(mr,"source_project_id")
-        if gl_id(mr,"iid") != number || gl_id(mr,"target_project_id") != g.projectId ||
-            source_id == 0 || source_id == g.projectId || field_text(mr,"sha") != sha { return .None }
-        let repo = contributor_get(g,"$source_id",dir,config,meta,pages)?
-        if gl_id(repo,"id") != source_id { return .None }
-        let project = std.json.Value.parse(up_gitlab_project(b,repo)?) ?? return .None
-        (field_text(project,"owner"),field_text(project,"name"),source_id,field_text(project,"cloneUrl"),field_text(mr,"source_branch"))
-    } else {
-        if !scm_project_part(b.owner) { return .None }
-        let primary = contributor_get(g,"",dir,config,meta,pages)?
-        let pr = contributor_get(g,"/pulls/$number",dir,config,meta,pages)?
-        let head = pr.get("head") ?? return .None
-        let base = pr.get("base") ?? return .None
-        let repo = head.get("repo") ?? return .None
-        let author = up_related(repo)?
-        let id = gl_id(repo,"id")
-        if b.provider == "github" {
-            if gl_id(base.get("repo") ?? return .None,"id") != g.projectId ||
-                !up_same(up_related(primary)?,b.owner,b.repo) ||
-                !up_on(author.url,origin,std.text.ascii_lower_str("${author.owner}/${author.name}")) { return .None }
-        } else {
-            let _ = fr_project(g,primary)?
-            let _ = up_gitea_project(b,repo)?
-            if gl_id(base,"repo_id") != g.projectId || gl_id(head,"repo_id") != id { return .None }
-        }
-        if gl_id(pr,"number") != number || gl_id(primary,"id") != g.projectId ||
-            id == 0 || id == g.projectId || field_text(head,"sha") != sha ||
-            !field_text(primary,"clone_url").eq_ignore_ascii_case("$origin/${b.owner}/${b.repo}.git") { return .None }
-        (author.owner.clone(),author.name.clone(),id,field_text(repo,"clone_url"),field_text(head,"ref"))
-    }
-    let slug = std.text.ascii_lower_str(owner).replace("/","-")
-    while slug.contains("--") { slug = slug.replace("--","-") }
-    if slug.starts_with("-") { slug = slug[1..].clone() }
-    if slug.ends_with("-") { slug = slug[0..slug.len()-1].clone() }
-    let remote = if slug.is_empty() { "pr-head" } else { "pr-$slug" }
-    if endpoint != "$origin/$owner/$name.git" || (config.scm_fixture && endpoint != config.git_live.url) ||
-        endpoint.eq_ignore_ascii_case("$origin/${b.owner}/${b.repo}.git") || !fetch_endpoint(endpoint) ||
-        !ocgitnet.valid_id(remote) ||
-        !tracking_branch("refs/heads/$branch") || !git_current(config) || !contributor_live(g,dir,config,meta,pages) { return .None }
-    let project_file = "${config.root}/.git/opencode"
-    let project_id = if repo_missing(project_file) { b.repositoryId.clone() } else { repo_text(project_file)?.trim() }
-    let fork = std.json.object()
-    fork.push("kind",.Str("contributor-fork"))
-    fork.push("remoteName",.Str(remote))
-    fork.push("endpointFingerprint",.Str(fetch_digest(endpoint)))
-    fork.push("sourceSha",.Str(sha))
-    fork.push("sourceRef",.Str("refs/heads/$branch"))
-    fork.push("sourceProjectId",.Str("$id"))
-    fork.push("targetProjectId",.Str("${g.projectId}"))
-    for key in ["provider","instance","accountId","bindingRevision","primaryRemote"] { fork.push(key,context.get(key) ?? return .None) }
-    fork.push("projectId",.Str(project_id))
-    fork.push("setupCommand",.Str(setup.clone()))
-    let record = fork.finish()
-    if !contributor_valid(record) { return .None }
-    .Some((record,endpoint))
+// A branch, or the number of a Gerrit change as one.
+priv fn pull_branch(source: std.json.Value) -> Option<(str, bool)> {
+    let ref = field_text(source, "headRef")
+    if ref.starts_with("refs/heads/") { return .Some((ref[11..ref.len()].clone(), false)) }
+    let parts = ref.split("/")
+    if !net_change(ref) || parts.len() != 5 || field_text(source, "classification") != "same-repository" ||
+        field_text(source.get("context") ?? .Null, "provider") != "gerrit" { return .None }
+    .Some(("change-${parts[3]}", true))
 }
+
+priv fn pull_remote_name(owner: str) -> str {
+    let out = ""
+    for c in std.text.ascii_lower_str(owner.trim()).chars() {
+        let plain = c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_'
+        if plain { out.push_char(c) } else if !out.ends_with("-") { out.push("-") }
+    }
+    if out.starts_with("-") { out = out[1..out.len()].clone() }
+    if out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    "pr-${if out.is_empty() { "head" } else { out }}"
+}
+
+// The body of an ordinary request for a worktree, from the change request it named.
+priv fn pull_plan(config: Access, root: str, source: std.json.Value, body: std.json.Value, moving: bool) -> Option<PullPlan>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let fork = field_text(source, "classification") != "same-repository"
+    let endpoint = field_text(source, "endpoint")
+    let (name, url) = (field_text(source, "requestedRemoteName"), endpoint.clone())
+    let owner = field_text(source.get("sourceProject") ?? .Null, "owner")
+    if fork && !owner.is_empty() { name = pull_remote_name(owner) }
+    if !fork {
+        let primary = field_text(source.get("context") ?? .Null, "primaryRemote")
+        for remote in net_remotes(root) { if remote.name == primary && !remote.fetch.is_empty() { name = primary.clone(); url = remote.fetch.clone() } }
+    }
+    let (branch, change) = pull_branch(source)?
+    let sha = field_text(source, "headSha")
+    let next = service_replace(body, "changeRequestSource", .None)
+    next = service_replace(next, "ensureRemoteName", .Some(.Str(name.clone())))
+    next = service_replace(next, "ensureRemoteUrl", .Some(.Str(url.clone())))
+    if change { next = service_replace(next, "branchName", .Some(.Str(branch.clone()))) }
+    if moving {
+        next = service_replace(next, "existingBranch", .Some(.Str("remotes/$name/$branch")))
+        next = service_replace(next, "setUpstream", .Some(.Bool(false)))
+    }
+    let record = std.json.object()
+    record.push("kind", .Str("contributor-fork"))
+    record.push("remoteName", .Str(name))
+    record.push("endpointFingerprint", .Str(fetch_digest(url)))
+    record.push("sourceSha", .Str(std.text.ascii_lower_str(sha)))
+    record.push("sourceRef", .Str(field_text(source, "headRef")))
+    record.push("sourceProjectId", (source.get("sourceProject") ?? .Null).get("id") ?? .Null)
+    record.push("targetProjectId", (source.get("targetProject") ?? .Null).get("id") ?? .Null)
+    for key in ["provider", "instance", "accountId", "bindingRevision", "primaryRemote"] { record.push(key, (source.get("context") ?? .Null).get(key) ?? .Null) }
+    .Some(PullPlan { body: next, pull: octree.Pull { sha, fork, endpoint, record: record.finish() } })
+}
+
+// Everything a request with a change request needs before its checkout can be made.
+// `check` validates a worktree without making it.
+priv fn pull_prepare(config: Access, root: str, home: str, body: std.json.Value, creating: bool, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    check: (std.json.Value, octree.Pull) -> http.Response) -> Result<PullPlan, http.Response>
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, http.Client, occapabilities.Idna } {
+    let asked = body.get("changeRequestSource") ?? .Null
+    let source = pull_source(config, home, pages, asked) catch { ocforge.Fail { message, code, status, .. } => {
+        if !creating { return .Err(json(500, net_pair("error", if message.is_empty() { "Failed to validate worktree creation" } else { message }).encode())) }
+        return .Err(pull_failed(if status == 0 { 500 } else { status }, if message.is_empty() { "Failed to create worktree" } else { message }, code))
+    } }
+    let plan = pull_plan(config, root, source, body, creating) ??
+        return .Err(pull_failed(409, "Change request head is not a branch this repository can check out", "INVALID_REQUEST"))
+    if !creating { return .Ok(plan) }
+    let checked = check(plan.body, plan.pull)
+    let verdict = timer_body(checked)
+    let words: Vec<str> = []
+    let waits = true
+    let errors = verdict.get("errors") ?? .Null
+    for i in 0..errors.len() {
+        let item = errors.at(i) ?? continue
+        let code = field_text(item, "code")
+        let message = field_text(item, "message")
+        if code == "remote_name_collision" { return .Err(pull_failed(409, message, "CONTRIBUTOR_REMOTE_COLLISION", field_text(plan.body, "ensureRemoteName"))) }
+        if code != "contributor_transfer_unavailable" { waits = false }
+        words.push(message)
+    }
+    if (verdict.get("ok") ?? .Null) != .Bool(true) && (!waits || words.is_empty()) {
+        return .Err(pull_failed(409, if words.is_empty() { "Failed to validate worktree creation" } else { std.text.join(words, "\n") }, "INVALID_REQUEST"))
+    }
+    if pull_bring(config, root, home, pages, asked, source, plan) is .Some(refused) { return .Err(refused) }
+    plan.pull.here = true
+    .Ok(plan)
+}
+
+priv fn pull_enterprise(provider: str, instance: str) -> bool { provider == "github" && std.text.ascii_lower_str(instance).replace("https://", "") != "github.com" }
+
+// Brings the commits of the change request here. The answer is the refusal, if any.
+priv fn pull_bring(config: Access, root: str, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, asked: std.json.Value, source: std.json.Value, plan: PullPlan)
+    -> Option<http.Response>
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, http.Client, occapabilities.Idna } {
+    let context = source.get("context") ?? .Null
+    let (provider, instance) = (field_text(context, "provider"), field_text(context, "instance"))
+    let dest = "refs/${field_text(plan.body, "existingBranch")}"
+    if pull_enterprise(provider, instance) && !plan.pull.fork { return pull_bring_bound(config, root, home, pages, asked, source, plan, dest) }
+    let missing = pull_failed(409, "Contributor credential is unavailable", "AUTHENTICATION_REQUIRED")
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .Some(missing)
+    defer dir.close_quiet()
+    let credential = sb_credential(dir, config, provider, instance, field_text(context, "accountId")) ?? return .Some(missing)
+    let endpoint = plan.pull.endpoint
+    let point = net_point(endpoint)
+    let op = NetOp { id: "git_${net_uuid()}", config: config.clone(), root: root.clone(), action: "contributor-fetch", repository: field_text(context, "repositoryId"),
+        binding: 0, revision: "", runtime: tree_runtime_id(config), mode: "managed", credential: credential.reference.clone(), created: machine_time(),
+        part: NetPart { remote: field_text(plan.body, "ensureRemoteName"), display: field_text(point, "displayUrl"), finger: fetch_digest(endpoint), endpoint: endpoint.clone(),
+            source: field_text(source, "headRef"), dest, mode: "managed", credential: credential.reference.clone() } }
+    if !net_room(pages, op) { return .Some(pull_failed(500, "Too many Git network operations", "")) }
+    let _ = net_saved(op)
+    let done = pull_fetch(config, home, pages, op, asked, source)
+    if done.state == "succeeded" { return .None }
+    .Some(pull_failed(if done.code == "AUTHENTICATION_REQUIRED" { 401 } else { 409 },
+        if done.text.is_empty() { "Contributor head transfer failed" } else { done.text.clone() }, if done.code.is_empty() { "UNKNOWN" } else { done.code.clone() }))
+}
+
+priv fn pull_same(turn: NetTurn, config: Access, home: str, asked: std.json.Value, source: std.json.Value)
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, http.Client, occapabilities.Idna }
+    fails { NetStop } {
+    net_phase(turn)?
+    let now = pull_source(config, home, turn.pages, asked) catch { ocforge.Fail { code, status, .. } => {
+        if status == 409 || code.contains("STALE") || code.contains("BINDING") { fail net_stop("STALE_CONFIG", "Change request source authority changed") }
+        fail net_stop(if code == "MALFORMED_PROVIDER_RESPONSE" { "UNKNOWN" } else { "AUTHENTICATION_REQUIRED" }, "")
+    } }
+    let (a, b) = (now.get("context") ?? .Null, source.get("context") ?? .Null)
+    let same = true
+    for key in ["repositoryId", "bindingRevision", "accountId", "instance", "primaryRemote"] { if (a.get(key) ?? .Null) != (b.get(key) ?? .Null) { same = false } }
+    for key in ["headSha", "headRef", "endpoint"] { if field_text(now, key) != field_text(source, key) { same = false } }
+    if !same || ((now.get("sourceProject") ?? .Null).get("id") ?? .Null) != ((source.get("sourceProject") ?? .Null).get("id") ?? .Null) {
+        fail net_stop("STALE_CONFIG", "Change request source changed")
+    }
+}
+
+priv fn pull_fetch(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, op: NetOp, asked: std.json.Value, source: std.json.Value) -> NetDone
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, http.Client, occapabilities.Idna } {
+    let turn = NetTurn { pages: pages.share(), id: op.id.clone(), root: op.root.clone(), end: std.sys.Clock.now() + NET_LIMIT }
+    defer net_over(move turn)
+    let done = NetDone { state: "succeeded" }
+    if !net_update(turn, { mut now => now.started = true; now.state = "running" }) { done = NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: net_unsaved().text } }
+    else { pull_fetch_steps(turn, config, home, op, asked, source) catch { stop => { done = pull_stopped(turn, stop) } } }
+    net_finish(turn, done)
+    done
+}
+
+priv fn pull_fetch_steps(turn: NetTurn, config: Access, home: str, op: NetOp, asked: std.json.Value, source: std.json.Value)
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, http.Client, occapabilities.Idna }
+    fails { NetStop } {
+    pull_same(turn, config, home, asked, source)?
+    net_step(turn, "validated")?
+    let way = net_login(turn, op, op.part)?
+    net_step(turn, "authenticated")?
+    pull_same(turn, config, home, asked, source)?
+    pull_same(turn, config, home, asked, source)?
+    let _ = net_command(turn, net_with(way, ["fetch", "--no-tags", "--", op.part.endpoint.clone(), net_fetch_spec(op.part.source, op.part.dest)]), way.env)?
+    net_step(turn, "transferred")?
+    if net_tip(turn, op.part.dest)? != std.text.ascii_lower_str(field_text(source, "headSha")) { fail net_stop("STALE_CONFIG", "Fetched change request head did not match") }
+}
+
+priv fn pull_stopped(turn: NetTurn, stop: NetStop) -> NetDone {
+    if stop.code == "UNSAVED" { return NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: stop.text.clone() } }
+    if stop.cancelled || stop.timed || net_halted(turn) {
+        return if stop.timed { NetDone { state: "cancelled", code: "TIMEOUT", text: "Git network operation timed out and the process exited" } }
+            else { NetDone { state: "cancelled", code: "CANCELLED", text: "Git network operation was cancelled" } }
+    }
+    match stop.code {
+        "STALE_CONFIG" => NetDone { state: "conflicted", code: "STALE_CONFIG", text: stop.text.clone() },
+        "RUNTIME_UNSUPPORTED" | "TRANSPORT_FAILED" => NetDone { state: "failed", code: stop.code.clone(), text: net_redacted(stop.text, turn.root) },
+        "UNKNOWN" => NetDone { state: "failed", code: "UNKNOWN", text: "Change request source resolution failed" },
+        _ => NetDone { state: "failed", code: "AUTHENTICATION_REQUIRED", text: "The selected account does not authorize the change request head repository" },
+    }
+}
+
+priv fn pull_refused(fault: NetFault) -> http.Response {
+    pull_failed(fault.status, if fault.text.is_empty() { net_message(fault.code) } else { fault.text.clone() }, fault.code)
+}
+
+// A GitHub of one's own is fetched the way its primary remote is bound.
+priv fn pull_bring_bound(config: Access, root: str, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, asked: std.json.Value, source: std.json.Value, plan: PullPlan, dest: str)
+    -> Option<http.Response>
+    needs { occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, http.Client, occapabilities.Idna } {
+    let context = source.get("context") ?? .Null
+    let remote = field_text(context, "primaryRemote")
+    let repo = net_repository(config, root) catch { fault => return .Some(pull_refused(fault)) }
+    net_bound(config, mut repo) catch { fault => return .Some(pull_refused(fault)) }
+    let auth = net_authorize(repo, field_text(context, "repositoryId"), (context.get("bindingRevision") ?? .Null).as_u64() ?? 0, repo.config, remote, false) catch { fault => return .Some(pull_refused(fault)) }
+    let url = field_text(plan.body, "ensureRemoteUrl")
+    if !pull_enterprise_remote(url, plan.pull.endpoint, field_text(context, "instance")) {
+        return .Some(pull_failed(409, "The primary remote must point to the GitHub Enterprise pull request head repository", "RUNTIME_UNSUPPORTED"))
+    }
+    let ask = std.json.object()
+    ask.push("operation", .Str("fetch"))
+    ask.push("directory", .Str(root.clone()))
+    for key in ["repositoryId", "bindingRevision"] { ask.push(key, context.get(key) ?? .Null) }
+    ask.push("configRevision", .Str(repo.config.clone()))
+    let point = std.json.object()
+    point.push("name", .Str(remote))
+    let shown = net_pair("displayUrl", field_text(net_point(url), "displayUrl"))
+    point.push("endpoint", service_replace(shown, "fingerprint", .Some(.Str(fetch_digest(url)))))
+    ask.push("remote", point.finish())
+    ask.push("transportMode", .Str(auth.mode.clone()))
+    ask.push("sourceRef", .Str(field_text(source, "headRef")))
+    ask.push("destinationRef", .Str(dest.clone()))
+    let op = match net_planned(config, pages, ask.finish()) { .Ok(x) => x.clone(), .Err(fault) => return .Some(pull_refused(fault)) }
+    if !net_room(pages, op) { return .Some(pull_failed(500, "Too many Git network operations", "")) }
+    let _ = net_saved(op)
+    let done = match net_started(pages, op.id) { .Ok(x) => x.clone(), .Err(fault) => return .Some(pull_refused(fault)) }
+    if done.state != "succeeded" {
+        return .Some(pull_failed(409, if done.text.is_empty() { "Change request head fetch failed" } else { done.text.clone() }, if done.code.is_empty() { "UNKNOWN" } else { done.code.clone() }))
+    }
+    let _ = pull_source(config, home, pages, asked) catch { ocforge.Fail { message, code, status, .. } =>
+        return .Some(pull_failed(if status == 0 { 500 } else { status }, message, code)) }
+    .None
+}
+
+// The repository an address names, without its host.
+priv fn pull_path(url: str) -> str {
+    let low = std.text.ascii_lower_str(url)
+    let rest = if (try low.find("://")) is .Ok(i) { low[i + 3..low.len()].clone() } else { low.replace(":", "/") }
+    let cut = rest.find("/") ?? return ""
+    let name = rest[cut + 1..rest.len()].clone()
+    if name.ends_with(".git") { name[0..name.len() - 4].clone() } else { name }
+}
+
+priv fn pull_enterprise_remote(url: str, endpoint: str, instance: str) -> bool {
+    let (a, b) = (net_address(url, true), net_address(endpoint, true))
+    let (host, other) = (net_host_of(a), net_host_of(b))
+    let plain = std.text.ascii_lower_str(instance).replace("https://", "")
+    host == plain && host == other && pull_path(a) == pull_path(b)
+}
+
+// ---- What the checkout knows of its fork
 
 priv const FORK_STORE: str = "git-contributor-provenance.json"
 
@@ -206,263 +323,81 @@ priv fn contributor_insert(config: Access, dir: std.os.DirFd, original: str, co:
     .Some(pin)
 }
 
-priv fn contributor_current(run: TreeRun, fork: std.json.Value, config: Access, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs } {
-    let source = field_text(fork,"sourceRef")
-    let name = field_text(fork,"remoteName")
-    let cmd = octree.Command { root: config.root.clone(), args: ["rev-parse","--verify","--quiet","--end-of-options",
-        "refs/remotes/$name/${source[11..]}^{commit}"] }
-    let out = tree_git(run,run.scope.origin,cmd,config,meta,pages) ?? return false
-    out.code == 0 && out.out.trim() == field_text(fork,"sourceSha") && git_current(config)
-}
-
-priv fn contributor_login(g: ScmGrant, dir: std.os.DirFd, config: Access) -> Option<(str,str)>
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
-    if config.scm_fixture { return .Some(("","")) }
-    let b = g.binding
-    let file = sa_file(b.provider,b.instance)
-    let raw = result_raw(dir,file)?
-    let row = sa_account(dir,config,raw,b.provider,b.instance,b.accountId)?
-    let access = scm_access(dir,config,b)?
-    if access.grant.credentialRevision != g.credentialRevision || access.grant.providerUserId != g.providerUserId ||
-        result_raw(dir,file)? != raw || !repo_missing("${config.profile.path}/$file.lock") { return .None }
-    let login = field_text(row.get("user") ?? .Null,"login")
-    let username = if b.provider == "github" { "x-access-token" } else if b.provider == "gitlab" { "oauth2" } else { login.clone() }
-    let password = field_text(row,if b.provider == "github" { "accessToken" } else { "token" })
-    if !sd_token(password) || !scm_project_part(username) ||
-        sa_authorization(b.provider,login,password) != .Some(access.authorization.clone()) { return .None }
-    .Some((username,password))
-}
-
-// Download into the object database first. Never move an existing ref.
-// A stale provider response, pin or branch leaves only unattached objects.
-priv fn contributor_fetch(run: TreeRun, request: ForkRequest, dir: std.os.DirFd, config: Access,
-    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, http.Client } {
-    let fork = request.fork
-    let name = field_text(fork,"remoteName")
-    let source = field_text(fork,"sourceRef")
-    let target = "refs/remotes/$name/${source[11..]}"
-    let expected = field_text(fork,"sourceSha")
-    let held = request.held
-    let endpoint = request.endpoint
-    if meta.route_id != 272 || !fetch_endpoint(endpoint) ||
-        fetch_digest(endpoint) != field_text(fork,"endpointFingerprint") || !tracking_branch(source) ||
-        !tree_safe(run,run.scope.origin,config,meta,pages) || !git_current(config) ||
-        !writer_stat(dir.fstatat(held.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return false,held) ||
-        !contributor_live(request.grant,dir,config,meta,pages) { return false }
-    provide { std.mem.Arena } {
-        let root = std.ffi.CStr.from_str(config.root) ?? return false
-        let url = std.ffi.CStr.from_str(endpoint) ?? return false
-        let src = std.ffi.CStr.from_str(source) ?? return false
-        let dst = std.ffi.CStr.from_str(target) ?? return false
-        let id = std.ffi.CStr.from_str("contributor-$expected") ?? return false
-        let tip = std.bytes.Bytes.zeroed(40)
-        if FetchNative.tip(root,dst,mut tip.slice_mut(0,40)) != 0 { return false }
-        let (username,password) = contributor_login(request.grant,dir,config) ?? return false
-        let user = std.ffi.CStr.from_str(username) ?? return false
-        let secret = std.ffi.CStr.from_str(password) ?? return false
-        let approved = std.ffi.CStr.from_str(if config.scm_fixture { "" } else { endpoint.clone() }) ?? return false
-        FetchNative.download(root,url,src,dst,id,approved,user,secret)
-        if git_wait() != 0 { return false }
-        let pair = std.bytes.Bytes.zeroed(80)
-        FetchNative.tips(mut pair.slice_mut(0,80))
-        let actual = pair.to_str() ?? ""
-        let allow = false
-        if actual == "0000000000000000000000000000000000000000$expected" &&
-            contributor_source(request.grant,request.source,field_text(fork,"setupCommand"),dir,config,meta,pages) == .Some((fork.clone(),endpoint.clone())) &&
-            result_raw(dir,FORK_STORE) == .Some(request.original.clone()) && git_current(config) &&
-            tree_safe(run,run.scope.origin,config,meta,pages) {
-            if (try dir.fstatat(held.path,std.os.AT_SYMLINK_NOFOLLOW)) is .Ok(st) { allow = writer_stat(st,held) }
-        }
-        let oids = std.ffi.CStr.from_str(if allow { actual.clone() } else { "" }) ?? return false
-        FetchNative.finish(root,dst,id,oids) == 0 && contributor_current(run,fork,config,meta,pages)
-    }
-}
-
-priv fn contributor_create(run: TreeRun, ctx: octree.Context, op: octree.Operation, body: std.json.Value,
-    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    extra: std.sync.Mutex<Vec<RefTicket>>, mut pin: str) -> http.Response
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, http.Client, std.sys.Random } {
-    let invalid = json(400,r#"{"code":"INVALID_CONTRIBUTOR_WORKTREE","error":"Invalid contributor worktree request"}"#)
-    let stale = json(409,r#"{"code":"SOURCE_CONTROL_CHANGE_REQUEST_STALE","error":"Change request head changed"}"#)
-    let denied = problem(403,"Worktree not authorized")
-    if ctx.contributor || run.scope.origin != ctx.checkout || !config.git_writes || !git_current(config) ||
-        !field_text(body,"createCommand").trim().is_empty() || (body.get("setUpstream") ?? .Null) == .Bool(true) {
-        return denied
-    }
-    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return denied
+// `args` is the folder and its setup command. The new checkout is known by its record from here on.
+priv fn fork_record(mut run: TreeRun, cmd: octree.Command, pull: octree.Pull, config: Access) -> octree.Output
+    needs { FetchNative, std.os.Libc, std.sys.Fs, std.sys.Env, ocrepo.Native } {
+    let bad = octree.Output { code: 1, out: "Contributor worktree provenance could not be saved" }
+    let made = repo_bind(cmd.args[0]) ?? return bad
+    let id = contributor_repository(made.common_dir, config.profile.path) ?? return bad
+    let record = service_replace(pull.record, "projectId", .Some(.Str(ocrepo.project_id(run.scope.origin) ?? return bad)))
+    record = service_replace(record, "setupCommand", .Some(.Str(cmd.args[1].clone())))
+    if !contributor_valid(record) { return bad }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return bad
     defer dir.close_quiet()
-    let lock = "scm-local.lock"
-    let fd = dir.open_at_bytes(std.bytes.of_str(lock),std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR | std.os.O_CREAT,0o600) ?? return denied
-    defer std.os.close_quiet(move fd)
-    std.os.flock(fd,.ExclusiveNonBlocking) ?? return problem(503,"Source control busy")
-    let st = fd.fstat() ?? return denied
-    let held = Profile { path: lock.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
-    if !writer_stat(st,held) || !writer_dir(config,dir) ||
-        !writer_stat(dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW) ?? return denied,held) { return denied }
-    let original = result_raw(dir,FORK_STORE) ?? return denied
-    let source = body.get("changeRequestSource") ?? return invalid
-    let grant = contributor_grant(dir,config,source) ?? return denied
-    let setup = field_text(body,"startCommand").trim()
-    let (fork,endpoint) = contributor_source(grant,source,setup,dir,config,meta,pages) ?? return stale
-    let sha = field_text(fork,"sourceSha")
-    let ref = field_text(fork,"sourceRef")
-    let preferred = field_text(body,"branchName").trim()
-    let branch = if preferred.is_empty() { ref[11..].clone() } else { preferred.clone() }
-    if !tracking_branch("refs/heads/$branch") || branch == "HEAD" || branch.starts_with("refs/") ||
-        branch.starts_with("heads/") { return invalid }
-    // Construct a fresh request. The client cannot choose a revision, URL,
-    // tracking branch, setup command or the destination of the transfer.
-    let input = std.json.object()
-    input.push("branchName",.Str(branch.clone()))
-    input.push("startRef",.Str(sha.clone()))
-    input.push("ensureRemoteName",.Str(field_text(fork,"remoteName")))
-    input.push("ensureRemoteUrl",.Str(endpoint.clone()))
-    for key in ["worktreeName","name","returnAfterDirectoryCreated"] {
-        if body.get_view(key) is .Some(v) { input.push(key,v.clone()) }
-    }
-    let request = ForkRequest { grant, source, fork, endpoint, branch, original, held }
-    let scoped = TreeRun { p: run.p, scope: run.scope.clone(), deadline: run.deadline }
-    let data_in = input.finish()
-    let resume: Option<ocrepo.Checkout> = .None
-    if op is .Create {
-        let registry = ocworktrees.registry(ctx.directory) ?? return stale
-        for row in registry.rows {
-            if row.branch != request.branch { continue }
-            if resume.is_some() || row.locked || row.prunable || row.head != sha { return stale }
-            if (std.path.parent(row.path) ?? "") != scoped.scope.root || directory(row.path).is_empty() { return stale }
-            let co = repo_bind(row.path) ?? return stale
-            if co.git_dir != row.admin || co.git_dir == co.common_dir || co.common_dir != ctx.checkout.common_dir ||
-                !extra.with({ mut items => refs_begin(mut items,co) }) { return stale }
-            if !contributor_current(run,request.fork,config,meta,pages) ||
-                !contributor_publish(mut scoped,request,dir,config,co) { return stale }
-            resume = .Some(co.clone())
-        }
-    }
-    if !contributor_current(run,request.fork,config,meta,pages) {
-        // Validate without fetching. A fresh fork has no local tracking
-        // ref yet, so only check local conflicts against the existing HEAD.
-        let preview = std.json.object()
-        preview.push("branchName",.Str(request.branch.clone()))
-        preview.push("ensureRemoteName",.Str(field_text(request.fork,"remoteName")))
-        preview.push("ensureRemoteUrl",.Str(request.endpoint.clone()))
-        let checked = octree.apply(ctx,.Validate,preview.finish()) { cmd =>
-            if cmd.kind == "remote-check" { return tree_remote(scoped,cmd,config,meta,pages,mut pin,request.endpoint) }
-            tree_dispatch(scoped,cmd,config,meta,pages,extra)
-        }
-        if op is .Validate || checked.status != 200 { return repo_result(move checked) }
-        let validation = std.json.Value.parse(checked.body) ?? return stale
-        if (validation.get("ok") ?? .Null) != .Bool(true) || resume.is_some() ||
-            !contributor_fetch(run,request,dir,config,meta,pages) { return stale }
-    }
-    let reply = if resume is .Some(target) {
-        octree.resume_contributor(ctx,target,data_in) { cmd =>
-            if !tree_pinned(scoped.scope,config,target) ||
-                !writer_stat(dir.fstatat(request.held.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return .None,request.held) ||
-                !contributor_current(scoped,request.fork,config,meta,pages) ||
-                contributor_source(request.grant,request.source,setup,dir,config,meta,pages) != .Some((request.fork.clone(),request.endpoint.clone())) {
-                return .None
-            }
-            if cmd.kind == "remote-apply" { return tree_remote(scoped,cmd,config,meta,pages,mut pin,request.endpoint) }
-            if cmd.kind == "setup" { return tree_dispatch(scoped,checkout_fork(cmd,request),config,meta,pages,extra) }
-            tree_dispatch(scoped,cmd,config,meta,pages,extra)
-        } ?? return stale
-    } else { octree.apply(ctx,op,data_in) { cmd =>
-        if cmd.kind == "remote-check" || cmd.kind == "remote-apply" {
-            return tree_remote(scoped,cmd,config,meta,pages,mut pin,request.endpoint)
-        }
-        if cmd.kind == "git" && cmd.args.get_cloned(0) == .Some("worktree") {
-            return contributor_add(mut scoped,request,cmd,config,meta,pages,extra)
-        }
-        if cmd.kind == "setup" { return tree_dispatch(scoped,checkout_fork(cmd,request),config,meta,pages,extra) }
-        tree_dispatch(scoped,cmd,config,meta,pages,extra)
-    } }
-    if reply.status != 200 || op is .Validate { return repo_result(move reply) }
-    let created = scoped.scope.target ?? return stale
-    if !tree_pinned(scoped.scope,config,created) { return stale }
-    let data = reply.body
-    json(200,"${data[0..data.len()-1]},\"provenance\":{\"kind\":\"contributor-fork\",\"revision\":1,\"trust\":\"untrusted\",\"push\":\"destination-selection-required\"}}")
+    let pin = contributor_insert(config, dir, result_raw(dir, FORK_STORE) ?? return bad, made, id, record) ?? return bad
+    run.scope.target = .Some(made.clone())
+    run.scope.target_pin = pin.clone()
+    octree.Output { code: 0, out: "${pin.revision}" }
 }
 
-priv struct ForkRequest {
-    grant: ScmGrant
-    source: std.json.Value
-    fork: std.json.Value
-    endpoint: str
-    branch: str
-    original: str
-    held: Profile
+// `args` is the folder, its branch and the commit the branch had before. 1 when the folder stays, 2 when the branch does.
+priv fn pull_undo(run: TreeRun, root: str, args: Vec<str>) -> octree.Output needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if tree_call(root, ["worktree", "remove", "--force", args[0].clone()]).code != 0 { return octree.Output { code: 1, out: "" } }
+    let _ = try std.sys.Fs.remove(tree_marker(run.scope, args[0]))
+    if args[1].is_empty() { return octree.Output { code: 0, out: "" } }
+    let back = tree_call(root, if args[2].is_empty() { ["branch", "-D", args[1].clone()] } else { ["branch", "-f", args[1].clone(), args[2].clone()] })
+    octree.Output { code: if back.code == 0 { 0 } else { 2 }, out: "" }
 }
 
-priv fn contributor_pending(request: ForkRequest) -> str {
-    fetch_digest("${request.branch}\0${gl_id(request.source,"number")}\0${std.json.encode(request.fork)}")
-}
-
-// Only a stamped add can complete a missing record. An interruption after
-// the store commit but before the marker promotion must not insert twice.
-priv fn contributor_publish(mut run: TreeRun, request: ForkRequest, dir: std.os.DirFd, config: Access,
-    created: ocrepo.Checkout) -> bool needs { FetchNative, std.os.Libc, std.sys.Fs, std.sys.Env, ocrepo.Native } {
-    let stamp = refs_stamp(created)
-    let marker = tree_marker(run.scope,created.root)
-    let owner = "${run.scope.owner}:$stamp"
-    let pending = "$owner:${contributor_pending(request)}"
-    let value = repo_text(marker) ?? return false
-    let held = request.held
-    let row = tree_registration(created) ?? return false
-    if stamp.is_empty() || (value != pending && value != owner) || row.locked ||
-        row.head != field_text(request.fork,"sourceSha") || row.branch != request.branch ||
-        !writer_stat(dir.fstatat(held.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return false,held) { return false }
-    let mark = contributor_checkout(config,created) ?? return false
-    if mark.revision == 0 && value == pending {
-        mark = contributor_insert(config,dir,request.original,created,request.grant.binding.repositoryId,request.fork) ?? return false
+// Empty for a checkout that is not of a fork, None when another one is known.
+priv fn pull_known(config: Access, co: ocrepo.Checkout, pull: octree.Pull) -> Option<str> needs { FetchNative, std.sys.Fs, std.os.Libc } {
+    let index = contributor_read(config)?
+    let pin = contributor_pin(config, index, co.common_dir, co.git_dir)?
+    if !pull.fork { return if pin.revision == 0 { .Some("") } else { .None } }
+    let row = index.records.get_view(index.marked.lookup(co.git_dir)?)?
+    let known = row.get("provenance") ?? return .None
+    for key in ["endpointFingerprint", "sourceSha", "sourceRef", "sourceProjectId", "targetProjectId"] {
+        if (known.get(key) ?? .Null) != (pull.record.get(key) ?? .Null) { return .None }
     }
-    if mark.revision != 1 || !contributor_matches(config,created,mark,request.fork) { return false }
-    run.scope.target = .Some(created.clone())
-    run.scope.target_pin = mark
-    if !tree_pinned(run.scope,config,created) || stamp != refs_stamp(created) ||
-        repo_bind(created.root) != .Some(created.clone()) || repo_text(marker) != .Some(value.clone()) { return false }
-    if value == pending { std.sys.Fs.write_atomic(marker,owner) ?? return false }
-    tree_owned(run.scope,created.root) == .Some(created.clone())
+    .Some("${pin.revision}")
 }
 
-priv fn contributor_add(mut run: TreeRun, request: ForkRequest, cmd: octree.Command,
-    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    extra: std.sync.Mutex<Vec<RefTicket>>) -> Option<octree.Output>
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, http.Client, std.sys.Random } {
-    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
-    defer dir.close_quiet()
-    let fork = request.fork
-    let grant = request.grant
-    let held = request.held
-    let sha = field_text(fork,"sourceSha")
-    let setup = field_text(fork,"setupCommand")
-    let stale = octree.Output { code: 409, out: "" }
-    if cmd.args.len() != 8 || cmd.args[1] != "add" || cmd.args[4] != request.branch || cmd.args[7] != sha ||
-        contributor_source(grant,request.source,setup,dir,config,meta,pages) != .Some((fork.clone(),request.endpoint.clone())) ||
-        !contributor_current(run,fork,config,meta,pages) || result_raw(dir,FORK_STORE) != .Some(request.original.clone()) ||
-        !writer_stat(dir.fstatat(held.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return .None,held) { return .Some(stale) }
-    let path = cmd.args[6]
-    let recover = octree.Output { code: 409, out: octree.FORK_RECOVERY }
-    // The store can be locked between libgit2's add and tree_run's first
-    // provenance read. An interrupted read cannot establish ownership.
-    let result = extra.with { mut items => tree_run(run,cmd,config,meta,pages,mut items,contributor_pending(request)) }
-    let .Some(added) = result else {
-        if !repo_missing(path) { return .Some(recover) }
-        return .None
+// A checkout of this change request whose files never fully came is filled again instead of made twice.
+priv fn pull_resume(run: TreeRun, ctx: octree.Context, body: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<octree.Output>
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let pull = ctx.pull
+    let (name, url) = (field_text(body, "ensureRemoteName").trim(), field_text(body, "ensureRemoteUrl").trim())
+    if pull.sha.is_empty() || field_text(body, "mode") != "existing" || name.is_empty() || url.is_empty() { return .None }
+    let branch = field_text(body, "branchName").trim()
+    let found: Option<ocrepo.Checkout> = .None
+    for row in (ocworktrees.registry(ctx.directory) ?? return .None).rows { if row.branch == branch && !branch.is_empty() { found = repo_bind(row.path) } }
+    let co = found?
+    if co.git_dir == co.common_dir || pages.with_mutex({ mut p => p.tree_busy.contains(tree_real(co.root)) }) { return .None }
+    let state = tree_record(config, tree_real(co.root))?
+    if field_text(state, "status") != "failed" || tree_probe(co.root, ["rev-parse", "--verify", "HEAD"]) != pull.sha || repo_missing("${co.git_dir}/index") { return .None }
+    if !pull.fork {
+        // Setup commands of the person may have run already.
+        if field_text(state, "phase") != "directory-created" || field_text(state, "errorCode") == "OUTCOME_UNKNOWN" { return .None }
+        // Git writes this file once, when it makes the checkout.
+        let born = std.os.lstat("${co.git_dir}/commondir") ?? return .None
+        if (std.sys.stat_meta(born).modified.ns / 1000000).to_u64() > (state.get("updatedAt") ?? .Null).as_u64()? { return .None }
     }
-    if added.code != 0 { return .Some(added) }
-    let created = repo_bind(path) ?? return .Some(recover)
-    let stamp = refs_stamp(created)
-    // The provider may have moved during checkout. Check before promotion
-    // while the pending marker still excludes the copy from normal use.
-    let unchanged = contributor_source(grant,request.source,setup,dir,config,meta,pages) == .Some((fork.clone(),request.endpoint.clone()))
-    if !contributor_publish(mut run,request,dir,config,created) { return .Some(recover) }
-    // A provider outage or changed head after add leaves an owned, untrusted
-    // copy. It can be inspected or deleted even if the source never returns.
-    if !unchanged ||
-        !contributor_current(run,fork,config,meta,pages) || !contributor_live(grant,dir,config,meta,pages) ||
-        !tree_pinned(run.scope,config,created) || stamp != refs_stamp(created) { return .Some(recover) }
-    .Some(added)
+    let revision = pull_known(config, co, pull)?
+    let have = tree_call(ctx.directory, ["remote", "get-url", "--", name.clone()])
+    if have.code != 0 { if tree_call(ctx.directory, ["remote", "add", "--", name.clone(), url.clone()]).code != 0 { return .None } }
+    else if have.out.trim() != url && pull_probe(ctx.directory, url).out.trim() != have.out.trim() { return .None }
+    let reply = octree.reopen(ctx, co, branch, pull.sha, revision)?
+    pages.with_mutex { mut p =>
+        p.tree_busy.push(tree_real(co.root))
+        p.tree_jobs.push(TreeJob { config: config.clone(), scope: run.scope.clone(), path: co.root.clone(), branch, remote: if net_disk(url) { "" } else { name.clone() },
+            url: pull.endpoint.clone(), command: field_text(body, "startCommand"), filled: true, quiet: pull.fork, again: true })
+    }
+    .Some(octree.Output { code: reply.status.to_i32(), out: reply.body.clone() })
+}
+
+// What Git makes of an address with the settings of this folder.
+priv fn pull_probe(root: str, url: str) -> octree.Output needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let name = "openchamber-url-probe"
+    let seen = tree_call(root, ["-c", "remote.$name.url=$url", "ls-remote", "--get-url", name.clone()])
+    octree.Output { code: if seen.code == 0 { 0 } else { 1 }, out: seen.out.trim() }
 }

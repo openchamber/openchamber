@@ -571,6 +571,8 @@ priv fn sleep_entries(config: Access, id: str, data: std.json.Value) -> oclead.R
         let row = rows.at(i) ?? continue
         held.insert(field_text(row, "key"), field_text(row, "value"))
     }
+    // A chat that never got the lead's instructions gets no brief either.
+    if !held.contains("openchamber.lead") { return lead_error(404) }
     for (key, value) in [("openchamber.lead-brief", field_text(data, "brief")), ("openchamber.lead-decisions", field_text(data, "decisions"))] {
         if value == (held.lookup(key) ?? "") { continue }
         if !dispatch_allowed(config) { return lead_error(403) }

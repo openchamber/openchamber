@@ -45,7 +45,7 @@ priv fn loop_armed(mut view:LocalSchedule) {
 priv fn loop_save(mut q:QueueOwner,config:Access,view:LocalSchedule,candidate:ocschedule.Project,events:Vec<str>) -> bool
     needs { DispatchGate,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
     if !queue_ready(q,config) || !local_current(config,view) ||
-        timer_commit(view,candidate,.None).status != 200 { return false }
+        ocprojectstore.commit(view.source,view.scope,view.base,candidate,.None).status != 200 { return false }
     schedule_publish_committed(mut q.schedule_notices,events,std.sys.Clock.now())
     true
 }
@@ -84,7 +84,7 @@ priv fn loop_same(a:Vec<ocschedule.Loop>,b:Vec<ocschedule.Loop>) -> bool {
     if a.len() != b.len() { return false }
     for i in 0..a.len() {
         if a[i].path != b[i].path || a[i].markdown != b[i].markdown || a[i].fingerprint != b[i].fingerprint ||
-            a[i].personal != b[i].personal || a[i].held != b[i].held { return false }
+            a[i].personal != b[i].personal { return false }
     }
     true
 }
@@ -118,7 +118,7 @@ priv fn loop_toggle(config:Access,mut view:LocalSchedule,req:http.Request,queue:
     }
     let done:Option<http.Response> = queue.with_mutex { mut q =>
         if !queue_ready(q,config) || !local_current(config,view) { return .None }
-        let saved = timer_commit(view,candidate,step.effect)
+        let saved = ocprojectstore.commit(view.source,view.scope,view.base,candidate,step.effect)
         if saved.status != 200 { return .Some(json(saved.status,saved.json.clone())) }
         .Some(json(200,step.reply.json.clone()))
     }

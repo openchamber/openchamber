@@ -17,7 +17,7 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
   #   PARITY_RECORD=<old checkout> daily.sh $group  writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
-  scenes=roles,notices,updates,keys,usage,logins,resets,saved,providers
+  scenes=roles,notices,updates,keys,names,usage,logins,resets,saved,providers
   own=()
   if [[ $group == speech ]]; then
     scenes=speech
@@ -117,7 +117,7 @@ if [[ $group == account ]]; then
   #   PARITY_RECORD=<old checkout> daily.sh account   writes down what three pairs of the old server did
   #   PARITY_CHAINS=sync,kinds PARITY_ONLY="two computers|tasks"   only these chains and scenes; a scene needs the ones that set it up
   place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
-  chains=${PARITY_CHAINS:-signin,keys,sync,machines,kinds}
+  chains=${PARITY_CHAINS:-signin,keys,sync,machines,moved,kinds}
   if [[ -n ${PARITY_RECORD:-} ]]; then exec bun account/run.ts "$place" - --pairs old-old --chains "$chains" --record cases/account.jsonl; fi
   server=${PARITY_SERVER:-$(cd .. && ./dev.sh --account-loopback | grep '^/' | tail -1)}
   [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }

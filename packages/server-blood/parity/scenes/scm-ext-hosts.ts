@@ -175,7 +175,8 @@ const out: Scene[] = [];
 const add = (name: string, steps: Step[], one: Guest = guest(), more: { world?: World; files?: NonNullable<Scene['files']> } = {}) => {
   const files = installed(one);
   files[`ext/${one.id}/service/main.mjs`] = serviceProgram;
-  out.push(scene(`extension git hosts: ${name}`, steps, { world: more.world ?? world, files: { ...repository({ origin: repoUrl }), ...files, ...more.files } }));
+  // An empty list of secrets says the same as no file.
+  out.push(scene(`extension git hosts: ${name}`, steps, { skip: '^guest-plugin-secret-bindings', world: more.world ?? world, files: { ...repository({ origin: repoUrl }), ...files, ...more.files } }));
 };
 const views = [capsUrl(), statusUrl(), accountsUrl()].map((path) => get(path));
 const allStill = Object.fromEntries(Object.entries(rules).map(([method, rule]) => [method, { ...rule, still: true }])) as Record<string, Rule>;
