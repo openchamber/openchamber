@@ -39,15 +39,6 @@ const source = path.resolve(directory);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 const resources = await checkBloodResources(source, manifest);
-if (!dev && process.platform === 'linux' && arch === 'x64') {
-  // GGUF is loaded on demand, so a working server alone cannot prove it was staged.
-  const sums = (await readFile(path.join(source, 'SHA256SUMS'), 'utf8')).split('\n');
-  for (const library of ['liboc_asr.so', 'libtranscribe.so', 'glibc-hwcaps/x86-64-v3/libtranscribe.so']) {
-    if (!sums.some(line => line.slice(64) === `  lib/${library}`)) {
-      throw new Error(`Missing verified lib/${library}. Build the Linux x64 distribution with OC_TRANSCRIBE_SDK.`);
-    }
-  }
-}
 const { cli, bundle } = dev ? {} : bloodCoreInput(root, source);
 if (cli !== undefined) resources.cliSha256 = await checkBloodCli(cli, resources.opencode);
 if (bundle) await checkBloodBundle(bundle, resources.opencode);

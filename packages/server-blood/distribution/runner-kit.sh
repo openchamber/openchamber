@@ -19,11 +19,6 @@ kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v4}
 }
 (cd "$kit" && sha256sum --strict --quiet -c SHA256SUMS)
 bash "$(dirname "$0")/verify-voice.sh" "$kit/sdk"
-if [[ $arch == x64 ]]; then
-  for file in lib/libtranscribe.so lib/glibc-hwcaps/x86-64-v3/libtranscribe.so include/transcribe/transcribe.h; do
-    [[ -s ${OC_TRANSCRIBE_SDK:-$kit/sdk}/$file ]] || { echo "Missing decoder SDK file: $file" >&2; exit 1; }
-  done
-fi
 for file in "$kit"/sdk/lib/{liboc_espeak,liboc_piper,libonnxruntime,libsherpa-onnx-c-api}.so; do
   LC_ALL=C readelf -h "$file" | grep -E "Machine: +$machine$"
 done

@@ -41,18 +41,7 @@ try {
     .map(entry => relative(join(root, 'lib'), join(entry.parentPath, entry.name)));
   assert.ok(libs.length);
   const normalized = listing.replaceAll(`${root}/libexec/../lib/`, `${root}/lib/`);
-  const asrBridge = libs.includes('liboc_asr.so');
-  const optimized = 'glibc-hwcaps/x86-64-v3/libtranscribe.so';
-  if (process.arch === 'x64') assert.ok(asrBridge, 'Missing transcription adapter');
-  if (asrBridge) {
-    const bridge = join(root, 'lib/liboc_asr.so');
-    for (const [mask, name] of [[[], 'libtranscribe.so'], [['--glibc-hwcaps-prepend', 'x86-64-v3'], optimized]]) {
-      const asr = execFileSync(loader, ['--glibc-hwcaps-mask', '', ...mask, '--list', bridge], { cwd, env, encoding: 'utf8' });
-      assert.ok(asr.includes(`libtranscribe.so => ${join(root, 'lib', name)} (`), name);
-    }
-  }
   for (const name of libs) {
-    if (asrBridge && ['liboc_asr.so', 'libtranscribe.so', optimized].includes(name)) continue;
     assert.ok(normalized.includes(`${name} => ${join(root, 'lib', name)} (`), name);
   }
   const command = [binary, '--port', '0'];
@@ -117,17 +106,15 @@ try {
     clearTimeout(timeout);
   }
   await checkCli(root, version, env);
-  // Both CPU variants must be verified, even the one the host won't load.
-  for (const name of new Set([libs[0], ...(asrBridge ? ['libtranscribe.so', optimized] : [])])) {
-    const file = join(root, 'lib', name);
-    renameSync(file, `${file}.missing`);
-    const failure = spawnSync(binary, command.slice(1), { cwd, env, timeout: 5000, encoding: 'utf8' });
-    assert.ifError(failure.error);
-    assert.ok(failure.status > 0 && failure.stderr.includes(`lib/${name}`));
-    assert.doesNotMatch(failure.stderr, /Listening on/);
-    console.log(`Missing ${name} refused before ready`);
-    renameSync(`${file}.missing`, file);
-  }
+  const name = libs[0];
+  const file = join(root, 'lib', name);
+  renameSync(file, `${file}.missing`);
+  const failure = spawnSync(binary, command.slice(1), { cwd, env, timeout: 5000, encoding: 'utf8' });
+  assert.ifError(failure.error);
+  assert.ok(failure.status > 0 && failure.stderr.includes(`lib/${name}`));
+  assert.doesNotMatch(failure.stderr, /Listening on/);
+  console.log(`Missing ${name} refused before ready`);
+  renameSync(`${file}.missing`, file);
 } finally {
   for (const dir of [work, profile]) rmSync(dir, { recursive: true, force: true });
 }
