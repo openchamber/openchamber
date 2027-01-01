@@ -16,7 +16,9 @@ import { stamps, unseal } from './unseal.ts';
 export type Answer = { status?: number; json?: Json; text?: string; base64?: string; headers?: Record<string, string>; wait?: number; drop?: boolean };
 export type Step = { method?: string; target: string; auth?: 'owner' | 'none' | 'device' | 'hub'; headers?: Record<string, string>; body?: Json; raw?: string;
   // Events OpenCode sends before the request, and how long to let the server work afterwards.
-  events?: Json[]; settle?: number; blind?: boolean; core?: Core; world?: Record<string, Answer | Answer[]>;
+  events?: Json[]; settle?: number; blind?: boolean;
+  // Sends the browser's session beside another sign-in.
+  both?: boolean; core?: Core; world?: Record<string, Answer | Answer[]>;
   // Several requests at once. They are one step, compared in the order given.
   together?: Step[] };
 export type Scene = { name: string; core?: Core; world?: Record<string, Answer | Answer[]>; files?: Record<string, Json>; steps: Step[];
@@ -127,7 +129,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     if (!step.target) { await Bun.sleep(step.settle ?? 0); return null; }
     const headers: Record<string, string> = { origin: server.url, 'sec-fetch-site': 'same-origin', 'accept-encoding': 'identity', ...step.headers };
     if (step.auth === 'device' || step.auth === 'hub') headers.authorization = `Bearer ${await client(server, step.auth)}`;
-    else if (step.auth !== 'none') headers.cookie = server.cookie;
+    if (step.both || !step.auth || step.auth === 'owner') headers.cookie = server.cookie;
     const init: RequestInit = { method: step.method ?? 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(40_000) };
     if (step.body !== undefined) { init.body = JSON.stringify(step.body).replace('<account>', account); headers['content-type'] ??= 'application/json'; }
     if (step.raw !== undefined) init.body = step.raw;
