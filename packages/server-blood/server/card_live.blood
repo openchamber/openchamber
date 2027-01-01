@@ -12,7 +12,7 @@ priv struct CardPauses {
 }
 
 priv fn card_account(config: Access, batch: octracked.Batch) -> Option<CardAccount>
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, occapabilities.Idna } {
     let b = ScmBinding { provider: batch.provider.clone(), instance: batch.instance.clone(), accountId: batch.account.clone(),
         repositoryId: "", primaryRemote: "", bindingRevision: 0, directory: config.root.clone(), owner: "", repo: "" }
     let grant = card_stored(config,b)?
@@ -30,7 +30,7 @@ priv fn card_ask(move request: http.ClientRequest) -> Option<http.ClientResponse
 }
 
 priv fn card_live(config: Access, batch: octracked.Batch, mut pauses: CardPauses) -> octracked.Response
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, occapabilities.Idna } {
     let account = card_account(config,batch) ?? return .Disconnected
     match batch.provider {
         "github" => card_hub(batch,account,mut pauses),

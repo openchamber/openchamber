@@ -101,7 +101,7 @@ priv fn checkout_scan(root: str, remote: str, parent_url: str, head: str) -> Opt
 
 priv fn checkout_hydrate(config: Access, root: str, remote: str, url: str, pinned: str = "",
     expected: Vec<ocgitnet.Requirement> = [], operation_id: str = "") -> Vec<ocgitnet.Hydrated>
-    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, occapabilities.Idna } {
     let invalid: Vec<ocgitnet.Hydrated> = [ocgitnet.Hydrated { kind: "lfs", path: ".", code: "INVALID_REQUEST" }]
     let lease = checkout_lease(config.profile.path,operation_id) ?? return invalid
     defer checkout_interrupt(config.profile.path,operation_id)

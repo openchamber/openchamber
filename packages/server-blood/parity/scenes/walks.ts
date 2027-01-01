@@ -51,6 +51,14 @@ Object.entries(hosts).forEach(([name, { data, texts: others }], i) => {
   play('the files', files.map((ask) => walk(ask)), data);
   play('another context', [walk(diff(), { accountId: 'nobody' }), walk(diff(), { bindingRevision: '4' }), walk(diff(), { bindingRevision: 'x' }), walk(diff(), { repositoryId: 'x' }), walk(diff(), { primaryRemote: 'none' }),
     walk(diff(), { instance: 'https://else.example' }), walk(diff(), { provider: 'nobody' }), walk(diff(), { directory: '/p/nothing' })], { ...data, ...others });
+  // The proxy of the settings is for other services: Git hosts are asked past it, here past one nobody runs.
+  const saved = (outboundProxyUrl: string): Step => ({ method: 'PUT', target: '/api/config/settings', body: { outboundProxyUrl }, settle: 100, blind: true });
+  out.push({ ...scene(`walks: ${provider}, a dead proxy in the settings`, [look, saved('http://proxy.example.com:9'), walk(diff()), walk(file()), saved('')],
+    { files: has, world: { ...data, ...others }, skip: '^GET /api/model|^preferences' }), loose: true });
+  // `linked` belongs to the source. Beside it the word opens nothing.
+  const { primaryRemote: _, ...loose } = context(provider, one) as unknown as Record<string, Json>;
+  out.push({ ...scene(`walks: ${provider}, linked without a remote`, [look, { ...make, body: { ...(make.body as Record<string, Json>), ...loose, primaryRemote: '', linked: true, source: { kind: 'pr', number: 3, linked: true } } }],
+    { files: { ...repository({}), ...signedIn([[provider, one]]) }, world: { ...data, ...others }, skip: '^GET /api/model' }), loose: true });
   for (const [title, answer] of Object.entries({ 401: { status: 401, json: { message: 'Bad credentials' } }, 403: { status: 403, json: { message: 'No' } }, 404: { status: 404, json: { message: 'Not Found' } }, 500: { status: 500, text: 'later' }, 'not a diff': { text: '<html>' }, empty: { text: '' } } as Record<string, Answer>))
     play(title, [walk(diff()), walk(file()), ...(title === 'empty' ? [make] : [])], Object.fromEntries(Object.keys({ ...data, ...others }).map((key) => [key, answer])));
 });

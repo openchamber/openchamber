@@ -21,7 +21,7 @@ priv fn so_binding(doc: std.json.Value) -> ScmBinding {
 }
 
 priv fn so_access(g: ScmGrant, dir: std.os.DirFd, config: Access) -> Option<ScmAccess>
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, occapabilities.Idna } {
     let access = scm_access(dir,config,g.binding)?
     if access.grant.credentialRevision != g.credentialRevision || access.grant.providerUserId != g.providerUserId ||
         access.grant.binding != g.binding { return .None }
@@ -42,7 +42,7 @@ priv fn so_sign(access: ScmAccess, move request: http.ClientRequest) -> Option<h
 }
 
 priv fn so_send(g: ScmGrant, dir: std.os.DirFd, config: Access, move request: http.ClientRequest)
-    -> Option<http.ClientResponse> needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    -> Option<http.ClientResponse> needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, occapabilities.Idna } {
     if config.scm_fixture { return try http.Client.execute(request) }
     let access = so_access(g,dir,config)?
     let signed = so_sign(access,move request)?

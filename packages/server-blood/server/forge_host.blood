@@ -112,6 +112,11 @@ priv fn forge_heard(row: std.json.Value) -> ocforge.Heard {
     ocforge.Heard { status: ((row.get("status") ?? .Null).as_u64() ?? 0).to_u16(), headers, body, error: field_text(row, "error"), why: field_text(row, "why"), url: field_text(row, "url") }
 }
 
+// Git services know the proxy of the launch environment only, never the one of the settings.
+priv fn forge_proxy(config: Access, url: str) -> str needs { occapabilities.Idna } {
+    match outbound_proxy_decide(config.proxy_env, "", url, false) { .Direct => "", .Proxy(raw) => raw }
+}
+
 priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocforge.Heard>
     needs { FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
     let rows: Vec<std.json.Value> = []
@@ -122,7 +127,7 @@ priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocfo
             let left = if end > now { end - now } else { 1 }
             if ms == 0 || left < ms { ms = left }
         }
-        rows.push(forge_ask(ask, ms, outbound_proxy_raw(config, ask.url)))
+        rows.push(forge_ask(ask, ms, forge_proxy(config, ask.url)))
     }
     let failed: Vec<ocforge.Heard> = [ocforge.Heard { error: "network" } for _ask in asks]
     let id = FetchNative.forge(std.bytes.of_str(ocforge.list(rows).encode()))
