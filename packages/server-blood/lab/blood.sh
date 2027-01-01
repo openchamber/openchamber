@@ -18,8 +18,8 @@ if [[ ${1:-} == --off ]]; then mode=off; shift; fi
 verb=${1:-}
 case $verb in check|lint|codegen) shift ;; *) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;; esac
 [[ $verb != codegen || $# == 0 ]] || { echo 'codegen always covers all of server.main' >&2; exit 2; }
-kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-x64-v3}
-blood=${BLOOD:-$HOME/.local/opt/blood-0.0.29/blood}
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-x64-v4}
+blood=${BLOOD:-$HOME/.local/opt/blood-0.0.30/blood}
 [[ -x $blood && -d $kit/blood/pkgs ]] || { echo 'Run lab/setup.sh first' >&2; exit 69; }
 [[ ! -d $HOME/.local/opt/bun-1.4.5 ]] || export PATH="$HOME/.local/opt/bun-1.4.5:$PATH"
 root=${XDG_CACHE_HOME:-$HOME/.cache}/openchamber

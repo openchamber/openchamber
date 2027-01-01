@@ -1,6 +1,6 @@
 /* Memory-BIO client over AWS-LC for TLS 1.2 and 1.3.
  *
- * A fork of pkg/tls/awslc/tls_shim.c from Blood 0.0.29 (MIT, see LICENSE). Upstream speaks TLS 1.3
+ * A fork of pkg/tls/awslc/tls_shim.c from Blood 0.0.30 (MIT, see LICENSE). Upstream speaks TLS 1.3
  * alone and refuses certificates that Node accepts. Changes here:
  * - TLS 1.2 is offered too, with the forward secret AEAD and CBC suites and RSA key exchange that
  *   Node offers.

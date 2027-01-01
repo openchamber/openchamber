@@ -8,15 +8,15 @@ priv fn remote_toggle() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native }
     let s = Scope { authorized:true,caller:"session",session:"ses_owner",now:100,nonce:"toggle" }
     let roster = parsed(r#"{"owner":"ses_owner","workers":[{"id":"ses_child","parentID":"ses_owner","machine":"node","kind":"operator-child","live":10}],"squads":[],"waits":[],"snapshot":true,"complete":true}"#)
     let input = parsed(r#"{"item":"ses_child","wakeOnDone":true}"#)
-    assert(change_wake(db,s,"/p",input,roster)?.status == 200)
+    assert(change_wake(db,s,input,roster)?.status == 200)
     assert(ocwatch.enabled_wakes(db,s.session)?.contains("node:ses_child"))
-    assert(text(board(db,s,"/p",parsed("{}"),roster,parsed("[]"),.Null,true)?.body,"board").contains("finish wake: on"))
+    assert(text(board(db,s,parsed("{}"),roster,parsed("[]"),true,no_messages)?.body,"board").contains("finish wake: on"))
     let off = parsed(r#"{"item":"node:ses_child","wakeOnDone":false}"#)
-    assert(change_wake(db,s,"/p",off,roster)?.status == 200)
+    assert(change_wake(db,s,off,roster)?.status == 200)
     assert(ocwatch.enabled_wakes(db,s.session)?.is_empty())
-    assert(change_wake(db,s,"/p",put(input,"item",.Str("other:ses_child")),roster)?.status == 404)
+    assert(change_wake(db,s,put(input,"item",.Str("other:ses_child")),roster)?.status == 404)
     db.run("INSERT INTO pools VALUES('pool_bad','ses_owner',1,'{','{}')",[])?
-    assert(change_wake(db,s,"/p",put(input,"item",.Str("squad_bad#1")),roster)?.status == 404)
+    assert(change_wake(db,s,put(input,"item",.Str("squad_bad#1")),roster)?.status == 404)
 }
 
 test "a remote child toggles by both board names without claiming another machine or a corrupt squad" {

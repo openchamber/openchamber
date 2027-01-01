@@ -118,10 +118,6 @@ priv fn forward_admission(
         for folder in forward_folder_names(req) {
             if forward_another_upstream(folder) { return .Reply(transit()) }
         }
-        if (req.method() == http.Method.Get || req.method() == http.Method.Head) {
-            // After the question of trust, as the old server had it.
-            if forward_hub_config_read(path) && forward_folder_names(req).is_empty() { return .Reply(web_send_status(403)) }
-        }
         return .Proceed
     }
     .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))

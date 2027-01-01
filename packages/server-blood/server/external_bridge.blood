@@ -134,9 +134,11 @@ priv fn tools_entry(config: Access) -> str {
 }
 
 priv fn tools_source(config: Access) -> str {
+    let quoted = std.json.encode(browser_temp(config))
     bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode("${config.profile.path}/$TOOLS_FILE"))
         .replace("  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return { connection: null, reason: null }\n", "")
         .replace("!process.env.OPENCHAMBER_AGENT_TOOL_URL", "true")
+        .replace("for a page in /tmp/opencode.", "for a page in ${quoted[1..quoted.len() - 1]}.")
         .replace("await fetch(endpoint, {", "await (globalThis[Symbol.for('openchamber.managed.send')] ?? fetch)(endpoint, {")
 }
 
@@ -278,12 +280,6 @@ priv fn bridge_write(config: Access, name: str, failover: bool, given: Vec<str> 
     out.push("skills", skills)
     out.push("commands", commands)
     occonfig.write_atomic("${config.profile.path}/$name", "${std.json.format_pretty(out.finish().encode()) ?? return false}\n", true)
-}
-
-// Whether this request comes from the plugin: the token is only in a file of this user.
-priv fn bridge_authorized(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { occrypt.Crypto } {
-    let fields = request_headers(req) ?? return false
-    !config.limit_token.is_empty() && pages.with_mutex({ mut p => p.opencode.bridge }) && authorized(fields, config.limit_token)
 }
 
 // web: isBridgePluginLoaded. Only the plugin knows the token, so it proves itself with it.

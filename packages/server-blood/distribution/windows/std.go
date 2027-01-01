@@ -1,4 +1,4 @@
-// Extract only declarations from the authenticated Blood 0.0.29 store.
+// Extract only declarations from the authenticated Blood 0.0.30 store.
 package main
 
 import (
@@ -38,8 +38,8 @@ func main() {
 		}
 		return nil
 	}))
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != "a16ccb1c42cf61945af556a91858c80981b72eef064ea8cacabbace72b68c324" {
-		log.Fatal("expected Blood 0.0.29 Linux x64 std store")
+	if fmt.Sprintf("%x", sha256.Sum256(data)) != "ebfce3d15ac9911f7b1e1d6eddec33eebd0b1c953706c5c3281392c3805aaf20" {
+		log.Fatal("expected Blood 0.0.30 Linux x64 std store")
 	}
 	namespace := regexp.MustCompile(`namespace [\w.#]+;?\n`)
 	for i := range 393 {

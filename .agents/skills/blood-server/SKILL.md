@@ -86,7 +86,7 @@ More causes of build, request and startup failures are in [traps](references/tra
 
 ## Upgrading Blood
 
-The current compiler is Blood 0.0.29. Find the pins with `git grep` for the old version and kit name. Update every one, including the compiler paths and kit names, `lab/inputs.lock`, distribution locks and `distribution/windows/std.go`, which pins the hash and file count of the compiler's `std.pack`.
+The current compiler is Blood 0.0.30. Find the pins with `git grep` for the old version and kit name. Update every one, including the compiler paths and kit names, `lab/inputs.lock`, distribution locks and `distribution/windows/std.go`, which pins the hash and file count of the compiler's `std.pack`.
 
 1. Update `domains/http/` from the new compiler package, or merge it three ways with upstream.
 2. Fix the sources and the traps below until `check` passes.
@@ -102,6 +102,9 @@ Upgrade traps:
 - `yaml.Doc.as_f64` returns `None` for untagged integers.
 - `domains/http/` is a fork merged three ways with upstream. Keep the local `from_fetch_headers`.
 - The Windows std extraction `distribution/windows/std.go` pins the hash and file count of the compiler's `std.pack`.
+
+- A non-Windows arm64 build needs Clang 18 or Apple Clang 17 (Xcode 16.3) since 0.0.30.
+- Give the kit a new name when a package of Blood changes, so that checkouts on the old version keep theirs.
 
 Development and test runs preload `nosync.sh`, which makes fsync and fdatasync do nothing. Release builds do not use it.
 
