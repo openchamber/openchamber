@@ -25,7 +25,7 @@ static int oc_log_open(int dir, int port, struct stat *st) {
     int fd = openat(dir, name, O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
     if (fd < 0 && errno == ENOENT) return -1;
     if (fd < 0 || fstat(fd, st) || !S_ISREG(st->st_mode) || st->st_uid != geteuid() ||
-        st->st_nlink != 1 || (st->st_mode & 077)) oc_error(1, "Cannot read local log");
+        st->st_nlink != 1) oc_error(1, "Cannot read local log");
     return fd;
 }
 
