@@ -32,7 +32,7 @@ import (
 // carries a Git service request and the pack stream, never a credential.
 type sshOwner struct {
 	Root, Profile, Place, Home, Auth string
-	Port                      int
+	Port                             int
 }
 
 var gitSSH atomic.Pointer[sshOwner]
