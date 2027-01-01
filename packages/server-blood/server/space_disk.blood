@@ -286,7 +286,7 @@ priv fn space_disk_trim_machine(docker: SpaceDocker) -> std.json.Value needs { s
         return space_disk_obj([("state", space_disk_str("skipped"))])
     }
     let cmd = std.sys.command(docker.colima)
-    let args: Vec<str> = ["ssh".clone(), "--profile".clone(), profile, "--".clone(), "sudo".clone(), "-n".clone(), "fstrim".clone(), "--all".clone()]
+    let args: Vec<str> = ["ssh", "--profile", profile, "--", "sudo", "-n", "fstrim", "--all"]
     cmd.args = args
     let input = std.bytes.of_str("")
     let answer: Result<SpaceResult, SpaceFault> = try space_command_run(cmd, SPACE_DISK_TRIM_MS, input.view_of(), SPACE_DISK_OUTPUT, false, false)

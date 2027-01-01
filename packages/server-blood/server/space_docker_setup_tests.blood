@@ -57,12 +57,12 @@ priv fn space_dockset_test_remedy(platform: str, programs: Vec<str>, paths: Vec<
 }
 
 test "a Mac with Homebrew and nothing else offers install_all" {
-    let remedy = space_dockset_test_remedy("darwin", ["brew".clone()], [], space_dockset_test_check(false, "docker_cli_missing"))
+    let remedy = space_dockset_test_remedy("darwin", ["brew"], [], space_dockset_test_check(false, "docker_cli_missing"))
     assert (remedy.as_str() ?? "") == "install_all"
 }
 
 test "a Mac with Colima but no docker CLI offers install_cli" {
-    let remedy = space_dockset_test_remedy("darwin", ["brew".clone(), "colima".clone()], [], space_dockset_test_check(false, "docker_cli_missing"))
+    let remedy = space_dockset_test_remedy("darwin", ["brew", "colima"], [], space_dockset_test_check(false, "docker_cli_missing"))
     assert (remedy.as_str() ?? "") == "install_cli"
 }
 
@@ -72,17 +72,17 @@ test "a Mac without Homebrew offers get_brew" {
 }
 
 test "a Mac whose Colima is stopped offers start_colima" {
-    let remedy = space_dockset_test_remedy("darwin", ["colima".clone()], [], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    let remedy = space_dockset_test_remedy("darwin", ["colima"], [], space_dockset_test_check(false, "docker_daemon_unreachable"))
     assert (remedy.as_str() ?? "") == "start_colima"
 }
 
 test "a Mac whose Docker Desktop is closed offers start_desktop" {
-    let remedy = space_dockset_test_remedy("darwin", [], ["/Applications/Docker.app".clone()], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    let remedy = space_dockset_test_remedy("darwin", [], ["/Applications/Docker.app"], space_dockset_test_check(false, "docker_daemon_unreachable"))
     assert (remedy.as_str() ?? "") == "start_desktop"
 }
 
 test "Docker Desktop in the home Applications folder offers start_desktop" {
-    let remedy = space_dockset_test_remedy("darwin", [], ["/Users/me/Applications/Docker.app".clone()], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    let remedy = space_dockset_test_remedy("darwin", [], ["/Users/me/Applications/Docker.app"], space_dockset_test_check(false, "docker_daemon_unreachable"))
     assert (remedy.as_str() ?? "") == "start_desktop"
 }
 
@@ -112,7 +112,7 @@ test "Windows without Docker offers windows_install" {
 }
 
 test "Windows with Docker Desktop closed offers windows_start even with Colima" {
-    let remedy = space_dockset_test_remedy("win32", ["colima".clone()], [], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    let remedy = space_dockset_test_remedy("win32", ["colima"], [], space_dockset_test_check(false, "docker_daemon_unreachable"))
     assert (remedy.as_str() ?? "") == "windows_start"
 }
 
@@ -151,7 +151,7 @@ test "has no memory to show when the engine does not say" {
 
 test "has no memory for malformed engine answers" {
     let options = space_dockset_test_options()
-    let outs: Vec<str> = ["null".clone(), "{}".clone(), "\"123\"".clone(), "[]".clone(), "[\"1024\"]".clone(), "[0]".clone(), "[-1]".clone(), "not JSON".clone()]
+    let outs: Vec<str> = ["null", "{}", "\"123\"", "[]", "[\"1024\"]", "[0]", "[-1]", "not JSON"]
     for out in outs {
         let result = space_dockset_describe(options, space_dockset_test_check(true), .None,
             space_dockset_test_none, space_dockset_test_no_path,
@@ -419,7 +419,7 @@ test "runs one action at a time" {
 test "includes the stored job in what describe returns" {
     let options = space_dockset_test_options()
     let job = SpaceSetupJob {
-        action: "start_colima".clone(),
+        action: "start_colima",
         running: false,
         failure: std.json.Value.parse("{\"code\":\"docker_setup_failed\",\"message\":\"x\",\"output\":\"\"}") ?? .Null,
     }

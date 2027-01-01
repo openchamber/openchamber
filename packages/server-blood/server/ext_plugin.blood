@@ -71,7 +71,7 @@ priv fn ext_entry_files(folder: str) -> Vec<str> needs { std.sys.Fs } {
             for name in ocext.names(exports) { if name.starts_with(".") { bare = false } }
         }
         for path in ["./server", "."] {
-            let target: std.json.Value = if bare { if path == "." { exports.clone() } else { .Null } } else if exports.is_object() { ocext.field(exports, path) } else { .Null }
+            let target: std.json.Value = if bare { if path == "." { exports } else { .Null } } else if exports.is_object() { ocext.field(exports, path) } else { .Null }
             let file = ext_exported(target)
             if !file.is_empty() { out.push(file) }
         }

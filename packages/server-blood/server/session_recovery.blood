@@ -85,10 +85,10 @@ priv fn relocate_sessions_from_drive_targets(config: Access, pages: std.sync.Sha
             let directory = cl_trim(field_text(location, "directory"))
             if id.is_empty() || directory.is_empty() { continue }
             let in_project = false
-            for project in projects { if relocation_inside(directory.clone(), project.clone()) { in_project = true; break } }
+            for project in projects { if relocation_inside(directory, project.clone()) { in_project = true; break } }
             if in_project { continue }
             for (spelling, target) in drives {
-                if relocation_inside(directory.clone(), target.clone()) {
+                if relocation_inside(directory, target.clone()) {
                     let rel = std.path.relative(target.clone(), directory.clone())
                     let moved = if rel.is_empty() { spelling.clone() } else { std.path.join(spelling.clone(), rel) }
                     stranded.push((id.clone(), moved))

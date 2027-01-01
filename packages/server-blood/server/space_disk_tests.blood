@@ -465,7 +465,7 @@ test "a retired image stays while a container made from it exists, and goes once
     assert (space_disk_test_field(kept_list.at(0) ?? std.json.Value.Null, "name").as_str() ?? "") == SPACE_DISK_TEST_RETIRED
     assert (space_disk_test_field(kept_list.at(0) ?? std.json.Value.Null, "reason").as_str() ?? "") == "in_use"
     assert std.sys.Fs.exists("${dir}/retired-present")?
-    let removed = space_docker_do(space_disk_test_docker(dir), ["rm".clone(), gatekeeper.clone()], 120000)?
+    let removed = space_docker_do(space_disk_test_docker(dir), ["rm", gatekeeper.clone()], 120000)?
     assert removed.contains(gatekeeper)
     let after = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
     assert (after.get("freeBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(1600000000)

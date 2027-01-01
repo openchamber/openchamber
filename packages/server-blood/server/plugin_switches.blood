@@ -48,7 +48,7 @@ priv fn switch_refresh(config: Access, share: Option<ExtShare> = .None) -> bool 
     for _ in 0..8 {
         let before = agent_file(path)
         let (disabled, _) = switch_denials(config)
-        let text = managed_document(config, disabled, share.clone()) ?? return false
+        let text = managed_document(config, disabled, share) ?? return false
         if switch_save(config, SWITCH_CONFIG, text) && agent_file(path) == before { return true }
     }
     false

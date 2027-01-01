@@ -556,7 +556,7 @@ priv fn space_rec_puts(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprint
 
 priv fn space_rec_unreadable(id: str) -> SpaceRecordRead needs { std.sys.Stdio } {
     space_rec_puts("[spaces] the record of space $id is not one this host wrote")
-    SpaceRecordRead { status: "unreadable".clone(), record: .Null }
+    SpaceRecordRead { status: "unreadable", record: .Null }
 }
 
 priv fn space_rec_readable(id: str, raw: std.json.Value) -> std.json.Value needs { std.sys.Stdio } {
@@ -619,9 +619,9 @@ priv fn space_rec_read(data_dir: str, id: str) -> SpaceRecordRead
     let bytes = match read {
         .Ok(data) => data,
         .Err(err) => {
-            if err.kind is .NotFound { return SpaceRecordRead { status: "missing".clone(), record: .Null } }
+            if err.kind is .NotFound { return SpaceRecordRead { status: "missing", record: .Null } }
             space_rec_puts("[spaces] could not read the record of space $id: ${space_errno(err.kind)}")
-            return SpaceRecordRead { status: "unreadable".clone(), record: .Null }
+            return SpaceRecordRead { status: "unreadable", record: .Null }
         }
     }
     let text = std.text.from_utf8_lossy(bytes.view_of())
@@ -629,7 +629,7 @@ priv fn space_rec_read(data_dir: str, id: str) -> SpaceRecordRead
     let .Ok(raw) = parsed else { return space_rec_unreadable(id) }
     let readable = space_rec_readable(id, raw)
     let .Some(record) = space_rec_validate(readable) else { return space_rec_unreadable(id) }
-    SpaceRecordRead { status: "ok".clone(), record }
+    SpaceRecordRead { status: "ok", record }
 }
 
 priv fn space_rec_record_fault() -> SpaceFault {
@@ -681,7 +681,7 @@ priv fn space_rec_update(data_dir: str, id: str, changes: std.json.Value) -> Spa
     if current.status != "ok" { return current }
     let .Some(merged) = space_rec_merge(current.record, changes) else { fail space_rec_record_fault() }
     let record = space_rec_write(data_dir, id, merged)?
-    SpaceRecordRead { status: "ok".clone(), record }
+    SpaceRecordRead { status: "ok", record }
 }
 
 priv fn space_rec_remove(data_dir: str, id: str) needs { std.sys.Fs, std.sys.Stdio } {
@@ -752,7 +752,7 @@ priv fn space_rec_set_title(data_dir: str, id: str, raw_title: std.json.Value, b
     if old_title != title || owner != by {
         let merged = std.json.object()
         for key in space_keys(current.record) {
-            if key == "taskTitle" { merged.push(key, next_title.clone()) }
+            if key == "taskTitle" { merged.push(key, next_title) }
             else { merged.push(key, current.record.get(key) ?? .Null) }
         }
         let _ = space_rec_write(data_dir, id, merged.finish())?

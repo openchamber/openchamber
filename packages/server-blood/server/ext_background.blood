@@ -178,7 +178,7 @@ priv fn ext_duties_settle(pages: std.sync.Shared<std.sync.Mutex<Pages>>, guests:
             let key = "$id:$name"
             let slot = ExtSlot { guest: id.clone(), entry: name.clone(), cron: ocext.text(entry, "cron"), timezone: ocext.text(entry, "timezone"), at: 0 }
             if old.lookup(key) is .Some(known) && known.cron == slot.cron && known.timezone == slot.timezone { slots.insert(key, known); continue }
-            let .Some(at) = ext_slot_next(slot.cron, if slot.timezone.is_empty() { zone.clone() } else { slot.timezone.clone() }, now) else {
+            let .Some(at) = ext_slot_next(slot.cron, if slot.timezone.is_empty() { zone } else { slot.timezone.clone() }, now) else {
                 wrong.push("[service-lifetime] $id: the schedule \"$name\" has a cron expression or timezone that does not parse; it never runs")
                 continue
             }
@@ -218,7 +218,7 @@ priv fn ext_duties_due(pages: std.sync.Shared<std.sync.Mutex<Pages>>, zone: str)
         due
     }
     for slot in due {
-        let at = ext_slot_next(slot.cron, if slot.timezone.is_empty() { zone.clone() } else { slot.timezone.clone() }, now)
+        let at = ext_slot_next(slot.cron, if slot.timezone.is_empty() { zone } else { slot.timezone.clone() }, now)
         pages.with_mutex { mut p =>
             let key = "${slot.guest}:${slot.entry}"
             p.extensions.duties.tasks.push(.Scheduled { id: slot.guest.clone(), entry: slot.entry.clone(), at: slot.at })
@@ -270,7 +270,7 @@ priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 }
                 for (payload, directory) in heard {
                     for event in ext_translate(payload) {
-                        let folder = if directory.is_empty() { ocext.text(ocext.field(payload, "location"), "directory") } else { directory.clone() }
+                        let folder = if directory.is_empty() { ocext.text(ocext.field(payload, "location"), "directory") } else { directory }
                         for row in events.note(guests, event, folder, machine_time()) { out.push(row.clone()) }
                     }
                 }

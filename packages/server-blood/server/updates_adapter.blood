@@ -283,7 +283,7 @@ priv fn update_host_arch() -> str needs { std.sys.Env } {
 priv fn update_install_id(scope: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc } {
     let normalized = if scope == "desktop-electron" || scope == "vscode" || scope == "web" || scope == "mobile-capacitor" {
         scope.clone()
-    } else { "web".clone() }
+    } else { "web" }
     let home = if std.os.target() is .Windows {
         (std.sys.Env.var("USERPROFILE") ?? "").trim()
     } else {

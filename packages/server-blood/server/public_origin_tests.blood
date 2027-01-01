@@ -172,7 +172,7 @@ test "push subscribe remembers only the first valid origin and keeps other setti
         assert field_text(fresh, "publicOrigin") == "https://fresh.example"
         // Like the old route, only the http(s) prefix is checked before saving.
         std.sys.write_text(file, "{}")?
-        let prefix_only = "https://".clone()
+        let prefix_only = "https://"
         assert push_remember_origin(config, prefix_only)
         assert field_text(std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null, "publicOrigin") == "https://"
     }

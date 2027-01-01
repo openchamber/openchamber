@@ -174,7 +174,7 @@ priv fn parity_request(step: std.json.Value, cookie: str) -> http.TestReq {
     if step.get_view("headers") is .Some(.Object { keys, values }) {
         let parts = cookie.split("=")
         let owner = if parts.len() >= 2 { parts[1].clone() } else { cookie.clone() }
-        let suffix = if owner.len() > 8 { owner[8..].clone() } else { "".clone() }
+        let suffix = if owner.len() > 8 { owner[8..].clone() } else { "" }
         let wrong = "wrongwro${suffix}"
         for i in 0..keys.len() {
             let key = keys[i].clone()

@@ -274,7 +274,7 @@ priv fn space_common_violations(container: std.json.Value, gate: bool, network: 
     let out: Vec<SpaceViolation> = []
     let config = space_at(container, "Config")
     let host = space_at(container, "HostConfig")
-    let mounts = space_rows(container, "Mounts")
+    let _mounts = space_rows(container, "Mounts")
     let extra = space_list(host, "ExtraHosts")
     extra.retain { entry => !gate || entry != "host.docker.internal:host-gateway" }
     if !extra.is_empty() { space_violate(mut out, "extra_hosts", "The container was given names nobody set for it: ${std.text.join(extra, ", ")}") }
