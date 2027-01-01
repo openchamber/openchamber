@@ -244,6 +244,10 @@ priv fn trees_drop(folder: str, stash: TreesStash) -> str needs { SessionTrees }
     if stop.code == "STASH_NOT_LISTED" { "" } else { stop.message.trim() }
 }
 
+priv fn trees_primary_or_empty(folder: str) -> str needs { SessionTrees } {
+    trees_primary(folder) catch { ServiceStop { .. } => { return "" } }
+}
+
 priv fn trees_move(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, source: str, input: std.json.Value) -> std.json.Value
     needs { SessionTrees, ProjectFiles, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
     if source.is_empty() { fail ServiceStop { status: 400, message: "The session has no directory to move from" } }
