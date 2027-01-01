@@ -95,3 +95,62 @@ pub fn Live.fold(mut live: Live, records: std.json.Value, through: str) {
     }
     live.report = bound.finish()
 }
+
+priv fn amount(row: std.json.Value, key: str) -> Option<f64> {
+    let n = (row.get(key) ?? .Null).as_f64()?
+    if n < 0.0 { .None } else { .Some(n) }
+}
+
+priv fn whole(n: f64) -> std.json.Value {
+    if n == n.floor() && n <= 9007199254740991.0 { std.json.Value.from_u64(n.to_u64()) } else { std.json.Value.from_f64(n) }
+}
+
+/// The prompt a turn answered, its time, tokens and cost. Null when the page
+/// does not show exactly one prompt before the turn.
+pub fn measured(records: std.json.Value, turn: str) -> std.json.Value {
+    let ended: Option<f64> = .None
+    let started: f64 = 0.0
+    let id = ""
+    let steps: u64 = 0
+    let counted: u64 = 0
+    let priced: u64 = 0
+    let tokens: f64 = 0.0
+    let cached: f64 = 0.0
+    let cost: f64 = 0.0
+    for i in 0..records.len() {
+        let row = records.at(i) ?? .Null
+        let kind = text(row,"type")
+        let at = amount(row.get("time") ?? .Null,"created") ?? return .Null
+        if ended.is_none() {
+            if kind == "idle" && text(row,"id") == turn { ended = .Some(at) }
+            continue
+        }
+        if kind == "idle" && id != "" { break }
+        if (kind == "user" || kind == "assistant") && id != "" { return .Null }
+        if kind == "user" {
+            id = text(row,"id")
+            started = at
+        }
+        if kind != "assistant" { continue }
+        steps += 1
+        if amount(row,"cost") is .Some(n) { cost += n; priced += 1 }
+        let used = row.get("tokens") ?? .Null
+        if used.is_null() { continue }
+        let cache = used.get("cache") ?? .Null
+        for part in [amount(used,"input"),amount(used,"output"),amount(used,"reasoning"),amount(cache,"read"),amount(cache,"write")] { tokens += part ?? return .Null }
+        cached += amount(cache,"read") ?? 0.0
+        counted += 1
+    }
+    let end = ended ?? return .Null
+    if id == "" || started > end { return .Null }
+    let out = std.json.object()
+    out.push("id",.Str(id))
+    out.push("started",whole(started))
+    out.push("ended",whole(end))
+    if counted != 0 && counted == steps {
+        out.push("tokens",whole(tokens))
+        out.push("cacheReadTokens",whole(cached))
+    }
+    if priced != 0 && priced == steps { out.push("cost",whole(cost)) }
+    out.finish()
+}

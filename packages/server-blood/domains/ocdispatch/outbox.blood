@@ -7,6 +7,8 @@ pub struct Remote {
     pub hub: str,
     pub label: str,
     pub session: str,
+    // Auto chose the model of the child.
+    pub auto: bool = false,
 }
 
 pub fn Remote.key(owner: Remote) -> str {
@@ -196,14 +198,28 @@ pub fn outbox_entry(owner: Remote, post: Post, follow: bool, last: bool, stamp: 
     .Some(out.finish())
 }
 
+/// The user took over a child that did not follow its parent. Nobody is woken.
+pub fn taken_over(owner: Remote, child: str, machine: str, chosen_by_auto: bool, at: u64, stamp: str) -> Option<std.json.Value> {
+    let notice = "Taken over on $machine: the user works in this session there now, so its answers no longer come here."
+    let entry = outbox_entry(owner,closing(owner,child,"$at",notice,Parting { chosen_by_auto }),true,true,stamp)?
+    .Some(with(entry,[("wake",.Bool(false))]))
+}
+
 // The last word about a child its hub no longer runs. The ID depends on the
 // follower, so a restart between the outbox and the journal repeats nothing.
-pub fn closing(owner: Remote, child: str, cursor: str, notice: str) -> Post {
+pub struct Parting {
+    pub title: str = ""
+    // What it said and its owner has not heard yet.
+    pub answer: str = ""
+    pub chosen_by_auto: bool = false
+}
+
+pub fn closing(owner: Remote, child: str, cursor: str, notice: str, last: Parting = Parting {}) -> Post {
     let address: Vec<str> = [owner.key(),child.clone(),cursor.clone(),"end"]
     let live = Live { child: child.clone(), parent: owner.key(), owner: "", allowed: true, idle: true, previous: cursor.clone(), turn: "",
-        outcome: "interrupted", answer: "", message: "msg_${std.enc.hex_32(std.crypto.sha256(std.json.encode(address)))[0..32]}" }
+        outcome: "interrupted", answer: "", title: last.title.clone(), chosen_by_auto: last.chosen_by_auto, message: "msg_${std.enc.hex_32(std.crypto.sha256(std.json.encode(address)))[0..32]}" }
     let json = envelope(live,"cancelled","",false,"")
-    if notice != "" { json = reframe(std.json.Value.parse(json) ?? .Null,notice,"").encode() }
+    if notice != "" { json = reframe(std.json.Value.parse(json) ?? .Null,if last.answer.is_empty() { notice.clone() } else { "${last.answer}\n\n$notice" },"").encode() }
     Post { parent: owner.key(), child: child.clone(), turn: cursor.clone(), message: live.message.clone(), json }
 }
 

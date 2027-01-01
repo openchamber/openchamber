@@ -65,9 +65,15 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exi
 `;
 const REPO_ENV = { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Scene', GIT_AUTHOR_EMAIL: 'scene@parity.invalid', GIT_COMMITTER_NAME: 'Scene', GIT_COMMITTER_EMAIL: 'scene@parity.invalid',
   GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' };
-const freePort = () => new Promise<number>((done) => {
-  const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
-});
+// A server keeps its port over a restart. Ports the system hands out could go to another scene meanwhile.
+let nextPort = 20_000 + (process.pid % 90) * 100;
+const freePort = async (): Promise<number> => {
+  const port = nextPort++;
+  const free = await new Promise<boolean>((done) => {
+    const probe = createServer().once('error', () => done(false)).listen(port, '127.0.0.1', () => probe.close(() => done(true)));
+  });
+  return free ? port : freePort();
+};
 // Headers and files that say nothing about this group.
 const quietHeaders = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag']);
 const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^runtime-bridge/, /^managed-opencode/,
@@ -86,6 +92,8 @@ export class Names {
   }
   text(value: string): string {
     return value
+      // Newer versions of Git add advice.
+      .replace(/\n?hint: [^\n]*/g, '')
       .replace(/queued-\d{13}-[a-z0-9]+/g, (all) => this.name('queued', all))
       .replace(/attachment-(\d{13}|queued|<queued)[-a-z0-9 >]*/g, (all) => this.name('attachment', all))
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
