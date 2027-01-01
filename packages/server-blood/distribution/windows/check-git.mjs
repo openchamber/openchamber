@@ -42,7 +42,7 @@ const peer = createServer(async (req, res) => {
 let child, failed = 0;
 try {
   const root = `${home}/Мій код`;
-  for (const dir of ['Temp', 'Local', 'Roaming', '.config/openchamber', 'served']) mkdirSync(`${home}/${dir}`, {recursive: true});
+  for (const dir of ['Temp', 'Local', 'Roaming', 'served']) mkdirSync(`${home}/${dir}`, {recursive: true});
   mkdirSync(root);
   writeFileSync(`${home}/.gitconfig`, '[user]\n\tname = Test\n\temail = test@example.invalid\n[core]\n\tautocrlf = false\n');
   peer.listen(0, '127.0.0.1');
