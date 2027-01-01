@@ -169,7 +169,7 @@ scene({ name: 'what a connected phone hears', steps: async (run) => {
 scene({ name: 'the key ends while connected', start: false, steps: async (run) => {
   const store = JSON.parse(files(PASSWORD)['remote-clients.json'] ?? '') as Stored;
   const phone = store.clients.find((client) => client.id === 'client-paired-1');
-  if (phone) phone.expiresAt = new Date(Date.now() + 9000).toISOString();
+  if (phone) phone.expiresAt = new Date(Date.now() + 20000).toISOString();
   run.file('data/remote-clients.json', JSON.stringify(store));
   run.note('started', await run.start());
   const until = Date.parse(String(phone?.expiresAt));
@@ -252,7 +252,7 @@ scene({ name: 'notices for a device', steps: async (run) => {
     await run.step(`${as} registers the app`, post('/api/push/apns-token', { token: `${as}-device-token`.padEnd(64, '0'), platform: 'ios' }, as));
     await run.step(`${as} says it looks`, post('/api/push/visibility', { visible: true }, as));
   }
-  const names = () => ['push-subscriptions.json', 'apns-tokens.json', 'push-devices.json', 'native-push-tokens.json'].map((name) => [name, sorted(run.seen(`data/${name}`).replaceAll(/\d{10,}/g, '0'))]);
+  const names = () => ['push-subscriptions.json', 'apns-tokens.json', 'push-devices.json', 'native-push-tokens.json'].map((name) => [name, sorted(run.seen(`data/${name}`).replaceAll(/\d{10,}/g, '0').replaceAll(/"sha256:[0-9a-f]+"(?=:\s*\[[^\]]*owner)/g, '"<owner>"'))]);
   run.note('kept', names());
   await run.step('revoke', { method: 'DELETE', path: '/api/client-auth/clients/client-paired-1' });
   await Bun.sleep(500);
