@@ -15,9 +15,9 @@ import { useUIStore } from '@/stores/useUIStore';
 import { MAX_SAVED_ATTACHMENT_BYTES } from '@/sync/input-store';
 import { AttachmentPickerInput } from './composer/input/ComposerAttachmentPickerInput';
 import { appendInlineText } from './composer/text';
-import { prepareFormFiles } from './formAnswerFiles';
+import { prepareFormFiles, withFormFiles } from './formAnswerFiles';
 import type { FormAnswerFile } from './formCardState';
-import { type FormDraftTarget, patchFormDraft } from './formDrafts';
+import { type FormDraftTarget, holdFormDraft, patchFormDraft } from './formDrafts';
 import { FORM_CUSTOM_TEXTAREA_MIN_HEIGHT } from './formTextareaSizing';
 import { answerDictationKey } from './useFormDictating';
 
@@ -63,8 +63,9 @@ export function FormAnswerBox({
 
     const addFiles = async (picked: File[]) => {
         if (!draft || picked.length === 0) return;
-        const prepared = await prepareFormFiles(picked, files.map((file) => file.name));
-        if (prepared.files.length > 0) patchFormDraft(draft, fieldKey, (current) => ({ files: [...current.files ?? [], ...prepared.files] }));
+        holdFormDraft(draft);
+        const prepared = await prepareFormFiles(picked);
+        if (prepared.files.length > 0) patchFormDraft(draft, fieldKey, (current) => ({ files: withFormFiles(current.files ?? [], prepared.files) }));
         for (const name of prepared.unreadable) toast.error(t('chat.chatInput.toast.attachNamedFailed', { name }));
         for (const name of prepared.tooLarge) {
             toast.error(t('chat.fileAttachment.toast.overSendLimit', { name, size: `${MAX_SAVED_ATTACHMENT_BYTES / 1024 / 1024} MB` }));
@@ -133,6 +134,7 @@ export function FormAnswerBox({
                         <InlineDictationButton
                             fieldKey={dictationKey}
                             panelKey={dictationKey}
+                            onStart={() => holdFormDraft(draft)}
                             onTranscript={(spoken) => patchFormDraft(draft, fieldKey, (current) => ({ text: appendInlineText(current.text, spoken) }))}
                             disabled={disabled}
                             buttonClassName={buttonClassName}

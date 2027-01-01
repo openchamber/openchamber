@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { FormField } from '@opencode/client';
 import { opencodeClient } from '@/lib/opencode/client';
 import { MAX_SAVED_ATTACHMENT_BYTES } from '@/sync/input-store';
-import { FormFileSaveError, prepareFormFiles, saveFormAnswer } from './formAnswerFiles';
+import { FormFileSaveError, prepareFormFiles, saveFormAnswer, withFormFiles } from './formAnswerFiles';
 import { type FormValues, initialFormValues, isFieldAnswered, valueOf } from './formCardState';
 
 const restores: Array<() => void> = [];
@@ -24,7 +24,7 @@ const checks = { ...place, key: 'checks', type: 'multiselect' } satisfies FormFi
 const png = (name: string) => new File(['png-bytes'], name, { type: 'image/png' });
 const answered = async (field: typeof place | typeof checks, patch: Partial<FormValues[string]>, picked: File[]) => {
     const values = initialFormValues([field]);
-    const { files } = await prepareFormFiles(picked, []);
+    const files = withFormFiles([], (await prepareFormFiles(picked)).files);
     return { ...values, [field.key]: { ...valueOf(values, field.key), ...patch, files } };
 };
 
@@ -65,12 +65,27 @@ describe('files in a form answer', () => {
         expect(write).not.toHaveBeenCalled();
     });
 
-    test('pasted pictures get names of their own, and one over the limit is refused by name', async () => {
+    test('a file over the limit is refused by name', async () => {
         const large = png('large.png');
         Object.defineProperty(large, 'size', { value: MAX_SAVED_ATTACHMENT_BYTES + 1 });
-        const prepared = await prepareFormFiles([png('image.png'), png('image.png'), large], []);
-        expect(new Set(prepared.files.map((file) => file.name)).size).toBe(2);
-        expect(prepared.files.every(({ name, file }) => file.name === name)).toBe(true);
+        const prepared = await prepareFormFiles([png('small.png'), large]);
+        expect(prepared.files.map((file) => file.name)).toEqual(['small.png']);
         expect(prepared.tooLarge).toEqual(['large.png']);
+    });
+
+    test('files that share a name are saved to paths of their own, picked together or one after the other', async () => {
+        const write = mockWrite();
+        const text = (name: string, content: string) => new File([content], name, { type: 'text/plain' });
+        const first = withFormFiles([], [text('notes.txt', 'one'), png('image.png'), text('a?.txt', 'three')]);
+        const files = withFormFiles(first, [text('Notes.txt', 'four'), png('image.png'), text('a*.txt', 'six'), text('image.png', 'seven')]);
+        const values = initialFormValues([place]);
+        const answer = await saveFormAnswer([place], { ...values, place: { ...valueOf(values, 'place'), custom: true, files } }, '/repo');
+        const names = write.mock.calls[0]?.[1].map(({ filename }) => filename.toLowerCase()) ?? [];
+        expect(new Set(names).size).toBe(7);
+        expect(/[\\/<>:"|?*]/.test(names.join(''))).toBe(false);
+        for (const { name, file } of files) {
+            expect(file.name).toBe(name);
+            expect(answer.place).toContain(`/test/${name})`);
+        }
     });
 });

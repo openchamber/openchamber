@@ -168,7 +168,11 @@ describe('pictures in a typed answer', () => {
         if (!textarea) throw new Error('Answer textarea missing');
         expect(paste(textarea, [])).toBe(false);
 
-        const kept = new Promise<void>((resolve) => { const stop = subscribeFormDraft(scope, () => { stop(); resolve(); }); });
+        const kept = new Promise<void>((resolve) => { const stop = subscribeFormDraft(scope, () => {
+            if (!valueOf(loadFormDraft(scope)?.values ?? {}, 'answer').files?.length) return;
+            stop();
+            resolve();
+        }); });
         await act(async () => {
             expect(paste(textarea, [new File(['png'], 'sketch.png', { type: 'image/png' })])).toBe(true);
             await kept;
@@ -180,9 +184,9 @@ describe('pictures in a typed answer', () => {
         expect(valueOf(loadFormDraft(scope)?.values ?? {}, 'answer').files).toEqual([]);
     });
 
-    test('a recording is finished when its field gives way to an option or to another question', async () => {
+    test('a recording is finished when its field gives way to an option, to another question or to a changed form', async () => {
         const finished: string[] = [];
-        const draft = { scope, fieldsSignature: 'signature', values: {} };
+        let draft = { scope, fieldsSignature: 'signature', values: {} };
         const record = (key: string) => useFieldDictationStore.setState({ recordings: [{
             id: 1, fieldKey: answerDictationKey(draft, key), panelKey: answerDictationKey(draft, key), insert: () => {},
             view: { status: 'recording', duration: 1, error: null, errorReason: null, partialTranscript: '' },
@@ -204,6 +208,11 @@ describe('pictures in a typed answer', () => {
         await act(async () => record('second'));
         await show('second', false);
         expect(finished).toEqual(['first', 'second']);
+        await show('third', true);
+        await act(async () => record('third'));
+        draft = { ...draft, fieldsSignature: 'changed' };
+        await show('third', true);
+        expect(finished).toEqual(['first', 'second', 'third']);
         useFieldDictationStore.setState({ recordings: [] });
     });
 });

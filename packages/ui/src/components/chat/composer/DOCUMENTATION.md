@@ -193,7 +193,8 @@ as answers change, an `external` field is an information step, Enter in a
 text box moves to the next step and Cmd/Ctrl+Enter submits. Submit is
 enabled only once every question is answered; a submit with a required
 question still open jumps to it. In session activity, choosing a preset
-answer on a live single-field, single-choice question sends it immediately.
+answer on a live single-field, single-choice question sends it immediately,
+unless an own answer was started under "Other".
 Custom answers, recovered forms, multiple choice and multiple fields keep
 explicit submission. On surfaces with explicit submission a second press on a single question's
 chosen option clears it, a default option too, so the user can change their
@@ -343,8 +344,11 @@ then names each saved path. A file that could not be saved stops the send and th
 keeps everything. The mic is `InlineDictationButton`, so it shows only where the
 composer's does, and its transcript and picked files go to the draft, not to the mounted
 field: the dock may have moved to another question by then. A field that goes away while
-it records (another option, another question) finishes the recording. Submit waits for a
-recording of the same form. In the dock `useAnswerBoxFit` keeps the whole box in view:
+it records (another option, another question) finishes the recording. So does a form that
+is replaced under the same id: its late words and files are dropped with its draft
+(`holdFormDraft`, `patchFormDraft`), never written into the new form's. Submit waits for a
+recording of the same form. Files of one answer share a folder, so `withFormFiles` gives
+each a name of its own, also after the characters a saved path cannot hold are replaced. In the dock `useAnswerBoxFit` keeps the whole box in view:
 long text scrolls inside it, so the paperclip and mic stay on screen with the keyboard
 open. The dock's body is measured from the activity card's bottom, not from its own,
 which moves as the card scrolls. With the keyboard closed, the body leaves the card room

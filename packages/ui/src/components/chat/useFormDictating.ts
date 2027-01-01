@@ -1,7 +1,7 @@
 import { useFieldDictationStore } from '@/lib/dictation/fieldDictation';
 import type { FormDraftTarget } from './formDrafts';
 
-export const answerDictationKey = ({ scope }: FormDraftTarget, fieldKey: string): string => `form-answer:${scope.runtimeKey}:${scope.sessionID}:${scope.formID}:${fieldKey}`;
+export const answerDictationKey = ({ scope, fieldsSignature }: FormDraftTarget, fieldKey: string): string => `form-answer:${scope.runtimeKey}:${scope.sessionID}:${scope.formID}:${fieldsSignature}:${fieldKey}`;
 
 export const useFormDictating = (draft: FormDraftTarget | null): boolean => {
     const formKey = draft && answerDictationKey(draft, '');

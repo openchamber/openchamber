@@ -14,6 +14,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
 interface InlineDictationButtonProps {
   fieldKey: string;
   panelKey: string;
+  onStart?: () => void;
   onTranscript: (text: string) => void;
   showFailureToast?: boolean;
   disabled?: boolean;
@@ -23,6 +24,7 @@ interface InlineDictationButtonProps {
 export const InlineDictationButton: React.FC<InlineDictationButtonProps> = ({
   fieldKey,
   panelKey,
+  onStart,
   onTranscript,
   showFailureToast,
   disabled,
@@ -61,7 +63,10 @@ export const InlineDictationButton: React.FC<InlineDictationButtonProps> = ({
     <ButtonTooltip label={t('chat.dictation.start')} className="shrink-0">
       <button
         type="button"
-        onClick={() => startFieldDictation({ fieldKey, panelKey, insert: onTranscript, showFailureToast })}
+        onClick={() => {
+          onStart?.();
+          startFieldDictation({ fieldKey, panelKey, insert: onTranscript, showFailureToast });
+        }}
         disabled={disabled}
         className={buttonClassName}
         aria-label={t('chat.dictation.start')}

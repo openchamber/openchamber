@@ -76,7 +76,8 @@ async function createGoalRowFixture() {
     export const FormMarkdown = () => null;
     export const InlineDictationButton = () => null;
     export const clipboardImages = () => [];
-    export const prepareFormFiles = async () => [];
+    export const prepareFormFiles = async () => ({ files: [], tooLarge: [], unreadable: [] });
+    export const withFormFiles = () => [];
     export const MAX_SAVED_ATTACHMENT_BYTES = 0;
   `);
   const imports = LOCALES.map((locale, index) => `import { dict as d${index} } from '@/lib/i18n/messages/${locale}';`).join('\n');

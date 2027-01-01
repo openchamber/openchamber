@@ -1,5 +1,6 @@
 import type { FormField, FormValue } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
+import { assignFileAttachmentFilenames } from '@/lib/attachmentIdentity';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { prepareAttachmentFile, savedFileNoteText } from '@/sync/attachment-files';
 import { MAX_SAVED_ATTACHMENT_BYTES } from '@/sync/input-store';
@@ -18,9 +19,9 @@ export class FormFileSaveError extends Error {
     }
 }
 
-export type PreparedFormFiles = { files: FormAnswerFile[]; tooLarge: string[]; unreadable: string[] };
+export type PreparedFormFiles = { files: File[]; tooLarge: string[]; unreadable: string[] };
 
-export async function prepareFormFiles(picked: readonly File[], taken: readonly string[]): Promise<PreparedFormFiles> {
+export async function prepareFormFiles(picked: readonly File[]): Promise<PreparedFormFiles> {
     const result: PreparedFormFiles = { files: [], tooLarge: [], unreadable: [] };
     for (const original of picked) {
         if (original.size > MAX_SAVED_ATTACHMENT_BYTES) {
@@ -36,12 +37,22 @@ export async function prepareFormFiles(picked: readonly File[], taken: readonly 
             }
             file = converted.file;
         }
-        const used = [...taken, ...result.files.map((entry) => entry.name)];
-        const [name] = file.type.startsWith('image/') ? assignImageAttachmentFilenames([file], used) : [file.name];
-        result.files.push({ id: crypto.randomUUID(), name, file: renameFileForAttachmentCitation(file, name) });
+        result.files.push(file);
     }
     return result;
 }
+
+const savedPathSafe = (name: string): string => name.replace(/[\\<>:"|?*]/g, '_');
+
+export const withFormFiles = (current: readonly FormAnswerFile[], added: readonly File[]): FormAnswerFile[] => {
+    const files = [...current];
+    for (const file of added) {
+        const assignNames = file.type.startsWith('image/') ? assignImageAttachmentFilenames : assignFileAttachmentFilenames;
+        const [name] = assignNames([{ name: savedPathSafe(file.name), type: file.type }], files.map((entry) => entry.name));
+        files.push({ id: crypto.randomUUID(), name, file: renameFileForAttachmentCitation(file, name) });
+    }
+    return files;
+};
 
 export async function saveFormAnswer(
     fields: readonly FormField[],
