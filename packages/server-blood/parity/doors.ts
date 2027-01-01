@@ -135,6 +135,16 @@ if ((await ask(pair[0], { path: '/auth/session' })).body.includes('"disabled":tr
   process.exit(wrong > 0 ? 1 : 0);
 }
 
+const transit = { 'x-opencode-directory': '/nodes/invented-node/p/project' };
+const machineWalk = async (title: string, frame: (server: Server) => Record<string, string>) => {
+  for (const [method, path, body] of [['GET', '/api/fs/read?path=%2Fp%2Fproject%2Fa.txt'], ['POST', '/api/session/ses_invented/prompt', '{}'], ['POST', '/api/session', '{}'], ['PUT', '/api/routing', '{}'], ['GET', '/api/routing'],
+    ['PUT', '/api/quota/credentials/invented', '{}'], ['GET', '/api/session'], ['GET', '/api/version'], ['GET', '/api/terminal/sessions']] as [string, string, string?][]) {
+    await both(`${title} to a third one | ${method} ${path}`, (server) => ({ method, path, body, headers: { ...frame(server), ...transit, authorization: `Bearer ${tokens.hub}` } }));
+    await both(`${title} | ${method} ${path}`, (server) => ({ method, path, body, headers: { ...frame(server), authorization: `Bearer ${tokens.hub}` } }));
+  }
+};
+await machineWalk('local machine', own);
+
 // Sockets first, while no tunnel is open.
 for (const [role, key] of Object.entries(keys)) {
   await sockets(`local ${role}`, own, key);
@@ -169,11 +179,7 @@ await walk('tunnel visitor with another public host', () => ({ ...site, host: 'c
 await both('visitors seen', (server) => ({ path: '/api/openchamber/tunnel/status', headers: { ...own(server), cookie: server.cookie } }));
 await both('visitor changes a setting', (server, at) => ({ method: 'PUT', path: '/api/config/settings', body: '{"locale":"uk"}', headers: { ...site, ...session(server, at) } }));
 await both('visitor from a foreign page', (server, at) => ({ method: 'PUT', path: '/api/config/settings', body: '{"locale":"uk"}', headers: { ...away, origin: 'https://elsewhere.invalid', 'sec-fetch-site': 'cross-site', ...session(server, at) } }));
-const transit = { 'x-opencode-directory': '/nodes/invented-node/p/project' };
-for (const [method, path, body] of [['GET', '/api/fs/read?path=%2Fp%2Fproject%2Fa.txt'], ['POST', '/api/session/ses_invented/prompt', '{}'], ['PUT', '/api/routing', '{}'], ['GET', '/api/routing'], ['PUT', '/api/quota/credentials/invented', '{}'], ['GET', '/api/session']] as [string, string, string?][]) {
-  await both(`tunnel machine to a third one | ${method} ${path}`, () => ({ method, path, body, headers: { ...site, ...transit, authorization: `Bearer ${tokens.hub}` } }));
-  await both(`tunnel machine | ${method} ${path}`, () => ({ method, path, body, headers: { ...site, authorization: `Bearer ${tokens.hub}` } }));
-}
+await machineWalk('tunnel machine', () => site);
 const stop = () => both('stop', (server) => ({ method: 'POST', path: '/api/openchamber/tunnel/stop', body: '{}', headers: { ...own(server), cookie: server.cookie } }));
 await held('tunnel visitor at a terminal, then stop', '/api/terminal/ws', (server, at) => ({ ...site, ...session(server, at) }), stop);
 await walk('visitor after stop', () => site, session);

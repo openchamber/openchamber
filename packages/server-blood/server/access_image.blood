@@ -737,7 +737,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
                 return .Reply(problem(415, "Expected application/json"))
             }
         }
-        if req.route_id == 442 && (fields.get("origin").is_none() || !url_rest(req).is_empty()) {
+        if req.route_id == 442 && ((fields.get("origin").is_none() && !config.open_ui) || !url_rest(req).is_empty()) {
             return .Reply(problem(403, "Same-origin socket required"))
         }
         if (req.route_id == 441 && path != "/api/dictation/status") || (req.route_id == 442 && path != "/api/dictation/ws") {

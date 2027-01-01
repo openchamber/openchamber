@@ -923,6 +923,9 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 first = admission(req, scope, current, false, scope_state)
                 current.machine = false
             }
+            // Whatever rule turned it away, the old server named the real reason.
+            if first is .Reply(answer) && (answer.status == 401 || answer.status == 403) && answer.header("x-oc-frame").is_none() && req.method() != .Options &&
+                key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && machine_transit(req) && hub(req, scope).is_some() { first = .Reply(transit()) }
             let settled = account_settling(req, scope, move first)
             let answer = match move settled {
                 http.ExchangeHeadVerdict.Reply(response) => {
