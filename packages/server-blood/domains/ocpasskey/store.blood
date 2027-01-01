@@ -113,7 +113,8 @@ priv fn read_file(dir: std.os.DirFd, migration: Option<str>) -> Option<Store> ne
     if migration is .Some(expected) {
         if store.passwordBinding != expected { fail .Storage }
         if legacy {
-            std.os.fchmod(fd.borrow().raw_fd(), 0o600) ?? fail .Storage
+            // A disk without modes refuses this, and the old server went on.
+            let _ = try std.os.fchmod(fd.borrow().raw_fd(), 0o600)
             std.os.sync(fd) ?? fail .Storage
         }
     }

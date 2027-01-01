@@ -8,13 +8,9 @@ priv fn path_rooted(path: str) -> bool { path.starts_with("/") }
 priv fn path_allowed(path: str) -> bool { path_rooted(path) }
 priv fn normalized_path(path: str) -> str { std.path.normalize(path) }
 
-priv fn private_store(_path: str, info: std.sys.Stat, mask: u16, want: u16) -> bool {
-    (info.mode & mask) == want
-}
-
-priv fn private_mode(_path: str, info: std.sys.CStat, refused: u16) -> bool {
-    (std.sys.stat_mode(info) & refused) == 0
-}
+// No mode is checked on POSIX, see `ocdirlock.owned`.
+priv fn private_store(_path: str, _info: std.sys.Stat, _mask: u16, _want: u16) -> bool { true }
+priv fn private_mode(_path: str, _info: std.sys.CStat, _refused: u16) -> bool { true }
 
 priv fn child_spelling(_dir: std.os.DirFd, _path: str, name: str) -> str needs { std.os.Libc } fails { std.os.Errno } {
     name.clone()

@@ -106,13 +106,13 @@ priv fn publish(dir: std.os.DirFd, name: str, contents: str) needs { std.os.Libc
         errdefer dir.unlink_at(tmp, 0) ?? ()
         std.os.write_all(fd, contents)?
         std.os.sync(fd)?
-        dir.link_at_bytes(std.bytes.of_str(tmp), dir, std.bytes.of_str(name), 0) catch {
+        ocdirlock.rename_new_at(dir, tmp, dir, name) catch {
             std.os.Errno { code } => {
                 if code != std.os.EEXIST { fail .Io }
                 if (read_file(dir, name) ?? "") != contents { fail .Conflict }
+                dir.unlink_at(tmp, 0)?
             },
         }
-        dir.unlink_at(tmp, 0)?
         dir.sync()?
         return
     }

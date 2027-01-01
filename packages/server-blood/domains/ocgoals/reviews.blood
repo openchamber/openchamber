@@ -99,7 +99,7 @@ priv fn encode_snapshot(s: Reviews) -> str {
 
 // Windows reports the same mode for every file, so its access list decides.
 priv fn private_file(path: str, mode: u16) -> bool needs { std.sys.Fs } {
-    if !(std.os.target() is .Windows) { return (mode & 0o077) == 0 }
+    if !(std.os.target() is .Windows) { return true }
     let fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlockNoFollow) ?? return false
     let private_access = ocdirlock.windows_private(fd.borrow())
     std.sys.Fs.close(move fd) ?? return false

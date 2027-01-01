@@ -1,0 +1,790 @@
+namespace occli
+
+pub const DEFAULT_PORT: u64 = 3000
+pub const DEFAULT_TAIL_LINES: u64 = 200
+
+pub struct CliError {
+    pub message: str
+    pub exit_code: u8
+}
+
+pub struct Options {
+    pub port: u64 = 3000
+    pub host: Option<str> = .None
+    pub ui_password: Option<str> = .None
+    pub json: bool = false
+    pub all: bool = false
+    pub follow: bool = true
+    pub lines: u64 = 200
+    pub limit: Option<u64> = .None
+    pub provider: Option<str> = .None
+    pub mode: Option<str> = .None
+    pub profile: Option<str> = .None
+    pub name: Option<str> = .None
+    pub title: Option<str> = .None
+    pub config_present: bool = false
+    pub config_path: Option<str> = .None
+    pub token: Option<str> = .None
+    pub token_file: Option<str> = .None
+    pub token_stdin: bool = false
+    pub hostname: Option<str> = .None
+    pub server: Option<str> = .None
+    pub connect_ttl: Option<str> = .None
+    pub session_ttl: Option<str> = .None
+    pub https_port: Option<str> = .None
+    pub qr: bool = false
+    pub explicit_qr: bool = false
+    pub force: bool = false
+    pub show_secrets: bool = false
+    pub dry_run: bool = false
+    pub plain: bool = false
+    pub quiet: bool = false
+    pub explicit_port: bool = false
+    pub explicit_ui_password: bool = false
+    pub env_snapshot: bool = true
+    pub foreground: bool = false
+    pub lan: bool = false
+    pub api_only: bool = false
+    pub project: Option<str> = .None
+    pub task: Option<str> = .None
+    pub target_session: Option<str> = .None
+    pub session: Option<str> = .None
+    pub message: Option<str> = .None
+    pub prompt: Option<str> = .None
+    pub model: Option<str> = .None
+    pub daily: Option<str> = .None
+    pub weekly: Option<str> = .None
+    pub once: Option<str> = .None
+    pub time: Option<str> = .None
+    pub cron: Option<str> = .None
+    pub timezone: Option<str> = .None
+    pub agent: Option<str> = .None
+    pub variant: Option<str> = .None
+    pub disabled: bool = false
+    pub goal: bool = false
+    pub goal_token_budget: Option<str> = .None
+    pub directory: Option<str> = .None
+    pub role: Option<str> = .None
+    pub last: bool = false
+    pub wait: bool = false
+    pub timeout: Option<str> = .None
+    pub last_assistant: bool = false
+    pub with_status: bool = false
+    pub worktree: Option<str> = .None
+    pub branch: Option<str> = .None
+    pub start_ref: Option<str> = .None
+    pub set_upstream: Option<bool> = .None
+    pub invite: Option<str> = .None
+    pub first_sync: Option<str> = .None
+    pub startup: Option<bool> = .None
+    pub relay: Option<bool> = .None
+    pub kind: Option<str> = .None
+}
+
+pub struct Parsed {
+    pub command: str
+    pub subcommand: Option<str>
+    pub tunnel_action: Option<str>
+    pub startup_action: Option<str>
+    pub schedule_action: Option<str>
+    pub session_action: Option<str>
+    pub control_action: Option<str>
+    pub options: Options
+    pub removed_errors: Vec<str>
+    pub help_requested: bool
+    pub version_requested: bool
+}
+
+priv struct Token {
+    name: str
+    inline: Option<str>
+    long: bool
+}
+
+priv struct Consumed {
+    value: Option<str>
+    next: u64
+}
+
+pub fn usage_error(message: str) -> CliError {
+    CliError { message: message.clone(), exit_code: 2 }
+}
+
+priv fn find_byte(s: str, needle: u8) -> Option<u64> {
+    for i in 0..s.len() {
+        if s.byte(i) == needle { return .Some(i) }
+    }
+    .None
+}
+
+priv fn split_token(arg: str) -> Option<Token> {
+    if !arg.starts_with("-") { return .None }
+    if arg.starts_with("--") {
+        let eq = find_byte(arg, '=')
+        match eq {
+            .Some(at) => {
+                .Some(Token {
+                    name: arg[2..at].clone(),
+                    inline: .Some(arg[at + 1..arg.len()].clone()),
+                    long: true,
+                })
+            }
+            .None => {
+                .Some(Token { name: arg[2..arg.len()].clone(), inline: .None, long: true })
+            }
+        }
+    } else {
+        .Some(Token { name: arg[1..arg.len()].clone(), inline: .None, long: false })
+    }
+}
+
+priv fn consume_value(args: [str], index: u64, inline: Option<str>) -> Consumed {
+    match inline {
+        .Some(v) => {
+            if v.len() > 0 { return Consumed { value: .Some(v.clone()), next: index } }
+        }
+        .None => {}
+    }
+    if index + 1 < args.len() {
+        let candidate = args[index + 1]
+        if !candidate.starts_with("-") {
+            return Consumed { value: .Some(candidate.clone()), next: index + 1 }
+        }
+    }
+    Consumed { value: .None, next: index }
+}
+
+priv fn inline_is_empty(inline: Option<str>) -> bool {
+    match inline {
+        .Some(v) => v.len() == 0,
+        .None => false,
+    }
+}
+
+priv fn ascii_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for c in s.chars() {
+        if c < 48 || c > 57 { return false }
+    }
+    true
+}
+
+priv fn trimmed_digits(s: str) -> bool {
+    ascii_digits(s.trim())
+}
+
+fn parse_int_prefix(value: Option<str>) -> Option<i64> {
+    let s = match value {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 11 || c == 12 { i += 1 } else { break }
+    }
+    let negative = i < s.len() && s.byte(i) == '-'
+    if negative { i += 1 } else if i < s.len() && s.byte(i) == '+' { i += 1 }
+    let start = i
+    while i < s.len() {
+        let c = s.byte(i)
+        if c < 48 || c > 57 { break }
+        i += 1
+    }
+    if i == start { return .None }
+    let digits = s[start..i]
+    if digits.len() > 309 { return .None }
+    let acc: u64 = 0
+    let overflow = false
+    for c in digits.chars() {
+        let digit = (c - 48).to_u64()
+        if acc > 922337203685477580 || (acc == 922337203685477580 && digit > 7) {
+            overflow = true
+            break
+        }
+        acc = acc * 10 + digit
+    }
+    if overflow {
+        if negative { return .Some(-9223372036854775807) }
+        return .Some(9223372036854775807)
+    }
+    if negative { .Some(0 - acc.to_i64()) } else { .Some(acc.to_i64()) }
+}
+
+priv fn normalized_digits(s: str) -> str {
+    let start: u64 = 0
+    while start + 1 < s.len() && s.byte(start) == '0' { start += 1 }
+    s[start..s.len()].clone()
+}
+
+priv fn parse_port(value: Option<str>) -> u64 fails { CliError } {
+    let raw = match value {
+        .Some(v) => v,
+        .None => return fail usage_error("Missing value for --port."),
+    }
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return fail usage_error("Missing value for --port.") }
+    let negative = trimmed.starts_with("-")
+    let digits = if negative { trimmed[1..trimmed.len()].clone() } else { trimmed.clone() }
+    if !ascii_digits(digits) {
+        return fail usage_error("Invalid port value: $raw")
+    }
+    let parsed = std.num.parse_u64(digits) catch {
+        _ => {
+            let shown = if negative { "-$digits" } else { digits }
+            return fail usage_error("Invalid port value: $shown")
+        }
+    }
+    if negative || parsed < 1 || parsed > 65535 {
+        let shown = if parsed == 0 { "0" } else if negative { "-${normalized_digits(digits)}" } else { normalized_digits(digits) }
+        return fail usage_error("Invalid port value: $shown")
+    }
+    parsed
+}
+
+priv fn parse_host_flag(name: str, value: Option<str>) -> Option<str> fails { CliError } {
+    if name == "invite" {
+        let chosen = match value {
+            .Some(v) => v.clone(),
+            .None => return fail usage_error("Missing value for --invite."),
+        }
+        if chosen.is_empty() { return fail usage_error("Missing value for --invite.") }
+        return .Some(chosen)
+    }
+    let chosen = match value {
+        .Some(v) => v.clone(),
+        .None => return fail usage_error("Invalid --first-sync. Use account (take what the account holds) or local (keep this machine's copy)."),
+    }
+    if chosen != "account" && chosen != "local" {
+        return fail usage_error("Invalid --first-sync. Use account (take what the account holds) or local (keep this machine's copy).")
+    }
+    .Some(chosen)
+}
+
+priv fn has_injected_password() -> bool needs { std.sys.Env } {
+    let record = std.sys.Env.var("OPENCHAMBER_INJECTED_ENV") ?? ""
+    if record.is_empty() { return false }
+    for key in record.split(",") {
+        if key == "OPENCHAMBER_UI_PASSWORD" || key == "OPENCHAMBER_INJECTED_ENV" { return true }
+    }
+    false
+}
+
+pub fn find_closest_match(input: str, candidates: [str], max_distance: u64 = 3) -> Option<str> {
+    if input.is_empty() { return .None }
+    let best: Option<str> = .None
+    let best_distance = max_distance + 1
+    for candidate in candidates {
+        let distance = levenshtein_ascii_lower(input, candidate)
+        if distance < best_distance {
+            best_distance = distance
+            best = .Some(candidate.clone())
+        }
+    }
+    if best_distance <= max_distance { best } else { .None }
+}
+
+priv fn lower_byte(c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' { c - 'A' + 'a' } else { c }
+}
+
+priv fn levenshtein_ascii_lower(a: str, b: str) -> u64 {
+    let m = a.len()
+    let n = b.len()
+    let previous: Vec<u64> = []
+    let current: Vec<u64> = []
+    for j in 0..=n { previous.push(j) }
+    for i in 1..=m {
+        current.clear()
+        current.push(i)
+        for j in 1..=n {
+            let left = current[j - 1]
+            let up = previous[j]
+            let diagonal = previous[j - 1]
+            let cost = if lower_byte(a.byte(i - 1)) == lower_byte(b.byte(j - 1)) { 0 } else { 1 }
+            let value = if left + 1 < up + 1 { left + 1 } else { up + 1 }
+            let replace = diagonal + cost
+            current.push(if replace < value { replace } else { value })
+        }
+        let swap = previous
+        previous = current
+        current = swap
+    }
+    previous[n]
+}
+
+priv fn owners_of(name: str) -> Option<str> {
+    match name {
+        "daily" | "weekly" | "once" | "time" | "cron" | "timezone" | "disabled" | "task" | "target-session" => .Some("schedule"),
+        "role" | "last" | "last-assistant" | "wait" | "timeout" | "with-status" | "worktree" | "branch" |
+        "start-ref" | "base" | "upstream" | "no-upstream" | "title" => .Some("session"),
+        "session" | "message" | "prompt" | "model" | "agent" | "variant" | "goal" | "goal-token-budget" |
+        "project" | "dir" | "directory" => .Some("session, schedule"),
+        "provider" | "mode" | "profile" | "config" | "token" | "token-file" | "token-stdin" |
+        "connect-ttl" | "session-ttl" | "https-port" | "show-secrets" | "dry-run" | "force" => .Some("tunnel"),
+        "lines" | "no-follow" => .Some("logs"),
+        "invite" | "first-sync" | "no-startup" => .Some("host"),
+        _ => .None,
+    }
+}
+
+priv fn owner_allows(owners: str, command: str) -> bool {
+    for owner in owners.split(", ") {
+        if owner == command { return true }
+    }
+    false
+}
+
+priv fn contains_text(items: [str], text: str) -> bool {
+    for item in items {
+        if item == text { return true }
+    }
+    false
+}
+
+priv fn add_error(mut errors: Vec<str>, message: str) {
+    errors.push(message.clone())
+}
+
+pub fn parse_args(args: Vec<str>) -> Parsed needs { std.sys.Env } fails { CliError } {
+    let options = Options {}
+    if !has_injected_password() {
+        match std.sys.Env.var("OPENCHAMBER_UI_PASSWORD") {
+            .Some(value) => {
+                if !value.is_empty() { options.ui_password = .Some(value) }
+            }
+            .None => {}
+        }
+    }
+    let removed_errors: Vec<str> = []
+    let seen_long_flags: Vec<str> = []
+    let positional: Vec<str> = []
+    let help_requested = false
+    let version_requested = false
+
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        let token = match split_token(arg) {
+            .Some(value) => value,
+            .None => {
+                positional.push(args[i].clone())
+                i += 1
+                continue
+            }
+        }
+        let name = token.name.clone()
+        if token.long && !contains_text(seen_long_flags, name.clone()) { seen_long_flags.push(name.clone()) }
+        match name {
+            "port" | "p" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                let value = consumed.value
+                let next = consumed.next
+                if value.is_none() && token.inline.is_none() {
+                    if i + 1 < args.len() {
+                        let candidate = args[i + 1]
+                        if candidate.starts_with("-") && candidate.len() > 1 && ascii_digits(candidate[1..candidate.len()]) {
+                            value = .Some(candidate.clone())
+                            next = i + 1
+                        }
+                    }
+                }
+                i = next
+                options.port = parse_port(value)?
+                options.explicit_port = true
+            }
+            "host" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                let value = match consumed.value {
+                    .Some(v) => v,
+                    .None => return fail usage_error("Missing value for --host."),
+                }
+                if value.trim().is_empty() { return fail usage_error("Missing value for --host.") }
+                options.host = .Some(value.trim().clone())
+            }
+            "lan" => { options.lan = true }
+            "ui-password" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                options.ui_password = match consumed.value {
+                    .Some(v) => .Some(v),
+                    .None => .Some(""),
+                }
+                options.explicit_ui_password = true
+            }
+            "provider" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.provider = .Some(v), .None => {} }
+            }
+            "mode" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.mode = .Some(v), .None => {} }
+            }
+            "profile" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.profile = .Some(v), .None => {} }
+            }
+            "name" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.name = .Some(v), .None => {} }
+            }
+            "title" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.title = .Some(v), .None => {} }
+            }
+            "worktree" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.worktree = .Some(v), .None => {} }
+            }
+            "branch" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.branch = .Some(v), .None => {} }
+            }
+            "start-ref" | "base" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.start_ref = .Some(v), .None => {} }
+            }
+            "upstream" => { options.set_upstream = .Some(true) }
+            "no-upstream" => { options.set_upstream = .Some(false) }
+            "project" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.project = .Some(v), .None => {} }
+            }
+            "dir" | "directory" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.directory = .Some(v), .None => {} }
+            }
+            "task" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.task = .Some(v), .None => {} }
+            }
+            "target-session" => {
+                let consumed = if inline_is_empty(token.inline.clone()) {
+                    Consumed { value: .None, next: i }
+                } else {
+                    consume_value(args, i, token.inline.clone())
+                }
+                i = consumed.next
+                let target = match consumed.value {
+                    .Some(v) => v.trim().clone(),
+                    .None => "",
+                }
+                if target.is_empty() {
+                    add_error(mut removed_errors, "Missing value for --target-session.")
+                } else {
+                    options.target_session = .Some(target)
+                }
+            }
+            "session" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.session = .Some(v), .None => {} }
+            }
+            "message" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.message = .Some(v), .None => {} }
+            }
+            "prompt" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.prompt = .Some(v), .None => {} }
+            }
+            "model" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.model = .Some(v), .None => {} }
+            }
+            "daily" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.daily = .Some(v), .None => {} }
+            }
+            "weekly" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.weekly = .Some(v), .None => {} }
+            }
+            "once" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.once = .Some(v), .None => {} }
+            }
+            "time" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.time = .Some(v), .None => {} }
+            }
+            "cron" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.cron = .Some(v), .None => {} }
+            }
+            "timezone" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.timezone = .Some(v), .None => {} }
+            }
+            "agent" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.agent = .Some(v), .None => {} }
+            }
+            "variant" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.variant = .Some(v), .None => {} }
+            }
+            "disabled" => { options.disabled = true }
+            "goal" => { options.goal = true }
+            "goal-token-budget" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                options.goal_token_budget = consumed.value
+            }
+            "config" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                options.config_present = true
+                options.config_path = consumed.value
+            }
+            "token" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.token = .Some(v), .None => {} }
+            }
+            "token-file" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.token_file = .Some(v), .None => {} }
+            }
+            "token-stdin" => { options.token_stdin = true }
+            "hostname" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.hostname = .Some(v), .None => {} }
+            }
+            "server" | "server-url" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                let value = match consumed.value {
+                    .Some(v) => v,
+                    .None => return fail usage_error("Missing value for --server."),
+                }
+                if value.trim().is_empty() { return fail usage_error("Missing value for --server.") }
+                options.server = .Some(value.trim().clone())
+            }
+            "connect-ttl" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.connect_ttl = .Some(v), .None => {} }
+            }
+            "session-ttl" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.session_ttl = .Some(v), .None => {} }
+            }
+            "https-port" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                let value = match consumed.value {
+                    .Some(v) => v,
+                    .None => return fail usage_error("Missing or invalid value for --https-port."),
+                }
+                if !trimmed_digits(value) {
+                    return fail usage_error("Missing or invalid value for --https-port.")
+                }
+                options.https_port = .Some(value.trim().clone())
+            }
+            "json" => { options.json = true }
+            "all" => { options.all = true }
+            "last" => { options.last = true }
+            "last-assistant" => { options.last_assistant = true }
+            "wait" => { options.wait = true }
+            "timeout" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.timeout = .Some(v), .None => {} }
+            }
+            "with-status" => { options.with_status = true }
+            "role" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match consumed.value { .Some(v) => options.role = .Some(v), .None => {} }
+            }
+            "no-follow" => { options.follow = false }
+            "no-env-snapshot" => { options.env_snapshot = false }
+            "lines" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match parse_int_prefix(consumed.value) {
+                    .Some(parsed) => {
+                        if parsed > 0 { options.lines = parsed.to_u64() }
+                    }
+                    .None => {}
+                }
+            }
+            "limit" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                match parse_int_prefix(consumed.value) {
+                    .Some(parsed) => {
+                        if parsed < 1 { return fail usage_error("Invalid limit value. Provide a positive integer.") }
+                        options.limit = .Some(parsed.to_u64())
+                    }
+                    .None => return fail usage_error("Invalid limit value. Provide a positive integer."),
+                }
+            }
+            "relay" => { options.relay = .Some(true) }
+            "invite" | "first-sync" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                let parsed = parse_host_flag(name.clone(), consumed.value)?
+                if name == "invite" {
+                    options.invite = parsed
+                } else {
+                    options.first_sync = parsed
+                }
+            }
+            "no-startup" => { options.startup = .Some(false) }
+            "kind" => {
+                let consumed = consume_value(args, i, token.inline.clone())
+                i = consumed.next
+                let value = match consumed.value {
+                    .Some(v) => v,
+                    .None => return fail usage_error("Invalid kind. The one kind is hub: a link for another OpenChamber."),
+                }
+                if value != "hub" {
+                    return fail usage_error("Invalid kind. The one kind is hub: a link for another OpenChamber.")
+                }
+                options.kind = .Some(value)
+            }
+            "qr" => {
+                options.qr = true
+                options.explicit_qr = true
+            }
+            "no-qr" => {
+                options.qr = false
+                options.explicit_qr = true
+            }
+            "force" => { options.force = true }
+            "show-secrets" => { options.show_secrets = true }
+            "dry-run" => { options.dry_run = true }
+            "plain" => { options.plain = true }
+            "quiet" | "q" => { options.quiet = true }
+            "help" | "h" => { help_requested = true }
+            "version" | "v" => { version_requested = true }
+            "foreground" | "no-daemon" => { options.foreground = true }
+            "api-only" => { options.api_only = true }
+            "daemon" | "d" => {}
+            "try-cf-tunnel" => {
+                add_error(mut removed_errors, "`--try-cf-tunnel` was removed. Use: openchamber tunnel start --provider cloudflare --mode quick")
+            }
+            "tunnel-qr" => {
+                add_error(mut removed_errors, "`--tunnel-qr` was removed. Use: openchamber tunnel start ... --qr")
+            }
+            "tunnel-password-url" => {
+                add_error(mut removed_errors, "`--tunnel-password-url` was removed. Use UI password auth directly after tunnel start.")
+            }
+            "tunnel-provider" | "tunnel-mode" | "tunnel-config" | "tunnel-token" |
+            "tunnel-hostname" | "tunnel" => {
+                add_error(mut removed_errors, "`--$name` was removed from top-level serve flow. Use: openchamber tunnel start ...")
+            }
+            _ => {
+                if !token.long && name.len() == 1 {
+                    add_error(mut removed_errors, "Unknown option: -$name")
+                } else {
+                    add_error(mut removed_errors, "Unknown option: --$name")
+                }
+            }
+        }
+        i += 1
+    }
+
+    let command = if positional.len() > 0 && !positional[0].is_empty() { positional[0].clone() } else { "serve" }
+
+    for flag in seen_long_flags {
+        match owners_of(flag.clone()) {
+            .Some(owners) => {
+                if !owner_allows(owners, command) {
+                    add_error(mut removed_errors, "Unknown option for ${command}: --${flag} (used by: ${owners})")
+                }
+            }
+            .None => {}
+        }
+    }
+
+    let subcommand: Option<str> = if command == "tunnel" {
+        if positional.len() > 1 && !positional[1].is_empty() { .Some(positional[1].clone()) } else { .Some("help") }
+    } else { .None }
+    let tunnel_action: Option<str> = if command == "tunnel" {
+        if positional.len() > 2 && !positional[2].is_empty() { .Some(positional[2].clone()) } else { .None }
+    } else { .None }
+    let startup_action: Option<str> = if command == "startup" {
+        if positional.len() > 1 && !positional[1].is_empty() { .Some(positional[1].clone()) } else { .Some("status") }
+    } else { .None }
+    let schedule_action: Option<str> = if command == "schedule" {
+        if positional.len() > 1 && !positional[1].is_empty() { .Some(positional[1].clone()) } else { .Some("help") }
+    } else { .None }
+    let session_action: Option<str> = if command == "session" {
+        if positional.len() > 1 && !positional[1].is_empty() { .Some(positional[1].clone()) } else { .Some("help") }
+    } else { .None }
+    let control_action: Option<str> = if command == "control" {
+        if positional.len() > 1 && !positional[1].is_empty() { .Some(positional[1].clone()) } else { .Some("help") }
+    } else { .None }
+
+    if contains_text(seen_long_flags, "target-session") {
+        if schedule_action is .Some(action) {
+            if action != "create" && action != "update" {
+                add_error(mut removed_errors, "Unknown option for schedule ${action}: --target-session (used by: schedule create, schedule update)")
+            }
+        }
+    }
+    if schedule_action is .Some(action) && action == "update" {
+        if contains_text(seen_long_flags, "name") && options.name.is_none() { add_error(mut removed_errors, "Missing value for --name.") }
+        if contains_text(seen_long_flags, "prompt") && options.prompt.is_none() { add_error(mut removed_errors, "Missing value for --prompt.") }
+        if contains_text(seen_long_flags, "model") && options.model.is_none() { add_error(mut removed_errors, "Missing value for --model.") }
+        if contains_text(seen_long_flags, "agent") && options.agent.is_none() { add_error(mut removed_errors, "Missing value for --agent.") }
+        if contains_text(seen_long_flags, "variant") && options.variant.is_none() { add_error(mut removed_errors, "Missing value for --variant.") }
+        if contains_text(seen_long_flags, "daily") && options.daily.is_none() { add_error(mut removed_errors, "Missing value for --daily.") }
+        if contains_text(seen_long_flags, "weekly") && options.weekly.is_none() { add_error(mut removed_errors, "Missing value for --weekly.") }
+        if contains_text(seen_long_flags, "once") && options.once.is_none() { add_error(mut removed_errors, "Missing value for --once.") }
+        if contains_text(seen_long_flags, "time") && options.time.is_none() { add_error(mut removed_errors, "Missing value for --time.") }
+        if contains_text(seen_long_flags, "cron") && options.cron.is_none() { add_error(mut removed_errors, "Missing value for --cron.") }
+        if contains_text(seen_long_flags, "timezone") && options.timezone.is_none() { add_error(mut removed_errors, "Missing value for --timezone.") }
+        if contains_text(seen_long_flags, "goal-token-budget") && options.goal_token_budget.is_none() { add_error(mut removed_errors, "Missing value for --goal-token-budget.") }
+    }
+
+    if options.lan && options.host.is_none() {
+        options.host = .Some("0.0.0.0")
+    }
+    if command != "tunnel" && options.hostname is .Some(hostname) && options.host.is_none() {
+        options.host = .Some(hostname.clone())
+    }
+
+    Parsed {
+        command,
+        subcommand,
+        tunnel_action,
+        startup_action,
+        schedule_action,
+        session_action,
+        control_action,
+        options,
+        removed_errors,
+        help_requested,
+        version_requested,
+    }
+}

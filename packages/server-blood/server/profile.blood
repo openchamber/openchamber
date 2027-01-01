@@ -99,7 +99,7 @@ priv fn writer_close(move writer: ProfileWriter) needs { std.os.Libc } {
 // Windows modes are synthetic. Callers also check the open handle.
 priv fn private_file(st: std.sys.CStat) -> bool {
     if std.os.target() is .Windows { return std.sys.stat_ino(st) != 0 }
-    ocdirlock.mine(st) && (std.sys.stat_mode(st) & 0o7777) == 0o600
+    ocdirlock.mine(st)
 }
 
 // A file the old server may have written or a backup restored. It asked nothing of the rights,

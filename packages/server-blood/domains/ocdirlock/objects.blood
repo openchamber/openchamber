@@ -155,15 +155,10 @@ pub fn windows_guarded(fd: std.os.BorrowedFd, leaf: bool) -> bool {
     std.os.with_win32_handle(fd) { handle => native_trusted(handle, mode) } == .Some(1)
 }
 
-// `mode` is the exact private POSIX mode, 0o700 or 0o600. Windows has no such
-// bits. There the owner, SYSTEM and Administrators may be the only accounts
-// with access to the open handle.
-pub fn exclusive_mode(fd: std.os.BorrowedFd, st: std.sys.CStat, mode: u16) -> bool {
-    if !(std.os.target() is .Windows) {
-        // The files in a folder are checked one by one.
-        if std.sys.stat_meta(st).kind == .Dir { return true }
-        if (std.sys.stat_mode(st) & 0o7777) != mode { return false }
-    }
+// On Windows the owner, SYSTEM and Administrators may be the only accounts with
+// access to the open handle. POSIX modes are not checked, see `owned`.
+pub fn exclusive_mode(fd: std.os.BorrowedFd, st: std.sys.CStat, _mode: u16) -> bool {
+    if !(std.os.target() is .Windows) && std.sys.stat_meta(st).kind == .Dir { return true }
     owned(fd, st, 0o077)
 }
 
@@ -187,11 +182,28 @@ priv fn windows_rename(old_dir: std.os.DirFd, old: str, new_dir: std.os.DirFd, n
     if code != 0 { fail std.os.Errno { code: std.sys.win32_error_to_errno(code) } }
 }
 
-// Windows only, ENOSYS elsewhere. Fails with EEXIST when `name` is taken, also
-// by another case. Needs no hard links, so it works on exFAT and ReFS.
-pub fn rename_new_at(old_dir: std.os.DirFd, old: str, new_dir: std.os.DirFd, name: str) fails { std.os.Errno } {
-    if !(std.os.target() is .Windows) { fail std.os.Errno { code: std.os.ENOSYS } }
-    windows_rename(old_dir, old, new_dir, name, 0)?
+// The disk keeps no hard links, such as exFAT.
+pub fn linkless(code: i32) -> bool { code == std.os.EPERM || code == std.os.ENOTSUP || code == std.os.ENOSYS }
+
+// Fails with EEXIST when `name` is taken, on Windows also by another case. Needs no hard links there and
+// uses them elsewhere, where a plain rename would replace the file.
+pub fn rename_new_at(old_dir: std.os.DirFd, old: str, new_dir: std.os.DirFd, name: str) needs { std.os.Libc } fails { std.os.Errno } {
+    if std.os.target() is .Windows {
+        windows_rename(old_dir, old, new_dir, name, 0)?
+        return
+    }
+    let linked: Result<(), std.os.Errno> = try old_dir.link_at_bytes(std.bytes.of_str(old), new_dir, std.bytes.of_str(name), 0)
+    if linked is .Err(reason) {
+        if !linkless(reason.code) { fail std.os.Errno { code: reason.code } }
+        let found: Result<std.sys.CStat, std.os.Errno> = try new_dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)
+        match found {
+            .Ok(_) => fail std.os.Errno { code: std.os.EEXIST },
+            .Err(missing) => if missing.code != std.os.ENOENT { fail std.os.Errno { code: missing.code } },
+        }
+        old_dir.rename_at_bytes(std.bytes.of_str(old), new_dir, std.bytes.of_str(name))?
+        return
+    }
+    old_dir.unlink_at(old, 0)?
 }
 
 // Replaces `name` atomically. std.os has no handle-relative rename on Windows

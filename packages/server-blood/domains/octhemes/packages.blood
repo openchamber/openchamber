@@ -161,7 +161,7 @@ priv fn atomic(dir: std.os.DirFd, name: str, data: [u8], replace: bool) needs { 
         std.os.write_all(fd, data)?
         std.os.sync(fd)?
         if replace { ocdirlock.rename_at(dir, tmp, dir, name)? }
-        else { dir.link_at_bytes(std.bytes.of_str(tmp), dir, std.bytes.of_str(name), 0)? }
+        else { ocdirlock.rename_new_at(dir, tmp, dir, name)? }
         return
     }
     fail .Io

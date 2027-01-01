@@ -103,7 +103,7 @@ func CheckDir(fd int, dev, ino uint64) bool {
 }
 func Private(fd int, directory bool) bool {
 	var st syscall.Stat_t
-	if syscall.Fstat(fd, &st) != nil || os.Geteuid() != 0 && st.Uid != uint32(os.Geteuid()) || Mode(&st)&0077 != 0 {
+	if syscall.Fstat(fd, &st) != nil || os.Geteuid() != 0 && st.Uid != uint32(os.Geteuid()) {
 		return false
 	}
 	if directory {
@@ -116,7 +116,7 @@ func PushPrivate(fd int, directory bool) bool {
 	if directory {
 		return syscall.Fstat(fd, &st) == nil && Mode(&st)&syscall.S_IFMT == syscall.S_IFDIR
 	}
-	return Private(fd, false) && syscall.Fstat(fd, &st) == nil && Mode(&st)&0777 == 0600
+	return Private(fd, false)
 }
 func SameEntry(dir int, name string, fd int) bool {
 	var a syscall.Stat_t

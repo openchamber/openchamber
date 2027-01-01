@@ -1,0 +1,3 @@
+{
+  "allow": ["needless_clone", "clone_in_loop", "silent_catch", "empty_catch_swallow", "unused_local"]
+}
