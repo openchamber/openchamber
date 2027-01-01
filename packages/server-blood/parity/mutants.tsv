@@ -78,12 +78,12 @@ speech_final_forgotten	speech	server/dictation.blood	text: text.clone(), until: 
 speech_checksum_skipped	speech	server/speech_download.blood	if model_sha256(path) != asset.sha256 { return	if asset.sha256.is_empty() { return
 speech_any_address_approved	speech	server/voice_speech.blood	|| !speech_granted(keys, found[0], origin) { return "" }	{ return "" }
 speech_finish_time_short	speech	server/dictation.blood	open.to_f64() * 15000.0	open.to_f64() * 1500.0
-extension_reads_ungranted	extensions	server/ext_reads.blood	ext_reader(row) && ocext.granted(row).contains("opencode")	ext_reader(row)
-extension_paused_runs	extensions	server/ext_background.blood	ocext.enabled(guest) && ocext.granted(guest).contains("service")	ocext.granted(guest).contains("service")
+extension_reads_anything	extensions	server/ext_reads.blood	if req.method() != http.Method.Get || !ext_listed_read(path) {	if req.method() != http.Method.Get {
+extension_service_ungranted	extensions	server/ext_service.blood	if !allowed { return .Err(("NO_SERVICE", "Allow	if false { return .Err(("NO_SERVICE", "Allow
 extension_asset_link	extensions	domains/ocext/files.blood	if !inside(base, found) || !is_file(found) { return .None }	if !is_file(found) { return .None }
 extension_panel_unapproved	extensions	server/ext_surface.blood	"surface") || !ocext.approved(guest) {	"surface") {
 extension_call_ungranted	extensions	server/ext_calls.blood	    if ocext.granted(guest).contains(capability) { .None }	    if true { .None }
-extension_state_ignored	extensions	domains/ocextauth/oauth.blood	if index.is_object() && ocext.text(index, "state") != trimmed {	if false {
+extension_state_ignored	extensions	domains/ocextauth/oauth.blood	if ocext.text(found, "guestId") != guest_id {	if false {
 extension_model_ungranted	extensions	server/ext_work.blood	if !ocext.granted(guest).contains("model") {	if false {
 extension_watch_blind	extensions	server/ext_watch.blood	if row.seen == now && row.reported != now {	if false {
 extension_store_open	extensions	domains/ocext/files.blood	put_new(temporary, text, 0o600)	put_new(temporary, text, 0o644)
@@ -96,3 +96,6 @@ lead_recovery_late	leads	server/lead_clock.blood	q.team_due = 0; q.squad_due = 0
 lead_last_words_lost	leads	domains/oclead/reports.blood	["title","assignment","lastReply","wait"]	["title","assignment","wait"]
 lead_idle_at_once	leads	domains/oclead/board_items.blood	w.since + 120000 > now	w.since + 1 > now
 review_runs_on	leads	server/lead_review.blood	if p.lead_reviews.owner == owner { p.lead_reviews.stopped = true }	if p.lead_reviews.owner == "" { p.lead_reviews.stopped = true }
+lead_background_unheard	leads	domains/oclead/clock.blood	if key.starts_with("job:") { t.work.push((owner.clone(),.Started)) }	if key == "job:" { t.work.push((owner.clone(),.Started)) }
+lead_foreign_report	leads	server/team_host.blood	["complete", "snapshot", "waits", "lead"]	["complete", "snapshot", "waits"]
+held_answer_lost_on_delete	leads	domains/ocdispatch/journal.blood	if deleted || last.turn == "" { for body in before.kept	if false { for body in before.kept

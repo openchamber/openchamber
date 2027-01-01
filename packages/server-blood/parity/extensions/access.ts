@@ -89,6 +89,14 @@ export const access = (): Scene[] => {
     }),
   },
   {
+    id: 'access links out of a package',
+    files: withFiles(seedFiles('linked', { name: 'Linked' }), { 'home/private.css': 'b{}', 'ext/linked/out.css': '-> /p/home/private.css', 'ext/linked/folder': '-> /p/home', 'ext/linked/in.js': '-> /p/ext/linked/main.js' }),
+    steps: [
+      post('/api/guests/linked/frame-grant', undefined, { keep: { grant: 'grant' } }),
+      ...['out.css', 'folder/private.css', 'in.js', '../../home/private.css', '%2e%2e/%2e%2e/home/private.css', 'index.html'].map((name) => get(`/api/guest-files/{{grant}}/${name}`)),
+    ],
+  },
+  {
     id: 'access disabled extensions',
     files: seededFull({ disabled: true, grants: GRANTS, folders: ['/p/home'], pendingRemoval: true }),
     steps: [

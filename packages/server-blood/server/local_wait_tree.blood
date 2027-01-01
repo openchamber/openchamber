@@ -38,13 +38,6 @@ priv fn local_pull_caller(config:Access,id:str,pin:Profile) -> Option<DispatchSe
     dispatch_row(child,id,squad_fields([("data",row)]),"wait.start")
 }
 
-priv fn local_pull_current(config:Access,id:str,path:str) -> bool
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,ocrepo.Native,occapabilities.Idna } {
-    let child = local_pull_access(config,path) ?? return false
-    let (status,row) = timer_lookup(child,id,config.root,"wait.start")
-    status == 200 && local_wait_allowed(config,row)
-}
-
 // Profile-owned worktrees cannot use queue_fetch: its linked-tree exception
 // is reserved for scheduled prompts. Limit this path to a journaled wake.
 priv fn local_pull_request(child:Access,post:ocwait.Post,part:str) -> Option<http.ClientResponse>

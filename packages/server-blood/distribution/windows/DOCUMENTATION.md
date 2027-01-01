@@ -113,6 +113,24 @@ SDK archive, whose SHA-256 CI checks **before** extraction:
   on the build host or in the SDK. Put `bin/` on `PATH` and `lib/` on
   `LD_LIBRARY_PATH` before running the SDK checks.
 
+`oc_kokoro.dll` for Windows x64 is built from the current `integration/kokoro-ffi`
+sources and the pinned eSpeak/Piper voice source by `kokoro.sh`, using the
+pinned Zig 0.17.1 archive that `awslc.sh` downloads. It exports every
+`oc_kokoro_*` function declared in `server/sherpa_native.blood` and accepts the
+same `VOICE-SOURCE` tree as `prepare-voice.sh`. Put its DLL and import library
+into the KIT, then rebuild `checks.zip` from the KIT DLLs before linking:
+
+```sh
+bash "$win/kokoro.sh" "$KIT" "$VOICE_SOURCE" "$WORK/kokoro" \
+  "$HOME/.cache/openchamber/awslc/zig-0.17.1.tar.xz"
+cp "$WORK/kokoro/oc_kokoro.dll" "$KIT/bin/"
+cp "$WORK/kokoro/oc_kokoro.lib" "$KIT/lib/"
+```
+
+The script verifies the pinned eSpeak and Piper manifests and Zig archive. The
+Windows build replaces the ICU C++ calls of `frontend.hpp` with the unversioned
+ICU C API, and locates `espeak-ng-data` beside the DLL without `dladdr`.
+
 AWS-LC for `domains/occrypt` is built on the same host by `awslc.sh` from its
 pinned source with a pinned Zig and NASM, because the published x64 archive
 needs the static C runtime of Visual Studio and there is none for arm64. It
