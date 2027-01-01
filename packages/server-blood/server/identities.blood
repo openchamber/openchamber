@@ -149,7 +149,12 @@ priv fn identity_part(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             storage: record.id.clone(), item: record.from.clone() })
         return if answer.code == 200 { "" } else { answer.body.clone() }
     }
-    if record.step == 2 { return ocmemory.adopt(config.profile.path, record.from, record.id, machine_time()) }
+    if record.step == 2 {
+        page_wait(pages, MEMORY_TURN)
+        let answer = ocmemory.adopt(config.profile.path, record.from, record.id, machine_time())
+        page_done(pages, MEMORY_TURN)
+        return answer
+    }
     environment_adopt(config, pages, record.from, record.id)
 }
 

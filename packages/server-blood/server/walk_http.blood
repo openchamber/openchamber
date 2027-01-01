@@ -152,15 +152,15 @@ priv fn walk_begin(mut owner: WalkOwner, auth: ocwalkthrough.Authority, method: 
     // Register before releasing the generation lock so completion cannot race admission.
     let accepted = pages.with_mutex { mut p =>
         let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
-        if p.admission.closed || ticket.id != meta.request_id || p.walk_joins.waiting.len() >= 16 { return false }
+        if p.admission.closed || ticket.id != meta.request_id || p.walk_joins.waiting.len() >= 256 { return false }
         p.walk_joins.waiting.insert(meta.conn_id.raw(),WalkWait { id, conn: meta.conn_id, request: meta.request_id })
         true
     }
     if step is .Collect(t) {
-        if accepted && !owner.stopped && owner.queued.len() < 2 {
+        if accepted && !owner.stopped && owner.queued.len() < 64 {
             owner.queued.insert(id,WalkJob { ticket: t.clone(), config: config.clone() })
-            // The channel holds wakeups only. If full, both queue slots already
-            // have a wakeup, including any left behind by a cancelled ticket.
+            // The channel holds wakeups only, one for every place in the queue,
+            // including any left behind by a cancelled ticket.
             let _ = pending.try_send(id)
             return .Join(id)
         }
