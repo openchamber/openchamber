@@ -115,6 +115,11 @@ priv fn dream_idle(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     true
 }
 
+priv fn dream_settled(board: std.json.Value) -> bool {
+    let row = queue_value(queue_value(board, "namespaces"), "memory")
+    row.is_null() || "disabled blocked-by-policy retired".split(" ").contains(field_text(row, "state")) || !queue_value(row, "lastSyncedAt").is_null()
+}
+
 priv fn dream_find(config: Access, settings: std.json.Value) -> Option<DreamTurn> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let chats = chats_root(config)
     let chats_id = ocknowledge.project_id(chats)
@@ -326,7 +331,7 @@ priv fn dream_run(turn: DreamTurn, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 priv fn dream_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
-    stop: std.sync.Channel<u8>) needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    stop: std.sync.Channel<u8>) needs { http.Client, SyncIO, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let clean = false
     let rest: u64 = 300000
     while dream_pause(stop, rest) {
@@ -336,7 +341,7 @@ priv fn dream_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         if !clean { clean = dream_leftovers(here, pages, links) ?? false }
         let settings = limit_settings(here)
         if queue_value(settings, "agentMemoryToolEnabled") != .Bool(true) || queue_value(settings, "agentMemoryDreamingEnabled") != .Bool(true) { continue }
-        if !(dream_idle(here, pages) ?? false) { continue }
+        if !(dream_idle(here, pages) ?? false) || !dream_synced(here) { continue }
         let turn = dream_find(here, settings) ?? continue
         if dream_run(turn, pages, links, stop, mut clean) { rest = 60000 }
     }

@@ -1,0 +1,57 @@
+namespace ocmemory
+
+priv fn pass_rows(name: str, count: u64) -> str {
+    let rows: Vec<str> = []
+    for i in 0..count { rows.push("{\"id\":\"$name$i\",\"title\":\"$name $i\",\"body\":\"text $i\",\"type\":\"fact\",\"createdAt\":1,\"updatedAt\":${1000 + i}}") }
+    "{\"version\":1,\"entries\":[${std.text.join(rows, ",")}]}"
+}
+
+test "a tidying session changes only what its pass took, and the pass writes down what can be undone" {
+    provide { std.sys.MemFs, FixtureWords } {
+        std.sys.Fs.make_dir_all("/private/projects/one")?
+        std.sys.write_text("/private/projects/one/memory.json", pass_rows("p", 10))?
+        std.sys.write_text("/private/memory.json", pass_rows("g", 3))?
+        let ctx = Context { profile: "/private", enabled: .Some(true), now_ms: 2000, scope: "project", project_id: "one", storage_id: "one" }
+        assert survey(ctx).due(90000000, false) && !survey(Context { scope: "global", ..ctx.clone() }).due(90000000, false)
+        assert survey(Context { scope: "global", ..ctx.clone() }).due(90000000, true)
+        let pass = Pass.new()
+        assert pass.take(ctx) && pass.current(2000)
+        let passes = Passes.new()
+        passes.begin("ses_dream", pass)
+        let rewrite = std.json.Value.parse(r#"{"scope":"project","memoryId":"p1","title":"Merged","body":"text 1 and 2"}"#)?
+        let remove = std.json.Value.parse(r#"{"scope":"project","memoryId":"p2"}"#)?
+        assert control(ctx, "memory.save", rewrite, "", "ses_dream", mut passes).status == 200
+        assert control(ctx, "memory.delete", remove, "", "ses_dream", mut passes).status == 200
+        let over = passes.end("ses_dream")?
+        assert control(ctx, "memory.delete", remove, "", "ses_dream", mut passes).status == 409
+        assert control(ctx, "memory.delete", remove, "", "ses_other", mut passes).status == 404
+        let (told, kept) = over.record(Said { project: 5, docs: ["p3", "p2"] }, 3000)
+        assert kept && told == ["project"]
+        let state = std.json.Value.parse(std.sys.Fs.read_text("/private/projects/one/memory-dream.json")?)?
+        let record = field(state, "record")
+        assert count(record, "merged") == 1 && count(record, "removed") == 0 && count(record, "rewritten") == 1
+        assert field(record, "toDocs").encode() == r#"["p3"]"# && field(state, "snapshot").len() == 10 && field(state, "after").len() == 9
+        assert !survey(ctx).due(3600000, true)
+        assert apply(ctx, .Undo).status == 200
+        assert std.sys.Fs.read_text("/private/projects/one/memory.json")?.contains("\"p 2\"")
+    }
+}
+
+test "a pass that reaches for another memory or a new entry ends as failed" {
+    provide { std.sys.MemFs, FixtureWords } {
+        std.sys.Fs.make_dir_all("/private")?
+        std.sys.write_text("/private/memory.json", pass_rows("g", 3))?
+        let ctx = Context { profile: "/private", enabled: .Some(true), now_ms: 2000, scope: "global", project_id: "one", storage_id: "one" }
+        let pass = Pass.new()
+        assert pass.take(ctx)
+        let passes = Passes.new()
+        passes.begin("ses_dream", pass)
+        let fresh = std.json.Value.parse(r#"{"scope":"global","title":"New","body":"entry"}"#)?
+        assert control(ctx, "memory.save", fresh, "n1", "ses_dream", mut passes).status == 409
+        let (told, kept) = passes.end("ses_dream")?.record(Said { global: 1 }, 3000)
+        assert kept && told == ["global"]
+        let record = field(std.json.Value.parse(std.sys.Fs.read_text("/private/memory-dream.json")?)?, "record")
+        assert text(record, "status") == "failed" && text(record, "error") == "Memory target changed or is outside the dreaming pass"
+        assert survey(ctx).last == .Some(3000.0) && !survey(ctx).due(21000000, true) && survey(ctx).due(21603001, true)
+    }
+}

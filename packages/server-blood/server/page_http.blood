@@ -310,14 +310,14 @@ priv fn page_archived(req: http.Request) -> Option<bool> {
     queue_value(page_parse(std.text.from_utf8_slice(req.body_bytes()) ?? ""), "archived").as_bool()
 }
 
-priv fn page_told(pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: std.json.Value, received: bool) {
+priv fn page_moved(pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: std.json.Value, received: bool) {
     local_page_events(pages, [page_changed(row, received).trim()])
 }
 
 priv fn page_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, received: bool, row: std.json.Value) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !page_store(config, received, row) { return false }
-    page_told(pages, row, received)
+    page_moved(pages, row, received)
     true
 }
 

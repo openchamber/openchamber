@@ -181,8 +181,8 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                     if who == "hub" && i == 8 { continue }
                     // Notes and tracked items are open to a paired hub as to any other device.
                     if who == "hub" && i < 5 { continue }
-                    // The old server opens its Git addresses to a paired hub as to any other device.
-                    if who == "hub" && ((i >= 10 && i <= 13) || (i >= 16 && i < open.len())) { continue }
+                    // The old server opens its Git and shared page addresses to a paired hub as to any other device.
+                    if who == "hub" && i >= 10 && i < open.len() { continue }
                     if status == 401 || status == 403 { continue }
                     leaks += 1
                     std.sys.Stdio.eprintln("refusal $i $who answered $status")
