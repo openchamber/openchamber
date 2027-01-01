@@ -1,7 +1,7 @@
 namespace server
 
 priv layer LegacyFilesApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
+    needs { ModelCollation, DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
         std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let plan = http.RoutePolicy { max_body: .Some(12582912), body_plan: .Worker { max_bytes: .Some(12582912) } }
@@ -13,11 +13,9 @@ priv layer LegacyFilesApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: meta.request_id, until: 0 }) }
-        let writes = file_writes(config)
-        defer { let _ = writes.into_inner() }
         let reader = settings_reader(config)
         defer { let _ = reader.into_inner() }
-        .Reply(project_send(req, meta, config, pages, writes, reader))
+        .Reply(project_send(req, meta, config, pages, reader))
     }
 }
 
@@ -57,7 +55,7 @@ priv fn legacy_mode(path: str) -> u32 needs { std.os.Libc } {
 
 test "legacy project files write ignored files into root and subfolders, keep existing ones, and update the carried list" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
+    provide { std.sys.Host, std.os.Libc, ModelCollation, DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
         http.Client.Stub(http.ClientStubConfig.empty()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
@@ -166,7 +164,7 @@ test "legacy project files write ignored files into root and subfolders, keep ex
             assert !(std.sys.Fs.read_text("$root/.git/openchamber-carried-files.json")?).contains("\"config/private.txt\"")
             // Symlinks, directories as files and a directory in place of the carried list are refused.
             std.os.symlink(outside.path(), "$root/linked")?
-            legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file("linked/.env", legacy_b64("x"))}]", hub)), 400, "path_outside_project")
+            legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file("linked/.env", legacy_b64("x"))}]", hub)), 400, "path_not_ignored")
             assert std.sys.Fs.list(outside.path())?.len() == 0
             std.sys.Fs.make_dir_all("$root/.env.d")?
             legacy_told(app.call(legacy_post_at(base, root, "[${legacy_file(".env.d", legacy_b64("x"))}]", hub)), 400, "path_outside_project")

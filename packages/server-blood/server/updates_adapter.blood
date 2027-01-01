@@ -411,9 +411,9 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
     if !valid_profile(config) { return problem(503,"Private profile unavailable") }
     let .Some(env) = config.policy else { return problem(503,"Policy unavailable") }
     let policy = env.policy()
-    // A paired device reads versions like a signed-in browser. Installing stays with the owner.
+    // A paired device or machine reads versions like a signed-in browser. Installing stays with the owner.
     let reading = route == 801 || route == 802 || route == 804 || route == 807
-    let remote = req.header("authorization").is_some() && !owner_request(req,config) && !(reading && device_request(req,config))
+    let remote = req.header("authorization").is_some() && !owner_request(req,config) && !(reading && (device_request(req,config) || (route >= 804 && hub(req,config).is_some())))
     if remote && ((route != 801 && route != 802 && route != 803) || hub(req,config).is_none()) { return problem(401,"Authentication required") }
     let host = UpdateRuntime {
         version: config.version.clone(), enterprise_hub: remote && policy.enterpriseMode,

@@ -173,7 +173,7 @@ test "a worktree made in a terminal is announced on the next read, one made here
 }
 
 test "settings written elsewhere are announced once and a request's own save is not repeated" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("settings")? }

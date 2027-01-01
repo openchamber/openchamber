@@ -22,9 +22,7 @@ priv fn node_guest_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add_with_plan(http.Method.Post, "$base/{guestId}/generate", 2106, .Worker { max_bytes: .Some(524288) })?
 }
 
-// A paired phone sees what the browser sees. Another hub does not: a machine
-// never passes requests on to its own machines.
-priv fn node_guest_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, keyed: bool)
+priv fn node_guest_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool)
     -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
@@ -33,12 +31,9 @@ priv fn node_guest_admit(req: http.Request, config: Access, fields: http.ClientH
         return .Reply(problem(400, "Ambiguous credentials"))
     }
     if !valid {
-        if hub(req, config).is_some() {
-            return .Reply(json(403, r#"{"error":"A machine does not pass requests on to its own machines","code":"hub_internal_only"}"#))
-        }
+        if hub(req, config).is_some() { return .Reply(problem(403, "Owner access required")) }
         return .Reply(problem(401, "Authentication required"))
     }
-    if keyed { return .Reply(problem(403, "Owner access required")) }
     if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
     .Proceed
 }
@@ -100,14 +95,6 @@ priv fn node_guest_ask(config: Access, link: NodeGuestLink, path: str, body: Opt
     let lost = node_guest_error("node_unreachable", "The machine could not be reached")
     if !node_guest_paired(config, link) { return .Err(lost) }
     let peer = link.peer
-    if peer.port == 0 {
-        let .Some(answer) = machine_request(config, 0, peer.relay, peer.server_id, peer.token, path, body) else { return .Err(lost) }
-        return .Ok(NodeGuestReply { status: answer.status.to_u16(), kind: "application/json", bytes: std.bytes.of_str(answer.data.encode()) })
-    }
-    // Another server may have taken a forwarded port since the last request.
-    if !machine_answers(peer.port, peer.server_id) {
-        return .Err(node_guest_error("server_mismatch", "A different OpenChamber answers on this route now"))
-    }
     let url = "http://127.0.0.1:${peer.port}$path"
     let call = if body is .Some(data) { http.ClientRequest.post(url).with_json_body(data) } else { http.ClientRequest.get(url) }
     let .Ok(signed) = try call.with_header("Authorization", "Bearer ${peer.token}") else { return .Err(lost) }
@@ -187,7 +174,7 @@ priv fn node_guest_decide(config: Access, id: str, guest: str, decision: std.jso
 
 // None when another writer was first. False when there is no such machine.
 priv fn node_guest_save(config: Access, id: str, guest: str, decision: std.json.Value) -> Option<bool>
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let book = machine_book(config) ?? return .Some(false)
     let row = machine_named(book.rows, id) ?? return .Some(false)
     let saved = std.json.object()
@@ -214,6 +201,9 @@ priv fn node_guest_request(req: http.Request, meta: http.RequestMeta, config: Ac
     }
     // A machine that is only saved by a desktop window, or is being removed, is
     // not paired with this hub.
+    if hub(req, config).is_some() {
+        return json(403, r#"{"error":"A machine does not pass requests on to its own machines","code":"hub_internal_only"}"#)
+    }
     let known = if machine_book(config) is .Some(book) { machine_binding(book, id).is_some() } else { false }
     if !known { return node_guest_failed(node_guest_error("node_not_found", "There is no such machine")) }
     let body: std.json.Value = if meta.route_id >= 2102 && session_project_json(req) {
@@ -266,9 +256,6 @@ priv fn node_guest_file(config: Access, id: str, guest: str, body: std.json.Valu
         .Ok(value) => value, .Err(reason) => return node_guest_failed(reason),
     }
     if reply.status != 200 { return json(404, r#"{"error":"The machine has no such file","code":"not_found"}"#) }
-    // Relay carries JSON answers only. An empty file is better reported missing
-    // than shown as the text of an answer.
-    if link.peer.port == 0 { return node_guest_failed(node_guest_error("node_unreachable", "This connection does not carry files")) }
     let kind = std.text.ascii_lower_str(reply.kind.split(";")[0].trim())
     if !node_guest_mime(kind) { kind = "application/octet-stream" }
     http.Response { status: 200, content_type: "application/octet-stream",

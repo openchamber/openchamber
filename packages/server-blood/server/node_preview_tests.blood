@@ -16,7 +16,7 @@ priv layer PreviewApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:0,until:0 }) }
         if req.route_id == NODE_PREVIEW { return .Reply(node_preview_request(req,meta,config,pages)) }
-        if node_preview_away(req) { return .Reply(node_preview_servers(req,config)) }
+        if node_preview_away(req) { return .Reply(node_preview_servers(req,config,pages)) }
         .Reply(http.Response.text(200,"own"))
     }
 }
@@ -28,7 +28,7 @@ priv fn preview_ask(body: str, auth: str) -> http.TestReq {
 
 test "a preview is offered only to a browser on this computer, and only for a paired machine" {
     if !(std.os.target() is .Linux) { return }
-    provide { PreviewIO, std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { PreviewIO, std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } { {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-preview")? }
@@ -42,7 +42,7 @@ test "a preview is offered only to a browser on this computer, and only for a pa
         let folder = std.r#test.TempDir.with_prefix("preview-project")?
         defer folder.close_quiet()
         let root = std.sys.Fs.resolve(folder.path())?
-        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity",
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity", machine_stub:5001,
             profile:profile(path,root),policy:.Some(occapabilities.PolicyEnv.capture()) }
         let store = device_store(config) ?? fail std.NotFound {}
         let invite = store.issue(ocpairing.Options { uses_relay:true })?
@@ -52,7 +52,7 @@ test "a preview is offered only to a browser on this computer, and only for a pa
         defer pages.release_mutex()
         pages.with_mutex { mut p => p.node_previews.running = true }
         http.ClientStubCtrl.on_get("/health",200,"{\"serverId\":\"$PREVIEW_MACHINE\"}")
-        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,"{\"v\":1,\"serverId\":\"$PREVIEW_MACHINE\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1}}")
+        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,"{\"v\":1,\"name\":\"B\",\"version\":\"1.0.0\",\"platform\":\"linux\",\"capabilities\":[],\"serverId\":\"$PREVIEW_MACHINE\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1}}")
         http.ClientStubCtrl.on_get("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
         http.ClientStubCtrl.on_get("/api/dev-servers",200,r#"{"servers":[{"port":5173,"url":"http://localhost:5173/","command":"vite","directory":"/work/app"},{"port":5174,"url":"http://localhost:5174/","command":"x"}]}"#)
         create_book(path,r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
@@ -94,7 +94,7 @@ test "a preview is offered only to a browser on this computer, and only for a pa
         }
         let left = pages.with_mutex { mut p => std.mem.replace(mut p.node_previews,NodePreviews {}) }
         for entry in left.ports { PreviewIO.close(entry.fd) }
-    }
+    } }
 }
 
 test "only a loopback address counts as this computer" {

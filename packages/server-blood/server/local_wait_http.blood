@@ -53,7 +53,7 @@ priv fn local_wait_http(req:http.Request,meta:http.RequestMeta,config:Access,
     let input = std.json.object()
     let params = parameters(req) ?? return invalid
     for (name,value) in params {
-        if !deleting || name != "waitId" || value.trim().is_empty() { return invalid }
+        if !deleting || name != "waitId" { continue }
         input.push(name,.Str(value.clone()))
     }
     let project = timer_project(config) ?? return denied

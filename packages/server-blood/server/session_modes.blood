@@ -65,8 +65,7 @@ priv fn mode_patch(mode: ocpermissions.Mode) -> std.json.Value {
 }
 
 priv fn mode_stored(config: Access) -> ocpermissions.Stored needs { std.sys.Fs, std.os.Libc } {
-    let routing = std.json.Value.parse(routing_config(config) ?? "") ?? .Null
-    let safety = queue_value(queue_value(routing, "safetyNet"), "enabled") == .Bool(true)
+    let safety = ocrouting.guarded(routing_config(config) ?? "")
     ocpermissions.Stored.load(queue_value(service_settings(config), "permissionAutoAccept"), if safety { .Safety } else { .Auto })
 }
 

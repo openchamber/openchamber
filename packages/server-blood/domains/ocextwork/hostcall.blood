@@ -47,23 +47,6 @@ priv fn optional_string_push(mut out: std.json.ObjectBuilder, key: str, value: O
     }
 }
 
-priv fn session_id_input(obj: std.json.Value) -> Result<std.json.Value, str> {
-    let out = std.json.object()
-    if obj.is_object() {
-        match required_trimmed(obj.clone(), "sessionId", 1, 256) {
-            .Ok(s) => out.push("sessionId", .Str(s)),
-            .Err(e) => return .Err(e),
-        }
-        match unknown_keys(obj, ["sessionId"]) {
-            .Ok(_) => {},
-            .Err(e) => return .Err(e),
-        }
-    } else {
-        return .Err(type_error("object", .Some(obj)))
-    }
-    .Ok(out.finish())
-}
-
 priv fn validate_sessions_start(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
     let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
     let out = std.json.object()

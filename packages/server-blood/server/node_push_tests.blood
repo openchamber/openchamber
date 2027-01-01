@@ -1,0 +1,48 @@
+namespace server
+
+test "a mark names who sent a message, and only the newest twenty stay" {
+    let metadata = std.json.Value.parse(r#"{"openchamber":{"kind":"chat","via":{"msg_bad":{"at":900}}}}"#)?
+    for i in 0..25 { metadata = ocsession.patched(metadata,via_admission(metadata,"msg_$i","hub_one",1000 + i)) }
+    assert via_marks(metadata).len() == 20 && push_text(push_get(metadata,"openchamber"),"kind") == "chat"
+    assert via_of(metadata,"msg_5").is_some() && via_of(metadata,"msg_4").is_none() && via_of(metadata,"msg_bad").is_none()
+    metadata = ocsession.patched(metadata,via_delivery("msg_9","hub","evt_9"))
+    let .Some(mark) = via_of(metadata,"msg_9") else { assert false; return }
+    assert mark.hub == "hub_one" && mark.notified == "hub" && mark.turn == "evt_9"
+}
+
+test "the phones wait for the decision about a turn another computer started" {
+    let q = notice_probe()
+    let event = NoticeEvent { kind: "ready", event: "evt_1", session: "ses_one", directory: "/p", at: 1000, seq: 5, message: "msg_1", turn: "evt_1" }
+    let job = PushJob { event: "evt_1", session: "ses_one", kind: "ready" }
+    assert !via_hold(mut q,event,job)
+    for (state,rings,marks) in [(ViaState.Open,1u64,false),(ViaState.Marked,1,true),(ViaState.Closed,0,false)] {
+        via_begin(mut q,event)
+        assert via_hold(mut q,event,job) && q.push_jobs.is_empty()
+        via_decided(mut q,event,.Waiting,31000,1000)
+        assert q.push_jobs.is_empty() && !via_calls(q,30999) && via_calls(q,31000)
+        via_decided(mut q,event,state,31000,31000)
+        assert q.push_jobs.len() == rings && q.agent.via.turns.is_empty()
+        if rings == 1 { assert q.push_jobs[0].gate.is_some() == marks }
+        q.push_jobs = []
+    }
+    // The chat was opened meanwhile.
+    via_begin(mut q,event)
+    assert via_hold(mut q,event,job)
+    q.agent.cleared.insert("ses_one",6)
+    via_decided(mut q,event,.Open,0,31000)
+    assert q.push_jobs.is_empty()
+}
+
+test "a folder of another machine goes by the name its project has here" {
+    let far = std.json.Value.parse(r#"[{"directory":"/srv/shop","name":"shop","identity":"git:shop","worktrees":[{"directory":"/trees/a"}]},
+        {"directory":"/srv/shop/api","name":"api","identity":"git:shop","prefix":"api","worktrees":[{"directory":"/trees/b"}]},
+        {"directory":"/srv/other","name":"other","identity":null,"worktrees":[{"directory":"/trees/b"}]}]"#)?
+    let here = std.json.Value.parse(r#"[{"name":"My web","identity":"git:shop","prefix":"web"},{"name":"My api","identity":"git:shop","prefix":"api"}]"#)?
+    let rows: Vec<std.json.Value> = []
+    let own: Vec<std.json.Value> = []
+    for i in 0..far.len() { rows.push(far.at(i)?) }
+    for i in 0..here.len() { own.push(here.at(i)?) }
+    for (folder,name) in [("/srv/shop/src","My web"),("/srv/shop/api/","My api"),("/trees/a/x","My web"),("/trees/b","b"),("/srv/other","other"),("/nowhere/deep","deep")] {
+        assert via_project_name(rows,own,folder) == name
+    }
+}

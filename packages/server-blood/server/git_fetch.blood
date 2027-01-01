@@ -1,9 +1,6 @@
 namespace server
 
 priv shareable extern service FetchNative {
-    fn project_start(parent: std.ffi.CStr, dev: u64, inode: u64, url: std.ffi.CStr) -> u64 = "ocfetch_project_start"
-    fn project_ready(job: u64, cancel: i32) -> i32 = "ocfetch_project_ready"
-    fn project_finish(job: u64, leaf: std.ffi.CStr, publish: i32) -> i32 = "ocfetch_project_finish"
     // These start work on its own thread. Call git_wait before the strings go
     // away. The repository writer runs one at a time.
     fn prune(root: std.ffi.CStr, remote: std.ffi.CStr) = "ocfetch_prune_start"

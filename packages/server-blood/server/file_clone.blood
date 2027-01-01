@@ -130,50 +130,33 @@ priv fn file_clone(req: http.Request, home: str, config: Access, pages: std.sync
         wire_path(if std.os.target() is .Windows { remote[8..].clone() } else { remote[7..].clone() })
     } else { wire_path(remote) }
     let destination = path_here(file_spelled(named, home))
-    // A hub asks its peer to copy a folder of that peer, see project_clone.blood.
-    let local = path_rooted(source) && body.get_view("projectTransfer").is_some()
-    if !local {
-        let inside = named.ends_with("/") || named.ends_with("\\")
-        if !inside {
-            match (try node_stat(destination)) {
-                .Ok(info) => { inside = std.sys.stat_meta(info).kind is .Dir },
-                .Err(fault) => if fault.code != std.os.ENOENT { return problem(500, "Failed to clone repository") },
-            }
-        }
-        if inside {
-            let name = clone_folder(remote)
-            if name.is_empty() { return problem(400, "Could not infer repository directory name from URL") }
-            destination = normalized_path(std.path.join(destination, name))
-        }
-        if folder_fixed(config) && !path_under(destination, config.root) { return problem(403, "Directory not authorized") }
-        let name = file_leaf(destination)
-        if name.is_empty() || name == "." || name == ".." { return problem(400, "Destination path must include a directory name") }
+    let inside = named.ends_with("/") || named.ends_with("\\")
+    if !inside {
         match (try node_stat(destination)) {
-            .Ok(_) => return problem(409, "Destination path already exists"),
+            .Ok(info) => { inside = std.sys.stat_meta(info).kind is .Dir },
             .Err(fault) => if fault.code != std.os.ENOENT { return problem(500, "Failed to clone repository") },
         }
-        if !folder_fixed(config) { return clone_now(config, pages, remote, destination, id) }
-        if path_rooted(source) || !clone_endpoint(source) { return problem(400, "Repository URL is invalid") }
     }
+    if inside {
+        let name = clone_folder(remote)
+        if name.is_empty() { return problem(400, "Could not infer repository directory name from URL") }
+        destination = normalized_path(std.path.join(destination, name))
+    }
+    if folder_fixed(config) && !path_under(destination, config.root) { return problem(403, "Directory not authorized") }
+    let name = file_leaf(destination)
+    if name.is_empty() || name == "." || name == ".." { return problem(400, "Destination path must include a directory name") }
+    match (try node_stat(destination)) {
+        .Ok(_) => return problem(409, "Destination path already exists"),
+        .Err(fault) => if fault.code != std.os.ENOENT { return problem(500, "Failed to clone repository") },
+    }
+    if !folder_fixed(config) { return clone_now(config, pages, remote, destination, id) }
+    if path_rooted(source) || !clone_endpoint(source) { return problem(400, "Repository URL is invalid") }
     if clone_author(config,id).is_none() { return problem(400, "Selected Git identity is unavailable") }
-    let place = if local { config.root.clone() } else {
-        // The folder is held by its real name, so a link above it is settled here.
-        let parent = node_canonical(file_above(destination)) ?? return problem(500, "Failed to clone repository")
-        destination = std.path.join(parent, file_leaf(destination))
-        if folder_fixed(config) && !path_under(destination, config.root) { return problem(403, "Directory not authorized") }
-        parent
-    }
-    let root = if local { ocfiles.Root.pin(place) ?? return problem(403, "Directory not authorized") }
-        else { file_pin(place) ?? return problem(500, "Failed to clone repository") }
-    if local && (!clone_location(root.path, source) || !clone_location(root.path, destination)) {
-        return problem(403, "Directory not authorized")
-    }
-    let transfer: Option<CloneApproval> = .None
-    if body.get_view("projectTransfer") is .Some(request) {
-        if !local || !owner_request(req, config) || req.header("cookie").is_some() { return problem(403, "Owner confirmation required") }
-        let approval = clone_approval(config, source, request) ?? return problem(403, "Project transfer not authorized")
-        transfer = .Some(move approval)
-    }
+    // The folder is held by its real name, so a link above it is settled here.
+    let parent = node_canonical(file_above(destination)) ?? return problem(500, "Failed to clone repository")
+    destination = std.path.join(parent, file_leaf(destination))
+    if folder_fixed(config) && !path_under(destination, config.root) { return problem(403, "Directory not authorized") }
+    let root = file_pin(parent) ?? return problem(500, "Failed to clone repository")
     let plan = CloneRequest { source: clone_source(source,.Null), destination: destination.clone(), identity: id }
     let key = clone_id() ?? return problem(500,"Failed to plan clone")
     let status = clone_stage(config,root,plan,CloneCredentials {},key)
@@ -181,9 +164,6 @@ priv fn file_clone(req: http.Request, home: str, config: Access, pages: std.sync
         let results: Vec<ocgitnet.Hydrated> = if status == 201 && root.current() { [] } else { clone_setup(config,root,plan,key) }
         if !ocgitnet.hydration_error(results).is_empty() {
             return file_said(200,"{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(destination)},\"operationId\":${std.json.encode(key)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
-        }
-        if transfer is .Some(approval) && (!root.current() || !clone_record(config, destination, approval)) {
-            return problem(409, "The local clone was created but could not be confirmed for project transfer")
         }
     }
     if status == 501 && std.os.target() is .MacOs { return problem(501, "This volume does not support directory access by file ID for local clone") }

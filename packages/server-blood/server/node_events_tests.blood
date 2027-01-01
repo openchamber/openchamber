@@ -1,26 +1,12 @@
 namespace server
 
-test "a remote watch retains the native file but both location selectors use the node" {
+test "a file event keeps the file's own name but both folders carry the machine" {
     let payload = std.json.Value.parse(r#"{"type":"filesystem.changed","location":{"directory":"/b"},"data":{"file":"/b/f","event":"change","location":{"directory":"/b"}}}"#)?
-    assert node_event_allowed(payload,"/b")
-    let frame = node_event_frame("abcdef012345","/b",payload)
-    assert !frame.contains("\"payload\":")
-    let remote = event_payload(frame)
+    let remote = node_event_payload("abcdef012345",payload)
     assert field_text(remote.get("location") ?? .Null,"directory") == "/nodes/abcdef012345/b"
     let data = remote.get("data") ?? .Null
     assert field_text(data.get("location") ?? .Null,"directory") == "/nodes/abcdef012345/b"
     assert field_text(data,"file") == "/b/f"
-    assert !node_event_allowed(remote,"/b")
-}
-
-test "a matching outer folder cannot admit another destination or a hidden record" {
-    for raw in [
-        r#"{"type":"session.moved","location":{"directory":"/b"},"data":{"location":{"directory":"/c"}}}"#,
-        r#"{"type":"session.created","data":{"info":{"metadata":{"hidden":true}}}}"#,
-        r#"{"type":"filesystem.changed","data":{"file":"/b-other/f"}}"#,
-        r#"{"type":"filesystem.changed","data":{"file":"/b/../f"}}"#,
-        r#"{"type":"message.updated","nodeId":"abcdef012345"}"#,
-    ] { assert !node_event_allowed(std.json.Value.parse(raw)?,"/b") }
 }
 
 test "readers with the same folder on other machines or a replacement pairing receive nothing" {
