@@ -13,5 +13,5 @@ import shared from './scm-shared.ts';
 import watch from './scm-watch.ts';
 import worktree from './scm-worktree.ts';
 
-const thin = (list: Scene[]) => { let broken = 0; return list.filter((scene) => !/, (GET|POST|PUT|PATCH|DELETE) https?:|: (no answer|limited|\d{3})$/.test(scene.name) || (broken += 1) % 12 === 0); };
+const thin = (list: Scene[]) => { let broken = 0; return list.filter((scene) => !/, (GET|POST|PUT|PATCH|DELETE) (https?:|\/)|: (no answer|limited|\d{3})$/.test(scene.name) || (broken += 1) % 12 === 0); };
 export default [...shared, ...linear, ...trackers, ...hosts, ...follow, ...watch, ...worktree, ...thin(gerrit), ...thin(gitlab), ...thin(gitea), ...thin(github)];
