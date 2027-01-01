@@ -204,6 +204,9 @@ priv fn ext_plugins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         path = list.path.clone()
         for layer in list.layers { for entry in ocplugins.entries([plugin_config_layer(layer, false)]) { if ocplugins.local_path(entry.item.spec, layer.path) is .Some(spec) { targets.push(occonfig.real(spec)) } } }
     }
+    let any = false
+    for guest in guests { if occonfig.truthy(ocext.field(guest, "opencodePlugin")) { any = true } }
+    if !any { path = "" }
     for guest in guests {
         if !occonfig.truthy(ocext.field(guest, "opencodePlugin")) || targets.is_empty() { continue }
         let folder = ext_plugin_folder(guest)

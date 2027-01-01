@@ -291,7 +291,7 @@ priv fn ext_remove(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let .Some(code) = ocext.uninstall(ext_place(config), mut memory, id) else { return broken }
     if !code.is_empty() { return problem(if code == "bundled" { 400 } else { 404 }, code) }
     pages.with_mutex { mut p =>
-        p.extensions.memory.changed(id)
+        p.extensions.memory.forget()
         let _ = p.extensions.checks.remove(id)
     }
     if !ocextauth.forget(ext_auth_file(config), id) { return broken }
@@ -500,7 +500,13 @@ priv fn ext_frame(req: http.Request, config: Access, pages: std.sync.Shared<std.
     json(200, "{\"grant\":\"$grant\",\"expiresAt\":$until}")
 }
 
-priv fn ext_plain(status: u16) -> http.Response { http.Response { status, content_type: "", headers: "", body: .Text("") } }
+// A file whose name climbs out. The router gives it no address, and OpenCode is not asked about it either.
+priv fn ext_stray(req: http.Request, path: str) -> bool {
+    (req.method() == http.Method.Get || req.method() == http.Method.Head) && proxy_route(req, path) &&
+        (path.starts_with("/api/guest-files/") || path.starts_with("/api/guests/") && path[12..path.len()].contains("/"))
+}
+
+priv fn ext_plain(status: u16) -> http.Response { http.Response { status, content_type: "", headers: "", body: .Empty } }
 
 priv fn ext_granted_file(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, grant: str) -> http.Response
     needs { ImageData, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
@@ -588,12 +594,13 @@ priv fn ext_file_reply(req: http.Request, guest: std.json.Value, token: str, bas
     let bytes = std.sys.Fs.read(file) ?? return ext_plain(404)
     if kind.starts_with("text/html") {
         let html = ocext.with_tokens(std.text.from_utf8_lossy(bytes.view_of()), token)
-        let image = std.json.decode<BuiltinImage>(image_data(0)) ?? BuiltinImage { policy: "", head: "", tail: "", packages: [] }
+        let page = std.json.Value.parse(image_data(7)) ?? .Null
         let end = ext_doctype_end(html)
-        bytes = std.bytes.of_str("${html[0..end]}${image.head}${html[end..html.len()]}${image.tail}")
+        bytes = std.bytes.of_str("${html[0..end]}${ocext.text(page, "head")}${html[end..html.len()]}${ocext.text(page, "tail")}")
     } else if kind == "image/svg+xml" {
         if theme == "light" { bytes = colored_svg(bytes, "#111111") }
         if theme == "dark" { bytes = colored_svg(bytes, "#f5f5f5") }
+        if theme == "light" || theme == "dark" { kind = "image/svg+xml; charset=utf-8" }
     }
     let host = req.header("host") ?? ""
     let source = if ext_host_name(host) { "http://$host$base" } else { "" }

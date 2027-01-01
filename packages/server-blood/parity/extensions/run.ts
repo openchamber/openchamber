@@ -304,7 +304,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       if (resolved.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(resolved.slice(3), full); }
       else writeFileSync(full, resolved, mode === undefined ? {} : { mode });
     }
-    await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, ...scene.opencode }) });
+    await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, 'POST /api/experimental/generate/text': { body: { location: { directory: '/p/project' }, data: { text: ' Said ' } } }, ...scene.opencode }) });
     await putWorld(server.world as string, { ...defaultWorldAnswers(zipFixture), ...scene.world });
     if (scene.wait) await Bun.sleep(scene.wait);
     await fetch(server.stub);

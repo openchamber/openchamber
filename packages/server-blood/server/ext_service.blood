@@ -510,6 +510,7 @@ priv fn ext_service_route(req: http.Request, meta: http.RequestMeta, config: Acc
 // A request and its answer as bytes: a JSON head, then what the panel sent.
 priv fn ext_transfer(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, guest: std.json.Value) -> http.Response
     needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    if !std.text.ascii_lower_str(req.header("content-type") ?? "").starts_with("application/octet-stream") { return problem(415, "unsupported-media-type") }
     let frame = req.body_bytes()
     let .Some((head, at)) = ext_frame_head(frame) else { return problem(400, "invalid-request") }
     let .Some(input) = ocextauth.parse_request_body(head) else { return problem(400, "invalid-request") }
@@ -528,7 +529,7 @@ priv fn ext_transfer(req: http.Request, meta: http.RequestMeta, config: Access, 
         .Ok(got) => {
             let out = ext_frame_bytes("{\"status\":${got.status}}")
             out.push_bytes(got.body.view_of())
-            http.Response { status: 200, content_type: "application/octet-stream", headers: "", body: .Bytes(std.bytes.Bytes.into_vec(move out)) }
+            http.Response { status: 200, content_type: "application/octet-stream", headers: "X-Oc-No-Etag: 1\r\n", body: .Bytes(std.bytes.Bytes.into_vec(move out)) }
         },
         .Err((code, message)) => ext_service_fault(code, message, "Failed to proxy guest service request"),
     }

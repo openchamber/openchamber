@@ -76,12 +76,16 @@ priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     defer handle.release()
     pages.with_mutex { mut p => p.extensions.services.callback = handle.port() }
     provide { ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.None, ExtCallTicks(pages) } {
-        scope {
+        // The hub belongs to the main listener, and a hub serves one.
+        provide { http.SseHub.None } { scope {
             let workers = fork { pool.run() }
-            listener.run() ?? std.sys.Stdio.eprintln("The listener for extension services stopped")
+            listener.run() catch {
+                std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("The listener for extension services stopped: $kind $path"),
+                _ => std.sys.Stdio.eprintln("The listener for extension services stopped"),
+            }
             pool.close()
             std.tasks.Task.join_ok<()>(move workers)
-        }
+        } }
     }
 }
 

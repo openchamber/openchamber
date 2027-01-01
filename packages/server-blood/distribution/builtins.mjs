@@ -4,11 +4,11 @@ import { extname, join, posix, resolve } from 'node:path';
 import { buildBuiltInExtensions } from '../../../scripts/build-builtin-extensions.mjs';
 import { validateRegistry } from '../../extensions/validate.mjs';
 import {
-  GUEST_SCROLLBAR_CSS, GUEST_SCROLLBAR_SCRIPT, guestFramePolicy, guestToolLinkSettingIds, requestedGuestCapabilities, resolveAttachEntry,
+  guestFramePolicy, guestToolLinkSettingIds, requestedGuestCapabilities, resolveAttachEntry,
   resolveAttachMode, resolvePageEntry, resolvePageMobile, resolveStatusSectionEntry, resolveStatusSectionSource,
 } from '../../sdk/dist/index.js';
 import { guestIconPackSchema, parseManifestJson } from '../../sdk/dist/schemas.js';
-import { GUEST_UI_LOOK_CSS } from '../../sdk/dist/ui/index.js';
+import { guestPage } from './guest-page.mjs';
 
 const TYPES = new Set(['.html', '.js', '.css', '.svg', '.json', '.png']);
 const SIZE_MAX = 8 * 1024 * 1024;
@@ -64,8 +64,7 @@ export async function describeBuiltIns(bundle, version) {
   if (!extensions.length) return { policy: '', head: '', tail: '', packages: [] };
   return {
     policy: guestFramePolicy('{source}'),
-    head: '<meta name="color-scheme" content="light dark">',
-    tail: `\n<style data-openchamber-guest-styles>${GUEST_SCROLLBAR_CSS}${GUEST_UI_LOOK_CSS}</style>\n<script data-openchamber-guest-scrollbar>${GUEST_SCROLLBAR_SCRIPT}</script>`,
+    ...guestPage,
     packages: extensions.map(({ id, directory }) => {
       const root = join(bundle, directory);
       const parsed = parseManifestJson(readFileSync(join(root, 'package.json'), 'utf8'), { hostVersion: version });

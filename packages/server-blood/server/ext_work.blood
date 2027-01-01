@@ -104,9 +104,9 @@ priv fn ext_notice_route(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
 priv fn ext_work_route(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, id: str, body: std.json.Value) -> http.Response
     needs { ocext.Host, http.SseHub, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     provide { ExtWork(config, pages, env), ExtRuns(config, pages) } {
-        if route == 361 || route == 370 {
+        if route == 361 || route == 377 {
             let .Some(guests) = ext_list(config, pages) else { return ext_failed(if route == 361 { "Failed to list extension marks" } else { "Failed to search extension mentions" }) }
-            let done = if route == 370 { ocextwork.mention_groups(guests, body) } else {
+            let done = if route == 377 { ocextwork.mention_groups(guests, body) } else {
                 let (marks, live) = pages.with_mutex { mut p => (p.extensions.marks.clone(), p.extensions.services.live()) }
                 ocextwork.marks_answer(guests, mut marks, live)
             }
@@ -121,7 +121,7 @@ priv fn ext_work_route(req: http.Request, route: u32, config: Access, pages: std
                 368 => ext_failed("Failed to run guest file operation"),
                 369 => ext_failed("Failed to run guest generation"),
                 371 => ext_failed("Failed to send guest notification"),
-                377 => problem(502, "MENTION_FAILED"),
+                370 => problem(502, "MENTION_FAILED"),
                 _ => problem(500, "HOST_UNAVAILABLE"),
             }
         }
@@ -132,8 +132,8 @@ priv fn ext_work_route(req: http.Request, route: u32, config: Access, pages: std
                 let folder = ext_work_folder(req)
                 ocextwork.file_operation(guest, body, !guest.is_null() && !ocext.enabled(guest), if folder.is_empty() { .None } else { .Some(folder) }, gh_home(config))
             },
-            377 => ocextwork.mention_text(guest, body),
-            383 => ocextwork.widget_action(guest, body),
+            370 => ocextwork.mention_text(guest, body),
+            384 => ocextwork.widget_action(guest, body),
             _ => ocextwork.widget_content(guest, body),
         }
         ext_answer(done.status, done.body)

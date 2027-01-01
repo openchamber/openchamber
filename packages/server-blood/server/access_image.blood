@@ -569,6 +569,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         valid = true
     }
+    if req.route_id == EXT_SURFACE && (websocket || valid) { return if valid { .Proceed } else { .Reply(ws_plain(401, "UI authentication required")) } }
+    if ext_open(config) && ext_stray(req, path) && (valid || path.starts_with("/api/guest-files/")) { return .Reply(ext_plain(404)) }
     if config.checkout_pin.is_some() && !valid { return .Reply(problem(403,"Owner access required")) }
     if SETTINGS_SAVE && req.route_id == 851 {
         if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() ||

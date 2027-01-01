@@ -530,6 +530,7 @@ priv fn ext_sockets_lively(sockets: std.sync.Mutex<ExtSockets>) -> bool { socket
 
 priv fn ext_surface_upgrade(req: http.Request, id: u64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, sockets: std.sync.Mutex<ExtSockets>) -> http.Outcome
     needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    if !req.head.is_upgrade() { return .Reply(ext_plain(404)) }
     let name = (req.param(0) ?? "").clone()
     let guest = ext_find(config, pages, name) ?? .Null
     if guest.is_null() || !ocext.enabled(guest) || !ocext.is_true(ocext.field(guest, "service"), "surface") || !ocext.approved(guest) {
