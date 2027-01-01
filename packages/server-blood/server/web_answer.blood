@@ -21,6 +21,9 @@ priv struct WebRules {
     // The request's cookie name and Secure flag follow its host headers.
     clear_session: bool = false,
     accounts: bool = false,
+    // No password at all.
+    open: bool = false,
+    session_ms: u64 = 0,
 }
 
 // Same browser write rule as the old common-request-middleware: app origins,
@@ -53,6 +56,8 @@ priv struct WebAsk {
     host: str = "",
     forwarded_host: str = "",
     forwarded_proto: str = "",
+    // Neither the cookie of this address nor a device key came along.
+    nameless: bool = false,
 }
 
 priv fn web_flag(name: str) -> str needs { std.sys.Env } { std.text.ascii_lower_str((std.sys.Env.var(name) ?? "").trim()) }
@@ -91,6 +96,7 @@ priv fn web_rules(config: Access) -> WebRules needs { std.sys.Env } {
         squeeze_api: !web_on("OPENCHAMBER_SKIP_API_COMPRESSION") && !off,
         ended: "",
         clear_session: config.web_session && !config.open_ui,
+        open: config.open_ui, session_ms: config.session_ms,
         accounts: !config.image.api.is_empty(),
     }
 }
@@ -109,6 +115,24 @@ priv fn web_origin(origin: str, dev: bool) -> bool {
     false
 }
 
+priv fn web_nameless(req: http.Request) -> bool {
+    if (req.header("authorization") ?? "").starts_with("Bearer oc_client_") { return false }
+    let name = sc_cookie_name_for(req.header("host") ?? "", req.header("x-forwarded-host") ?? "", "oc_ui_session")
+    for part in (req.header("cookie") ?? "").split(";") {
+        if part.trim().starts_with("$name=") && part.trim().len() > name.len() + 1 { return false }
+    }
+    true
+}
+
+// Without a password the old server still gave its visitors a name wherever it
+// asked who they are. Nothing is opened by it.
+priv fn web_visitor(rules: WebRules, ask: WebAsk) -> str needs { std.sys.Random, std.sys.Clock } {
+    if !rules.open || !ask.nameless || !(device_route(ask.route) || ask.route == 1800 || ask.route == 1901 || ask.route == SYSTEM_INFO) { return "" }
+    let raw = std.sys.Random.bytes(32) ?? return ""
+    let secure = std.text.ascii_lower_str(ask.forwarded_proto.split(",")[0].trim()) == "https"
+    sc_cookie(sc_cookie_name_for(ask.host, ask.forwarded_host, "oc_ui_session"), std.enc.base64_str(raw, .UrlNoPad), rules.session_ms / 1000, secure, "Strict", 0, machine_time() / 1000)
+}
+
 priv fn web_ask(meta: http.RequestMeta, req: http.Request) -> WebAsk {
     let read = req.method() == http.Method.Get || req.method() == http.Method.Head
     let cache = std.text.ascii_lower_str(req.header("cache-control") ?? "")
@@ -120,7 +144,7 @@ priv fn web_ask(meta: http.RequestMeta, req: http.Request) -> WebAsk {
         known: if read { req.header("if-none-match") ?? "" } else { "" }, reload,
         origin: req.header("origin") ?? "", wanted: req.header("access-control-request-headers") ?? "",
         host: req.header("host") ?? "", forwarded_host: req.header("x-forwarded-host") ?? "",
-        forwarded_proto: req.header("x-forwarded-proto") ?? "",
+        forwarded_proto: req.header("x-forwarded-proto") ?? "", nameless: web_nameless(req),
     }
 }
 
@@ -459,7 +483,7 @@ priv fn web_options(rules: WebRules, ask: WebAsk) -> Option<http.Response> {
     .Some(http.Response { status: 200, content_type: "text/plain", headers: "Allow: $allowed\r\nX-Oc-No-Etag: 1\r\n", body: .Text(allowed.clone()) })
 }
 
-priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
+priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.sys.Random, std.sys.Clock } {
     let asks: std.sync.Mutex<Map<u32, WebAsk>> = std.sync.Mutex.new(Map.new())
     fn intercepting() -> bool { http.Exchange.intercepting() }
     fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
@@ -498,7 +522,10 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
         http.Exchange.on_send(meta, mut head)
         let ask = asks.with { mut list => list.lookup(meta.conn_id.slot) ?? WebAsk {} }
-        web_head(rules, if ask.id == meta.request_id { ask } else { WebAsk {} }, forward_proxy(meta.route_id), mut head)
+        let current = if ask.id == meta.request_id { ask } else { WebAsk {} }
+        web_head(rules, current, forward_proxy(meta.route_id), mut head)
+        let visitor = if head.status < 400 || ask.route == 1901 { web_visitor(rules, current) } else { "" }
+        if !visitor.is_empty() { head.headers.append("set-cookie", visitor) ?? () }
     }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
         asks.with { mut list =>

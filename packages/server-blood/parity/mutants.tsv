@@ -5,3 +5,10 @@ behavior_prompt_hidden	settings	domains/ocsettings/behavior.blood	if doc.get_vie
 switch_answer_flipped	settings	server/provider_choice.blood	out.push("enabled", .Bool(values.contains(id)))	out.push("enabled", .Bool(!values.is_empty()))
 saved_date_kept	settings	domains/ocsettings/save.blood	    row.insert("updatedAt", "$now")	    if !row.contains("updatedAt") { row.insert("updatedAt", "$now") }
 unknown_behavior_taken	settings	domains/ocsettings/behavior.blood	if !known.contains(key) || !typed { return .None }	if known.contains(key) && !typed { return .None }
+revoked_key_taken	signin	domains/ocpairing/devices.blood	!issuer_valid(store, rows, row, at) || !absent(row, "revokedAt") ||	!issuer_valid(store, rows, row, at) ||
+expired_key_taken	signin	domains/ocpairing/devices.blood	(!absent(row, "expiresAt") && timestamp(trim(text(row, "expiresAt"))) <= at) { return false }	false { return false }
+forged_session_taken	signin	domains/ocuisecret/session.blood	    if !std.crypto.ct_eq(parts[2], signature(key, "${parts[0]}.${parts[1]}")?) { fail .Invalid }	    let _ = signature(key, "${parts[0]}.${parts[1]}")?
+expired_session_taken	signin	domains/ocuisecret/session.blood	iat > now || exp <= now || exp - now > 315360000 { fail .Invalid }	iat > now { fail .Invalid }
+machine_work_for_device	signin	server/machine_actions.blood	        if valid || restricted { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }	        if valid { return .Proceed }
+foreign_write_taken	signin	server/access_image.blood	    if writing && !sc_inbound_webhook(	    if writing && config.ui_password.is_empty() && !sc_inbound_webhook(
+key_beats_session	signin	server/login.blood	{ "authorization" } else { "cookie" }	{ "cookie" } else { "authorization" }
