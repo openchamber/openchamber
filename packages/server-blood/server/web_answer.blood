@@ -531,7 +531,7 @@ priv fn web_limit(route: u32) -> u64 {
 // schema refuse it. Broken JSON never reaches a handler.
 priv fn web_body(mut req: http.Request) -> Option<http.Response> {
     if !web_json(req.route_id) { return .None }
-    if req.body_bytes().len > web_limit(req.route_id) { return .Some(web_error_page(413, "PayloadTooLargeError: request entity too large")) }
+    if (terminal_route(req.route_id) || page_route(req.route_id)) && req.body_bytes().len > web_limit(req.route_id) { return .Some(web_error_page(413, "PayloadTooLargeError: request entity too large")) }
     let kind = req.header("content-type") ?? ""
     if kind.split(";")[0].trim().eq_ignore_ascii_case("application/x-www-form-urlencoded") {
         web_put_body(mut req, web_form(std.text.from_utf8_lossy(req.body_bytes())))
