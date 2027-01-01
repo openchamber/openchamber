@@ -57,7 +57,7 @@ priv fn knowledge_folder(launch: Access, project: str) -> Option<str> needs { st
     .None
 }
 
-priv fn project_context(config: Access, move call: ProjectCall) -> ProjectAnswer needs { ProjectFiles, std.sys.Fs } {
+priv fn project_context(config: Access, move call: ProjectCall) -> ProjectAnswer needs { std.sys.Clock, std.os.Libc, ProjectFiles, std.sys.Fs } {
     call.id = ocknowledge.clean(call.id)
     let place = ocknowledge.storage(config.profile.path, call.id)
     call.storage = place.id.clone()
@@ -65,10 +65,12 @@ priv fn project_context(config: Access, move call: ProjectCall) -> ProjectAnswer
     project_store(config, move call)
 }
 
-priv fn project_store(config: Access, move call: ProjectCall) -> ProjectAnswer needs { ProjectFiles, std.sys.Fs } {
+priv fn project_store(config: Access, move call: ProjectCall) -> ProjectAnswer needs { std.sys.Clock, std.os.Libc, ProjectFiles, std.sys.Fs } {
     call.profile = config.profile.path.clone()
     let size: u64 = 33554432
     let out = std.bytes.Bytes.zeroed(size)
+    let turn = store_turn(config.profile.path, "project-context")
+    defer store_done(turn)
     let result = ProjectFiles.apply(std.json.encode(call), mut out.slice_mut(0,size))
     let count = result % 100000000
     let code = result % 1000000000000 / 100000000
@@ -82,7 +84,7 @@ priv fn project_context_told(pages: std.sync.Shared<std.sync.Mutex<Pages>>, prof
 }
 
 priv fn project_context_request(req: http.Request, meta: http.RequestMeta, launch: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { ProjectFiles, std.sys.Fs, std.sys.Clock } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.os.Libc, ProjectFiles, std.sys.Fs, std.sys.Clock } {
     if !call_live(pages,meta) { return problem(401,"Authentication required") }
     let project = ""
     let item = ""

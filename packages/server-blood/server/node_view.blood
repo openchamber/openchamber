@@ -130,7 +130,7 @@ priv fn plan_take(mut streams: Map<u64,ToolStream>, client: str, session: str, k
 }
 
 // The saved text of a plan, read the way the plan panel reads it.
-priv fn plan_text(launch: Access, grant: PlanGrant) -> Option<str> needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+priv fn plan_text(launch: Access, grant: PlanGrant) -> Option<str> needs { std.sys.Clock, ProjectFiles, std.sys.Fs, std.os.Libc } {
     let folder = knowledge_folder(launch,grant.project)?
     let config = project_scoped(launch,folder)
     let answer = project_context(config, ProjectCall { route: 1259, profile: "", id: grant.project.clone(), item: grant.plan.clone() })

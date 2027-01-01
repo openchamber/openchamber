@@ -291,12 +291,12 @@ priv fn local_pull_admit(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
     defer dir.close_quiet()
     if !local_wait_owner(config,dir) { return false }
     let project = timer_project(config) ?? return false
-    let saved = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? return false
+    let saved = result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) ?? return false
     let journal = ocwait.Journal.decode(project,saved) ?? return false
     let item = local_pull_reserved(mut journal,project,frame,machine_time()) ?? return false
     let stamp = local_pull_permit(config,item) ?? return false
     local_pull_access(config,item.directory).is_some() && local_wait_owner(config,dir) &&
-        result_raw(dir,LOCAL_WAIT_JOURNAL) == .Some(saved) && timer_project(config) == .Some(project.clone()) &&
+        result_raw(dir,own_name(config,LOCAL_WAIT_JOURNAL)) == .Some(saved) && timer_project(config) == .Some(project.clone()) &&
         local_pull_permit(config,item) == .Some(stamp.clone()) && duplex_settings(config).is_some() &&
         pages.with_mutex({ mut p => p.local_wait_busy && !p.admission.closed && !p.opencode.stopped &&
             p.opencode.port != 0 &&

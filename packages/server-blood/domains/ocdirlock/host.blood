@@ -15,8 +15,20 @@ priv fn windows_asked(base: str, path: str) -> str {
         named = if base.starts_with(letter) { rest } else { "$letter/$rest" }
     }
     let full = std.path.normalize_in(.Windows, std.path.join_in(.Windows, base, named)).replace("\\", "/")
+    if share(full) > 0 { return if full.ends_with("/") { full[0..full.len() - 1].clone() } else { full } }
     if !drive(full) { return full }
     "${std.text.ascii_upper_str(full[0..1].clone())}${full[1..full.len()]}"
+}
+
+// The real place of `path` without links, with forward slashes. On Windows it keeps
+// the drive a person uses, where the system names the share behind it.
+pub fn resolve(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.os.target() is .Windows {
+        let real = behind(path)
+        if !real.is_empty() { return real }
+        return wire(std.sys.Fs.resolve(path)?)
+    }
+    std.sys.Fs.resolve(path)?
 }
 
 // The folder this process was started in, with forward slashes.
@@ -34,7 +46,7 @@ pub fn asked(raw: str, home: str = "") -> str needs { std.sys.Fs } {
         path = if path.len() > 2 { "$home/${path[2..path.len()]}" } else { home.clone() }
     }
     if std.os.target() is .Windows {
-        return windows_asked(if drive(path) { "" } else { working() }, path)
+        return windows_asked(if rooted(path) { "" } else { working() }, path)
     }
     if path.starts_with("/") { return std.path.normalize(path) }
     let here = working()

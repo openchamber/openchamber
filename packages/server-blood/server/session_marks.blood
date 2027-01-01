@@ -47,7 +47,9 @@ priv fn marks_kept(config: Access, id: str) -> Option<std.json.Value> needs { st
     if value.is_object() { .Some(value) } else { .None }
 }
 
-priv fn marks_moved(config: Access, id: str) needs { std.sys.Fs, std.sys.Clock } {
+priv fn marks_moved(config: Access, id: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let turn = store_turn(config.profile.path, "session-metadata")
+    defer store_done(turn)
     let doc = marks_old(config, MARKS_FILE) ?? return
     let rest = marks_without(doc, id)
     let path = "${config.profile.path}/$MARKS_FILE"
@@ -251,7 +253,7 @@ priv fn marks_extension_store(config: Access) -> std.json.Value needs { std.sys.
 
 priv fn marks_extension_manifest(config: Access, raw_path: str) -> Option<ocsession.ExtManifest> needs { std.sys.Fs } {
     if raw_path.is_empty() || raw_path.contains("\0") || !ocdirlock.absolute(raw_path) { return .None }
-    let root = std.sys.Fs.resolve(raw_path) ?? return .None
+    let root = ocdirlock.resolve(raw_path) ?? return .None
     let info = std.sys.Fs.stat(root) catch { std.sys.IoError { .. } => return .None }
     if !(info.kind is .Dir) { return .None }
     let raw = std.sys.Fs.read_text("$root/package.json") catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }

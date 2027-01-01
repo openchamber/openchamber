@@ -492,7 +492,7 @@ priv fn space_same_path(a: str, b: str, fold: bool, ignore_case: bool) -> bool {
 
 // The first folder on the way that is a link, or stands elsewhere under another name.
 priv fn space_redirected(top: str, change: SpaceChange, ignore_case: bool, precompose: bool) -> Option<str> needs { std.sys.Fs } {
-    let root = ocdirlock.wire(std.sys.Fs.resolve(top) ?? return .None)
+    let root = ocdirlock.wire(ocdirlock.resolve(top) ?? return .None)
     let kinds: Map<str, str> = Map.new()
     let elsewhere: Map<str, bool> = Map.new()
     let any = ignore_case || precompose
@@ -515,12 +515,12 @@ priv fn space_redirected(top: str, change: SpaceChange, ignore_case: bool, preco
             deepest = at.clone()
         }
         if deepest.is_empty() { continue }
-        if !elsewhere.contains(deepest) { elsewhere.insert(deepest.clone(), !space_same_path(ocdirlock.wire(std.sys.Fs.resolve("$top/$deepest") ?? ""), "$root/$deepest", any, ignore_case)) }
+        if !elsewhere.contains(deepest) { elsewhere.insert(deepest.clone(), !space_same_path(ocdirlock.wire(ocdirlock.resolve("$top/$deepest") ?? ""), "$root/$deepest", any, ignore_case)) }
         if elsewhere.get_cloned(deepest) == .Some(true) {
             let above = ""
             for name in deepest.split("/") {
                 above = if above.is_empty() { name.clone() } else { "$above/$name" }
-                if !space_same_path(ocdirlock.wire(std.sys.Fs.resolve("$top/$above") ?? ""), "$root/$above", any, ignore_case) { return .Some(above) }
+                if !space_same_path(ocdirlock.wire(ocdirlock.resolve("$top/$above") ?? ""), "$root/$above", any, ignore_case) { return .Some(above) }
             }
         }
     }

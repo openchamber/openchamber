@@ -122,6 +122,13 @@ priv fn persist_reviews(s: Reviews) needs { std.sys.Fs } fails { ReviewError } {
     std.sys.Fs.rename(pending, s.path) ?? fail .Storage
 }
 
+/// Takes the runs of a server that is gone, except those of chats that have one here.
+pub fn Reviews.adopt(mut s: Reviews, other: Reviews) needs { std.sys.Fs } fails { ReviewError } {
+    let before = s.slots.len()
+    for slot in other.slots { if locate(s, slot.run.originalSessionID).is_none() { s.slots.push(ReviewSlot { run: slot.run.clone() }) } }
+    if s.slots.len() > before { persist_reviews(s)? }
+}
+
 pub fn Reviews.snapshot(s: Reviews) -> Reply {
     Reply { status: 200, body: encode_snapshot(s) }
 }

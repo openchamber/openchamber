@@ -406,7 +406,7 @@ priv fn voice_remove(config: Access, model: SpeechModel, pages: std.sync.Shared<
 // Windows answers with backslashes, which the rest of the code does not split at.
 priv fn model_root(config: Access) -> str needs { std.sys.Fs } { model_folder(voice_root(config)) }
 
-priv fn model_folder(root: str) -> str needs { std.sys.Fs } { ocdirlock.wire(std.sys.Fs.resolve(root) ?? root) }
+priv fn model_folder(root: str) -> str needs { std.sys.Fs } { ocdirlock.wire(ocdirlock.resolve(root) ?? root) }
 
 // Removes one folder of the models folder, without following a link at either.
 priv fn voice_clear(root: str, name: str) -> bool needs { std.os.Libc } {

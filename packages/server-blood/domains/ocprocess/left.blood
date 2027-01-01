@@ -43,7 +43,7 @@ priv fn owner_save(lock: Option<ocdirlock.Held>, home: str, secret: str, launch:
 /// the same mark may stand in for each other. Passwords, tokens and the launcher's other variables do not count.
 pub fn launch_mark(binary: str, profile: str, plugin: RetryPlugin, config_file: str, user: Vec<(str, str)>, extra: str) -> str
     needs { std.sys.Fs, std.os.Libc } {
-    let file = std.sys.Fs.resolve(binary) ?? return ""
+    let file = ocdirlock.resolve(binary) ?? return ""
     let st = std.os.lstat(file) ?? return ""
     let time = std.sys.stat_mtime(st)
     let items: Vec<str> = [extra.clone(), binary.clone(), "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}:${std.sys.stat_meta(st).len}:${time.sec}:${time.nsec}"]

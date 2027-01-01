@@ -72,7 +72,7 @@ priv fn skill_pinned(dir: std.os.DirFd, pin: Profile) -> bool needs { std.os.Lib
 priv fn skill_directory(path: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
     if directory(path).is_empty() { return Profile {} }
     let info = std.os.lstat(path) ?? return Profile {}
-    if !ocdirlock.mine(info) || (std.sys.stat_mode(info) & 0o7722) != 0o700 ||
+    if !own_mode(info,0o7722,0o700) ||
         std.sys.stat_meta(info).kind != .Dir { return Profile {} }
     Profile { path: path.clone(), dev: std.sys.stat_dev(info), inode: std.sys.stat_ino(info) }
 }
@@ -563,8 +563,7 @@ priv fn skill_inventory(dir: std.os.DirFd, dev: u64, prefix: str, depth: u64, mu
             (depth != 0 && name.eq_ignore_ascii_case("SKILL.md")) { return false }
         let st = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return false
         let mode = std.sys.stat_mode(st)
-        if std.sys.stat_dev(st) != dev || !ocdirlock.mine(st) ||
-            (mode & 0o7022) != 0 { return false }
+        if std.sys.stat_dev(st) != dev || !own_mode(st,0o7022) { return false }
         let meta = std.sys.stat_meta(st)
         let time = std.sys.stat_mtime(st)
         let inode = std.sys.stat_ino(st)

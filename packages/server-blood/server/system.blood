@@ -249,7 +249,8 @@ priv fn directory_missing(path: str) -> Vec<str> needs { std.os.Libc } {
         let found = try std.os.lstat(at)
         if !(found is .Err(reason) && reason.code == std.os.ENOENT) { break }
         out.push(at.clone())
-        at = std.path.parent(at) ?? break
+        at = ocdirlock.above(at)
+        if at.is_empty() { break }
     }
     let ordered: Vec<str> = []
     for i in 0..out.len() { ordered.push(out[out.len() - 1 - i].clone()) }

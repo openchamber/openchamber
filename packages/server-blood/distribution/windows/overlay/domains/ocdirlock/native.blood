@@ -4,6 +4,8 @@ pub fn native_trusted(handle: u64, exclusive: i32) -> i32 { std.os.ocdl_trusted(
 
 pub fn native_canonical(path: [u8], mut out: [u8]) -> i64 { std.os.ocdl_canonical(path, mut out) }
 
+pub fn native_target(path: [u8], mut out: [u8]) -> i64 { std.os.ocdl_target(path, mut out) }
+
 pub fn native_named(handle: u64, path: [u8]) -> i32 { std.os.ocdl_named(handle, path) }
 
 pub fn native_access(path: [u8], directory: i32, exclusive: i32) -> i32 { std.os.ocdl_access(path, directory, exclusive) }
