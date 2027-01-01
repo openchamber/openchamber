@@ -82,7 +82,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
         let policy = occapabilities.policy()
         if policy.networkAccessBlocked || policy.policyError.is_some() || !settings.web_session ||
             settings.ui_password.trim().is_empty() || settings.dist.is_empty() || settings.durable.home.is_empty() ||
-            settings.jwt_override || settings.token.is_empty() || !valid_profile(settings) {
+            settings.token.is_empty() || !valid_profile(settings) {
             std.sys.Stdio.eprintln("Network access requires UI authentication, a persistent profile and permission from policy")
             fail std.sys.IoError { kind: .Denied, path: "" }
         }
@@ -122,7 +122,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     if config.upstream == config.port { config.upstream = 0 }
     pages.with_mutex { mut p => p.preview.port = config.port; p.node_previews.network = network && !embedded }
     let reg = octerminal.init(environment_pairs(environment_sealed(config.shell_env)))
-    let blocked = !config.ui_password.is_empty() && !config.jwt_override && valid_profile(config) &&
+    let blocked = !config.ui_password.is_empty() && valid_profile(config) &&
         !ocpasskey.recover(config.profile.path, config.ui_password)
     let line = wait_line()
     defer line.release_mutex()

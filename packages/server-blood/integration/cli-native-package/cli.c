@@ -173,7 +173,7 @@ static void validate_launch(int port, int previous) {
         if (owner && !global_npm) fail("The npm update owner does not support local UI passwords");
         if (!*getenv("OPENCHAMBER_LOCAL_UI_PASSWORD") ||
             (!getenv("OPENCHAMBER_LOCAL_PERSISTENT") && strlen(getenv("OPENCHAMBER_LOCAL_UI_PASSWORD")) < 32) ||
-            getenv("OPENCHAMBER_LOCAL_BROWSER_SESSION") || getenv("OPENCODE_JWT_SECRET"))
+            getenv("OPENCHAMBER_LOCAL_BROWSER_SESSION"))
             fail("Expected a local UI password of at least 32 bytes without session overrides");
         if (!getenv("OPENCHAMBER_LOCAL_PERSISTENT")) validate_dist();
     }

@@ -16,3 +16,17 @@ test "OpenCode gets the library path of the person and not the one of the server
     let out = durable_variables("/home/me", given)
     assert out == [("HOME", "/home/me"), ("OPENCODE_CLIENT", "openchamber"), ("LD_LIBRARY_PATH", "/opt/cuda/lib")]
 }
+
+test "the app's own OpenCode and a Node one send requests through the proxy of the person" {
+    let person: Vec<(str, str)> = [("HTTPS_PROXY", "http://127.0.0.1:9"), ("NO_PROXY", "internal")]
+    let app = Access { opencode_binary: "/opt/app/resources/opencode-server/launch", opencode_env: person.clone() }
+    let lines = launch_proxy(app, ocprocess.RetryPlugin {})
+    assert lines.contains("NODE_USE_ENV_PROXY=1")
+    assert lines.contains("HTTPS_PROXY=http://127.0.0.1:9")
+    assert lines.contains("NO_PROXY=internal,localhost,127.0.0.1,::1")
+    let windows = Access { opencode_binary: "C:\\app\\opencode-server\\launch.exe", opencode_env: person.clone() }
+    assert launch_proxy(windows, ocprocess.RetryPlugin {}).contains("NODE_USE_ENV_PROXY=1")
+    let standalone = Access { opencode_binary: "/home/me/.opencode/bin/opencode", opencode_env: person }
+    assert !launch_proxy(standalone, ocprocess.RetryPlugin {}).contains("NODE_USE_ENV_PROXY=1")
+    assert launch_proxy(Access { opencode_binary: "/opt/app/resources/opencode-server/launch" }, ocprocess.RetryPlugin {}).is_empty()
+}
