@@ -48,7 +48,7 @@ priv fn session_project_request(req: http.Request, meta: http.RequestMeta, confi
     match meta.route_id {
         1748 => json(410, r#"{"error":"This OpenChamber route has been retired"}"#),
         1741 => session_directory(req, meta, config, pages, writes, reader),
-        1742 => project_environment_view(req, config, pages),
+        1742 => project_environment_view(req, meta, config, pages),
         1743 => knowledge_sync(req, config, pages),
         _ => metadata.with { mut _guard => knowledge_pin(req, meta, config, pages) },
     }
@@ -66,7 +66,15 @@ priv fn environment_key(req: http.Request, config: Access) -> Result<str, http.R
     .Ok(key)
 }
 
-priv fn project_environment_view(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+priv fn environment_connection_secure(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    let .Some(fields) = request_headers(req) else { return false }
+    let peer = pages.with_mutex { mut p => peer_of(p.peers, meta.conn_id) }
+    sc_secure_or_local(fields, sc_peer_text(peer), relayed(req,config), config.trusted_proxies)
+}
+
+priv fn project_environment_view(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { std.sys.Fs, std.os.Libc } {
     let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
     let view = occapabilities.project_environment(config.profile.path, key) catch { error => return json(500, error.json()) }
@@ -77,9 +85,8 @@ priv fn project_environment_view(req: http.Request, config: Access, pages: std.s
     out.push("agents", .Bool(view.agents))
     let status = pages.with_mutex { mut p => p.environment.status.lookup(config.root) }
     out.push("status", std.json.Value.parse(status ?? "null") ?? .Null)
-    // Admission refuses forwarded requests and foreign hosts, so a value typed
-    // here never crossed a network in the clear.
-    out.push("canSaveSecrets", .Bool(!space_here(config)))
+    // As in web: a saved secret needs an HTTPS or same-machine connection.
+    out.push("canSaveSecrets", .Bool(!space_here(config) && environment_connection_secure(req, meta, config, pages)))
     json(200, out.finish().encode())
 }
 

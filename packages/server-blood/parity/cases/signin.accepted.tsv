@@ -1,0 +1,2 @@
+# Accepted differences from the old server: request or *, place and values. Written by accept.ts.
+0d906c4c.1	answer.projectRoot: nothing -> "/p/project"

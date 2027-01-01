@@ -18,3 +18,9 @@ hub_refusal_code_lost	sessions	domains/occaller/call.blood	"refused_by_policy"	"
 status_reminder_lost	sessions	server/dispatch_live.blood	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(id) && dispatch_allowed(config) {	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(id) && !dispatch_allowed(config) {
 review_does_not_hold	sessions	server/review_api.blood	if !q.holds.contains(id) { queue_hold(mut q, id, true) }	if q.holds.contains(id) { queue_hold(mut q, id, true) }
 rename_not_followed	sessions	server/session_trees.blood	linked != "$id $current"	linked == "$id $current"
+revoked_key_taken	signin	domains/ocpairing/devices.blood	!issuer_valid(store, rows, row, at) || !absent(row, "revokedAt") ||	!issuer_valid(store, rows, row, at) ||
+expired_key_taken	signin	domains/ocpairing/devices.blood	(!absent(row, "expiresAt") && timestamp(trim(text(row, "expiresAt"))) <= at) { return false }	false { return false }
+forged_session_taken	signin	domains/ocuisecret/session.blood	    if !std.crypto.ct_eq(parts[2], signature(key, "${parts[0]}.${parts[1]}")?) { fail .Invalid }	    let _ = signature(key, "${parts[0]}.${parts[1]}")?
+machine_work_for_device	signin	server/machine_actions.blood	        if valid || restricted { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }	        if valid { return .Proceed }
+foreign_write_taken	signin	server/access_image.blood	    if writing && !sc_inbound_webhook(	    if writing && config.ui_password.is_empty() && !sc_inbound_webhook(
+key_beats_session	signin	server/login.blood	{ "authorization" } else { "cookie" }	{ "cookie" } else { "authorization" }

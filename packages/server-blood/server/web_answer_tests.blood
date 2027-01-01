@@ -66,7 +66,7 @@ priv layer InterceptBase: http.Exchange {
 
 test "WebAnswer adds an ETag and answers a matching If-None-Match with 304" {
     let rules = WebRules { ended: WEB_TEST_COOKIE }
-    provide { AnswerBase, WebAnswer(rules) } {
+    provide { std.sys.Host, AnswerBase, WebAnswer(rules) } {
         let app = http.TestServer.new()?
         let first = app.call(http.TestReq.get("/hello").host("localhost:4321"))
         assert first.status == 200
@@ -83,7 +83,7 @@ test "WebAnswer adds an ETag and answers a matching If-None-Match with 304" {
 
 test "WebAnswer squeezes only bodies above 1024 bytes and only when gzip is accepted" {
     let rules = WebRules { ended: WEB_TEST_COOKIE }
-    provide { AnswerBase, WebAnswer(rules) } {
+    provide { std.sys.Host, AnswerBase, WebAnswer(rules) } {
         let app = http.TestServer.new()?
         let plain = app.call(http.TestReq.get("/big").host("localhost:4321"))
         assert plain.status == 200
@@ -102,7 +102,7 @@ test "WebAnswer squeezes only bodies above 1024 bytes and only when gzip is acce
 
 test "WebAnswer gives settings writes the JSON body express.json gave them" {
     let rules = WebRules { ended: WEB_TEST_COOKIE }
-    provide { AnswerBase, WebAnswer(rules) } {
+    provide { std.sys.Host, AnswerBase, WebAnswer(rules) } {
         let app = http.TestServer.new()?
         let base = http.TestReq.put("/api/config/settings").host("localhost:4321")
         let wrong = app.call(base.clone().header("content-type", "text/plain").body_text("not json"))
@@ -133,7 +133,7 @@ test "WebAnswer gives settings writes the JSON body express.json gave them" {
 
 test "WebAnswer writes the sign-in refusal in the old words and ends the cookie" {
     let rules = WebRules { ended: WEB_TEST_COOKIE }
-    provide { AnswerBase, WebAnswer(rules) } {
+    provide { std.sys.Host, AnswerBase, WebAnswer(rules) } {
         let app = http.TestServer.new()?
         let plain = app.call(http.TestReq.get("/api/locked").host("localhost:4321").header("accept", "text/html"))
         assert plain.status == 401
@@ -153,7 +153,7 @@ test "WebAnswer writes the sign-in refusal in the old words and ends the cookie"
 
 test "WebAnswer puts CORS on app origins only and handles their preflight" {
     let rules = WebRules { ended: WEB_TEST_COOKIE }
-    provide { AnswerBase, WebAnswer(rules) } {
+    provide { std.sys.Host, AnswerBase, WebAnswer(rules) } {
         let app = http.TestServer.new()?
         let own = app.call(http.TestReq.get("/hello").host("localhost:4321").header("origin", "openchamber-ui://app"))
         assert own.status == 200
@@ -195,14 +195,14 @@ test "origins refuse a foreign write, not a foreign read, and keep the WebSocket
             let socket = app.call(http.TestReq.get("/health").host("localhost:4321").header("upgrade", "websocket")
                 .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==").header("origin", "https://evil.example"))
             assert socket.status == 403
-            assert std.text.from_utf8_slice(socket.body)?.contains("Cross-origin request denied")
+            assert std.text.from_utf8_slice(socket.body)? == "Invalid origin"
         }
     }
 }
 
 test "WebAnswer forwards intercept and gives its refusal the usual headers" {
     let rules = WebRules { ended: WEB_TEST_COOKIE }
-    provide { InterceptBase, WebAnswer(rules) } {
+    provide { std.sys.Host, InterceptBase, WebAnswer(rules) } {
         let app = http.TestServer.new()?
         let refused = app.call(http.TestReq.get("/api/intercepted").host("localhost:4321")
             .header("origin", "openchamber-ui://app"))
@@ -228,5 +228,37 @@ test "an upload answer carries the same headers as any other answer" {
         assert text.contains("referrer-policy: same-origin")
         assert text.contains("Cache-Control: no-store")
         assert text.contains("\"error\":\"Directory not authorized\"")
+    }
+}
+priv layer SignInBase: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/client-auth/clients", 1805)?
+        b.add(http.Method.Patch, "/api/client-auth/clients/{id}", 1808)?
+        b.add(http.Method.Post, "/api/client-auth/clients/hub-exchange", 1901)?
+    }
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let route = _req.route_id
+        if route == 1901 { return .Reply(problem(401, "Authentication required")) }
+        let locked = if route == 1805 { r#"{"error":"UI authentication required","locked":true}"# }
+            else { r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"# }
+        .Reply(http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
+            body: .Text(locked) })
+    }
+}
+
+test "auth inside a route keeps its JSON for every accept header; the gate stays plain" {
+    let rules = WebRules { ended: WEB_TEST_COOKIE }
+    provide { std.sys.Host, SignInBase, WebAnswer(rules) } {
+        let app = http.TestServer.new()?
+        let clients = app.call(http.TestReq.get("/api/client-auth/clients").host("localhost:4321"))
+        assert clients.status == 401
+        assert std.text.from_utf8_slice(clients.body)? == r#"{"error":"UI authentication required","locked":true}"#
+        assert clients.header("content-type") == .Some("application/json; charset=utf-8")
+        assert clients.header("set-cookie") == .Some(WEB_TEST_COOKIE)
+        assert !clients.has_header("cache-control")
+        let patch = app.call(http.TestReq.patch("/api/client-auth/clients/x").host("localhost:4321"))
+        assert patch.status == 401 && std.text.from_utf8_slice(patch.body)? == "Authentication required"
+        let exchange = app.call(http.TestReq.post("/api/client-auth/clients/hub-exchange").host("localhost:4321"))
+        assert exchange.status == 401 && std.text.from_utf8_slice(exchange.body)? == "Authentication required"
     }
 }

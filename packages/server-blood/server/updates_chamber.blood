@@ -114,6 +114,19 @@ priv fn update_check(host: UpdateRuntime, feed: std.json.Value, route: u32, quer
     }
     let canary = host.channel == "canary" || (host.channel != "stable" && current.contains("-canary."))
     let channel = web_target && current != "unknown" && (canary || current.contains("-canary."))
+    let npm_error = update_text(feed,"npmError")
+    if !npm_error.is_empty() {
+        if install { return update_answer(400, r#"{"error":"No update available"}"#) }
+        let out = std.json.object()
+        out.push("available",.Bool(false))
+        out.push("currentVersion",.Str(current.clone()))
+        out.push("error",.Str(npm_error.clone()))
+        if channel {
+            out.push("packageManager",.Str(host.pm.clone()))
+            out.push("updateCommand",.Str("openchamber update"))
+        }
+        return update_answer(200,out.finish().encode())
+    }
     let tags = update_field(feed,"tags")
     let latest = update_text(tags,"latest")
     let remote = update_field(feed,"remote")

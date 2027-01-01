@@ -49,7 +49,7 @@ priv fn url_strip(mut req: http.Request) {
 }
 
 priv fn url_issue(req: http.Request, config: Access, mut current: BrowserSession) -> http.Response
-    needs { std.sys.Clock, std.sys.Random } {
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let fields = request_headers(req) ?? return problem(400, "Invalid headers")
     let unknown = problem(400, "Unknown URL token scope")
     let wanted = (std.json.Value.parse_bytes(req.body_bytes()) ?? .Null).get("scope") ?? .Null
@@ -70,8 +70,16 @@ priv fn url_issue(req: http.Request, config: Access, mut current: BrowserSession
     let now = std.sys.Clock.now()
     let pass = UrlPass { until: std.u64.MAX }
     if !authorized(fields, config.token) {
-        let .Some(grant) = browser_grant(fields, current, false, now) else { return problem(401, "Authentication required") }
-        pass = UrlPass { browser: grant.id, until: grant.until }
+        // The mark of Relay is off the request by now, and Relay carries no open visitor.
+        let found = if current.open && relayed(req, config) { device_grant(fields, current, now) } else { browser_grant(fields, current, false, now) }
+        if found.is_none() && hub(req, config) is .Some(peer) { found = .Some(remember_machine(peer.client_id.clone(), mut current)) }
+        let .Some(grant) = found else {
+            let json_wanted = (fields.get("accept") ?? "").contains("application/json")
+            let refusal = if json_wanted { json_plain(401, r#"{"error":"UI authentication required","locked":true}"#) }
+                else { http.Response.text(401, "Authentication required") }
+            return clear_cookie(config, fields, refusal, current.account_state == 3, false)
+        }
+        pass = UrlPass { browser: if grant.id == OPEN_BROWSER { 0 } else { grant.id }, until: grant.until }
     }
     let member = url_member(pass.browser)
     let local = pass.browser == 0
@@ -122,6 +130,9 @@ priv fn url_pass(req: http.Request, config: Access, mut current: BrowserSession)
         if grant.client.is_empty() {
             if current.blocked { continue }
             if grant.claim is .Some(claim) && account_state(config, claim) != 1 { continue }
+        } else if grant.key == MACHINE_KEY {
+            if machine_transit(req) || !machine_live(grant.client, config) || (relay && !relay_client(grant.client, config)) { continue }
+            relay = false
         } else if !device_live(grant.client, config) || (relay && !relay_client(grant.client, config)) { continue }
         else { relay = false }
         pass.until = grant.until

@@ -15,6 +15,12 @@ It fails on a difference that is not in `cases/settings.accepted.tsv`, on an acc
 
 The test is `server/parity_tests.blood`. It calls `launch()`, the same start as `main()`, and replaces one service: `Front` in `server/front.blood` hands over requests where a socket would. Admission, routes, workers and files are the real ones. `/api/openchamber/settings/config-view` and `catalog/*` need OpenCode, so only the search compares them.
 
+## Signin daily check
+
+`daily.sh signin` plays `cases/signin.jsonl`: every signin address for each role of `fixtures.ts` with the plain frame, plus the `host ...` and `origin ...` frames on `/health`, `/auth/session`, `/api/version` and `/api/client-auth/clients` for `none` and `owner`. The refusing-only addresses (`shutdown`, `reset`, `update-install`, `tunnel/start`) are recorded only for roles that are refused; addresses that need OpenCode or a live machine measurement stay out. `record.ts` writes the request headers with the in-memory address `127.0.0.1:4321`, records the fixture bearer tokens, marks the login cookie and replaces clock and random values with the marks `parity_tests.blood` knows. The cases file carries its state files, old version, server id and password in its first line.
+
+The daily player differs from the stand in known setup ways only: `/health` compares its stable fields because the in-memory run has no OpenCode stand-in and no socket peer; `/connect` uses the no-ip rate-limit bucket because the in-memory front has no peer; the old stand's version, server id, password, `OPENCHAMBER_SKIP_ONBOARDING` and login attempt limit come from the recorded header and environment.
+
 ## Search
 
 Linux with `bwrap`, Node 24, Bun, a built old checkout at `ee5b826bb2` and a Blood server binary with its `libexec` folder. A stand takes about 1 GiB of memory and holds three servers.
@@ -53,6 +59,27 @@ A scene in `chat/scenes/` starts chats in `chat/opencode.ts`, an OpenCode stand-
 
 Events are compared in order. Two kinds are compared as sets, because their order against the turn is chance in the old server too: notes about a chat (`aside`) and writes of such notes (`marks`).
 
+## Sign-in
+
+Access depends on who asks and from where, so `signin` is compared as a full table, not only by search. All of it uses invented accounts from `fixtures.ts` and runs without a network (`unshare -rn`, then `ip link set lo up`).
+
+```sh
+export PARITY_GROUP=signin
+./stands.sh 2 "$OLD" blood="$BLOOD"
+bun prepare.ts signin out/state-1.json out/catalog-signin.json
+bun matrix.ts signin out/catalog-signin.json blood out/state-1.json out/state-2.json    # b instead of blood: old against old
+./stands.sh 1 "$OLD" blood="$BLOOD" && bun scenarios.ts out/state-1.json
+./stands.sh 2 "$OLD" --open blood="$BLOOD"                                               # no password
+bun matrix.ts signin-open out/catalog-signin.json blood out/state-1.json out/state-2.json
+bun stand.ts out/door.json "$OLD" --tunnel blood="$BLOOD" & bun doors.ts out/door.json blood
+```
+
+- `matrix.ts` sends every address once per role and per host, origin and forwarded header.
+- `scenarios.ts` plays fixed sequences: sign in, pair, revoke, reset, run into a rate limit.
+- `doors.ts` opens what the other two cannot: the one-time link of a tunnel, and WebSocket upgrades.
+
+Without a password the Blood server on a stand has no OpenCode: an already running one is taken only together with a password. So `signin-open` leaves out addresses that go on to OpenCode.
+
 ## How it works
 
 | File | Owns |
@@ -62,6 +89,7 @@ Events are compared in order. Two kinds are compared as sets, because their orde
 | `harvest.ts`, `values.ts`, `prepare.ts` | Request values: literals beside a key in the old source and its tests, zod schemas, boundaries, broken types |
 | `model.ts`, `parity.tear.ts` | What a request is, and the tear model |
 | `compare.ts` | Status, body, headers, files, requests to OpenCode, and the name of a difference |
+| `matrix.ts`, `scenarios.ts`, `doors.ts` | The table, the sequences and the tunnel and socket doors of `signin` |
 | `hunt.ts` | The loop: find, shrink, collect other symptoms of the same cause, switch it off, go on |
 | `cover.mjs`, `report.ts` | Coverage of the old handlers and the table |
 | `record.ts`, `accept.ts`, `cases/` | Data of the daily check |

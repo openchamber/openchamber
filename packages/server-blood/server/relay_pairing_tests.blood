@@ -5,7 +5,7 @@ namespace server
 priv const RELAY_AT: str = "ws://127.0.0.1:1/ws"
 
 priv layer RelayDesk(config: Access): http.Exchange
-    needs { PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { AccountGate, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let rate: std.sync.Mutex<Rate> = std.sync.Mutex.new(Rate {})
     let reader: std.sync.Mutex<ocsettings.Reader> = settings_reader(config)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {

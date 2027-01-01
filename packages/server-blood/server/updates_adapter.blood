@@ -1,6 +1,6 @@
 namespace server
 
-priv fn update_route(id: u32) -> bool { id >= 801 && id <= 807 }
+priv fn update_route(id: u32) -> bool { id >= 801 && id <= 808 }
 
 priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
@@ -8,7 +8,7 @@ priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
         return .Reply(problem(400,"Ambiguous credentials"))
     }
     if valid { return .Proceed }
-    if req.route_id == 801 || req.route_id == 803 {
+    if req.route_id == 801 || req.route_id == 802 || req.route_id == 803 {
         if hub(req,config) is .Some(peer) {
             let path = std.text.from_utf8_slice(req.path()) ?? return .Reply(transit())
             peer.guard(path,[config.root.clone()]) ?? return .Reply(transit())
@@ -70,9 +70,337 @@ priv fn embedded_update(install: bool, poll: bool) -> http.Response needs { Desk
         .with_header("X-OpenChamber-Embedded-Restart",update_text(reply,"ticket"))
 }
 
-priv fn update_request(req: http.Request, config: Access) -> http.Response
-    needs { DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+priv fn update_shells_linux_children(pid: u64) -> Option<Vec<u64>> needs { std.sys.Fs, std.os.Libc } {
+    let tasks = std.sys.Fs.list("/proc/$pid/task") catch { std.sys.IoError { .. } => return .None }
+    let out: Vec<u64> = []
+    for task in tasks {
+        let raw = std.sys.Fs.read_text("/proc/$pid/task/${task.name}/children") catch {
+            std.sys.IoError { .. } => return .None,
+            std.Malformed { .. } => return .None,
+        }
+        for word in std.text.split_whitespace(raw.trim()) {
+            let child = std.num.parse_u64(word) ?? return .None
+            if child > 9007199254740991 { return .None }
+            out.push(child)
+        }
+    }
+    .Some(move out)
+}
+
+priv fn update_shells_linux_process(pid: u64) -> Option<(u64, bool, bool)> needs { std.sys.Fs } {
+    if pid < 1 || pid > 9007199254740991 { return .None }
+    let stat = std.sys.Fs.read_text("/proc/$pid/stat") catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    let end = stat.rfind(")") ?? return .None
+    if end + 2 > stat.len() { return .None }
+    let fields = stat[end + 2..stat.len()].clone().split(" ")
+    if fields.len() < 5 { return .None }
+    let status = fields[0].clone()
+    let parent = std.num.parse_u64(fields[1]) ?? return .None
+    let tty = fields[4].clone()
+    if status.is_empty() || tty.is_empty() { return .None }
+    .Some((parent, tty != "0", status == "Z" || status == "X"))
+}
+
+// Older OpenCode exposes its terminal commands through opencode-pty children.
+priv fn update_shells_linux_daemon(pid: u64) -> Option<bool> needs { std.sys.Fs, std.os.Libc } {
+    let children = update_shells_linux_children(pid)?
+    for child in children {
+        let comm = (std.sys.Fs.read_text("/proc/$child/comm") catch {
+            std.sys.IoError { .. } => return .None,
+            std.Malformed { .. } => return .None,
+        }).trim()
+        if comm != "opencode-pty" { continue }
+        let commands = update_shells_linux_children(child)?
+        for command in commands {
+            let (parent, terminal, exited) = update_shells_linux_process(command)?
+            if parent != child { return .None }
+            if !terminal && !exited { return .Some(true) }
+        }
+    }
+    .Some(false)
+}
+
+priv fn update_shells_linux_belongs(server: u64, launcher: u64) -> Option<bool> needs { std.sys.Fs } {
+    let visited: Set<u64> = Set.new()
+    let pid = server
+    while pid != launcher {
+        if pid <= 1 || visited.contains(pid) { return .Some(false) }
+        let _ = visited.insert(pid)
+        let (parent, _, _) = update_shells_linux_process(pid)?
+        pid = parent
+    }
+    .Some(true)
+}
+
+priv fn update_shells_state(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !config.managed || config.external_core || config.skip_opencode_start { return "idle" }
+    let (port, pid, restarting) = pages.with_mutex { mut p => (p.opencode.port, p.opencode.pid, p.opencode.restarting) }
+    if port == 0 || pid == 0 || restarting { return "unknown" }
+    let timeout = http.ClientTimeout { connect_ms: 3000, headers_ms: 3000, total_ms: 3000, idle_ms: 3000 }
+    let .Some(locations_req) = signed_request(config, "/api/debug/location", .None) else { return "unknown" }
+    let locations_reply = opencode_execute(locations_req.with_timeout(timeout).with_max_response_bytes(4194304)) ?? return "unknown"
+    if locations_reply.status != 200 { return "unknown" }
+    let locations = std.json.Value.parse_bytes(locations_reply.body) ?? return "unknown"
+    if !locations.is_array() { return "unknown" }
+    for i in 0..locations.len() {
+        let directory = field_text(locations.at(i) ?? .Null, "directory")
+        if directory.is_empty() { return "unknown" }
+        let query = "?location%5Bdirectory%5D="
+        std.enc.push_percent(mut query, directory, .Component)
+        let .Some(shells_req) = signed_request(config, "/api/shell$query", .None) else { return "unknown" }
+        let shells_reply = opencode_execute(shells_req.with_timeout(timeout).with_max_response_bytes(4194304)) ?? return "unknown"
+        if shells_reply.status != 200 { return "unknown" }
+        let doc = std.json.Value.parse_bytes(shells_reply.body) ?? return "unknown"
+        let rows = doc.get("data") ?? .Null
+        if !rows.is_array() { return "unknown" }
+        for j in 0..rows.len() {
+            if field_text(rows.at(j) ?? .Null, "status") == "running" { return "busy" }
+        }
+        if rows.len() > 0 { return "unknown" }
+    }
+    if std.os.target() is .Linux {
+        let .Some(info_req) = signed_request(config, "/api/info", .None) else { return "unknown" }
+        let info_reply = opencode_execute(info_req.with_timeout(timeout).with_max_response_bytes(4194304)) ?? return "unknown"
+        if info_reply.status != 200 { return "unknown" }
+        let info = std.json.Value.parse_bytes(info_reply.body) ?? return "unknown"
+        let server_pid = (info.get("pid") ?? .Null).as_u64() ?? return "unknown"
+        let (belongs, active) = if update_shells_linux_belongs(server_pid, pid.to_u64()) is .Some(true) {
+            match update_shells_linux_daemon(server_pid) {
+                .Some(found) => (true, found),
+                .None => (false, false),
+            }
+        } else { (false, false) }
+        if !belongs { return "unknown" }
+        if active { return "busy" }
+    }
+    let (now_port, now_pid, now_restarting, stopped) = pages.with_mutex { mut p =>
+        (p.opencode.port, p.opencode.pid, p.opencode.restarting, p.opencode.stopped)
+    }
+    if stopped || now_restarting || now_pid != pid || now_port != port { return "unknown" }
+    "idle"
+}
+
+priv fn update_shells_response(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { LaunchImage, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let state = update_shells_state(config, pages)
+    let unit = config.systemd_unit.clone()
+    let unit_json = if unit.is_empty() { "null" } else { std.json.encode(unit) }
+    json(200, "{\"pid\":${LaunchImage.pid()},\"unit\":$unit_json,\"state\":\"$state\"}").with_header("Cache-Control", "no-store")
+}
+
+// The old server's fetchFreeZenModels is a compatibility stub returning an
+// empty list after provider retirement. It makes no request and has no error answer.
+priv fn zen_models_response() -> http.Response {
+    http.Response { status: 200, content_type: "application/json; charset=utf-8", headers: "Cache-Control: public, max-age=300\r\n",
+        body: .Text("{\"models\":[]}") }
+}
+
+priv struct NpmTags {
+    ok: bool = false
+    latest: str = ""
+    canary: str = ""
+    error: str = ""
+}
+
+priv fn npm_registry_url(base: str) -> str {
+    let url = base.trim()
+    let cut = url.len()
+    for suffix in ["?", "#"] {
+        match (try url.find(suffix)) {
+            .Ok(at) => if at < cut { cut = at },
+            .Err(_) => (),
+        }
+    }
+    url = url[0..cut].clone()
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    "$url/@openchamber%2Fweb"
+}
+
+priv fn update_api_fetch(url: str, payload: str) -> std.json.Value needs { http.Client } {
+    if !(url.starts_with("http://") || url.starts_with("https://")) { return .Null }
+    let request = http.ClientRequest.post(url).with_json_body(payload)
+    let request = request.with_header("Accept", "application/json") ?? return .Null
+    let reply = http.Client.execute(request.with_max_response_bytes(4194304).with_timeout(http.ClientTimeout {
+        connect_ms: 10000, headers_ms: 10000, idle_ms: 10000, total_ms: 10000 })) catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return .Null,
+    }
+    if reply.status < 200 || reply.status >= 300 { return .Null }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Null
+    if !doc.is_object() { return .Null }
+    doc
+}
+
+priv fn npm_fetch_tags(base: str) -> NpmTags needs { http.Client } {
+    let url = npm_registry_url(base)
+    if !(url.starts_with("http://") || url.starts_with("https://")) { return NpmTags { error: "Unable to read the latest version from the npm registry (Error)" } }
+    let request = http.ClientRequest.get(url).with_header("Accept", "application/json") ?? return NpmTags { error: "Unable to read the latest version from the npm registry (Error)" }
+    let reply = http.Client.execute(request.with_max_response_bytes(4194304).with_timeout(http.ClientTimeout {
+        connect_ms: 10000, headers_ms: 10000, idle_ms: 10000, total_ms: 10000 })) catch {
+        http.ClientError.Request { kind: http.RequestError.Dns { .. }, .. } =>
+            return NpmTags { error: "Unable to read the latest version from the npm registry (EAI_AGAIN)" },
+        http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } =>
+            return NpmTags { error: "Unable to read the latest version from the npm registry (TimeoutError)" },
+        http.ClientError.Request { kind: http.RequestError.Connect { .. }, .. } =>
+            return NpmTags { error: "Unable to read the latest version from the npm registry (ECONNREFUSED)" },
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } =>
+            return NpmTags { error: "Unable to read the latest version from the npm registry (Error)" },
+    }
+    if reply.status != 200 { return NpmTags { error: "Unable to read the latest version from the npm registry (HTTP ${reply.status})" } }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return NpmTags { error: "Unable to read the latest version from the npm registry (SyntaxError)" }
+    if !doc.is_object() { return NpmTags { error: "Unable to read the latest version from the npm registry (SyntaxError)" } }
+    let tags = doc.get("dist-tags") ?? .Null
+    if !tags.is_object() { return NpmTags { error: "Unable to read the latest version from the npm registry (SyntaxError)" } }
+    NpmTags { ok: true, latest: update_text(tags, "latest"), canary: update_text(tags, "canary") }
+}
+
+priv fn update_host_platform() -> str {
+    match std.os.target() {
+        .Linux => "linux",
+        .MacOs => "macos",
+        .Windows => "windows",
+        _ => "web",
+    }
+}
+
+priv fn update_host_arch() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        let raw = std.text.ascii_upper_str((std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? "").trim())
+        return match raw { "ARM64" => "arm64", "AMD64" => "x64", _ => "unknown" }
+    }
+    match std.os.uname_arch() {
+        .Some(.X86_64) => "x64",
+        .Some(.Aarch64) => "arm64",
+        .None => "unknown",
+    }
+}
+
+// package-manager.ts getOrCreateInstallId: one file per app type in the
+// user's ~/.config/openchamber, created as 0600 when it is first needed.
+priv fn update_install_id(scope: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let normalized = if scope == "desktop-electron" || scope == "vscode" || scope == "web" || scope == "mobile-capacitor" {
+        scope.clone()
+    } else { "web".clone() }
+    let home = if std.os.target() is .Windows {
+        (std.sys.Env.var("USERPROFILE") ?? "").trim()
+    } else {
+        (std.sys.Env.var("HOME") ?? "").trim()
+    }
+    if home.is_empty() { return .None }
+    let dir = if std.os.target() is .Windows {
+        let app = (std.sys.Env.var("APPDATA") ?? "").trim()
+        if app.is_empty() { "$home\\.config\\openchamber" } else { "$app\\openchamber" }
+    } else { "$home/.config/openchamber" }
+    let path = "$dir/install-id-$normalized"
+    let existing = (std.sys.Fs.read_text(path) ?? "").trim()
+    if !existing.is_empty() { return .Some(existing.clone()) }
+    let fresh = std.Uuid.v4() catch { std.os.Errno { .. } => return .None }
+    let generated = fresh.text()
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return .None }
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC
+    let fd = std.os.open(path, flags, 0o600) catch { std.os.Errno { .. } => return .None }
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd, "${generated}\n") catch { std.os.Errno { .. } => return .None }
+    .Some(move generated)
+}
+
+priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime, route: u32, query: std.json.Value, web: bool, usage_allowed: bool = true)
+    -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Random } {
+    let requested = if route == 803 { host.version.clone() } else { update_text(query, "currentVersion").trim() }
+    let current = if requested.is_empty() { host.version.clone() } else { requested }
+    let app = update_text(query, "appType").trim()
+    let app_type = if app == "desktop-electron" || app == "vscode" || app == "mobile-capacitor" { app.clone() } else { "web" }
+    let trusted = app_type != "web"
+    let platform_value = update_text(query, "platform").trim()
+    let host_platform = update_host_platform()
+    let platform = if trusted && (platform_value == "macos" || platform_value == "windows" || platform_value == "linux" || platform_value == "web" || platform_value == "android" || platform_value == "ios") {
+        platform_value.clone()
+    } else { host_platform }
+    let arch_value = update_text(query, "arch").trim()
+    let host_arch = update_host_arch()
+    let arch = if trusted && (arch_value == "arm64" || arch_value == "x64" || arch_value == "unknown") { arch_value.clone() } else { host_arch }
+    let class = update_text(query, "deviceClass").trim()
+    let ua = std.text.ascii_lower_str(user_agent)
+    let inferred = if ua.is_empty() { "unknown" } else if ua.contains("ipad") || ua.contains("tablet") { "tablet" }
+        else if ua.contains("mobi") || ua.contains("android") || ua.contains("iphone") { "mobile" } else { "desktop" }
+    let device_class = if class.is_empty() { inferred } else if class == "mobile" || class == "tablet" || class == "desktop" || class == "unknown" { class.clone() } else { "unknown" }
+    let report_raw = std.text.ascii_lower_str(update_text(query, "reportUsage").trim())
+    let report = usage_allowed && !(report_raw == "false" || report_raw == "0" || report_raw == "no")
+    let channel = if current.contains("-canary.") { "canary" } else { "stable" }
+    let payload = std.json.object()
+    payload.push("appType", .Str(app_type.clone()))
+    payload.push("deviceClass", .Str(device_class.clone()))
+    payload.push("platform", .Str(platform.clone()))
+    payload.push("arch", .Str(arch.clone()))
+    payload.push("channel", .Str(channel.clone()))
+    payload.push("currentVersion", .Str(current.clone()))
+    let remote_allowed = true
+    if report {
+        let install = update_text(query, "installId").trim()
+        if !install.is_empty() {
+            payload.push("installId", .Str(install.clone()))
+        } else if update_install_id(app_type.clone()) is .Some(id) {
+            payload.push("installId", .Str(id))
+        } else {
+            remote_allowed = false
+        }
+    }
+    let mode = update_text(query, "instanceMode").trim()
+    payload.push("instanceMode", .Str(if mode.is_empty() { "unknown" } else { mode.clone() }))
+    payload.push("reportUsage", .Bool(report))
+    let remote = if remote_allowed { update_api_fetch(config.update_api_url, payload.finish().encode()) } else { std.json.Value.Null }
+    let remote_row: std.json.Value = .Null
+    let needs_tags = false
+    if remote.is_object() {
+        let latest = update_text(remote, "latestVersion")
+        if !latest.is_empty() && !(update_order(latest, current.clone(), "notes") is .Less) {
+            let newer = update_order(latest, current.clone(), "notes") is .Greater
+            let available = (remote.get("updateAvailable") ?? .Null) == .Bool(true) && newer
+            let row = std.json.object()
+            row.push("latestVersion", .Str(latest.clone()))
+            row.push("updateAvailable", .Bool(available))
+            let notes = update_text(remote, "releaseNotes")
+            if !notes.is_empty() { row.push("releaseNotes", .Str(notes.clone())) }
+            let link = update_text(remote, "releaseNotesUrl")
+            if !link.is_empty() { row.push("releaseNotesUrl", .Str(link.clone())) }
+            let next = remote.get("nextSuggestedCheckInSec") ?? .Null
+            if next.is_number() { row.push("nextSuggestedCheckInSec", next) }
+            remote_row = row.finish()
+            needs_tags = available && web
+        } else {
+            needs_tags = true
+        }
+    } else {
+        needs_tags = true
+    }
+    let server_channel = host.channel == "canary" || (host.channel != "stable" && current.contains("-canary."))
+    if server_channel { needs_tags = true }
+    let tags: std.json.Value = .Null
+    let npm_error = ""
+    if needs_tags {
+        let got = npm_fetch_tags(config.npm_registry)
+        if !got.ok { npm_error = got.error.clone() }
+        else {
+            let row = std.json.object()
+            row.push("latest", .Str(got.latest.clone()))
+            row.push("canary", .Str(got.canary.clone()))
+            tags = row.finish()
+        }
+    }
+    let feed = std.json.object()
+    if tags.is_object() { feed.push("tags", tags) }
+    if remote_row.is_object() { feed.push("remote", remote_row) }
+    if !npm_error.is_empty() { feed.push("npmError", .Str(npm_error.clone())) }
+    feed.finish()
+}
+
+priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let route = req.route_id
+    if route == 808 { return update_shells_response(config, pages) }
     let .Some(params) = parameters(req) else { return problem(400,"Invalid query") }
     let fields = std.json.object()
     for (key,value) in params {
@@ -86,7 +414,7 @@ priv fn update_request(req: http.Request, config: Access) -> http.Response
     // A paired device reads versions like a signed-in browser. Installing stays with the owner.
     let reading = route == 801 || route == 802 || route == 804 || route == 807
     let remote = req.header("authorization").is_some() && !owner_request(req,config) && !(reading && device_request(req,config))
-    if remote && ((route != 801 && route != 803) || hub(req,config).is_none()) { return problem(401,"Authentication required") }
+    if remote && ((route != 801 && route != 802 && route != 803) || hub(req,config).is_none()) { return problem(401,"Authentication required") }
     let host = UpdateRuntime {
         version: config.version.clone(), enterprise_hub: remote && policy.enterpriseMode,
         installation: if config.managed { "managed" } else { "external" },
@@ -117,6 +445,10 @@ priv fn update_request(req: http.Request, config: Access) -> http.Response
         }
     }
     let web = route == 801 && update_text(query,"appType").trim() == "web"
+    if (route == 801 || route == 803) && feed.is_null() && !host.enterprise_hub && !host.desktop {
+        let usage_allowed = !hub(req, config).is_some() && !policy.enterpriseMode && !policy.doNotTrack
+        feed = update_network_feed(req.header("user-agent") ?? "", config, host, route, query, update_text(query,"appType").trim().is_empty() || update_text(query,"appType").trim() == "web", usage_allowed)
+    }
     if config.embedded_updates && !host.enterprise_hub && (web || route == 803) {
         return embedded_update(route == 803, update_text(query,"updateStatus") == "true")
     }

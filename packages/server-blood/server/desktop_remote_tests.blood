@@ -116,27 +116,27 @@ test "the desktop window opens a machine it did not start, with that machine's o
                     assert !(std.text.from_utf8_slice(foreign.body) ?? "").contains("Cross-origin request denied")
                 }
             }
-            assert app.call(ask.clone().host("localhost:4321").header("origin","https://example.invalid")).status == 403
-            // Two of our own logins stay ambiguous, and a gateway cookie is no login.
+            assert app.call(ask.clone().host("localhost:4321").header("origin","https://example.invalid")).status == 404
+            // A device key works beside one of our cookies, as in the old gate; a gateway cookie is no login.
             for cookie in ["oc_ui_session_4321=x", "gate=pass; oc_ui_session_4321=x", "oc_local_4321=x", "oc_tunnel_session=x"] {
-                assert app.call(session.clone().host("localhost:4321").bearer(key).header("cookie",cookie)).status == 401
-                assert app.call(remote_window(session, key).header("cookie",cookie)).status == 401
+                assert app.call(session.clone().host("localhost:4321").bearer(key).header("cookie",cookie)).status == 200
+                assert app.call(remote_window(session, key).header("cookie",cookie)).status == 200
             }
             assert app.call(http.TestReq.get("/api/session").host("localhost:4321").header("cookie","gate=pass")).status == 401
             // A forged Relay marker neither signs in nor widens the window.
             assert app.call(session.clone().host("localhost:4321").header("x-openchamber-relay-connection","1")).status == 403
             assert app.call(remote_window(session, key).header("x-openchamber-relay-connection","1")).status == 403
             assert app.call(remote_enter("right-password").header("x-openchamber-relay-connection","1")).status == 403
-            // A browser page of another site cannot use the sign-in without an Origin.
+            // A foreign Origin or cross-site Fetch Metadata is refused; a Referer alone is not an Origin.
             assert app.call(remote_enter("right-password").header("origin","https://example.invalid")).status == 403
             assert app.call(remote_enter("right-password").header("sec-fetch-site","cross-site")).status == 403
-            assert app.call(remote_enter("right-password").header("referer","https://example.invalid/")).status == 403
+            assert app.call(remote_enter("right-password").header("referer","https://example.invalid/")).status == 200
 
-            // A wrong password issues nothing and starts the wait for everybody.
+            // A wrong password issues nothing; the next one still works until the budget is spent.
             let before = store.clients()?.len()
             assert app.call(remote_enter("wrong-password")).status == 401
-            assert app.call(remote_enter("right-password")).status == 429
             assert store.clients()?.len() == before
+            assert app.call(remote_enter("right-password")).status == 200
 
             let _ = store.remove(id, true)?
             assert app.call(remote_window(session, key)).status == 401

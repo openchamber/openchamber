@@ -39,3 +39,38 @@ test "missing manifest file serves only public PWA preferences and honors URL ov
         }
     }
 }
+
+test "robots and an unmatched static file use the old plain answers" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("static-profile")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-static-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        std.sys.write_text("$path/settings.json","{}")?
+        let dist = std.r#test.TempDir.with_prefix("dist")?
+        defer dist.close_quiet()
+        let root = dist.path()
+        std.sys.write_text("$root/index.html", "<!doctype html>")?
+        std.sys.Fs.make_dir_all("$root/nested")?
+        let config = Access { port: 0, token: "", root: root.clone(), upstream: 0, dist: root.clone(), profile: profile(path,root) }
+        provide { ManifestSite(config) } {
+            let robots = http.call_req(http.TestReq.get("/robots.txt"))
+            assert robots.status == 200
+            assert std.text.from_utf8_lossy(robots.body) == "User-agent: *\nDisallow: /\n"
+            let missing = http.call_req(http.TestReq.get("/assets/missing.js"))
+            assert missing.status == 404
+            assert std.text.from_utf8_lossy(missing.body).contains("Cannot GET /assets/missing.js")
+            let redirect = http.call_req(http.TestReq.get("/nested"))
+            assert redirect.status == 301
+            assert redirect.header("location") == .Some("/nested/")
+            assert redirect.header("content-type") == .Some("text/html; charset=UTF-8")
+            assert std.text.from_utf8_lossy(redirect.body).contains("Redirecting to /nested/")
+        }
+    }
+}
