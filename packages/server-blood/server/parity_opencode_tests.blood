@@ -1,0 +1,385 @@
+namespace server
+
+// Focused checks for the OpenCode parity mutants in parity/mutants.tsv (group `opencode`).
+// Each test names the mutant and the recorded parity scenes/cases it covers.
+
+priv fn parity_opencode_req(method: str, target: str, route: u32, header_lines: str, body: str,
+    params: Vec<str>) -> http.Request fails { std.NotFound } {
+    let content = if body.is_empty() { "" } else { "Content-Length: ${body.len}\r\n" }
+    let raw = "$method $target HTTP/1.1\r\nHost: localhost:4321\r\n$content$header_lines\r\n$body"
+    let rx = std.bytes.Bytes.new()
+    rx.push_str(raw)
+    let scan: u64 = 0
+    let parsed = http.next_request(rx.view_of(), mut scan, 1048576)
+    let .Whole { req: wire } = parsed else { fail std.NotFound {} }
+    let req = http.Request.from_wire(wire, rx)
+    req.route_id = route
+    req.pattern = "/api/*path"
+    req.match_status = 200
+    let at = method.len() + 1
+    for i in 0..params.len() {
+        let needle = params[i]
+        let found = target.find(needle) ?? fail std.NotFound {}
+        req.params[i] = std.bytes.Span { off: (at + found).to_u32(), len: needle.len.to_u32() }
+    }
+    req.param_count = params.len().to_u8()
+    req
+}
+
+priv fn parity_opencode_meta(route: u32, request_id: u64 = 1) -> http.RequestMeta {
+    http.RequestMeta { request_id, conn_id: http.ConnId { slot: request_id.to_u32(), gen: 1 }, route_id: route }
+}
+
+// parity opencode config_backup_lost: parity/cases/opencode.jsonl "plugins entry changes" and
+// "agents change full" (a config write keeps the file from before).
+test "parity opencode config backup keeps a copy before writing" {
+    provide { std.sys.Host, std.os.Libc } {
+        let home = std.r#test.TempDir.with_prefix("oc-parity-backup")?
+        defer home.close_quiet()
+        let path = "${home.path()}/opencode.json"
+        let before = "{\"theme\":\"old\"}"
+        std.sys.write_text(path, before)?
+        let next = std.json.Value.parse("{\"theme\":\"new\"}")?
+        occonfig.write_config(path, next)?
+        let copied = std.sys.Fs.read_text("$path.openchamber.backup") ?? ""
+        assert(copied == before)
+        assert(std.sys.Fs.read_text(path)?.contains("new"))
+    }
+}
+
+// parity opencode plugin_conflict_code: parity/cases/opencode.jsonl "plugins files read and write"
+// (creating a plugin file that is already there answers 409).
+test "parity opencode plugin file conflict uses the 409 code" {
+    provide { std.sys.Host, std.os.Libc } {
+        let home = std.r#test.TempDir.with_prefix("oc-parity-plugin-conflict")?
+        defer home.close_quiet()
+        let folder = "${home.path()}/plugins"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text("$folder/one.js", "export default {}\n")?
+        let config = Access { port: 0, token: "", root: home.path().clone(), upstream: 0,
+            options: octrust.Options { home: home.path().clone(), global_dirs: [home.path().clone()] } }
+        let body = std.json.Value.parse(r#"{"fileName":"one.js","scope":"user"}"#)?
+        let answer = plugin_config_file(1638, config, false, "", body) catch {
+            _ => { assert(false); return }
+        }
+        assert(answer.status == 409)
+        assert(std.text.from_utf8_lossy(answer.body.as_bytes()).contains("already exists") && std.text.from_utf8_lossy(answer.body.as_bytes()).contains("one.js"))
+    }
+}
+
+// parity opencode plugin_source_open_to_hub: parity/cases/opencode.jsonl
+// "folder of /api/config/machine-plugins" and "plugins files read and write"
+// (the machine plugin source route is refused on this server before any hub check).
+test "parity opencode plugin source is refused on this server" {
+    provide { Natives, std.sys.Host, octls.Sys, octls.Live,
+        http.Client.Stub(http.ClientStubConfig.empty()), std.tasks.Tasks = std.tasks.PoolTasks } {
+        let config = file_fixture("parity-plugin-source")?
+        defer cleanup_fixture(config.clone())
+        config.options = octrust.Options { home: config.profile.path.clone(), global_dirs: [config.profile.path.clone()] }
+        let pages = std.sync.Shared.new_mutex(pages_new(config.root.clone()))
+        defer pages.release_mutex()
+        let req = parity_opencode_req("GET", "/api/config/machine-plugins/file/x", 1644, "", "", [])?
+        let answer = plugin_config_request(req, parity_opencode_meta(1644), config, pages)
+        assert(answer.status == 403)
+        assert(std.text.from_utf8_lossy(answer.body.as_bytes()).contains("Open plugin source on the machine that stores it."))
+    }
+}
+
+// parity opencode skill_path_escape: parity/cases/opencode.jsonl "skills files read write delete"
+// (a skill file path that climbs out is rejected with 400 Invalid file path).
+test "parity opencode skill file path escape is refused" {
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = Access { port: 0, token: "", root: "", upstream: 0,
+            options: octrust.Options { home: "", global_dirs: [] } }
+        let req = parity_opencode_req("GET", "/api/config/skills/one/files/..%2Fescape", 170, "", "", ["one", "..%2Fescape"])?
+        let answer = skill_file_read(req, config)
+        assert(answer.status == 400)
+        assert(std.text.from_utf8_lossy(answer.body.as_bytes()).contains("Invalid file path"))
+    }
+}
+
+// parity opencode provider_id_taken: parity/cases/opencode.jsonl "providers machine create fresh"
+// and "provider created" (a provider ID already being made answers 409).
+test "parity opencode provider id taken answers 409" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let _ = pages.with_mutex { mut p => p.provider_makes.insert("parity-dup".clone()) }
+        let writes = std.sync.Mutex.new(0u64)
+        defer { let _ = writes.into_inner() }
+        let config = Access { port: 0, token: "", root: "/parity/provider", upstream: 0 }
+        let call = ProviderCall { config, named: false, paths: occonfig.Paths { config: "" }, machine: false }
+        let body = std.json.Value.parse(r#"{"providerID":"parity-dup","attempt":"a1","key":"k","config":{"npm":"x"}}"#)?
+        let answer = provider_create_answer(call, body, pages, writes)
+        assert(answer.status == 409)
+        assert(std.text.from_utf8_lossy(answer.body.as_bytes()).contains("This provider ID is already in use."))
+    }
+}
+
+// parity opencode trust_gate_open: parity/cases/opencode.jsonl "trust project with plugin commands mcp"
+// and "trust stops OpenCode 0..2", opencode-life.json "untrusted project" (untrusted folder answers 403).
+test "parity opencode trust gate answers 403 for an untrusted folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        let base = std.r#test.TempDir.with_prefix("oc-parity-trust")?
+        defer base.close_quiet()
+        let top = std.sys.Fs.resolve(base.path())?
+        let untrusted = "$top/untrusted"
+        let home = "$top/home"
+        for dir in [untrusted.clone(), home.clone()] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("$untrusted/opencode.json", r#"{"plugin":["./plugin.js"]}"#)?
+        std.sys.write_text("$untrusted/plugin.js", "export const x = () => ({})\n")?
+        let config = Access { root: untrusted.clone(), port: 4321, token: "owner", upstream: 4099,
+            profile: Profile {}, options: octrust.Options { home: home.clone(), global_dirs: [] } }
+        let answer = folder_trust(config, untrusted.clone(), false, "") ?? { assert(false); return }
+        assert(answer.status == 403)
+        let text = std.text.from_utf8_lossy(answer.body.as_bytes())
+        assert(text.contains("opencode_trust_required") && text.contains("OpenCode is paused"))
+    }
+}
+
+// parity opencode oauth_port_order: parity/cases/opencode.jsonl "oauth mcp keeps addresses in order"
+// and "oauth mcp keeps other addresses" (assigned callback ports are written sorted).
+test "parity opencode oauth assignments keep ports in order" {
+    let records = std.json.Value.parse(r#"{"50000":{"name":"five","redirectUri":"http://127.0.0.1:50000/cb"},"30000":{"name":"three","redirectUri":"http://127.0.0.1:30000/cb"},"40000":{"name":"four","redirectUri":"http://127.0.0.1:40000/cb"}}"#)?
+    let next = ocoauth.Assignment { name: "two", redirect: "http://127.0.0.1:20000/cb", port: 20000 }
+    let text = assignment_doc(records, 0, next)
+    let p20 = text.find("\"20000\"") ?? std.u64.MAX
+    let p30 = text.find("\"30000\"") ?? std.u64.MAX
+    let p40 = text.find("\"40000\"") ?? std.u64.MAX
+    let p50 = text.find("\"50000\"") ?? std.u64.MAX
+    assert(p20 < p30 && p30 < p40 && p40 < p50)
+}
+
+// parity opencode oauth_public_origin: parity/cases/opencode.jsonl "oauth mcp own address" and
+// "oauth machine address https" (the browser origin reads x-forwarded-proto).
+test "parity opencode oauth origin reads the forwarded proto" {
+    let headers = "X-Forwarded-Proto: https\r\nX-Forwarded-Host: open.example.com\r\n"
+    let req = parity_opencode_req("GET", "/api/integration/mcp_one/connect/oauth", 33, headers, "", [])?
+    assert(signin_origin(req) == "https://open.example.com")
+}
+
+// parity opencode chat_list_machines: opencode-life.json "chats of OpenCode 1" and "chats all moved"
+// (with no paired machines the chat list still passes the local sessions through).
+test "parity opencode chat list keeps local sessions without machines" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocsatellite.Native } {
+        let config = Access { port: 0, token: "", root: "", upstream: 0, managed: false }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let reader = std.sync.Mutex.new(ocsettings.Reader.new(""))
+        defer { let _ = reader.into_inner() }
+        let asked = std.sync.Channel.new<u8>(1)
+        defer asked.close_drain({ move _a => () })
+        let page = node_list_page(NodeListPlan { limit: 100, here: 100, machine: "" }, config, pages, reader, asked)
+        assert(page.marks.is_empty() && page.records.is_empty())
+        let raw = r#"[{"id":"ses_local","title":"Local"}]"#
+        let own: Vec<str> = []
+        let merged = node_page_merge(page, raw, mut own) ?? { assert(false); return }
+        assert(merged.contains("ses_local"))
+        assert(own.len() == 1 && own[0] == "ses_local")
+    }
+}
+
+// parity opencode chat_list_tag: parity/cases/opencode.jsonl "agents read" and "folder spellings"
+// (JSON answers carry a weak ETag with the W/ mark).
+test "parity opencode chat list tag keeps the weak mark" {
+    let tag = web_tag(std.bytes.of_str("hello"))
+    assert(tag.starts_with("W/\"5-"))
+}
+
+// parity opencode restart_pause: opencode-life.json "exits at once and recovers" (the first retry
+// pause is five seconds, then fifteen and thirty).
+test "parity opencode restart pause starts at five seconds" {
+    assert(opencode_pause(0) == 5000000000)
+    assert(opencode_pause(1) == 15000000000)
+    assert(opencode_pause(2) == 30000000000)
+    assert(opencode_pause(3) == 60000000000)
+    assert(opencode_pause(9) == 60000000000)
+}
+
+// parity opencode program_path: opencode-life.json "found on the PATH", "setting names a file" and
+// "plugins of a chosen program" (a chosen program's own folder comes first in PATH).
+test "parity opencode program path includes its own folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        let config = Access { port: 0, token: "", root: "", upstream: 0,
+            login_path: "/parity/login/bin",
+            opencode_env: [("PATH", "/parity/usr/bin:/parity/bin"), ("KEEP", "yes")] }
+        let env = program_variables(config, "/parity/opt/opencode/bin/opencode")
+        let path = ""
+        for (name, value) in env { if name == "PATH" { path = value.clone() } }
+        assert(path == "/parity/login/bin:/parity/opt/opencode/bin:/parity/usr/bin:/parity/bin")
+    }
+}
+
+// parity opencode workflow_answer_allowed: opencode-life.json "own settings files" and
+// "own settings in the environment" (a user config beside OpenCode's keeps workflow answers denied).
+test "parity opencode workflow answer stays denied in a custom config" {
+    provide { std.sys.Host } {
+        let config = Access { port: 0, token: "", root: "/parity/custom", upstream: 0,
+            options: octrust.Options { home: "/parity/home", global_dirs: [],
+                config_path: "/parity/custom.jsonc", config_content: "{}" } }
+        let .Ok((_, text)) = launch_config(config, r#"{"plugins":[]}"#, "/parity/missing-plugins.json") else {
+            assert(false)
+            return
+        }
+        assert(text.contains("openchamber_workflow_answer"))
+        assert(text.contains("\"effect\":\"deny\""))
+        assert(!text.contains("\"action\":\"openchamber_workflow_answer\",\"resource\":\"*\",\"effect\":\"allow\""))
+    }
+}
+
+// parity opencode own_question_untrusted: opencode-life.json "untrusted project" and
+// parity/cases/opencode.jsonl "every address for an untrusted folder by query as owner"
+// (this server's own question about an untrusted folder is refused before it leaves).
+test "parity opencode own question about an untrusted folder stays local" {
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let base = std.r#test.TempDir.with_prefix("oc-parity-question")?
+        defer base.close_quiet()
+        let top = std.sys.Fs.resolve(base.path())?
+        let untrusted = "$top/untrusted"
+        let home = "$top/home"
+        for dir in [untrusted.clone(), home.clone()] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("$untrusted/opencode.json", r#"{"plugin":["./plugin.js"]}"#)?
+        std.sys.write_text("$untrusted/plugin.js", "export const x = () => ({})\n")?
+        let config = Access { root: untrusted.clone(), port: 4321, token: "owner", upstream: 4099,
+            profile: Profile {}, options: octrust.Options { home: home.clone(), global_dirs: [] } }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let req = http.ClientRequest.get("http://127.0.0.1:4099/api/echo?directory=$untrusted")
+        match opencode_untrusted(config, pages, req) {
+            .Some(text) => assert(text.contains("opencode_trust_required")),
+            .None => assert(false),
+        }
+    }
+}
+
+// parity opencode agent_ask_dropped: opencode-life.json "plugins wait for minutes"
+// (a live page or secret wait is not cancelled while its chat is still running).
+test "parity opencode agent ask stays alive while its call is in the map" {
+    if !(std.os.target() is .Linux) { return }
+    let stub = http.ClientStubConfig { routes: [
+        http.StubRoute.text(.Get, .Exact { path: "/api/session/ses_a/inbox" }, 200, r#"{"data":[]}"#),
+    ] }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocrepo.Native, LaunchImage,
+        std.tasks.Tasks = std.tasks.PoolTasks, http.Client.Stub(move stub) } {
+        environment_bench { bare, _ =>
+            let config = bare.clone()
+            config.managed = true
+            let writer = writer_open(mut config, "wait.lock")?
+            defer writer_close(move writer)
+            let pages = std.sync.Shared.new_mutex(pages_new(config.root.clone()))
+            defer pages.release_mutex()
+            pages.with_mutex { mut p => p.opencode.port = 4099 }
+            let answers = std.sync.Mutex.new(AnswerOwner { writer: .Some((config.writer_pin.clone(), config.writer_generation.clone())) })
+            defer { let _ = answers.into_inner() }
+            let jobs = std.sync.Channel.new<SecretJob>(8)
+            defer jobs.release()
+            let drawings = std.sync.Channel.new<u64>(8)
+            defer drawings.release()
+            let runs = std.sync.Mutex.new(SecretRuns {})
+            defer { let _ = runs.into_inner() }
+            let call = occaller.Call { caller: .Agent, action: "secret.request",
+                input: std.json.Value.parse(r#"{"label":"Key","reason":"To test"}"#) ?? .Null,
+                directory: config.root.clone(), session: "ses_a", message: "msg_1", call_id: "call_1", tool: "openchamber_secret" }
+            let meta = parity_opencode_meta(181, 11)
+            let _ = pages.with_mutex { mut p => p.agent_asks.insert(11u64, AgentAsk { call: call.clone(), meta, stage: .Asked }) }
+            scope {
+                let asked = fork { ask_loop(config.clone(), pages, answers, drawings, jobs, runs) }
+                let started = false
+                for _ in 0..200 {
+                    let count = answers.with { mut owner => owner.secrets.calls.len() }
+                    if count > 0 { started = true; break }
+                    std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                }
+                for _ in 0..30 { std.sys.Clock.sleep(std.time.Duration { ns: 10000000 }) }
+                let kept = answers.with { mut owner => owner.secrets.calls.len() }
+                pages.with_mutex { mut p => p.opencode.stopped = true }
+                std.tasks.Task.join_ok<()>(move asked)
+                assert(started)
+                assert(kept == 1)
+            }
+        }?
+    }
+}
+
+// parity opencode tools_unshaped: opencode-life.json "plugins of a chosen program" and
+// "extension gives a plugin to a chosen program" (the managed plugin keeps the shape guard).
+test "parity opencode managed plugin keeps the tool shape guard" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let config = file_fixture("parity-shape")?
+        defer cleanup_fixture(config.clone())
+        config.opencode_binary = "/app/opencode-server/serve.mjs"
+        config.shell_generation = "0123456789abcdef0123456789abcdef"
+        config.limit_generation = config.shell_generation.clone()
+        config.limit_token = "${config.shell_generation}${config.shell_generation}"
+        let limits = ocprocess.RetryPlugin { config: "{\"plugins\":[${std.json.encode("${config.profile.path}/$LIMIT_PLUGIN")}]}" }
+        let .Some(plugin) = environment_plugin(config, move limits) else { assert(false); return }
+        assert(team_plugin(config, mut plugin))
+        assert(plugin.preload.contains("if (!known) return tool"))
+        assert(plugin.preload.contains("return { ...tool, ...words, execute }"))
+    }
+}
+
+// parity opencode restart_forgets_chats: opencode-life.json "restart cuts chats short"
+// (an interrupted chat resumes after the one minute grace, not ten minutes).
+test "parity opencode restart resume grace is one minute" {
+    provide { std.sys.Host, std.os.Libc, http.SseHub.Memory(http.SseHubConfig {}) } {
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let now: u64 = 1000000
+        pages.with_mutex { mut p =>
+            let stream = p.activity.stream()
+            let _ = p.activity.apply_at(stream, "ses_a", .None, .Started(5), now)
+        }
+        let frames = pages.with_mutex { mut p => resume_begin(mut p, now) }
+        assert(!frames.is_empty())
+        let early = pages.with_mutex { mut p => resume_calls(p, now + 59999) }
+        assert(!early)
+        let due = pages.with_mutex { mut p => resume_calls(p, now + 60000) }
+        assert(due)
+    }
+}
+
+// parity opencode silence_kept: opencode-life.json "events fall silent"
+// (an event stream that stays silent past its patience is ended, not kept).
+test "parity opencode silent feed is ended when patience runs out" {
+    provide { octls.Sys, octls.Live, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc,
+        occapabilities.Idna, ocrepo.Native, pty.PtySys, octerminal.ProcessTable } {
+        let config = Access { port: 0, token: "", root: "", upstream: 0, managed: false }
+        let pages = std.sync.Shared.new_mutex(pages_new(config.root.clone()))
+        defer pages.release_mutex()
+        let todos = std.sync.Shared.new_mutex(todos_init(config))
+        defer todos.release_mutex()
+        let queue = std.sync.Shared.new_mutex(queue_init(config))
+        defer queue.release_mutex()
+        let links = std.sync.Shared.new_mutex(children_init(config))
+        defer links.release_mutex()
+        let reg = octerminal.init([])
+        defer octerminal.release(move reg)
+        let core = http.ClientReactorCore.open(http.ClientReactorConfig.default()) ?? { assert(false); return }
+        let events = new_events(move core, "parity-silence", config.root.clone())
+        defer close_events(move events)
+        events.running = true
+        events.seeded = true
+        events.since = 100
+        events.silent = 150
+        events.retry = 0
+        events.refresh_at = 0
+        events.opening = true
+        let now: u64 = 200
+        tick_events(mut events, config, pages, reg, todos, queue, links, true, now)
+        assert(events.since == 0)
+        assert(events.failures == 1)
+        assert(!events.seeded)
+        assert(events.retry == now + 250000000)
+    }
+}
+
+test "parity opencode evidence" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("parity/cases/opencode.jsonl") ?? ""
+        let scenes = text.lines().len()
+        let life = std.sys.Fs.read_text("parity/cases/opencode-life.json") ?? ""
+        assert(scenes > 0 && life.len() > 0 && text.contains("provider"))
+        std.sys.Stdio.eprintln("parity opencode: $scenes requests recorded in cases/opencode.jsonl and cases/opencode-life.json, checked by 18 focused Blood tests")
+    }
+}
