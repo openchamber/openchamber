@@ -1553,7 +1553,7 @@ priv fn queue_commit_revert(config: Access, owner: std.sync.Shared<std.sync.Mute
 }
 
 priv fn queue_select(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,t: ocqueue.Ticket,
-    item: std.json.Value, compact: bool, prompt: str) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    item: std.json.Value, compact: bool, prompt: str) -> bool needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     if compact && field_text(item, "actionSelection") != "captured" { return true }
     let selection = queue_value(item, "sendConfig")
     let model = std.json.object()
@@ -1580,7 +1580,7 @@ priv fn queue_select(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
 }
 
 priv fn queue_submit(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,t: ocqueue.Ticket,
-    item: ocqueue.Item) -> ocqueue.Completion needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    item: ocqueue.Item) -> ocqueue.Completion needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     if item.task.is_some() { return .TargetRefused }
     let raw = std.json.Value.parse(item.payload) ?? return .Rejected
     let goal = queue_value(raw, "goal")
@@ -1637,6 +1637,8 @@ priv fn queue_submit(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
     if goal.is_object() { synthetic.push(goal_intro(queue_value(goal, "tokenBudget").as_u64(), "${prefix}g")) }
     let data = std.json.encode(body.finish())
     if !queue_select(config, owner, pages,t, raw, false, data) { return .Rejected }
+    if !queue_can_send(config, owner, t) { return .Rejected }
+    let _ = instructions_sync(config, pages, t.session)
     if !synthetic.is_empty() {
         if !queue_commit_revert(config, owner, t) { return .Rejected }
         if goal.is_object() {
@@ -1662,7 +1664,7 @@ priv fn queue_submit(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
 }
 
 priv fn queue_dispatch(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,t: ocqueue.Ticket)
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     let compact = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
         field_text(q.public_items.lookup(t.id) ?? .Null, "action") == "compact"
     } }) ?? return
@@ -1696,7 +1698,7 @@ priv fn queue_dispatch(config: Access, owner: std.sync.Shared<std.sync.Mutex<Que
 }
 
 priv fn queue_probe(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,p: ocqueue.Probe)
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     defer { let _ = owner.with_mutex { mut root => queue_in(mut root, config) { mut q => q.running = false } } }
     let activity = queue_idle(config, p.session)
     let ticket = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
@@ -1709,7 +1711,7 @@ priv fn queue_probe(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueO
 }
 
 priv fn queue_tick(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { ocrepo.Native, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     let primary = owner.with_mutex { mut q => queue_next_ordinary(mut q, config, queue_now()) }
     let other: Option<ocqueue.Probe> = owner.with_mutex { mut q =>
         for child in mut q.projects {

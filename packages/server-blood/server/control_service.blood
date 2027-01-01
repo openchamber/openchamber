@@ -14,7 +14,7 @@ priv fn control_serves(action: str) -> bool {
 
 priv fn control_service(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation } {
     let input = if call.input.is_object() { call.input.clone() } else { std.json.object().finish() }
     let answer = control_run(call, input, config, meta, pages, writes, queue) catch { ServiceStop { status, message, code, partial, session, folder } =>
         return service_error(ServiceStop { status, message: if message.is_empty() { "Failed to execute ${call.action}" } else { message }, code, partial, session, folder }, true)
@@ -218,7 +218,7 @@ priv fn control_payload(input: std.json.Value, folder: str) -> std.json.Value {
 
 priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
     fails { ServiceStop } {
     control_flags(call.action, input)?
     let id = service_text(input, "sessionId")
@@ -493,7 +493,7 @@ priv fn control_look(call: occaller.Call, input: std.json.Value, config: Access,
 
 priv fn control_run(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
     fails { ServiceStop } {
     match call.action {
         "session.create" | "session.send" | "session.fork" => control_submit(call, input, config, meta, pages, writes, queue)?,

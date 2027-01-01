@@ -44,12 +44,12 @@ priv fn session_project_json(req: http.Request) -> bool {
 priv fn session_project_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>,
     reader: std.sync.Mutex<ocsettings.Reader>, metadata: std.sync.Mutex<u64>) -> http.Response
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occapabilities.Idna, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     match meta.route_id {
         1748 => json(410, r#"{"error":"This OpenChamber route has been retired"}"#),
         1741 => session_directory(req, meta, config, pages, writes, reader),
         1742 => project_environment_view(req, config, pages),
-        1743 => metadata.with { mut _guard => knowledge_sync(req, meta, config, pages) },
+        1743 => knowledge_sync(req, config, pages),
         _ => metadata.with { mut _guard => knowledge_pin(req, meta, config, pages) },
     }
 }
@@ -223,59 +223,16 @@ priv fn knowledge_refusal(config: Access, id: str, directory: str) -> Option<htt
     refusal(config, config.root, false)
 }
 
-// Resolve tool access from the same authoritative session as the pins.
-priv fn knowledge_sync(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn knowledge_sync(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { occapabilities.Idna, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let missing = problem(400, "sessionId and directory are required")
     if !session_project_json(req) { return missing }
     let ask = ocknowledge.sync_request(req.body_bytes()) ?? return missing
-    // The browser can send the folder only in the body. Never replace an
-    // explicit request scope. knowledge_write checks the session in Core.
+    // The browser can send the folder only in the body. Never replace an explicit request scope.
     let scope = if request_folder(req).is_empty() { project_for_folder(config, ask.directory) } else { config.clone() }
     if knowledge_refusal(scope, ask.session, ask.directory) is .Some(answer) { return answer }
-    let found = queue_target(scope,ask.session)
-    if found.is_none() && scope.checkout_pin.is_some() { return chat_foreign() }
-    let row = found ?? std.json.object().finish()
-    let done = knowledge_write(scope, meta, pages, ask, row)
-    json(200, "{\"synced\":$done}")
-}
-
-priv fn knowledge_write(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    ask: ocknowledge.SyncRequest, row: std.json.Value) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let known = field_text(row,"id") == ask.session
-    let standing = if known { team_sync(config,row) } else { true }
-    let owner = knowledge_owner(config, ask.session)
-    let stored = if known {
-        ocknowledge.Metadata.Read { scope:owner.clone(),json:(row.get("metadata") ?? std.json.object().finish()).encode() }
-    } else { ocknowledge.Metadata.Missing }
-    let tools = if known { render_guidance(config,row,"",pages) } else { [] }
-    let pinned = ocknowledge.pinned_text(owner, stored, ocknowledge.Sources { profile: config.profile.path.clone(),
-        root: knowledge_root(config), now_ms: (std.sys.Clock.wall().ns / 1000000).to_u64(), checkout: true })
-    let path = "/api/experimental/session/${ask.session}/instructions/entries"
-    let .Some(reply) = execute(config, path, .None) else { return false }
-    if reply.status != 200 { return false }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return false
-    let .Some(data) = doc.get_view("data") else { return false }
-    if !data.is_array() { return false }
-    let held: Vec<ocknowledge.Entry> = []
-    for i in 0..data.len() {
-        let .Some(item) = data.at_view(i) else { return false }
-        held.push(ocknowledge.Entry { key: field_text(item, "key"), value: field_text(item, "value") })
-    }
-    let ok = true
-    for change in ocknowledge.sync_writes(pinned, ask.style, held,tools) {
-        if !call_live(pages, meta) || refusal(config, config.root, false).is_some() { return false }
-        let request = match change {
-            .Put(entry) => knowledge_put(config, "$path/${entry.key}", entry.value),
-            .Remove(key) => signed_request(config, "$path/$key", .None, true),
-        }
-        let .Some(send) = request else { return false }
-        let result: Option<http.ClientResponse> = try http.Client.execute(send)
-        if result is .Some(answer) && answer.status >= 200 && answer.status < 300 { continue }
-        ok = false
-    }
-    ok && standing && (pinned.is_some() || !known)
+    if queue_target(scope, ask.session).is_none() && scope.checkout_pin.is_some() { return chat_foreign() }
+    json(200, "{\"synced\":${instructions_sync(scope, pages, ask.session, ask.style)}}")
 }
 
 priv fn knowledge_put(config: Access, path: str, value: str) -> Option<http.ClientRequest> {

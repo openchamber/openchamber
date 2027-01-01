@@ -508,12 +508,13 @@ priv fn review_admit_message(config: Access, pages: std.sync.Shared<std.sync.Mut
 priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, scope: Access, job: ocgoals.ReviewProbe,
     delivery: ocgoals.ReviewDelivery) -> Option<ReviewPost>
-    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock, std.sys.Random } {
+    needs { occapabilities.Idna, ocrepo.Native, ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock, std.sys.Random } {
     for message in delivery.context {
         if message.id.is_empty() {
             return .Some(ReviewPost { status: 0, detail: "Cannot read properties of undefined (reading '${message.index}')" })
         }
     }
+    let _ = instructions_sync(scope, pages, job.session)
     if !delivery.context.is_empty() {
         if review_commit_revert(scope, job.session) is .Some(failed) { return .Some(move failed) }
     }
@@ -529,7 +530,7 @@ priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 }
 
 priv fn review_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { occapabilities.Idna, ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
     if !review_enabled(config) { return }
     let probe = reviews.with_mutex { mut owner => review_step(config, pages, queue, mut owner) }
     let .Some(job) = probe else { return }

@@ -1,0 +1,286 @@
+namespace server
+
+// What the agent of a chat is told through the instruction entries of OpenCode:
+// where it works, what it remembers and which tools it has. Every way a message
+// reaches a chat goes through here first, as in session-knowledge/runtime.ts.
+
+priv fn instructions_setting(doc: std.json.Value, key: str, other: bool) -> bool {
+    let value = doc.get(key) ?? .Null
+    if other { value != .Bool(false) } else { value == .Bool(true) }
+}
+
+// The rules of the agent that answers next, once its plugins are ready. None means they could not be read.
+priv fn instructions_rules(config: Access, row: std.json.Value, next: str) -> Option<std.json.Value>
+    needs { http.Client, std.sys.Clock } {
+    let until = std.sys.Clock.now() + 5000000000
+    loop {
+        let listed = service_data(service_call(config, "/api/plugin") catch { ServiceStop { .. } => .Null })
+        if listed.is_array() && listed.len() > 0 { break }
+        if !listed.is_array() || std.sys.Clock.now() >= until { return .None }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    let name = if next.is_empty() { field_text(row, "agent") } else { next.clone() }
+    let found = service_data(service_call(config, if name.is_empty() { "/api/agent" } else { "/api/agent/${service_part(name)}" }) catch {
+        ServiceStop { .. } => return .None
+    })
+    if name.is_empty() { found = found.at(0) ?? return .None }
+    let own = found.get("permissions") ?? return .None
+    if !own.is_array() { return .None }
+    let rows: Vec<std.json.Value> = []
+    for list in [own, row.get("permissions") ?? .Null] {
+        for i in 0..list.len() { rows.push(list.at(i) ?? .Null) }
+    }
+    .Some(queue_list(rows))
+}
+
+priv fn instructions_memory(config: Access) -> ocknowledge.Memory needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let root = knowledge_root(config)
+    let ctx = ocmemory.Context { profile: config.profile.path.clone(), enabled: .Some(true), now_ms: machine_time(),
+        project_id: ocknowledge.project_id(root), storage_id: memory_key(config, root) }
+    let out = ocknowledge.Memory { enabled: true }
+    let reply = ocmemory.apply(ctx, .All)
+    let doc = std.json.Value.parse(reply.body) ?? return out
+    if reply.status != 200 { return out }
+    out.complete = !queue_flag(doc, "globalFailed") && !queue_flag(doc, "projectFailed")
+    for (key, project) in [("global", false), ("project", true)] {
+        let rows = doc.get(key) ?? .Null
+        for i in 0..rows.len() {
+            let entry = rows.at(i) ?? continue
+            if queue_flag(entry, "flagged") { continue }
+            if project { out.project.push(field_text(entry, "title")) } else { out.global.push(field_text(entry, "title")) }
+        }
+    }
+    out
+}
+
+priv fn instructions_checkout(folder: str) -> Option<ocknowledge.Checkout> needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let head = tree_call(folder, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+    if head.code != 0 && !(head.code == 1 && head.err.trim().is_empty()) && !head.err.contains("not a git repository") { return .None }
+    let branch = if head.code == 0 { head.out.trim() } else { "" }
+    let placeholder = !branch.is_empty() && tree_probe(folder, ["config", "--get", "branch.$branch.openchamberGeneratedName"]) == branch &&
+        tree_probe(folder, ["config", "--get", "branch.$branch.remote"]).is_empty()
+    if placeholder {
+        let pushed = tree_call(folder, ["for-each-ref", "--format=%(refname)", "refs/remotes/*/$branch"])
+        placeholder = pushed.code == 0 && pushed.out.trim().is_empty()
+    }
+    .Some(ocknowledge.Checkout { directory: folder.clone(), branch, placeholder })
+}
+
+priv fn instructions_linked(folder: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    if !space_of(folder).is_empty() { return true }
+    let dirs = tree_probe(folder, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]).split("\n")
+    dirs.len() == 2 && dirs[0] != dirs[1]
+}
+
+// The saved setup of the project a folder belongs to, as GET /api/projects/{id}/config answers it.
+priv fn project_setup(config: Access, folder: str) -> std.json.Value needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+    let only = std.json.object()
+    only.push("directory", .Str(folder.clone()))
+    let place = service_place(config, only.finish()) catch { ServiceStop { .. } => return .Null }
+    if place.path.is_empty() { return .Null }
+    let scoped = project_scoped(config, place.path)
+    let scope = project_context_scope(scoped)
+    let pin = std.os.lstat(place.path) ?? return .Null
+    if scope.is_empty() { return .Null }
+    let input = std.json.encode(ProjectCall { route: 1266, profile: config.profile.path.clone(), root: place.path.clone(),
+        rootDev: std.sys.stat_dev(pin), rootInode: std.sys.stat_ino(pin), writable: false, verifiedSession: "",
+        checkout: ocknowledge.checkout_id(place.path), dev: config.profile.dev, inode: config.profile.inode, scope, item: "", body: "" })
+    let size: u64 = 16777216
+    let out = std.bytes.Bytes.zeroed(size)
+    let result = ProjectFiles.apply(input, mut out.slice_mut(0, size))
+    let count = result % 100000000
+    if count == 0 || count > size || result % 1000000000000 / 100000000 != 200 { return .Null }
+    std.json.Value.parse_bytes(out.view_of()[0..count]) ?? .Null
+}
+
+priv fn instructions_actions(config: Access, folder: str) -> bool needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+    let here = match std.os.target() { .Windows => "windows", .MacOs => "macos", _ => "linux" }
+    let rows = project_setup(config, folder).get("projectActions") ?? .Null
+    for i in 0..rows.len() {
+        let places = (rows.at(i) ?? .Null).get("platforms") ?? .Null
+        if places.len() == 0 { return true }
+        for n in 0..places.len() { if (places.at(n) ?? .Null) == .Str(here.clone()) { return true } }
+    }
+    false
+}
+
+priv fn instructions_has(rules: std.json.Value, tool: str) -> bool { tool_reachable(rules, queue_list([]), tool) != .Some(false) }
+
+priv fn instructions_standing(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: std.json.Value, rules: std.json.Value) -> ocknowledge.Standing
+    needs { occapabilities.Idna, ProjectFiles, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } {
+    let doc = service_settings(config)
+    let out = ocknowledge.Standing { linking: instructions_has(rules, "openchamber") && instructions_setting(doc, "agentControlToolEnabled", true),
+        rendering: instructions_has(rules, "openchamber_render") && instructions_setting(doc, "agentRenderToolEnabled", true),
+        secrets: instructions_has(rules, "openchamber_secret") && instructions_setting(doc, "agentSecretToolEnabled", true),
+        workflows: instructions_has(rules, "openchamber_workflow") && instructions_setting(doc, "agentWorkflowToolEnabled", false),
+        lead: ocknowledge.lead_mark(row) }
+    if instructions_has(rules, "openchamber_memory") && instructions_setting(doc, "agentMemoryToolEnabled", false) { out.memory = instructions_memory(config) }
+    if out.linking {
+        let env = std.sys.EnvMap.empty().set("HOME", config.options.home) ?? std.sys.EnvMap.empty()
+        provide { std.sys.Env.Fixed(move env) } {
+            out.naming = instructions_linked(config.root)
+            out.checkout = instructions_checkout(config.root)
+        }
+    }
+    out.actions = instructions_has(rules, "openchamber_actions") && instructions_setting(doc, "agentActionsToolEnabled", false) && instructions_actions(config, config.root)
+    out.machines = (out.linking || out.workflows) && instructions_machines(config)
+    out
+}
+
+// `config` is the folder of the chat. `style` and `next` are empty unless the caller changes them.
+priv fn instructions_sync(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, style: Option<str> = .None, next: str = "") -> bool
+    needs { occapabilities.Idna, ProjectFiles, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } {
+    if id.is_empty() { return false }
+    let row = service_session(config, id) catch { ServiceStop { .. } => std.json.Value.Null }
+    let known = !row.is_null()
+    let entries: Vec<ocknowledge.Entry> = []
+    let worker = known && ocknowledge.worker_link(row)
+    let host = config.managed && managed_tool_host(config)
+    let rules: Option<std.json.Value> = if !host { .Some(.Null) } else if known { instructions_rules(config, row, next) } else { .None }
+    let standing = if host && rules is .Some(list) { instructions_standing(config, pages, row, list) } else { ocknowledge.Standing {} }
+    for entry in ocknowledge.standing_entries(standing) { entries.push(entry.clone()) }
+    if known {
+        let owner = knowledge_owner(config, id)
+        let stored = ocknowledge.Metadata.Read { scope: owner.clone(), json: (row.get("metadata") ?? std.json.object().finish()).encode() }
+        if ocknowledge.pinned_text(owner, stored, ocknowledge.Sources { profile: config.profile.path.clone(),
+            root: knowledge_root(config), now_ms: machine_time(), checkout: true }) is .Some(text) {
+            entries.push(ocknowledge.Entry { key: "openchamber.pinned", value: text.clone() })
+        }
+    }
+    if style is .Some(text) { entries.push(ocknowledge.Entry { key: "openchamber.response-style", value: text.trim() }) }
+    if instructions_extensions(config) is .Some(text) { entries.push(ocknowledge.Entry { key: "openchamber.extensions", value: text.clone() }) }
+    if known || !standing.linking {
+        let active = known && ocknowledge.lead_mark(row)
+        let brief: Option<str> = if active && standing.linking { lead_brief_entry(config, id) } else { .None }
+        for entry in ocknowledge.lead_entries(standing.linking, ocknowledge.LeadState { active, brief, model_approval: lead_model_approval(config) }) { entries.push(entry.clone()) }
+    }
+    let told: Vec<ocknowledge.Entry> = []
+    for entry in entries {
+        if !ocknowledge.tool_entry(entry.key) { told.push(entry.clone()); continue }
+        if worker {
+            if entry.key == "openchamber.guidance" { told.push(ocknowledge.Entry { key: entry.key.clone(), value: ocknowledge.WORKER_GUIDANCE.clone() }) }
+            else { told.push(ocknowledge.Entry { key: entry.key.clone(), value: if ocknowledge.worker_keeps(entry.key) { entry.value.clone() } else { "" } }) }
+            continue
+        }
+        if rules.is_none() || (!known && !entry.value.is_empty()) { continue }
+        told.push(entry.clone())
+    }
+    if known {
+        let team = ocknowledge.team(row)
+        let words: Option<str> = if team.hub.is_empty() && !team.owner.is_empty() { team_rules(config, team.owner) } else { .None }
+        for entry in team.entries(words) { told.push(entry.clone()) }
+    }
+    instructions_write(config, id, told)
+}
+
+priv fn instructions_write(config: Access, id: str, entries: Vec<ocknowledge.Entry>) -> bool needs { http.Client } {
+    let path = "/api/experimental/session/${service_part(id)}/instructions/entries"
+    let held: Vec<ocknowledge.Entry> = []
+    // Without the list every entry is written again.
+    let listed = true
+    let rows = service_data(service_call(config, path) catch { ServiceStop { .. } => .Null })
+    if !rows.is_array() { listed = false }
+    for i in 0..rows.len() {
+        let item = rows.at(i) ?? continue
+        held.push(ocknowledge.Entry { key: field_text(item, "key"), value: field_text(item, "value") })
+    }
+    if !listed { for entry in entries { held.push(ocknowledge.Entry { key: entry.key.clone(), value: if entry.value.is_empty() { "?" } else { "" } }) } }
+    let ok = true
+    for change in ocknowledge.entry_writes(entries, held) {
+        let request = match change {
+            .Put(entry) => knowledge_put(config, "$path/${entry.key}", entry.value),
+            .Remove(key) => signed_request(config, "$path/$key", .None, true),
+        }
+        let reply: Option<http.ClientResponse> = if request is .Some(send) { try opencode_execute(send.clone()) } else { .None }
+        if reply is .Some(answer) && answer.status >= 200 && answer.status < 300 { continue }
+        ok = false
+    }
+    ok
+}
+
+priv const BLOCKS_RESERVED: [str; 25] = ["Stack", "Row", "Card", "Tabs", "Tab", "Text", "Badge", "Callout", "KeyValue", "Table",
+    "Steps", "BarChart", "LineChart", "Series", "Heatmap", "Waterfall", "Gantt", "Stat", "Progress", "Choice", "Input",
+    "DateInput", "Slider", "Details", "Button"]
+
+priv fn instructions_strings(rows: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..rows.len() { if (rows.at(i) ?? .Null).as_str() is .Some(text) { out.push(text) } }
+    out
+}
+
+// The blocks and texts of the extensions that are on, as guests/agent-context.ts words them.
+priv fn instructions_extensions(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let store = marks_extension_store(config) catch { ServiceStop { .. } => return .None }
+    let lines: Vec<str> = []
+    let asking: Vec<str> = []
+    let taken: Vec<str> = []
+    let names: Vec<(str, str)> = []
+    for guest in marks_extension_owners(config, store) {
+        if !marks_extension_active(store, guest) { continue }
+        let doc = std.json.Value.parse(std.sys.Fs.read_text("${guest.path}/package.json") ?? "") ?? continue
+        let inner = queue_value(doc, "openchamber")
+        let spec = if inner.is_null() { doc } else { inner }
+        let panel = queue_value(queue_value(spec, "contributes"), "panel")
+        if marks_extension_grants(store, guest.id).contains("instructions") {
+            let title = field_text(panel, "name")
+            names.push((guest.id.clone(), if title.is_empty() { guest.id.clone() } else { title }))
+        }
+        let blocks = queue_value(queue_value(spec, "contributes"), "blocks")
+        for i in 0..blocks.len() {
+            let block = blocks.at(i) ?? continue
+            let name = field_text(block, "name")
+            if name.is_empty() || taken.contains(name) { continue }
+            let reserved = false
+            for other in BLOCKS_RESERVED { if other == name { reserved = true } }
+            if reserved { continue }
+            taken.push(name.clone())
+            let json = instructions_strings(queue_value(block, "jsonArgs"))
+            let args: Vec<str> = []
+            for arg in instructions_strings(queue_value(block, "args")) { args.push("$arg: ${if json.contains(arg) { "json" } else { "string" }}") }
+            lines.push("$name(${std.text.join(args, ", ")}): ${field_text(block, "description")}")
+            if queue_flag(block, "answers") { asking.push(name.clone()) }
+        }
+    }
+    let parts: Vec<str> = []
+    if !lines.is_empty() {
+        let text = "More UI block components, from the user's extensions. An Item like any other, each draws itself:\n${std.text.join(lines, "\n")}"
+        if !asking.is_empty() {
+            text = "$text\nTo ask the user, when its description fits, use ${std.text.join(asking, " or ")} in a reply block: it takes the answer itself, in place of Choice, the question tool or a page with awaitAnswer."
+        }
+        parts.push(text)
+    }
+    if names.is_empty() { return .Some(std.text.join(parts, "\n\n")) }
+    names.sort_by({ a, b => a.0.cmp(b.0) })
+    let saved = std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/guest-instructions.json") ?? "") ?? .Null
+    for (id, name) in names {
+        let own = queue_value(saved, id)
+        let .Object { keys, values } = own else { continue }
+        let found: Vec<(u64, str)> = []
+        for i in 0..keys.len() {
+            let key = keys.get(i).clone()
+            let text = values.get(i).as_str() ?? continue
+            if text.is_empty() { continue }
+            if key == "*" { found.push((0, text)) }
+            else if config.root == key || config.root.starts_with(if key.ends_with("/") { key.clone() } else { "$key/" }) { found.push((key.len(), text)) }
+        }
+        found.sort_by({ a, b => a.0.cmp(b.0) })
+        if found.is_empty() { continue }
+        let texts: Vec<str> = []
+        for (_, text) in found { texts.push(text.clone()) }
+        parts.push("From the extension $name:\n${std.text.join(texts, "\n\n")}")
+    }
+    .Some(std.text.join(parts, "\n\n"))
+}
+
+// Whether another computer lets agents start work there.
+priv fn instructions_machines(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs } {
+    let env = config.policy ?? return false
+    let policy = env.policy()
+    if policy.policyError.is_some() || !policy.remoteMachines { return false }
+    let rows = queue_value(std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/nodes/nodes.json") ?? "") ?? .Null, "nodes")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if row.is_object() && queue_value(row, "agents") != .Bool(false) && !hidden_sources(config).contains(field_text(row, "source")) { return true }
+    }
+    false
+}

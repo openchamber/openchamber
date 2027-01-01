@@ -254,9 +254,14 @@ priv fn marks_extension_entry(store: std.json.Value, key: str, id: str) -> Optio
     .Some(value.to_owned())
 }
 
-priv fn marks_extension_allowed(config: Access, guest_id: str, storage_id: str) -> bool needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
-    if !marks_panel_id(guest_id) { return false }
-    let store = marks_extension_store(config)?
+priv struct MarksExtension {
+    id: str
+    path: str
+    manifest: ocsession.ExtManifest
+}
+
+// Every installed extension with the id its folder was given.
+priv fn marks_extension_owners(config: Access, store: std.json.Value) -> Vec<MarksExtension> needs { std.sys.Fs } {
     let paths_value = queue_value(store, "paths")
     let paths: Vec<str> = []
     for i in 0..paths_value.len() {
@@ -298,25 +303,37 @@ priv fn marks_extension_allowed(config: Access, guest_id: str, storage_id: str) 
             if singles.lookup(id) == .Some(paths.get_cloned(i) ?? "") { owners[i] = id.clone() }
         }
     }
+    let out: Vec<MarksExtension> = []
     for i in 0..paths.len() {
-        if (owners.get_cloned(i) ?? "") != guest_id { continue }
+        let id = owners.get_cloned(i) ?? ""
         let .Some(manifest) = (manifests.get_cloned(i) ?? .None) else { continue }
-        if manifest.id != guest_id || !manifest.frame { continue }
-        if marks_extension_entry(store, "disabledGuests", guest_id).is_some() { return false }
-        let grants_value = marks_extension_entry(store, "capabilityGrants", guest_id) ?? .Null
-        let grants: Vec<str> = []
-        if grants_value.is_array() {
-            for j in 0..grants_value.len() {
-                if (grants_value.at(j) ?? .Null).as_str() is .Some(cap) { grants.push(cap) }
-            }
-        }
-        for cap in manifest.requested {
-            if !grants.contains(cap) { return false }
-        }
-        let stored = marks_extension_entry(store, "storageIds", guest_id) ?? .Null
-        let identity = stored.as_str() ?? ""
-        if !marks_uuid(identity) || identity != storage_id { return false }
-        return true
+        if !id.is_empty() && manifest.id == id { out.push(MarksExtension { id, path: paths.get_cloned(i) ?? "", manifest: move manifest }) }
+    }
+    out
+}
+
+// Turned on, with every permission it asks for granted.
+priv fn marks_extension_active(store: std.json.Value, guest: MarksExtension) -> bool {
+    if marks_extension_entry(store, "disabledGuests", guest.id).is_some() { return false }
+    for cap in guest.manifest.requested { if !marks_extension_grants(store, guest.id).contains(cap) { return false } }
+    true
+}
+
+priv fn marks_extension_grants(store: std.json.Value, id: str) -> Vec<str> {
+    let rows = marks_extension_entry(store, "capabilityGrants", id) ?? .Null
+    let grants: Vec<str> = []
+    if rows.is_array() { for j in 0..rows.len() { if (rows.at(j) ?? .Null).as_str() is .Some(cap) { grants.push(cap) } } }
+    grants
+}
+
+priv fn marks_extension_allowed(config: Access, guest_id: str, storage_id: str) -> bool needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    if !marks_panel_id(guest_id) { return false }
+    let store = marks_extension_store(config)?
+    for guest in marks_extension_owners(config, store) {
+        if guest.id != guest_id || !guest.manifest.frame { continue }
+        if !marks_extension_active(store, guest) { return false }
+        let identity = (marks_extension_entry(store, "storageIds", guest_id) ?? .Null).as_str() ?? ""
+        return marks_uuid(identity) && identity == storage_id
     }
     false
 }
@@ -583,7 +600,7 @@ priv fn archive_migrate(config: Access) needs { http.Client, std.sys.Fs, std.sys
 }
 
 priv fn marks_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots } {
     let parsed = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let body = if parsed.is_object() { parsed } else { std.json.object().finish() }
     let id = req.param(0) ?? ""
@@ -610,7 +627,7 @@ priv fn marks_request(req: http.Request, meta: http.RequestMeta, config: Access,
 }
 
 priv fn service_run(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> std.json.Value
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
     fails { ServiceStop } {
     match meta.route_id {
         300 => marks_read(config, id)?,

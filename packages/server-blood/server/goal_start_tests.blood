@@ -17,7 +17,7 @@ priv fn goal_queued(config: Access, goal: str, text: str = "Build it") -> std.sy
 // Sends whatever is due within `ahead` ms and returns the paths written to, in order.
 priv fn goal_deliver(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ahead: u64) -> Vec<str>
-    needs { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    needs { ProjectFiles, ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
     core.with { mut s => s.writes = [] }
     provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { GoalCore(core,pages) } {
         let due = queue.with_mutex { mut q => queue_next_ordinary(mut q,config,queue_now() + ahead) }
@@ -29,7 +29,7 @@ priv fn goal_deliver(config: Access, core: std.sync.Mutex<GoalCoreState>, pages:
 // A refused delivery waits out its pause on the real clock.
 priv fn goal_redeliver(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> Vec<str>
-    needs { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    needs { ProjectFiles, ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
     for _ in 0..80 {
         let sent = goal_deliver(config,core,pages,queue,100000)
         if !sent.is_empty() { return sent }
@@ -45,7 +45,7 @@ priv fn goal_later(id: str, tokens: u64) -> str needs { std.sys.Clock } {
 priv fn goal_waiting(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> u64 { queue.with_mutex { mut q => q.queue.ids(GOAL_ID).len() } }
 
 test "a queued goal is saved before its message, sent once and then carried on within its budget" {
-    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ProjectFiles, ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         // The old goal is over its limits. None of its counters may reach the new one.
         let old = goal_fixture(",\"turnsUsed\":20,\"tokensUsed\":900,\"auditFailStreak\":1","blocked")
         goal_bench("{}",old,[goal_reply("msg_a")]) { config, core, pages, _queue, owner =>
@@ -73,7 +73,7 @@ test "a queued goal is saved before its message, sent once and then carried on w
 }
 
 test "a repeated delivery keeps the goal it saved, also when it was paused since" {
-    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ProjectFiles, ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         goal_bench("{}","{\"keep\":1}",[goal_reply("msg_a")]) { config, core, pages, _queue, _owner =>
             let held = config.clone()
             let lock = writer_open(mut held,"schedule.lock") ?? { assert(false); return }
@@ -96,7 +96,7 @@ test "a repeated delivery keeps the goal it saved, also when it was paused since
 }
 
 test "a goal that cannot be carried on or saved leaves its message in the queue" {
-    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ProjectFiles, ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         goal_bench("{}","{\"keep\":1}",[goal_reply("msg_a")]) { config, core, pages, _queue, _owner =>
             // Without the profile lock no loop runs here.
             let queue = goal_queued(config,r#"{"tokenBudget":null}"#)
@@ -117,7 +117,7 @@ test "a goal that cannot be carried on or saved leaves its message in the queue"
 }
 
 test "a long queued objective is reduced once by the model of the chat" {
-    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ProjectFiles, ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         goal_bench("{}","{\"keep\":1}",[goal_reply("msg_a")]) { config, core, pages, _queue, _owner =>
             let held = config.clone()
             let lock = writer_open(mut held,"schedule.lock") ?? { assert(false); return }

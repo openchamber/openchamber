@@ -22,6 +22,9 @@ export type Control =
 const model = (id: string, name: string, more: Doc = {}) => ({ id, modelID: id, providerID: 'stub', name, enabled: true, status: 'active', package: '@ai-sdk/openai-compatible',
   cost: [{ input: 1, output: 2, cache: { read: 0, write: 0 } }], limit: { context: 100000, output: 1000 }, capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
   variants: [{ id: 'high' }, { id: 'low' }], time: { released: 0 }, ...more });
+const agents = [{ id: 'build', name: 'build', mode: 'primary', hidden: false, permissions: [{ action: '*', resource: '*', effect: 'allow' }] },
+  { id: 'plan', name: 'plan', mode: 'primary', hidden: false, permissions: [] }, { id: 'explore', name: 'explore', mode: 'subagent', hidden: false, permissions: [] },
+  { id: 'bare', name: 'bare', mode: 'primary', hidden: false, permissions: [{ action: 'openchamber*', resource: '*', effect: 'deny' }] }];
 const answer = (status: number, body?: unknown) => (body === undefined ? new Response(null, { status }) : Response.json(body, { status }));
 
 export function startOpenCode(known: string[] = ['/p/project']) {
@@ -32,6 +35,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   const active = new Map<string, number>();
   const rules: (Extract<Control, { do: 'answer' }> & { left: number })[] = [];
   const fixed = new Map<string, Json>();
+  const entries = new Map<string, Map<string, Json>>();
   const readers = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const text = new TextEncoder();
   let streaming = true;
@@ -205,14 +209,23 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       return answer(200, page((url.searchParams.get('order') === 'asc' ? list.toReversed() : list) as Json[], url));
     }
     if (path.startsWith('/api/session/')) return session(method, url, path.slice('/api/session/'.length).split('/').map(decodeURIComponent), body);
+    const entry = /^\/api\/experimental\/session\/([^/]+)\/instructions\/entries(?:\/(.+))?$/.exec(path);
+    if (entry) {
+      const held = entries.get(entry[1] as string) ?? new Map<string, Json>();
+      entries.set(entry[1] as string, held);
+      if (method === 'GET') return answer(200, { data: [...held].map(([key, value]) => ({ key, value })) });
+      const key = decodeURIComponent(entry[2] ?? '');
+      if (method === 'PUT') held.set(key, body.value ?? null); else held.delete(key);
+      return answer(204);
+    }
     if (method !== 'GET') return answer(204);
+    if (path.startsWith('/api/agent/')) { const agent = agents.find((item) => item.id === decodeURIComponent(path.slice(11))); return agent ? wrapped(agent) : answer(404, { _tag: 'AgentNotFoundError', message: 'Agent not found' }); }
     switch (path) {
       case '/api/config': return answer(200, [{ type: 'directory', path: '/p/project' }, { type: 'document', path: '/p/project/opencode.json', info: { model: 'stub/alpha', default_agent: 'build' } }]);
       case '/api/model': return wrapped([model('alpha', 'Alpha'), model('beta', 'Beta'), model('small', 'Small', { variants: [] })]);
       case '/api/model/default': return wrapped(model('alpha', 'Alpha'));
       case '/api/provider': return wrapped([{ id: 'stub', name: 'Stub', integrationID: 'stub', activation: 'manual', package: '@ai-sdk/openai-compatible', settings: {} }]);
-      case '/api/agent': return wrapped([{ id: 'build', name: 'build', mode: 'primary', hidden: false, permissions: [{ action: '*', resource: '*', effect: 'allow' }] },
-        { id: 'plan', name: 'plan', mode: 'primary', hidden: false, permissions: [] }, { id: 'explore', name: 'explore', mode: 'subagent', hidden: false, permissions: [] }]);
+      case '/api/agent': return wrapped(agents);
       case '/api/command': return wrapped([{ name: 'init', description: 'Write AGENTS.md', template: 'init' }, { name: 'Deploy', description: 'Deploy', template: 'deploy' }]);
       case '/api/skill': return wrapped([{ id: 'notes', name: 'notes', description: 'Notes', content: '# Notes', location: '/p/home/.agents/skills/notes/SKILL.md' }]);
       case '/api/plugin': return wrapped([{ id: 'openchamber' }]);

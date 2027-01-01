@@ -72,73 +72,11 @@ priv fn lead_brief_entry(config: Access, id: str) -> Option<str> needs { std.os.
     .Some(ocknowledge.lead_brief_text(file, raw))
 }
 
-priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: ocknowledge.Target,
-    pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
-    let row = queue_target(config,target.session) ?? return false
-    let standing = team_sync(config,row)
-    let permissions: Option<std.json.Value> = if target.agent_is_json { .None } else { render_rules(config,row,target.agent) }
-    let known = permissions is .Some(_)
-    let tools:Vec<ocknowledge.Entry> = if target.agent_is_json { [] } else { render_guidance(config,row,target.agent,pages) }
-    tools.push(ocknowledge.Entry { key:"openchamber.extensions",value:"" })
-    let worker = ocknowledge.worker_link(row)
-    let agent_rules: std.json.Value = match permissions {
-        .Some(value) => value.clone(),
-        .None => .Null,
-    }
-    let linking = if known && config.managed && managed_tool_host(config) && duplex_settings(config).is_some() {
-        tool_reachable(agent_rules, row.get("permissions") ?? queue_list([]), "openchamber") == .Some(true)
-    } else { false }
-    let active = ocknowledge.lead_mark(row)
-    let brief: Option<str> = if known && linking && active { lead_brief_entry(config,target.session) } else { .None }
-    let model = if known && linking && active { lead_model_approval(config) } else { true }
-    let path = "/api/experimental/session/${target.session}/instructions/entries"
-    let .Some(reply) = execute(config, path, .None) else { return false }
-    if reply.status != 200 { return false }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return false
-    let .Some(data) = doc.get_view("data") else { return false }
-    if !data.is_array() { return false }
-    let entries: Vec<ocknowledge.Entry> = []
-    for i in 0..data.len() {
-        let .Some(item) = data.at_view(i) else { return false }
-        let key = field_text(item, "key")
-        if key.is_empty() { return false }
-        entries.push(ocknowledge.Entry { key, value: field_text(item, "value") })
-    }
-    let owner = ocknowledge.Scope { runtime: "local:${config.upstream}", project: config.root.clone(),
-        directory: config.root.clone(), session: target.session.clone() }
-    let intended = if known || worker {
-        let made = ocknowledge.build(ocknowledge.Input { linking, lead: ocknowledge.LeadState {
-            active, brief, model_approval: model }, worker, entries: tools })
-        ocknowledge.Knowledge {
-            scope: owner.clone(), agent: target.agent.clone(), agent_is_json: target.agent_is_json,
-            tools: made.tools, entries: made.entries,
-        }
-    } else {
-        ocknowledge.Knowledge {
-            scope: owner.clone(), agent: target.agent.clone(), agent_is_json: target.agent_is_json,
-            tools: .Available, entries: tools,
-        }
-    }
-    let held = ocknowledge.Current { scope: owner.clone(), entries }
-    let writes = hook.writes(owner, intended, .Some(move held)) ?? return false
-    for op in writes {
-        if !live() || folder_trust(config, config.root, false, "").is_some() { return false }
-        let request = match op {
-            .Put(entry) => knowledge_put(config,"$path/${entry.key}",entry.value),
-            .Remove(key) => signed_request(config,"$path/$key",.None,true),
-        }
-        let response = opencode_execute(request ?? return false) ?? return false
-        if response.status < 200 || response.status >= 300 { return false }
-    }
-    standing
-}
-
-priv fn knowledge(id: str, config: Access, body: str, header: str,pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
+priv fn knowledge(id: str, config: Access, body: str, header: str,pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool needs { occapabilities.Idna, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
     let hook = ocknowledge.begin(id, header, .Some(body.clone())) ?? return false
     if hook.target() is .Some(target) {
         if target.directory != config.root || target.session != id { return false }
-        let ok = sync_instructions(config, mut hook, target,pages,live)
+        let ok = live() && instructions_sync(config, pages, id, .None, target.agent)
         hook.complete(ok)
     }
     hook.forward()

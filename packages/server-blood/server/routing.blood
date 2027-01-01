@@ -151,7 +151,7 @@ priv fn routing_begin(router: ocrouting.Router, id: str, body: str, raw: str, co
 // trust. `live` says whether the sender still wants this send.
 priv fn select_auto(config: Access, mut router: ocrouting.Router, id: str, body: str, mut selected: Option<ocrouting.Model>,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,live: () -> bool) -> Option<http.Outcome>
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
     let .Some(raw) = routing_config(config) else { return .Some(.Reply(problem(503, "Routing profile unavailable"))) }
     let attempt = match routing_begin(router, id, body, raw, ocrouting.Context { available: true }) {
         .Ok(value) => move value,
@@ -197,7 +197,7 @@ priv fn select_auto(config: Access, mut router: ocrouting.Router, id: str, body:
 // The routing mutex serializes selection and delivery through the final upstream
 // response. Interrupt stays on the live pipe and never queues behind a send.
 priv fn route_send(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut routing: Routing) -> http.Outcome
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
     if !config.fork_root.path.is_empty() {
         let owner = result_owner(config) ?? return .Reply(problem(503, "Dispatch unavailable"))
         defer release_results(move owner)
@@ -210,7 +210,7 @@ priv fn route_send(req: http.Request, meta: http.RequestMeta, config: Access, pa
 }
 
 priv fn route_unlocked(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut routing: Routing) -> http.Outcome
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
     if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
     let id = req.param(0) ?? ""
     let path = std.text.from_utf8_slice(req.path()) ?? ""

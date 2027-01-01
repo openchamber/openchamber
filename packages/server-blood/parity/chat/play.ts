@@ -34,6 +34,10 @@ export type Step = Ask
 export type Scene = { id: string; steps: Step[];
   // Files of the profile (`data/`), home or project before the start.
   files?: Record<string, Json>; settings?: Record<string, Json>; chats?: Control[]; env?: Record<string, string>;
+  // OpenCode as the package brings it, so that the agent gets OpenChamber's tools.
+  bundled?: boolean;
+  // /p/project is a Git repository; these commands follow its first commit.
+  repo?: string[][];
   // Events this scene is not about.
   quiet?: string[] };
 export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
@@ -55,6 +59,8 @@ const server = net.createServer((near) => {
 }).listen(Number(of('--port', 0)), of('--hostname', '127.0.0.1'), () => console.log('opencode server listening on http://' + of('--hostname', '127.0.0.1') + ':' + server.address().port));
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0));
 `;
+const REPO_ENV = { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Scene', GIT_AUTHOR_EMAIL: 'scene@parity.invalid', GIT_COMMITTER_NAME: 'Scene', GIT_COMMITTER_EMAIL: 'scene@parity.invalid',
+  GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' };
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
 });
@@ -118,8 +124,11 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   const stub = startOpenCode(['/p/project', '/p/other']);
   for (const act of scene.chats ?? []) stub.control(act);
   // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
-  put('bin/opencode', DOOR.replace('STUB', String(stub.port)));
-  chmodSync(path.join(root, 'bin/opencode'), 0o700);
+  const door = scene.bundled ? 'bin/opencode-server/serve.mjs' : 'bin/opencode';
+  put(door, (scene.bundled ? DOOR.replace('\n', "\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n") : DOOR).replace('STUB', String(stub.port)));
+  if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
+    Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
+  chmodSync(path.join(root, door), 0o700);
   const names = new Names();
   const password = randomBytes(24).toString('hex');
   const port = await freePort();
@@ -127,7 +136,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   const env: Record<string, string> = {
     PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
     XDG_CONFIG_HOME: '/p/home/.config', XDG_DATA_HOME: '/p/home/.local/share', XDG_CACHE_HOME: '/p/home/.cache', XDG_STATE_HOME: '/p/home/.local/state',
-    OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_BINARY: '/p/bin/opencode',
+    OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_BINARY: `/p/${door}`,
     OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', ...scene.env,
   };
   let command: string[];
@@ -137,7 +146,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     const place = packageOf(binary);
     mounts.push('--ro-bind', libexec, libexec, '--ro-bind', place, place);
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
-    Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_OPENCODE_BINARY: '/p/bin/opencode', OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server-blood',
+    Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_OPENCODE_BINARY: `/p/${door}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server-blood',
       OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password, OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
   } else {
     command = ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
@@ -204,8 +213,8 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
     child.kill('SIGKILL');
     await child.exited;
     // A killed server leaves its OpenCode behind, and in here the next one cannot look at it to take it over.
-    const door = path.join(root, 'tmp/opencode-env.json');
-    const pid = existsSync(door) ? Number(fieldOf(JSON.parse(readFileSync(door, 'utf8')) as Json, 'pid')) : 0;
+    const mark = path.join(root, 'tmp/opencode-env.json');
+    const pid = existsSync(mark) ? Number(fieldOf(JSON.parse(readFileSync(mark, 'utf8')) as Json, 'pid')) : 0;
     if (pid > 1 && existsSync(`/proc/${pid}/cmdline`) && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/p/bin/opencode')) process.kill(pid, 'SIGKILL');
   };
   const mint = async (role: Role) => {
