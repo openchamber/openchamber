@@ -104,7 +104,7 @@ priv fn desktop_chat_preflight(route: u32, fields: http.ClientHeaders, path: str
     }
     let method = fields.get("access-control-request-method") ?? ""
     let expected = if route == 1991 || route == 2458 || route == 2433 || route == 2443 { "DELETE" } else if route == 2225 || route == 2442 || (route >= 1987 && route <= 1997) ||
-        (route >= 2420 && route <= 2425) || route == 2427 || route == 2484 || (route >= 2627 && route <= 2629) || (route >= 2434 && route <= 2439) || route == 2457 || route == 2459 || route == 2460 || route == 2133 || route == 2136 || route == 2138 || route == 2139 || route == 2142 { "POST" } else { "GET" }
+        (route >= 2420 && route <= 2425) || route == 2427 || route == 2484 || (route >= 2627 && route <= 2629) || route == 2690 || (route >= 2434 && route <= 2439) || route == 2457 || route == 2459 || route == 2460 || route == 2133 || route == 2136 || route == 2138 || route == 2139 || route == 2142 { "POST" } else { "GET" }
     if method != expected && !(route == 1984 && method == "POST") && !(route == 2483 && method == "POST") && !(route == 1985 && (method == "DELETE" || method == "PATCH")) { return denied }
     let names = (fields.get("access-control-request-headers") ?? "").split(",")
     let headers: Vec<str> = []

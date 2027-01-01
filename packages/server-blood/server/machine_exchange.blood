@@ -4,12 +4,42 @@ priv fn machine_exchange(req: http.Request, config: Access, mut ended: Vec<str>)
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let store = device_store(config) ?? return policy_refusal()
     let auth = req.header("authorization") ?? ""
-    if !auth.starts_with("Bearer oc_client_") || !device_request(req, config) { return problem(401, "A paired device token is required") }
+    let window = desktop_window(config) && std.crypto.ct_eq(auth, "Bearer ${config.token}")
+    if !window && !device_request(req, config) { return problem(401, "A paired device token is required") }
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
-    if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid hub request") }
-    let grant = store.exchange(auth[7..auth.len()].clone(), field_text(body, "hubServerId"), field_text(body, "label")) ?? return json_plain(403, r#"{"code":"refused_by_policy","error":"A new invitation for this computer is required"}"#)
+    if store.refuses("hub") || !store.hubs_allowed { return policy_refusal() }
+    let server = field_text(body, "hubServerId").trim()
+    let key = match ocpairing.dedupe_key("hub", "", server) {
+        .Ok(value) => value,
+        .Err(message) => return problem(400, message),
+    }
+    if window {
+        let grant = store.create(ocpairing.NewClient { label: field_text(body, "label"), kind: "hub", key, method: "desktop" }) catch {
+            ocpairing.Error.Unauthorized => return hub_revoked(),
+            _ => return problem(500, "Could not save the device"),
+        }
+        return exchange_answer(grant, mut ended)
+    }
+    let made = store.exchange(auth[7..auth.len()].clone(), server, field_text(body, "label")) catch {
+        ocpairing.Error.Unauthorized => return problem(401, "A paired device token is required"),
+        ocpairing.Error.Policy => return problem(400, "This client kind or dedupe key is not allowed here"),
+        _ => return problem(500, "Could not save the device"),
+    }
+    match made {
+        .Ok(grant) => exchange_answer(grant, mut ended),
+        .Err(.Account) => json_plain(403, r#"{"error":"Account access was revoked on this computer","code":"account_access_revoked"}"#),
+        .Err(.Hub) => hub_revoked(),
+        .Err(.Held) => json_plain(403, r#"{"error":"Another device of yours already connected this computer as a machine there","code":"hub_held_by_another_device"}"#),
+    }
+}
+
+priv fn exchange_answer(grant: ocpairing.Grant, mut ended: Vec<str>) -> http.Response {
     for id in grant.replacedClientIds { ended.push(id.clone()) }
-    json(201, "{\"client\":${std.json.encode(grant.client)},\"token\":${std.json.encode(grant.clientToken)},\"replacedClientIds\":[]}")
+    json(201, "{\"client\":${std.json.encode(grant.client)},\"token\":${std.json.encode(grant.clientToken)},\"replacedClientIds\":${std.json.encode(grant.replacedClientIds)}}")
+}
+
+priv fn hub_revoked() -> http.Response {
+    json_plain(403, r#"{"error":"Hub access was revoked on this computer","code":"account_access_revoked"}"#)
 }
 
 priv struct MachineInvite {

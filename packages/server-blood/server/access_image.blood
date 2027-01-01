@@ -321,13 +321,14 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     settle_credentials(mut fields, config, session, req.route_id, scope_state.tunnel_session)
     let writing = req.method() != http.Method.Get && req.method() != http.Method.Head && req.method() != http.Method.Options
     let method_name = http.method_name(req.method())
-    if writing && !sc_inbound_webhook(method_name.clone(), path.clone()) && !web_write_origin(fields, config.allow_dev_origins) && !authorized(fields, config.token) &&
-        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) && hub(req, config).is_none() {
+    if writing && !sc_inbound_webhook(method_name.clone(), path.clone()) && !web_write_origin(fields, config.allow_dev_origins) &&
+        !authorized(fields, config.token) &&
+        !device_request(req, config) && hub(req, config).is_none() {
         return .Reply(problem(403, "Cross-origin request denied"))
     }
     if relay_refused(req,fields,config,session.keyed.is_some()) is .Some(answer) { return .Reply(answer) }
     let in_tunnel = scope_state.scope is .Tunnel || scope_state.scope is .UnknownPublic
-    let hub_present = hub(req, config).is_some()
+    let hub_present = carried_hub(req, fields, config).is_some()
     let peer_loopback = scope_state.peer is .Some(raw) && (raw >> 24) == 127
     let websocket = upgrade
     let ws_allowed = false
@@ -556,7 +557,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return machine_action_admit(req, config, fields, valid, device || session.keyed.is_some())
     }
     if view_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
-    if node_background(req.route_id) && !valid && hub(req,config).is_some() {
+    if node_background(req.route_id) && !valid && carried_hub(req, fields, config).is_some() {
         if !node_background_allowed(req,config) { return .Reply(transit()) }
         return .Proceed
     }
@@ -604,7 +605,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if file_change_route(req.route_id) {
         let paired_save = !valid && node_save(req) && config.managed && config.queue_root.is_empty() &&
             req.query().len == 0 && directory_present(req) && request_folder(req) == config.root &&
-            node_save_allowed(config) && hub(req,config).is_some()
+            node_save_allowed(config) && carried_hub(req, fields, config).is_some()
         return file_admit(fields, config, valid || paired_save)
     }
     if custom_icon_route(req.route_id) {
@@ -650,7 +651,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        if !valid && req.route_id == 881 && directory_present(req) && config.managed && hub(req, config) is .Some(peer) {
+        if !valid && req.route_id == 881 && directory_present(req) && config.managed && carried_hub(req, fields, config) is .Some(peer) {
             peer.guard(path,[config.root.clone()]) ?? return .Reply(transit())
             return .Proceed
         }
@@ -687,7 +688,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if !valid { return .Reply(problem(401,"Authentication required")) }
         return .Proceed
     }
-    if req.route_id == 407 && !valid && node_event_request(req) && hub(req,config).is_some() {
+    if req.route_id == 407 && !valid && node_event_request(req) && carried_hub(req, fields, config).is_some() {
         if !node_event_host(config) || directory_present(req) || fields.get("cookie").is_some() ||
             fields.get("origin").is_some() { return .Reply(transit()) }
         return .Proceed
@@ -856,7 +857,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Reply(problem(400, "Ambiguous credentials"))
         }
         // Each machine keeps its own routing. A hub edits only its classifier.
-        if !valid && hub(req, config).is_some() { return .Reply(http.Response.text(403, "Forbidden")) }
+        if !valid && carried_hub(req, fields, config).is_some() { return .Reply(http.Response.text(403, "Forbidden")) }
         if !valid { return .Reply(problem(401, "Authentication required")) }
         return .Proceed
     }
@@ -889,7 +890,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        if !valid && hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
+        if !valid && carried_hub(req, fields, config).is_none() { return .Reply(problem(401, "Authentication required")) }
         if !valid && !plugin_config_read(req.route_id) { return .Reply(problem(403, "Owner access required")) }
         return .Proceed
     }
@@ -912,7 +913,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         // The managed launcher does not yet issue a callback token or a
         // trusted live session/message/call/tool binding.
         if req.route_id == 181 { return .Reply(problem(401, "Unauthorized")) }
-        if !valid && hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
+        if !valid && carried_hub(req, fields, config).is_none() { return .Reply(problem(401, "Authentication required")) }
         if repo_route(req.route_id) || agent_route(req.route_id) {
             if !valid { return .Reply(problem(403, "Owner access required")) }
             return .Proceed
@@ -942,7 +943,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if config.ui_password.is_empty() {
             if relayed(req, config) {
                 let client_ok = (has_bearer && browser_grant(fields, session, false, std.sys.Clock.now()) is .Some(grant) && !grant.client.is_empty()) ||
-                    hub(req, config).is_some()
+                    carried_hub(req, fields, config).is_some()
                 if client_ok { return .Reply(json(200, r#"{"authenticated":true,"disabled":true,"scope":"client"}"#)) }
                 return .Reply(json(401, r#"{"authenticated":false,"locked":true,"clientAuthRequired":true}"#))
             }
@@ -950,7 +951,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         if has_bearer {
             let client_ok = (browser_grant(fields, session, false, std.sys.Clock.now()) is .Some(grant) && !grant.client.is_empty()) ||
-                (desktop_window(config) && authorized(fields, config.token)) || hub(req, config).is_some()
+                (desktop_window(config) && authorized(fields, config.token)) || carried_hub(req, fields, config).is_some()
             if client_ok { return .Reply(json(200, r#"{"authenticated":true,"scope":"client"}"#)) }
             return .Reply(json(401, r#"{"authenticated":false,"locked":true}"#))
         }
@@ -972,7 +973,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(problem(404, "Not found"))
     }
     if pairing && req.route_id == 43 { return .Proceed }
-    if !valid && hub(req, config) is .Some(identity) {
+    if !valid && carried_hub(req, fields, config) is .Some(identity) {
         identity.guard(path, [config.root.clone()]) ?? return .Reply(transit())
         if node_event_request(req) {
             if !node_event_host(config) || directory_present(req) || fields.get("cookie").is_some() ||

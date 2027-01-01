@@ -19,6 +19,12 @@ priv fn hub(req: http.Request, config: Access) -> Option<ocpairing.Hub> needs { 
     hub_bearer(req.header("authorization") ?? "", config, relayed(req,config))
 }
 
+// The same where a cookie may have won over the key.
+priv fn carried_hub(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<ocpairing.Hub> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if fields.get("authorization").is_none() { return .None }
+    hub(req, config)
+}
+
 // A refusal of the gate itself, not of a rule that knows other machines.
 priv fn machine_refused(verdict: http.ExchangeHeadVerdict) -> bool {
     let .Reply(answer) = verdict else { return false }
@@ -47,7 +53,7 @@ priv fn hub_bearer(auth: str, config: Access, relay: bool = false) -> Option<ocp
     let .Some(env) = config.policy else { return .None }
     let policy = env.policy()
     if policy.devicesBlocked || !policy.remoteMachines { return .None }
-    let identity = store_for(config).authenticate(auth[7..auth.len()].clone(), relay, relay) ?? return .None
+    let identity = store_for(config).authenticate(auth[7..auth.len()].clone(), relay) ?? return .None
     .Some(move identity)
 }
 
@@ -82,7 +88,7 @@ priv fn device_key(auth: str, config: Access, relay: bool = false) -> Option<ocp
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !auth.starts_with("Bearer oc_client_") || std.crypto.ct_eq(auth, "Bearer ${config.token}") { return .None }
     let store = device_store(config)?
-    try store.device(auth[7..auth.len()].clone(), relay, relay)
+    try store.device(auth[7..auth.len()].clone(), relay)
 }
 
 /// The live device behind an Authorization header. Neither the owner's key nor a paired computer's counts.

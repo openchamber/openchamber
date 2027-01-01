@@ -50,13 +50,14 @@ priv fn machine_action_admit(req: http.Request, config: Access, fields: http.Cli
         if fields.get("authorization").is_none() && fields.get("cookie").is_none() {
             return .Reply(problem(401, "Authentication required"))
         }
-        if hub(req, config).is_some() { return .Reply(problem(403, "A hub token cannot be exchanged")) }
-        if !device_request(req, config) {
+        if carried_hub(req, fields, config).is_some() { return .Reply(problem(403, "A hub token cannot be exchanged")) }
+        if !(valid && desktop_window(config) && authorized(fields, config.token)) &&
+            (fields.get("authorization").is_none() || !device_request(req, config)) {
             return .Reply(problem(401, if valid { "A paired device token is required" } else { "Authentication required" }))
         }
     } else if req.route_id == 1923 {
         if fields.get("authorization") is .Some(auth) {
-            if hub(req, config).is_none() && !device_request(req, config) {
+            if carried_hub(req, fields, config).is_none() && (fields.get("authorization").is_none() || !device_request(req, config)) {
                 return .Reply(problem(401, "Authentication required"))
             }
         } else if !valid { return .Reply(problem(401, "Authentication required")) }
@@ -66,7 +67,7 @@ priv fn machine_action_admit(req: http.Request, config: Access, fields: http.Cli
         if valid { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }
         if fields.get("authorization").is_none() { return .Reply(problem(401, "Authentication required")) }
     } else if !valid {
-        if hub(req, config).is_some() {
+        if carried_hub(req, fields, config).is_some() {
             return .Reply(json(403, r#"{"code":"no_transit","error":"Owner access required"}"#))
         }
         return .Reply(problem(401, "Authentication required"))

@@ -163,7 +163,7 @@ priv fn web_known(known: str, tag: str) -> bool {
 // They answered JSON even to a caller that did not name JSON.
 priv fn web_sign_in_json_route(route: u32) -> bool {
     route == 1805 || route == 1806 || route == 1807 || route == 44 || route == 45 || route == 42 || route == 167 ||
-        route == 1809 || route == 1810 || (route >= 206 && route <= 208) || route == 811 || route == 812 || route == 2621 || route == 2622
+        route == 1809 || route == 1810 || (route >= 206 && route <= 208) || route == 811 || route == 812 || route == 2621 || route == 2622 || route == 2690 || route == 50
 }
 
 // Handlers name a missing sign-in in several ways. The old server had one gate
@@ -191,7 +191,7 @@ priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_
     let res = web_sign_in(rules, ask, move given)
     if res.body is .SizedEmpty(_) || res.body.is_empty() || res.status < 200 || res.status == 304 { return res }
     if res.header("etag").is_none() && res.header("content-range").is_none() && res.header("content-encoding").is_none() &&
-        res.header("x-oc-no-etag").is_none() {
+        ask.route != 3 && res.header("x-oc-no-etag").is_none() {
         let hash = std.enc.base64_str(std.crypto.sha1(res.body.as_bytes()), .StandardNoPad)
         let size = res.body.len()
         res = res.with_header("ETag", "W/\"${web_hex(size)}-$hash\"")
@@ -228,6 +228,11 @@ priv fn web_hex(value: u64) -> str {
 
 // Answers the old server asked browsers not to keep. Everything else had no
 // Cache-Control. Compare with Cache-Control in packages/web/server/lib.
+// The old server said nothing about caching here.
+priv fn web_uncached(route: u32) -> bool {
+    route == 47 || (route >= 201 && route <= 205) || route == 167 || route == 1901
+}
+
 priv fn web_private(path: str) -> bool {
     for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
         "/api/fs/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
@@ -318,6 +323,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     head.headers.remove("x-oc-signed-out")
     head.headers.remove("x-oc-account-removed")
     head.headers.remove("x-oc-no-etag")
+    if web_uncached(ask.route) && head.status != 201 { head.headers.remove("cache-control") }
     if head.headers.get("cache-control") == .Some("no-store") && !web_private(ask.path) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) && ask.path != "/robots.txt" { web_vary(mut head.headers, "Accept-Encoding") }
@@ -415,6 +421,27 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
 }
 
 // The connection carries one request at a time, so its slot names the request.
+// Express answers OPTIONS itself: every page exists for GET, and a few sign-in addresses take more.
+priv fn web_allowed(path: str) -> str {
+    let plain = std.text.ascii_lower_str(if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() })
+    match plain {
+        "/auth/account/browser" => "DELETE, GET, HEAD",
+        "/auth/session" | "/auth/url-token" | "/auth/passkey/register/options" | "/auth/passkey/register/verify" |
+            "/auth/passkey/authenticate/options" | "/auth/passkey/authenticate/verify" |
+            "/auth/account/browser/enrolment" | "/auth/account/browser/enrolment/reveal" |
+            "/auth/account/browser/keys" | "/auth/account/browser/prove" => "GET, HEAD, POST",
+        _ => "GET, HEAD",
+    }
+}
+
+priv fn web_options(rules: WebRules, ask: WebAsk) -> Option<http.Response> {
+    if web_origin(ask.origin, rules.dev) { return .Some(http.Response.no_content()) }
+    let lower = std.text.ascii_lower_str(ask.path)
+    if lower == "/api" || lower.starts_with("/api/") { return .None }
+    let allowed = web_allowed(ask.path)
+    .Some(http.Response { status: 200, content_type: "text/plain", headers: "Allow: $allowed\r\nX-Oc-No-Etag: 1\r\n", body: .Text(allowed.clone()) })
+}
+
 priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
     let asks: std.sync.Mutex<Map<u32, WebAsk>> = std.sync.Mutex.new(Map.new())
     fn intercepting() -> bool { http.Exchange.intercepting() }
@@ -429,7 +456,7 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         let ask = web_ask(meta, req)
         asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
-        if req.method() == http.Method.Options && web_origin(ask.origin, rules.dev) { return .Reply(http.Response.no_content()) }
+        if req.method() == http.Method.Options { if web_options(rules, ask) is .Some(answer) { return .Reply(move answer) } }
         let verdict = http.Exchange.check_head(meta, req)
         match move verdict {
             .Reply(answer) => .Reply(web_reply(rules, ask, move answer, WEB_INLINE_GZIP)),
@@ -440,7 +467,7 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         let ask = web_ask(meta, req)
         asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
-        if req.method() == http.Method.Options && web_origin(ask.origin, rules.dev) { return .Reply(http.Response.no_content()) }
+        if req.method() == http.Method.Options { if web_options(rules, ask) is .Some(answer) { return .Reply(move answer) } }
         if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer, WEB_INLINE_GZIP)) }
         let out = http.Exchange.handle(meta, mut req, body)
         match move out {

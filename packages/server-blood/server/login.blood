@@ -165,6 +165,13 @@ priv fn browser_count(session: BrowserSession) -> u64 {
 }
 
 // Runs for each request before admission, like restore_browser.
+// Pages, sign-in itself and passkeys never looked at a client key.
+priv fn key_read(route: u32, path: str) -> bool {
+    if route == 3 || route == 1800 { return true }
+    path.starts_with("/api/") && !path.starts_with("/api/passkeys") && path != "/api/client-auth/pairing/redeem" &&
+        path != "/api/client-auth/account-grant/redeem"
+}
+
 priv fn restore_device(fields: http.ClientHeaders, config: Access, mut current: BrowserSession)
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = fields.get("authorization") ?? return

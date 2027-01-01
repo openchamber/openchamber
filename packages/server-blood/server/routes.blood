@@ -73,8 +73,11 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     defer close_feeds(move events)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/health", 1)?
-        b.add(http.Method.Get, "/api/desktop/work", 1597)?
-        b.add_with_plan(http.Method.Get, "/api/desktop/idle", 1598, http.BodyPlan.Worker { max_bytes: .Some(0) })?
+        // Only the desktop app has them. Elsewhere OpenCode answers, as for any other address.
+        if config.desktop_embedded || config.desktop_dev {
+            b.add(http.Method.Get, "/api/desktop/work", 1597)?
+            b.add_with_plan(http.Method.Get, "/api/desktop/idle", 1598, http.BodyPlan.Worker { max_bytes: .Some(0) })?
+        }
         let walk_get = http.BodyPlan.Worker { max_bytes: .Some(0) }
         let walk_post = http.BodyPlan.Worker { max_bytes: .Some(65536) }
         b.add_with_plan(http.Method.Get, "/api/walkthrough", 610, walk_get)?
@@ -471,6 +474,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Get, "/api/mcp/oauth/{name}/callback", 2210, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
         b.add_with_plan(http.Method.Get, "/", 36, read)?
         b.add_with_plan(http.Method.Get, "/*path", 37, read)?
+        b.take_the_rest(37)
         b.add_with_plan(http.Method.Get, "/api/opencode/trust", 38, read)?
         b.add_with_plan(http.Method.Post, "/api/opencode/trust", 39, write)?
         b.add_with_plan(http.Method.Delete, "/api/opencode/trust", 40, read)?
@@ -911,7 +915,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         let started = std.sys.Clock.now()
         let verdict = session.with { mut current =>
-            if req.header("authorization") is .Some(auth) && auth.starts_with("Bearer oc_client_") {
+            if req.header("authorization") is .Some(auth) && auth.starts_with("Bearer oc_client_") &&
+                (key_read(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "") || relayed(req, config)) {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 if scope_state.scope is .Local && local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
                     if config.desktop_channel { restore_device(fields, scope, mut current) }
@@ -1201,6 +1206,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if meta.route_id == 2621 { return .Reply(system_free_port()) }
         if meta.route_id == 2623 { return heap_dump(req, config) }
+        if meta.route_id == 2690 {
+            bells_shutdown(bells)
+            return .Reply(json_plain(200, r#"{"ok":true}"#))
+        }
         if meta.route_id == SPACE_TITLE { return .Reply(space_title_reply(config)) }
         if meta.route_id == 441 { return .Reply(dictation_status(req, config, pages)) }
         if meta.route_id == 832 { return preview_upgrade(req,meta.request_id,browser,pages,config,previews) }

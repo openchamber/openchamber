@@ -323,8 +323,13 @@ priv fn guard(ctx: Context, op: Operation, enabled: bool) -> Option<Reply> needs
     if op is .Confirm(_) && ctx.session == .Account {
         return .Some(error(403, "A passkey is a local way in; add it after signing in with the password"))
     }
-    let rp = if op is .Status { status_rp(ctx.origin) } else { rp_id(ctx.origin) }
-    if rp.is_empty() { return .Some(error(400, "Unable to resolve a valid passkey origin for this request")) }
+    let rp = if op is .Register(_) || op is .Confirm(_) || op is .Verify(_) { rp_id(ctx.origin) } else { status_rp(ctx.origin) }
+    if rp.is_empty() {
+        return match op {
+            .List | .Rename(_, _) | .Revoke(_) | .Authenticate => .None,
+            _ => .Some(error(400, "Unable to resolve a valid passkey origin for this request")),
+        }
+    }
     .None
 }
 
@@ -392,7 +397,7 @@ priv fn Runtime.checked(mut r: Runtime, ctx: Context, op: Operation, password: s
         r.pending = []
         r.binding = binding.clone()
     }
-    let rp = if op is .Status { status_rp(ctx.origin) } else { rp_id(ctx.origin) }
+    let rp = if op is .Register(_) || op is .Confirm(_) || op is .Verify(_) { rp_id(ctx.origin) } else { status_rp(ctx.origin) }
     let .Some(store) = read_store(dir)? else {
         r.pending = []
         // No key or pending challenge can match this in-memory empty store.

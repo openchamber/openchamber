@@ -5,10 +5,11 @@ namespace server
 // 2622 POST /api/system/probe-url
 // 2623 POST /api/debug/heap-dump, OpenCode's own route
 // 2624 POST /api/openchamber/directory
+// 2690 POST /api/system/shutdown
 priv const SYSTEM_INFO: u32 = 2620
 priv const PROBE_MS: u64 = 1500
 
-priv fn system_route(id: u32) -> bool { id >= 2620 && id <= 2624 }
+priv fn system_route(id: u32) -> bool { (id >= 2620 && id <= 2624) || id == 2690 }
 
 priv fn system_preflight(id: u32) -> bool { id >= 2625 && id <= 2629 }
 
@@ -18,6 +19,7 @@ priv fn system_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Post, "/api/system/probe-url", 2622, .Worker { max_bytes: .Some(16384) })?
     b.add_with_plan(http.Method.Post, "/api/debug/heap-dump", 2623, .Buffer { max_bytes: .Some(1024) })?
     b.add_with_plan(http.Method.Post, "/api/openchamber/directory", 2624, .Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Post, "/api/system/shutdown", 2690, .Buffer { max_bytes: .Some(1048576) })?
     b.add(http.Method.Options, "/api/system/info", 2625)?
     b.add(http.Method.Options, "/api/system/free-port", 2626)?
     b.add(http.Method.Options, "/api/system/probe-url", 2627)?
