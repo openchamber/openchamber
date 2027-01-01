@@ -31,6 +31,7 @@ type acctFacts struct {
 	Auth     string `json:"auth"`
 	Active   int    `json:"active"`
 	Chats    int64  `json:"chats"`
+	Logins   int64  `json:"logins"`
 }
 type acctCall struct {
 	acctFacts
@@ -506,7 +507,7 @@ func (r *acctRuntime) serveSync(at string, c acctCall) *acctAnswer {
 		var raw []byte
 		stamp := ""
 		if f := acctTry(func() {
-			raw, stamp = r.exportAccount(run, &acctTransport{r, run.keys.e.token, run.keys.space}, secrets && policy.secrets)
+			raw, stamp = r.exportAccount(run, &acctTransport{r, run.keys.e.token}, secrets && policy.secrets)
 		}); f != nil {
 			acctWarn(acctSyncName, "export failed: "+f.msg)
 			return acctSyncError(502, "export_failed", "The account data could not be read to the end; nothing was exported").private()
@@ -694,6 +695,7 @@ func (r *acctRuntime) facts(f acctFacts) {
 	r.openCode.Store(&acctOpenCode{f.OpenCode, f.Auth})
 	r.host.Active = f.Active
 	r.chatEdits.Store(f.Chats)
+	r.loginEdits.Store(f.Logins)
 	if r.blocked != f.Blocked {
 		r.blocked = f.Blocked
 		r.policyChanged()
@@ -731,7 +733,7 @@ func oc_account_start(input *C.char, n C.uint64_t) C.int32_t {
 		device: acctDeviceInfo{q.Name, q.Kind, q.Platform, acctCut(q.Version, 40)}, reachable: true,
 		roots: map[string]acctRoot{}, heads: map[string]string{}, refused: map[string]bool{}, channels: map[string]*acctChannel{},
 		sync: &acctSync{}, woken: make(chan struct{}, 1)}
-	os.Remove(filepath.Join(r.dir, "projects", ".account-sync", "this-device.json"))
+	os.Remove(r.dir + "/projects/.account-sync/this-device.json")
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.facts(q.acctFacts)

@@ -151,6 +151,7 @@ priv struct Pages {
     priv account_edits: Set<str> = Set.new(),
     // Grows when a chat is added, renamed, pinned, moved or removed.
     priv chat_edits: u64 = 0,
+    priv login_edits: u64 = 0,
     priv folder_view: FolderView = FolderView {},
     priv provision: ProvisionBook = ProvisionBook {},
     // Upload sockets taken from the reactor and not closed yet.

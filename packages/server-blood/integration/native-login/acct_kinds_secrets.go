@@ -1020,7 +1020,7 @@ func (r *acctRuntime) secretsKind(config *acctConfigStore) *acctAdapter {
 		})
 	}
 	a.print = func() string {
-		return acctStamps(r.environmentFile(), identityFile, r.sourceControlFile(), filepath.Join(r.dir, "project-identities.json"), legacy) + config.print()
+		return itoa(int(r.loginEdits.Load())) + acctStamps(r.environmentFile(), identityFile, r.sourceControlFile(), filepath.Join(r.dir, "project-identities.json"), legacy) + config.print()
 	}
 	return a
 }
@@ -1484,7 +1484,7 @@ func (r *acctRuntime) signinsKind(at acctPlace) *acctAdapter {
 		return out
 	}
 	a.print = func() string {
-		return acctStamps(githubFile, r.sourceControlFile(), linearFile, filepath.Join(claude, ".credentials.json"), filepath.Join(r.home, ".claude.json"))
+		return itoa(int(r.loginEdits.Load())) + acctStamps(githubFile, r.sourceControlFile(), linearFile, filepath.Join(claude, ".credentials.json"), filepath.Join(r.home, ".claude.json"))
 	}
 	a.missing = func() []any {
 		scopes, entries := local("")

@@ -77,7 +77,9 @@ type acctRuntime struct {
 	folders   acctReports
 	opening   map[string]int
 	chatEdits atomic.Int64
-	shown     *acctProjected
+	// The same for what OpenCode says about its provider keys.
+	loginEdits atomic.Int64
+	shown      *acctProjected
 
 	events []string
 	woken  chan struct{}
@@ -381,7 +383,11 @@ func acctFetch(api, method, path, token string, body []byte, kind string, limit 
 	}
 	if strings.HasPrefix(target, api+"/") {
 		req.Header.Set("Accept", "application/json")
-		if agent := loginAgent.Load(); agent != nil {
+		if strings.HasPrefix(path, "/v1/sync") {
+			// transport.ts leaves these two to fetch of Node.
+			req.Header.Set("Accept", "*/*")
+			req.Header.Set("User-Agent", "node")
+		} else if agent := loginAgent.Load(); agent != nil {
 			req.Header.Set("User-Agent", *agent)
 		}
 		if token != "" {

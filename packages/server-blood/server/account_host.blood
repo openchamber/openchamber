@@ -42,7 +42,9 @@ priv fn account_facts(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     out.push("opencode", .Str(if port == 0 { "" } else { "http://127.0.0.1:$port" }))
     out.push("auth", .Str(auth))
     out.push("active", std.json.Value.from_u64(pages.with_mutex { mut p => p.activity.busy() }))
-    out.push("chats", std.json.Value.from_u64(pages.with_mutex { mut p => p.chat_edits }))
+    let (chats, logins) = pages.with_mutex { mut p => (p.chat_edits, p.login_edits) }
+    out.push("chats", std.json.Value.from_u64(chats))
+    out.push("logins", std.json.Value.from_u64(logins))
     move out
 }
 

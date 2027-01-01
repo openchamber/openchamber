@@ -6,7 +6,7 @@ import path from 'node:path';
 import { hubIdentity, peerIdentity, startServer, stopAll, type Server } from '../machines/world.ts';
 import { PASSWORD } from '../fixtures.ts';
 import type { Json } from '../model.ts';
-import { ORIGIN, startService, type Logged, type Service } from './service.ts';
+import { API, startService, type Logged, type Service } from './service.ts';
 import { openCore, type Core } from './core.ts';
 import { startOutside, type Outside } from './outside.ts';
 import { chains } from './scenes.ts';
@@ -69,7 +69,7 @@ export class Play {
       if ((key === 'x' || key === 'y') && value.length === 43) return `<${key}>`;
       if (['match', 'check', 'choices'].includes(key) && /^\d{6}$/.test(value)) return '<six digits>';
       let text = value;
-      for (const [own, name] of [[this.a.server.url, '<a>'], [this.b.server.url, '<b>'], [this.a.server.serverId, '<a id>'], [this.b.server.serverId, '<b id>'], [ORIGIN, '<service>'], [PASSWORD, '<password>']] as const) text = text.replaceAll(own, name);
+      for (const [own, name] of [[this.a.server.url, '<a>'], [this.b.server.url, '<b>'], [this.a.server.serverId, '<a id>'], [this.b.server.serverId, '<b id>'], [API, '<service>'], [PASSWORD, '<password>']] as const) text = text.replaceAll(own, name);
       return text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<now>')
         .replace(/\b1[789]\d{11}\b/g, '<now>').replace(/openchamber-export-\d{4}-\d\d-\d\d/g, 'openchamber-export-<day>')
         // Express prints its own stack there, with paths on the disk.
@@ -152,13 +152,15 @@ export class Play {
     const shown: string[] = [];
     // Which kind was on its way when an event left is a matter of milliseconds.
     for (const event of list as any[]) for (const item of [event?.properties?.status, ...Object.values(event?.properties?.status?.namespaces ?? {})] as any[]) if (item && ['syncing', 'idle'].includes(item.state)) { item.state = 'idle or syncing'; if ('lastSyncedAt' in item) item.lastSyncedAt = Date.now(); }
-    for (const event of list) { const text = JSON.stringify(this.calm(event)); if (shown.at(-1) !== text) shown.push(text); }
+    // The old server names a waiting device a moment after it first shows it.
+    const named = list.filter((event: any) => !(event?.properties?.accounts ?? []).some((account: any) => account.pendingEnrolments?.some((item: any) => item.deviceName === null)));
+    for (const event of named) { const text = JSON.stringify(this.calm(event)); if (shown.at(-1) !== text) shown.push(text); }
     this.note(`${step}: events`, [...new Set(shown)].sort().map((text) => JSON.parse(text) as Json));
   }
   async signIn(at: Machine, account = 'acc_first', note = false) {
     const started = await this.send(at, 'POST', '/sign-in', { body: {} });
     this.service.answer(started.body.userCode, account);
-    const reply = await this.until('', at, '/status', (body) => body.signIn === null && body.accounts?.some((item: any) => item.id === account), 20);
+    const reply = await this.until('', at, '/status', (body) => body.signIn === null && body.accounts?.some((item: any) => item.id === account) && (!note || body.machine?.instanceId), 20);
     if (note) this.note('signed in', { status: reply.status, body: reply.body });
     return (this.read(at, 'openchamber-account.json')?.accounts ?? []).find((item: any) => item.accountId === account)?.deviceId as string;
   }
@@ -192,7 +194,7 @@ export class Play {
 
 async function open(at: Machine, kind: Kind, { old, blood, binds }: Options, name: string, keep = false, extra: { [name: string]: string } = {}) {
   at.server = await startServer(name, kind, { old, blood, identity: name === 'a' ? hubIdentity : peerIdentity, keep, binds, answers: { '*': at.code.answer },
-    extra: { OPENCHAMBER_ACCOUNT_API_URL: ORIGIN, OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://relay.test', NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/parity-ca.pem', ...Object.fromEntries((process.env.ACCOUNT_ENV ?? '').split(' ').filter(Boolean).map((item) => item.split('=') as [string, string])), ...extra } });
+    extra: { OPENCHAMBER_ACCOUNT_API_URL: API, OPENCHAMBER_ACCOUNT_RELAY_URL: 'https://relay.test', NODE_EXTRA_CA_CERTS: '/etc/ssl/certs/parity-ca.pem', ...Object.fromEntries((process.env.ACCOUNT_ENV ?? '').split(' ').filter(Boolean).map((item) => item.split('=') as [string, string])), ...extra } });
   at.kind = kind;
   const listening = new AbortController();
   at.listening = listening;

@@ -7,7 +7,9 @@ priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: st
     let id = field_text(payload.get("data") ?? .Null,"sessionID")
     pages.with_mutex { mut p =>
         let now = machine_time()
-        if CHAT_EDITS.split(" ").contains(field_text(payload, "type")) { p.chat_edits += 1 }
+        let kind = field_text(payload, "type")
+        if CHAT_EDITS.split(" ").contains(kind) { p.chat_edits += 1 }
+        if kind == "credential.updated" || kind == "credential.switched" { p.login_edits += 1 }
         lead_sleep_event(mut p.lead_sleep, payload, now)
         let stream = p.activity.stream()
         let before = p.activity.live(id, now)

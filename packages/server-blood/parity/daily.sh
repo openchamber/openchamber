@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
 #   daily.sh [--accept] settings|files
+#   daily.sh account|machines|quota|opencode
 #   daily.sh sessions|knowledge [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
@@ -63,6 +64,18 @@ if [[ $group == machines ]]; then
   place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
   if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record cases/machines.jsonl; else set -- blood-blood --replay cases/machines.jsonl --accepted cases/machines.accepted.tsv; fi
   exec unshare -rn sh -c 'ip link set lo up; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+fi
+if [[ $group == account ]]; then
+  # Two computers of one person and a stand-in for the account service, several pairs at once, each pair in a
+  # network of its own. Both run Blood built for the address of the stand-in. There is no list of accepted differences.
+  #   PARITY_RECORD=<old checkout> daily.sh account   writes down what three pairs of the old server did
+  #   PARITY_CHAINS=sync,kinds PARITY_ONLY="two computers|tasks"   only these chains and scenes; a scene needs the ones that set it up
+  place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
+  chains=${PARITY_CHAINS:-signin,keys,sync,machines,kinds}
+  if [[ -n ${PARITY_RECORD:-} ]]; then exec bun account/run.ts "$place" - --pairs old-old --chains "$chains" --record cases/account.jsonl; fi
+  server=${PARITY_SERVER:-$(cd .. && ./dev.sh --account-loopback | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  exec bun account/run.ts "$place" "$server" --pairs blood-blood --chains "$chains" --replay cases/account.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"}
 fi
 log=$(mktemp)
 own=

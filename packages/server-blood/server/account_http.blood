@@ -10,10 +10,12 @@ priv fn native_account_routes(mut b: http.RouterBuilder) fails { http.RouteConfl
     account_machine_routes(mut b)?
     // The native module knows every address of the accounts, in any letter case.
     let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    // The limits of main apply after the sign-in, see account_serve.
+    let whole = http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Worker { max_bytes: .Some(WEB_WIRE) } }
     b.add_with_plan(http.Method.Get,"/api/openchamber-account/*path",631,write)?
-    b.add_with_plan(http.Method.Delete,"/api/openchamber-account/*path",633,write)?
-    b.add_with_plan(http.Method.Post,"/api/openchamber-account/*path",634,write)?
-    b.add_with_plan(http.Method.Put,"/api/openchamber-account/*path",636,write)?
+    b.add(http.Method.Delete,"/api/openchamber-account/*path",633,whole)?
+    b.add(http.Method.Post,"/api/openchamber-account/*path",634,whole)?
+    b.add(http.Method.Put,"/api/openchamber-account/*path",636,whole)?
 }
 
 priv fn native_account_status(config: Access, refresh: bool) -> Option<str> needs { std.sys.Fs, std.os.Libc } {

@@ -168,7 +168,7 @@ func (r *acctRuntime) startSync(account string, keys *acctAccess) {
 		panic(err)
 	}
 	s.adapters = r.syncAdapters(acctPlace{keys.device, earlier, keys.space, keys.inc, staging})
-	engine := r.newEngine(keys, &acctTransport{r, keys.e.token, keys.space}, s.adapters)
+	engine := r.newEngine(keys, &acctTransport{r, keys.e.token}, s.adapters)
 	sched := &acctScheduler{r: r, engine: engine, uploads: acctMap[acctUpload]{}, pulls: acctMap[float64]{}}
 	s.engine, s.sched = engine, sched
 	halt := make(chan struct{})

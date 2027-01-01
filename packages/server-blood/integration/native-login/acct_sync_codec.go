@@ -270,8 +270,8 @@ func acctStored(raw []byte) *syncItem {
 
 // transport.ts.
 type acctTransport struct {
-	r            *acctRuntime
-	token, space string
+	r     *acctRuntime
+	token string
 }
 type acctWire struct {
 	OID, Body, Blob, Writer string
@@ -318,11 +318,12 @@ func init() {
 func acctSyncFail(code, msg string) { acctThrow(failSync, code, msg) }
 
 func (t *acctTransport) call(method, route string, body any, query ...string) []byte {
-	q := url.Values{}
+	sign := "?"
 	for i := 0; i+1 < len(query); i += 2 {
-		q.Set(query[i], query[i+1])
+		route += sign + query[i] + "=" + url.QueryEscape(query[i+1])
+		sign = "&"
 	}
-	status, raw, cut := t.r.send(method, route+"?"+q.Encode(), t.token, body, 5*time.Minute)
+	status, raw, cut := t.r.send(method, route, t.token, body, 5*time.Minute)
 	good := status >= 200 && status < 300
 	if status == 0 || cut && good {
 		acctSyncFail("offline", "fetch failed")
@@ -376,7 +377,7 @@ func (t *acctTransport) read(raw []byte, read func(*acctShape, map[string]any)) 
 func (t *acctTransport) route(ns string) string { return "/v1/sync/" + url.PathEscape(ns) }
 
 func (t *acctTransport) overview() (out []acctSpace) {
-	t.read(t.call("GET", "/v1/sync", nil, "keyspace", t.space), func(s *acctShape, m map[string]any) {
+	t.read(t.call("GET", "/v1/sync", nil), func(s *acctShape, m map[string]any) {
 		s.whole(m, "syncEpoch", 0, acctSafe)
 		s.whole(m, "generation", 1, 1<<32-1)
 		quota := s.object(m["quota"])
@@ -428,7 +429,7 @@ func (s *acctShape) wires(v any) (out []acctWire) {
 }
 
 func (t *acctTransport) pull(ns string, since uint64) (p acctPage) {
-	t.read(t.call("GET", t.route(ns), nil, "since", itoa(int(since)), "keyspace", t.space), func(s *acctShape, m map[string]any) {
+	t.read(t.call("GET", t.route(ns), nil, "since", itoa(int(since))), func(s *acctShape, m map[string]any) {
 		s.whole(m, "floor", 0, acctSafe)
 		p = acctPage{uint64(s.whole(m, "version", 0, acctSafe)), uint64(s.whole(m, "through", 0, acctSafe)), s.wires(m["items"]), ""}
 	})
@@ -438,7 +439,7 @@ func (t *acctTransport) pull(ns string, since uint64) (p acctPage) {
 // Every page of one version.
 func (t *acctTransport) snapshot(ns string, at uint64) (out []acctWire) {
 	for after := ""; ; {
-		query := []string{"snapshot", "1", "at", itoa(int(at)), "keyspace", t.space}
+		query := []string{"snapshot", "1", "at", itoa(int(at))}
 		if after != "" {
 			query = append(query, "after", after)
 		}
@@ -459,7 +460,7 @@ func (t *acctTransport) snapshot(ns string, at uint64) (out []acctWire) {
 }
 
 func (t *acctTransport) commit(ns string, c acctCommit) (version uint64) {
-	t.read(t.call("PUT", t.route(ns), c, "keyspace", t.space), func(s *acctShape, m map[string]any) { version = uint64(s.whole(m, "version", 0, acctSafe)) })
+	t.read(t.call("PUT", t.route(ns), c), func(s *acctShape, m map[string]any) { version = uint64(s.whole(m, "version", 0, acctSafe)) })
 	return version
 }
 
@@ -467,7 +468,7 @@ func (t *acctTransport) envelope(w acctWire) []byte {
 	if w.inline {
 		return acctBytes(w.Body)
 	}
-	return t.call("GET", "/v1/sync/blobs/"+w.Blob, nil, "keyspace", t.space)
+	return t.call("GET", "/v1/sync/blobs/"+w.Blob, nil)
 }
 
 const acctInline = 16 * 1024
@@ -479,7 +480,7 @@ func (t *acctTransport) item(ns, oid string, deleted bool, envelope []byte) acct
 		out.Body = &body
 		return out
 	}
-	t.read(t.call("POST", "/v1/sync/blobs", envelope, "namespace", ns, "size", itoa(len(envelope)), "sha256", out.Digest, "keyspace", t.space),
+	t.read(t.call("POST", "/v1/sync/blobs", envelope, "namespace", ns, "size", itoa(len(envelope)), "sha256", out.Digest),
 		func(s *acctShape, m map[string]any) {
 			if out.Blob = s.text(m, "blobId"); !syncDevice.MatchString(out.Blob) {
 				s.fail()
@@ -546,7 +547,7 @@ func acctAccept(oid string, o acctOpened, current uint32, known *acctRemote, cut
 // rotation.ts: what every space keeps after the key changes.
 func (e *acctEntry) cutovers(inc string, ring acctRing) any {
 	generation := ring.generation()
-	t := &acctTransport{e.r, e.token, e.space}
+	t := &acctTransport{e.r, e.token}
 	codec := &acctCodec{e.space, inc, ring.id, ring.generation, func(wanted uint32) []byte {
 		if wanted >= generation {
 			acctThrow(failCore, "bad-ciphertext", "No key for generation "+itoa(int(wanted)))
