@@ -64,7 +64,7 @@ Kept apart from the old server:
 
 ## Not compared
 
-- Notices of an extension and those sent on to a service of one (Telegram, a webhook): the stand has no extension that runs.
+- Notices an extension asks for (`POST /api/guests/:id/notify`) and server notices sent on through one (Telegram, a webhook): they belong to the extensions group and were not in the server yet.
 - Answers to shared pages through an OpenChamber account: they need two signed-in accounts.
 - A login in the macOS Keychain, which the old server reads before the file. Linux has none.
 - Installing an update. Only the check, the notes and the route of their requests were played.

@@ -32,6 +32,8 @@ priv struct NoticeEvent {
     // The message a finished turn answered, and the turn. See node_push.blood.
     priv message: str = "",
     priv turn: str = "",
+    // The event named no folder, so a window is not told one either.
+    priv unplaced: bool = false,
 }
 
 priv struct AgentNotices {
@@ -216,8 +218,9 @@ priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, fol
         _ => {},
     }
     q.agent.seq += 1
-    let event = NoticeEvent { kind: "", event: push_text(payload,"id"), session: id.clone(), at: now, seq: q.agent.seq,
-        directory: if folder.is_empty() { push_text(push_get(payload,"location"),"directory").trim() } else { folder.clone() } }
+    let named = push_text(push_get(payload,"location"),"directory").trim()
+    let event = NoticeEvent { kind: "", event: push_text(payload,"id"), session: id.clone(), at: now, seq: q.agent.seq, unplaced: named.is_empty(),
+        directory: if folder.is_empty() { named.clone() } else { folder.clone() } }
     match kind {
         "session.execution.succeeded" | "session.idle" | "session.execution.failed" => {
             // Replaying the same terminal event after a gap must not consume
@@ -472,7 +475,7 @@ priv fn notice_window(event: NoticeEvent, notice: PushNotice, away: bool) -> str
     out.push("kind",.Str(event.kind.clone()))
     if !notice.session.is_empty() { out.push("sessionId",.Str(notice.session.clone())) }
     if !notice.message.is_empty() { out.push("messageId",.Str(notice.message.clone())) }
-    if !event.directory.is_empty() { out.push("directory",.Str(event.directory.clone())) }
+    if !event.unplaced && !event.directory.is_empty() { out.push("directory",.Str(event.directory.clone())) }
     let run = if notice.session.is_empty() { notice_workflow(event.cause) } else { "" }
     if !run.is_empty() { out.push("workflowRunId",.Str(run)) }
     out.push("requireHidden",.Bool(away))

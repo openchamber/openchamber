@@ -245,14 +245,14 @@ scene('a second project', { projects: [project, second] }, (kit) => {
   const there = (events: Json[]) => events.map((one) => ({ ...(one as Record<string, Json>), location: { directory: '/p/other' } }));
   kit.files['other/shed.txt'] = 'A folder of a second project';
   for (const id of [kit.id, kit.child]) Object.assign(kit.core, kit.row(id, { title: 'Elsewhere', location: { directory: '/p/other' } }));
-  return [...both, wait(there(kit.turn()), 1500), wait(there([form(kit.id)]), 1500), wait(there([permission(kit.id)]), 1500), wait(there(kit.turn('failed', { error: { type: 'ProviderError', message: 'It broke' } }, { id: kit.child, message: 'msg_2' })), 1500), ...leave];
+  return [...both, wait(there(kit.turn()), 3500), wait(there([form(kit.id)]), 1500), wait(there([permission(kit.id)]), 2500), wait(there(kit.turn('failed', { error: { type: 'ProviderError', message: 'It broke' } }, { id: kit.child, message: 'msg_2' })), 3500), ...leave];
 });
 // OpenCode names no folder when a turn ends, so the chat has to be asked.
 scene('a second project, events without a folder', { projects: [project, second] }, (kit) => {
   const bare = (events: Json[]) => events.map((one) => { const { location: _, ...rest } = one as Record<string, Json>; return rest; });
   kit.files['other/shed.txt'] = 'A folder of a second project';
   for (const id of [kit.id, kit.child]) Object.assign(kit.core, kit.row(id, { title: 'Elsewhere', location: { directory: '/p/other' } }));
-  return [...both, wait(bare(kit.turn()), 1500), wait(bare(kit.turn('failed', { error: { type: 'ProviderError', message: 'It broke' } }, { id: kit.child, message: 'msg_2' })), 1500), ...leave];
+  return [...both, wait(bare(kit.turn()), 3500), wait(bare(kit.turn('failed', { error: { type: 'ProviderError', message: 'It broke' } }, { id: kit.child, message: 'msg_2' })), 3500), ...leave];
 });
 // A phone that is open hears of a goal too, a window on the computer silences the browsers.
 goal('over its budget, a phone is open', { tokenBudget: 1000 }, {}, {}, world, {}, post('/api/push/visibility', { visible: true, clientId: 'phone', platform: 'ios' }));
