@@ -45,19 +45,29 @@ priv fn preview_admit(req: http.Request, fields: http.ClientHeaders, config: Acc
     .Proceed
 }
 
+// Number.parseInt of the first value, so "80x" is 80.
+priv fn preview_port(req: http.Request) -> u64 {
+    let given = file_asked(req, "port")
+    let text = if given.is_empty() { "" } else { given[0].trim() }
+    if text.starts_with("+") { text = text[1..text.len()].clone() }
+    let port: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < 48 || c > 57 || port > 65535 { break }
+        port = port * 10 + (c - 48).to_u64()
+    }
+    if port > 65535 { 0 } else { port }
+}
+
 priv fn preview_upgrade(req: http.Request, id: u64, browser: u64, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     config: Access, tunnels: std.sync.Mutex<PreviewTunnels>) -> http.Outcome
     needs { std.sys.Clock, std.sys.Fs, PreviewIO, occapabilities.Idna, ocpairing.Native, std.os.Libc } {
-    let query = parameters(req) ?? return .Reply(problem(400,"Invalid port"))
-    let port: u64 = 0
-    for (name,value) in query {
-        if name == "port" { port = std.num.parse_u64(value) ?? 0 }
-    }
-    if port == 0 || port > 65535 { return .Reply(problem(400,"Invalid port")) }
+    let port = preview_port(req)
+    if port == 0 { return .Reply(ws_plain(400,"Invalid port")) }
     let result = upgrade(req,id)
     if !(result is .Upgrade) { return move result }
     if tunnels.with({ mut t => t.waiting.len()+t.live.len() >= 64 }) {
-        return .Reply(problem(503,"Too many tunnel connections"))
+        return .Reply(ws_plain(503,"Too many tunnel connections"))
     }
     if node_preview_away(req) {
         match node_preview_tunnel(req,port.to_u16(),config,pages) {
@@ -72,10 +82,10 @@ priv fn preview_upgrade(req: http.Request, id: u64, browser: u64, pages: std.syn
     if preview_list(pages,config) is .Some(rows) {
         for row in rows { if row.port == port { allowed = true; break } }
     }
-    if !allowed { return .Reply(problem(403,"That port is not an available dev server")) }
+    if !allowed { return .Reply(ws_plain(403,"That port is not an available dev server")) }
     tunnels.with { mut t =>
         t.waiting.insert(id,PreviewTicket { browser, port: port.to_u16(), expires: std.sys.Clock.now()+5000000000 })
-        if node_preview_paired(req,config) { t.hubs.insert(id,(req.header("authorization") ?? "").clone()) }
+        if hub(req,config).is_some() { t.hubs.insert(id,(req.header("authorization") ?? "").clone()) }
     }
     move result
 }

@@ -1,0 +1,275 @@
+namespace ocext
+
+priv fn url_group(kind: str) -> str {
+    match kind {
+        "key-number" => r"[A-Za-z][A-Za-z0-9_]{0,31}-\d{1,16}",
+        "number" => r"\d{1,16}",
+        "short-code" => "[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+        _ => "",
+    }
+}
+
+pub fn identifier_pattern(kind: str) -> str {
+    let out = "^${url_group(kind)}"
+    out.push(r"$")
+    out
+}
+
+// The address template of a manifest as the pattern a client matches links with.
+pub fn url_pattern(template: str, kind: str) -> Option<std.json.Value> {
+    let group = url_group(kind)
+    if !template.starts_with("/") || occonfig.js_length(template) > 256 || group.is_empty() { return .None }
+    let query = template.find("?") ?? template.len()
+    let path = template[0..query].clone()
+    let source = "^"
+    let ids: u64 = 0
+    let many: u64 = 0
+    if path != "/" {
+        for part in path[1..path.len()].clone().split("/") {
+            source.push("/")
+            if part == "{id}" {
+                ids += 1
+                source.push("($group)")
+            } else if part == "{segment}" { source.push("[^/]{1,256}") }
+            else if part == "{segments+}" {
+                many += 1
+                source.push("[^/]{1,256}(?:/[^/]{1,256}){0,19}")
+            } else {
+                if part.is_empty() || part == "." || part == ".." || !worded(part, "._~-") { return .None }
+                source.push(part.replace(".", "\\."))
+            }
+        }
+    }
+    if many > 1 { return .None }
+    let out = std.json.object()
+    if query == template.len() {
+        if ids != 1 { return .None }
+        source.push(r"(?:/|$)")
+        out.push("path", .Str(source))
+        return .Some(out.finish())
+    }
+    let tail = template[query + 1..template.len()].clone()
+    if ids != 0 || !tail.ends_with("={id}") { return .None }
+    let name = tail[0..tail.len() - 5].clone()
+    if name.is_empty() || name.len() > 64 || !worded(name, "_.-") { return .None }
+    source.push(if path == "/" { r"/$" } else { r"(?:/|$)" })
+    out.push("path", .Str(source))
+    out.push("query", one("name", .Str(name)))
+    .Some(out.finish())
+}
+
+priv fn url_patterns(urls: std.json.Value) -> Option<std.json.Value> {
+    let rows: Vec<std.json.Value> = []
+    for template in strings(field(urls, "item")) { rows.push(url_pattern(template, text(urls, "identifier"))?) }
+    .Some(list(rows))
+}
+
+pub fn public_links(links: std.json.Value) -> Option<std.json.Value> {
+    let out = std.json.object()
+    out.push("action", field(links, "action"))
+    out.push("keys", string_list(strings(field(field(links, "identifier"), "keys"))))
+    let urls = field(links, "urls")
+    if !urls.is_object() {
+        out.push("urls", .Null)
+        return .Some(out.finish())
+    }
+    let row = std.json.object()
+    row.push("origin", field(urls, "origin"))
+    row.push("identifierPattern", .Str(identifier_pattern(text(urls, "identifier"))))
+    row.push("patterns", url_patterns(urls)?)
+    let plain: std.json.Value = .Null
+    if !text(urls, "origin").contains("*") {
+        for template in strings(field(urls, "item")) { if plain.is_null() && !template.contains("{segment") { plain = .Str(template.clone()) } }
+    }
+    row.push("itemTemplate", plain)
+    out.push("urls", row.finish())
+    .Some(out.finish())
+}
+
+pub fn public_widgets(widgets: std.json.Value) -> Option<std.json.Value> {
+    let rows: Vec<std.json.Value> = []
+    for widget in items(widgets) {
+        let out = std.json.object()
+        for key in ["name", "description", "args"] { out.push(key, field(widget, key)) }
+        let urls = field(field(widget, "triggers"), "urls")
+        if urls.is_object() {
+            let row = std.json.object()
+            row.push("origin", field(urls, "origin"))
+            row.push("identifierPattern", .Str(identifier_pattern(text(urls, "identifier"))))
+            row.push("patterns", url_patterns(urls)?)
+            out.push("urls", row.finish())
+        } else { out.push("urls", .Null) }
+        out.push("widget", field(widget, "widget"))
+        out.push("content", .Bool(has(widget, "content")))
+        rows.push(out.finish())
+    }
+    .Some(list(rows))
+}
+
+pub fn public_integration(integration: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("name", field(integration, "name"))
+    out.push("description", field(integration, "description"))
+    let auth = if field(integration, "host").is_object() { "host" } else if field(integration, "oauth").is_object() { "oauth" } else { "token" }
+    out.push("auth", .Str(auth.clone()))
+    if integration_api(integration) is .Some(api) { if !api.origin.is_empty() { out.push("apiOrigin", .Str(api.origin.clone())) } }
+    let token = field(integration, "token")
+    if auth == "token" && token.is_object() {
+        let row = std.json.object()
+        row.push("scheme", if has(token, "scheme") { field(token, "scheme") } else { .Str("raw") })
+        if !text(token, "usernameLabel").is_empty() { row.push("usernameLabel", field(token, "usernameLabel")) }
+        out.push("token", row.finish())
+    }
+    if field(integration, "settings").len() > 0 {
+        let rows: Vec<std.json.Value> = []
+        for entry in items(field(integration, "settings")) {
+            let row = std.json.object()
+            row.push("id", field(entry, "id"))
+            row.push("label", field(entry, "label"))
+            if is_true(entry, "secret") { row.push("secret", .Bool(true)) }
+            rows.push(row.finish())
+        }
+        out.push("settings", list(rows))
+    }
+    out.finish()
+}
+
+priv fn public_token(token: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("scheme", field(token, "scheme"))
+    out.push("username", .Bool(is_true(token, "username")))
+    out.push("scopes", string_list(strings(field(token, "scopes"))))
+    if !text(token, "createPath").is_empty() { out.push("createPath", field(token, "createPath")) }
+    out.finish()
+}
+
+priv fn public_notifications(v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("label", field(v, "label"))
+    out.push("instances", field(v, "instances"))
+    out.push("token", public_token(field(v, "token")))
+    out.finish()
+}
+
+priv fn public_tracker(v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("label", field(v, "label"))
+    out.push("instances", field(v, "instances"))
+    let auth = field(v, "auth")
+    let methods: Vec<str> = []
+    for key in ["oauth", "token"] { if field(auth, key).is_object() { methods.push(key.clone()) } }
+    out.push("authMethods", string_list(methods))
+    if field(auth, "token").is_object() { out.push("token", public_token(field(auth, "token"))) }
+    if field(auth, "oauth").is_object() { out.push("oauth", one("scopes", string_list(strings(field(field(auth, "oauth"), "scopes"))))) }
+    if field(auth, "login").is_object() { out.push("login", one("hint", field(field(auth, "login"), "hint"))) }
+    out.finish()
+}
+
+priv fn public_service(service: std.json.Value, allowed: bool, bindings: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("runtime", field(service, "runtime"))
+    out.push("granted", .Bool(allowed))
+    let permissions = field(service, "permissions")
+    let part = std.json.object()
+    let sockets: Vec<str> = []
+    for binding in items(field(permissions, "sockets")) { sockets.push(text(binding, "id")) }
+    if !sockets.is_empty() { part.push("sockets", string_list(sockets)) }
+    if field(permissions, "exec").len() > 0 { part.push("exec", field(permissions, "exec")) }
+    let asked = part.finish()
+    if asked.len() > 0 { out.push("permissions", asked) }
+    if bindings.len() > 0 { out.push("socketBindings", bindings) }
+    if field(service, "provides").len() > 0 { out.push("provides", field(service, "provides")) }
+    for key in ["surface", "keepRunning"] { if occonfig.truthy(field(service, key)) { out.push(key, .Bool(true)) } }
+    if field(service, "schedule").is_array() { out.push("schedule", field(service, "schedule")) }
+    out.finish()
+}
+
+pub fn attach_mode(attach: std.json.Value) -> str {
+    if attach.as_bool() == .Some(true) || attach.as_str() == .Some("panel") { return "panel" }
+    if attach.as_str() == .Some("dialog") { return "dialog" }
+    text(attach, "mode")
+}
+
+priv fn public_waits(waits: std.json.Value) -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for wait in items(waits) {
+        let out = std.json.object()
+        for key in ["id", "title", "description"] { out.push(key, field(wait, key)) }
+        out.push("params", section(wait, "params"))
+        out.push("interval", if has(wait, "interval") { field(wait, "interval") } else { std.json.Value.from_u64(30000) })
+        rows.push(out.finish())
+    }
+    list(rows)
+}
+
+priv fn copy_fields(guest: std.json.Value, mut out: std.json.ObjectBuilder, keys: Vec<str>) {
+    for key in keys { if has(guest, key) { out.push(key, field(guest, key)) } }
+}
+
+// A row of GET /api/guests. `note` says what the extension still needs, `tool_links` its saved addresses for tool cards.
+pub fn public_guest(guest: std.json.Value, note: str = "", tool_links: std.json.Value = .Null) -> std.json.Value {
+    let out = std.json.object()
+    for key in ["id", "name", "icon", "source", "path"] { out.push(key, field(guest, key)) }
+    out.push("enabled", .Bool(enabled(guest)))
+    if is_true(guest, "notifyEnabled") { out.push("notifyEnabled", .Bool(true)) }
+    for key in ["enterpriseBlocked", "folders"] { if filled_list(guest, key) { out.push(key, field(guest, key)) } }
+    copy_fields(guest, mut out, ["entry", "entryDock", "entrySize", "entryMobile", "backgroundEntry", "version"])
+    if (field(guest, "revision").as_u64() ?? 0) > 0 { out.push("revision", field(guest, "revision")) }
+    let origin = field(guest, "gitOrigin")
+    if text(guest, "source") == "git" && origin.is_object() {
+        let row = std.json.object()
+        row.push("url", field(origin, "url"))
+        if !text(origin, "ref").is_empty() { row.push("ref", field(origin, "ref")) }
+        out.push("origin", row.finish())
+    }
+    if !text(field(guest, "update"), "version").is_empty() { out.push("update", one("version", field(field(guest, "update"), "version"))) }
+    copy_fields(guest, mut out, ["pageEntry", "pageTitle", "pageMobile", "statusEntry", "statusSource", "statusTitle", "statusHeight", "statusDefaultExpanded", "statusRequiresProject"])
+    let attach = attach_mode(field(guest, "attach"))
+    if !attach.is_empty() { out.push("attach", .Str(attach.clone())) }
+    if attach == "dialog" && has(guest, "attachEntry") { out.push("attachEntry", field(guest, "attachEntry")) }
+    copy_fields(guest, mut out, ["settings"])
+    if has(guest, "integration") { out.push("integration", public_integration(field(guest, "integration"))) }
+    for key in ["filesystem", "origins", "urlSchemes", "actions", "commands", "blocks", "fileEditors", "tools"] { if filled_list(guest, key) { out.push(key, field(guest, key)) } }
+    copy_fields(guest, mut out, ["toolAccents"])
+    if tool_links.is_object() && tool_links.len() > 0 { out.push("toolLinkSettings", tool_links) }
+    copy_fields(guest, mut out, ["providerLogos", "iconPacks"])
+    let have = granted(guest)
+    let capabilities = std.json.object()
+    capabilities.push("requested", string_list(requested(guest)))
+    capabilities.push("granted", string_list(have))
+    out.push("capabilities", capabilities.finish())
+    if has(guest, "storageId") && approved(guest) { out.push("storageId", field(guest, "storageId")) }
+    if field(guest, "service").is_object() { out.push("service", public_service(field(guest, "service"), have.contains("service"), field(guest, "socketBindings"))) }
+    roles(guest, mut out)
+    if !note.is_empty() { out.push("needsConfiguration", .Str(note.clone())) }
+    out.finish()
+}
+
+priv fn roles(guest: std.json.Value, mut out: std.json.ObjectBuilder) {
+    let forge = field(guest, "sourceControl")
+    if forge.is_object() {
+        let row = std.json.object()
+        row.push("label", field(forge, "label"))
+        row.push("defaultInstances", field(field(forge, "instances"), "defaultInstances"))
+        row.push("custom", field(field(forge, "instances"), "custom"))
+        out.push("sourceControl", row.finish())
+    }
+    let events = field(guest, "sessionEvents")
+    if events.is_object() {
+        let row = std.json.object()
+        row.push("events", field(events, "events"))
+        row.push("content", .Bool(is_true(events, "content")))
+        out.push("sessionEvents", row.finish())
+    }
+    if has(guest, "waits") { out.push("waits", public_waits(field(guest, "waits"))) }
+    if has(guest, "notifications") { out.push("notifications", public_notifications(field(guest, "notifications"))) }
+    if has(guest, "tracker") { out.push("tracker", public_tracker(field(guest, "tracker"))) }
+    if has(guest, "quota") { out.push("quota", one("providers", field(field(guest, "quota"), "providers"))) }
+    if has(guest, "sessionControl") { out.push("sessionControl", one("content", .Bool(is_true(field(guest, "sessionControl"), "content")))) }
+    for key in ["instructions", "marks", "skills", "opencodePlugin"] { if declared(guest, key) { out.push(key, .Bool(true)) } }
+    let options = field(field(guest, "opencodePlugin"), "options")
+    if options.len() > 0 { out.push("opencodePluginOptions", options) }
+    if has(guest, "mentions") { out.push("mentions", one("label", field(field(guest, "mentions"), "label"))) }
+    if has(guest, "links") { if public_links(field(guest, "links")) is .Some(links) { out.push("links", links.clone()) } }
+    if has(guest, "inlineWidgets") { if public_widgets(field(guest, "inlineWidgets")) is .Some(widgets) { out.push("inlineWidgets", widgets.clone()) } }
+}

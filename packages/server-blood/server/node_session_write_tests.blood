@@ -173,7 +173,7 @@ test "the server lets chat writes through its Relay gate and leaves them to a wo
     // An installed server keeps its profile. Compaction waits for a worker there.
     let config = Access { port: 4321, token: "owner", relay_proof: RELAY_TEST_PROOF, root: "", upstream: 0, durable: Durable { home: "/home/test" } }
     provide { ocrepo.Native, tls.Unaudited, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
-        let reg = octerminal.init("")
+        let reg = octerminal.init([])
         defer octerminal.release(move reg)
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()

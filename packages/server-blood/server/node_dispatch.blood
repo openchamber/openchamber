@@ -91,7 +91,7 @@ priv fn node_fault_status(code: str) -> u16 {
     match code { "enterprise_mode" => 403, "node_not_found" => 404, "node_unreachable" => 503, "node_request_body_consumed" => 500, _ => 502 }
 }
 
-priv fn node_fault(code: str, message: str) -> NodeRefusal {
+priv fn node_refused(code: str, message: str) -> NodeRefusal {
     NodeRefusal { status: node_fault_status(code), code: code.clone(), message: message.clone() }
 }
 
@@ -211,9 +211,9 @@ priv fn node_dispatch_now(req: http.Request, meta: http.RequestMeta, config: Acc
         .Away(found) => found.clone(),
     }
     if node_dispatch_refusal(req,path,config) is .Some(r) { return .Some(node_denied(r)) }
-    let away = node_fault("node_unreachable","The machine cannot be reached right now")
+    let away = node_refused("node_unreachable","The machine cannot be reached right now")
     let book = machine_book(config) ?? return .Some(node_denied(away))
-    if machine_named(book.rows,id).is_none() { return .Some(node_denied(node_fault("node_not_found","There is no such machine."))) }
+    if machine_named(book.rows,id).is_none() { return .Some(node_denied(node_refused("node_not_found","There is no such machine."))) }
     let peer = machine_known(pages,book,id) ?? return .Some(node_denied(away))
     .Some(node_dispatch_send(req,meta,path,id,peer,config,pages))
 }
@@ -228,9 +228,9 @@ priv fn node_dispatch_peer(req: http.Request, path: str, id: str, config: Access
     needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if node_dispatch_refusal(req,path,config) is .Some(r) { return .Err(r) }
     let method = http.method_name(req.method())
-    let away = node_fault("node_unreachable","The machine cannot be reached right now.")
+    let away = node_refused("node_unreachable","The machine cannot be reached right now.")
     let book = machine_book(config) ?? return .Err(away)
-    if machine_named(book.rows,id).is_none() { return .Err(node_fault("node_not_found","There is no such machine.")) }
+    if machine_named(book.rows,id).is_none() { return .Err(node_refused("node_not_found","There is no such machine.")) }
     let key = machine_binding(book,id) ?? return .Err(away)
     let held: Option<MachineSample> = pages.with_mutex { mut p => p.machine_live.samples.get_cloned(key) }
     if held is .Some(sample) { if sample.seen.reach is .Refused || sample.seen.reach is .NeedsUpdate { return .Err(away) } }
@@ -240,8 +240,8 @@ priv fn node_dispatch_peer(req: http.Request, path: str, id: str, config: Access
         found = machine_known(pages,book,id)
         if found.is_none() {
             if method == "POST" && (path == "/api/session" || path == "/api/session/") { return .Err(away) }
-            if seen is .Some(view) && view.error_code is .Some(code) { return .Err(node_fault(code,view.error ?? "The machine cannot be reached right now")) }
-            return .Err(node_fault("node_unreachable","The machine cannot be reached right now"))
+            if seen is .Some(view) && view.error_code is .Some(code) { return .Err(node_refused(code,view.error ?? "The machine cannot be reached right now")) }
+            return .Err(node_refused("node_unreachable","The machine cannot be reached right now"))
         }
     }
     let .Some(peer) = found else { return .Err(away) }
@@ -274,11 +274,11 @@ priv fn node_private_peer(config: Access, book: MachineBook, id: str, peer: Mach
         let route = all.at(i) ?? continue
         if node_route_private(route) { routes.push(route) }
     }
-    let refused = node_fault("insecure_route","Sign-in needs an HTTPS, SSH or relay connection to this machine.")
+    let refused = node_refused("insecure_route","Sign-in needs an HTTPS, SSH or relay connection to this machine.")
     if routes.is_empty() { return .Err(refused) }
     let choice = machine_choose(config,routes,[peer.server_id.clone()],peer.token)
     let .Some(way) = choice.way else { return .Err(refused) }
-    if !machine_current(config,book) { return .Err(node_fault("node_unreachable","The machine is unavailable")) }
+    if !machine_current(config,book) { return .Err(node_refused("node_unreachable","The machine is unavailable")) }
     let next = peer.clone()
     next.port = way.port
     next.route = routes[way.index].clone()
@@ -402,7 +402,7 @@ priv fn node_media_type(kind: str) -> bool {
 priv fn node_reply_head(mut reply: NodeReply, mut status: u16, mut headers: http.ClientHeaders, body: bool) -> bool {
     let kind = (headers.get("content-type") ?? "").trim()
     reply.bridged = status == 599 && headers.get("x-openchamber-bridge").is_some()
-    if status >= 300 && status < 400 && status != 304 { reply.fault = .Some(node_fault("node_redirected","The machine answered with a redirect, which is not followed")) }
+    if status >= 300 && status < 400 && status != 304 { reply.fault = .Some(node_refused("node_redirected","The machine answered with a redirect, which is not followed")) }
     let held = reply.bridged || reply.fault.is_some()
     let json = std.text.ascii_lower_str(kind).starts_with("application/json")
     let good = status >= 200 && status < 300
@@ -439,12 +439,12 @@ priv fn node_reply_head(mut reply: NodeReply, mut status: u16, mut headers: http
 priv fn node_reply_body(p: Pages, reply: NodeReply, status: u16, raw: str, config: Access) -> (u16,str) needs { std.sys.Fs, std.os.Libc } {
     if reply.bridged {
         let doc = std.json.Value.parse(raw) ?? .Null
-        let fault = node_fault(field_text(doc,"code"),field_text(doc,"error"))
+        let fault = node_refused(field_text(doc,"code"),field_text(doc,"error"))
         return (fault.status,node_fault_text(fault))
     }
     if reply.fault is .Some(fault) { return (fault.status,node_fault_text(fault)) }
     if raw.len() > 8388608 {
-        let fault = node_fault("node_answer_too_large","The machine sent a larger answer than the hub adapts")
+        let fault = node_refused("node_answer_too_large","The machine sent a larger answer than the hub adapts")
         return (fault.status,node_fault_text(fault))
     }
     let doc = std.json.Value.parse(raw) ?? return (status,raw.clone())
@@ -553,7 +553,7 @@ priv fn node_reply_step(mut p: Pages, move action: http.PipeAction, mut out: Vec
                 return .None
             }
             if held {
-                if reply.fault.is_none() { reply.fault = .Some(node_fault("node_unreachable","The machine cannot be reached right now")) }
+                if reply.fault.is_none() { reply.fault = .Some(node_refused("node_unreachable","The machine cannot be reached right now")) }
                 node_reply_text(mut p,reply,conn,meta,headers,head_only,minor,0,config,mut out)
                 return .None
             }
@@ -581,8 +581,8 @@ priv fn node_reply_step(mut p: Pages, move action: http.PipeAction, mut out: Vec
         }
         .OpenFailed { conn, meta, status, head_only } => {
             let reply = p.node_replies.remove(conn.raw()) ?? return .None
-            reply.fault = .Some(if status == 504 { node_fault("node_timeout","The machine did not answer in time") }
-                else { node_fault("node_unreachable","The machine cannot be reached right now") })
+            reply.fault = .Some(if status == 504 { node_refused("node_timeout","The machine did not answer in time") }
+                else { node_refused("node_unreachable","The machine cannot be reached right now") })
             let headers = http.ClientHeaders.new()
             headers.set("content-type","application/json; charset=utf-8") ?? ()
             node_reply_text(mut p,reply,conn,meta,headers,head_only,reply.minor,1,config,mut out)
@@ -594,7 +594,7 @@ priv fn node_reply_step(mut p: Pages, move action: http.PipeAction, mut out: Vec
 priv fn node_reply_text(mut p: Pages, reply: NodeReply, conn: http.ConnId, meta: http.RequestMeta, move headers: http.ClientHeaders, head_only: bool,
     minor: u8, flight: u64, config: Access, mut out: Vec<http.PipeAction>) needs { std.sys.Fs, std.os.Libc } {
     let (status,text) = if reply.large {
-        let fault = node_fault("node_answer_too_large","The machine sent a larger answer than the hub adapts")
+        let fault = node_refused("node_answer_too_large","The machine sent a larger answer than the hub adapts")
         (fault.status,node_fault_text(fault))
     } else { node_reply_body(p,reply,reply.status,reply.line.to_str() ?? "",config) }
     pages_clear(mut p,conn.raw())

@@ -2,8 +2,6 @@ namespace server
 
 priv const FILE_BODY: u64 = 52428800
 
-priv fn file_change_route(id: u32) -> bool { (id >= 1700 && id <= 1704) || id == 1709 }
-
 // The changes the Files panel makes in a worktree. A clone keeps to the launch folder.
 priv fn checkout_change(req: http.Request) -> bool {
     if req.method() != .Post { return false }
@@ -12,18 +10,6 @@ priv fn checkout_change(req: http.Request) -> bool {
         _ => return false,
     }
     (std.text.from_utf8_slice(req.path()) ?? "") == "/api/fs/$name"
-}
-
-// The root is pinned at launch. Tickets run saves in arrival order: a mutex
-// alone lets a later save pass one that is already waiting.
-priv struct FileWrites {
-    root: Option<ocfiles.Root> = .None,
-    next: u64 = 0,
-    serving: u64 = 0,
-}
-
-priv fn file_writes(config: Access) -> std.sync.Mutex<FileWrites> needs { std.os.Libc } {
-    std.sync.Mutex.new(FileWrites { root: ocfiles.Root.pin(config.root) })
 }
 
 priv fn file_admit(fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict {
@@ -41,56 +27,6 @@ priv fn file_admit(fields: http.ClientHeaders, config: Access, valid: bool) -> h
     .Proceed
 }
 
-priv fn file_mutation(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>) -> http.Response
-    needs { FileClone, FetchNative, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, http.Client } {
-    // Removing a large folder must not hold back saves.
-    if req.route_id == 1704 { return file_checked(req, meta, config, home, pages, writes) }
-    let ticket = writes.with { mut state =>
-        state.next += 1
-        state.next - 1
-    }
-    defer writes.with { mut state => state.serving += 1 }
-    while writes.with({ mut state => state.serving != ticket }) {
-        std.sys.Clock.sleep(std.time.Duration { ns: 1000000 })
-    }
-    file_checked(req, meta, config, home, pages, writes)
-}
-
-// Authority is checked after the wait, right before the change.
-priv fn file_checked(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>) -> http.Response
-    needs { FileClone, FetchNative, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, http.Client } {
-    if !call_live(pages, meta) { return problem(401, "Authentication required") }
-    if !valid_profile(config) { return problem(403, "Profile unavailable") }
-    let pinned = writes.with { mut state => state.root.clone() }
-    let .Some(root) = pinned else { return problem(403, "Directory not authorized") }
-    if !root.current() { return problem(403, "Directory not authorized") }
-    if config.checkout_pin is .Some(pin) { return checkout_save(req, root, pin, home, config, pages) }
-    // Another folder is pinned for this one request.
-    if root.path != config.root { root = ocfiles.Root.pin(config.root) ?? return problem(403, "Directory not authorized") }
-    if req.route_id == 1709 { return file_clone(req, root, home, config) }
-    if req.route_id >= 1703 { return file_change(req, root, config) }
-    file_write(req, root, home, config)
-}
-
-// project_access admitted a worktree of the launch project. The folder must still
-// be the one it saw. Another machine's hub reaches the launch folder alone.
-priv fn checkout_save(req: http.Request, launch: ocfiles.Root, pin: FolderPin, home: str, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let auth = req.header("authorization") ?? ""
-    if auth.starts_with("Bearer oc_client_") && !local_client_token(auth, config, pages) &&
-        device_key(auth, config, relayed(req,config)).is_none() {
-        return problem(401, "Authentication required")
-    }
-    let .Some(root) = ocfiles.Root.pin(config.root) else { return problem(403, "Directory not authorized") }
-    if !checkout_change(req) || config.queue_root != launch.path || worktree_primary(root.path) != launch.path ||
-        folder_pin(root.path) != .Some(pin.clone()) { return problem(403, "Directory not authorized") }
-    if req.route_id >= 1703 { return file_change(req, root, config) }
-    file_write(req, root, home, config)
-}
-
 priv fn file_path(value: str, home: str) -> str {
     let path = value.trim()
     if path.len() >= 2 && ((path.starts_with("\"") && path.ends_with("\"")) || (path.starts_with("'") && path.ends_with("'"))) {
@@ -99,67 +35,4 @@ priv fn file_path(value: str, home: str) -> str {
     if path == "~" { return home.clone() }
     if path.starts_with("~/") { return "$home/${path[2..path.len()]}" }
     path
-}
-
-priv fn file_write(req: http.Request, root: ocfiles.Root, home: str, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
-    let .Some(query) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in query {
-        if key != "directory" { return problem(400, "Invalid query") }
-        if value != root.path { return problem(403, "Directory not authorized") }
-    }
-    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-    if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid JSON") }
-    let path = wire_path(file_path(field_text(body, "path"), home))
-    if path.is_empty() { return problem(400, "Path is required") }
-    if !path_rooted(path) { return problem(400, "Path is outside of active workspace") }
-    if req.route_id == 1702 && (body.get("allowOutsideWorkspace") ?? .Bool(false)) != .Bool(false) {
-        return problem(403, "Outside workspace directory creation requires a grant")
-    }
-    // A worktree lends no access to the chat folders beside it.
-    if req.route_id == 1702 && config.checkout_pin.is_none() && (managed_chat_name(config, path) || managed_chat_root(config, path)) {
-        if !managed_chat_create(config, path) { return problem(403, "Directory not authorized") }
-        return json(200, "{\"success\":true,\"path\":${std.json.encode(path)}}")
-    }
-    if req.route_id == 1702 && req.header("origin") == .Some("openchamber-ui://app") {
-        return problem(403, "Directory not authorized")
-    }
-    try {
-        let done = match req.route_id {
-            1700 => {
-                let text = (body.get("content") ?? .Null).as_str() ?? return problem(400, "Content is required")
-                let named = field_text(body, "encoding")
-                let known = named == "utf-8" || named == "windows-1252" || named == "unknown"
-                ocfiles.write_text(root, path, text, if known { named } else { "" })?
-            }
-            1701 => ocfiles.create(root, path)?,
-            _ => ocfiles.make_directory(root, path)?,
-        }
-        json(200, "{\"success\":true,\"path\":${std.json.encode(done)}}")
-    } catch { error => file_write_error(error, req.route_id) }
-}
-
-priv fn file_write_error(error: ocfiles.SaveError, route: u32) -> http.Response {
-    let failed = if route == 1700 { "Failed to write file" } else if route == 1701 { "Failed to create file" }
-        else { "Failed to create directory" }
-    match error {
-        .Outside => problem(400, "Path is outside of active workspace"),
-        .Denied => problem(403, "Access denied"),
-        .RootChanged => problem(403, "Directory not authorized"),
-        .Exists => json(409, r#"{"error":"File already exists","reason":"already-exists"}"#),
-        .Folder(path) => problem(500, "EISDIR: illegal operation on a directory, open '$path'"),
-        .Unencodable(character) => {
-            let text = std.json.encode("windows-1252 cannot store \"$character\"")
-            json(422, "{\"error\":$text,\"reason\":\"unencodable\",\"encoding\":\"windows-1252\",\"character\":${std.json.encode(character)}}")
-        }
-        .UnknownEncoding => json(422, r#"{"error":"The file is not UTF-8 and its encoding is not recognized","reason":"unknown-encoding"}"#),
-        .EncodingChanged => json(409, r#"{"error":"The file changed to another text encoding since it was read","reason":"encoding-changed"}"#),
-        .File(.Permission) => json(403, r#"{"error":"Access denied","reason":"os-permission"}"#),
-        .File(.LinkLoop) => problem(403, "Access denied"),
-        .File(.InvalidPath) => problem(400, "Invalid path"),
-        .File(.TooLarge) => problem(413, "File too large"),
-        .File(.NotFile) => problem(500, "Specified path is not a file"),
-        .File(.NotDirectory) => problem(500, "ENOTDIR: not a directory"),
-        .File(_) => problem(500, failed),
-        .System(reason) => problem(500, "${reason.name()}: ${reason.message()}"),
-    }
 }

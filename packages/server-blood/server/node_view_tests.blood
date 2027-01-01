@@ -65,7 +65,7 @@ test "a browser request reaches the viewers of its session, and only a capable o
                 view_drivers(p.tool_streams,mut drivers)
                 let mail = std.sync.Shared.new_mutex(Vec.new<(str,str)>())
                 defer mail.release_mutex()
-                provide { BrowserEvents(drivers,mail), BrowserFiles("/p"), BrowserUrl } {
+                provide { BrowserEvents(drivers,mail), BrowserFiles("/p",""), BrowserUrl } {
                     let command = ocbrowser.Command { action: action.clone(), input: std.json.Value.parse(r#"{"url":"http://127.0.0.1:1/"}"#)?, directory: "/p", session: VIEW_SESSION.clone() }
                     let .Ok(ticket) = broker.start(command,0,false) else { assert false; return }
                     let body = "{\"requestId\":\"${ticket.id}\",\"sessionId\":\"ses_second00\",\"action\":\"$action\"}"

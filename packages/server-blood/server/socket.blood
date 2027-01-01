@@ -73,10 +73,16 @@ priv fn read_frames(mut peer: Peer, reg: octerminal.Registry) -> bool needs { st
             .Incomplete => break,
             .Frame { frame, consumed } => {
                 if !frame.masked || !frame.fin { return false }
+                // The old server took no longer message from a terminal client.
+                if peer.client != 0 && frame.payload.len() > 65536 {
+                    http.ws_encode_frame_into(mut peer.tx, true, 8, [3, 241], .None)
+                    peer.closing = true
+                    break
+                }
                 at += consumed
                 match frame.opcode {
                     2 => if peer.client != 0 { octerminal.receive(reg, peer.client, frame.payload) },
-                    1 => if peer.client != 0 { octerminal.receive(reg, peer.client, b"") }
+                    1 => if peer.client != 0 { octerminal.refuse_text(reg, peer.client) }
                         else if peer.deltas.enabled {
                             let body = std.text.from_utf8_slice(frame.payload) ?? ""
                             let frames = peer.deltas.control(body, std.sys.Clock.now())

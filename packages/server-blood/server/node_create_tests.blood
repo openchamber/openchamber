@@ -98,7 +98,7 @@ test "the receiving machine creates only in its own project for a live hub, also
 test "session creation always reaches the worker that knows paired machines" {
     let config = Access { port: 4321, token: "owner", root: "", upstream: 0 }
     provide { ocrepo.Native, tls.Unaudited, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
-        let reg = octerminal.init("")
+        let reg = octerminal.init([])
         defer octerminal.release(move reg)
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()

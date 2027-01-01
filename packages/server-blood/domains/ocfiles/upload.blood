@@ -27,6 +27,7 @@ pub linear struct Upload {
     priv file: std.os.Fd,
     priv size: u64,
     priv replace: bool,
+    priv exact: bool,
 }
 
 priv struct Drop {
@@ -48,12 +49,12 @@ priv fn upload_os(code: i32) -> UploadError {
 // Leaves `dir` at the folder that will hold the file. An upload to a link
 // replaces the file the link names, so the link is resolved first. A link that
 // names nothing counts as the taken name itself.
-priv fn drop_at(root: Root, full: str, mut dir: std.os.DirFd) -> Drop needs { std.os.Libc } fails { std.os.Errno, Error, SaveError } {
-    let found: Option<Target> = try { .Some(walk(root.path, full, mut dir)?) } catch {
+priv fn drop_at(root: Root, full: str, exact: bool, mut dir: std.os.DirFd) -> Drop needs { std.os.Libc } fails { std.os.Errno, Error, SaveError } {
+    let found: Option<Target> = if exact { .None } else { try { .Some(walk(root.path, full, mut dir)?) } catch {
         std.os.Errno { code } => { if code != std.os.ENOENT { fail std.os.Errno { code } }; .None },
         Error.Missing => .None,
         _ => ?,
-    }
+    } }
     if found is .Some(target) {
         return Drop { leaf: target.leaf.clone(), taken: true, folder: std.sys.stat_meta(target.info).kind is .Dir }
     }
@@ -71,29 +72,30 @@ priv fn drop_at(root: Root, full: str, mut dir: std.os.DirFd) -> Drop needs { st
     Drop { leaf: leaf.clone(), taken, folder: false, alias: taken && (std.os.target() is .Windows) }
 }
 
-priv fn begin_at(root: Root, full: str, replace: bool, temp: str) -> Upload
+priv fn begin_at(root: Root, full: str, replace: bool, exact: bool, temp: str) -> Upload
     needs { std.os.Libc } fails { std.os.Errno, Error, SaveError, UploadError }
 {
     if !storable(std.path.file_name(full) ?? "") { fail Error.InvalidPath }
     let dir = rooted(root)?
     errdefer std.os.DirFd.close_quiet(move dir)
-    let spot = drop_at(root, full, mut dir)?
+    let spot = drop_at(root, full, exact, mut dir)?
     if spot.folder { fail UploadError.Folder }
     if spot.taken && !replace { fail UploadError.Exists }
     if spot.alias { fail UploadError.Denied }
     let file = fresh(dir, temp)?
-    Upload { root: root.clone(), path: full.clone(), dir, leaf: spot.leaf.clone(), temp: temp.clone(), file, size: 0, replace }
+    Upload { root: root.clone(), path: full.clone(), dir, leaf: spot.leaf.clone(), temp: temp.clone(), file, size: 0, replace, exact }
 }
 
 /// Opens an upload to the absolute `path`. `nonce` makes the temporary name unique.
-pub fn Upload.begin(root: Root, path: str, replace: bool, nonce: str) -> Upload needs { std.os.Libc } fails { UploadError } {
+/// With `exact` a link at that name is replaced itself and never followed.
+pub fn Upload.begin(root: Root, path: str, replace: bool, nonce: str, exact: bool = false) -> Upload needs { std.os.Libc } fails { UploadError } {
     if !ocdirlock.rooted(path) { fail .Outside }
     let full = request(root.path, path) catch {
         error => { fail (if error == Error.OutsideRoot { UploadError.Outside } else { UploadError.File(error) }) },
     }
     // The root's own parent lies outside the grant.
     if full == root.path { fail .Denied }
-    try { begin_at(root, full, replace, ".upload-$nonce")? } catch {
+    try { begin_at(root, full, replace, exact, ".upload-$nonce")? } catch {
         std.os.Errno { code } => { fail upload_os(code) },
         UploadError.Folder => { fail .Folder },
         UploadError.Exists => { fail .Exists },
@@ -122,7 +124,7 @@ pub fn Upload.write(mut u: Upload, data: [u8]) needs { std.os.Libc } fails { Upl
 }
 
 pub fn Upload.discard(move u: Upload) needs { std.os.Libc } {
-    let Upload { root: _, path: _, dir, leaf: _, temp, file, size: _, replace: _ } = move u
+    let Upload { root: _, path: _, dir, leaf: _, temp, file, size: _, replace: _, exact: _ } = move u
     std.os.close_quiet(move file)
     dir.unlink_at(temp, 0) ?? ()
     dir.close_quiet()
@@ -133,7 +135,7 @@ pub fn Upload.discard(move u: Upload) needs { std.os.Libc } {
 priv fn settled(u: Upload) needs { std.os.Libc } fails { std.os.Errno, Error, SaveError, UploadError } {
     let dir = rooted(u.root)?
     defer std.os.DirFd.close_quiet(move dir)
-    let spot = drop_at(u.root, u.path, mut dir)?
+    let spot = drop_at(u.root, u.path, u.exact, mut dir)?
     if spot.folder { fail UploadError.Folder }
     if spot.alias && u.replace { fail UploadError.Denied }
     let then = u.dir.fstatat(".", 0)?

@@ -73,10 +73,6 @@ priv fn tail(raw:str, requested:f64, discarded:bool) -> (str,bool) {
     (text[start..text.len()].clone(),true)
 }
 
-priv fn summary(state:State,t:Terminal) -> str {
-    "\"sessionId\":${std.json.encode(t.id)},\"cwd\":${std.json.encode(client_dir(state,t.cwd))},\"createdAt\":${t.created},${listing(t)}"
-}
-
 pub fn agent_list(reg:Registry, directory:str) -> Reply {
     if directory.trim().is_empty() {
         return error_reply(400,"terminal.list needs a folder: pass directory, because this call carries no session folder")
@@ -86,8 +82,8 @@ pub fn agent_list(reg:Registry, directory:str) -> Reply {
         let rows:Vec<str> = []
         let path = if state.win { directory.trim() } else { std.path.normalize(directory.trim()) }
         for t in state.terminals.view_of() {
-            if same_directory(state,path,t.cwd) {
-                rows.push("{${summary(state,t)},\"terminalId\":${std.json.encode(t.id)}}")
+            if same_directory(state,path,t.at) {
+                rows.push("{${summary(state,t)},\"createdAt\":${t.created},${listing(t)},\"terminalId\":${std.json.encode(t.id)}}")
             }
         }
         Reply { status:200,body:"{\"terminals\":[${std.text.join(rows,",")}]}" }
@@ -98,7 +94,7 @@ pub fn agent_read(reg:Registry,id:str,requested:f64) -> Reply {
     if id.is_empty() { return error_reply(400,"terminalId is required; terminal.list names them") }
     let (meta,raw,lost,stopped) = reg.inner.with_mutex { mut state =>
         for t in state.terminals.view_of() {
-            if t.id == id { return ("${summary(state,t)},${outcome(t)}",t.history.clone(),t.discarded,state.stopped) }
+            if t.id == id { return ("${summary(state,t)},${outcome(t)},\"createdAt\":${t.created},${listing(t)}",t.history.clone(),t.discarded,state.stopped) }
         }
         ("","",false,state.stopped)
     }

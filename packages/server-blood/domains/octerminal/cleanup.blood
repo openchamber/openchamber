@@ -159,5 +159,9 @@ priv fn stop_all(move terminals: Vec<Terminal>) needs { pty.PtySys, std.os.Libc,
         if force || !jobs { break }
         std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
     }
-    terminals.drain_with { move t => terminate(move t) }
+    terminals.drain_with { move t =>
+        let sid: u32 = if t.child is .Some(child) { child.process_id().raw() } else { 0 }
+        terminate(move t)
+        cleanup_jobs(sid)
+    }
 }

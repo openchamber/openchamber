@@ -125,6 +125,7 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.post("/api/openchamber/received-pages/page_one/answer").body_json("{}"),            http.TestReq.post("/api/git/worktrees/validate?directory=$root").body_json(r#"{"ensureRemoteName":"other"}"#),
             http.TestReq.post("/api/git/managed-ssh-credentials").body_json("{}"),
             http.TestReq.post("/api/git/push?directory=$root").body_json("{}"),
+            http.TestReq.post("/api/browser-control/claim").body_json("{}"),
         ]
         let closed: Vec<http.TestReq> = [
             http.TestReq.get("/api/source-control/github/auth/accounts"),
