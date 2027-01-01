@@ -1,0 +1,60 @@
+namespace server
+
+// What the service of an extension asks of its Git host or tracker: the old outbound-handles.ts.
+// The service holds a one-time word. The sign-in is added here, and the service never sees it.
+priv const FORGE_OUTBOUND: u32 = 5
+priv const TRACKER_OUTBOUND: u32 = 6
+
+priv fn forge_outbound_route(id: u32) -> bool { id == FORGE_OUTBOUND || id == TRACKER_OUTBOUND }
+
+priv fn forge_grant(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str, tracker: bool) -> Option<ForgeGrant> {
+    pages.with_mutex { mut p => if p.forge.grants.lookup(bearer) is .Some(row) { if row.tracker == tracker { .Some(row) } else { .None } } else { .None } }
+}
+priv fn forge_outbound_refusal(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str, tracker: bool) -> Option<http.Response> needs { std.sys.Clock } {
+    let .Some(row) = forge_grant(pages, bearer, tracker) else { return .Some(ext_call_text(403, ext_call_error(403, "HANDLE_UNKNOWN", "This handle is not valid; it ends with the call it was given for"), true)) }
+    if row.end <= machine_time() {
+        pages.with_mutex { mut p => let _ = p.forge.grants.remove(bearer) }
+        return .Some(ext_call_text(403, ext_call_error(403, "HANDLE_EXPIRED", "The call this handle was given for has ended"), true))
+    }
+    .None
+}
+// Notes what came of one request, for the rules about writes and refused sign-ins.
+priv fn forge_sent(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str, at: u64, method: str, status: u16) {
+    pages.with_mutex { mut p => if p.forge.grants.lookup(bearer) is .Some(row) {
+        if at < row.sent.len() { let _ = row.sent.replace(at, (method.clone(), status)) ?? ("", 0) } else { row.sent.push((method.clone(), status)) }
+        p.forge.grants.insert(bearer.clone(), row)
+    } }
+}
+priv fn forge_outbound(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bearer: str, tracker: bool, body: std.json.Value) -> http.Response needs { FetchNative, std.sys.Clock } {
+    if forge_outbound_refusal(pages, bearer, tracker) is .Some(reply) { return reply }
+    let .Some(grant) = forge_grant(pages, bearer, tracker) else { return ext_call_text(500, ext_call_error(500, "HOST_FAILED", "OpenChamber could not handle the request")) }
+    if !ext_outbound_request(body) { return ext_call_text(400, ext_call_error(400, "BAD_REQUEST", "The forge request is malformed")) }
+    let method = ocext.text(body, "method")
+    if !grant.methods.contains(method) { return ext_call_text(403, ext_call_error(403, "METHOD_NOT_ALLOWED", "This call may not send $method to the forge")) }
+    let .Some(url) = ocextauth.join_guest_request_url(grant.origin, ocext.text(body, "path"), ocext.field(body, "query")) else { return ext_call_text(403, ext_call_error(403, "OFF_ORIGIN", "Forge requests must stay on the instance")) }
+    let headers: Vec<(str, str)> = []
+    let given = ocext.field(body, "headers")
+    for name in occonfig.names(given) { if !name.eq_ignore_ascii_case(grant.header) { headers.push((name.clone(), ocext.text(given, name))) } }
+    if !grant.header.is_empty() { headers.push((grant.header.clone(), grant.value.clone())) }
+    let sent: Option<Vec<u8>> = if method == "GET" || !occonfig.has(body, "body") { .None } else { .Some(ext_bytes(ocext.text(body, "body"))) }
+    let at = grant.sent.len()
+    forge_sent(pages, bearer, at, method, 0)
+    let now = machine_time()
+    let left = if grant.end > now { grant.end - now } else { 1 }
+    let said = ext_fetch(ExtFetch { url, method: method.clone(), headers, body: sent, timeout_ms: std.num.min(20000, left), limit: 8000000 }, || false)
+    let got = match said {
+        .Ok(got) => got.clone(),
+        .Err(why) => return ext_call_text(502, if why == "too-large" { ext_call_error(502, "RESPONSE_TOO_LARGE", "The forge answered with more than 8000000 bytes") } else { ext_call_error(502, "FORGE_UNREACHABLE", "The forge did not answer") }),
+    }
+    forge_sent(pages, bearer, at, method, got.status)
+    let relayed = std.json.object().finish()
+    for (name, value) in got.headers {
+        let low = std.text.ascii_lower_str(name)
+        if "content-type link etag x-total-count x-total retry-after".split(" ").contains(low) || low.starts_with("x-ratelimit-") { relayed = ocext.assign(relayed, low, .Str(value.clone())) }
+    }
+    let out = std.json.object()
+    out.push("status", std.json.Value.from_u64(got.status.to_u64()))
+    out.push("headers", relayed)
+    out.push("body", .Str(std.text.from_utf8_lossy(got.body.view_of())))
+    ext_call_text(200, out.finish())
+}

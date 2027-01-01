@@ -18,7 +18,7 @@ priv fn passkey_status(req: http.Request, config: Access) -> http.Response
 
 priv fn reset_streams(browser: u64, peers: std.sync.Mutex<Vec<Peer>>, events: std.sync.Mutex<Vec<Events>>,
     reg: octerminal.Registry, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { std.sys.Net, SpaceIO, SherpaCancellation } {
+    needs { std.sys.Net, SpaceIO } {
     peers.with { mut list =>
         let old = std.mem.replace(mut list, Vec.new_linear<Peer>())
         old.drain_with { move peer =>

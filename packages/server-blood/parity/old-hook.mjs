@@ -53,5 +53,6 @@ const server = createServer(async (req, res) => {
   seen.length = 0;
   send([...out].map((item) => JSON.parse(item)));
 });
-server.listen(Number(process.env.PARITY_HOOK_PORT), '127.0.0.1');
+// A process the server forks loads this file too.
+if (!process.send) server.listen(Number(process.env.PARITY_HOOK_PORT), '127.0.0.1');
 server.unref();

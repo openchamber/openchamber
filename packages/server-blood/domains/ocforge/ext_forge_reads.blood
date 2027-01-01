@@ -1,0 +1,237 @@
+namespace ocforge
+
+// Reads on an extension Git host, as provider-routes.ts asks for them.
+
+// The trusted read context when only its fields reached this call.
+priv fn xf_context_of(session: Session, directory: str, remote: str) -> std.json.Value needs { Host } {
+    let repository_id = ""
+    let revision: u64 = 0
+    let repo = Host.repository(directory.clone()) catch { Fail { .. } => .Null }
+    if repo.is_object() {
+        let id = g(repo, "repositoryId")
+        if is_text(id) && !text(id).is_empty() { repository_id = text(id) }
+    }
+    let read = binding_read(directory.clone()) catch { Fail { .. } => .Null }
+    if read.is_object() {
+        revision = count(read, "revision")
+        let id = g(g(read, "repository"), "repositoryId")
+        if is_text(id) && !text(id).is_empty() { repository_id = text(id) }
+    }
+    obj([("directory", s(directory)), ("repositoryId", s(repository_id)), ("provider", s(session.provider)), ("instance", s(session.instance)),
+        ("accountId", s(session.account)), ("bindingRevision", n(revision)), ("primaryRemote", s(remote))])
+}
+priv fn xf_mutation_context(context: Context) -> std.json.Value {
+    obj([("directory", s(context.directory)), ("repositoryId", s(context.repository)), ("provider", s(context.provider)), ("instance", s(context.instance)),
+        ("accountId", s(context.account)), ("bindingRevision", n(context.revision)), ("primaryRemote", s(context.remote)),
+        ("idempotencyKey", s(context.key)), ("target", context.target.clone())])
+}
+priv fn xf_check_revision(desc: std.json.Value, revision: str) fails { Fail } {
+    if revision.is_empty() { return }
+    let label = t(desc, "label")
+    if !truthy(g(g(desc, "capabilities"), "revisions")) {
+        fail xf_refused_input("INVALID_SOURCE_CONTROL_READ_CONTEXT", "$label does not read change request revisions")
+    }
+    if revision.len() != 40 || !all_hex(lower(revision)) {
+        fail xf_refused_input("INVALID_SOURCE_CONTROL_READ_CONTEXT", "revision must be a commit SHA")
+    }
+}
+priv fn xf_listing_input(session: Session, directory: str, remote: str, ask: Listing, context: std.json.Value) -> std.json.Value {
+    let rows: Vec<(str, std.json.Value)> = [("directory", s(directory)), ("page", n(ask.page))]
+    if !ask.query.is_empty() { rows.push(("query", s(ask.query))) }
+    rows.push(("state", s(ask.state)))
+    rows.push(("people", s(ask.people)))
+    if !ask.labels.is_empty() { rows.push(("labels", texts(ask.labels.clone()))) }
+    rows.push(("context", context.clone()))
+    rows.push(("remote", s(remote)))
+    let _ = session
+    obj(rows)
+}
+
+pub fn ext_forge_status(session: Session, directory: str, branch: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let provider = session.provider.clone()
+    let desc = xf_guest(provider.clone())?
+    let context = xf_context_of(session.clone(), directory.clone(), remote.clone())
+    let input = obj([("context", context), ("directory", s(directory)), ("branch", s(branch)), ("remote", s(remote)), ("force", b(false))])
+    let answer = xf_forward_as_desc(desc.clone(), provider.clone(), session.clone(), "changeRequestStatus", input)?
+    let status = answer.data
+    let label = t(desc, "label")
+    if t(g(status, "identity"), "provider") != t(desc, "id") || t(g(status, "identity"), "instance") != session.instance {
+        fail xf_malformed(label, "a status for another provider or instance", answer.outbound)
+    }
+    status
+}
+pub fn ext_forge_pulls(session: Session, directory: str, remote: str, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    let context = xf_context_of(session.clone(), directory.clone(), remote.clone())
+    let input = xf_listing_input(session.clone(), directory, remote, ask, context)
+    xf_forward_as(session.provider.clone(), session, "listChangeRequests", input)?.data
+}
+pub fn ext_forge_issues(session: Session, directory: str, remote: str, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
+    let context = xf_context_of(session.clone(), directory.clone(), remote.clone())
+    let input = xf_listing_input(session.clone(), directory, remote, ask, context)
+    xf_forward_as(session.provider.clone(), session, "listIssues", input)?.data
+}
+pub fn ext_forge_context(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let provider = session.provider.clone()
+    let desc = xf_guest(provider.clone())?
+    xf_check_revision(desc.clone(), ask.revision.clone())?
+    let rows: Vec<(str, std.json.Value)> = [
+        ("directory", s(context.directory)), ("number", n(ask.number)),
+        ("includeDiff", b(ask.diff)), ("includeCIDetails", b(ask.checks)), ("includeTimeline", b(ask.timeline)), ("includeReferences", b(ask.references)),
+    ]
+    if !gone(ask.project) { rows.push(("project", ask.project.clone())) }
+    rows.push(("context", Context.json(context.clone())))
+    rows.push(("remote", s(context.remote)))
+    if !ask.revision.is_empty() { rows.push(("revision", s(ask.revision))) }
+    xf_forward_as_desc(desc, provider, session, "changeRequestContext", obj(rows))?.data
+}
+pub fn ext_forge_issue_read(session: Session, context: Context, number: u64, project: std.json.Value, links: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let rows: Vec<(str, std.json.Value)> = [("directory", s(context.directory)), ("number", n(number))]
+    if !gone(project) { rows.push(("project", project.clone())) }
+    rows.push(("context", Context.json(context.clone())))
+    rows.push(("remote", s(context.remote)))
+    rows.push(("includeReferences", b(links)))
+    xf_forward_as(session.provider.clone(), session, "getIssue", obj(rows))?.data
+}
+pub fn ext_forge_issue_comments(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let rows: Vec<(str, std.json.Value)> = [("directory", s(context.directory)), ("number", n(number))]
+    if !gone(project) { rows.push(("project", project.clone())) }
+    rows.push(("context", Context.json(context.clone())))
+    rows.push(("remote", s(context.remote)))
+    rows.push(("includeReferences", b(false)))
+    xf_forward_as(session.provider.clone(), session, "issueComments", obj(rows))?.data
+}
+pub fn ext_forge_upstream(session: Session, directory: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let context = xf_context_of(session.clone(), directory.clone(), remote.clone())
+    let input = obj([("directory", s(directory)), ("context", context), ("remote", s(remote))])
+    xf_forward_as(session.provider.clone(), session, "projectUpstream", input)?.data
+}
+pub fn ext_forge_branches(session: Session, directory: str, project: std.json.Value, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let context = xf_context_of(session.clone(), directory.clone(), remote.clone())
+    let rows: Vec<(str, std.json.Value)> = [("directory", s(directory))]
+    if !gone(project) { rows.push(("project", project.clone())) }
+    rows.push(("context", context))
+    rows.push(("remote", s(remote)))
+    xf_forward_as(session.provider.clone(), session, "projectBranches", obj(rows))?.data
+}
+pub fn ext_forge_label_list(session: Session, directory: str, project: std.json.Value, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let context = xf_context_of(session.clone(), directory.clone(), remote.clone())
+    let rows: Vec<(str, std.json.Value)> = [("directory", s(directory))]
+    if !gone(project) { rows.push(("project", project.clone())) }
+    rows.push(("context", context))
+    rows.push(("remote", s(remote)))
+    xf_forward_as(session.provider.clone(), session, "listLabels", obj(rows))?.data
+}
+pub fn ext_forge_people(session: Session, directory: str, project: std.json.Value, remote: str, role: str) -> std.json.Value needs { Host } fails { Fail } {
+    let context = xf_context_of(session.clone(), directory.clone(), remote.clone())
+    let rows: Vec<(str, std.json.Value)> = [("directory", s(directory))]
+    if !gone(project) { rows.push(("project", project.clone())) }
+    rows.push(("context", context))
+    rows.push(("remote", s(remote)))
+    if one_of(role, ["assignee", "reviewer"]) { rows.push(("role", s(role))) }
+    xf_forward_as(session.provider.clone(), session, "listReviewerCandidates", obj(rows))?.data
+}
+priv fn xf_thread_id(x: str) -> bool {
+    if x.len() < 1 || x.len() > 200 { return false }
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        let word = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+        let mark = c == ':' || c == '_' || c == '.' || c == '=' || c == '-'
+        if !word && !mark { return false }
+    }
+    true
+}
+pub fn ext_forge_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let provider = session.provider.clone()
+    let desc = xf_guest(provider.clone())?
+    let input = obj([("directory", s(context.directory)), ("context", Context.json(context.clone())), ("remote", s(context.remote)), ("project", project.clone()), ("number", n(number))])
+    let answer = xf_forward_as_desc(desc.clone(), provider, session, "reviewState", input)?
+    let data = answer.data
+    let threads = g(g(desc, "capabilities"), "reviewThreads")
+    let reply = flag(threads, "reply")
+    let resolve = flag(threads, "resolve")
+    let out_threads: Vec<std.json.Value> = []
+    for thread in arr(g(data, "threads")) {
+        let writable = xf_thread_id(t(thread, "id"))
+        let can_reply = writable && reply && flag(thread, "canReply")
+        let can_resolve = writable && resolve && flag(thread, "canResolve")
+        let rows: Vec<(str, std.json.Value)> = [("id", g(thread, "id")), ("path", g(thread, "path")), ("side", g(thread, "side")), ("line", g(thread, "line")), ("startLine", g(thread, "startLine")), ("resolved", g(thread, "resolved"))]
+        if has(thread, "outdated") { rows.push(("outdated", g(thread, "outdated"))) }
+        rows.push(("canReply", b(can_reply)))
+        rows.push(("canResolve", b(can_resolve)))
+        rows.push(("comments", g(thread, "comments")))
+        out_threads.push(obj(rows))
+    }
+    obj([("connected", g(data, "connected")), ("viewerIsAuthor", g(data, "viewerIsAuthor")), ("headSha", g(data, "headSha")), ("draft", g(data, "draft")), ("threads", list(out_threads)), ("truncated", g(data, "truncated"))])
+}
+priv fn xf_source_repo(project: std.json.Value) -> std.json.Value {
+    if gone(project) { return .Null }
+    if !project.is_object() { return project.clone() }
+    if has(project, "repo") { return obj([("owner", g(project, "owner")), ("repo", g(project, "repo"))]) }
+    if has(project, "name") { return obj([("owner", g(project, "owner")), ("repo", g(project, "name"))]) }
+    project.clone()
+}
+pub fn ext_forge_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str = "") -> std.json.Value needs { Host } fails { Fail } {
+    let provider = session.provider.clone()
+    let desc = xf_guest(provider.clone())?
+    xf_check_revision(desc.clone(), revision.clone())?
+    let rows: Vec<(str, std.json.Value)> = [("directory", s(context.directory)), ("remote", s(context.remote)), ("number", n(number)), ("sourceRepo", xf_source_repo(project))]
+    if context.linked { rows.push(("linked", b(true))) }
+    if !revision.is_empty() { rows.push(("revision", s(revision))) }
+    xf_forward_as_desc(desc, provider, session, "readChangeRequestPatch", obj(rows))?.data
+}
+pub fn ext_forge_file_pair(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } {
+    let provider = session.provider.clone()
+    let desc = xf_guest(provider.clone())?
+    xf_check_revision(desc.clone(), ask.revision.clone())?
+    let rows: Vec<(str, std.json.Value)> = [("directory", s(context.directory)), ("remote", s(context.remote)), ("number", n(ask.number)), ("sourceRepo", xf_source_repo(ask.project)), ("path", s(ask.path))]
+    if !ask.previous.is_empty() { rows.push(("previousPath", s(ask.previous))) }
+    if !ask.status.is_empty() { rows.push(("status", s(ask.status))) }
+    if ask.binary { rows.push(("binary", b(true))) }
+    if context.linked { rows.push(("linked", b(true))) }
+    if !ask.revision.is_empty() { rows.push(("revision", s(ask.revision))) }
+    xf_forward_as_desc(desc, provider, session, "readChangeRequestFile", obj(rows))?.data
+}
+pub fn ext_forge_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let input = obj([("directory", s(context.directory)), ("remote", s(context.remote)), ("number", n(number)), ("context", Context.json(context))])
+    xf_forward_as(session.provider.clone(), session, "readChangeRequestHead", input)?.data
+}
+priv fn xf_source_endpoint_ok(desc: std.json.Value, instance: str, source: std.json.Value) -> bool {
+    let origin = parse_url(instance.clone()) ?? return false
+    let endpoint = parse_url(t(source, "endpoint")) ?? return false
+    let loopback_http = origin.protocol == "http:" && flag(g(g(desc, "public"), "instances"), "allowLoopbackHttp")
+    let allowed = endpoint.protocol == "https:" || (loopback_http && endpoint.protocol == "http:")
+    if !allowed || endpoint.origin() != origin.origin() || !endpoint.username.is_empty() || !endpoint.password.is_empty() || !endpoint.search.is_empty() || !endpoint.hash.is_empty() {
+        return false
+    }
+    let path = unescape(endpoint.path) ?? return false
+    if path.starts_with("/") { path = tail(path, 1) }
+    if path.ends_with(".git") { path = cut(path, 0, path.len() - 4) }
+    let project = g(source, "sourceProject")
+    path == "${t(project, "owner")}/${t(project, "name")}"
+}
+pub fn ext_forge_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let provider = session.provider.clone()
+    let desc = xf_guest(provider.clone())?
+    let input = obj([("context", Context.json(context.clone())), ("directory", s(context.directory)), ("remote", s(context.remote)),
+        ("project", project.clone()), ("number", n(number)), ("expectedHeadSha", s(expected.clone()))])
+    let answer = xf_forward_as_desc(desc.clone(), provider.clone(), session.clone(), "resolveChangeRequestSource", input)?
+    let source = answer.data
+    let label = t(desc, "label")
+    let wanted_sha = lower(expected)
+    let source_project = g(source, "sourceProject")
+    let target_project = g(source, "targetProject")
+    let same_repository = t(source_project, "id") == t(target_project, "id")
+    let matches = t(target_project, "id") == t(project, "id") && t(source, "headSha") == wanted_sha &&
+        (t(source, "classification") == "same-repository") == same_repository &&
+        xf_source_endpoint_ok(desc.clone(), session.instance.clone(), source.clone())
+    if !matches {
+        fail xf_malformed(label, "the change request source does not match what was asked", answer.outbound)
+    }
+    obj([("context", Context.json(context.clone())), ("sourceProject", source_project), ("targetProject", target_project),
+        ("classification", g(source, "classification")), ("headSha", s(wanted_sha)), ("headRef", g(source, "headRef")),
+        ("endpoint", g(source, "endpoint")), ("requestedRemoteName", s(remote))])
+}
+pub fn ext_forge_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>) -> std.json.Value needs { Host } fails { Fail } {
+    let input = obj([("refs", list(refs)), ("issueRefs", list(issues))])
+    xf_forward_as(session.provider.clone(), session, "liveSummaries", input)?.data
+}

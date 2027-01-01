@@ -1,0 +1,250 @@
+namespace ocforge
+
+// Browser sign-ins with PKCE, kept in this process, and token requests, as
+// extension-oauth.ts and guests/oauth.ts do them.
+
+const ETK_PENDING_KEY: str = "ext-tracker:oauth:pending"
+const ETK_PROVIDERS_KEY: str = "ext-tracker:oauth:providers"
+const ETK_ATTEMPTS_KEY: str = "ext-tracker:oauth:attempts"
+const ETK_PENDING_TTL_MS: u64 = 600000
+const ETK_OAUTH_MS: u64 = 20000
+
+pub struct EtkTokens {
+    pub access: str,
+    pub refresh: std.json.Value,
+    pub token_type: str,
+    pub expires_at: u64,
+}
+
+fn etk_mem_obj(key: str) -> std.json.Value needs { Host } {
+    std.json.Value.parse(Host.recall(key) ?? "{}") ?? obj([])
+}
+fn etk_mem_put(key: str, value: std.json.Value) needs { Host } {
+    Host.keep(key, .Some(dump(value)))
+}
+
+fn etk_prune() needs { Host } {
+    let now = Host.now()
+    let pending = etk_mem_obj(ETK_PENDING_KEY)
+    let providers = etk_mem_obj(ETK_PROVIDERS_KEY)
+    let kept: Vec<(str, std.json.Value)> = []
+    let kept_providers: Vec<(str, std.json.Value)> = []
+    let removed: Vec<str> = []
+    for state in names(pending) {
+        let entry = g(pending, state)
+        let expires = count(entry, "expiresAt")
+        if expires > now {
+            kept.push((state.clone(), entry))
+        } else {
+            removed.push(state.clone())
+            let provider = t(entry, "providerId")
+            if t(providers, provider) != state {
+                // provider mapping stays if it points at another state
+            }
+        }
+    }
+    for provider in names(providers) {
+        let state = t(providers, provider)
+        if removed.contains(state) { continue }
+        kept_providers.push((provider.clone(), s(state)))
+    }
+    etk_mem_put(ETK_PENDING_KEY, obj(kept))
+    etk_mem_put(ETK_PROVIDERS_KEY, obj(kept_providers))
+}
+
+pub fn etk_oauth_drop_provider(provider_id: str) needs { Host } {
+    let pending = etk_mem_obj(ETK_PENDING_KEY)
+    let providers = etk_mem_obj(ETK_PROVIDERS_KEY)
+    let state = t(providers, provider_id)
+    if !state.is_empty() { pending = without(pending, state.clone()) }
+    etk_mem_put(ETK_PENDING_KEY, pending)
+    etk_mem_put(ETK_PROVIDERS_KEY, without(providers, provider_id))
+}
+
+pub fn etk_tracker_redirect_uri(origin: str, provider_id: str) -> str {
+    let base = origin.clone()
+    while base.ends_with("/") { base = cut(base, 0, base.len() - 1) }
+    "$base/api/tracker/${component(provider_id)}/oauth/callback"
+}
+
+fn etk_resolve_endpoint(value: str, instance: str) -> str {
+    if !value.starts_with("/") { return value.clone() }
+    let base = parse_url(instance) ?? return value.clone()
+    let resolved = resolve_url(base, value) ?? return value.clone()
+    resolved.href()
+}
+
+pub fn etk_oauth_target_of(auth: std.json.Value, instance: str) -> std.json.Value {
+    obj([
+        ("authorizeUrl", s(etk_resolve_endpoint(t(auth, "authorizeUrl"), instance.clone()))),
+        ("tokenUrl", s(etk_resolve_endpoint(t(auth, "tokenUrl"), instance))),
+    ])
+}
+
+fn etk_set_param(pairs: Vec<(str, str)>, key: str, value: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let replaced = false
+    for pair in pairs {
+        if pair.0 == key {
+            if !replaced {
+                out.push((key.clone(), value.clone()))
+                replaced = true
+            }
+        } else { out.push(pair.clone()) }
+    }
+    if !replaced { out.push((key.clone(), value.clone())) }
+    out
+}
+
+pub fn etk_oauth_start(provider_id: str, instance: str, client: std.json.Value, target: std.json.Value, scopes: Vec<str>, redirect_uri: str, connection: str, attempt: str, account_id: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_prune()
+    etk_oauth_drop_provider(provider_id.clone())
+    let verifier = etk_random_token()
+    let challenge = std.enc.base64_str(Host.sha256(verifier.clone()), .UrlNoPad)
+    let state = etk_random_token()
+    let now = Host.now()
+    let pending = etk_mem_obj(ETK_PENDING_KEY)
+    let entry = obj([
+        ("providerId", s(provider_id.clone())), ("instance", s(instance)), ("client", client.clone()), ("target", target.clone()),
+        ("redirectUri", s(redirect_uri.clone())), ("verifier", s(verifier)), ("connection", s(connection.clone())),
+        ("attempt", s(attempt.clone())), ("accountId", account_id.clone()), ("expiresAt", n(now + ETK_PENDING_TTL_MS)),
+    ])
+    let next = with(pending, state.clone(), entry)
+    let providers = etk_mem_obj(ETK_PROVIDERS_KEY)
+    let attempts = etk_mem_obj(ETK_ATTEMPTS_KEY)
+    etk_mem_put(ETK_PENDING_KEY, next)
+    etk_mem_put(ETK_PROVIDERS_KEY, with(providers, provider_id.clone(), s(state.clone())))
+    etk_mem_put(ETK_ATTEMPTS_KEY, with(attempts, provider_id, obj([("attempt", s(attempt.clone())), ("connection", s(connection))])))
+    let url = parse_url(t(target, "authorizeUrl")) ?? fail Fail { message: "Invalid URL", code: "", status: 0, kind: "internal" }
+    let pairs = query_pairs(url.search.clone())
+    pairs = etk_set_param(pairs, "response_type", "code".clone())
+    pairs = etk_set_param(pairs, "client_id", t(client, "id"))
+    pairs = etk_set_param(pairs, "redirect_uri", redirect_uri)
+    pairs = etk_set_param(pairs, "state", state)
+    pairs = etk_set_param(pairs, "code_challenge", challenge)
+    pairs = etk_set_param(pairs, "code_challenge_method", "S256".clone())
+    if scopes.len() > 0 { pairs = etk_set_param(pairs, "scope", std.text.join(scopes, " ")) }
+    let authorize = Url { protocol: url.protocol, username: url.username, password: url.password, hostname: url.hostname, port: url.port, path: url.path, search: if pairs.is_empty() { "" } else { "?${query(pairs)}" }, hash: url.hash }
+    obj([("authorizationUrl", s(authorize.href())), ("expiresIn", n(ETK_PENDING_TTL_MS / 1000)), ("attempt", s(attempt))])
+}
+
+pub fn etk_oauth_take(provider_id: str, state_value: std.json.Value) -> std.json.Value needs { Host } {
+    etk_prune()
+    let trimmed = if is_text(state_value) { trim(text(state_value)) } else { "" }
+    if trimmed.is_empty() { return .Null }
+    let pending = etk_mem_obj(ETK_PENDING_KEY)
+    let entry = g(pending, trimmed)
+    if !entry.is_object() || t(entry, "providerId") != provider_id { return .Null }
+    let next_pending = without(pending, trimmed)
+    let providers = etk_mem_obj(ETK_PROVIDERS_KEY)
+    let next_providers = if t(providers, provider_id) == trimmed { without(providers, provider_id) } else { providers }
+    etk_mem_put(ETK_PENDING_KEY, next_pending)
+    etk_mem_put(ETK_PROVIDERS_KEY, next_providers)
+    entry
+}
+
+pub fn etk_oauth_cancel(provider_id: str, attempt: str) -> std.json.Value needs { Host } {
+    let attempts = etk_mem_obj(ETK_ATTEMPTS_KEY)
+    let latest = g(attempts, provider_id)
+    if !latest.is_object() || t(latest, "attempt") != attempt { return .Null }
+    etk_mem_put(ETK_ATTEMPTS_KEY, without(attempts, provider_id))
+    let pending = etk_mem_obj(ETK_PENDING_KEY)
+    let providers = etk_mem_obj(ETK_PROVIDERS_KEY)
+    let state = t(providers, provider_id)
+    if !state.is_empty() {
+        let entry = g(pending, state)
+        if entry.is_object() && t(entry, "attempt") == attempt {
+            etk_mem_put(ETK_PENDING_KEY, without(pending, state.clone()))
+            etk_mem_put(ETK_PROVIDERS_KEY, without(providers, provider_id))
+        }
+    }
+    g(latest, "connection")
+}
+
+fn etk_oauth_error(message: str, code: str = "GUEST_OAUTH_FAILED") -> Fail {
+    Fail { message: message.clone(), code: code.clone(), status: 0, kind: "oauth" }
+}
+
+fn etk_plain_object(v: std.json.Value) -> bool { v.is_object() }
+
+fn etk_token_error(payload: std.json.Value, status: u16) -> str {
+    if etk_plain_object(payload) {
+        let description = either(s(trim(t(payload, "error_description"))), s(trim(t(payload, "error"))))
+        let what = text(description)
+        if !what.is_empty() { return what }
+    }
+    "Token request failed ($status)"
+}
+
+fn etk_parse_tokens(payload: std.json.Value) -> Result<EtkTokens, Fail> needs { Host } {
+    if !etk_plain_object(payload) { return .Err(etk_oauth_error("Token response was empty", "GUEST_OAUTH_FAILED")) }
+    let wrong = trim(t(payload, "error"))
+    if !wrong.is_empty() {
+        let description = trim(t(payload, "error_description"))
+        let message = if description.is_empty() { wrong.clone() } else { description }
+        return .Err(etk_oauth_error(message, wrong.upper()))
+    }
+    let access = trim(t(payload, "access_token"))
+    if access.is_empty() { return .Err(etk_oauth_error("Token response was missing access_token", "GUEST_OAUTH_FAILED")) }
+    let refresh = trim(t(payload, "refresh_token"))
+    let token_type = trim(t(payload, "token_type"))
+    let raw_expires = g(payload, "expires_in")
+    let seconds: f64 = if raw_expires.as_f64() is .Some(x) { x }
+        else if is_text(raw_expires) { (try std.num.parse_f64(trim(text(raw_expires)))).ok() ?? -1.0 }
+        else if raw_expires.as_bool() is .Some(x) { if x { 1.0 } else { 0.0 } }
+        else if raw_expires.is_null() { 0.0 }
+        else { -1.0 }
+    let now = Host.now()
+    let expires = if seconds.is_nan() || seconds <= 0.0 { now + 86400000 }
+        else { now + seconds.to_i64().to_u64() * 1000 }
+    .Ok(EtkTokens { access, refresh: if refresh.is_empty() { .Null } else { s(refresh) }, token_type: if token_type.is_empty() { "bearer".clone() } else { token_type }, expires_at: expires })
+}
+
+fn etk_post_form(url: str, rows: Vec<(str, str)>) -> Result<EtkTokens, Fail> needs { Host } {
+    let heard = Host.send(Ask { url: url.clone(), method: "POST", headers: [("Accept", "application/json"), ("Content-Type", "application/x-www-form-urlencoded")], body: .Some(std.bytes.of_str(query(rows))), ms: ETK_OAUTH_MS })
+    if !heard.error.is_empty() {
+        let message = if heard.error == "timeout" { "The operation was aborted due to timeout".clone() } else { "fetch failed".clone() }
+        return .Err(Fail { message, code: "", status: 0, kind: "internal" })
+    }
+    let payload = heard.json() ?? std.json.Value.Null
+    if !heard.ok() { return .Err(etk_oauth_error(etk_token_error(payload, heard.status), "GUEST_OAUTH_FAILED")) }
+    etk_parse_tokens(payload)
+}
+
+fn etk_post_json(url: str, body: std.json.Value) -> Result<EtkTokens, Fail> needs { Host } {
+    let heard = Host.send(Ask { url: url.clone(), method: "POST", headers: [("Accept", "application/json"), ("Content-Type", "application/json")], body: .Some(std.bytes.of_str(dump(body))), ms: ETK_OAUTH_MS })
+    if !heard.error.is_empty() {
+        let message = if heard.error == "timeout" { "The operation was aborted due to timeout".clone() } else { "fetch failed".clone() }
+        return .Err(Fail { message, code: "", status: 0, kind: "internal" })
+    }
+    let payload = heard.json() ?? std.json.Value.Null
+    if !heard.ok() { return .Err(etk_oauth_error(etk_token_error(payload, heard.status), "GUEST_OAUTH_FAILED")) }
+    etk_parse_tokens(payload)
+}
+
+pub fn etk_oauth_exchange(pending: std.json.Value, code: str) -> Result<EtkTokens, Fail> needs { Host } {
+    let target = g(pending, "target")
+    let client = g(pending, "client")
+    let token_url = t(target, "tokenUrl")
+    let secret = if has(client, "secret") { t(client, "secret") } else { "" }
+    let rows: Vec<(str, str)> = [
+        ("grant_type", "authorization_code".clone()), ("code", code.clone()), ("redirect_uri", t(pending, "redirectUri")),
+        ("client_id", t(client, "id")), ("client_secret", secret.clone()), ("code_verifier", t(pending, "verifier")),
+    ]
+    let first_error = match etk_post_form(token_url.clone(), rows) {
+        .Ok(tokens) => return .Ok(tokens),
+        .Err(why) => why.clone(),
+    }
+    let json_body = obj([("client_id", g(client, "id")), ("client_secret", if has(client, "secret") { g(client, "secret") } else { s("") }), ("code", s(code))])
+    match etk_post_json(token_url, json_body) {
+        .Ok(tokens) => .Ok(tokens),
+        .Err(_) => .Err(first_error),
+    }
+}
+
+pub fn etk_oauth_refresh(token_url: str, refresh_token: str, client: std.json.Value) -> Result<EtkTokens, Fail> needs { Host } {
+    let secret = if has(client, "secret") { t(client, "secret") } else { "" }
+    etk_post_form(token_url, [
+        ("grant_type", "refresh_token".clone()), ("refresh_token", refresh_token.clone()), ("client_id", t(client, "id")), ("client_secret", secret),
+    ])
+}

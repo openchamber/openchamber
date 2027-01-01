@@ -85,6 +85,20 @@ for (const provider of providers) {
     ...Object.keys(full).map((key) => say({ ...full, [key]: 'wrong' })), ...Object.keys(full).map((key) => say({ ...full, [key]: null })), say(full), say({ ...full, idempotencyKey: 'k' }), say({ ...full, idempotencyKey: 'k', target: {} }), say({ ...full, idempotencyKey: 'k', target: { project: { owner: 'acme', name: 'widget' }, number: 0 } }), say({ ...full, idempotencyKey: 'k', target: { project: { owner: 'acme', name: 'widget' }, number: 1 } }), say([]), say(null)], { files: all }));
   out.push(scene(`${provider}: a folder without Git`, [look, { target: `${base}/binding?directory=%2Fp%2Fhome` }, { target: `${base}/binding` }, { target: `${base}/binding?directory=` }, { target: `${base}/repository-context?directory=%2Fp%2Fnothing` }, list({ directory: '/p/home' }), list({ directory: '/p/home', linked: '1', primaryRemote: undefined, repositoryId: undefined })], { files: all }));
 }
+// What a service does not have, and the sign-in of Git for a submodule.
+for (const provider of ['gitlab', 'gitea', 'forgejo'] as const) {
+  const one = account(provider, next());
+  const paths = ['/discussions/answer', '/discussions/comment/delete', '/discussions/comment/update', '/discussions/comment', '/discussions/labels', '/discussions/state', '/discussions/update', '/pr/thread/reply', '/pr/thread/resolve'];
+  out.push(scene(`${provider}: what it does not have`, [look, ...paths.flatMap((path, i) => [write(provider, one, path, `none-${i}`, { number: 3 }, { body: 'Words', threadId: 'T_1', commentId: 1, state: 'closed', labels: [], resolved: true, title: 'T' }), { method: 'POST', target: `${base}/${provider}${path}`, body: {} } as Step]), { target: `${base}/${provider}/nothing` }],
+    { files: { ...repository({ origin: url(provider) }), ...signedIn([[provider, one]]) }, world: good(provider, one.user, one.login) }));
+}
+{
+  const one = account('github', next());
+  const wish: Record<string, Json> = { operation: 'configure', directory: '/p/project', expectedRepositoryId: '{{repository}}', expectedRevision: 1, expectedConfigRevision: '{{config}}', parentRemote: 'origin', expectedParentFingerprint: 'x', kind: 'submodule', path: 'lib', expectedEndpointFingerprint: 'y', transport: 'system', unverifiedConfirmed: true };
+  const say = (more: Record<string, Json>): Step => ({ method: 'POST', target: `${base}/binding/auxiliary`, body: { ...wish, ...more } });
+  out.push(scene('sign-in of a submodule', [look, say({}), say({ operation: 'remove' }), say({ kind: 'odd' }), say({ path: '../x' }), say({ path: '/x' }), say({ expectedRevision: 0 }), say({ unverifiedConfirmed: false }), say({ transport: 'https' }), say({ transport: 'anonymous' }), { method: 'POST', target: `${base}/binding/auxiliary`, body: [] }, { method: 'POST', target: `${base}/binding/auxiliary`, auth: 'none', body: wish }, { ...say({}), auth: 'device' }],
+    { files: { ...repository({ origin: url('github') }), ...signedIn([['github', one]]) }, world: good('github', one.user, one.login) }));
+}
 // Addresses from before the five services had one API.
 const old = ['/pr/status', '/repo/upstream', '/repo/branches', '/issues/list', '/issues/get', '/issues/comments', '/pulls/list', '/pulls/context', '/me', '/auth/status', '/auth/accounts'];
 const hub = account('github', next());

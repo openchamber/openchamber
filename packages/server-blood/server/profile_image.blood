@@ -17,7 +17,7 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
     let home = if config.options.home.is_empty() { config.profile.path.clone() } else { config.options.home.clone() }
     let options = ocsettings.Options { surface, overview: config.overview,
         outbound_proxy: req.method() == http.Method.Get,
-        home, cwd: config.root.clone() }
+        home, cwd: config.root.clone(), chats_root: chats_root(config) }
     if ACCOUNT_IMAGE && owned {
         options.selection = choice.paths.clone()
         options.missing = choice.missing.clone()

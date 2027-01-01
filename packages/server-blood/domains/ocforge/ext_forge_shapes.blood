@@ -1,0 +1,542 @@
+namespace ocforge
+
+// Answers of an extension service, checked as the SDK's zod schemas check them.
+
+priv fn xf_text_units(v: std.json.Value, least: u64, most: u64) -> bool {
+    if !is_text(v) { return false }
+    let n = units(text(v))
+    n >= least && n <= most
+}
+priv fn xf_nonneg(v: std.json.Value) -> bool { safe_int(v, 0) }
+priv fn xf_positive(v: std.json.Value) -> bool { safe_int(v, 1) }
+priv fn xf_status_code(v: std.json.Value) -> bool { safe_int(v, 400) && (int(v) ?? 0) <= 599 }
+priv fn xf_json_length(v: std.json.Value) -> u64 { units(dump(v)) }
+
+priv fn xf_known_only(v: std.json.Value, allowed: Vec<str>) -> bool {
+    for key in names(v) { if !allowed.contains(key) { return false } }
+    true
+}
+priv fn xf_strict_keys(v: std.json.Value, required: Vec<str>, allowed: Vec<str>) -> bool {
+    if !v.is_object() { return false }
+    if !xf_known_only(v, allowed) { return false }
+    for key in required { if !has(v, key) { return false } }
+    true
+}
+priv fn xf_commit_sha(v: std.json.Value) -> Option<str> {
+    if !is_text(v) || text(v).len() != 40 { return .None }
+    let low = lower(text(v))
+    if !all_hex(low) { return .None }
+    .Some(low)
+}
+
+priv fn xf_project(v: std.json.Value) -> Option<std.json.Value> {
+    if !xf_strict_keys(v, ["id", "owner", "name"], ["id", "owner", "name"]) { return .None }
+    for key in ["id", "owner", "name"] { if !xf_text_units(g(v, key), 1, 1024) { return .None } }
+    .Some(obj([("id", g(v, "id")), ("owner", g(v, "owner")), ("name", g(v, "name"))]))
+}
+priv fn xf_full_project(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let known: Vec<str> = ["provider", "instance", "id", "owner", "name", "url"]
+    let rows: Vec<(str, std.json.Value)> = []
+    for key in known.clone() {
+        if !has(v, key) || !xf_text_units(g(v, key), 1, 1024) { return .None }
+        rows.push((key.clone(), g(v, key)))
+    }
+    for key in names(v) { if !known.contains(key) { rows.push((key.clone(), g(v, key))) } }
+    .Some(obj(rows))
+}
+priv fn xf_forge_user_id(v: std.json.Value) -> bool {
+    if xf_positive(v) { return true }
+    is_text(v) && xf_text_units(v, 1, 256)
+}
+priv fn xf_forge_user(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "id") || !has(v, "login") { return .None }
+    if !xf_forge_user_id(g(v, "id")) || !xf_text_units(g(v, "login"), 1, 256) { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("id", g(v, "id")), ("login", g(v, "login"))]
+    let out = rows
+    if has(v, "name") { if !xf_text_units(g(v, "name"), 0, 1024) { return .None }; out.push(("name", g(v, "name"))) }
+    if has(v, "email") { if !xf_text_units(g(v, "email"), 0, 1024) { return .None }; out.push(("email", g(v, "email"))) }
+    if has(v, "avatarUrl") { if !xf_text_units(g(v, "avatarUrl"), 0, 2048) { return .None }; out.push(("avatarUrl", g(v, "avatarUrl"))) }
+    .Some(obj(out))
+}
+
+priv fn xf_verify_schema(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "user") { return .None }
+    let user = xf_forge_user(g(v, "user")) ?? return .None
+    .Some(obj([("user", user)]))
+}
+priv fn xf_probe_schema(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "supported") || g(v, "supported").as_bool().is_none() { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("supported", g(v, "supported"))]
+    let out = rows
+    if has(v, "version") { if !xf_text_units(g(v, "version"), 0, 128) { return .None }; out.push(("version", g(v, "version"))) }
+    if has(v, "message") { if !xf_text_units(g(v, "message"), 0, 2000) { return .None }; out.push(("message", g(v, "message"))) }
+    .Some(obj(out))
+}
+priv fn xf_auth_status_schema(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "user") { return .None }
+    let raw = g(v, "user")
+    if raw.is_null() { return .Some(obj([("user", .Null)])) }
+    let user = xf_forge_user(raw) ?? return .None
+    .Some(obj([("user", user)]))
+}
+
+priv fn xf_http_url(v: std.json.Value) -> bool {
+    if !xf_text_units(v, 1, 2048) { return false }
+    let s = text(v)
+    let low = lower(s)
+    if !(low.starts_with("https://") || low.starts_with("http://")) { return false }
+    parse_url(s).is_some()
+}
+priv fn xf_reference_author(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "login") { return .None }
+    if !xf_text_units(g(v, "login"), 1, 256) { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("login", g(v, "login"))]
+    let out = rows
+    if has(v, "avatarUrl") { if !xf_text_units(g(v, "avatarUrl"), 0, 2048) { return .None }; out.push(("avatarUrl", g(v, "avatarUrl"))) }
+    for key in names(v) {
+        if !one_of(key, ["login", "avatarUrl"]) { out.push((key.clone(), g(v, key))) }
+    }
+    .Some(obj(out))
+}
+priv fn xf_reference_link(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    for key in ["kind", "number", "url", "createdAt"] { if !has(v, key) { return .None } }
+    if !one_of(t(v, "kind"), ["issue", "pull"]) || !xf_positive(g(v, "number")) || !xf_http_url(g(v, "url")) { return .None }
+    let created = g(v, "createdAt")
+    if !created.is_null() && !xf_text_units(created, 0, 64) { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("kind", g(v, "kind")), ("number", g(v, "number")), ("url", g(v, "url")), ("createdAt", created)]
+    let out = rows
+    if has(v, "title") { if !xf_text_units(g(v, "title"), 0, 4096) { return .None }; out.push(("title", g(v, "title"))) }
+    if has(v, "repo") { if !xf_text_units(g(v, "repo"), 1, 1024) { return .None }; out.push(("repo", g(v, "repo"))) }
+    if has(v, "author") {
+        let author = xf_reference_author(g(v, "author")) ?? return .None
+        out.push(("author", author))
+    }
+    for key in names(v) {
+        if !one_of(key, ["kind", "number", "url", "createdAt", "title", "repo", "author"]) { out.push((key.clone(), g(v, key))) }
+    }
+    .Some(obj(out))
+}
+priv fn xf_links_of(refs: std.json.Value) -> Vec<std.json.Value> {
+    let links: Vec<std.json.Value> = []
+    if refs.is_array() {
+        for entry in arr(refs) {
+            if xf_reference_link(entry) is .Some(link) { links.push(link.clone()) }
+        }
+    }
+    links
+}
+priv fn xf_references_carrier(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    if xf_json_length(v) > 8000000 { return .None }
+    let rows: Vec<(str, std.json.Value)> = []
+    for key in names(v) {
+        if key == "references" { continue }
+        rows.push((key.clone(), g(v, key)))
+    }
+    let links = xf_links_of(g(v, "references"))
+    if !links.is_empty() { rows.push(("references", list(links))) }
+    .Some(obj(rows))
+}
+priv fn xf_pass_through(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() && !v.is_array() { return .None }
+    if xf_json_length(v) > 8000000 { return .None }
+    .Some(v.clone())
+}
+
+priv fn xf_passthrough_user(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "id") || !has(v, "username") { return .None }
+    if !xf_text_units(g(v, "id"), 1, 256) || !xf_text_units(g(v, "username"), 1, 256) { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("id", g(v, "id")), ("username", g(v, "username"))]
+    let out = rows
+    if has(v, "avatarUrl") { if !xf_text_units(g(v, "avatarUrl"), 0, 2048) { return .None }; out.push(("avatarUrl", g(v, "avatarUrl"))) }
+    for key in names(v) {
+        if !one_of(key, ["id", "username", "avatarUrl"]) { out.push((key.clone(), g(v, key))) }
+    }
+    .Some(obj(out))
+}
+priv fn xf_reviewer_state(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "user") || !has(v, "state") { return .None }
+    if !one_of(t(v, "state"), ["pending", "approved", "changes_requested", "commented", "dismissed"]) { return .None }
+    let user = xf_passthrough_user(g(v, "user")) ?? return .None
+    let rows: Vec<(str, std.json.Value)> = [("user", user), ("state", g(v, "state"))]
+    let out = rows
+    for key in names(v) {
+        if !one_of(key, ["user", "state"]) { out.push((key.clone(), g(v, key))) }
+    }
+    .Some(obj(out))
+}
+priv fn xf_passthrough_author(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "login") { return .None }
+    if !xf_text_units(g(v, "login"), 1, 256) { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("login", g(v, "login"))]
+    let out = rows
+    if has(v, "avatarUrl") { if !xf_text_units(g(v, "avatarUrl"), 0, 2048) { return .None }; out.push(("avatarUrl", g(v, "avatarUrl"))) }
+    for key in names(v) {
+        if !one_of(key, ["login", "avatarUrl"]) { out.push((key.clone(), g(v, key))) }
+    }
+    .Some(obj(out))
+}
+priv fn xf_change_request_review(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "id") || !has(v, "state") { return .None }
+    if !xf_text_units(g(v, "id"), 1, 256) || !one_of(t(v, "state"), ["approved", "changes_requested", "commented", "pending", "dismissed"]) { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("id", g(v, "id")), ("state", g(v, "state"))]
+    let out = rows
+    if has(v, "author") {
+        let author_raw = g(v, "author")
+        if author_raw.is_null() { out.push(("author", .Null)) }
+        else {
+            let author = xf_passthrough_author(author_raw) ?? return .None
+            out.push(("author", author))
+        }
+    }
+    if has(v, "submittedAt") {
+        let submitted = g(v, "submittedAt")
+        if !submitted.is_null() && !xf_text_units(submitted, 0, 64) { return .None }
+        out.push(("submittedAt", submitted))
+    }
+    for key in names(v) {
+        if !one_of(key, ["id", "state", "author", "submittedAt"]) { out.push((key.clone(), g(v, key))) }
+    }
+    .Some(obj(out))
+}
+priv fn xf_change_request_context(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let rows: Vec<(str, std.json.Value)> = []
+    let links = xf_links_of(g(v, "references"))
+    for key in names(v) {
+        if one_of(key, ["reviewerStates", "reviews", "references"]) { continue }
+        rows.push((key.clone(), g(v, key)))
+    }
+    if !links.is_empty() { rows.push(("references", list(links))) }
+    let states: Vec<std.json.Value> = []
+    let state_raw = g(v, "reviewerStates")
+    if state_raw.is_array() {
+        for entry in arr(state_raw) { if xf_reviewer_state(entry) is .Some(parsed) { states.push(parsed.clone()) } }
+    }
+    if !states.is_empty() { rows.push(("reviewerStates", list(states))) }
+    let reviews_raw = g(v, "reviews")
+    if reviews_raw.is_array() && reviews_raw.len() <= 1000 {
+        let reviews: Vec<std.json.Value> = []
+        for entry in arr(reviews_raw.clone()) { if xf_change_request_review(entry) is .Some(parsed) { reviews.push(parsed.clone()) } }
+        if !reviews.is_empty() { rows.push(("reviews", list(reviews))) }
+        else if reviews_raw.len() == 0 { rows.push(("reviews", list([]))) }
+    }
+    let out = obj(rows)
+    if xf_json_length(out) > 8000000 { return .None }
+    .Some(out)
+}
+
+priv fn xf_change_request_head(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    for key in ["project", "headSha", "headBranch", "headOwner"] { if !has(v, key) { return .None } }
+    let project = xf_project(g(v, "project")) ?? return .None
+    let sha = xf_commit_sha(g(v, "headSha")) ?? return .None
+    if !xf_text_units(g(v, "headBranch"), 1, 1024) || !xf_text_units(g(v, "headOwner"), 1, 1024) { return .None }
+    .Some(obj([("project", project), ("headSha", s(sha)), ("headBranch", g(v, "headBranch")), ("headOwner", g(v, "headOwner"))]))
+}
+priv fn xf_head_ref_ok(v: std.json.Value) -> bool {
+    if !xf_text_units(v, 1, 1024) { return false }
+    let x = text(v)
+    if !x.starts_with("refs/heads/") || x.len() <= 11 { return false }
+    for c in tail(x, 11).chars() { if std.text.is_whitespace(c) { return false } }
+    true
+}
+priv fn xf_change_request_source(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    for key in ["sourceProject", "targetProject", "classification", "headSha", "headRef", "endpoint"] { if !has(v, key) { return .None } }
+    let source = xf_project(g(v, "sourceProject")) ?? return .None
+    let target = xf_project(g(v, "targetProject")) ?? return .None
+    if !one_of(t(v, "classification"), ["same-repository", "contributor-fork"]) { return .None }
+    let sha = xf_commit_sha(g(v, "headSha")) ?? return .None
+    if !xf_head_ref_ok(g(v, "headRef")) || !xf_text_units(g(v, "endpoint"), 1, 2048) { return .None }
+    .Some(obj([("sourceProject", source), ("targetProject", target), ("classification", g(v, "classification")), ("headSha", s(sha)), ("headRef", g(v, "headRef")), ("endpoint", g(v, "endpoint"))]))
+}
+
+priv fn xf_mutation_target(v: std.json.Value) -> Option<std.json.Value> {
+    let required: Vec<str> = ["repositoryId", "bindingRevision", "primaryRemote", "project"]
+    let allowed: Vec<str> = ["repositoryId", "bindingRevision", "primaryRemote", "project", "number", "head", "base", "headSha"]
+    if !xf_strict_keys(v, required, allowed) { return .None }
+    if !xf_text_units(g(v, "repositoryId"), 1, 1024) || !xf_nonneg(g(v, "bindingRevision")) || !xf_text_units(g(v, "primaryRemote"), 1, 1024) { return .None }
+    let project = xf_project(g(v, "project")) ?? return .None
+    let rows: Vec<(str, std.json.Value)> = [("repositoryId", g(v, "repositoryId")), ("bindingRevision", g(v, "bindingRevision")), ("primaryRemote", g(v, "primaryRemote")), ("project", project)]
+    if has(v, "number") { if !xf_positive(g(v, "number")) { return .None }; rows.push(("number", g(v, "number"))) }
+    for key in ["head", "base", "headSha"] {
+        if has(v, key) { if !xf_text_units(g(v, key), 1, 1024) { return .None }; rows.push((key.clone(), g(v, key))) }
+    }
+    .Some(obj(rows))
+}
+priv fn xf_mutation_resolution(v: std.json.Value) -> Option<std.json.Value> {
+    if !xf_strict_keys(v, ["providerTarget", "target"], ["providerTarget", "target"]) { return .None }
+    let pt = g(v, "providerTarget")
+    if !pt.is_object() || xf_json_length(pt) > 4096 { return .None }
+    let target = xf_mutation_target(g(v, "target")) ?? return .None
+    .Some(obj([("providerTarget", pt), ("target", target)]))
+}
+priv fn xf_mutation_result(v: std.json.Value) -> Option<std.json.Value> {
+    let allowed: Vec<str> = ["project", "number", "head", "base", "headSha", "state", "merged", "outcome", "stacked", "ready", "draft", "commented", "failureStatus", "failureCode"]
+    let required: Vec<str> = []
+    if !xf_strict_keys(v, required, allowed) { return .None }
+    let rows: Vec<(str, std.json.Value)> = []
+    if has(v, "project") { let p = xf_project(g(v, "project")) ?? return .None; rows.push(("project", p)) }
+    if has(v, "number") { if !xf_positive(g(v, "number")) { return .None }; rows.push(("number", g(v, "number"))) }
+    for key in ["head", "base", "headSha", "state"] { if has(v, key) { if !xf_text_units(g(v, key), 1, 1024) { return .None }; rows.push((key.clone(), g(v, key))) } }
+    if has(v, "merged") { if g(v, "merged").as_bool().is_none() { return .None }; rows.push(("merged", g(v, "merged"))) }
+    if has(v, "outcome") { if !one_of(t(v, "outcome"), ["queued", "merging"]) { return .None }; rows.push(("outcome", g(v, "outcome"))) }
+    for key in ["stacked", "ready", "draft", "commented"] { if has(v, key) { if g(v, key).as_bool().is_none() { return .None }; rows.push((key.clone(), g(v, key))) } }
+    if has(v, "failureStatus") { if !xf_status_code(g(v, "failureStatus")) { return .None }; rows.push(("failureStatus", g(v, "failureStatus"))) }
+    if has(v, "failureCode") { if !xf_text_units(g(v, "failureCode"), 1, 1024) { return .None }; rows.push(("failureCode", g(v, "failureCode"))) }
+    .Some(obj(rows))
+}
+priv fn xf_reconcile_schema(v: std.json.Value) -> Option<std.json.Value> {
+    if !xf_strict_keys(v, ["state"], ["state", "result"]) { return .None }
+    if !one_of(t(v, "state"), ["succeeded", "failed", "outcome-unknown"]) { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("state", g(v, "state"))]
+    if has(v, "result") { let r = xf_mutation_result(g(v, "result")) ?? return .None; rows.push(("result", r)) }
+    .Some(obj(rows))
+}
+
+priv fn xf_live_checks(v: std.json.Value) -> Option<std.json.Value> {
+    if v.is_null() { return .Some(.Null) }
+    if !v.is_object() || !has(v, "state") || !xf_text_units(g(v, "state"), 0, 64) { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("state", g(v, "state"))]
+    for key in names(v) { if key != "state" { rows.push((key.clone(), g(v, key))) } }
+    .Some(obj(rows))
+}
+priv fn xf_live_change(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    for key in ["owner", "repo", "number", "state", "draft", "title", "mergeable", "mergeableState", "checks"] { if !has(v, key) { return .None } }
+    if !xf_text_units(g(v, "owner"), 1, 1024) || !xf_text_units(g(v, "repo"), 1, 1024) || !xf_positive(g(v, "number")) { return .None }
+    if !one_of(t(v, "state"), ["open", "closed", "merged"]) || g(v, "draft").as_bool().is_none() || !xf_text_units(g(v, "title"), 0, 4096) { return .None }
+    let mergeable = g(v, "mergeable")
+    if !mergeable.is_null() && mergeable.as_bool().is_none() { return .None }
+    let state_text = g(v, "mergeableState")
+    if !state_text.is_null() && !xf_text_units(state_text, 0, 64) { return .None }
+    let checks = xf_live_checks(g(v, "checks")) ?? return .None
+    let rows: Vec<(str, std.json.Value)> = [("owner", g(v, "owner")), ("repo", g(v, "repo")), ("number", g(v, "number")), ("state", g(v, "state")), ("draft", g(v, "draft")), ("title", g(v, "title")), ("mergeable", mergeable), ("mergeableState", state_text), ("checks", checks)]
+    if has(v, "headSha") { if !xf_text_units(g(v, "headSha"), 0, 128) { return .None }; rows.push(("headSha", g(v, "headSha"))) }
+    if has(v, "base") { if !xf_text_units(g(v, "base"), 0, 1024) { return .None }; rows.push(("base", g(v, "base"))) }
+    .Some(obj(rows))
+}
+priv fn xf_live_issue(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    for key in ["owner", "repo", "number", "title", "state"] { if !has(v, key) { return .None } }
+    if !xf_text_units(g(v, "owner"), 1, 1024) || !xf_text_units(g(v, "repo"), 1, 1024) || !xf_positive(g(v, "number")) || !xf_text_units(g(v, "title"), 0, 4096) { return .None }
+    if !one_of(t(v, "state"), ["open", "completed", "not_planned", "duplicate"]) { return .None }
+    .Some(obj([("owner", g(v, "owner")), ("repo", g(v, "repo")), ("number", g(v, "number")), ("title", g(v, "title")), ("state", g(v, "state"))]))
+}
+priv fn xf_live_summaries(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "summaries") || !has(v, "issueSummaries") { return .None }
+    let raw_pulls = g(v, "summaries")
+    let raw_issues = g(v, "issueSummaries")
+    if !raw_pulls.is_array() || raw_pulls.len() > 50 || !raw_issues.is_array() || raw_issues.len() > 50 { return .None }
+    let pulls: Vec<std.json.Value> = []
+    for x in arr(raw_pulls) { let p = xf_live_change(x) ?? return .None; pulls.push(p) }
+    let issues: Vec<std.json.Value> = []
+    for x in arr(raw_issues) { let i = xf_live_issue(x) ?? return .None; issues.push(i) }
+    .Some(obj([("summaries", list(pulls)), ("issueSummaries", list(issues))]))
+}
+
+priv fn xf_review_person(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "login") || !xf_text_units(g(v, "login"), 1, 256) { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("login", g(v, "login"))]
+    if has(v, "avatarUrl") { if !xf_text_units(g(v, "avatarUrl"), 0, 2048) { return .None }; rows.push(("avatarUrl", g(v, "avatarUrl"))) }
+    .Some(obj(rows))
+}
+priv fn xf_review_person_nullable(v: std.json.Value) -> Option<std.json.Value> {
+    if v.is_null() { return .Some(.Null) }
+    xf_review_person(v)
+}
+priv fn xf_review_line(v: std.json.Value) -> Option<std.json.Value> {
+    if v.is_null() { return .Some(.Null) }
+    if !xf_positive(v) { return .None }
+    .Some(v.clone())
+}
+priv fn xf_review_draft_comment(v: std.json.Value) -> Option<std.json.Value> {
+    let keys: Vec<str> = ["id", "path", "side", "line", "startLine", "body", "author"]
+    if !xf_strict_keys(v, keys.clone(), keys) { return .None }
+    if !xf_text_units(g(v, "id"), 1, 1024) || !xf_text_units(g(v, "path"), 1, 4096) || !one_of(t(v, "side"), ["old", "new"]) || !xf_text_units(g(v, "body"), 0, 1000000) { return .None }
+    let line = xf_review_line(g(v, "line")) ?? return .None
+    let start = xf_review_line(g(v, "startLine")) ?? return .None
+    let author = xf_review_person_nullable(g(v, "author")) ?? return .None
+    .Some(obj([("id", g(v, "id")), ("path", g(v, "path")), ("side", g(v, "side")), ("line", line), ("startLine", start), ("body", g(v, "body")), ("author", author)]))
+}
+priv fn xf_review_thread_comment(v: std.json.Value) -> Option<std.json.Value> {
+    let keys: Vec<str> = ["id", "body", "createdAt", "url", "author"]
+    if !xf_strict_keys(v, keys.clone(), keys) { return .None }
+    if !xf_text_units(g(v, "id"), 1, 1024) || !xf_text_units(g(v, "body"), 0, 1000000) || !xf_text_units(g(v, "createdAt"), 0, 64) || !xf_text_units(g(v, "url"), 0, 2048) { return .None }
+    let author = xf_review_person_nullable(g(v, "author")) ?? return .None
+    .Some(obj([("id", g(v, "id")), ("body", g(v, "body")), ("createdAt", g(v, "createdAt")), ("url", g(v, "url")), ("author", author)]))
+}
+priv fn xf_review_thread(v: std.json.Value) -> Option<std.json.Value> {
+    let required: Vec<str> = ["id", "path", "side", "line", "startLine", "resolved", "canReply", "canResolve", "comments"]
+    let allowed: Vec<str> = ["id", "path", "side", "line", "startLine", "resolved", "outdated", "canReply", "canResolve", "comments"]
+    if !xf_strict_keys(v, required, allowed) { return .None }
+    if !xf_text_units(g(v, "id"), 1, 1024) || !xf_text_units(g(v, "path"), 1, 4096) || !one_of(t(v, "side"), ["old", "new"]) { return .None }
+    let line = xf_review_line(g(v, "line")) ?? return .None
+    let start = xf_review_line(g(v, "startLine")) ?? return .None
+    if g(v, "resolved").as_bool().is_none() || g(v, "canReply").as_bool().is_none() || g(v, "canResolve").as_bool().is_none() { return .None }
+    let rows: Vec<(str, std.json.Value)> = [("id", g(v, "id")), ("path", g(v, "path")), ("side", g(v, "side")), ("line", line), ("startLine", start), ("resolved", g(v, "resolved"))]
+    if has(v, "outdated") { if g(v, "outdated").as_bool().is_none() { return .None }; rows.push(("outdated", g(v, "outdated"))) }
+    rows.push(("canReply", g(v, "canReply")))
+    rows.push(("canResolve", g(v, "canResolve")))
+    let raw = g(v, "comments")
+    if !raw.is_array() || raw.len() > 1000 { return .None }
+    let comments: Vec<std.json.Value> = []
+    for x in arr(raw) { let c = xf_review_thread_comment(x) ?? return .None; comments.push(c) }
+    rows.push(("comments", list(comments)))
+    .Some(obj(rows))
+}
+priv fn xf_review_draft(v: std.json.Value) -> Option<std.json.Value> {
+    if v.is_null() { return .Some(.Null) }
+    let keys: Vec<str> = ["id", "body", "comments"]
+    if !xf_strict_keys(v, keys.clone(), keys) { return .None }
+    if !xf_text_units(g(v, "id"), 1, 1024) || !xf_text_units(g(v, "body"), 0, 1000000) { return .None }
+    let raw = g(v, "comments")
+    if !raw.is_array() || raw.len() > 1000 { return .None }
+    let comments: Vec<std.json.Value> = []
+    for x in arr(raw) { let c = xf_review_draft_comment(x) ?? return .None; comments.push(c) }
+    .Some(obj([("id", g(v, "id")), ("body", g(v, "body")), ("comments", list(comments))]))
+}
+priv fn xf_review_state_schema(v: std.json.Value) -> Option<std.json.Value> {
+    let keys: Vec<str> = ["connected", "viewerIsAuthor", "headSha", "draft", "threads", "truncated"]
+    if !xf_strict_keys(v, keys.clone(), keys) { return .None }
+    if g(v, "connected").as_bool() != .Some(true) || g(v, "viewerIsAuthor").as_bool().is_none() || g(v, "truncated").as_bool().is_none() { return .None }
+    let sha = xf_commit_sha(g(v, "headSha")) ?? return .None
+    let draft = xf_review_draft(g(v, "draft")) ?? return .None
+    let raw_threads = g(v, "threads")
+    if !raw_threads.is_array() || raw_threads.len() > 1000 { return .None }
+    let threads: Vec<std.json.Value> = []
+    for x in arr(raw_threads) { let t = xf_review_thread(x) ?? return .None; threads.push(t) }
+    .Some(obj([("connected", b(true)), ("viewerIsAuthor", g(v, "viewerIsAuthor")), ("headSha", s(sha)), ("draft", draft), ("threads", list(threads)), ("truncated", g(v, "truncated"))]))
+}
+
+priv fn xf_change_request_status_schema(v: std.json.Value) -> Option<std.json.Value> {
+    let required: Vec<str> = ["identity", "project", "branch", "changeRequest"]
+    let allowed: Vec<str> = ["identity", "fetchedAt", "project", "branch", "changeRequest", "ci", "canMerge", "defaultBranch", "resolvedRemoteName", "localRevision", "stack"]
+    if !xf_strict_keys(v, required, allowed) { return .None }
+    let identity = g(v, "identity")
+    if !identity.is_object() || !xf_text_units(g(identity, "provider"), 1, 1024) || !xf_text_units(g(identity, "instance"), 1, 1024) { return .None }
+    // identity passthrough keeps its unknown keys in order after provider and instance.
+    let id_rows: Vec<(str, std.json.Value)> = [("provider", g(identity, "provider")), ("instance", g(identity, "instance"))]
+    let ident = id_rows
+    for key in names(identity) { if !one_of(key, ["provider", "instance"]) { ident.push((key.clone(), g(identity, key))) } }
+    let rows: Vec<(str, std.json.Value)> = [("identity", obj(ident))]
+    if has(v, "fetchedAt") { if g(v, "fetchedAt").as_f64().is_none() { return .None }; rows.push(("fetchedAt", g(v, "fetchedAt"))) }
+    let project = g(v, "project")
+    if project.is_null() { rows.push(("project", .Null)) }
+    else {
+        if !project.is_object() { return .None }
+        // projectSchema: provider, instance, id, owner, name, url required, passthrough unknown keys after.
+        let p_rows: Vec<(str, std.json.Value)> = []
+        for key in ["provider", "instance", "id", "owner", "name", "url"] {
+            if !has(project, key) || !xf_text_units(g(project, key), 1, 1024) { return .None }
+            p_rows.push((key.clone(), g(project, key)))
+        }
+        for key in names(project) { if !one_of(key, ["provider", "instance", "id", "owner", "name", "url"]) { p_rows.push((key.clone(), g(project, key))) } }
+        rows.push(("project", obj(p_rows)))
+    }
+    if !xf_text_units(g(v, "branch"), 1, 1024) { return .None }
+    rows.push(("branch", g(v, "branch")))
+    let cr = g(v, "changeRequest")
+    if cr.is_null() { rows.push(("changeRequest", .Null)) }
+    else {
+        if !cr.is_object() { return .None }
+        for key in ["provider", "instance", "id", "number", "project", "title", "url", "state", "draft", "base", "head"] { if !has(cr, key) { return .None } }
+        if !xf_text_units(g(cr, "provider"), 1, 1024) || !xf_text_units(g(cr, "instance"), 1, 1024) || !xf_text_units(g(cr, "id"), 1, 1024) || !xf_positive(g(cr, "number")) { return .None }
+        let cproject = xf_full_project(g(cr, "project")) ?? return .None
+        if !xf_text_units(g(cr, "title"), 0, 4096) || !xf_text_units(g(cr, "url"), 1, 1024) || !one_of(t(cr, "state"), ["open", "closed", "merged"]) || g(cr, "draft").as_bool().is_none() || !xf_text_units(g(cr, "base"), 1, 1024) || !xf_text_units(g(cr, "head"), 1, 1024) { return .None }
+        let cr_rows: Vec<(str, std.json.Value)> = [("provider", g(cr, "provider")), ("instance", g(cr, "instance")), ("id", g(cr, "id")), ("number", g(cr, "number")), ("project", cproject), ("title", g(cr, "title")), ("url", g(cr, "url")), ("state", g(cr, "state")), ("draft", g(cr, "draft")), ("base", g(cr, "base")), ("head", g(cr, "head"))]
+        for key in names(cr) { if !one_of(key, ["provider", "instance", "id", "number", "project", "title", "url", "state", "draft", "base", "head"]) { cr_rows.push((key.clone(), g(cr, key))) } }
+        rows.push(("changeRequest", obj(cr_rows)))
+    }
+    if has(v, "ci") {
+        let ci = g(v, "ci")
+        if ci.is_null() { rows.push(("ci", .Null)) }
+        else {
+            if !ci.is_object() || !has(ci, "summary") { return .None }
+            let summary = g(ci, "summary")
+            if !summary.is_object() || !has(summary, "state") || !xf_text_units(g(summary, "state"), 0, 64) { return .None }
+            let s_rows: Vec<(str, std.json.Value)> = [("state", g(summary, "state"))]
+            for key in names(summary) { if key != "state" { s_rows.push((key.clone(), g(summary, key))) } }
+            let ci_rows: Vec<(str, std.json.Value)> = [("summary", obj(s_rows))]
+            for key in names(ci) { if key != "summary" { ci_rows.push((key.clone(), g(ci, key))) } }
+            rows.push(("ci", obj(ci_rows)))
+        }
+    }
+    if has(v, "canMerge") { if g(v, "canMerge").as_bool().is_none() { return .None }; rows.push(("canMerge", g(v, "canMerge"))) }
+    if has(v, "defaultBranch") {
+        let value = g(v, "defaultBranch")
+        if !value.is_null() && !xf_text_units(value, 0, 1024) { return .None }
+        rows.push(("defaultBranch", value))
+    }
+    if has(v, "resolvedRemoteName") {
+        let value = g(v, "resolvedRemoteName")
+        if !value.is_null() && !xf_text_units(value, 0, 1024) { return .None }
+        rows.push(("resolvedRemoteName", value))
+    }
+    if has(v, "localRevision") {
+        let lr = g(v, "localRevision")
+        if !xf_strict_keys(lr, ["sha", "changeId", "uploadedAs"], ["sha", "changeId", "uploadedAs"]) { return .None }
+        let lrsha = xf_commit_sha(g(lr, "sha")) ?? return .None
+        let change_id = g(lr, "changeId")
+        if !change_id.is_null() && !xf_text_units(change_id, 1, 128) { return .None }
+        let uploaded = g(lr, "uploadedAs")
+        if !uploaded.is_null() && !xf_positive(uploaded) { return .None }
+        rows.push(("localRevision", obj([("sha", s(lrsha)), ("changeId", change_id), ("uploadedAs", uploaded)])))
+    }
+    if has(v, "stack") {
+        let stack = g(v, "stack")
+        if stack.is_null() { rows.push(("stack", .Null)) }
+        else {
+            if !stack.is_object() || !has(stack, "number") || !has(stack, "base") || !has(stack, "layers") { return .None }
+            let number = g(stack, "number")
+            if !number.is_null() && !xf_positive(number) { return .None }
+            if !xf_text_units(g(stack, "base"), 1, 1024) { return .None }
+            let layers_raw = g(stack, "layers")
+            if !layers_raw.is_array() || layers_raw.len() > 50 { return .None }
+            let layers: Vec<std.json.Value> = []
+            for layer in arr(layers_raw) {
+                if !layer.is_object() { return .None }
+                for key in ["number", "title", "url", "state", "draft", "head"] { if !has(layer, key) { return .None } }
+                if !xf_positive(g(layer, "number")) || !xf_text_units(g(layer, "title"), 0, 4096) || !xf_text_units(g(layer, "url"), 1, 1024) || !one_of(t(layer, "state"), ["open", "closed", "merged"]) || g(layer, "draft").as_bool().is_none() || !xf_text_units(g(layer, "head"), 1, 1024) { return .None }
+                let l_rows: Vec<(str, std.json.Value)> = [("number", g(layer, "number")), ("title", g(layer, "title")), ("url", g(layer, "url")), ("state", g(layer, "state")), ("draft", g(layer, "draft")), ("head", g(layer, "head"))]
+                for key in names(layer) { if !one_of(key, ["number", "title", "url", "state", "draft", "head"]) { l_rows.push((key.clone(), g(layer, key))) } }
+                layers.push(obj(l_rows))
+            }
+            let stack_rows: Vec<(str, std.json.Value)> = [("number", number), ("base", g(stack, "base")), ("layers", list(layers))]
+            for key in names(stack) { if !one_of(key, ["number", "base", "layers"]) { stack_rows.push((key.clone(), g(stack, key))) } }
+            rows.push(("stack", obj(stack_rows)))
+        }
+    }
+    .Some(obj(rows))
+}
+
+priv fn xf_schema_of(method: str, v: std.json.Value) -> Option<std.json.Value> {
+    match method {
+        "auth.verify" => xf_verify_schema(v),
+        "auth.probe" => xf_probe_schema(v),
+        "auth.status" => xf_auth_status_schema(v),
+        "changeRequestStatus" => xf_change_request_status_schema(v),
+        "listChangeRequests" => xf_pass_through(v),
+        "changeRequestContext" => xf_change_request_context(v),
+        "listIssues" => xf_pass_through(v),
+        "getIssue" => xf_references_carrier(v),
+        "issueComments" => xf_pass_through(v),
+        "projectUpstream" => xf_pass_through(v),
+        "projectBranches" => xf_pass_through(v),
+        "listLabels" => xf_pass_through(v),
+        "listReviewerCandidates" => xf_pass_through(v),
+        "readChangeRequestPatch" => xf_pass_through(v),
+        "readChangeRequestFile" => xf_pass_through(v),
+        "liveSummaries" => xf_live_summaries(v),
+        "readChangeRequestHead" => xf_change_request_head(v),
+        "resolveChangeRequestSource" => xf_change_request_source(v),
+        "reviewState" => xf_review_state_schema(v),
+        "mutation.resolveTarget" => xf_mutation_resolution(v),
+        "mutation.perform" => xf_mutation_result(v),
+        "mutation.reconcile" => xf_reconcile_schema(v),
+        _ => .None,
+    }
+}

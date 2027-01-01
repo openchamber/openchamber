@@ -72,7 +72,7 @@ priv fn sync_skill_refusals(d: SkillDownload, plans: Vec<ocskills.Plan>) -> ocsk
 
 // One repository at one commit, with the files of these skills. Always call skill_close on it.
 priv fn sync_skill_fetch(config: Access, group: Vec<SkillWant>, seconds: u64) -> Option<SkillDownload>
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { std.sys.Process, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let repo = sync_skill_repository(group[0].repo)?
     let proxy = git_proxy_raw(config, repo.address())
     let commit = group[0].commit.clone()
@@ -126,7 +126,7 @@ priv fn sync_skill_place(config: Access, d: SkillDownload, want: SkillWant) -> b
 // Whether anything was installed, so that another round has something to confirm.
 priv fn managed_skill_installs(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>) -> bool
-    needs { SyncIO, FetchNative, LaunchImage, ochandoff.Channel, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Process, SyncIO, FetchNative, LaunchImage, ochandoff.Channel, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let wants = writer.with_mutex { mut host =>
         let none: Vec<SkillWant> = []
         // One at a time, so that slow hosts never take more than one worker from the clients.

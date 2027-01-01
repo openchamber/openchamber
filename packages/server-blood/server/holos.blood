@@ -30,3 +30,8 @@ priv fn holos_bundle(config: Access) -> str needs { std.sys.Fs } {
         !model_entry("$base/ipa_uk.py",15316) { return "" }
     base
 }
+
+priv fn model_entry(path: str, bytes: u64) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.lstat(path) ?? return false
+    info.kind == std.sys.FileKind.File && info.len == bytes
+}
