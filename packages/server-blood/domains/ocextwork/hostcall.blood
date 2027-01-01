@@ -1,0 +1,482 @@
+namespace ocextwork
+
+priv const METHODS_TEXT: str = "'sessions.start' | 'sessions.send' | 'sessions.retry' | 'sessions.status' | 'sessions.lastReply' | 'sessions.stop' | 'sessions.answerPermission' | 'sessions.answerForm' | 'instructions.set' | 'panels.emit' | 'settings.read' | 'locale.read' | 'opencodePlugin.getOptions' | 'opencodePlugin.setOptions' | 'status.set' | 'marks.set' | 'notifications.send' | 'providerAccounts.list' | 'providerAccounts.activate'"
+
+priv fn opt_trimmed(obj: std.json.Value, key: str, min: u64, max: u64) -> Result<Option<str>, str> {
+    match get_field(obj, key) {
+        .None => .Ok(.None),
+        .Some(x) => match string_trimmed(.Some(x), min, max) {
+            .Ok(s) => .Ok(.Some(s)),
+            .Err(e) => .Err(e),
+        },
+    }
+}
+
+priv fn opt_text_max(obj: std.json.Value, key: str, max: u64) -> Result<Option<str>, str> {
+    match get_field(obj, key) {
+        .None => .Ok(.None),
+        .Some(x) => match string_max(.Some(x), max) {
+            .Ok(s) => .Ok(.Some(s)),
+            .Err(e) => .Err(e),
+        },
+    }
+}
+
+priv fn opt_bool(obj: std.json.Value, key: str) -> Result<Option<bool>, str> {
+    match get_field(obj, key) {
+        .None => .Ok(.None),
+        .Some(x) => match bool_value(.Some(x)) {
+            .Ok(b) => .Ok(.Some(b)),
+            .Err(e) => .Err(e),
+        },
+    }
+}
+
+priv fn required_trimmed(obj: std.json.Value, key: str, min: u64, max: u64) -> Result<str, str> {
+    string_trimmed(get_field(obj, key), min, max)
+}
+
+priv fn required_max(obj: std.json.Value, key: str, max: u64) -> Result<str, str> {
+    string_max(get_field(obj, key), max)
+}
+
+priv fn optional_string_push(mut out: std.json.ObjectBuilder, key: str, value: Option<str>) {
+    match value {
+        .Some(s) => out.push(key, .Str(s.clone())),
+        .None => {},
+    }
+}
+
+priv fn session_id_input(obj: std.json.Value) -> Result<std.json.Value, str> {
+    let out = std.json.object()
+    if obj.is_object() {
+        match required_trimmed(obj.clone(), "sessionId", 1, 256) {
+            .Ok(s) => out.push("sessionId", .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+        match unknown_keys(obj, ["sessionId"]) {
+            .Ok(_) => {},
+            .Err(e) => return .Err(e),
+        }
+    } else {
+        return .Err(type_error("object", .Some(obj)))
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_sessions_start(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    match required_trimmed(obj.clone(), "prompt", 1, 64000) {
+        .Ok(s) => out.push("prompt", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    let project_id = match opt_trimmed(obj.clone(), "projectId", 1, 256) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let directory = match opt_trimmed(obj.clone(), "directory", 1, 4096) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let title = match opt_trimmed(obj.clone(), "title", 1, 256) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let model = match opt_trimmed(obj.clone(), "model", 1, 256) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let variant = match opt_trimmed(obj.clone(), "variant", 1, 256) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let agent = match opt_trimmed(obj.clone(), "agent", 1, 256) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    optional_string_push(mut out, "projectId", project_id.clone())
+    optional_string_push(mut out, "directory", directory.clone())
+    optional_string_push(mut out, "title", title)
+    optional_string_push(mut out, "model", model)
+    optional_string_push(mut out, "variant", variant)
+    optional_string_push(mut out, "agent", agent)
+    match unknown_keys(obj, ["prompt", "projectId", "directory", "title", "model", "variant", "agent"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    if project_id.is_some() && directory.is_some() {
+        return .Err("Give projectId or directory, not both")
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_sessions_send(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    match required_trimmed(obj.clone(), "sessionId", 1, 256) {
+        .Ok(s) => out.push("sessionId", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    match required_trimmed(obj.clone(), "prompt", 1, 64000) {
+        .Ok(s) => out.push("prompt", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    match unknown_keys(obj, ["sessionId", "prompt"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_answer_permission(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    match required_trimmed(obj.clone(), "sessionId", 1, 256) {
+        .Ok(s) => out.push("sessionId", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    match required_trimmed(obj.clone(), "requestId", 1, 256) {
+        .Ok(s) => out.push("requestId", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    match enum_value(get_field(obj.clone(), "decision"), ["allow", "deny"]) {
+        .Ok(s) => out.push("decision", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    let message = match opt_trimmed(obj.clone(), "message", 1, 2000) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    optional_string_push(mut out, "message", message)
+    match unknown_keys(obj, ["sessionId", "requestId", "decision", "message"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_answer_form(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    match required_trimmed(obj.clone(), "sessionId", 1, 256) {
+        .Ok(s) => out.push("sessionId", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    match required_trimmed(obj.clone(), "formId", 1, 256) {
+        .Ok(s) => out.push("formId", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    let values_opt = get_field(obj.clone(), "values")
+    let .Some(values_raw) = values_opt else { return .Err(type_error("record", .None)) }
+    if values_raw.is_null() {
+        out.push("values", .Null)
+    } else {
+        let record = match record_value(.Some(values_raw.clone())) { .Ok(o) => o, .Err(e) => return .Err(e) }
+        let mapped = std.json.object()
+        for key in occonfig.names(record.clone()) {
+            let len = occonfig.js_length(key.clone())
+            if len < 1 || len > 256 { return .Err("Invalid key in record") }
+            let item = occonfig.field(record.clone(), key.clone())
+            let checked = match value_union(.Some(item), 64000, true) { .Ok(v) => v, .Err(e) => return .Err(e) }
+            mapped.push(key, checked)
+        }
+        out.push("values", mapped.finish())
+    }
+    let message = match opt_trimmed(obj.clone(), "message", 1, 2000) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    optional_string_push(mut out, "message", message)
+    match unknown_keys(obj, ["sessionId", "formId", "values", "message"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_instructions_set(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    let dir_opt = get_field(obj.clone(), "directory")
+    let .Some(dir_raw) = dir_opt else { return .Err(type_error("string", .None)) }
+    if dir_raw.is_null() {
+        out.push("directory", .Null)
+    } else {
+        match string_trimmed(.Some(dir_raw), 1, 4096) {
+            .Ok(s) => out.push("directory", .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+    }
+    match required_max(obj.clone(), "text", 4096) {
+        .Ok(s) => out.push("text", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    match unknown_keys(obj, ["directory", "text"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_panels_emit(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    match required_trimmed(obj.clone(), "topic", 1, 64) {
+        .Ok(s) => out.push("topic", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    if get_field(obj.clone(), "data") is .Some(data) { out.push("data", occonfig.plain(data)) }
+    match unknown_keys(obj, ["topic", "data"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_empty(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    match unknown_keys(obj, []) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(std.json.object().finish())
+}
+
+priv fn validate_status(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    let value_opt = get_field(obj.clone(), "needsConfiguration")
+    let .Some(value) = value_opt else { return .Err(type_error("string", .None)) }
+    if value.is_null() {
+        out.push("needsConfiguration", .Null)
+    } else {
+        match string_trimmed(.Some(value), 1, 200) {
+            .Ok(s) => out.push("needsConfiguration", .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+    }
+    match unknown_keys(obj, ["needsConfiguration"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_notify(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    match required_trimmed(obj.clone(), "title", 1, 120) {
+        .Ok(s) => out.push("title", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    let body = match opt_trimmed(obj.clone(), "body", 1, 500) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let tag = match opt_trimmed(obj.clone(), "tag", 1, 128) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let focused = match opt_bool(obj.clone(), "showWhenFocused") { .Ok(v) => v, .Err(e) => return .Err(e) }
+    optional_string_push(mut out, "body", body)
+    optional_string_push(mut out, "tag", tag)
+    match focused {
+        .Some(b) => out.push("showWhenFocused", .Bool(b)),
+        .None => {},
+    }
+    match unknown_keys(obj, ["title", "body", "tag", "showWhenFocused"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn target_clean_session(v: std.json.Value) -> bool {
+    if !v.is_object() || !contains_key(v.clone(), "sessionId") { return false }
+    (occonfig.field(v, "sessionId")).is_str()
+}
+
+priv fn target_clean_directory(v: std.json.Value) -> bool {
+    if !v.is_object() || !contains_key(v.clone(), "directory") { return false }
+    if !(occonfig.field(v.clone(), "directory")).is_str() { return false }
+    if contains_key(v.clone(), "branch") && !(occonfig.field(v, "branch")).is_str() { return false }
+    true
+}
+
+priv fn validate_target(v: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let .Some(target) = v.clone() else { return .Err("Invalid input") }
+    let clean_a = target_clean_session(target.clone())
+    let clean_b = target_clean_directory(target.clone())
+    if clean_a && !clean_b {
+        let obj = match obj_value(.Some(target)) { .Ok(o) => o, .Err(e) => return .Err(e) }
+        let out = std.json.object()
+        match required_trimmed(obj.clone(), "sessionId", 1, 256) {
+            .Ok(s) => out.push("sessionId", .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+        match unknown_keys(obj, ["sessionId"]) {
+            .Ok(_) => {},
+            .Err(e) => return .Err(e),
+        }
+        return .Ok(out.finish())
+    }
+    if clean_b && !clean_a {
+        let obj = match obj_value(.Some(target)) { .Ok(o) => o, .Err(e) => return .Err(e) }
+        let out = std.json.object()
+        match required_trimmed(obj.clone(), "directory", 1, 4096) {
+            .Ok(s) => out.push("directory", .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+        match opt_trimmed(obj.clone(), "branch", 1, 256) {
+            .Ok(branch) => optional_string_push(mut out, "branch", branch),
+            .Err(e) => return .Err(e),
+        }
+        match unknown_keys(obj, ["directory", "branch"]) {
+            .Ok(_) => {},
+            .Err(e) => return .Err(e),
+        }
+        return .Ok(out.finish())
+    }
+    .Err("Invalid input")
+}
+
+priv fn validate_marks_set(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    match validate_target(get_field(obj.clone(), "target")) {
+        .Ok(t) => out.push("target", t),
+        .Err(e) => return .Err(e),
+    }
+    let mark_opt = get_field(obj.clone(), "mark")
+    let .Some(mark_raw) = mark_opt else { return .Err(type_error("object", .None)) }
+    if mark_raw.is_null() {
+        out.push("mark", .Null)
+    } else {
+        let mark_obj = match obj_value(.Some(mark_raw)) { .Ok(o) => o, .Err(e) => return .Err(e) }
+        let mark_out = std.json.object()
+        let icon_raw = match string_value(get_field(mark_obj.clone(), "icon")) { .Ok(s) => s, .Err(e) => return .Err(e) }
+        if !status_icon_ok(icon_raw.clone()) {
+            return .Err("Invalid string: must match pattern /^[a-z0-9][a-z0-9-]{0,39}$/")
+        }
+        mark_out.push("icon", .Str(icon_raw))
+        match enum_value(get_field(mark_obj.clone(), "tone"), ["neutral", "info", "success", "warning", "error"]) {
+            .Ok(s) => mark_out.push("tone", .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+        match required_trimmed(mark_obj.clone(), "text", 1, 200) {
+            .Ok(s) => mark_out.push("text", .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+        if get_field(mark_obj.clone(), "url") is .Some(url_raw) {
+            let url = match string_trimmed(.Some(url_raw), 0, 2048) { .Ok(s) => s, .Err(e) => return .Err(e) }
+            if !valid_https_url(url.clone()) { return .Err("Invalid input") }
+            mark_out.push("url", .Str(url))
+        }
+        match unknown_keys(mark_obj, ["icon", "tone", "text", "url"]) {
+            .Ok(_) => {},
+            .Err(e) => return .Err(e),
+        }
+        out.push("mark", mark_out.finish())
+    }
+    match unknown_keys(obj, ["target", "mark"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_plugin_options(obj: std.json.Value) -> Result<std.json.Value, str> {
+    let record = match record_value(.Some(obj.clone())) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    let names = occonfig.names(record.clone())
+    for key in names.clone() {
+        if !safe_plugin_key(key.clone()) { return .Err("Invalid key in record") }
+        let item = occonfig.field(record.clone(), key.clone())
+        let checked = match value_union(.Some(item), std.u64.MAX, false) { .Ok(v) => v, .Err(e) => return .Err(e) }
+        out.push(key, checked)
+    }
+    if names.len() > 32 { return .Err("Plugin options hold at most 32 fields.") }
+    let finished = out.finish()
+    if occonfig.plain(finished.clone()).encode().len() > 65536 { return .Err("Plugin options exceed 64 KiB.") }
+    .Ok(finished)
+}
+
+priv fn validate_opencode_set(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    if get_field(obj.clone(), "options") is .Some(options) {
+        match validate_plugin_options(options) {
+            .Ok(v) => out.push("options", v),
+            .Err(e) => return .Err(e),
+        }
+    }
+    if get_field(obj.clone(), "unset") is .Some(raw_unset) {
+        let items = match array_value(.Some(raw_unset)) { .Ok(v) => v, .Err(e) => return .Err(e) }
+        let unset_out: Vec<std.json.Value> = []
+        for item in items.clone() {
+            let s = match string_value(.Some(item.clone())) { .Ok(v) => v, .Err(e) => return .Err(e) }
+            if !safe_plugin_key(s.clone()) { return .Err("option key is invalid.") }
+            unset_out.push(.Str(s))
+        }
+        if items.len() > 32 { return .Err("Too big: expected array to have <=32 items") }
+        out.push("unset", ocext.list(unset_out))
+    }
+    if get_field(obj.clone(), "replace") is .Some(raw_replace) {
+        match bool_value(.Some(raw_replace)) {
+            .Ok(b) => out.push("replace", .Bool(b)),
+            .Err(e) => return .Err(e),
+        }
+    }
+    match unknown_keys(obj, ["options", "unset", "replace"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_accounts_activate(input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    match required_trimmed(obj.clone(), "providerId", 1, 256) {
+        .Ok(s) => out.push("providerId", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    match required_trimmed(obj.clone(), "accountId", 1, 256) {
+        .Ok(s) => out.push("accountId", .Str(s)),
+        .Err(e) => return .Err(e),
+    }
+    let expected = match opt_trimmed(obj.clone(), "expectedActiveAccountId", 1, 256) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    optional_string_push(mut out, "expectedActiveAccountId", expected)
+    match unknown_keys(obj, ["providerId", "accountId", "expectedActiveAccountId"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn validate_branch(method: str, input: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    match method {
+        "sessions.start" => validate_sessions_start(input),
+        "sessions.send" => validate_sessions_send(input),
+        "sessions.retry" | "sessions.status" | "sessions.lastReply" | "sessions.stop" => {
+            let obj = match obj_value(input) { .Ok(o) => o, .Err(e) => return .Err(e) }
+            let out = std.json.object()
+            match required_trimmed(obj.clone(), "sessionId", 1, 256) {
+                .Ok(s) => out.push("sessionId", .Str(s)),
+                .Err(e) => return .Err(e),
+            }
+            match unknown_keys(obj, ["sessionId"]) {
+                .Ok(_) => {},
+                .Err(e) => return .Err(e),
+            }
+            .Ok(out.finish())
+        },
+        "sessions.answerPermission" => validate_answer_permission(input),
+        "sessions.answerForm" => validate_answer_form(input),
+        "instructions.set" => validate_instructions_set(input),
+        "panels.emit" => validate_panels_emit(input),
+        "settings.read" | "locale.read" | "opencodePlugin.getOptions" | "providerAccounts.list" => validate_empty(input),
+        "opencodePlugin.setOptions" => validate_opencode_set(input),
+        "status.set" => validate_status(input),
+        "marks.set" => validate_marks_set(input),
+        "notifications.send" => validate_notify(input),
+        "providerAccounts.activate" => validate_accounts_activate(input),
+        _ => .Err("Unknown call."),
+    }
+}
+
+pub fn host_call(body: std.json.Value) -> Result<(str, std.json.Value), str> {
+    let obj = match obj_value(.Some(body.clone())) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let method_value = get_field(obj.clone(), "method")
+    let method = match method_value {
+        .Some(v) => match v.as_str() { .Some(s) => s.clone(), .None => return .Err("Invalid discriminator value. Expected $METHODS_TEXT") },
+        .None => return .Err("Invalid discriminator value. Expected $METHODS_TEXT"),
+    }
+    let known = ["sessions.start", "sessions.send", "sessions.retry", "sessions.status", "sessions.lastReply",
+        "sessions.stop", "sessions.answerPermission", "sessions.answerForm", "instructions.set", "panels.emit",
+        "settings.read", "locale.read", "opencodePlugin.getOptions", "opencodePlugin.setOptions", "status.set",
+        "marks.set", "notifications.send", "providerAccounts.list", "providerAccounts.activate"]
+    let is_known = false
+    for name in known { if name == method { is_known = true } }
+    if !is_known { return .Err("Invalid discriminator value. Expected $METHODS_TEXT") }
+    let input = match validate_branch(method.clone(), get_field(obj.clone(), "input")) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    match unknown_keys(obj, ["method", "input"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok((method, input))
+}

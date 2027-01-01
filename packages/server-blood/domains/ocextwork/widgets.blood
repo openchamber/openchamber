@@ -1,0 +1,232 @@
+namespace ocextwork
+
+priv const WIDGET_CONTENT_TIMEOUT_MS: u64 = 5000
+priv const WIDGET_CONTENT_ANSWER_MAX: u64 = 64000
+priv const WIDGET_ACTION_ANSWER_MAX: u64 = 16000
+priv const WIDGET_REQUEST_TIMEOUT_MS: u64 = 20000
+priv const PANEL_IDLE_MS: u64 = 600000
+priv const BLOCK_NAME_PATTERN: str = "/^[A-Z][A-Za-z0-9]{1,31}$/"
+
+priv fn parse_args(vopt: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let record = match record_value(vopt) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    let names = occonfig.names(record.clone())
+    for key in names.clone() {
+        let item = occonfig.field(record.clone(), key.clone())
+        match string_max(.Some(item), 512) {
+            .Ok(s) => out.push(key, .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+    }
+    if names.len() > 4 { return .Err("Invalid input") }
+    .Ok(out.finish())
+}
+
+priv fn parse_installation(vopt: Option<std.json.Value>) -> Result<std.json.Value, str> {
+    let obj = match obj_value(vopt) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    if get_field(obj.clone(), "storageId") is .Some(raw) {
+        match string_max(.Some(raw), 128) {
+            .Ok(s) => out.push("storageId", .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+    }
+    if get_field(obj.clone(), "version") is .Some(raw) {
+        match string_value(.Some(raw)) {
+            .Ok(s) => out.push("version", .Str(s)),
+            .Err(e) => return .Err(e),
+        }
+    }
+    if get_field(obj.clone(), "revision") is .Some(raw) {
+        match int_value(.Some(raw)) {
+            .Ok(n) => out.push("revision", canonical_number(n)),
+            .Err(e) => return .Err(e),
+        }
+    }
+    match unknown_keys(obj, ["storageId", "version", "revision"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn widget_content_request(body: std.json.Value) -> Result<std.json.Value, str> {
+    let obj = match obj_value(.Some(body.clone())) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    let name_raw = match string_value(get_field(obj.clone(), "name")) { .Ok(s) => s, .Err(e) => return .Err(e) }
+    if !block_name_ok(name_raw.clone()) { return .Err("Invalid string: must match pattern $BLOCK_NAME_PATTERN") }
+    out.push("name", .Str(name_raw))
+    let args = match parse_args(get_field(obj.clone(), "args")) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    out.push("args", args)
+    let installation = match parse_installation(get_field(obj.clone(), "installation")) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    out.push("installation", installation)
+    match unknown_keys(obj, ["name", "args", "installation"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn widget_action_request(body: std.json.Value) -> Result<std.json.Value, str> {
+    let obj = match obj_value(.Some(body.clone())) { .Ok(o) => o, .Err(e) => return .Err(e) }
+    let out = std.json.object()
+    let name_raw = match string_value(get_field(obj.clone(), "name")) { .Ok(s) => s, .Err(e) => return .Err(e) }
+    if !block_name_ok(name_raw.clone()) { return .Err("Invalid string: must match pattern $BLOCK_NAME_PATTERN") }
+    out.push("name", .Str(name_raw))
+    let args = match parse_args(get_field(obj.clone(), "args")) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    out.push("args", args)
+    let installation = match parse_installation(get_field(obj.clone(), "installation")) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    out.push("installation", installation)
+    let path_raw = match string_value(get_field(obj.clone(), "path")) { .Ok(s) => s, .Err(e) => return .Err(e) }
+    if !request_path_ok(path_raw.clone()) { return .Err("Invalid input") }
+    out.push("path", .Str(path_raw))
+    if get_field(obj.clone(), "body") is .Some(data) { out.push("body", occonfig.plain(data)) }
+    match unknown_keys(obj, ["name", "args", "installation", "path", "body"]) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    .Ok(out.finish())
+}
+
+priv fn installation_matches(guest: std.json.Value, installation: std.json.Value) -> bool {
+    if !guest.is_object() { return false }
+    if contains_key(installation.clone(), "storageId") {
+        let expected = occonfig.field(installation.clone(), "storageId")
+        let actual = occonfig.field(guest.clone(), "storageId")
+        if actual.as_str() != expected.as_str() { return false }
+    } else {
+        if contains_key(guest.clone(), "storageId") { return false }
+    }
+    if contains_key(installation.clone(), "version") {
+        let expected = occonfig.field(installation.clone(), "version")
+        let actual = occonfig.field(guest.clone(), "version")
+        if !occonfig.truthy(actual.clone()) || actual.as_str() != expected.as_str() { return false }
+    } else {
+        let actual = occonfig.field(guest.clone(), "version")
+        if occonfig.truthy(actual) { return false }
+    }
+    let expected_rev = if contains_key(installation.clone(), "revision") {
+        occonfig.field(installation, "revision").as_f64() ?? 0.0
+    } else { 0.0 }
+    let raw_rev = occonfig.field(guest.clone(), "revision")
+    let guest_rev: Option<f64> = if !contains_key(guest.clone(), "revision") || raw_rev.is_null() {
+        .Some(0.0)
+    } else { raw_rev.as_f64() }
+    match guest_rev {
+        .Some(n) => n == expected_rev,
+        .None => false,
+    }
+}
+
+priv fn may_draw(guest: std.json.Value) -> bool {
+    let widgets = occonfig.field(guest.clone(), "inlineWidgets")
+    widgets.is_array() && widgets.len() > 0
+        && ocext.enabled(guest.clone())
+        && ocext.granted(guest.clone()).contains("inlineWidgets")
+        && ocext.approved(guest)
+}
+
+priv fn declared_widget(guest: std.json.Value, name: str, args: std.json.Value) -> Option<std.json.Value> {
+    if !guest.is_object() || !occonfig.truthy(occonfig.field(guest.clone(), "service")) { return .None }
+    if !may_draw(guest.clone()) { return .None }
+    if !ocext.granted(guest.clone()).contains("service") { return .None }
+    let widgets = occonfig.field(guest.clone(), "inlineWidgets")
+    let found: Option<std.json.Value> = .None
+    if widgets.is_array() {
+        for i in 0..widgets.len() {
+            let candidate = widgets.at(i) ?? .Null
+            if occonfig.field(candidate.clone(), "name").as_str() == .Some(name.clone()) {
+                found = .Some(candidate.clone())
+                break
+            }
+        }
+    }
+    let .Some(widget) = found else { return .None }
+    let declared_args = ocext.strings(occonfig.field(widget.clone(), "args"))
+    let keys = occonfig.names(args)
+    if keys.len() != declared_args.len() { return .None }
+    for arg in declared_args { if !keys.contains(arg.clone()) { return .None } }
+    .Some(widget)
+}
+
+priv fn service_idle_ms(guest: std.json.Value) -> u64 {
+    if occonfig.truthy(occonfig.field(ocext.field(guest, "service"), "keepRunning")) { 0 } else { PANEL_IDLE_MS }
+}
+
+priv fn widget_call(guest: std.json.Value, path: str, body: str, timeout_ms: u64, max_bytes: u64) -> Option<Got> needs { Service } {
+    let request = Ask {
+        method: "POST".clone(), path: path.clone(), query: [], body: .Some(body.clone()),
+        accept: "application/json".clone(), timeout_ms, idle_ms: service_idle_ms(guest.clone()), max_bytes,
+    }
+    match Service.ask(guest, request) {
+        .Ok(g) => .Some(g),
+        .Err(_) => .None,
+    }
+}
+
+pub fn widget_content(guest: std.json.Value, body: std.json.Value) -> Answer needs { Service } {
+    let parsed = match widget_content_request(body) {
+        .Ok(v) => v,
+        .Err(_) => return answer_json(400, error_body("BAD_REQUEST")),
+    }
+    let installation = occonfig.field(parsed.clone(), "installation")
+    if !installation_matches(guest.clone(), installation.clone()) {
+        return answer_json(404, error_body("NOT_FOUND"))
+    }
+    let name = occonfig.text(parsed.clone(), "name")
+    let args = occonfig.field(parsed.clone(), "args")
+    let .Some(widget) = declared_widget(guest.clone(), name.clone(), args.clone()) else {
+        return answer_json(404, error_body("NOT_FOUND"))
+    }
+    let content = occonfig.field(widget, "content")
+    if !occonfig.truthy(content.clone()) { return answer_json(404, error_body("NOT_FOUND")) }
+    let path = occonfig.text(content, "path")
+    let request_body = std.json.object()
+    request_body.push("name", .Str(name))
+    request_body.push("args", args)
+    let got = match widget_call(guest, path, request_body.finish().encode(), WIDGET_CONTENT_TIMEOUT_MS, WIDGET_CONTENT_ANSWER_MAX) {
+        .Some(g) => g,
+        .None => return answer_json(502, error_body("WIDGET_FAILED")),
+    }
+    if got.status != 200 { return answer_json(502, error_body("WIDGET_FAILED")) }
+    let value = std.json.Value.parse(got.body) ?? return answer_json(502, error_body("WIDGET_FAILED"))
+    let .Some(widget_value) = ocmanifest.inline_widget(value) else {
+        return answer_json(502, error_body("WIDGET_FAILED"))
+    }
+    let out = std.json.object()
+    out.push("widget", widget_value)
+    answer_json(200, out.finish())
+}
+
+pub fn widget_action(guest: std.json.Value, body: std.json.Value) -> Answer needs { Service } {
+    let parsed = match widget_action_request(body) {
+        .Ok(v) => v,
+        .Err(_) => return answer_json(400, error_body("BAD_REQUEST")),
+    }
+    let installation = occonfig.field(parsed.clone(), "installation")
+    if !installation_matches(guest.clone(), installation.clone()) {
+        return answer_json(404, error_body("NOT_FOUND"))
+    }
+    let name = occonfig.text(parsed.clone(), "name")
+    let args = occonfig.field(parsed.clone(), "args")
+    if declared_widget(guest.clone(), name, args).is_none() {
+        return answer_json(404, error_body("NOT_FOUND"))
+    }
+    let path = occonfig.text(parsed.clone(), "path")
+    let payload: Option<str> = if contains_key(parsed.clone(), "body") {
+        .Some(occonfig.field(parsed, "body").encode())
+    } else { .None }
+    let request = Ask {
+        method: "POST".clone(), path, query: [], body: payload,
+        accept: "application/json".clone(), timeout_ms: WIDGET_REQUEST_TIMEOUT_MS,
+        idle_ms: service_idle_ms(guest.clone()), max_bytes: WIDGET_ACTION_ANSWER_MAX,
+    }
+    let got = match Service.ask(guest, request) {
+        .Ok(g) => g,
+        .Err(_) => return answer_json(502, error_body("ACTION_FAILED")),
+    }
+    if got.status < 200 || got.status >= 300 { return answer_json(502, error_body("ACTION_FAILED")) }
+    let out = std.json.object()
+    out.push("ok", .Bool(true))
+    answer_json(200, out.finish())
+}

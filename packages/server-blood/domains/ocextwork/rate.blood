@@ -1,0 +1,37 @@
+namespace ocextwork
+
+pub const EVENT_CHARS_PER_SECOND: u64 = 256000
+
+priv struct Window {
+    started_at: u64
+    count: u64
+    chars: u64
+}
+
+pub struct Rate {
+    priv max_events: u64
+    priv max_chars: u64
+    priv windows: Vec<(str, Window)> = []
+}
+
+pub fn Rate.new(events: u64, chars: u64) -> Rate {
+    Rate { max_events: events, max_chars: chars }
+}
+
+// A new second accepts its first event before the limits are checked.
+pub fn Rate.allow(mut r: Rate, key: str, chars: u64, now: u64) -> bool {
+    for i in 0..r.windows.len() {
+        if r.windows[i].0 == key {
+            let w = r.windows[i].1.clone()
+            if now >= w.started_at && now - w.started_at >= 1000 {
+                r.windows[i].1 = Window { started_at: now, count: 1, chars: chars.clone() }
+                return true
+            }
+            let mut_window = Window { started_at: w.started_at, count: w.count + 1, chars: w.chars + chars }
+            r.windows[i].1 = mut_window.clone()
+            return mut_window.count <= r.max_events && mut_window.chars <= r.max_chars
+        }
+    }
+    r.windows.push((key.clone(), Window { started_at: now, count: 1, chars }))
+    true
+}

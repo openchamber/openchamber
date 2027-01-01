@@ -1,0 +1,219 @@
+namespace ocextwork
+
+priv fn mt_read_json(path: str) -> std.json.Value needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.is_empty() { return .Null }
+    std.json.Value.parse(text) ?? .Null
+}
+
+priv fn mt_write_json(path: str, value: std.json.Value) needs { std.sys.Fs } {
+    std.sys.write_text(path, value.encode()) ?? ()
+}
+
+priv fn mt_set_responses(base: str, rows: Vec<std.json.Value>) needs { std.sys.Fs } {
+    mt_write_json("$base/responses.json", ocext.list(rows))
+}
+
+priv fn mt_clear(base: str) needs { std.sys.Fs } {
+    mt_write_json("$base/asks.json", ocext.list([]))
+    mt_write_json("$base/responses.json", ocext.list([]))
+}
+
+priv fn mt_response(status: u16, body: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("status", std.json.Value.from_u64(status.to_u64()))
+    o.push("body", .Str(body.clone()))
+    o.finish()
+}
+
+priv fn mt_error(code: str, message: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("error", .Str(code.clone()))
+    o.push("message", .Str(message.clone()))
+    o.finish()
+}
+
+priv fn mt_ask_json(guest: std.json.Value, ask: Ask) -> std.json.Value {
+    let o = std.json.object()
+    o.push("guestId", .Str(occonfig.text(guest, "id")))
+    o.push("method", .Str(ask.method.clone()))
+    o.push("path", .Str(ask.path.clone()))
+    let query_rows: Vec<std.json.Value> = []
+    for pair in ask.query { query_rows.push(ocext.string_list([pair.0.clone(), pair.1.clone()])) }
+    o.push("query", ocext.list(query_rows))
+    match ask.body.clone() {
+        .Some(text) => o.push("body", .Str(text)),
+        .None => o.push("body", .Null),
+    }
+    o.push("accept", .Str(ask.accept.clone()))
+    o.push("timeout_ms", std.json.Value.from_u64(ask.timeout_ms))
+    o.push("idle_ms", std.json.Value.from_u64(ask.idle_ms))
+    o.push("max_bytes", std.json.Value.from_u64(ask.max_bytes))
+    o.finish()
+}
+
+priv layer FakeMentionsService(base: str): Service needs { std.sys.Fs } {
+    fn ask(guest: std.json.Value, request: Ask) -> Result<Got, (str, str)> {
+        let asks = ocext.items(mt_read_json("$base/asks.json"))
+        asks.push(mt_ask_json(guest.clone(), request))
+        mt_write_json("$base/asks.json", ocext.list(asks))
+        let responses = ocext.items(mt_read_json("$base/responses.json"))
+        if responses.is_empty() { return .Err(("NO_SERVICE".clone(), "no response".clone())) }
+        let first = responses[0].clone()
+        let rest: Vec<std.json.Value> = []
+        for i in 1..responses.len() { rest.push(responses[i].clone()) }
+        mt_write_json("$base/responses.json", ocext.list(rest))
+        if occonfig.field(first.clone(), "error").as_str() is .Some(code) {
+            return .Err((code.clone(), occonfig.text(first, "message")))
+        }
+        let status = (occonfig.field(first.clone(), "status").as_u64() ?? 0).to_u16()
+        .Ok(Got { status, body: occonfig.text(first, "body") })
+    }
+}
+
+priv fn mt_guest(id: str, more: str = "") -> std.json.Value {
+    let raw = "{\"id\":\"$id\",\"name\":\"$id\",\"packageRoot\":\"/pkg/$id\",\"enabled\":true,\"mentions\":{\"label\":\"$id notes\"},\"service\":{\"entry\":\"service/main.js\",\"runtime\":\"host\"},\"capabilityGrants\":[\"service\"]$more}"
+    ocmanifest.parse_json(raw) ?? .Null
+}
+
+priv fn mt_asks(base: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    ocext.items(mt_read_json("$base/asks.json"))
+}
+
+test "extension mention search and resolve with a fake service" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocwork-mentions")?
+        defer tmp.close_quiet()
+        let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
+        mt_clear(base.clone())
+        let good = mt_guest("good", "")
+        let paused = ocext.assign(mt_guest("paused", ""), "enabled", .Bool(false))
+        let unapproved = ocext.assign(mt_guest("unapproved", ""), "filesystem", ocext.string_list(["/x/**".clone()]))
+        let unmentioned = ocmanifest.parse_json(r#"{"id":"plain","enabled":true,"service":{"entry":"s"},"capabilityGrants":["service"]}"#) ?? .Null
+        let unpicked = ocmanifest.parse_json(r#"{"id":"plain","enabled":true,"mentions":{"label":"Plain"},"capabilityGrants":["service"]}"#) ?? .Null
+        assert mention_guests([good.clone(), paused.clone(), unapproved.clone(), unmentioned.clone(), unpicked.clone()]).len() == 1
+        let down = mt_guest("down", "")
+        let bad = mt_guest("bad", "")
+        let refused = mt_guest("refused", "")
+        let empty = mt_guest("empty", "")
+        let good_body = r#"{"items":[{"id":"1","title":"  Release  "},{"title":"no id"},{"id":"3","title":"x","subtitle":"  y  ","url":" https://x.test/a ","extra":1}]}"#
+        mt_set_responses(base.clone(), [
+            mt_response(200, good_body.clone()),
+            mt_error("NO_SERVICE", "down"),
+            mt_response(200, r#"{"items":[{"id":"","title":"x"}]}"#),
+            mt_response(500, r#"{"items":[{"id":"2","title":"x"}]}"#),
+            mt_response(200, r#"{"items":[]}"#),
+        ])
+        provide { FakeMentionsService(base.clone()) } {
+            let answer = mention_groups([good.clone(), down.clone(), bad.clone(), refused.clone(), empty.clone()], ocmanifest.parse_json(r#"{"query":"rel","directory":"/repo"}"#) ?? .Null)
+            assert answer.status == 200
+            let groups = ocext.items(occonfig.field(answer.body.clone(), "groups"))
+            assert groups.len() == 1
+            assert occonfig.text(groups[0].clone(), "guestId") == "good" && occonfig.text(groups[0].clone(), "label") == "good notes"
+            let items = ocext.items(occonfig.field(groups[0].clone(), "items"))
+            assert items.len() == 2
+            assert occonfig.text(items[0].clone(), "id") == "1" && occonfig.text(items[0].clone(), "title") == "Release"
+            assert occonfig.text(items[1].clone(), "id") == "3" && occonfig.text(items[1].clone(), "subtitle") == "y" && occonfig.text(items[1].clone(), "url") == "https://x.test/a"
+            assert !occonfig.has(items[1].clone(), "extra")
+            let asks = mt_asks(base.clone())
+            assert asks.len() == 5
+            assert occonfig.text(asks[0].clone(), "method") == "POST" && occonfig.text(asks[0].clone(), "path") == "/mentions/search"
+            assert occonfig.text(asks[0].clone(), "body") == r#"{"query":"rel","directory":"/repo"}"#
+            assert occonfig.field(asks[0].clone(), "timeout_ms").as_u64() == .Some(2000)
+            assert occonfig.field(asks[0].clone(), "idle_ms").as_u64() == .Some(600000)
+            assert occonfig.field(asks[0].clone(), "max_bytes").as_u64() == .Some(256000)
+            assert occonfig.text(asks[0].clone(), "accept") == "application/json"
+            // A row too long to show stays out alone; the query is cut to 200 characters and directory can be absent.
+            mt_clear(base.clone())
+            let long_sub = "y".repeat(121)
+            let payload = std.json.object()
+            let rows: Vec<std.json.Value> = []
+            let one = std.json.object()
+            one.push("id", .Str("1".clone()))
+            one.push("title", .Str("x".clone()))
+            one.push("subtitle", .Str(long_sub))
+            rows.push(one.finish())
+            let two = std.json.object()
+            two.push("id", .Str("2".clone()))
+            two.push("title", .Str("Release".clone()))
+            two.push("url", .Str("javascript:alert(1)".clone()))
+            rows.push(two.finish())
+            let three = std.json.object()
+            three.push("id", .Str("3".clone()))
+            three.push("title", .Str("Keep".clone()))
+            three.push("url", .Str("http://x.test/a".clone()))
+            rows.push(three.finish())
+            payload.push("items", ocext.list(rows))
+            mt_set_responses(base.clone(), [mt_response(200, payload.finish().encode())])
+            let query = "q".repeat(250)
+            let body = std.json.object()
+            body.push("query", .Str(query))
+            body.push("directory", .Str("".clone()))
+            let ans2 = mention_groups([good.clone()], body.finish())
+            let groups2 = ocext.items(occonfig.field(ans2.body.clone(), "groups"))
+            assert groups2.len() == 1
+            let items2 = ocext.items(occonfig.field(groups2[0].clone(), "items"))
+            assert items2.len() == 1 && occonfig.text(items2[0].clone(), "id") == "3"
+            let asks2 = mt_asks(base.clone())
+            let sent = ocmanifest.parse_json(occonfig.text(asks2[0].clone(), "body")) ?? .Null
+            assert occonfig.text(sent.clone(), "query") == "q".repeat(200) && occonfig.field(sent, "directory").is_null()
+            // Non-object body behaves like an empty one.
+            mt_clear(base.clone())
+            mt_set_responses(base.clone(), [mt_response(200, r#"{"items":[]}"#)])
+            let ans3 = mention_groups([good.clone()], .Null)
+            assert ans3.status == 200
+            let asks3 = mt_asks(base.clone())
+            assert occonfig.text(asks3[0].clone(), "body") == r#"{"query":"","directory":null}"#
+            // Keep-running services have no idle stop; items cap at 20.
+            mt_clear(base.clone())
+            let running = mt_guest("running", "")
+            let running_service = ocext.assign(occonfig.field(running.clone(), "service"), "keepRunning", .Bool(true))
+            let running_guest = ocext.assign(running, "service", running_service)
+            let payload2 = std.json.object()
+            let many: Vec<std.json.Value> = []
+            for i in 0..25 {
+                let row = std.json.object()
+                row.push("id", .Str("$i".clone()))
+                row.push("title", .Str("row $i".clone()))
+                many.push(row.finish())
+            }
+            payload2.push("items", ocext.list(many))
+            mt_set_responses(base.clone(), [mt_response(200, payload2.finish().encode())])
+            let direct = mention_ask(running_guest.clone(), "".clone(), .None)
+            let .Some(group) = direct else { assert(false); return }
+            assert group.items.len() == 20
+            let asks4 = mt_asks(base.clone())
+            assert occonfig.field(asks4[0].clone(), "idle_ms").as_u64() == .Some(0)
+            // Mention resolve route.
+            let no_mentions = ocmanifest.parse_json(r#"{"id":"plain","enabled":true,"service":{"entry":"s"},"capabilityGrants":["service"]}"#) ?? .Null
+            mt_clear(base.clone())
+            assert mention_text(.Null, ocmanifest.parse_json(r#"{"id":""}"#) ?? .Null).status == 400
+            assert mention_text(good.clone(), ocmanifest.parse_json(r#"{}"#) ?? .Null).status == 400
+            assert mention_text(.Null, ocmanifest.parse_json(r#"{"id":"1"}"#) ?? .Null).status == 404
+            assert mention_text(no_mentions.clone(), ocmanifest.parse_json(r#"{"id":"1"}"#) ?? .Null).status == 404
+            assert mention_text(paused.clone(), ocmanifest.parse_json(r#"{"id":"1"}"#) ?? .Null).status == 404
+            assert mention_text(unapproved.clone(), ocmanifest.parse_json(r#"{"id":"1"}"#) ?? .Null).status == 404
+            let service_less = ocmanifest.parse_json(r#"{"id":"half","enabled":true,"mentions":{"label":"Half"},"capabilityGrants":["service"]}"#) ?? .Null
+            assert mention_text(service_less.clone(), ocmanifest.parse_json(r#"{"id":"1"}"#) ?? .Null).status == 502
+            mt_set_responses(base.clone(), [
+                mt_error("NO_SERVICE", "x"),
+                mt_response(500, r#"{"text":"x"}"#),
+                mt_response(200, r#"not json"#),
+                mt_response(200, r#"{"text":"  "}"#),
+                mt_response(200, r#"{"text":" Ships Thursday ","extra":1}"#),
+            ])
+            assert mention_text(good.clone(), ocmanifest.parse_json(r#"{"id":" 1 "}"#) ?? .Null).status == 502
+            assert mention_text(good.clone(), ocmanifest.parse_json(r#"{"id":"1"}"#) ?? .Null).status == 502
+            assert mention_text(good.clone(), ocmanifest.parse_json(r#"{"id":"1"}"#) ?? .Null).status == 502
+            assert mention_text(good.clone(), ocmanifest.parse_json(r#"{"id":"1"}"#) ?? .Null).status == 502
+            let resolved = mention_text(good.clone(), ocmanifest.parse_json(r#"{"id":" 1 "}"#) ?? .Null)
+            assert resolved.status == 200 && occonfig.text(resolved.clone().body, "text") == "Ships Thursday"
+            let asks5 = mt_asks(base.clone())
+            assert asks5.len() == 5
+            assert occonfig.text(asks5[0].clone(), "path") == "/mentions/resolve"
+            assert occonfig.text(asks5[0].clone(), "body") == r#"{"id":" 1 "}"#
+            assert occonfig.field(asks5[0].clone(), "timeout_ms").as_u64() == .Some(10000)
+            assert occonfig.field(asks5[0].clone(), "max_bytes").as_u64() == .Some(97024)
+        }
+    }
+}

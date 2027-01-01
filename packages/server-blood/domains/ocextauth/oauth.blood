@@ -1,0 +1,992 @@
+namespace ocextauth
+
+priv enum Fault {
+    OAuth { code: str, message: str },
+    Internal,
+}
+
+priv fn oauth_fault(code: str, message: str) -> Fault {
+    Fault.OAuth { code: code.clone(), message: message.clone() }
+}
+
+priv fn resolve_auth(integration: std.json.Value) -> str {
+    let kinds: u64 = 0
+    for key in ["oauth", "token", "host"] {
+        if occonfig.truthy(ocext.field(integration, key.clone())) { kinds += 1 }
+    }
+    if kinds != 1 { return "" }
+    if occonfig.truthy(ocext.field(integration, "host")) { return "host" }
+    if occonfig.truthy(ocext.field(integration, "oauth")) { return "oauth" }
+    "token"
+}
+
+priv fn credential_target(integration: std.json.Value) -> std.json.Value {
+    let .Some(api) = ocext.integration_api(integration) else { return std.json.Value.Null }
+    let out = std.json.object()
+    out.push("apiOrigin", .Str(api.origin.clone()))
+    let oauth = ocext.field(integration, "oauth")
+    if occonfig.truthy(oauth) {
+        if ocext.has(oauth, "authorizeUrl") {
+            out.push("authorizeUrl", ocext.field(oauth, "authorizeUrl"))
+        }
+        if ocext.has(oauth, "tokenUrl") {
+            out.push("tokenUrl", ocext.field(oauth, "tokenUrl"))
+        }
+    }
+    out.finish()
+}
+
+priv fn nullish_field(v: std.json.Value, key: str) -> std.json.Value {
+    let item = ocext.field(v, key)
+    if item.is_null() { std.json.Value.Null } else { item }
+}
+
+priv fn same_target(a: std.json.Value, b: std.json.Value) -> bool {
+    if !a.is_object() || !b.is_object() { return false }
+    if !occonfig.same(ocext.field(a, "apiOrigin"), ocext.field(b, "apiOrigin")) { return false }
+    if !occonfig.same(nullish_field(a, "authorizeUrl"), nullish_field(b, "authorizeUrl")) { return false }
+    if !occonfig.same(nullish_field(a, "tokenUrl"), nullish_field(b, "tokenUrl")) { return false }
+    true
+}
+
+priv fn usable_client_credentials(stored: std.json.Value, integration: std.json.Value) -> (str, str) {
+    let target = credential_target(integration)
+    if !same_target(ocext.field(stored, "clientTarget"), target) { return ("", "") }
+    (trimmed_field(stored, "clientId"), trimmed_field(stored, "clientSecret"))
+}
+
+priv fn stored_tokens_usable(stored: std.json.Value, integration: std.json.Value) -> bool {
+    let item = ocext.field(stored, "accessToken")
+    let usable = match item.as_str() {
+        .Some(text) => !text.is_empty(),
+        .None => false,
+    }
+    usable && same_target(ocext.field(stored, "target"), credential_target(integration))
+}
+
+priv fn guest_redirect_uri(origin: str, id: str) -> str {
+    let base = origin.clone()
+    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    "${base}/api/guests/$id/oauth/callback"
+}
+
+priv fn guest_authorization_header(token: str, authorization: str) -> str {
+    if authorization == "bearer" { return "Bearer $token" }
+    if authorization == "basic" { return "Basic $token" }
+    token.clone()
+}
+
+priv fn encode_basic_credential(username: str, token: str) -> str {
+    let raw = "${username}:${token}"
+    std.enc.base64_str(std.bytes.of_str(raw).view_of(), .Standard)
+}
+
+priv struct ClientInput {
+    pub client_id: str,
+    pub client_secret: Option<str>,
+}
+
+priv struct TokenInput {
+    pub token: str,
+    pub username: Option<str>,
+}
+
+priv fn parse_client_body(body: std.json.Value) -> Option<ClientInput> {
+    if !body.is_object() || !occonfig.has(body, "clientId") { return .None }
+    let id_item = occonfig.field(body, "clientId")
+    let .Some(id_raw) = id_item.as_str() else { return .None }
+    let id = occonfig.js_trim(id_raw)
+    let id_len = occonfig.js_length(id)
+    if id_len < 1 || id_len > 400 { return .None }
+    let secret: Option<str> = .None
+    if occonfig.has(body, "clientSecret") {
+        let secret_item = occonfig.field(body, "clientSecret")
+        let .Some(secret_raw) = secret_item.as_str() else { return .None }
+        let trimmed = occonfig.js_trim(secret_raw)
+        let secret_len = occonfig.js_length(trimmed)
+        if secret_len < 1 || secret_len > 400 { return .None }
+        secret = .Some(trimmed)
+    }
+    .Some(ClientInput { client_id: id, client_secret: secret })
+}
+
+priv fn parse_token_body(body: std.json.Value) -> Option<TokenInput> {
+    if !body.is_object() || !occonfig.has(body, "token") { return .None }
+    let token_item = occonfig.field(body, "token")
+    let .Some(token_raw) = token_item.as_str() else { return .None }
+    let token = occonfig.js_trim(token_raw)
+    let token_len = occonfig.js_length(token)
+    if token_len < 1 || token_len > 800 { return .None }
+    let username: Option<str> = .None
+    if occonfig.has(body, "username") {
+        let user_item = occonfig.field(body, "username")
+        let .Some(user_raw) = user_item.as_str() else { return .None }
+        let trimmed = occonfig.js_trim(user_raw)
+        if occonfig.js_length(trimmed) > 200 { return .None }
+        username = .Some(trimmed)
+    }
+    .Some(TokenInput { token, username })
+}
+
+priv struct HostFailure {
+    pub stage: str,
+    pub code: str,
+    pub message: Option<str>,
+}
+
+priv fn host_failure(result: std.json.Value) -> Option<HostFailure> {
+    if !result.is_object() { return .None }
+    let failure = ocext.field(result, "failure")
+    if failure.is_null() { return .None }
+    if !failure.is_object() {
+        return .Some(HostFailure { stage: "op".clone(), code: "".clone(), message: .None })
+    }
+    let message: Option<str> = .None
+    let raw_message = ocext.field(failure, "message")
+    if !raw_message.is_null() {
+        let .Some(value) = raw_message.as_str() else {
+            return .Some(HostFailure { stage: ocext.text(failure, "stage"), code: ocext.text(failure, "code"), message: .None })
+        }
+        message = .Some(value.clone())
+    }
+    .Some(HostFailure { stage: ocext.text(failure, "stage"), code: ocext.text(failure, "code"), message })
+}
+
+priv fn host_token_for(integration: std.json.Value) -> str needs { Wire } fails { Fault } {
+    if resolve_auth(integration) != "host" { return "" }
+    let provider = ocext.field(ocext.field(integration, "host"), "provider")
+    let .Some(provider_text) = provider.as_str() else { return "" }
+    if provider_text.is_empty() { return "" }
+    let result = Wire.host("token", provider_text)
+    if host_failure(result) is .Some(failure) {
+        if failure.stage == "lookup" { return "" }
+        fail Fault.Internal
+    }
+    if !ocext.is_true(result, "available") { return "" }
+    let token_item = ocext.field(result, "token")
+    let .Some(token) = token_item.as_str() else { return "" }
+    token.clone()
+}
+
+priv fn start_host_authorization(integration: std.json.Value) -> Option<std.json.Value> needs { Wire } fails { Fault } {
+    if resolve_auth(integration) != "host" { return .None }
+    let provider = ocext.field(ocext.field(integration, "host"), "provider")
+    let .Some(provider_text) = provider.as_str() else { return .None }
+    if provider_text.is_empty() { return .None }
+    let result = Wire.host("start", provider_text)
+    if host_failure(result) is .Some(failure) {
+        if !failure.code.is_empty() {
+            let message = match failure.message.clone() {
+                .Some(value) => value,
+                .None => "".clone(),
+            }
+            fail oauth_fault(failure.code, message)
+        }
+        let message = match failure.message.clone() {
+            .Some(value) => value,
+            .None => {
+                let fallback = if failure.stage == "lookup" {
+                    "the host sign-in".clone()
+                } else if ocext.has(result, "name") {
+                    match ocext.field(result, "name").as_str() {
+                        .Some(name) => name,
+                        .None => "the host sign-in".clone(),
+                    }
+                } else {
+                    "the host sign-in".clone()
+                }
+                "Could not start $fallback."
+            },
+        }
+        fail oauth_fault("HOST_AUTH_FAILED", message)
+    }
+    if !ocext.is_true(result, "available") { return .None }
+    .Some(ocext.field(result, "value"))
+}
+
+priv fn disconnect_host(integration: std.json.Value) -> bool needs { Wire } fails { Fault } {
+    if resolve_auth(integration) != "host" { return false }
+    let provider = ocext.field(ocext.field(integration, "host"), "provider")
+    let .Some(provider_text) = provider.as_str() else { return false }
+    if provider_text.is_empty() { return false }
+    let result = Wire.host("disconnect", provider_text)
+    if host_failure(result) is .Some(_) { fail Fault.Internal }
+    ocext.is_true(result, "available")
+}
+
+priv fn to_guest_auth_response(
+    integration: std.json.Value,
+    stored: std.json.Value,
+    sections: std.json.Value,
+) -> std.json.Value needs { Wire } fails { Fault } {
+    let published = to_public_guest_auth(stored, integration, sections)
+    if resolve_auth(integration) != "host" { return published }
+    let provider = ocext.field(ocext.field(integration, "host"), "provider")
+    let .Some(provider_text) = provider.as_str() else { return published }
+    if provider_text.is_empty() { return published }
+    let result = Wire.host("account", provider_text)
+    if host_failure(result) is .Some(_) { fail Fault.Internal }
+    if !ocext.is_true(result, "available") { return published }
+    let connected = ocext.field(result, "connected")
+    let label = ocext.text(result, "label")
+    let first = occonfig.assign(published, "connected", connected)
+    let second = occonfig.assign(first, "account", .Str(label))
+    occonfig.assign(second, "hasClient", .Bool(true))
+}
+
+priv fn drop_pending_for_guest(guest_id: str) needs { Wire } {
+    let found = Wire.recall("guest:$guest_id")
+    if found.is_object() {
+        let old_state = ocext.text(found, "state")
+        if !old_state.is_empty() { let _ = Wire.recall(old_state) }
+    }
+}
+
+priv fn restore_pending(key: str, value: std.json.Value) needs { Wire, std.sys.Clock } {
+    let expires = value_u64(ocext.field(value, "expiresAt")) ?? 0
+    let now = now_ms()
+    if expires > now { Wire.remember(key.clone(), value, expires - now) }
+}
+
+priv fn remember_pending(state: str, record: std.json.Value) needs { Wire } {
+    let guest_id = ocext.text(record, "guestId")
+    drop_pending_for_guest(guest_id.clone())
+    Wire.remember(state.clone(), record.clone(), PENDING_TTL_MS)
+    Wire.remember("guest:$guest_id", record, PENDING_TTL_MS)
+}
+
+priv fn take_pending(guest_id: str, state: str) -> Option<std.json.Value> needs { Wire, std.sys.Clock } {
+    let trimmed = occonfig.js_trim(state)
+    if trimmed.is_empty() { return .None }
+    let found = Wire.recall(trimmed.clone())
+    if !found.is_object() { return .None }
+    if ocext.text(found, "guestId") != guest_id {
+        restore_pending(trimmed, found)
+        return .None
+    }
+    let index = Wire.recall("guest:$guest_id")
+    if index.is_object() && ocext.text(index, "state") != trimmed {
+        restore_pending("guest:$guest_id", index)
+    }
+    .Some(found)
+}
+
+priv fn response_json(got: Got) -> std.json.Value {
+    let text = std.text.from_utf8_lossy(got.body.view_of())
+    std.json.Value.parse(text) ?? std.json.Value.Null
+}
+
+priv fn read_token_error(payload: std.json.Value, status: u16) -> str {
+    let described = if payload.is_object() {
+        let description = read_trimmed(ocext.field(payload, "error_description"))
+        if !description.is_empty() { description } else { read_trimmed(ocext.field(payload, "error")) }
+    } else {
+        "".clone()
+    }
+    if !described.is_empty() { described } else { "Token request failed (${status})" }
+}
+
+priv struct Tokens {
+    pub access_token: str,
+    pub refresh_token: Option<str>,
+    pub token_type: str,
+    pub expires_at: f64,
+}
+
+priv fn positive_seconds(v: std.json.Value) -> Option<f64> {
+    if v.is_number() {
+        let .Some(number) = v.as_f64() else { return .None }
+        if number.is_finite() && number > 0.0 { return .Some(number) }
+        return .None
+    }
+    if v.is_bool() {
+        if v.as_bool() == .Some(true) { return .Some(1.0) }
+        return .None
+    }
+    if v.is_str() {
+        let text = occonfig.js_trim(v.as_str() ?? "")
+        if text.is_empty() { return .None }
+        let number = std.num.parse_f64(text) ?? return .None
+        if number.is_finite() && number > 0.0 { return .Some(number) }
+        return .None
+    }
+    if v.is_array() && v.len() == 1 {
+        return positive_seconds(v.at(0) ?? std.json.Value.Null)
+    }
+    .None
+}
+
+priv fn read_expires_at(v: std.json.Value) -> f64 needs { std.sys.Clock } {
+    let now = now_ms().to_f64()
+    match positive_seconds(v) {
+        .Some(seconds) => now + std.f64.floor(seconds) * 1000.0,
+        .None => now + 86400000.0,
+    }
+}
+
+priv fn parse_token_payload(payload: std.json.Value) -> Tokens needs { std.sys.Clock } fails { Fault } {
+    if !payload.is_object() { fail oauth_fault("GUEST_OAUTH_FAILED", "Token response was empty") }
+    let error = read_trimmed(ocext.field(payload, "error"))
+    if !error.is_empty() {
+        let description = read_trimmed(ocext.field(payload, "error_description"))
+        let message = if !description.is_empty() { description } else { error.clone() }
+        let code = std.text.upper(error)
+        fail oauth_fault(if code.is_empty() { "GUEST_OAUTH_FAILED".clone() } else { code }, message)
+    }
+    let access_token = read_trimmed(ocext.field(payload, "access_token"))
+    if access_token.is_empty() { fail oauth_fault("GUEST_OAUTH_FAILED", "Token response was missing access_token") }
+    let refresh_raw = read_trimmed(ocext.field(payload, "refresh_token"))
+    let refresh_token: Option<str> = if refresh_raw.is_empty() { .None } else { .Some(refresh_raw) }
+    let type_raw = read_trimmed(ocext.field(payload, "token_type"))
+    let token_type = if type_raw.is_empty() { "bearer".clone() } else { type_raw }
+    let expires_at = read_expires_at(ocext.field(payload, "expires_in"))
+    Tokens { access_token, refresh_token, token_type, expires_at }
+}
+
+priv fn post_token_form(url: str, fields: Vec<(str, str)>) -> Tokens needs { std.sys.Clock, Wire } fails { Fault } {
+    let body = form_body(fields)
+    let headers: Vec<(str, str)> = [
+        ("Accept", "application/json"),
+        ("Content-Type", "application/x-www-form-urlencoded"),
+    ]
+    let sent = send_raw("POST", url.clone(), headers, .Some(body), REQUEST_TIMEOUT_MS, std.u64.MAX, true)
+    let .Ok(got) = sent else { fail Fault.Internal }
+    let payload = response_json(got)
+    if got.status < 200 || got.status >= 300 {
+        fail oauth_fault("GUEST_OAUTH_FAILED", read_token_error(payload, got.status))
+    }
+    parse_token_payload(payload)?
+}
+
+priv fn post_token_json(url: str, body_value: std.json.Value) -> Tokens needs { std.sys.Clock, Wire } fails { Fault } {
+    let body = body_value.encode()
+    let headers: Vec<(str, str)> = [
+        ("Accept", "application/json"),
+        ("Content-Type", "application/json"),
+    ]
+    let sent = send_raw("POST", url.clone(), headers, .Some(body), REQUEST_TIMEOUT_MS, std.u64.MAX, true)
+    let .Ok(got) = sent else { fail Fault.Internal }
+    let payload = response_json(got)
+    if got.status < 200 || got.status >= 300 {
+        fail oauth_fault("GUEST_OAUTH_FAILED", read_token_error(payload, got.status))
+    }
+    parse_token_payload(payload)?
+}
+
+priv fn exchange_authorization_code(
+    token_url: str,
+    fields: Vec<(str, str)>,
+    json_body: std.json.Value,
+) -> Tokens needs { std.sys.Clock, Wire } fails { Fault } {
+    let first: Result<Tokens, Fault> = try post_token_form(token_url.clone(), fields)
+    match first {
+        .Ok(tokens) => tokens,
+        .Err(failure) => {
+            let second: Result<Tokens, Fault> = try post_token_json(token_url, json_body)
+            match second {
+                .Ok(tokens) => tokens,
+                .Err(_) => fail failure,
+            }
+        },
+    }
+}
+
+priv fn required_token_url(target: std.json.Value) -> str fails { Fault } {
+    if !occonfig.has(target, "tokenUrl") { fail Fault.Internal }
+    let item = occonfig.field(target, "tokenUrl")
+    let .Some(url) = item.as_str() else { fail Fault.Internal }
+    url.clone()
+}
+
+priv struct Probe {
+    pub ok: bool,
+    pub account: str,
+}
+
+priv fn read_account_label(payload: std.json.Value, account: std.json.Value) -> str {
+    if !payload.is_object() { return "" }
+    let name_item = ocext.field(account, "name")
+    let .Some(name) = name_item.as_str() else { return "" }
+    if name.is_empty() { return "" }
+    let current = payload.clone()
+    for part in name.split(".") {
+        if !current.is_object() || !occonfig.has(current, part.clone()) { return "" }
+        let next = ocext.field(current, part)
+        current = next
+    }
+    let .Some(label) = current.as_str() else { return "" }
+    js_slice(occonfig.js_trim(label), ACCOUNT_MAX)
+}
+
+priv fn fetch_account_label(api: ocext.Api, access_token: str) -> Probe needs { Wire } fails { Fault } {
+    if !occonfig.truthy(api.account) { return Probe { ok: true, account: "" } }
+    let path_item = ocext.field(api.account, "path")
+    let .Some(path) = path_item.as_str() else { fail Fault.Internal }
+    if !is_guest_request_path(path) { return Probe { ok: false, account: "" } }
+    let resolved: std.url.Url = std.url.resolve("${api.origin}/", path) catch {
+        std.Malformed { .. } => fail Fault.Internal,
+    }
+    if resolved.origin() != api.origin { return Probe { ok: false, account: "" } }
+    let headers: Vec<(str, str)> = [
+        ("Accept", "application/json"),
+        ("Authorization", guest_authorization_header(access_token, api.authorization)),
+    ]
+    let sent = send_raw("GET", resolved.href(), headers, .None, REQUEST_TIMEOUT_MS, std.u64.MAX, true)
+    let .Ok(got) = sent else { fail Fault.Internal }
+    if got.status < 200 || got.status >= 300 { return Probe { ok: false, account: "" } }
+    let payload = response_json(got)
+    Probe { ok: true, account: read_account_label(payload, api.account) }
+}
+
+priv fn take_usable_auth(file: str, guest: std.json.Value) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Random, Wire } fails { Fault } {
+    let id = ocext.text(guest, "id")
+    let read = read_auth(file, id.clone())
+    if !read.ok { fail Fault.Internal }
+    let current = match read.saved {
+        .Some(entry) => entry,
+        .None => std.json.Value.Null,
+    }
+    let token_item = ocext.field(current, "accessToken")
+    let has_token = match token_item.as_str() {
+        .Some(text) => !text.is_empty(),
+        .None => false,
+    }
+    if !has_token { return if current.is_null() { .None } else { .Some(current) } }
+    if stored_tokens_usable(current.clone(), ocext.field(guest, "integration")) { return .Some(current) }
+    let dropped = drop_guest_tokens(file, id.clone(), Guard.Any)
+    if !dropped.ok { fail Fault.Internal }
+    let reread = read_auth(file, id)
+    if !reread.ok { fail Fault.Internal }
+    reread.saved
+}
+
+priv fn save_client_core(
+    file: str,
+    guest: std.json.Value,
+    integration: std.json.Value,
+    input: ClientInput,
+) -> Option<std.json.Value> needs { std.sys.Fs, std.sys.Random, Wire } fails { Fault } {
+    if resolve_auth(integration) != "oauth" { fail oauth_fault("NO_INTEGRATION", "This guest does not declare OAuth.") }
+    let id = ocext.text(guest, "id")
+    let secret = match input.client_secret.clone() {
+        .Some(value) => occonfig.js_trim(value),
+        .None => "".clone(),
+    }
+    if input.client_id.is_empty() { fail oauth_fault("CLIENT_MISSING", "Client id is missing.") }
+    let target = credential_target(integration)
+    if !target.is_object() { fail oauth_fault("NO_INTEGRATION", "This guest does not declare OAuth.") }
+    let _ = Wire.hold("store")
+    defer Wire.release("store")
+    let .Some(guests) = load_guests(file) else { fail Fault.Internal }
+    let current = current_entry(guests, id.clone())
+    let edits: Vec<(str, Edit)> = [
+        ("clientId", Edit.Put(.Str(input.client_id.clone()))),
+        ("clientTarget", Edit.Put(target.clone())),
+    ]
+    if !secret.is_empty() {
+        edits.push(("clientSecret", Edit.Put(.Str(secret))))
+    } else if trimmed_field(current, "clientId") != input.client_id ||
+        !same_target(ocext.field(current, "clientTarget"), target) {
+        edits.push(("clientSecret", Edit.Drop))
+    }
+    let next = apply_edits(current, edits)
+    let out_guests = put_entry(guests, id.clone(), next)
+    if !write_guests(file, out_guests.clone()) { fail Fault.Internal }
+    if ocext.has(out_guests, id) { .Some(ocext.field(out_guests, id)) } else { .None }
+}
+
+priv fn save_token_core(
+    file: str,
+    guest: std.json.Value,
+    integration: std.json.Value,
+    input: TokenInput,
+) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } fails { Fault } {
+    let .Some(api) = ocext.integration_api(integration) else {
+        fail oauth_fault("TOKEN_MISSING", "API token is missing.")
+    }
+    let pasted_token = occonfig.js_trim(input.token.clone())
+    if pasted_token.is_empty() { fail oauth_fault("TOKEN_MISSING", "API token is missing.") }
+    let pasted_username = match input.username.clone() {
+        .Some(value) => occonfig.js_trim(value),
+        .None => "".clone(),
+    }
+    if api.authorization == "basic" && pasted_username.is_empty() {
+        fail oauth_fault("USERNAME_MISSING", "Username is missing.")
+    }
+    let access_token = if api.authorization == "basic" {
+        encode_basic_credential(pasted_username.clone(), pasted_token)
+    } else {
+        pasted_token
+    }
+    let probed = fetch_account_label(api, access_token.clone())?
+    if occonfig.truthy(api.account) && !probed.ok {
+        fail oauth_fault("TOKEN_INVALID", "That API token was refused.")
+    }
+    let account = if !probed.account.is_empty() {
+        probed.account
+    } else if api.authorization == "basic" {
+        js_slice(pasted_username, ACCOUNT_MAX)
+    } else {
+        "".clone()
+    }
+    let target = credential_target(integration)
+    if !target.is_object() { fail oauth_fault("TOKEN_MISSING", "API token is missing.") }
+    let id = ocext.text(guest, "id")
+    let now = now_ms()
+    let edits: Vec<(str, Edit)> = [
+        ("accessToken", Edit.Put(.Str(access_token))),
+        ("refreshToken", Edit.Put(std.json.Value.Null)),
+        ("tokenType", Edit.Put(.Str(api.authorization.clone()))),
+        ("expiresAt", Edit.Put(std.json.Value.Null)),
+        ("account", Edit.Put(.Str(account))),
+        ("authorizedAt", Edit.Put(number_value(now))),
+        ("target", Edit.Put(target)),
+    ]
+    let patched = patch_auth(file, id, edits, Guard.Any)
+    if !patched.ok { fail Fault.Internal }
+    true
+}
+
+// Requests refused at the same time share one refresh. `refused` is the token
+// the service turned down.
+priv fn refresh_guest_access_token(
+    file: str,
+    guest: std.json.Value,
+    refused: str,
+) -> Option<str> needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } fails { Fault } {
+    let integration = ocext.field(guest, "integration")
+    if resolve_auth(integration) != "oauth" || !occonfig.truthy(ocext.field(integration, "oauth")) {
+        return .None
+    }
+    let key = "refresh:${ocext.text(guest, "id")}"
+    let waited = Wire.hold(key)
+    defer Wire.release(key)
+    let stored_opt = take_usable_auth(file, guest)?
+    if waited && stored_opt is .Some(entry) {
+        let fresh = ocext.text(entry, "accessToken")
+        if !fresh.is_empty() && fresh != refused { return .Some(fresh) }
+    }
+    let has_stored = stored_opt.is_some()
+    let stored = match stored_opt {
+        .Some(entry) => entry,
+        .None => std.json.Value.Null,
+    }
+    let refresh_token = trimmed_field(stored, "refreshToken")
+    let credentials = usable_client_credentials(stored.clone(), integration)
+    let client_id = credentials.0
+    let client_secret = credentials.1
+    if refresh_token.is_empty() || client_id.is_empty() || !has_stored { return .None }
+    let target = ocext.field(stored, "target")
+    if !target.is_object() { fail Fault.Internal }
+    let previous_access = access_of(stored)
+    let token_url = required_token_url(target.clone())?
+    let fields: Vec<(str, str)> = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token.clone()),
+        ("client_id", client_id),
+        ("client_secret", client_secret),
+    ]
+    let tokens = post_token_form(token_url, fields)?
+    let new_refresh = match tokens.refresh_token.clone() {
+        .Some(value) => value,
+        .None => refresh_token.clone(),
+    }
+    let id = ocext.text(guest, "id")
+    let edits: Vec<(str, Edit)> = [
+        ("accessToken", Edit.Put(.Str(tokens.access_token.clone()))),
+        ("refreshToken", Edit.Put(.Str(new_refresh))),
+        ("tokenType", Edit.Put(.Str(tokens.token_type.clone()))),
+        ("expiresAt", Edit.Put(std.json.Value.from_f64(tokens.expires_at))),
+    ]
+    let guard = Guard.Refresh { token: previous_access, refresh: refresh_token, target }
+    let patched = patch_auth(file, id, edits, guard)
+    if !patched.ok { fail Fault.Internal }
+    let .Some(saved) = patched.saved else { return .None }
+    let saved_token = ocext.text(saved, "accessToken")
+    if saved_token != tokens.access_token { return .None }
+    .Some(tokens.access_token)
+}
+
+pub fn status(
+    file: str,
+    guest: std.json.Value,
+    origin: Option<str>,
+) -> Answer needs { std.sys.Fs, std.sys.Random, Wire } {
+    if !occonfig.truthy(guest) { return answer_json(404, error_body("not-found")) }
+    let result: Result<std.json.Value, Fault> = try status_core(file, guest, origin)
+    match result {
+        .Ok(body) => answer_json(200, body),
+        .Err(_) => answer_json(500, error_body("Failed to read guest oauth status")),
+    }
+}
+
+priv fn status_core(
+    file: str,
+    guest: std.json.Value,
+    origin: Option<str>,
+) -> std.json.Value needs { std.sys.Fs, std.sys.Random, Wire } fails { Fault } {
+    let integration = ocext.field(guest, "integration")
+    let stored_opt = take_usable_auth(file, guest)?
+    let stored = match stored_opt {
+        .Some(entry) => entry,
+        .None => std.json.Value.Null,
+    }
+    let auth = resolve_auth(integration)
+    let published = to_guest_auth_response(integration, stored, ocext.field(guest, "settings"))?
+    let redirect = if auth == "oauth" && origin is .Some(value) && !value.is_empty() {
+        guest_redirect_uri(value, ocext.text(guest, "id"))
+    } else {
+        "".clone()
+    }
+    occonfig.assign(published, "redirectUri", .Str(redirect))
+}
+
+pub fn save_client(file: str, guest: std.json.Value, body: std.json.Value) -> Answer needs { std.sys.Fs, std.sys.Random, Wire } {
+    if !occonfig.truthy(ocext.field(guest, "integration")) {
+        return answer_json(404, error_body("not-found"))
+    }
+    let integration = ocext.field(guest, "integration")
+    if resolve_auth(integration) != "oauth" { return answer_json(400, error_body("NO_INTEGRATION")) }
+    let .Some(input) = parse_client_body(body) else { return answer_json(400, error_body("invalid-client")) }
+    let result: Result<Option<std.json.Value>, Fault> = try save_client_core(file, guest, integration, input)
+    match result {
+        .Ok(saved_opt) => {
+            let saved = match saved_opt {
+                .Some(entry) => entry,
+                .None => std.json.Value.Null,
+            }
+            answer_json(200, to_public_guest_auth(saved, integration, ocext.field(guest, "settings")))
+        },
+        .Err(_) => answer_json(500, error_body("Failed to save guest oauth client")),
+    }
+}
+
+pub fn save_token(
+    file: str,
+    guest: std.json.Value,
+    body: std.json.Value,
+) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } {
+    if !occonfig.truthy(ocext.field(guest, "integration")) {
+        return answer_json(404, error_body("not-found"))
+    }
+    let integration = ocext.field(guest, "integration")
+    if resolve_auth(integration) != "token" { return answer_json(400, error_body("NO_TOKEN_AUTH")) }
+    let .Some(input) = parse_token_body(body) else { return answer_json(400, error_body("invalid-token")) }
+    let saved_result: Result<bool, Fault> = try save_token_core(file, guest, integration, input)
+    match saved_result {
+        .Ok(_) => {
+            let read = read_auth(file, ocext.text(guest, "id"))
+            if !read.ok { return answer_json(500, error_body("Failed to save guest token")) }
+            let stored = match read.saved {
+                .Some(entry) => entry,
+                .None => std.json.Value.Null,
+            }
+            let response: Result<std.json.Value, Fault> = try to_guest_auth_response(integration, stored, ocext.field(guest, "settings"))
+            match response {
+                .Ok(body) => answer_json(200, body),
+                .Err(_) => answer_json(500, error_body("Failed to save guest token")),
+            }
+        },
+        .Err(failure) => match failure {
+            Fault.OAuth { code, message } => answer_json(400, error_message_body(code, message)),
+            Fault.Internal => answer_json(500, error_body("Failed to save guest token")),
+        },
+    }
+}
+
+priv fn start_guest_core(
+    file: str,
+    guest: std.json.Value,
+    integration: std.json.Value,
+    origin: str,
+) -> std.json.Value needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } fails { Fault } {
+    let oauth = ocext.field(integration, "oauth")
+    if resolve_auth(integration) != "oauth" || !occonfig.truthy(oauth) {
+        fail oauth_fault("NO_INTEGRATION", "This guest does not declare OAuth.")
+    }
+    let id = ocext.text(guest, "id")
+    let read = read_auth(file, id.clone())
+    if !read.ok { fail Fault.Internal }
+    let stored = match read.saved {
+        .Some(entry) => entry,
+        .None => std.json.Value.Null,
+    }
+    let credentials = usable_client_credentials(stored, integration)
+    let client_id = credentials.0
+    if client_id.is_empty() {
+        fail oauth_fault("CLIENT_MISSING", "Client id is missing. Save it in Integrations first.")
+    }
+    let verifier_bytes = std.sys.Random.bytes(32) ?? fail Fault.Internal
+    let verifier = std.enc.base64_str(verifier_bytes.view_of(), .UrlNoPad)
+    let challenge = std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad)
+    let state_bytes = std.sys.Random.bytes(32) ?? fail Fault.Internal
+    let state = std.enc.base64_str(state_bytes.view_of(), .UrlNoPad)
+    let redirect_uri = guest_redirect_uri(origin, id.clone())
+    let target = credential_target(integration)
+    if !target.is_object() { fail oauth_fault("NO_INTEGRATION", "This guest does not declare OAuth.") }
+    let now = now_ms()
+    let record = std.json.object()
+    record.push("guestId", .Str(id.clone()))
+    record.push("codeVerifier", .Str(verifier))
+    record.push("redirectUri", .Str(redirect_uri.clone()))
+    record.push("target", target.clone())
+    record.push("expiresAt", number_value(now + PENDING_TTL_MS))
+    record.push("state", .Str(state.clone()))
+    remember_pending(state.clone(), record.finish())
+    let authorize_item = ocext.field(oauth, "authorizeUrl")
+    let .Some(authorize_raw) = authorize_item.as_str() else { fail Fault.Internal }
+    let parsed: std.url.Url = std.url.parse(authorize_raw) catch {
+        std.Malformed { .. } => fail Fault.Internal,
+    }
+    let params = match parsed.query {
+        .Some(query) => std.url.QueryParams.parse(query) catch {
+            std.Malformed { .. } => fail Fault.Internal,
+        },
+        .None => std.url.QueryParams.new(),
+    }
+    params.set("response_type", "code")
+    params.set("client_id", client_id)
+    params.set("redirect_uri", redirect_uri)
+    params.set("state", state)
+    params.set("code_challenge", challenge)
+    params.set("code_challenge_method", "S256")
+    let scopes = ocext.field(oauth, "scopes")
+    if scopes.is_array() && scopes.len() > 0 {
+        let names = ocext.strings(scopes)
+        if !names.is_empty() { params.set("scope", std.text.join(names, " ")) }
+    }
+    let query = params.to_str(.Form)
+    let authorization_url = url_with_query(parsed, query)
+    let out = std.json.object()
+    out.push("authorizationUrl", .Str(authorization_url))
+    out.push("expiresIn", number_value(PENDING_TTL_MS / 1000))
+    out.finish()
+}
+
+pub fn start(
+    file: str,
+    guest: std.json.Value,
+    origin: Option<str>,
+) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } {
+    if !occonfig.truthy(ocext.field(guest, "integration")) {
+        return answer_json(404, error_body("not-found"))
+    }
+    let integration = ocext.field(guest, "integration")
+    let auth = resolve_auth(integration)
+    if auth == "host" {
+        let result: Result<Option<std.json.Value>, Fault> = try start_host_authorization(integration)
+        match result {
+            .Ok(started_opt) => match started_opt {
+                .Some(started) => {
+                    if !occonfig.truthy(started) { return answer_json(400, error_body("NO_INTEGRATION")) }
+                    return answer_json(200, started)
+                },
+                .None => return answer_json(400, error_body("NO_INTEGRATION")),
+            },
+            .Err(Fault.OAuth { code, message }) => return answer_json(400, error_message_body(code, message)),
+            .Err(Fault.Internal) => return answer_json(500, error_body("Failed to start guest oauth")),
+        }
+    }
+    let origin_text = match origin {
+        .Some(value) if !value.is_empty() => value,
+        _ => return answer_json(400, error_body("missing-origin")),
+    }
+    let result: Result<std.json.Value, Fault> = try start_guest_core(file, guest, integration, origin_text)
+    match result {
+        .Ok(body) => answer_json(200, body),
+        .Err(Fault.OAuth { code, message }) => answer_json(400, error_message_body(code, message)),
+        .Err(Fault.Internal) => answer_json(500, error_body("Failed to start guest oauth")),
+    }
+}
+
+priv fn consume_core(
+    file: str,
+    guest: std.json.Value,
+    integration: std.json.Value,
+    code: str,
+    state: str,
+    error: str,
+    error_description: str,
+) -> std.json.Value needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } fails { Fault } {
+    let id = ocext.text(guest, "id")
+    let error_text = occonfig.js_trim(error)
+    if !error_text.is_empty() {
+        drop_pending_for_guest(id)
+        let description = occonfig.js_trim(error_description)
+        let message = if !description.is_empty() { description } else { error_text }
+        fail oauth_fault("GUEST_OAUTH_FAILED", message)
+    }
+    let .Some(pending) = take_pending(id.clone(), state) else {
+        fail oauth_fault("STATE_MISMATCH", "Authorization state was missing or expired.")
+    }
+    let target_now = credential_target(integration)
+    let pending_target = ocext.field(pending, "target")
+    if !same_target(pending_target.clone(), target_now.clone()) {
+        fail oauth_fault("TARGET_CHANGED", "The extension changed its endpoints while you were signing in. Review it in Settings → Extensions and connect again.")
+    }
+    let read = read_auth(file, id.clone())
+    if !read.ok { fail Fault.Internal }
+    let stored = match read.saved {
+        .Some(entry) => entry,
+        .None => std.json.Value.Null,
+    }
+    let credentials = usable_client_credentials(stored, integration)
+    let client_id = credentials.0
+    let client_secret = credentials.1
+    if client_id.is_empty() || code.is_empty() {
+        fail oauth_fault("GUEST_OAUTH_FAILED", "Authorization code or client credentials were missing.")
+    }
+    let token_url = required_token_url(pending_target.clone())?
+    let redirect_uri = ocext.text(pending, "redirectUri")
+    let verifier = ocext.text(pending, "codeVerifier")
+    let fields: Vec<(str, str)> = [
+        ("grant_type", "authorization_code"),
+        ("code", code.clone()),
+        ("redirect_uri", redirect_uri),
+        ("client_id", client_id.clone()),
+        ("client_secret", client_secret.clone()),
+        ("code_verifier", verifier),
+    ]
+    let json_body = std.json.object()
+    json_body.push("client_id", .Str(client_id.clone()))
+    json_body.push("client_secret", .Str(client_secret.clone()))
+    json_body.push("code", .Str(code.clone()))
+    let tokens = exchange_authorization_code(token_url, fields, json_body.finish())?
+    let account = ""
+    if ocext.integration_api(integration) is .Some(api) {
+        let probe: Result<Probe, Fault> = try fetch_account_label(api, tokens.access_token.clone())
+        match probe {
+            .Ok(found) => account = found.account,
+            .Err(_) => account = "".clone(),
+        }
+    }
+    let now = now_ms()
+    let edits: Vec<(str, Edit)> = [
+        ("accessToken", Edit.Put(.Str(tokens.access_token.clone()))),
+        ("refreshToken", Edit.Put(match tokens.refresh_token.clone() {
+            .Some(value) => .Str(value),
+            .None => std.json.Value.Null,
+        })),
+        ("tokenType", Edit.Put(.Str(tokens.token_type.clone()))),
+        ("expiresAt", Edit.Put(std.json.Value.from_f64(tokens.expires_at))),
+        ("account", Edit.Put(.Str(account.clone()))),
+        ("authorizedAt", Edit.Put(number_value(now))),
+        ("target", Edit.Put(pending_target.clone())),
+    ]
+    let guard = Guard.Callback { client_id: client_id.clone(), target: pending_target }
+    let patched = patch_auth(file, id, edits, guard)
+    if !patched.ok { fail Fault.Internal }
+    let .Some(saved) = patched.saved else {
+        fail oauth_fault("TARGET_CHANGED", "The client credentials changed while you were signing in. Connect again.")
+    }
+    let saved_token = ocext.text(saved, "accessToken")
+    if saved_token != tokens.access_token {
+        fail oauth_fault("TARGET_CHANGED", "The client credentials changed while you were signing in. Connect again.")
+    }
+    let out = std.json.object()
+    out.push("connected", .Bool(true))
+    out.push("account", .Str(account))
+    out.finish()
+}
+
+priv fn escape_html(value: str) -> str {
+    value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+pub fn callback_page(title: str, message: str) -> str {
+    let out = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>"#
+    out.push(escape_html(title))
+    out.push(r#" — OpenChamber</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+         background: Canvas; color: CanvasText; }
+  main { max-width: 34rem; padding: 2.5rem 2rem; text-align: center; }
+  h1 { font-size: 1.25rem; margin: 0 0 0.75rem; }
+  p { margin: 0; line-height: 1.5; opacity: 0.85; }
+</style>
+</head>
+<body>
+<main>
+<h1>"#)
+    out.push(escape_html(title))
+    out.push("</h1>\n<p>")
+    out.push(escape_html(message))
+    out.push("</p>\n</main>\n</body>\n</html>")
+    out
+}
+
+priv fn query_value(query: Vec<(str, str)>, key: str) -> str {
+    for pair in query {
+        if pair.0 == key { return occonfig.js_trim(pair.1) }
+    }
+    "".clone()
+}
+
+pub fn callback(
+    file: str,
+    guest: std.json.Value,
+    query: Vec<(str, str)>,
+) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } {
+    if !occonfig.truthy(ocext.field(guest, "integration")) {
+        return Answer {
+            status: 404,
+            body: std.json.Value.Null,
+            html: callback_page("Unknown extension", "That extension is not installed."),
+        }
+    }
+    let integration = ocext.field(guest, "integration")
+    let code = query_value(query, "code")
+    let state = query_value(query, "state")
+    let error = query_value(query, "error")
+    let description = query_value(query, "error_description")
+    let result: Result<std.json.Value, Fault> = try consume_core(file, guest, integration, code, state, error, description)
+    match result {
+        .Ok(_) => Answer {
+            status: 200,
+            body: std.json.Value.Null,
+            html: callback_page("Connected", "You can close this tab and return to OpenChamber."),
+        },
+        .Err(Fault.OAuth { message, .. }) => Answer {
+            status: 400,
+            body: std.json.Value.Null,
+            html: callback_page("Could not connect", message),
+        },
+        .Err(Fault.Internal) => Answer {
+            status: 500,
+            body: std.json.Value.Null,
+            html: callback_page("Could not connect", "The authorization callback failed."),
+        },
+    }
+}
+
+pub fn disconnect(
+    file: str,
+    guest: std.json.Value,
+) -> Answer needs { std.sys.Fs, std.sys.Random, Wire } {
+    if !occonfig.truthy(guest) { return answer_json(404, error_body("not-found")) }
+    let result: Result<std.json.Value, Fault> = try disconnect_core(file, guest)
+    match result {
+        .Ok(body) => answer_json(200, body),
+        .Err(_) => answer_json(500, error_body("Failed to disconnect guest oauth")),
+    }
+}
+
+priv fn disconnect_core(file: str, guest: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.sys.Random, Wire } fails { Fault } {
+    let integration = ocext.field(guest, "integration")
+    let _ = disconnect_host(integration)?
+    let id = ocext.text(guest, "id")
+    let dropped = drop_guest_tokens(file, id.clone(), Guard.Any)
+    if !dropped.ok { fail Fault.Internal }
+    let stored = match dropped.saved {
+        .Some(entry) => entry,
+        .None => std.json.Value.Null,
+    }
+    to_guest_auth_response(integration, stored, ocext.field(guest, "settings"))?
+}

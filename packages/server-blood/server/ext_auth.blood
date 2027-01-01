@@ -1,0 +1,227 @@
+namespace server
+
+// Sign-in and saved settings of extensions: domains/ocextauth on this server.
+
+priv struct ExtSignin { key: str, record: std.json.Value, until: u64 }
+
+priv fn ext_auth_file(config: Access) -> str { "${config.profile.path}/guest-auth.json" }
+
+// The result of a job started in Go, .None when it failed.
+priv fn ext_job(id: u64) -> Option<Vec<u8>> needs { FetchNative, std.sys.Clock } {
+    let size = FetchNative.models_state(id)
+    while size == 0 {
+        std.sys.Clock.sleep(NATIVE_WAIT)
+        size = FetchNative.models_state(id)
+    }
+    if size < 0 { return .None }
+    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+    FetchNative.models_read(id, mut bytes.slice_mut(0, size.to_u64()))
+    .Some(std.bytes.Bytes.into_vec(move bytes))
+}
+
+priv struct ExtFetch {
+    url: str, method: str = "GET", headers: Vec<(str, str)> = [], body: Option<Vec<u8>> = .None,
+    timeout_ms: u64, limit: u64, follow: bool = false, proxy: str = "",
+}
+
+// Error "timeout", "too-large", "cancelled" or "failed". `gone` says that nobody waits for the answer any more.
+priv fn ext_fetch(ask: ExtFetch, gone: () -> bool) -> Result<ocextauth.Got, str> needs { FetchNative, std.sys.Clock } {
+    let request = std.json.object()
+    request.push("url", .Str(ask.url.clone()))
+    request.push("method", .Str(ask.method.clone()))
+    let headers: Vec<std.json.Value> = []
+    for (name, value) in ask.headers { headers.push(ocext.list([.Str(name.clone()), .Str(value.clone())])) }
+    request.push("headers", ocext.list(headers))
+    request.push("has_body", .Bool(ask.body.is_some()))
+    request.push("timeout_ms", std.json.Value.from_u64(ask.timeout_ms))
+    request.push("limit", std.json.Value.from_u64(ask.limit))
+    request.push("follow", .Bool(ask.follow))
+    request.push("proxy", .Str(ask.proxy.clone()))
+    let frame = ext_frame_bytes(request.finish().encode())
+    if ask.body is .Some(sent) { frame.push_bytes(sent.view_of()) }
+    let id = FetchNative.outside(frame.view_of())
+    let size = FetchNative.models_state(id)
+    let left = false
+    while size == 0 {
+        if !left && gone() { left = true; FetchNative.outside_cancel(id) }
+        std.sys.Clock.sleep(NATIVE_WAIT)
+        size = FetchNative.models_state(id)
+    }
+    if size < 0 { return .Err("failed") }
+    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+    FetchNative.models_read(id, mut bytes.slice_mut(0, size.to_u64()))
+    if left { return .Err("cancelled") }
+    let .Some((head, at)) = ext_frame_head(bytes.view_of()) else { return .Err("failed") }
+    let wrong = ocext.text(head, "error")
+    if !wrong.is_empty() { return .Err(wrong) }
+    let rows: Vec<(str, str)> = []
+    for pair in ocext.items(ocext.field(head, "headers")) {
+        let parts = ocext.strings(pair)
+        if parts.len() == 2 { rows.push((parts[0].clone(), parts[1].clone())) }
+    }
+    .Ok(ocextauth.Got { status: (ocext.field(head, "status").as_u64() ?? 0).to_u16(), headers: rows, body: bytes.view_of()[at..size.to_u64()].to_vec() })
+}
+
+priv fn ext_bytes(text: str) -> Vec<u8> { std.bytes.of_str(text).view_of().to_vec() }
+
+// A JSON head with its size before it in four bytes, the largest first.
+priv fn ext_frame_bytes(head: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for shift in [24u64, 16, 8, 0] { out.push_byte(((head.len() >> shift) & 255).to_u8()) }
+    out.push_bytes(std.bytes.of_str(head).view_of())
+    out
+}
+
+// The head and where the bytes after it begin.
+priv fn ext_frame_head(frame: [u8]) -> Option<(std.json.Value, u64)> {
+    if frame.len() < 4 { return .None }
+    let size: u64 = 0
+    for i in 0..4 { size = size * 256 + frame[i].to_u64() }
+    if size > frame.len() - 4 { return .None }
+    .Some((std.json.Value.parse_bytes(frame[4..4 + size]) ?? return .None, 4 + size))
+}
+
+priv fn ext_send(config: Access, ask: ocextauth.Ask) -> Result<ocextauth.Got, str> needs { FetchNative, std.sys.Clock, std.sys.Fs, occapabilities.Idna } {
+    let body: Option<Vec<u8>> = if ask.body is .Some(text) { .Some(ext_bytes(text)) } else { .None }
+    ext_fetch(ExtFetch { url: ask.url.clone(), method: ask.method.clone(), headers: ask.headers.clone(), body, timeout_ms: ask.timeout_ms,
+        limit: ask.max_bytes, follow: ask.follow, proxy: outbound_proxy_raw(config, ask.url) }) { false }
+}
+
+// The account of the server itself. Only Linear lends one to extensions.
+priv fn ext_linear(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear_config: str, starts: bool,
+    act: (mut oclinear.State) -> http.Response) -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
+    for _ in 0..1500 {
+        let slot = pages.with_mutex { mut p => std.mem.take(mut p.tracker) }
+        if slot is .Some(owner) {
+            let held = owner.clone()
+            let answer = linear_session(mut held, config, linear_config, pages.with_mutex { mut p => linear_tunnel(p) }, starts, act)
+            pages.with_mutex { mut p => p.tracker = .Some(held.clone()) }
+            return if answer.body is .Text(text) { text.clone() } else { "" }
+        }
+        std.sys.Clock.sleep(NATIVE_WAIT)
+    }
+    ""
+}
+
+priv fn ext_host_failure(message: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("available", .Bool(true))
+    out.push("name", .Str("Linear"))
+    let failure = std.json.object()
+    failure.push("stage", .Str("op"))
+    failure.push("message", .Str(message.clone()))
+    failure.push("code", .Str(""))
+    out.push("failure", failure.finish())
+    out.finish()
+}
+
+priv layer ExtWire(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear_config: str): ocextauth.Wire
+    needs { FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, occapabilities.Idna } {
+    fn hold(key: str) -> bool {
+        let waited = false
+        loop {
+            let taken = pages.with_mutex { mut p =>
+                let taken = p.extensions.held.contains(key)
+                if !taken { p.extensions.held.push(key.clone()) }
+                taken
+            }
+            if !taken { break }
+            waited = true
+            std.sys.Clock.sleep(NATIVE_WAIT)
+        }
+        waited
+    }
+    fn release(key: str) { pages.with_mutex { mut p => p.extensions.held.retain { row => row != key } } }
+    fn send(ask: ocextauth.Ask) -> Result<ocextauth.Got, str> { ext_send(config, ask) }
+    fn host(op: str, provider: str) -> std.json.Value {
+        if provider != "linear" { return .Null }
+        let raw = ext_linear(config, pages, linear_config, op == "start") { mut state =>
+            match op {
+                "token" => json(200, ocext.one("token", if oclinear.host_access_token(mut state, { request => linear_send(request) }) is .Some(token) { .Str(token) } else { .Null }).encode()),
+                "start" | "disconnect" => {
+                    let (method, path) = if op == "start" { ("POST", "/api/linear/auth/start") } else { ("DELETE", "/api/linear/auth") }
+                    let reply = oclinear.route(mut state, method, path, r#"{"origin":"web"}"#, { request => linear_send(request) })
+                    if reply is .Some(done) {
+                        let value = std.json.Value.parse(done.body) ?? std.json.Value.Null
+                        json(200, ocext.one(if done.status < 400 { "value" } else { "wrong" }, value).encode())
+                    } else { json(200, "{}") }
+                },
+                _ => json(200, oclinear.host_account(state)),
+            }
+        }
+        let said = std.json.Value.parse(raw) ?? return ext_host_failure("Linear is unavailable")
+        if !ocext.text(said, "error").is_empty() { return ext_host_failure(ocext.text(said, "error")) }
+        if ocext.has(said, "wrong") { return ext_host_failure(ocext.text(ocext.field(said, "wrong"), "error")) }
+        let out = ocext.assign(ocext.assign(said, "available", .Bool(true)), "name", .Str("Linear"))
+        ocext.assign(out, "done", .Bool(true))
+    }
+    fn remember(state: str, record: std.json.Value, ttl_ms: u64) {
+        let now = machine_time()
+        pages.with_mutex { mut p =>
+            p.extensions.signins.retain { row => row.until > now && row.key != state }
+            p.extensions.signins.push(ExtSignin { key: state.clone(), record: record.clone(), until: now + ttl_ms })
+        }
+    }
+    fn recall(state: str) -> std.json.Value {
+        let now = machine_time()
+        pages.with_mutex { mut p =>
+            let found: std.json.Value = .Null
+            for row in p.extensions.signins { if row.key == state && row.until > now { found = row.record.clone() } }
+            p.extensions.signins.retain { row => row.key != state }
+            found
+        }
+    }
+}
+
+// The address the caller reached this server by.
+priv fn ext_origin(req: http.Request, secure: bool) -> Option<str> {
+    let proto = if secure { "https" } else { "http" }
+    if req.header("x-forwarded-proto") is .Some(given) {
+        let first = given.split(",")[0].clone()
+        if !first.is_empty() { proto = first.trim() }
+    }
+    let given = req.header("x-forwarded-host") ?? ""
+    if given.is_empty() { given = req.header("host") ?? "" }
+    let host = given.split(",")[0].trim()
+    if host.is_empty() { .None } else { .Some("$proto://$host") }
+}
+
+priv fn ext_auth(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, body: std.json.Value) -> http.Response
+    needs { ocextauth.Wire, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let file = ext_auth_file(config)
+    let .Some(guest) = ext_find(config, pages, id) else {
+        return match route {
+            362 => ext_page(500, ocextauth.callback_page("Could not connect", "The authorization callback failed.")),
+            363 => ext_failed("Failed to read guest oauth status"),
+            360 => ext_failed("Failed to disconnect guest oauth"),
+            372 => ext_failed("Failed to start guest oauth"),
+            374 => ext_failed("Failed to proxy guest request"),
+            378 => ext_failed("Failed to save guest oauth client"),
+            382 => ext_failed("Failed to save guest token"),
+            _ => ext_failed("Failed to save guest settings"),
+        }
+    }
+    let done = match route {
+        360 => ocextauth.disconnect(file, guest),
+        362 => {
+            let pairs: Vec<(str, str)> = []
+            for key in ["code", "state", "error", "error_description"] { for value in query_values(req, key) { pairs.push((key.clone(), value.clone())) } }
+            let page = ocextauth.callback(file, guest, pairs)
+            return ext_page(page.status, page.html)
+        },
+        363 => ocextauth.status(file, guest, ext_origin(req, false)),
+        367 => ocextauth.patch_settings(file, guest, body),
+        372 => ocextauth.start(file, guest, ext_origin(req, false)),
+        374 => ocextauth.request(file, guest, !guest.is_null() && !ocext.enabled(guest), body),
+        378 => ocextauth.save_client(file, guest, body),
+        381 => ocextauth.save_settings(file, guest, body),
+        _ => ocextauth.save_token(file, guest, body),
+    }
+    if done.announce { ext_announce(pages) }
+    ext_answer(done.status, done.body)
+}
+
+priv fn ext_page(status: u16, html: str) -> http.Response {
+    http.Response { status, content_type: "text/html; charset=utf-8", headers: "", body: .Text(html.clone()) }
+}
