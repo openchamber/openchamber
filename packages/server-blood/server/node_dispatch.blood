@@ -160,6 +160,8 @@ priv fn node_control_refusal(body: std.json.Value, files: bool) -> Option<NodeRe
 
 // Event streams, sockets and previews of a machine have their own ways.
 priv fn node_dispatched(req: http.Request) -> bool {
+    // The old server answered about its own plugin bridge before it looked at the folder.
+    if req.route_id == 1723 || req.route_id == 1877 || req.route_id == 1878 { return false }
     req.route_id != FORWARD_OPTIONS && !node_event_request(req) && !event_socket(req.route_id) && !ws_route(req.route_id) && !node_preview_away(req) && node_addressed(req)
 }
 
@@ -169,9 +171,12 @@ priv fn node_admission(req: http.Request, fields: http.ClientHeaders, config: Ac
     needs { std.sys.Clock, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
     if authorized(fields,config.token) || browser_authorized(fields,session,false) { return .Proceed }
     if fields.get("cookie").is_some() && browser_authorized(forward_without_authorization(fields),session,false) { return .Proceed }
-    if hub(req,config).is_some() { return .Reply(transit()) }
+    if hub(req,config).is_some() { return .Reply(settings_plain(transit(),trust_route(req.route_id))) }
     .Reply(json(401,r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
 }
+
+// No machine was ever added here.
+priv fn machines_absent(config: Access) -> bool needs { std.sys.Fs } { !std.sys.Fs.exists("${config.profile.path}/nodes/nodes.json") }
 
 priv fn node_enterprise(config: Access) -> (bool,bool) needs { occapabilities.Idna, std.sys.Fs } {
     let env = config.policy ?? return (false,false)
@@ -212,7 +217,7 @@ priv fn node_dispatch_now(req: http.Request, meta: http.RequestMeta, config: Acc
     }
     if node_dispatch_refusal(req,path,config) is .Some(r) { return .Some(node_denied(r)) }
     let away = node_refused("node_unreachable","The machine cannot be reached right now")
-    let book = machine_book(config) ?? return .Some(node_denied(away))
+    let book = machine_book(config) ?? return .Some(node_denied(if machines_absent(config) { node_refused("node_not_found","There is no such machine.") } else { away }))
     if machine_named(book.rows,id).is_none() { return .Some(node_denied(node_refused("node_not_found","There is no such machine."))) }
     let peer = machine_known(pages,book,id) ?? return .Some(node_denied(away))
     .Some(node_dispatch_send(req,meta,path,id,peer,config,pages))
@@ -229,7 +234,7 @@ priv fn node_dispatch_peer(req: http.Request, path: str, id: str, config: Access
     if node_dispatch_refusal(req,path,config) is .Some(r) { return .Err(r) }
     let method = http.method_name(req.method())
     let away = node_refused("node_unreachable","The machine cannot be reached right now.")
-    let book = machine_book(config) ?? return .Err(away)
+    let book = machine_book(config) ?? return .Err(if machines_absent(config) { node_refused("node_not_found","There is no such machine.") } else { away })
     if machine_named(book.rows,id).is_none() { return .Err(node_refused("node_not_found","There is no such machine.")) }
     let key = machine_binding(book,id) ?? return .Err(away)
     let held: Option<MachineSample> = pages.with_mutex { mut p => p.machine_live.samples.get_cloned(key) }
