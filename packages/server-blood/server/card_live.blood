@@ -321,9 +321,10 @@ priv fn card_part(raw: str) -> str {
 
 priv fn card_forge(batch: octracked.Batch, account: CardAccount) -> octracked.Response needs { http.Client } {
     let out = octracked.Summaries {}
+    let (issues,pulls) = (batch.issues.clone(),batch.pulls.clone())
     for issue in [false,true] {
         if issue && batch.provider == "gerrit" { continue }
-        for t in if issue { batch.issues.clone() } else { batch.pulls.clone() } {
+        for t in if issue { issues } else { pulls } {
             let full = if t.owner.is_empty() { t.repo.clone() } else { "${t.owner}/${t.repo}" }
             let path = match batch.provider {
                 "gitlab" => "/api/v4/projects/${card_part(full)}/${if issue { "issues" } else { "merge_requests" }}/${t.number}",

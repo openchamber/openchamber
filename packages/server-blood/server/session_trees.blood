@@ -290,7 +290,7 @@ priv fn trees_move(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let key = std.json.encode(parts)
     let waiting = pages.with_mutex { mut p => p.trees_waiting.remove(key) ?? "" }
     let tree = std.json.Value.parse(waiting) ?? .Null
-    let kept = !tree.is_null() && (trees_primary(field_text(tree, "path")) catch { ServiceStop { .. } => "" }) == root
+    let kept = !tree.is_null() && (if (try trees_primary(field_text(tree, "path"))) is .Ok(first) { first == root } else { false })
     if !kept { tree = trees_create(root, body, setup)? }
     let path = field_text(tree, "path")
     let held: Option<TreesStash> = .None
