@@ -74,7 +74,7 @@ priv fn git_range_failure(route: u32, error: ocgitrange.Error, query: ocgitrange
     problem(500, message)
 }
 
-priv fn git_range_summaries(req: http.Request, root: str) -> http.Response needs { ocgitrange.Native } {
+priv fn git_range_summaries(req: http.Request, root: str, req_raw: str) -> http.Response needs { std.sys.Fs, std.os.Libc, ocgitrange.Native } {
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
     let items = body.get("shas") ?? .Null
     let shas: Vec<str> = []
@@ -88,6 +88,13 @@ priv fn git_range_summaries(req: http.Request, root: str) -> http.Response needs
                 if sha.len() > 64 || std.num.digit_value(sha.byte(at)) >= 16 { return problem(400, "Invalid commit SHA") }
             }
             shas.push(sha.clone())
+        }
+    }
+    if !shas.is_empty() {
+        let place = if req_raw.trim().is_empty() && !req_raw.is_empty() { "$root/$req_raw" } else { root.clone() }
+        let fault = git_folder_fault(place)
+        if !fault.is_empty() {
+            return problem(400, "Command failed: git -C $place show -s --format=%H%x09%h%x09%s ${std.text.join(shas, " ")} --\n${fault.trim_end()}")
         }
     }
     let result = ocgitrange.commit_summaries(root, shas) catch {
@@ -163,12 +170,12 @@ priv fn git_range_request(req: http.Request, config: Access) -> http.Response ne
     for (name, value) in pairs {
         if name != "directory" && name != "location[directory]" { continue }
         if name == "directory" && value.is_empty() { continue }
-        if value != root || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
+        if git_asked(config, value) != root || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
         if name == "directory" { seen = true }
     }
     if !seen { return problem(400, "directory parameter is required") }
+    if route == 88 { return git_range_summaries(req, root, (git_range_values(pairs, "directory").get(0) ?? "")) }
     if directory(root).is_empty() { return problem(403, "Directory not authorized") }
-    if route == 88 { return git_range_summaries(req, root) }
     let branch = git_range_first(pairs, "branch")
     if route == 86 && branch.is_empty() { return problem(400, "branch parameter is required") }
     let query = ocgitrange.Query {

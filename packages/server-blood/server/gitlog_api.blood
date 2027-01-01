@@ -105,6 +105,21 @@ priv fn gitlog_nonrepo(root: str) -> Option<http.Response> needs { std.sys.Fs } 
     .None
 }
 
+// Git takes `commit:name` with a wildcard for a path, finds nothing and succeeds.
+priv fn gitlog_lost(path: str) -> http.Response {
+    for mark in ["*", "?", "[", "\\"] { if path.contains(mark) { return json(200, std.json.encode(ocgitlog.Content {})) } }
+    problem(500, "Invalid file path")
+}
+
+// A path as Git reads it from the folder, and its refusal of one outside the repository.
+priv fn gitlog_inside(root: str, path: str) -> Result<str, str> {
+    if path.is_empty() { return .Ok("") }
+    let full = std.path.normalize(if path.starts_with("/") { path.clone() } else { "$root/$path" })
+    if full == root { return .Ok(if path.starts_with("/") { "." } else { path.clone() }) }
+    if full.starts_with("$root/") { return .Ok(if path.starts_with("/") { full[root.len() + 1..full.len()].clone() } else { path.clone() }) }
+    .Err("fatal: :(literal)$path: '$path' is outside repository at '$root'\n")
+}
+
 priv fn gitlog_failure(root: str, route: u32, hash: str, options: ocgitlog.Options, diff: ocgitlog.DiffOptions) -> http.Response
     needs { std.sys.Fs, ocgitlog.Native } {
     if gitlog_nonrepo(root) is .Some(error) { return error }
@@ -122,7 +137,7 @@ priv fn gitlog_failure(root: str, route: u32, hash: str, options: ocgitlog.Optio
         if diff.binary || (parts[parts.len() - 1] is "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp") {
             return json(200, std.json.encode(ocgitlog.Content { isBinary: true }))
         }
-        return problem(500, "Invalid file path")
+        return gitlog_lost(diff.path)
     }
     let message = match route {
         91 => "Failed to get commit files",
@@ -145,7 +160,7 @@ priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { st
     for (name, text) in pairs {
         let value = git_query_value(name, text)
         if name == "directory" || name == "location[directory]" {
-            if fields.contains(name) || (value != config.root && (name != "directory" || !value.is_empty())) {
+            if fields.contains(name) || (git_asked(config, value) != config.root && (name != "directory" || !value.is_empty())) {
                 return .Reply(problem(403, "Directory not authorized"))
             }
         }
@@ -203,6 +218,10 @@ priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { st
             return .Reply(problem(500, "error: --unified expects a numerical value\n"))
         }
         diff.context = context
+        if std.sys.Fs.exists("${config.root}/.git") ?? false {
+            diff.path = match gitlog_inside(config.root, diff.path) { .Ok(path) => path, .Err(text) => return .Reply(problem(500, text)) }
+            diff.previousPath = match gitlog_inside(config.root, diff.previousPath) { .Ok(path) => path, .Err(text) => return .Reply(problem(500, text)) }
+        }
     }
     let body = gitlog_read(route, config.root, hash, options, diff) catch {
         ocgitlog.Error.RevisionNotFound(to) => {
@@ -210,7 +229,7 @@ priv fn gitlog_api(req: http.Request, config: Access) -> http.Outcome needs { st
             return .Reply(json(404, "{\"error\":$message,\"code\":\"revision_not_found\"}"))
         },
         ocgitlog.Error.InvalidHash => return .Reply(problem(500, "A commit hash is required")),
-        ocgitlog.Error.InvalidPath => return .Reply(problem(500, "Invalid file path")),
+        ocgitlog.Error.InvalidPath => return .Reply(gitlog_lost(diff.path)),
         ocgitlog.Error.PathNotFound(path) => return .Reply(problem(500, "Path not found in working tree, index, or HEAD: $path")),
         ocgitlog.Error.Read | ocgitlog.Error.Limit => return .Reply(gitlog_failure(config.root, route, hash, options, diff)),
     }

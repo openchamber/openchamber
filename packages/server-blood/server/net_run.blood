@@ -432,8 +432,13 @@ priv fn net_integrating(turn: NetTurn) needs { std.sys.Fs, std.os.Libc, std.sys.
 // ---- Running one operation
 
 priv fn net_recheck(turn: NetTurn, op: NetOp, part: NetPart, sha: str)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } fails { NetStop } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, ocrepo.Native } fails { NetStop } {
     net_phase(turn)?
+    if !op.worktree.is_empty() {
+        let known = net_contributor(op.config, op.root) catch { _ => .None }
+        let same = if known is .Some(now) { now.worktree == op.worktree && now.revision == op.fork } else { false }
+        if !same { fail net_stop("STALE_CONFIG", "Contributor worktree provenance changed") }
+    }
     let (repo, auth) = net_current(op, part) catch { NetFault { code, .. } => fail net_stop(net_authority(code), NET_STALE) }
     if auth.endpoint != part.endpoint || auth.finger != part.finger || auth.mode != part.mode || repo.transport != part.transport || auth.credential != part.credential {
         fail net_stop("REMOTE_CHANGED", "Git remote or transport binding changed")
@@ -507,7 +512,7 @@ priv fn net_merging(root: str) -> bool needs { std.sys.Process, std.sys.Clock, s
 priv struct NetFlow { pushed: bool = false, merging: bool = false, temporary: str = "", at: str = "fetch", way: NetWay = NetWay {}, uploaded: bool = false }
 
 priv fn net_single(turn: NetTurn, op: NetOp, mut flow: NetFlow)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client } fails { NetStop } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client, ocrepo.Native } fails { NetStop } {
     let part = op.part
     let pull = op.action == "pull"
     net_recheck(turn, op, part, op.sha)?
@@ -583,7 +588,7 @@ priv fn net_fill_pulled(turn: NetTurn, op: NetOp) -> NetDone
 }
 
 priv fn net_run_single(turn: NetTurn, op: NetOp) -> NetDone
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client, ocrepo.Native } {
     let flow = NetFlow {}
     let done = NetDone { state: "succeeded" }
     net_single(turn, op, mut flow) catch { err => { done = net_single_failed(turn, op, flow, err) } }
@@ -694,7 +699,7 @@ priv fn net_sync_mark(turn: NetTurn, name: str, status: str, code: str = "", tex
 }
 
 priv fn net_sync(turn: NetTurn, op: NetOp, push: NetPart, mut flow: NetFlow) -> Option<NetDone>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative } fails { NetStop } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } fails { NetStop } {
     let part = op.part
     net_recheck(turn, op, part, "")?
     net_recheck_head(turn, op.pull, op.head)?
@@ -753,7 +758,7 @@ priv fn net_sync(turn: NetTurn, op: NetOp, push: NetPart, mut flow: NetFlow) -> 
 }
 
 priv fn net_run_sync(turn: NetTurn, op: NetOp, push: NetPart) -> NetDone
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
     let flow = NetFlow {}
     let done = NetDone { state: "succeeded" }
     let early = net_sync(turn, op, push, mut flow) catch { err => .Some(net_sync_failed(turn, push, flow, err)) }
@@ -887,7 +892,7 @@ priv fn net_start(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Net
 }
 
 priv fn net_cancel(pages: std.sync.Shared<std.sync.Mutex<Pages>>, op: NetOp) -> NetOp
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Process } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Process, ocrepo.Native } {
     let ended = false
     let next = pages.with_mutex { mut p =>
         let now = p.net_ops.lookup(op.id) ?? op.clone()
@@ -917,12 +922,16 @@ priv fn net_request(req: http.Request, config: Access, pages: std.sync.Shared<st
         let action = field_text(body, "operation")
         let known = net_in(["fetch", "pull", "push", "delete-remote-branch", "sync", "clone", "checkout-hydration"], action)
         net_tidy(config, pages)
-        let planned: Result<Option<NetOp>, NetFault> = if !known { .Err(net_bad("Git network operation input is invalid")) }
+        let planned: Result<NetOp, NetFault> = if !known { .Err(net_bad("Git network operation input is invalid")) }
             else { net_planned(config, pages, body) }
         return match planned {
-            .Err(fault) => .Some(net_refused(fault)),
-            .Ok(.None) => .None,
-            .Ok(.Some(op)) => {
+            .Err(fault) => {
+                // The old server hides the named folder in its answer, even when that is a space.
+                let named = field_text(body, "directory")
+                if !named.is_empty() && !fault.text.is_empty() { fault.text = fault.text.replace(named, "[redacted]") }
+                .Some(net_refused(fault))
+            },
+            .Ok(op) => {
                 if !net_room(pages, op) || !net_saved(op) {
                     pages.with_mutex { mut p => let _ = p.net_ops.remove(op.id) }
                     return .Some(net_refused(NetFault { status: 500, code: "UNKNOWN" }))
@@ -945,12 +954,12 @@ priv fn net_request(req: http.Request, config: Access, pages: std.sync.Shared<st
     .Some(net_reply_of(200, op))
 }
 
-priv fn net_planned(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value) -> Result<Option<NetOp>, NetFault>
+priv fn net_planned(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value) -> Result<NetOp, NetFault>
     needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative, ocrepo.Native, http.Client } {
     if field_text(body, "operation") == "sync" { return .Ok(net_plan_sync(config, body) catch { fault => return .Err(fault) }) }
-    if field_text(body, "operation") == "clone" { return .Ok(.Some(net_plan_clone(config, body) catch { fault => return .Err(fault) })) }
-    if field_text(body, "operation") == "checkout-hydration" { return .Ok(.Some(net_plan_fill(pages, config, body) catch { fault => return .Err(fault) })) }
-    .Ok(net_plan_one(config, body) catch { fault => return .Err(fault) })
+    if field_text(body, "operation") == "clone" { return .Ok(net_plan_clone(config, body) catch { fault => return .Err(fault) }) }
+    if field_text(body, "operation") == "checkout-hydration" { return .Ok(net_plan_fill(pages, config, body) catch { fault => return .Err(fault) }) }
+    .Ok(net_plan_one(config, pages, body) catch { fault => return .Err(fault) })
 }
 
 priv fn net_started(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Result<NetOp, NetFault>
@@ -1034,7 +1043,7 @@ priv fn net_refresh_reply(updated: bool, oid: str) -> http.Response { plain_json
 
 priv fn net_refresh(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Response>
     needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
-    let folder = git_net_directory_trim(req) ?? return .Some(problem(400, "directory parameter is required"))
+    let folder = git_asked(config, git_net_directory_trim(req) ?? return .Some(problem(400, "directory parameter is required")))
     let body = git_net_body(req)
     let ref = field_text(body, "ref")
     if ref.is_empty() { return .Some(problem(400, "ref parameter is required")) }
@@ -1072,9 +1081,7 @@ priv fn net_refresh(req: http.Request, config: Access, pages: std.sync.Shared<st
     }
     let full = "refs/remotes/$remote/$branch"
     let before = tree_call(root, ["rev-parse", "--verify", "--quiet", "$full^{commit}"]).out.trim()
-    let fetched = net_refresh_run(config, pages, folder, remote, branch, full)
-    if fetched is .None { return .None }
-    let ok = fetched == .Some(true)
+    let ok = net_refresh_run(config, pages, folder, remote, branch, full)
     let after = if ok { tree_call(root, ["rev-parse", "--verify", "--quiet", "$full^{commit}"]).out.trim() } else { before.clone() }
     pages.with_mutex { mut p =>
         let _ = p.net_fresh.remove(key)
@@ -1084,22 +1091,13 @@ priv fn net_refresh(req: http.Request, config: Access, pages: std.sync.Shared<st
     .Some(net_refresh_reply(ok && !after.is_empty() && after != before, after))
 }
 
-priv fn net_refresh_plan(config: Access, folder: str, remote: str, branch: str, full: str) -> Result<Option<NetOp>, NetFault>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative, ocrepo.Native } {
-    .Ok(net_plan_one(config, net_refresh_body(config, folder, remote, branch, full) catch { fault => return .Err(fault) }) catch { fault => return .Err(fault) })
-}
-
-// None when a stored credential has to answer, which git_net_api.blood does.
-priv fn net_refresh_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str, remote: str, branch: str, full: str) -> Option<bool>
+priv fn net_refresh_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str, remote: str, branch: str, full: str) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
     net_tidy(config, pages)
-    let op = match net_refresh_plan(config, folder, remote, branch, full) {
-        .Ok(.Some(op)) => op,
-        .Ok(.None) => return .None,
-        .Err(_) => return .Some(false)
-    }
-    if !net_room(pages, op) || !net_saved(op) { return .Some(false) }
-    match net_started(pages, op.id) { .Ok(now) => .Some(now.state == "succeeded"), .Err(_) => .Some(false) }
+    let body = net_refresh_body(config, folder, remote, branch, full) catch { _ => return false }
+    let op = net_plan_one(config, pages, body) catch { _ => return false }
+    if !net_room(pages, op) || !net_saved(op) { return false }
+    match net_started(pages, op.id) { .Ok(now) => now.state == "succeeded", .Err(_) => false }
 }
 
 priv fn net_refresh_body(config: Access, folder: str, remote: str, branch: str, full: str) -> std.json.Value

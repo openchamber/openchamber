@@ -58,8 +58,9 @@ priv layer PairedApp(config: Access, home: str, pages: std.sync.Shared<std.sync.
         if id >= 680 && id <= 687 { return .Reply(sa_http(req, meta, config, pages)) }
         if id == 270 { return .Reply(git_write(req, meta, config, home, pages, repo)) }
         if git_net_route(id) {
-            return provide { RepositoryNet(config, meta, pages, std.sys.EnvMap.empty()) } {
-                network.with { mut owner => http.Outcome.Reply(git_net_request(req, meta, config, pages, home, repo, mut owner)) }
+            return provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+                if net_request(req, config, pages) is .Some(answer) { return .Reply(answer) }
+                network.with { mut owner => http.Outcome.Reply(git_net_request(req, config, pages, mut owner)) }
             }
         }
         if update_route(id) { return .Reply(update_request(req, config)) }

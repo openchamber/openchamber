@@ -124,7 +124,6 @@ priv fn file_clone(req: http.Request, root: ocfiles.Root, home: str, config: Acc
     if status == 200 || status == 201 {
         let results: Vec<ocgitnet.Hydrated> = if status == 201 && root.current() { [] } else { clone_setup(config,root,plan,key) }
         if !ocgitnet.hydration_error(results).is_empty() {
-            clone_retained(config,root,plan,key,results)
             return json(200,"{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(destination)},\"operationId\":${std.json.encode(key)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
         }
         if transfer is .Some(approval) && (!root.current() || !clone_record(config, destination, approval)) {
@@ -140,12 +139,6 @@ priv fn file_clone(req: http.Request, root: ocfiles.Root, home: str, config: Acc
         403 => problem(403, "Directory not authorized"),
         _ => problem(500, "Failed to clone repository"),
     }
-}
-
-priv fn clone_checkout(config: Access, root: ocfiles.Root, plan: CloneRequest, auth: CloneCredentials, key: str) -> i64
-    needs { FileClone, std.sys.Fs, std.os.Libc } {
-    let status = clone_stage(config,root,plan,auth,key)
-    if status == 201 { 200 } else { status }
 }
 
 // 201 means the Windows writer verified a plain index before publication.

@@ -410,7 +410,7 @@ priv fn chat_checkout(tree: TreeScope, folder: str) -> Option<(str,str)> needs {
 // Archive requests can name the chat in the JSON body alone. Pin that leaf
 // for the work gate. No automation or fork grant follows from the launch folder.
 priv fn project_request_scope(req: http.Request, config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
-    if git_group_route(req.route_id) { return git_group_scope(config, git_group_folder(req)) }
+    if git_group_route(req.route_id) { return git_group_scope(config, git_asked(config, git_group_folder(req), req.route_id != 88 && req.route_id != 285 && req.route_id != 286)) }
     if checkout_request(req, config, folder) {
         let scope = project_scoped(config, folder)
         if req.method() == .Get || req.route_id == 1743 || checkout_change(req) || req.route_id == 1700 || req.route_id == 1782 || req.route_id == 1785 ||

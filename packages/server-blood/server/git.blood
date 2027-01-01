@@ -60,7 +60,7 @@ priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { st
     let roots = git_batch_roots(config)
     let result = ""
     for key in batch.directories {
-        let canonical = wire_path(key)
+        let canonical = if git_group_route(req.route_id) { git_asked(config, wire_path(key)) } else { wire_path(key) }
         let grant = if (git_group_route(req.route_id) && !canonical.is_empty()) || (roots.contains(canonical) && !directory(canonical).is_empty()) {
                 ocgit.Access.Root(canonical.clone())
             } else { ocgit.Access.Denied { error: "Directory not authorized", code: .None } }
@@ -118,7 +118,7 @@ priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pa
     let remote = "origin"
     for (key, value) in pairs {
         if key == "directory" {
-            if seen || value != root || root.is_empty() { return problem(403, "Directory not authorized") }
+            if seen || git_asked(config, value) != root || root.is_empty() { return problem(403, "Directory not authorized") }
             seen = true
         } else if key == "remote" && req.route_id == 146 {
             if !value.is_empty() { remote = value.clone() }

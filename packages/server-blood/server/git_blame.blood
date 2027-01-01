@@ -182,7 +182,7 @@ priv fn git_blame(req: http.Request, meta: http.RequestMeta, config: Access, hom
     for (name, value) in pairs {
         if name != "directory" && name != "location[directory]" { continue }
         if name == "directory" && value.is_empty() { continue }
-        if value != root || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
+        if git_asked(config, value) != root || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
         if name == "directory" { seen = true }
     }
     let path = wire_path(git_range_text(pairs, "path"))

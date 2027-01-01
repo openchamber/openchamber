@@ -863,7 +863,7 @@ priv fn tree_saved_status(config: Access, directory: str, pages: std.sync.Shared
     }
     if !busy { if tree_repaired(config, pages, real, saved) is .Some(ready) { return json(200, ready.encode()) } }
     if saved.is_object() && !(status == "failed" && !busy && !tree_there(directory)) { return json(200, saved.encode()) }
-    json(200, "{\"status\":\"ready\",\"phase\":\"setup-ready\",\"updatedAt\":${tree_network_now()},\"error\":null}")
+    json(200, "{\"status\":\"ready\",\"phase\":\"setup-ready\",\"error\":null,\"updatedAt\":${tree_network_now()}}")
 }
 
 // A checkout still being set up holds this lock until its files are there.

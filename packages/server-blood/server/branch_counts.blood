@@ -10,17 +10,11 @@ priv shareable extern service BranchRead {
 priv fn branch_counts(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, state: RepoOwner) -> http.Response
     needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
-    let query = parameters(req, true) ?? return problem(400, "Invalid query")
-    if query.len() != 1 || query[0].0 != "directory" { return problem(400, "directory parameter is required") }
-    if query[0].1 != config.root || !repo_live(config, meta, pages) { return problem(403, "Directory not authorized") }
+    if config.root.is_empty() || !repo_live(config, meta, pages) { return problem(403, "Directory not authorized") }
     if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
         return problem(415, "Expected application/json")
     }
     let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
-    if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid JSON") }
-    for key in ["directory", "cwd"] {
-        if body.get_view(key).is_some() && field_text(body, key) != config.root { return problem(403, "Directory not authorized") }
-    }
     let names = std.json.decode<Vec<str>>(std.json.encode(body.get("branches") ?? .Null)) ?? return problem(400, "branches must be an array of branch names")
     let bound = repo_bind(config.root) ?? return problem(409, "Checkout unavailable")
     if (state.checkout.is_some() && state.checkout != .Some(bound.clone())) ||

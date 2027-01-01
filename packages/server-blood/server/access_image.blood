@@ -486,7 +486,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return machine_action_admit(req, config, fields, valid, device || session.keyed.is_some())
     }
     if view_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
-    if node_background(req.route_id) && !valid && hub(req,config).is_some() {
+    if node_background(req.route_id) && !git_group_route(req.route_id) && !valid && hub(req,config).is_some() {
         if !node_background_allowed(req,config) { return .Reply(transit()) }
         return .Proceed
     }

@@ -196,9 +196,14 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
         if id >= 228 {
             root = field_text(data, "directory")
             if root.is_empty() { return problem(400, "directory is required") }
+            if !root.trim().is_empty() { root = git_asked(config, root) }
             if id == 228 {
                 validate = field_text(data, "worktreeRoot")
                 if validate.is_empty() { return problem(400, "worktreeRoot is required") }
+                if validate.trim().is_empty() || root.trim().is_empty() {
+                    return json(200, r#"{"valid":false,"insideWorktreeRoot":false,"resolvedWorktreeRoot":null,"resolvedCwd":null}"#)
+                }
+                validate = git_asked(config, validate)
                 let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
                 let probe = provide { std.sys.Env.Fixed(move env) } { ocgit.check(root) }
                 is_repo = probe.code == 200 && probe.body == r#"{"isGitRepository":true}"#
@@ -209,7 +214,7 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
         if root.trim().is_empty() {
             return problem(500, if id == 225 { "Failed to get current git identity" } else { "Failed to check local git identity" })
         }
-        let target = write_dir_target(root)
+        let target = write_dir_target(root, config.options.home)
         if repo_bind(target) is .None {
             if id == 225 { return json(200, r#"{"userName":null,"userEmail":null}"#) }
             return json(200, r#"{"hasLocalIdentity":false}"#)
@@ -224,7 +229,7 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
         if root.trim().is_empty() {
             if profile == "global" { return problem(500, "fatal: --local can only be used inside a git repository") }
         } else {
-            let target = write_dir_target(root)
+            let target = write_dir_target(root, config.options.home)
             if repo_bind(target) is .None {
                 if profile == "global" {
                     let message = if directory(target).is_empty() { write_dir_error(target).trim() } else { "fatal: --local can only be used inside a git repository" }
