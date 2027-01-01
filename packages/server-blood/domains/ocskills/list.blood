@@ -1,146 +1,15 @@
 namespace ocskills
 
-priv struct Known {
-    skills: Vec<Skill>
-    model_ids: Vec<str>
-    answered: u64
-    sequence: u64
-}
-
-pub struct Reader {
-    priv known: Map<str, Known>
-    priv shared: Vec<Skill> = []
-    priv generation: u64 = 0
-    priv sequence: u64 = 0
-    priv latest: u64 = 0
-}
-
-pub struct Request {
-    pub warm: bool
-    priv paths: Paths
-    priv key: str
-    priv generation: u64
-    priv sequence: u64
-}
-
-pub fn Reader.new() -> Reader { Reader { known: Map.new() } }
-
-pub fn Reader.invalidate(mut r: Reader) {
-    r.generation += 1
-    r.known = Map.new()
-    r.shared.clear()
-    r.latest = 0
-}
-
-pub fn Reader.begin(mut r: Reader, paths: Paths) -> Request {
-    r.sequence += 1
-    Request {
-        paths: paths.clone(), generation: r.generation, sequence: r.sequence
-        key: "${paths.machine_only}:${paths.directory}", warm: r.latest != 0
-    }
-}
-
-priv fn Reader.remember(mut r: Reader, req: Request, skills: Vec<Skill>, model_ids: Vec<str>, disk: Map<str, Skill>, now: u64) {
-    let beyond: Vec<Skill> = []
-    let shared: Vec<Skill> = []
-    for skill in skills {
-        if disk.contains(skill.name) { continue }
-        let row = skill.clone()
-        row.content = ""
-        if row.scope == "user" && !(row.path == "<built-in>" && row.name.contains(":")) {
-            shared.push(row.clone())
-        }
-        beyond.push(row)
-    }
-    if req.sequence >= r.latest {
-        r.shared = shared
-        r.latest = req.sequence
-    }
-    let _ = r.known.shift_remove(req.key)
-    r.known.insert(req.key.clone(), Known { skills: beyond, model_ids: model_ids.clone(), answered: now, sequence: req.sequence })
-    if r.known.len() > 256 {
-        let first = r.known.keys_view()[0].clone()
-        let _ = r.known.shift_remove(first)
-    }
-}
-
 priv fn row(s: Skill) -> str {
-    let id = if s.id.is_empty() { "" } else { "\"id\":${quote(s.id)}," }
     let desc = quote(s.description)
-    let json = "{$id\"name\":${quote(s.name)},\"path\":${quote(s.path)},\"scope\":${quote(s.scope)},"
-    json.push("\"source\":${quote(s.source)},\"description\":$desc,\"sources\":{\"md\":{\"description\":$desc}},\"renamable\":${s.managed}}")
-    json
+    "{\"name\":${quote(s.name)},\"path\":${quote(s.path)},\"scope\":${quote(s.scope)},\"source\":${quote(s.source)},\"description\":$desc,\"sources\":{\"md\":{\"description\":$desc}},\"renamable\":${s.managed}}"
 }
 
-priv fn listing(p: Paths, rows: Vec<str>, model_ids: Option<Vec<str>>, current: bool) -> Reply {
-    let json = "{\"skills\":[${std.text.join(rows, ",")}]"
-    if model_ids is .Some(ids) { json.push(",\"modelSkillIds\":${std.json.encode(ids)}") }
-    if std.os.target() is .Windows { json.push(",\"skillRulesIgnoreCase\":true") }
-    if p.claude_disabled is .Some(disabled) {
-        json.push(",\"externalSkills\":{\"claudeDisabled\":$disabled}")
-    }
-    if !current { json.push(",\"openCodeSkillsUnavailable\":true") }
-    json.push("}")
-    Reply { json }
-}
-
-pub fn Reader.list(mut r: Reader, request: Request, upstream: Upstream, now_ms: u64) -> Reply needs { std.os.Libc } {
-    if request.generation != r.generation { return error(409, "Skills changed") }
-    if !valid(request.paths) { return error(400, "Invalid directory") }
-    let all = roots(request.paths)
-    let disk = discover(all) ?? return error(500, "Failed to list skills")
+/// The skills of a supervised server: the ones on disk. OpenCode is not asked.
+pub fn list(paths: Paths) -> Reply needs { std.os.Libc } {
+    if !valid(paths) { return error(400, "Invalid directory") }
+    let disk = discover(roots(paths)) ?? return error(500, "Failed to list skills")
     let rows: Vec<str> = []
-    let names: Set<str> = Set.new()
-    let own = r.known.lookup(request.key)
-    let current = false
-    let model_ids: Option<Vec<str>> = .None
-    if upstream is .Answer(data) {
-        if data.is_array() {
-            let skills: Vec<Skill> = []
-            let ids: Vec<str> = []
-            for i in 0..data.len() {
-                let item = data.at(i) ?? .Null
-                let .Some(s) = remote(request.paths, all, item) else { continue }
-                if (item.get("autoinvoke") ?? .Null).as_bool() != .Some(false) &&
-                    (item.get("description") ?? .Null).as_str().is_some() {
-                    let id = text(item, "id").trim()
-                    ids.push(if id.is_empty() { s.name.clone() } else { id.clone() })
-                }
-                if names.insert(s.name.clone()) {
-                    rows.push(row(s))
-                    skills.push(s)
-                }
-            }
-            // Concurrent reads can answer independently, but only the newest
-            // successful read for this scope may replace its fallback.
-            let latest = if own is .Some(previous) { previous.sequence } else { 0 }
-            if request.sequence >= latest { r.remember(request, skills, ids, disk, now_ms) }
-            model_ids = .Some(move ids)
-            current = true
-        }
-    }
-    disk.for_each { _, s =>
-        if names.insert(s.name.clone()) {
-            let item = s.clone()
-            if owner(all, s.path) is .Some(root) { item.managed = root.managed }
-            rows.push(row(item))
-        }
-    }
-    if !current {
-        let remembered = if own is .Some(previous) {
-            model_ids = .Some(previous.model_ids.clone())
-            current = upstream is .Late && now_ms >= previous.answered && now_ms - previous.answered < 60000
-            previous.skills.clone()
-        } else { r.shared.clone() }
-        for s in remembered {
-            if names.contains(s.name) { continue }
-            if s.path != "<built-in>" {
-                let .Some(root) = owner(all, s.path) else { continue }
-                if request.paths.machine_only && (!root.managed || root.scope != "user") { continue }
-                if (try ocfiles.stat(root.disk, real(root, s.path))).is_err() { continue }
-            }
-            rows.push(row(s))
-        }
-    }
-    listing(request.paths, rows, model_ids, current)
+    disk.for_each { _, s => rows.push(row(s)) }
+    Reply { json: "{\"skills\":[${std.text.join(rows, ",")}],\"openCodeSkillsUnavailable\":true}" }
 }

@@ -5,7 +5,7 @@ priv layer ShareGate(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { std.os.Libc,std.sys.Fs,occapabilities.Idna } {
     fn current() -> bool {
         local_answer_listener(config) && config.writer_pin.path == "wait.lock" && writer_current(config) &&
-            pages.with_mutex({ mut p => !p.admission.closed && p.opencode.port == config.upstream && p.opencode.auth == config.upstream_auth })
+            pages.with_mutex({ mut p => !p.admission.closed && p.opencode.port != 0 })
     }
 }
 

@@ -50,5 +50,7 @@ priv fn normalized(path: str) -> str {
 
 priv fn relative(base: str, path: str) -> str {
     if std.os.target() is .Windows { return windows_relative(base, path) }
-    std.path.relative(base, path)
+    let found = std.path.relative(base, path)
+    // Node names the folder itself with nothing.
+    if found == "." { "" } else { found }
 }

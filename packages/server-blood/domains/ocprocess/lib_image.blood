@@ -135,7 +135,7 @@ priv fn release(move lock: Option<ocdirlock.Held>) needs { std.os.Libc } {
     if move lock is .Some(held) { held.close_quiet() }
 }
 
-priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Held>, launch: str = "") -> Child
+priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Held>, launch: str = "", folder: str = "") -> Child
     needs { std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error } {
     errdefer release(move lock)
     let options = std.sys.SpawnOptions.piped()
@@ -153,7 +153,15 @@ priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Hel
     if std.os.target() is .Linux {
         if lock is .Some(held) { prepared.cwd = "/proc/self/fd/${held.dir.raw_fd()}" }
     }
+    // A process that outlives this server cannot write into a pipe of it, so its errors go to a file.
+    if !launch.is_empty() && !(std.os.target() is .Windows) {
+        prepared.args = ["-c", "file=$$1 dir=$$2; shift 2; : >\"$$file\"; if [ -n \"$$dir\" ]; then cd -- \"$$dir\" 2>>\"$$file\" || exit 1; unset OLDPWD; fi; exec \"$$@\" 2>>\"$$file\"", "sh", "${cmd.cwd}/$ERRORS", folder.clone(), prepared.program.clone()]
+        for arg in cmd.args { prepared.args.push(arg.clone()) }
+        prepared.program = "/bin/sh"
+    }
     let process = std.sys.spawn_io(prepared, options) ?? fail .Spawn
+    errdefer std.sys.IoChild.abort(move process)
+    if !launch.is_empty() { owner_save(lock, cmd.cwd, secret, launch, 0, process.pid().to_u64())? }
     let group = Vec.new_linear<std.sys.IoChild>()
     group.push_linear(move process)
     Child { process: move group, left: Left {}, launch: launch.clone(), lock: move lock, bound: 0, secret: secret.clone(),
@@ -208,10 +216,10 @@ priv fn windows_env(root: str, profile: str) -> Vec<str> {
     ]
 }
 
-priv fn serve_args(windows: bool, hostname: str = "127.0.0.1") -> Vec<str> {
+priv fn serve_args(windows: bool, hostname: str = "127.0.0.1", port: str = "0") -> Vec<str> {
     let args: Vec<str> = ["serve"]
     if windows { args.push("--stdio") }
-    for arg in ["--hostname", hostname.clone(), "--port", "0"] { args.push(arg.clone()) }
+    for arg in ["--hostname", hostname.clone(), "--port", port.clone()] { args.push(arg.clone()) }
     args
 }
 
@@ -274,10 +282,11 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
     let node = direct || ((std.os.target() is .Linux) && binary.ends_with("/serve.mjs")) ||
         (mac && binary.ends_with("/opencode-server/serve.mjs"))
     let folder = if direct { std.path.parent(binary.replace("\\","/")) ?? fail .Invalid } else { "" }
-    let cmd = std.sys.command(if direct { "$folder/node.exe" } else if node && (mac || binary.starts_with("/nix/store/")) {
+    let cmd = std.sys.command(if direct { "$folder/node.exe" } else if node && !plugin.node.is_empty() { plugin.node.clone() } else if node && (mac || binary.starts_with("/nix/store/")) {
         let dir = std.path.parent(binary) ?? fail .Invalid
         "$dir/node"
     } else if node { "/usr/bin/node" } else { binary.clone() })
+    if node && !direct { for arg in plugin.node_args { cmd.args.push(arg.clone()) } }
     if node && !plugin.preload.is_empty() {
         cmd.args.push("--import")
         let source = if direct {
@@ -292,7 +301,7 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
     }
     if node { cmd.args.push(if direct { "$folder/serve.mjs" } else { binary.clone() }) }
     if windows && plugin.hostname != "127.0.0.1" { fail .Invalid }
-    for arg in serve_args(windows, plugin.hostname) { cmd.args.push(arg.clone()) }
+    for arg in serve_args(windows, plugin.hostname, "${plugin.port}") { cmd.args.push(arg.clone()) }
     cmd.cwd = profile.clone()
     if !windows {
         let held = open_profile(profile)?
@@ -309,7 +318,7 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
             if !replaced { env.push(move option) }
         }
         cmd.env = .Some(move env)
-        let child = spawn(cmd, secret, .Some(move held), launch)?
+        let child = spawn(cmd, secret, .Some(move held), launch, plugin.folder)?
         child.hostname = plugin.hostname.clone()
         return move child
     }

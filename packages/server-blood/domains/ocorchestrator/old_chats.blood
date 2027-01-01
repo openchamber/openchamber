@@ -1,0 +1,84 @@
+namespace ocorchestrator
+
+// web: v1-migration-topup.ts and v1-migration-import.ts. OpenCode 2 moves the chats of OpenCode 1 once. Chats
+// that OpenCode 1 wrote later are moved by running OpenCode on a small copy of the database.
+priv const OLD_CHATS_KEY: str = "migration.v1-v2"
+
+priv fn words(rows: Vec<Vec<Value>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in rows { if row.len() > 0 && row[0] is .Text(text) { out.push(text.clone()) } }
+    out
+}
+
+priv fn phase(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+priv fn missing_chats(db: Db) -> Vec<str> needs { Native } fails { Error } {
+    let tables = words(db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('session', 'session_v2', 'session_message', 'kv')", [])?)
+    if tables.len() != 4 { return [] }
+    let state = db.all("SELECT value, time_updated FROM kv WHERE key = ?", [.Text(OLD_CHATS_KEY)])?
+    if state.is_empty() { return [] }
+    let .Text(raw) = state[0][0] else { return [] }
+    if (phase(raw).get("phase") ?? .Null) != .Str("completed") { return [] }
+    words(db.all("SELECT id FROM session WHERE id NOT IN (SELECT id FROM session_v2) AND time_updated > ? ORDER BY id", [state[0][1].clone()])?)
+}
+
+/// Chats of OpenCode 1 that the database of OpenCode 2 lacks.
+pub fn old_chats(path: str) -> Vec<str> needs { Native } fails { Error } {
+    let db = connect(path, 0)?
+    defer db.close()
+    missing_chats(db)?
+}
+
+/// Writes a database with these chats alone, ready for OpenCode to move.
+pub fn old_chats_out(live: str, copy: str, ids: Vec<str>, now: i64) needs { Native } fails { Error } {
+    let db = connect(copy, 1)?
+    defer db.close()
+    db.run("ATTACH DATABASE ? AS live", [.Text(live.clone())])?
+    for sql in words(db.all("SELECT sql FROM live.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type = 'table' DESC", [])?) {
+        db.run(sql, [])?
+    }
+    db.transaction { db => try {
+        db.run("INSERT INTO migration SELECT * FROM live.migration", [])?
+        db.run("INSERT INTO project SELECT * FROM live.project", [])?
+        for id in ids {
+            db.run("INSERT INTO session SELECT * FROM live.session WHERE id = ?", [.Text(id.clone())])?
+            db.run("INSERT INTO message SELECT * FROM live.message WHERE session_id = ?", [.Text(id.clone())])?
+            db.run("INSERT INTO part SELECT * FROM live.part WHERE session_id = ?", [.Text(id.clone())])?
+        }
+        db.run("INSERT INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?)",
+            [.Text(OLD_CHATS_KEY), .Text("{\"phase\":\"sessions\"}"), .Integer(now), .Integer(now)])?
+    } }?
+}
+
+/// Takes the moved chats back. Returns how many, and the chat where OpenCode stopped.
+pub fn old_chats_in(live: str, copy: str, ids: Vec<str>) -> (u64, str) needs { Native } fails { Error } {
+    let db = connect(copy, 1)?
+    defer db.close()
+    db.run("ATTACH DATABASE ? AS live", [.Text(live.clone())])?
+    let stopped = ""
+    let state = words(db.all("SELECT value FROM kv WHERE key = ?", [.Text(OLD_CHATS_KEY)]) ?? [])
+    if !state.is_empty() {
+        let doc = phase(state[0])
+        if (doc.get("phase") ?? .Null) == .Str("sessions") { stopped = (doc.get("cursor") ?? .Null).as_str() ?? "" }
+    }
+    // The copy went through a newer OpenCode than the database.
+    if !db.all("SELECT id FROM main.migration WHERE id NOT IN (SELECT id FROM live.migration)", [])?.is_empty() { return (0, stopped) }
+    let moved = words(db.all("SELECT id FROM main.session_v2 WHERE id NOT IN (SELECT id FROM live.session_v2)", [])?)
+    if moved.is_empty() { return (0, stopped) }
+    db.transaction { db => try {
+        db.run("INSERT OR IGNORE INTO live.project SELECT * FROM main.project", [])?
+        for id in moved {
+            db.run("INSERT INTO live.session_v2 SELECT * FROM main.session_v2 WHERE id = ?", [.Text(id.clone())])?
+            db.run("INSERT INTO live.session_message SELECT * FROM main.session_message WHERE session_id = ?", [.Text(id.clone())])?
+            db.run("INSERT OR REPLACE INTO live.event_sequence SELECT * FROM main.event_sequence WHERE aggregate_id = ?", [.Text(id.clone())])?
+        }
+        let marks: Vec<str> = []
+        let args: Vec<Value> = []
+        for id in ids { marks.push("?"); args.push(.Text(id.clone())) }
+        args.push(.Text(OLD_CHATS_KEY))
+        for id in ids { args.push(.Text(id.clone())) }
+        let list = std.text.join(marks, ", ")
+        db.run("UPDATE live.kv SET time_updated = max(time_updated, coalesce((SELECT max(time_updated) FROM live.session WHERE id IN ($list)), time_updated)) WHERE key = ? AND NOT EXISTS (SELECT 1 FROM live.session WHERE id IN ($list) AND id NOT IN (SELECT id FROM live.session_v2))", args)?
+    } }?
+    (moved.len(), stopped)
+}

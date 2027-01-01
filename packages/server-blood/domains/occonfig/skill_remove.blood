@@ -1,0 +1,139 @@
+namespace occonfig
+
+// Which copy of a skill a deletion means. `id` is its installation, or `root:`
+// and the skills folder it was found in.
+pub struct SkillPlace {
+    pub scope: str
+    pub source: str
+    pub id: str = ""
+}
+
+// fs.realpathSync names the first part of the path that is missing.
+priv fn node_real(path: str) -> str needs { std.sys.Fs } fails { Failure } {
+    if (try std.sys.Fs.resolve(path)) is .Ok(found) { return found }
+    let chain = ancestors(path, "")
+    chain.reverse()
+    for part in chain { if !exists(part) { fail Failure { message: "ENOENT: no such file or directory, lstat '$part'" } } }
+    fail Failure { message: "EACCES: permission denied, lstat '$path'" }
+}
+
+// The folder a place means, "" when it has none.
+priv fn place_dir(p: SkillPaths, place: SkillPlace, name: str) -> str needs { std.sys.Fs } fails { Failure } {
+    let user = place.scope == "user"
+    let base = if user { p.home.clone() } else { p.files.directory.clone() }
+    if place.id.starts_with("root:") {
+        if place.source == "opencode" && !base.is_empty() {
+            let bases: Vec<(str, str)> = if user { [(p.files.config.clone(), "")] } else { [] }
+            bases.push((base.clone(), ".opencode/"))
+            for (from, prefix) in bases {
+                for leaf in ["skills", "skill"] {
+                    let root = std.path.normalize("$from/$prefix$leaf")
+                    if place.id != "root:$root" { continue }
+                    let dir = "$root/$name"
+                    if node_real(dir)? != "${node_real(from)?}/$prefix$leaf/$name" || !exists("$dir/SKILL.md") { fail Failure { message: "Invalid skill directory" } }
+                    return dir
+                }
+            }
+        }
+        fail Failure { message: "Invalid skill root" }
+    }
+    if base.is_empty() { return "" }
+    if place.source != "opencode" { return std.path.join(base, ".${place.source}/skills/$name") }
+    skill_dir(if user { p.files.config.clone() } else { "$base/.opencode" }, name)
+}
+
+// The mark the catalog left in a skill it installed, "" when there is none.
+priv fn installation(dir: str) -> str needs { std.sys.Fs } fails { Failure } {
+    let path = "$dir/$SKILL_MARKER"
+    let st = std.sys.Fs.lstat(path) ?? return ""
+    if st.kind != .File || st.len > 64 { fail Failure { message: "Invalid installed skill marker" } }
+    read_open(path)?
+}
+
+// The record of installed skills without the copies that go away. .None: it names none of them.
+priv fn forgotten(raw: str, name: str, place: Option<SkillPlace>, mark: str, directory: str) -> Option<str> fails { Failure } {
+    let doc = std.json.Value.parse(raw) ?? fail Failure { message: "Invalid installed skill provenance" }
+    let rows = field(doc, "entries")
+    if field(doc, "version").as_f64() != .Some(1.0) || !rows.is_array() { fail Failure { message: "Invalid installed skill provenance" } }
+    let order: Vec<str> = []
+    let groups: Map<str, Vec<std.json.Value>> = Map.new()
+    let listed = false
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        for key in ["skillName", "sourceId", "skillDir"] {
+            if js_trim(text(row, key)).is_empty() { fail Failure { message: "Invalid installed skill provenance entry" } }
+        }
+        let own = js_trim(text(row, "skillName"))
+        let group = groups.lookup(own) ?? []
+        if group.is_empty() && !order.contains(own) { order.push(own.clone()) }
+        if own == name {
+            listed = true
+            let .Some(where) = place else { continue }
+            let kept = if !mark.is_empty() { text(row, "installationId") != mark } else {
+                where.id.starts_with("root:") || text(row, "scope") != where.scope || text(row, "source") != where.source ||
+                    (where.scope == "project" && text(row, "directory") != directory)
+            }
+            if !kept { continue }
+        }
+        let next = group.clone()
+        next.push(row)
+        groups.insert(own, next)
+    }
+    if !listed { return .None }
+    let entries: Vec<std.json.Value> = []
+    for own in order { for row in groups.lookup(own) ?? [] { entries.push(row.clone()) } }
+    let out = std.json.object()
+    out.push("version", std.json.Value.parse("1") ?? .Null)
+    out.push("entries", .List { items: entries.items })
+    .Some(std.json.format_pretty(plain(out.finish()).encode()) ?? fail Failure { message: "Invalid installed skill provenance" })
+}
+
+priv fn save_record(path: str, name: str, place: Option<SkillPlace>, mark: str, directory: str) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    if !exists(path) { return }
+    let .Some(next) = forgotten(read_open(path)?, name, place, mark, directory)? else { return }
+    replace(path, next, .Some(0o600)) catch { std.os.Errno { .. } => fail Failure { message: "Failed to save installed skills" } }
+}
+
+// A name for a folder on its way out. A later start looks for this form.
+priv fn hidden_name(dir: str) -> str needs { std.sys.Fs } {
+    let (pid, nonce) = std.sys.Fs.temp_seed(dir)
+    let digits = std.enc.hex_32(std.crypto.sha256("$dir $pid $nonce"))
+    let id = "${digits[0..8]}-${digits[8..12]}-${digits[12..16]}-${digits[16..20]}-${digits[20..32]}"
+    "${folder_of(dir)}/.skill-deleted-$id-${std.enc.base64_str(std.bytes.of_str(std.path.file_name(dir) ?? ""), .UrlNoPad)}"
+}
+
+/// Delete a skill, in one place or wherever it is. `record` is the file of installed skills.
+pub fn delete_skill(p: SkillPaths, name: str, place: Option<SkillPlace>, record: str) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let mark = ""
+    let places: Vec<SkillPlace> = []
+    if place is .Some(one) {
+        let dir = place_dir(p, one, name)?
+        mark = if dir.is_empty() { "" } else { installation(dir)? }
+        if !one.id.is_empty() && !one.id.starts_with("root:") && one.id != mark { fail Failure { message: "The installed skill changed. Refresh the catalog." } }
+        places.push(one.clone())
+    } else { for scope in ["project", "user"] { for source in ["opencode", "claude", "agents"] { places.push(SkillPlace { scope: scope.clone(), source: source.clone() }) } } }
+    let dirs: Vec<str> = []
+    for one in places {
+        let dir = place_dir(p, one, name)?
+        if !dir.is_empty() && exists(dir) && !dirs.contains(dir) { dirs.push(dir) }
+    }
+    if dirs.is_empty() { fail Failure { message: "Skill \"$name\" not found" } }
+    let moved: Vec<(str, str)> = []
+    let result: Result<(), Failure> = try {
+        for dir in dirs {
+            let away = hidden_name(dir)
+            std.sys.Fs.rename(dir, away) catch { std.sys.IoError { kind, .. } => fail reason(kind, "rename", dir) }
+            moved.push((dir.clone(), away))
+        }
+        save_record(record, name, place, mark, p.files.directory)?
+    }
+    if result is .Err(why) {
+        for (dir, away) in moved { std.sys.Fs.rename(away, dir) ?? () }
+        fail why.clone()
+    }
+    for (_, away) in moved {
+        let st = std.sys.Fs.lstat(away) ?? continue
+        if st.kind == .Dir { std.sys.Fs.remove_tree(away) ?? () } else { std.sys.Fs.remove(away) ?? () }
+    }
+    done("Skill $name deleted successfully.", .Null)
+}

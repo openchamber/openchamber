@@ -8,87 +8,88 @@ priv fn oauth_integration(id: str) -> bool {
     id != "." && id != ".." && safe_id(id.replace(".", "_"))
 }
 
-// OpenCode answers these itself. They need nothing from the registry while they run.
-priv fn oauth_forwarded(req: http.Request, authority: Access) -> bool
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    req.route_id == 34 || (req.route_id == 33 && !(req.param(0) ?? "").starts_with("mcp_") &&
-        (owner_request(req, authority) || device_request(req, authority)))
-}
-
-priv fn oauth_scope(req: http.Request, config: Access, remote: bool) -> ocoauth.Scope {
+priv fn oauth_scope(req: http.Request) -> ocoauth.Scope {
     let key = std.enc.hex_32(std.crypto.sha256(req.header("authorization") ?? ""))
-    ocoauth.Scope { auth: key, directory: if directory_present(req) || req.query().len > 0 || req.header("x-openchamber-settings-global").is_some() { encoded_root(config) } else { "" },
-        integration: req.param(0) ?? "", local: true, hub: remote }
+    let named = query_values(req, "directory")
+    ocoauth.Scope { auth: key, directory: req.header("x-opencode-directory") ?? (if named.is_empty() { "" } else { named[0].clone() }),
+        integration: req.param(0) ?? "", local: true, hub: true }
 }
 
-priv fn oauth_forget(req: http.Request, config: Access, authority: Access, mut registry: ocoauth.Registry)
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn oauth_forget(req: http.Request, mut registry: ocoauth.Registry) {
     let attempt = req.param(1) ?? ""
-    let remote = !owner_request(req, authority) && !device_request(req, authority)
-    if !attempt.is_empty() { registry.cancel(oauth_scope(req, config, remote), attempt) }
+    if !attempt.is_empty() { registry.cancel(oauth_scope(req), attempt) }
 }
 
-priv fn oauth(req: http.Request, meta: http.RequestMeta, config: Access, authority: Access, mut registry: ocoauth.Registry,
-    writes: std.sync.Mutex<u64>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, home: str) -> http.Outcome
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, http.Client, std.os.Libc, std.sys.Clock, std.sys.Net, ocrepo.Native } {
-    if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
+// The folder of the header. Callers of OpenCode's own addresses escape it with and without the marker.
+priv fn sent_folder(req: http.Request) -> str {
+    let fields = request_headers(req) ?? return ""
+    let raw = fields.get("x-opencode-directory") ?? return ""
+    let plain = ""
+    if (try std.enc.push_percent_decode(mut plain, raw)).is_ok() { plain } else { raw.clone() }
+}
+
+// What express.json kept of the body, written again. None when it cannot be read.
+priv fn oauth_body(req: http.Request) -> Option<str> {
+    if !web_json_typed(req.header("content-type") ?? "") || req.body_bytes().len == 0 { return .Some("{}") }
+    if req.body_bytes().len > 65536 { return .None }
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None
+    if !doc.is_object() && !doc.is_array() { return .None }
+    .Some(doc.encode())
+}
+
+priv fn oauth_gone() -> http.Outcome { .Reply(web_send_status(410)) }
+
+// None when OpenCode answers the request itself.
+priv fn oauth(req: http.Request, config: Access, mut registry: ocoauth.Registry, writes: std.sync.Mutex<u64>) -> Option<http.Outcome>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, http.Client, std.os.Libc, std.sys.Clock, std.sys.Net } {
     let integration = req.param(0) ?? ""
     let attempt = req.param(1) ?? ""
-    let remote = !owner_request(req, authority) && !device_request(req, authority)
-    if remote && hub(req, authority).is_none() { return .Reply(problem(401, "Client authentication required")) }
-    let owner = oauth_scope(req, config, remote)
-    if folder_trust(config, config.root, req.route_id == 33 && integration.starts_with("mcp_"),
-        if integration.starts_with("mcp_") { integration[4..integration.len()].clone() } else { "" }) is .Some(answer) { return .Reply(answer) }
+    let remote = hub(req, config).is_some()
+    let owner = oauth_scope(req)
+    owner.hub = remote
+    owner.local = !config.external_remote
     if req.route_id == 33 || req.route_id == 35 {
-        if connection_policy(config, integration, true) is .Some(answer) { return .Reply(answer) }
+        if connection_policy(config, integration, true) is .Some(answer) { return .Some(.Reply(answer)) }
     }
+    let place = config.clone()
+    place.root = sent_folder(req)
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    let search = if query.is_empty() { "" } else { "?$query" }
     let path = "/api/integration/$integration/connect/oauth"
     if req.route_id == 35 {
-        let payload = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-        let pending = registry.claim(owner, attempt, payload, oauth_ms()) catch {
-            ocoauth.Error.Gone => return .Reply(http.Response.text(410, "Gone").with_content_type("text/plain; charset=utf-8")),
-            ocoauth.Error.Mismatch => return .Reply(problem(400, "The address does not match this sign-in.")),
-            ocoauth.Error.Unreachable => return .Reply(problem(502, "The callback could not reach this sign-in.")),
-            err => return .Reply(problem(err.status(), "Invalid OAuth callback")),
+        let lost = problem(502, "The callback could not reach this sign-in.")
+        let kept = oauth_body(req)
+        let pending = registry.claim(owner, attempt, kept ?? "", oauth_ms()) catch {
+            ocoauth.Error.Gone => return .Some(oauth_gone()),
+            ocoauth.Error.Mismatch => return .Some(.Reply(problem(400, "The address does not match this sign-in."))),
+            _err => return .Some(.Reply(lost)),
         }
-        let .Some(status) = execute(config, "$path/$attempt", .None) else { return .Reply(problem(502, "The callback could not reach this sign-in.")) }
+        let .Some(status) = execute(place, "$path/$attempt$search", .None) else { return .Some(.Reply(lost)) }
         let destination = pending.confirm(status.status, std.text.from_utf8_slice(status.body) ?? "") catch {
-            ocoauth.Error.Gone => return .Reply(http.Response.text(410, "Gone").with_content_type("text/plain; charset=utf-8")),
-            err => return .Reply(problem(err.status(), "The callback could not reach this sign-in.")),
+            ocoauth.Error.Gone => return .Some(oauth_gone()),
+            _err => return .Some(.Reply(lost)),
         }
-        if hub(req, authority).is_none() { return .Reply(problem(401, "Client authentication required")) }
         let callback = http.ClientRequest.get(destination).with_timeout(http.ClientTimeout { total_ms: 5000 })
-        let done = http.Client.execute(callback) ?? return .Reply(problem(502, "The callback could not reach this sign-in."))
-        return .Reply(http.Response.empty(ocoauth.delivered(done.status)))
+        let done = http.Client.execute(callback) ?? return .Some(.Reply(lost))
+        return .Some(.Reply(http.Response.empty(ocoauth.delivered(done.status))))
     }
-    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-    let doc = std.json.Value.parse(body) ?? .Null
-    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") ||
-        !doc.is_object() || doc.get_view("location").is_some() || doc.get_view("directory").is_some() {
-        return .Reply(problem(400, "Invalid OAuth request"))
+    match ocoauth.start(owner) {
+        .Forward => .None,
+        .Lookup => {
+            let .Some(body) = oauth_body(req) else { return .Some(signin_error()) }
+            let .Some(lookup) = execute(place, "/api/integration/$integration$search", .None) else { return .Some(signin_error()) }
+            match ocoauth.lookup(lookup.status, std.text.from_utf8_slice(lookup.body) ?? "") {
+                .Upstream => .Some(signin_reply(move lookup)),
+                .Forward => .None,
+                .Failure => .Some(signin_error()),
+                .Named(name) => mcp_signin(req, config, place, mut registry, writes, name, search, body),
+            }
+        },
+        .Machine => {
+            let .Some(body) = oauth_body(req) else { return .Some(.Reply(problem(502, "Sign-in could not start."))) }
+            let .Some(reply) = execute(place, "$path$search", .Some(body)) else { return .Some(.Reply(problem(502, "Sign-in could not start."))) }
+            let result = registry.machine(owner, reply.status, std.text.from_utf8_slice(reply.body) ?? "", oauth_ms())
+            .Some(.Reply(if result.no_store { json(result.status, result.body.clone()) } else { json_plain(result.status, result.body.clone()) }))
+        },
     }
-    if ocoauth.start(owner) is .Lookup {
-        let .Some(lookup) = execute(config, "/api/integration/$integration", .None) else {
-            return .Reply(problem(502, "Integration lookup failed"))
-        }
-        match ocoauth.lookup(lookup.status, std.text.from_utf8_slice(lookup.body) ?? "") {
-            .Upstream => return upstream_response(move lookup),
-            .Forward => (),
-            .Named(name) => {
-                if folder_trust(config, config.root, true, name) is .Some(answer) { return .Reply(answer) }
-                let server = ocoauth.Server { name, integration: integration.clone(),
-                    directory: if directory_present(req) || req.query().len > 0 { .Some(config.root.clone()) } else { .None } }
-                return mcp_signin(req,config,mut registry,writes,server,body)
-            },
-            .Failure => return .Reply(problem(502, "Integration lookup failed")),
-        }
-    }
-    let .Some(reply) = execute(config, path, .Some(body.clone())) else {
-        return .Reply(problem(502, "OAuth start failed"))
-    }
-    if ocoauth.start(owner) is .Machine {
-        let result = registry.machine(owner, reply.status, std.text.from_utf8_slice(reply.body) ?? "", oauth_ms())
-        return .Reply(json(result.status, result.body.clone()))
-    }
-    upstream_response(move reply)
 }

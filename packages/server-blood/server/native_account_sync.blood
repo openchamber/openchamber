@@ -111,7 +111,7 @@ priv fn sync_renewing(doc: std.json.Value) -> bool {
 
 // OpenCode reads the switches from a file made from the list. A round may have changed the list, or finished
 // a change an earlier one began.
-priv fn sync_switches(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+priv fn sync_switches(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     let .Some(file) = agent_file("${config.profile.path}/$SWITCH_LIST") else { return true }
     if file.raw.is_none() || ocplugins.stored(file.raw).is_none() { return true }
     switch_refresh(config)

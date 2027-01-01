@@ -14,6 +14,7 @@ priv struct BrowserPipe {
 
 priv struct Pages {
     priv render_port: u16 = 0,
+    priv npm: Map<str, NpmSaved> = Map.new(),
     priv modes: ModeWork = ModeWork {},
     // The Core whose agents have openchamber_secret now.
     priv secret_port: u16 = 0,
@@ -30,6 +31,9 @@ priv struct Pages {
     priv desktop_token: str = "",
     priv desktop_notices: WindowNotices = WindowNotices {},
     priv label_key: Vec<u8> = [],
+    // Providers that are being created or get another address.
+    priv provider_makes: Set<str> = Set.new(),
+    priv provider_moves: Set<str> = Set.new(),
     priv notice_window: NoticeWindow = NoticeWindow {},
     priv tree_releasing: bool = false,
     // New worktrees still waiting for their files, and the folders being set up.
@@ -285,7 +289,6 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
                     headers.remove(key)
                 }
                 headers.set("cache-control", "no-store") ?? ()
-                headers.set("content-type", "application/json; charset=utf-8") ?? ()
                 p.heads.insert(id, .OpenedHead { conn, meta, status, headers, head_only, minor, has_body })
             } else {
                 // Its body goes out as it is. Left here, the buffer would answer a second time.
@@ -333,13 +336,30 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
                     ok = p.buffers.transform(id) { raw => unread_page(raw, since) }
                 }
             }
+            let running = p.active.contains(id)
             if ok && p.active.remove(id) is .Some(read) {
                 let (projected, _, adopted) = filter_active(mut p.buffers, mut p.quiet, mut p.activity, read, id, now)
                 for event in adopted { p.live_notices.push(event.clone()) }
                 ok = projected
             }
+            // web: res.json() of Express names the answer it made.
+            let tag = ""
+            if ok { ok = p.buffers.transform(id) { raw =>
+                // One chat without an id goes on as OpenCode sent it.
+                if meta.route_id != 20 || running || chat_named(raw) { tag = web_tag(std.bytes.of_str(raw)) }
+                .Some(raw.clone())
+            } }
             if ok && p.heads.remove(id) is .Some(head) {
-                out.push(move head)
+                match move head {
+                    .OpenedHead { conn: owner, meta: asked, status, headers, head_only, minor: version, has_body } => {
+                        if !tag.is_empty() {
+                            headers.set("etag", tag) ?? ()
+                            headers.set("content-type", "application/json; charset=utf-8") ?? ()
+                        }
+                        out.push(.OpenedHead { conn: owner, meta: asked, status, headers, head_only, minor: version, has_body })
+                    }
+                    other => out.push(move other),
+                }
                 p.deliveries.insert(id, Delivery { meta, flight, minor })
             } else {
                 p.clear(id)
@@ -371,6 +391,13 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
         }
     }
     .None
+}
+
+priv fn chat_named(raw: str) -> bool {
+    if raw.starts_with("[") { return true }
+    let doc = std.json.Value.parse(raw) ?? return false
+    let row = doc.get("data") ?? .Null
+    ((if row.is_object() { row } else { doc }).get("id") ?? .Null).is_str()
 }
 
 // Sends the next piece of an event stream. Returns the connection when the stream has to end.

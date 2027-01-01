@@ -1,0 +1,5 @@
+Package {
+    name: "occonfig"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "yaml", source: .Blood }]
+}

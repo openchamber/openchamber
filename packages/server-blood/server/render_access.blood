@@ -64,10 +64,10 @@ priv fn secret_access(config:Access, row:std.json.Value, next:str) -> bool
 priv fn render_guidance(config:Access, row:std.json.Value, next:str, pages:std.sync.Shared<std.sync.Mutex<Pages>>)
     -> Vec<ocknowledge.Entry> needs { ocrepo.Native, http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
     let .Some(on) = render_access(config,row,next) else { return [] }
-    let ready = on && pages.with_mutex({ mut p => p.render_port == config.upstream && !p.admission.closed })
+    let ready = on && pages.with_mutex({ mut p => p.render_port != 0 && p.render_port == p.opencode.port && !p.admission.closed })
     let lead = ready && queue_value(queue_value(squad_link(row),"lead"),"at").as_f64().is_some() &&
         duplex_settings(config).is_some() && tool_reachable(render_rules(config,row,next) ?? .Null,
             row.get("permissions") ?? queue_list([]),"openchamber") == .Some(true)
-    let secrets = pages.with_mutex({ mut p => p.secret_port == config.upstream && !p.admission.closed }) && secret_access(config,row,next)
+    let secrets = pages.with_mutex({ mut p => p.secret_port != 0 && p.secret_port == p.opencode.port && !p.admission.closed }) && secret_access(config,row,next)
     ocknowledge.render_entries(ready,lead,secrets)
 }

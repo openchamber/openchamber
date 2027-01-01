@@ -108,7 +108,7 @@ priv fn sb_http(req: http.Request, meta: http.RequestMeta, config: Access,
         if pairs.len() != 1 || pairs[0].0 != "directory" || pairs[0].1 != config.root {
             return problem(403,"Repository access denied")
         }
-        if assessment(config,config.root) is .Some(report) && report.scan.repository == config.root &&
+        if assess_folder(config,config.root) is .Some(report) && report.scan.repository == config.root &&
             repo_missing("${config.root}/HEAD") {
             return json(422,r#"{"error":"Directory is not a supported Git repository","code":"UNSUPPORTED_SOURCE_CONTROL_REPOSITORY","reason":"not-a-git-repository"}"#)
         }
@@ -132,7 +132,7 @@ priv fn sb_read_repository(config: Access) -> Option<std.json.Value>
             if folder_pin(config.root) != config.checkout_pin || worktree_primary(config.root) != launch.root ||
                 refusal(launch,launch.root,false).is_some() { return .None }
             primary = launch.root.clone()
-        } else if !project_paths(launch).contains(config.root) { return .None }
+        } else if !folder_open(launch, config.root) { return .None }
     }
     let pin = git_local_pin(primary)
     if pin.is_empty() { return .None }

@@ -5,6 +5,7 @@ namespace server
 priv fn provider_account_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(http.Method.Post, "/api/provider/accounts/{id}/renew", 1872, http.RoutePolicy {
         max_body: .Some(16384), body_plan: http.BodyPlan.Worker { max_bytes: .Some(16384) }, encoding: .Encoded })?
+    b.take_any_tail(1872)
 }
 
 priv fn provider_account_route(id: u32) -> bool { id >= 1870 && id <= 1872 }

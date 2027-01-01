@@ -2,7 +2,6 @@ namespace ocproviderconfig
 
 priv struct Checked {
     error: str = ""
-    credentials: bool = true
     config: std.json.Value = .Null
 }
 
@@ -74,7 +73,12 @@ priv fn check_model(id: str, src: std.json.Value) -> Checked {
             if !valid_price(prices) {
                 return invalid("Model \"$id\" prices need input and output, each a number of 0 or more")
             }
-            if get(prices, "cache").len() == 0 { prices = drop(prices, "cache") }
+            let cache = get(prices, "cache")
+            prices = put(put(.Null, "input", get(prices, "input")), "output", get(prices, "output"))
+            let kept = std.json.object()
+            for k in ["read", "write"] { if has(cache, k) { kept.push(k, get(cache, k)) } }
+            let sums = kept.finish()
+            if sums.len() > 0 { prices = put(prices, "cache", sums) }
         }
         out.push("cost", prices)
     }
@@ -82,8 +86,8 @@ priv fn check_model(id: str, src: std.json.Value) -> Checked {
 }
 
 // Mirrors validateCustomProviderConfig, including which failure wins.
-priv fn check(s: Snapshot, src: std.json.Value, stored_package: str, credential: bool) -> Checked {
-    if !provider_id(s.id) { return invalid("Provider ID must match /^[a-z0-9][a-z0-9-_]*$/") }
+priv fn check(layers: occonfig.Layers, provider: str, src: std.json.Value, stored_package: str, credential: bool) -> Checked {
+    if !provider_id(provider) { return invalid("Provider ID must match /^[a-z0-9][a-z0-9-_]*$/") }
     let name = text(src, "name")
     if name.is_empty() { return invalid("Provider name is required") }
     let pkg = package_name(either(src, "package", "npm"))
@@ -99,7 +103,7 @@ priv fn check(s: Snapshot, src: std.json.Value, stored_package: str, credential:
         return invalid("Base URL must start with http:// or https://")
     }
     let found = get(src, "discovery")
-    let gateway = s.id == "bifrost" || s.id == "kong" || s.id == "litellm" || s.id == "portkey"
+    let gateway = provider == "bifrost" || provider == "kong" || provider == "litellm" || provider == "portkey"
     if !found.is_null() && (!discovery(found) || gateway) {
         return invalid("Invalid model discovery settings for this provider")
     }
@@ -132,7 +136,7 @@ priv fn check(s: Snapshot, src: std.json.Value, stored_package: str, credential:
         settings = put(settings, "tls", tls)
     }
     let out = put(put(put(put(.Null, "package", .Str(pkg)), "name", .Str(name)), "settings", settings), "models", rows)
-    if has(src, "discovery") { out = put(out, "discovery", found) }
+    if has(src, "discovery") { out = put(out, "discovery", if found.is_null() { found } else { found_settings(found) }) }
     if has(src, "canonical") {
         let canonical = get(src, "canonical")
         if !canonical.is_null() {
@@ -140,7 +144,7 @@ priv fn check(s: Snapshot, src: std.json.Value, stored_package: str, credential:
             let bad = id.is_empty()
             for c in id.chars() { if c == 65279 || (c != 133 && std.text.is_whitespace(c)) { bad = true } }
             if bad { return invalid("Canonical provider must be a provider ID") }
-            let conflict = canonical_conflict(s, id)
+            let conflict = canonical_conflict(layers, provider, id)
             if !conflict.is_empty() { return invalid(conflict) }
             canonical = .Str(id)
         }
@@ -148,7 +152,7 @@ priv fn check(s: Snapshot, src: std.json.Value, stored_package: str, credential:
     }
     let env = names(get(src, "env"))
     if env.len() > 0 { out = put(out, "env", env) }
-    else if !credential { return Checked { credentials: false } }
+    else if !credential { return invalid("API key or {env:VAR} credentials are required") }
     let raw = if get(src, "headers").is_object() { get(src, "headers") } else { get(block, "headers") }
     let headers = empty()
     for key in keys(raw) {
@@ -162,13 +166,13 @@ priv fn check(s: Snapshot, src: std.json.Value, stored_package: str, credential:
 }
 
 // OpenCode copies a source provider's connection into the entry that names it.
-priv fn canonical_conflict(s: Snapshot, canonical: str) -> str {
-    let layers = priority(s)
+priv fn canonical_conflict(from: occonfig.Layers, provider: str, canonical: str) -> str {
+    let layers = priority(from)
     for layer in layers {
-        if text(entry(layer.doc, s.id), "canonical") == canonical { return "" }
+        if text(entry(layer.config, provider), "canonical") == canonical { return "" }
     }
     for layer in layers {
-        let source = entry(layer.doc, canonical)
+        let source = entry(layer.config, canonical)
         for k in ["settings", "headers", "body"] {
             if get(source, k).is_object() && get(source, k).len() > 0 {
                 let place = if layer.path.is_empty() { "OpenCode config" } else { layer.path.clone() }

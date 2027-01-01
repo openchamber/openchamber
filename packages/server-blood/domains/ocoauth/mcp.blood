@@ -145,6 +145,24 @@ pub struct Routing {
     pub deadline_ms: u64
 }
 
+// The path of the address as a browser writes it.
+priv fn callback_path(url: str) -> Option<str> {
+    let start = (url.find("://") ?? return .None) + 3
+    let rest = url[start..url.len()].clone().split("?")[0].clone().split("#")[0].clone().replace("\\", "/")
+    let at = rest.find("/") ?? return .Some("/")
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in at..rest.len() {
+        let c = rest.byte(i)
+        if c > 32 && c < 127 && c != 34 && c != 60 && c != 62 && c != 94 && c != 96 && c != 123 && c != 125 { out.push_byte(c); continue }
+        out.push_byte(37)
+        out.push_byte(hex.byte(c.to_u64() / 16))
+        out.push_byte(hex.byte(c.to_u64() % 16))
+    }
+    let text: Option<str> = try out.to_str()
+    text
+}
+
 pub fn Registry.track(mut r: Registry, server: Server, routing: Routing, status: u16, body: str, now_ms: u64) -> Step fails { Error } {
     if status == 0 { fail .Unreachable }
     let retry = now_ms < routing.deadline_ms
@@ -159,10 +177,8 @@ pub fn Registry.track(mut r: Registry, server: Server, routing: Routing, status:
         return Step { next: if retry { .Retry } else { .Refuse(503) }, cancel: .Some(id) }
     }
     let state = first(query, "state") ?? ""
-    let path = "/api/mcp/oauth/${server.name}/callback"
-    if state.is_empty() || a.name != server.name || a.port == 0 || !a.redirect.ends_with(path)
-        || server.name.contains("/") || server.name.contains("?") || server.name.contains("#")
-        || server.name.contains("\\") || server.name.contains("\r") || server.name.contains("\n") {
+    let path = callback_path(a.redirect) ?? fail .Unreachable
+    if state.is_empty() {
         return Step { next: .Refuse(502), cancel: .Some(id) }
     }
     let expiry = field(field(item, "time"), "expires")

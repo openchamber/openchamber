@@ -310,32 +310,38 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, WORKFLOW_AGENT, 1929, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, OUTBOX_PATH, 1930, read)?
         b.add_with_plan(http.Method.Post, "$OUTBOX_PATH/ack", 1931, .Worker { max_bytes: .Some(131072) })?
+        // A command in a folder is named git/commit and arrives as git%2Fcommit.
+        let command_read = http.RoutePolicy { encoding: .Encoded, body_plan: read }
+        let command_write = http.RoutePolicy { encoding: .Encoded, body_plan: .Worker { max_bytes: .Some(52428800) } }
+        for id in ENTITY_NAMED { b.take_any_tail(id) }
         b.add_with_plan(http.Method.Get, "/api/config/mcp", 184, read)?
-        b.add_with_plan(http.Method.Get, "/api/config/mcp/{name}", 185, read)?
+        b.add(http.Method.Get, "/api/config/mcp/{name}", 185, command_read)?
         b.add_with_plan(http.Method.Get, "/api/config/machine-mcp", 186, read)?
-        b.add_with_plan(http.Method.Get, "/api/config/machine-mcp/{name}", 187, read)?
-        b.add_with_plan(http.Method.Post, "/api/config/mcp/{name}", 188, write)?
-        b.add_with_plan(http.Method.Patch, "/api/config/mcp/{name}", 189, write)?
-        b.add_with_plan(http.Method.Delete, "/api/config/mcp/{name}", 190, read)?
+        b.add(http.Method.Get, "/api/config/machine-mcp/{name}", 187, command_read)?
+        b.add(http.Method.Post, "/api/config/mcp/{name}", 188, command_write)?
+        b.add(http.Method.Patch, "/api/config/mcp/{name}", 189, command_write)?
+        b.add(http.Method.Delete, "/api/config/mcp/{name}", 190, command_write)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/settings/capability", 1720, read)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/settings/config-view", 1721, read)?
         b.add_with_plan(http.Method.Get, "/api/config/opencode-resolution", 1722, read)?
         b.add_with_plan(http.Method.Get, "/api/config/external-opencode-plugin", 1723, read)?
+        b.add(http.Method.Post, "/api/config/external-opencode-plugin/global-config", 1877, command_write)?
+        b.add(http.Method.Delete, "/api/config/external-opencode-plugin/global-config", 1878, command_write)?
         b.add_with_plan(http.Method.Get, "/api/config/plugins", 1630, read)?
         b.add_with_plan(http.Method.Get, "/api/config/plugins/registry", 1631, read)?
-        b.add_with_plan(http.Method.Get, "/api/config/plugins/entry/{id}", 1632, read)?
-        b.add_with_plan(http.Method.Post, "/api/config/plugins/entry", 1633, write)?
-        b.add_with_plan(http.Method.Patch, "/api/config/plugins/entry/{id}", 1634, write)?
-        b.add_with_plan(http.Method.Delete, "/api/config/plugins/entry/{id}", 1635, read)?
-        b.add_with_plan(http.Method.Put, "/api/config/plugins/entry/{id}/enabled", 1636, write)?
-        b.add_with_plan(http.Method.Get, "/api/config/plugins/file/{id}", 1637, read)?
-        b.add_with_plan(http.Method.Post, "/api/config/plugins/file", 1638, write)?
-        b.add_with_plan(http.Method.Put, "/api/config/plugins/file/{id}", 1639, write)?
-        b.add_with_plan(http.Method.Delete, "/api/config/plugins/file/{id}", 1640, read)?
-        b.add_with_plan(http.Method.Put, "/api/config/plugins/file/{id}/enabled", 1641, write)?
+        b.add(http.Method.Get, "/api/config/plugins/entry/{id}", 1632, command_read)?
+        b.add(http.Method.Post, "/api/config/plugins/entry", 1633, command_write)?
+        b.add(http.Method.Patch, "/api/config/plugins/entry/{id}", 1634, command_write)?
+        b.add(http.Method.Delete, "/api/config/plugins/entry/{id}", 1635, command_write)?
+        b.add(http.Method.Put, "/api/config/plugins/entry/{id}/enabled", 1636, command_write)?
+        b.add(http.Method.Get, "/api/config/plugins/file/{id}", 1637, command_read)?
+        b.add(http.Method.Post, "/api/config/plugins/file", 1638, command_write)?
+        b.add(http.Method.Put, "/api/config/plugins/file/{id}", 1639, command_write)?
+        b.add(http.Method.Delete, "/api/config/plugins/file/{id}", 1640, command_write)?
+        b.add(http.Method.Put, "/api/config/plugins/file/{id}/enabled", 1641, command_write)?
         b.add_with_plan(http.Method.Get, "/api/config/machine-plugins", 1642, read)?
-        b.add_with_plan(http.Method.Get, "/api/config/machine-plugins/entry/{id}", 1643, read)?
-        b.add_with_plan(http.Method.Get, "/api/config/machine-plugins/file/{id}", 1644, read)?
+        b.add(http.Method.Get, "/api/config/machine-plugins/entry/{id}", 1643, command_read)?
+        b.add(http.Method.Get, "/api/config/machine-plugins/file/{id}", 1644, command_read)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/node/status", 191, read)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/nodes", 192, read)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/preview-listeners", 2120, .Worker { max_bytes: .Some(8192) })?
@@ -410,7 +416,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/projects/{project}/config", 1267, write)?
         b.add_with_plan(http.Method.Put, "/api/projects/{project}/config/shared", 1268, write)?
         b.add_with_plan(http.Method.Get, "/api/routing", 1600, read)?
-        b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(262144) })?
+        b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
         b.add_with_plan(http.Method.Get, "/api/agent-memory/all", 197, read)?
         b.add_with_plan(http.Method.Patch, "/api/agent-memory/{id}", 198, write)?
@@ -458,7 +464,9 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.take_the_rest(37)
         b.add_with_plan(http.Method.Get, "/api/opencode/trust", 38, read)?
         b.add_with_plan(http.Method.Post, "/api/opencode/trust", 39, write)?
-        b.add_with_plan(http.Method.Delete, "/api/opencode/trust", 40, read)?
+        b.add_with_plan(http.Method.Delete, "/api/opencode/trust", 40, write)?
+        b.add_with_plan(http.Method.Put, "/api/opencode/trust", 1873, write)?
+        b.add_with_plan(http.Method.Patch, "/api/opencode/trust", 1874, write)?
         b.add(http.Method.Get, "/api/global/event/ws", 41)?
         b.add(http.Method.Get, "/api/event/ws", 2041)?
         b.add_with_plan(http.Method.Post, "/api/client-auth/pairing/sessions", 42, .Worker { max_bytes: .Some(65536) })?
@@ -486,7 +494,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         custom_icon_routes(mut b)?
         device_routes(mut b)?
         provider_config_routes(mut b)?
-        provider_read_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/config/themes", 175, read)?
         b.add_with_plan(http.Method.Post, "/api/config/themes", 176, write)?
         b.add_with_plan(http.Method.Delete, "/api/config/themes/{id}", 177, read)?
@@ -599,23 +606,18 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/config/skills/catalog/source", 1672, read)?
         b.add_with_plan(http.Method.Post, "/api/config/skills/scan", 1673, write)?
         b.add_with_plan(http.Method.Post, "/api/config/skills/install", 1674, write)?
-        b.add_with_plan(http.Method.Put, "/api/config/skill-switch", 1675, write)?
+        b.add_with_plan(http.Method.Put, "/api/config/skill-switch", 1675, .Worker { max_bytes: .Some(52428800) })?
         b.add_with_plan(http.Method.Get, "/api/config/skills-catalog-settings", 1676, read)?
         b.add_with_plan(http.Method.Put, "/api/config/skills-catalog-settings", 1677, write)?
-        b.add_with_plan(http.Method.Get, "/api/config/skills/scan", 1678, read)?
-        b.add_with_plan(http.Method.Get, "/api/config/skills/install", 1679, read)?
-        b.add_with_plan(http.Method.Get, "/api/config/skills/{name}", 169, read)?
-        image_skill_routes(mut b)?
-        b.add_with_plan(http.Method.Get, "/api/config/skills/{name}/files/*file", 170, read)?
-        b.add(http.Method.Get, "/api/config/skills/{name}/files/{file}", 173, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
-        b.invalid_encoded_tail_json(173, r#"{"error":"Invalid file path"}"#)
+        skill_routes(mut b)?
+
         b.add_with_plan(http.Method.Get, "/api/permission-auto-accept", 171, read)?
         b.add(http.Method.Put, "/api/permission-auto-accept/sessions/{id}", 172, large_body(WEB_WIRE))?
         b.add_with_plan(http.Method.Put, "/api/config/model-visibility", 151, write)?
         b.add_with_plan(http.Method.Get, "/api/config/disabled-agents", 152, read)?
         // An agent in a folder is named team/reviewer and arrives as team%2Freviewer.
         let agent_read = http.RoutePolicy { encoding: .Encoded, body_plan: read }
-        let agent_write = http.RoutePolicy { encoding: .Encoded, body_plan: write }
+        let agent_write = command_write
         b.add(http.Method.Patch, "/api/config/agents/{name}", 153, agent_write)?
         b.add(http.Method.Get, "/api/config/agents/{name}", 230, agent_read)?
         b.add(http.Method.Get, "/api/config/agents/{name}/config", 231, agent_read)?
@@ -623,22 +625,19 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Post, "/api/config/agents/{name}", 233, agent_write)?
         b.add(http.Method.Delete, "/api/config/agents/{name}", 234, agent_write)?
         b.add_with_plan(http.Method.Get, "/api/config/command-configs", 154, read)?
-        // A command in a folder is named git/commit and arrives as git%2Fcommit.
-        let command_read = http.RoutePolicy { encoding: .Encoded, body_plan: read }
-        let command_write = http.RoutePolicy { encoding: .Encoded, body_plan: write }
         b.add(http.Method.Get, "/api/config/commands/{name}/config", 155, command_read)?
         b.add(http.Method.Get, "/api/config/commands/{name}", 1730, command_read)?
         b.add(http.Method.Post, "/api/config/commands/{name}", 156, command_write)?
         b.add(http.Method.Patch, "/api/config/commands/{name}", 157, command_write)?
         b.add(http.Method.Delete, "/api/config/commands/{name}", 158, command_write)?
         b.add_with_plan(http.Method.Get, "/api/config/snippets", 159, read)?
-        b.add_with_plan(http.Method.Get, "/api/config/snippets/{name}", 160, read)?
-        b.add_with_plan(http.Method.Post, "/api/config/snippets/expand", 161, write)?
-        b.add_with_plan(http.Method.Post, "/api/config/snippets/{name}", 162, write)?
-        b.add_with_plan(http.Method.Patch, "/api/config/snippets/{name}", 163, write)?
-        b.add_with_plan(http.Method.Delete, "/api/config/snippets/{name}", 164, read)?
+        b.add(http.Method.Get, "/api/config/snippets/{name}", 160, command_read)?
+        b.add_with_plan(http.Method.Post, "/api/config/snippets/expand", 161, .Worker { max_bytes: .Some(52428800) })?
+        b.add(http.Method.Post, "/api/config/snippets/{name}", 162, command_write)?
+        b.add(http.Method.Patch, "/api/config/snippets/{name}", 163, command_write)?
+        b.add(http.Method.Delete, "/api/config/snippets/{name}", 164, command_write)?
         b.add_with_plan(http.Method.Get, "/api/behavior/agents-md", 1650, read)?
-        b.add_with_plan(http.Method.Put, "/api/behavior/agents-md", 1651, write)?
+        b.add(http.Method.Put, "/api/behavior/agents-md", 1651, http.RoutePolicy { max_body: .Some(52428800), body_plan: .Worker { max_bytes: .Some(52428800) } })?
         b.add_with_plan(http.Method.Get, "/api/behavior/settings", 1652, read)?
         b.add_with_plan(http.Method.Put, "/api/behavior/settings", 1653, write)?
         b.add_with_plan(http.Method.Post, "/api/config/reload", 1835, .Worker { max_bytes: .Some(4096) })?
@@ -646,6 +645,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/config/mcp-apps", 1655, write)?
         b.add_with_plan(http.Method.Get, "/api/config/skill-mcp", 1731, read)?
         b.add_with_plan(http.Method.Put, "/api/config/skill-mcp", 1732, write)?
+        b.add_with_plan(http.Method.Get, "/api/config/websearch", 670, read)?
+        b.add_with_plan(http.Method.Put, "/api/config/websearch", 671, write)?
         b.add_with_plan(http.Method.Put, "/api/config/compaction", 1735, write)?
         b.add_with_plan(http.Method.Put, "/api/config/warming", 1736, write)?
         b.add_with_plan(http.Method.Get, "/api/config/video-model", 1737, read)?
@@ -663,7 +664,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if stopping is .Some(action) { return action }
         if config.managed && !Liveness.running() {
             pages.with_mutex { mut p =>
-                if p.opencode.stopped || p.opencode.port == 0 || p.opencode.restarting { return }
+                if p.opencode.stopped || p.opencode.port == 0 || p.opencode.restarting || p.opencode.shared { return }
                 // Fence the dead listener immediately. The restart lane owns
                 // child cleanup, new credentials and any retry delay.
                 p.opencode.port = 0
@@ -938,7 +939,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             // And it never let a machine name a third one, whatever the address does with the folder.
             let passes = if first is .Reply(answer) { (answer.status == 401 || answer.status == 403) && answer.header("x-oc-frame").is_none() } else { true }
             if passes && req.method() != .Options &&
-                key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && machine_transit(req) && hub(req, scope).is_some() { first = .Reply(transit()) }
+                key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && machine_transit(req) && hub(req, scope).is_some() { first = .Reply(settings_plain(transit(), trust_route(req.route_id))) }
             let settled = account_settling(req, scope, move first)
             let answer = match move settled {
                 http.ExchangeHeadVerdict.Reply(response) => {
@@ -958,6 +959,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if _meta.route_id == 298 && verdict is .Proceed { return .Reply(answer_connection_reply(secret)) }
         if verdict is .Proceed {
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
+            if settings_machine(req,config) is .Some(refusal) { return .Reply(refusal) }
             if !folder_away(request_folder(req)) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
             let surplus = session.with { mut current =>

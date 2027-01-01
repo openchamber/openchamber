@@ -14,6 +14,8 @@ priv service UpdateInstaller {
 priv struct UpdateRuntime {
     version: str
     installation: str = "external"
+    // The shared service of the user is connected, and a program of the user can upgrade it.
+    shared: bool = false
     binary: str = ""
     pinned: bool = false
     owns_cli: bool = false
@@ -32,6 +34,7 @@ priv struct UpdateRuntime {
 }
 
 priv fn update_reason(host: UpdateRuntime) -> str {
+    if host.shared && !host.pinned { return "" }
     if host.installation == "external" { return "external" }
     if host.pinned { return "policy" }
     if host.installation == "bundled" { return "bundled" }
@@ -45,15 +48,15 @@ priv fn update_code(host: UpdateRuntime, route: u32, feed: std.json.Value) -> Up
     if route == 804 || route == 805 {
         let valid = !current.is_empty() && update_target(current) == current
         let older = valid && update_order(current,"2.2.4","release") is .Less
-        let install = older && reason.is_empty() && host.installation == "managed"
+        let install = older && !host.pinned && host.installation == "managed"
         if route == 804 {
-            let state = if !valid { "unavailable" } else if current.starts_with("2.") && !older { "compatible" } else { "incompatible" }
+            let state = if !valid { "unavailable" } else if version_supported(current) { "compatible" } else { "incompatible" }
             let out = std.json.object()
             out.push("state",.Str(state))
+            out.push("version",if valid { .Str(current.clone()) } else { .Null })
             out.push("installation",.Str(host.installation.clone()))
             out.push("binary",update_optional(host.binary))
             out.push("minimumVersion",.Str("2.2.4"))
-            out.push("version",if valid { .Str(current.clone()) } else { .Null })
             out.push("canInstall",.Bool(install))
             return update_answer(200,out.finish().encode())
         }

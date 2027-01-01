@@ -48,7 +48,7 @@ priv fn selection_live(config: Access, selected: str, choice: Selection) -> bool
         if choice.missing.contains(path) { continue }
         let scope = config.clone()
         scope.root = path.clone()
-        let .Some(report) = assessment(scope,path) else { return false }
+        let .Some(report) = assess_folder(scope,path) else { return false }
         let scan = report.scan
         if scan.location.canonical != path ||
             !ocprojects.evaluate(scan.location,.Some(scan.clone()),answers(doc,scan.repository),[]).opening { return false }

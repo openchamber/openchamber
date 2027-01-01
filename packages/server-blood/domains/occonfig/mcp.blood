@@ -1,0 +1,275 @@
+namespace occonfig
+
+// Port of mcp.ts and machine-mcp.ts.
+pub struct McpSource {
+    pub name: str
+    pub value: std.json.Value
+    pub project: bool
+    pub legacy: bool
+    path: str
+    config: std.json.Value
+}
+
+priv struct McpFile {
+    layer: Layer
+    project: bool
+}
+
+priv fn mcp_files(p: Paths) -> Vec<McpFile> needs { std.sys.Fs } fails { Failure } {
+    let layers = read_layers(p)?
+    let result: Vec<McpFile> = []
+    for layer in [layers.user.clone(), layers.other.clone(), layers.custom.clone()] {
+        if !layer.path.is_empty() { result.push(McpFile { layer: layer.clone(), project: false }) }
+    }
+    for path in folder_files(p) { result.push(McpFile { layer: read_layer(path)?, project: true }) }
+    result
+}
+
+priv fn clean_map(v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for key in names(v) {
+        let entry = field(v, key)
+        if !key.is_empty() && !entry.is_null() { out.push(key, .Str(stringify(entry))) }
+    }
+    out.finish()
+}
+
+priv fn positive(v: std.json.Value) -> std.json.Value {
+    let n = v.as_f64() ?? 0.0
+    if n > 0.0 && n <= 9007199254740991.0 { return std.json.Value.from_u64(n.to_u64()) }
+    .Null
+}
+
+priv fn mcp_timeout(v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for key in ["startup", "catalog", "execution"] {
+        let n = if v.is_object() { positive(field(v, key)) } else if key == "startup" { continue } else { positive(v) }
+        if !n.is_null() { out.push(key, n) }
+    }
+    out.finish()
+}
+
+priv fn mcp_oauth(v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for (key, alias) in [("client_id", "clientId"), ("client_secret", "clientSecret"), ("scope", "scope"), ("callback_port", "callbackPort"),
+        ("redirect_uri", "redirectUri"), ("auth_server_metadata_url", "auth_server_metadata_url")] {
+        let value = field(v, key)
+        if value.is_null() { value = field(v, alias) }
+        if key == "callback_port" {
+            let port = positive(value)
+            if !port.is_null() { out.push(key, port) }
+        } else {
+            let s = js_trim(value.as_str() ?? "")
+            if !s.is_empty() { out.push(key, .Str(s)) }
+        }
+    }
+    out.finish()
+}
+
+pub fn mcp_entity(v: std.json.Value) -> std.json.Value {
+    let remote = text(v, "type") == "remote"
+    let out = std.json.object()
+    out.push("type", .Str(if remote { "remote" } else { "local" }))
+    if remote {
+        let url = js_trim(text(v, "url"))
+        if !url.is_empty() { out.push("url", .Str(url)) }
+        let headers = clean_map(field(v, "headers"))
+        if headers.len() > 0 { out.push("headers", headers) }
+        let auth = mcp_oauth(field(v, "oauth"))
+        if field(v, "oauth") == .Bool(false) { out.push("oauth", .Bool(false)) } else if auth.len() > 0 { out.push("oauth", auth) }
+    } else {
+        let command = field(v, "command")
+        if command.is_array() && command.len() > 0 {
+            let args: Vec<std.json.Value> = []
+            for i in 0..command.len() { args.push(.Str(stringify(command.at(i) ?? .Null))) }
+            out.push("command", .List { items: args.items })
+        }
+        let cwd = js_trim(text(v, "cwd"))
+        if !cwd.is_empty() { out.push("cwd", .Str(cwd)) }
+        let environment = clean_map(field(v, "environment"))
+        if environment.len() > 0 { out.push("environment", environment) }
+    }
+    if field(v, "disabled").is_bool() { out.push("disabled", field(v, "disabled")) }
+    else if field(v, "enabled").as_bool() is .Some(enabled) { out.push("disabled", .Bool(!enabled)) }
+    for key in ["codemode", "pool"] { if field(v, key).is_bool() { out.push(key, field(v, key)) } }
+    let limits = mcp_timeout(field(v, "timeout"))
+    if limits.len() > 0 { out.push("timeout", limits) }
+    let protocol = text(v, "protocol")
+    if protocol == "auto" || protocol == "legacy" || protocol == "2026-07-28" { out.push("protocol", .Str(protocol)) }
+    out.finish()
+}
+
+priv fn mcp_in(config: std.json.Value, name: str) -> Option<Found> {
+    let mcp = field(config, "mcp")
+    let servers = field(mcp, "servers")
+    if servers.is_object() && has(servers, name) { return .Some(Found { value: field(servers, name), key: "mcp.servers" }) }
+    let old = field(mcp, name)
+    let kind = text(old, "type")
+    if name == "servers" || name == "timeout" || !mcp.is_object() || (kind != "local" && kind != "remote") { return .None }
+    .Some(Found { value: old, key: "mcp", legacy: true })
+}
+
+priv fn mcp_find(files: Vec<McpFile>, name: str) -> Option<McpSource> fails { Failure } {
+    for i in 0..files.len() {
+        let file = files[files.len() - 1 - i]
+        if !file.layer.broken.is_empty() {
+            if !file.project { sound(file.layer)? }
+            continue
+        }
+        if mcp_in(file.layer.config, name) is .Some(found) {
+            return .Some(McpSource { name: name.clone(), value: found.value.clone(), project: file.project, legacy: found.legacy,
+                path: file.layer.path.clone(), config: file.layer.config.clone() })
+        }
+    }
+    .None
+}
+
+pub fn mcp_source(p: Paths, name: str) -> Option<McpSource> needs { std.sys.Fs } fails { Failure } { mcp_find(mcp_files(p)?, name)? }
+
+pub fn mcp_sources(p: Paths) -> Vec<McpSource> needs { std.sys.Fs } fails { Failure } {
+    let files = mcp_files(p)?
+    let order: Vec<str> = []
+    for file in files {
+        let mcp = field(file.layer.config, "mcp")
+        for group in [mcp.clone(), field(mcp, "servers")] {
+            for name in names(group) { if mcp_in(file.layer.config, name).is_some() && !order.contains(name) { order.push(name.clone()) } }
+        }
+    }
+    let result: Vec<McpSource> = []
+    for name in order { if mcp_find(files, name)? is .Some(source) { result.push(source) } }
+    result
+}
+
+// What the page shows, or what another machine may see of it.
+pub fn mcp_row(source: McpSource, public: bool) -> std.json.Value {
+    let out = std.json.object()
+    let entity = mcp_entity(source.value)
+    out.push("name", .Str(source.name.clone()))
+    let scope: std.json.Value = .Str(if source.project { "project" } else { "user" })
+    if public {
+        out.push("type", field(entity, "type"))
+        out.push("scope", scope)
+        for key in ["disabled", "protocol", "timeout", "codemode", "pool"] { if has(entity, key) { out.push(key, field(entity, key)) } }
+        if field(entity, "oauth") == .Bool(false) { out.push("oauth", .Bool(false)) }
+        return out.finish()
+    }
+    for key in names(entity) { out.push(key, field(entity, key)) }
+    out.push("scope", scope)
+    out.push("sectionKey", .Str(if source.legacy { "mcp" } else { "mcp.servers" }))
+    out.push("legacy", .Bool(source.legacy))
+    out.finish()
+}
+
+priv fn mcp_name(name: str) fails { Failure } {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if (b >= 'a' && b <= 'z') || digit(b) { continue }
+        if i > 0 && i + 1 < name.len() && (b == '-' || b == '_') { continue }
+        fail Failure { message: "MCP server name must be lowercase alphanumeric with hyphens/underscores" }
+    }
+}
+
+priv fn mcp_written(config: std.json.Value, name: str, entity: std.json.Value) -> std.json.Value {
+    let none = std.json.object().finish()
+    let mcp = if field(config, "mcp").is_object() { field(config, "mcp") } else { none.clone() }
+    let servers = if field(mcp, "servers").is_object() { field(mcp, "servers") } else { none }
+    mcp = assign(mcp, "servers", assign(servers, name, entity))
+    if name == "servers" || name == "timeout" { mcp } else { without(mcp, name) }
+}
+
+// The file is read again, so only the MCP section can undo another change.
+priv fn save_mcp(path: str, mcp: std.json.Value) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let config = read_config(path)?
+    write_config(path, if mcp.len() == 0 { without(config, "mcp") } else { assign(config, "mcp", mcp) })?
+}
+
+priv fn mcp_done(name: str, action: str, path: str) -> Reply {
+    let out = std.json.object()
+    out.push("path", .Str(path.clone()))
+    done("MCP server \"$name\" $action.", out.finish())
+}
+
+pub fn create_mcp(p: Paths, name: str, body: std.json.Value, in_project: bool) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    mcp_name(name)?
+    if mcp_source(p, name)?.is_some() { fail Failure { message: "MCP server \"$name\" already exists" } }
+    let layers = read_layers(p)?
+    let path = ""
+    let config: std.json.Value = .Null
+    if in_project {
+        make_dirs(std.path.join(p.directory, ".opencode"))?
+        path = std.path.join(p.directory, ".opencode/opencode.json")
+        config = read_config(path)?
+    } else {
+        let layer = if layers.custom.path.is_empty() { layers.user } else { layers.custom }
+        sound(layer)?
+        path = layer.path.clone()
+        config = layer.config.clone()
+    }
+    save_mcp(path, mcp_written(config, name, mcp_entity(body)))?
+    mcp_done(name, "created", path)
+}
+
+// Another machine may change a server and never read its secrets or point them elsewhere.
+priv fn machine_patch(old: std.json.Value, input: std.json.Value) -> std.json.Value fails { Failure } {
+    let kind = field(input, "type")
+    if !kind.is_null() && kind != .Str("") && kind != .Bool(false) && kind.as_f64() != .Some(0.0) && kind != field(old, "type") {
+        fail Failure { message: "Create a new MCP server to change its type." }
+    }
+    let next = input.clone()
+    for key in ["command", "url", "environment", "headers", "oauth", "cwd", "type"] { next = without(next, key) }
+    let moved = false
+    for key in ["command", "url", "cwd", "environment", "headers", "oauth"] {
+        let value = field(input, key)
+        if key == "command" {
+            if !value.is_array() || value.len() == 0 { continue }
+        } else if key == "url" || key == "cwd" {
+            if text(input, key).is_empty() { continue }
+        } else {
+            if !value.is_object() || (key == "oauth" && value.len() == 0) { continue }
+            value = spread(field(old, key), value)
+        }
+        if key != "environment" && key != "headers" { moved = true }
+        next = assign(next, key, value)
+    }
+    if moved && (!text(field(old, "oauth"), "client_secret").is_empty() || has(old, "headers") || has(old, "environment")) {
+        fail Failure { message: "Create a new MCP server to change its destination without reusing stored credentials." }
+    }
+    next
+}
+
+pub fn update_mcp(p: Paths, name: str, body: std.json.Value, machine: bool) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let .Some(source) = mcp_source(p, name)? else { return said(404, "MCP server \"$name\" not found") }
+    let old = mcp_entity(source.value)
+    let patch = if machine && !body.is_null() { machine_patch(old, body)? } else { body.clone() }
+    save_mcp(source.path, mcp_written(source.config, name, mcp_entity(spread(old, patch))))?
+    mcp_done(name, "updated", source.path)
+}
+
+pub fn delete_mcp(p: Paths, name: str) -> Reply needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let .Some(source) = mcp_source(p, name)? else { fail Failure { message: "MCP server \"$name\" not found" } }
+    let mcp = field(source.config, "mcp")
+    let servers = field(mcp, "servers")
+    if servers.is_object() && has(servers, name) {
+        let rest = without(servers, name)
+        mcp = if rest.len() == 0 { without(mcp, "servers") } else { assign(mcp, "servers", rest) }
+    }
+    if name != "servers" && name != "timeout" { mcp = without(mcp, name) }
+    save_mcp(source.path, mcp)?
+    mcp_done(name, "deleted", source.path)
+}
+
+// Whether the change turns on a local command that a project file keeps off.
+pub fn mcp_switches_on(p: Paths, name: str, patch: std.json.Value) -> bool needs { std.sys.Fs } {
+    for path in folder_files(p) {
+        let config = read_config(path) ?? continue
+        let mcp = field(config, "mcp")
+        for server in [field(field(mcp, "servers"), name), field(mcp, name)] {
+            let command = field(server, "command")
+            if !command.is_array() && !command.is_str() { continue }
+            let entity = mcp_entity(server)
+            if field(entity, "disabled") != .Bool(true) { continue }
+            if field(mcp_entity(spread(entity, patch)), "disabled") != .Bool(true) { return true }
+        }
+    }
+    false
+}

@@ -24,7 +24,7 @@ priv fn directory_package(path: str) -> Option<PackageBytes> needs { std.sys.Fs 
 }
 
 priv fn download_package(config: Access, source: ReleaseSource) -> Option<PackageBytes>
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { http.Client, std.sys.Process, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     if !release_https(source.url) || !guest_policy(config) { return .None }
     let repo = ocskills.repository(source.url) ?? return .None
     if repo.address() != source.url && repo.address() != "${source.url}.git" { return .None }
@@ -156,7 +156,7 @@ priv fn package_newer(old: LocalPin, next: LocalPin) -> bool {
 }
 
 priv fn dynamic_check(mut c: LocalCatalog) -> ocguest.Outcome
-    needs { FetchNative, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let updates = std.json.object()
     for item in mut c.rows {
         if item.source.url.is_empty() { continue }
@@ -177,7 +177,7 @@ priv fn dynamic_check(mut c: LocalCatalog) -> ocguest.Outcome
 }
 
 priv fn dynamic_install(mut c: LocalCatalog, mut host: ocservicehost.Host, cmd: ocguest.Command, upload: [u8]) -> ocguest.Outcome
-    needs { FetchNative, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let update = cmd.op is .Update
     let body = if update { std.json.object().finish() } else { std.json.Value.parse(cmd.body) ?? return .Failed }
     let source = ReleaseSource {}
