@@ -179,7 +179,7 @@ export class Play {
     for (const event of named) { const text = JSON.stringify(this.calm(event)); if ((shown.at(-1) ?? last) !== text) shown.push(text); }
     if (shown.length) this.lastTold.set(at, shown.at(-1) as string);
     // How many looks at the way to a new state were told is a matter of speed.
-    if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown[i + 1]?.includes('"openchamber:account.changed"') && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
+    if (brief) shown.splice(0, shown.length, ...shown.filter((text, i) => !(shown.slice(i + 1).some((later) => later.includes('"openchamber:account.changed"')) && text.includes('"openchamber:account.changed"') && text.includes('"signedOutRemotely":[]'))));
     // The state of sync leaves at most once a second, so which steps on the way it shows is chance. The last one counts.
     if (String(type).includes('sync-changed')) shown.splice(0, shown.length - 1);
     this.note(`${step}: events`, [...new Set(shown)].sort().map((text) => JSON.parse(text) as Json));
@@ -187,7 +187,7 @@ export class Play {
   async signIn(at: Machine, account = 'acc_first', note = false) {
     const started = await this.send(at, 'POST', '/sign-in', { body: {} });
     this.service.answer(started.body.userCode, account);
-    const reply = await this.until('', at, '/status', (body) => body.signIn === null && body.accounts?.some((item: any) => item.id === account) && (!note || body.machine?.instanceId), 20);
+    const reply = await this.until('', at, '/status', (body) => body.signIn === null && body.accounts?.some((item: any) => item.id === account) && (!note || body.machine?.instanceId && body.machine.relay !== 'none'), 20);
     if (note) this.note('signed in', { status: reply.status, body: reply.body });
     return (this.read(at, 'openchamber-account.json')?.accounts ?? []).find((item: any) => item.accountId === account)?.deviceId as string;
   }
