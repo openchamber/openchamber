@@ -28,7 +28,11 @@ priv fn info(config: Access, timeout: u64) -> Option<http.ClientResponse> needs 
         .with_max_response_bytes(1048576)
     let signed = req.with_header("Authorization", config.upstream_auth) ?? return .None
     signed = signed.with_header("Accept", "application/json") ?? return .None
-    try opencode_execute(signed)
+    let answer: Option<http.ClientResponse> = try opencode_execute(signed)
+    let .Some(reply) = answer else { return .None }
+    // The own proxy in front of an external OpenCode says this when nobody is there.
+    if config.external_core && reply.status == 502 && reply.body.len() == 0 { return .None }
+    .Some(reply)
 }
 
 // web: waitForOpenCodeHealth. `wait` holds the answer until OpenCode is up, at most 8 seconds.
@@ -61,7 +65,7 @@ priv fn opencode_probe(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
         return json(reply.status, "{\"healthy\":false,\"error\":${std.json.encode(error)}}")
     }
     let version = field_text(data, "version")
-    let healthy = update_target(version) == version && version.starts_with("2.") && !(update_order(version, "2.2.4", "release") is .Less)
+    let healthy = version_supported(version)
     json(200, "{\"healthy\":$healthy}")
 }
 

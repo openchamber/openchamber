@@ -13,10 +13,12 @@ const version = process.env.STUB_VERSION ?? plan.version ?? '2.7.0';
 if (args[0] === '--version') { if (plan.mute) process.exit(3); console.log(version); process.exit(0); }
 const keys = ['HOME', 'OPENCODE_CONFIG', 'OPENCODE_DISABLE_AUTOUPDATE', 'OPENCODE_FILEWATCHER_DISABLE', 'LANG', 'TZ', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'OPENCODE_BINARY', 'NODE_ENV', 'OPENCODE_PTY_HANDOFF'];
 appendFileSync('/p/program.log', `${JSON.stringify({ name, pid: process.pid, args: args.map((arg, at) => (args[at - 1] === '--port' ? '<port>' : arg)),
-  env: Object.fromEntries(keys.map((key) => [key, process.env[key] ?? null])), secret: Boolean(process.env.OPENCODE_SERVER_PASSWORD), path: process.env.PATH })}\n`);
+  env: Object.fromEntries(keys.map((key) => [key, process.env[key] ?? null])), secret: Boolean(process.env.OPENCODE_SERVER_PASSWORD), path: process.env.PATH, content: process.env.OPENCODE_CONFIG_CONTENT,
+  cwd: process.cwd(), asked: args[args.indexOf('--port') + 1] === process.env.ASKED_PORT,
+  all: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('OPENCHAMBER_') && key !== '_' && key !== 'PWD' && key !== 'SHLVL' && key !== 'OPENCODE_CONFIG' && key !== 'OPENCODE_CONFIG_CONTENT').map(([key, value]) => [key, /PASSWORD|TOKEN/.test(key) ? '<set>' : value]).sort()) })}\n`);
 if (args[0] === 'upgrade') process.exit(plan.upgrade ?? 0);
 if (plan.exit !== undefined) { console.error('broken program'); process.exit(plan.exit); }
-const password = service ? randomBytes(16).toString('hex') : process.env.OPENCODE_SERVER_PASSWORD;
+const password = service && !process.env.STUB_PORT ? randomBytes(16).toString('hex') : process.env.OPENCODE_SERVER_PASSWORD;
 const wait = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
 const server = createServer((request, response) => {
   const path = request.url.split('?')[0];
@@ -32,7 +34,7 @@ const server = createServer((request, response) => {
 });
 const at = args.indexOf('--port');
 const host = service ? '127.0.0.1' : args[args.indexOf('--hostname') + 1];
-server.listen(service ? 0 : Number(args[at + 1]), host, () => {
+server.listen(service ? Number(process.env.STUB_PORT || 0) : Number(args[at + 1]), host, () => {
   if (service) {
     const dir = `${process.env.XDG_STATE_HOME}/opencode`;
     mkdirSync(dir, { recursive: true });

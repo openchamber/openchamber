@@ -466,7 +466,12 @@ priv fn schedule_claim(mut config: Access, mut writers: Vec<ProfileWriter>) -> b
 
 pub fn main() -> u8 {
     provide { Heap } { let _ = Heap.fixed() }
-    provide { SocketFront, Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } { launch() }
+    provide { SocketFront, Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
+        if !login_wanted() { return launch() }
+        let found = login_environment()
+        // The arguments of the process stay visible under this layer.
+        provide { std.sys.Env.Overlay(found.clone()) } { launch() }
+    }
 }
 
 // Everything after the choice of system services, so that a test can start the
@@ -531,7 +536,6 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 provide { ocprocess.Native } {
                     if durable_web_left(durable.profile.path) is .Some(reason) { std.sys.Stdio.eprintln(reason); return 78 }
                 }
-                for name in durable_ignored() { std.sys.Stdio.eprintln("Not passed to OpenCode: $name") }
             }
             let config = access(port, durable)
             config.relay_proof = relay_proof_new()
@@ -634,7 +638,8 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             }
             if !requested_profile.is_empty() && (!standalone_profile(requested_profile) ||
                 supervised_paths(requested_profile, config.root).is_some()) { return startup_refused("supervised profile") }
-            if !external_open(mut config) {
+            let opened = provide { http.LiteralLookup, tls.Unaudited, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { external_open(mut config) }
+            if !opened {
                 std.sys.Stdio.eprintln("External OpenCode requires an allowed HTTP(S) origin with an explicit port or skip-start with OPENCODE_PORT")
                 return 78
             }
@@ -684,7 +689,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
             let start_fault: Option<OpencodeFault> = .None
             let joined: Option<SharedLink> = .None
             let start_name = std.enc.hex_str(std.sys.Random.bytes(32) ?? return 78)
-            let owned = if !config.opencode_hint.is_empty() || config.opencode_discover {
+            let owned = if !config.external_core && (!config.opencode_hint.is_empty() || config.opencode_discover) {
                 if !valid_profile(config) || config.token.is_empty() || config.upstream != 0 ||
                     !config.upstream_auth.is_empty() || std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_PORT").is_some() {
                     std.sys.Stdio.eprintln("Invalid managed OpenCode configuration")
@@ -702,14 +707,14 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 config.windows_tool_host = (std.os.target() is .Windows) && DuplexIO.bundled(std.bytes.of_str(config.opencode_binary)) == 1
                 let .Some(plugin) = environment_launch(mut config, move limits) else { return 78 }
                 plugin.hostname = config.opencode_hostname.clone()
-                opencode_runtime(config, mut plugin)
+                launch_place(config, mut plugin)
                 if !team_plugin(config,mut plugin) { return 78 }
                 let .Some(switches) = switch_install(config) else {
                     std.sys.Stdio.eprintln("Plugin switches could not be prepared")
                     return 78
                 }
                 shortage = watch_launch(mut plugin)
-                let share = shared_wanted(config)
+                let share = shared_wanted(config) && !config.opencode_nowhere && config.opencode_port == 0
                 let mark = if share || config.opencode_binary.is_empty() || !program.error.is_empty() { "" } else { opencode_mark(config, config.opencode_binary, plugin, switches) }
                 let group = provide { tls.Unaudited, ocprocess.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
                     match move opencode_recover(mut config, mark) {
@@ -724,7 +729,8 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                     }
                     if link.own { mark = opencode_mark(config, config.opencode_binary, plugin, switches) }
                 }
-                if !link.error.is_empty() { start_fault = .Some(OpencodeFault { why: link.error.clone(), launched: false }) }
+                if config.opencode_nowhere { start_fault = .Some(OpencodeFault { why: OPENCODE_NOWHERE.clone(), again: false, launched: false }) }
+                else if !link.error.is_empty() { start_fault = .Some(OpencodeFault { why: link.error.clone(), launched: false }) }
                 else if link.port != 0 { joined = .Some(link.clone()) }
                 else if !program.error.is_empty() { start_fault = .Some(OpencodeFault { why: program.error.clone(), again: false, launched: false }) }
                 else if group.is_empty() {

@@ -175,9 +175,14 @@ priv fn opencode_failed(message: str) -> http.Response {
 }
 
 // An OpenCode this server did not start is only checked, never stopped.
-priv fn opencode_external(config: Access) -> http.Response needs { http.Client } {
+priv fn opencode_external(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { http.Client, std.sys.Clock } {
     if config.upstream == 0 { return opencode_failed("No OpenCode server is connected") }
-    if !ready(config) { return opencode_failed("External OpenCode server on port ${config.upstream} is not responding") }
+    let up = external_why(config).is_empty()
+    let port = if config.opencode_public_port != 0 { config.opencode_public_port } else { config.upstream }
+    let why = if up { "" } else { "External OpenCode server on port $port is not responding" }
+    pages.with_mutex { mut p => p.opencode.error = why.clone() }
+    opencode_external_tick(pages, up)
+    if !up { return opencode_failed(why) }
     opencode_manual()
 }
 
@@ -255,6 +260,8 @@ priv fn opencode_down(pages: std.sync.Shared<std.sync.Mutex<Pages>>, message: st
 }
 
 // Why a start failed, and whether another try may help without a change by the user.
+priv const OPENCODE_NOWHERE: str = "Skip-start mode requires OPENCODE_HOST or OPENCODE_PORT to identify the external OpenCode server."
+
 priv struct OpencodeFault { why: str, again: bool = true, launched: bool = true, pid: u32 = 0 }
 
 // web: startOpenCode. A program of its own is asked for its version first, because
@@ -274,7 +281,9 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         if halted() { return .Err(fault) }
         let next = plugin.clone()
         if !duplex_prepare(mut next) { return .Err(fault) }
-        let begun: Option<ocprocess.Child> = try ocprocess.begin(binary, "${config.profile.path}/opencode", next, switches, config.opencode_env, mark)
+        let (file, text) = match launch_config(config, next.config, switches) { .Ok(pair) => pair, .Err(why) => return .Err(OpencodeFault { why }) }
+        next.config = text
+        let begun: Option<ocprocess.Child> = try ocprocess.begin(binary, "${config.profile.path}/opencode", next, file, config.opencode_env, mark)
         if move begun is .Some(child) {
             let pid = child.pid()
             let why = opencode_begun(config, mut child, halted)
@@ -287,6 +296,16 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         if !fault.again { break }
     }
     .Err(fault)
+}
+
+// Where and with what the program runs.
+priv fn launch_place(config: Access, mut plugin: ocprocess.RetryPlugin) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    opencode_runtime(config, mut plugin)
+    if config.opencode_env.is_empty() { return }
+    plugin.port = config.opencode_port
+    let folder = occonfig.js_trim(occapabilities.found(config.opencode_names, "OPENCHAMBER_OPENCODE_CWD") ?? "")
+    plugin.folder = if folder.is_empty() { config.options.home.clone() } else { folder }
+    for line in launch_proxy(config, plugin) { plugin.extra.push(line.clone()) }
 }
 
 // The Node for a bundled server. A program of its own needs none.
@@ -339,13 +358,14 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
     needs { ExternalCore, DuplexIO, WatchProbe, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.os.Libc, http.Client } {
     let stopping = problem(503, "Server stopping")
     if opencode_halted(pages, server) { return stopping }
+    if launch.opencode_nowhere { return opencode_down(pages, OPENCODE_NOWHERE, false) }
     // Whatever would refuse the launch refuses it while the old process still works.
     if !valid_profile(launch) { return problem(403, "Profile unavailable") }
     let program = opencode_program(launch)
     let config = launch.clone()
     config.opencode_binary = program.path.clone()
     let shared = pages.with_mutex { mut p => p.opencode.shared }
-    if shared_wanted(config) {
+    if config.opencode_port == 0 && shared_wanted(config) {
         let link = shared_connect(config, config.opencode_binary, { => opencode_halted(pages, server) })
         if opencode_halted(pages, server) { return stopping }
         if !link.own {
@@ -363,7 +383,7 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
     let .Some(limits) = limit_plugin(config) else { return opencode_failed("The account switching plugin could not be prepared") }
     let .Some(plugin) = environment_plugin(config, move limits) else { return opencode_failed("The shell plugin could not be prepared") }
     plugin.hostname = config.opencode_hostname.clone()
-    opencode_runtime(config, mut plugin)
+    launch_place(config, mut plugin)
     if !team_plugin(config,mut plugin) { return opencode_failed("Agent tools could not be prepared") }
     let .Some(switches) = switch_install(config) else { return opencode_failed("Plugin switches could not be prepared") }
     DuplexIO.close(0)
@@ -500,14 +520,19 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     needs { ExternalCore, DuplexIO, WatchProbe, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.os.Libc, http.Client } {
     if config.external_core {
         let next: u64 = 0
-        let reported_port = if config.opencode_public_port != 0 { config.opencode_public_port } else { config.upstream }
+        if !config.external_fault.is_empty() {
+            // Only a reload looks at it again.
+            pages.with_mutex { mut p => p.opencode.error = config.external_fault.clone(); p.diagnostics.record(diagnostic_clock(), "external unavailable", 0, "") }
+            return
+        }
         while !pages.with_mutex({ mut p => p.opencode.stopped }) {
             if std.sys.Clock.now() >= next {
-                let up = ready(config)
+                let why = external_why(config)
+                let up = why.is_empty()
                 pages.with_mutex { mut p =>
                     if up { p.opencode.error = "" }
                     else if p.opencode.error.is_empty() {
-                        p.opencode.error = "External OpenCode server on port $reported_port is not responding"
+                        p.opencode.error = why.clone()
                     }
                 }
                 opencode_external_tick(pages, up)

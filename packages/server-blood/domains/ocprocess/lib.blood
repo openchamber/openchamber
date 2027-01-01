@@ -120,6 +120,10 @@ pub struct RetryPlugin {
     pub variables: Vec<(str, str)> = []
     /// The Node that runs a bundled server, and the flags it needs there.
     pub node: str = ""
+    /// Where the program works. Empty means the private folder of the launch.
+    pub folder: str = ""
+    /// The port it listens on, or 0 for a free one.
+    pub port: u16 = 0
     pub node_args: Vec<str> = []
 }
 
@@ -151,9 +155,10 @@ priv fn variables(profile: str, plugin: RetryPlugin, config_file: str, user: Vec
         env.push("OPENCHAMBER_LIMIT_GENERATION=${plugin.generation}")
     }
     for item in plugin.extra { env.push(item.clone()) }
+    if !plugin.folder.is_empty() { env.push("OPENCHAMBER_OPENCODE_PROFILE=$profile") }
     let own = env.len()
     for (name, value) in plugin.variables {
-        if name == "PATH" && !value.is_empty() { env[0] = "PATH=$value:/usr/bin:/bin" }
+        if name == "PATH" && !value.is_empty() { env[0] = if user.is_empty() { "PATH=$value:/usr/bin:/bin" } else { "PATH=$value" } }
         let taken = reserved(name)
         for i in 0..own { if env[i].starts_with("$name=") { taken = true } }
         if !taken { env.push("$name=$value") }

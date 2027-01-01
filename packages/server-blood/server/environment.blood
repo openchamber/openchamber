@@ -594,7 +594,13 @@ priv fn environment_plugin(config: Access, move plugin: ocprocess.RetryPlugin) -
         "OPENCHAMBER_AGENT_SHELL_BINDING=${config.profile.path}/$SHELL_BINDING"]
     // One process serves every project, so it gets the user's variables only.
     if !environment_enterprise(config) {
-        if environment_load(config) is .Some(file) { next.variables = environment_pairs(file.user.variables) }
+        if environment_load(config) is .Some(file) {
+            // A list such as PATH goes in front of the inherited one.
+            let given: Vec<occapabilities.Variable> = []
+            for (name, value) in config.opencode_env { occapabilities.put(mut given, name, value) }
+            let all = occapabilities.overlay(given, file.user.variables)
+            for (name, value) in environment_pairs(file.user.variables) { next.variables.push((name.clone(), occapabilities.found(all, name) ?? value.clone())) }
+        }
     }
     .Some(next)
 }

@@ -117,10 +117,16 @@ priv struct Access {
     pub profile: Profile = Profile {},
     pub managed: bool = false,
     pub external_core: bool = false,
+    // A named OpenCode this server cannot work with.
+    external_fault: str = "",
     // The external OpenCode is on another machine.
     external_remote: bool = false,
     pub external_password: bool = false,
     opencode_public_port: u16 = 0,
+    // The port the environment asks a managed OpenCode to listen on.
+    opencode_port: u16 = 0,
+    // Nothing may be started and no OpenCode was named.
+    opencode_nowhere: bool = false,
     managed_fork: bool = false,
     pub dist: str = "",
     pub classifier: u16 = 0,

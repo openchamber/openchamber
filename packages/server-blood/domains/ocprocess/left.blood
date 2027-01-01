@@ -48,6 +48,8 @@ pub fn launch_mark(binary: str, profile: str, plugin: RetryPlugin, config_file: 
     let time = std.sys.stat_mtime(st)
     let items: Vec<str> = [extra.clone(), binary.clone(), "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}:${std.sys.stat_meta(st).len}:${time.sec}:${time.nsec}"]
     if plugin.hostname != "127.0.0.1" { items.push("hostname=${plugin.hostname}") }
+    if plugin.port != 0 { items.push("port=${plugin.port}") }
+    if !plugin.folder.is_empty() { items.push("folder=${plugin.folder}") }
     if !plugin.node.is_empty() { items.push("node=${plugin.node} ${std.text.join(plugin.node_args, " ")}") }
     let (env, saved) = variables(profile, plugin, config_file, user, "")
     for i in 0..env.len() {

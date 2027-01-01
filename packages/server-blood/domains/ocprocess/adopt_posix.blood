@@ -120,10 +120,11 @@ priv fn proc_env(pid: u64) -> Vec<(str, str)> needs { std.sys.Fs } {
 
 // The folder and the arguments `begin` gives. An interpreter may stand before them.
 priv fn proc_ours(pid: u64, profile: str) -> bool needs { std.sys.Fs } {
-    if (std.sys.Fs.read_link("/proc/$pid/cwd") ?? "") != profile { return false }
+    // One that works in a folder of the user names its private folder instead.
+    if (std.sys.Fs.read_link("/proc/$pid/cwd") ?? "") != profile && proc_value(proc_env(pid), "OPENCHAMBER_OPENCODE_PROFILE") != profile { return false }
     let words = proc_words(pid, "cmdline")
     if words.len() < 6 { return false }
-    let tail = serve_args(false, words[words.len() - 3])
+    let tail = serve_args(false, words[words.len() - 3], words[words.len() - 1])
     words.len() > tail.len() && words.slice(words.len() - tail.len(), words.len()) == tail
 }
 

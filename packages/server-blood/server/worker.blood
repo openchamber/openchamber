@@ -502,7 +502,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 .Reply(relay_request(req, config, reader, port))
             }
         }
-        if meta.route_id == 1835 { return .Reply(opencode_external(config)) }
+        if meta.route_id == 1835 { return .Reply(opencode_external(config, pages)) }
         if meta.route_id == 2624 {
             return writes.with { mut _guard => reader.with { mut state => http.Outcome.Reply(directory_open(req, meta, config, pages, mut state)) } }
         }

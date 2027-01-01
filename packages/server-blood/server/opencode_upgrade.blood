@@ -130,7 +130,7 @@ priv fn opencode_upgrade(req: http.Request, config: Access, pages: std.sync.Shar
     if config.policy is .Some(env) { host.pinned = (env.policy().opencodeBinary ?? "") != "" }
     let shared = pages.with_mutex { mut p => p.opencode.shared }
     let asked = opencode_here(config, pages)
-    if config.managed && !shared {
+    if config.managed && !shared && !config.opencode_nowhere {
         let program = opencode_program(config)
         host.binary = program.path.clone()
         host.installation = if program_bundled(program.path) { "bundled" } else { "managed" }

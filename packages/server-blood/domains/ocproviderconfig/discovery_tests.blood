@@ -19,9 +19,9 @@ test "catalog data is applied on an exact match and only suggested otherwise" {
     assert get(reply, "enrichment").encode() == r#"{"requested":true,"available":true,"stale":false}"#
     let rows = get(reply, "models")
     assert get(rows.at(0) ?? .Null, "metadata").encode() == r#"{"providerID":"second","modelID":"m","name":"M2"}"#
-    assert text(rows.at(1) ?? .Null, "metadataMatch") == "ambiguous"
-    assert !has(rows.at(1) ?? .Null, "metadata")
-    assert text(rows.at(2) ?? .Null, "metadataMatch") == "none"
+    assert text(rows.at(2) ?? .Null, "metadataMatch") == "ambiguous"
+    assert !has(rows.at(2) ?? .Null, "metadata")
+    assert text(rows.at(1) ?? .Null, "metadataMatch") == "none"
     assert text(get(discovery_reply(models, true, .Some(catalog), false, ""), "models").at(0) ?? .Null, "metadataMatch") == "ambiguous"
     assert text(get(discovery_reply(models, true, .None, false, ""), "models").at(0) ?? .Null, "metadataMatch") == "unavailable"
     assert get(discovery_reply(models, false, .None, false, ""), "enrichment").encode() == r#"{"requested":false,"available":false}"#

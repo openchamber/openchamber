@@ -1,0 +1,157 @@
+namespace server
+
+// web: applyLoginShellEnvSnapshot. A server started outside a terminal lacks what the user's shell sets, so a login
+// shell is asked once. What this process already has wins, and the shell's PATH goes in front.
+priv const SHELL_MARK: str = "__OPENCHAMBER_ENV__"
+
+priv fn login_environment() -> std.sys.EnvPatch needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let own = std.sys.Env.vars()
+    let lines: Vec<str> = []
+    for (name, value) in own { if !name.starts_with("OPENCHAMBER_") { lines.push("$name=$value") } }
+    let tried: Vec<str> = []
+    let found: Vec<(str, str)> = []
+    for shell in [std.sys.Env.var("SHELL") ?? "", "/bin/zsh", "/bin/bash", "/bin/sh"] {
+        if !found.is_empty() || tried.contains(shell) || !program_runs(shell) { continue }
+        tried.push(shell.clone())
+        let said = claude_output(shell, ["-lic", "echo $SHELL_MARK; env -0"], lines, 5000)
+        let from = said.rfind("$SHELL_MARK\n") ?? continue
+        let listed = said[from + SHELL_MARK.len() + 1..said.len()].clone()
+        for entry in listed.split("\0") {
+            let at = entry.find("=") ?? continue
+            if at > 0 { found.push((entry[0..at].clone(), entry[at + 1..entry.len()].clone())) }
+        }
+    }
+    let out = std.sys.EnvPatch.new()
+    let path: Vec<str> = []
+    for (name, value) in found { if name == "PATH" { path_parts(value, mut path) } }
+    for (name, value) in own { if name == "PATH" { path_parts(value, mut path) } }
+    for (name, value) in found {
+        if name == "PATH" || name == "PWD" || name == "OLDPWD" || name == "SHLVL" || name == "_" || name == "ARGV0" { continue }
+        if (std.sys.Env.var(name) ?? "").is_empty() { out = out.set(name, value) ?? std.sys.EnvPatch.new() }
+    }
+    if !found.is_empty() && !path.is_empty() { out = out.set("PATH", std.text.join(path, ":")) ?? std.sys.EnvPatch.new() }
+    out
+}
+
+priv fn login_has(list: Vec<(str, str)>, name: str) -> bool {
+    for (key, _) in list { if key == name { return true } }
+    false
+}
+
+priv fn path_parts(value: str, mut out: Vec<str>) {
+    for part in value.split(":") { if !part.is_empty() && !out.contains(part) { out.push(part.clone()) } }
+}
+
+// Only the server a user starts from the command line. The desktop app asks the shell itself.
+priv fn login_wanted() -> bool needs { std.sys.Env } {
+    !(std.os.target() is .Windows) && std.sys.Env.var("OPENCHAMBER_LOCAL_CLI_UI") == .Some("1") &&
+        std.sys.Env.var("OPENCHAMBER_LOCAL_PERSISTENT") == .Some("1") && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none()
+}
+
+// web: managed-proxy-env.ts. OpenCode gets both spellings of a proxy, and never one for this machine.
+priv fn launch_proxy(config: Access, plugin: ocprocess.RetryPlugin) -> Vec<str> {
+    let http = launch_proxy_value(config, plugin, "HTTP_PROXY")
+    let https = launch_proxy_value(config, plugin, "HTTPS_PROXY")
+    if http.is_empty() && https.is_empty() { return [] }
+    let past: Vec<str> = []
+    for part in launch_proxy_value(config, plugin, "NO_PROXY").split(",") {
+        if !part.trim().is_empty() && part.trim() != "[::1]" { past.push(part.trim().clone()) }
+    }
+    if past.contains("*") { past = ["*"] } else {
+        for host in ["localhost", "127.0.0.1", "::1"] { if !past.contains(host) { past.push(host.clone()) } }
+    }
+    let skip = std.text.join(past, ",")
+    let out: Vec<str> = []
+    for (name, value) in [("NO_PROXY", skip.clone()), ("HTTP_PROXY", http), ("HTTPS_PROXY", https)] {
+        if !value.is_empty() { out.push("$name=$value"); out.push("${std.text.ascii_lower_str(name)}=$value") }
+    }
+    // Node sends its own requests through a proxy only when told to.
+    if !plugin.node.is_empty() { out.push("NODE_USE_ENV_PROXY=1") }
+    out
+}
+
+// A variable the user saved here replaces both spellings from outside.
+priv fn launch_proxy_value(config: Access, plugin: ocprocess.RetryPlugin, name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    let list = if login_has(plugin.variables, name) || login_has(plugin.variables, lower) { plugin.variables.clone() } else { config.opencode_env.clone() }
+    for wanted in [name.clone(), lower] {
+        for (key, value) in list { if key == wanted && !value.trim().is_empty() { return value.trim().clone() } }
+    }
+    ""
+}
+
+// The configuration file and text of a launch. The user's own file stays where OpenCode reads it, and ours joins the
+// text the user may have given beside it. web: buildManagedChildEnv.
+priv fn launch_config(config: Access, plugins: str, file: str) -> Result<(str, str), str> needs { std.sys.Fs } {
+    let custom = config.options.config_path.clone()
+    let given = config.options.config_content.trim().clone()
+    if custom.is_empty() && given.is_empty() { return .Ok((file.clone(), plugins.clone())) }
+    let doc: std.json.Value = std.json.object().finish()
+    let broken = false
+    if !given.is_empty() {
+        match try occonfig.parse(given, "") { .Ok(parsed) => { doc = parsed }, .Err(_) => { broken = true } }
+    }
+    if broken || !doc.is_object() {
+        return if custom.is_empty() { .Ok((file.clone(), plugins.clone())) } else { .Err("OPENCODE_CONFIG_CONTENT must contain a valid JSON object before OpenChamber can inject its managed plugin") }
+    }
+    for (key, purpose) in [("plugin", "managed plugin"), ("plugins", "managed plugin"), ("policies", "plugin switches"), ("permissions", "managed tool permissions"), ("skills", "managed skills")] {
+        if (key == "plugins" || key == "plugin" || !custom.is_empty()) && doc.get_view(key).is_some() {
+            if !(doc.get(key) ?? .Null).is_array() {
+                return if custom.is_empty() { .Ok((file.clone(), plugins.clone())) } else { .Err("OPENCODE_CONFIG_CONTENT $key must be an array before OpenChamber can inject its $purpose") }
+            }
+        }
+    }
+    let ours = if custom.is_empty() { std.json.Value.Null } else { std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null }
+    if !custom.is_empty() && doc.get_view("commands").is_some() {
+        if !(doc.get("commands") ?? .Null).is_object() { return .Err("OPENCODE_CONFIG_CONTENT commands must be an object before OpenChamber can inject its managed commands") }
+    }
+    let extra = std.json.Value.parse(plugins) ?? .Null
+    let out = std.json.object()
+    let joined: Vec<str> = ["plugin", "plugins", "policies", "permissions", "skills", "commands"]
+    if doc is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if !joined.contains(key) { out.push(key, doc.get(key) ?? .Null) }
+        }
+    }
+    let listed = launch_joined([doc.get("plugin") ?? .Null, doc.get("plugins") ?? .Null, ours.get("plugins") ?? .Null, extra.get("plugins") ?? .Null])
+    out.push("plugins", queue_list(listed))
+    for key in ["policies", "permissions", "skills"] {
+        let given: Vec<std.json.Value> = [doc.get(key) ?? .Null, ours.get(key) ?? .Null]
+        // Beside a file of the user web always refuses this one, whatever the switches say.
+        if key == "permissions" && !custom.is_empty() {
+            given = [given[0].clone(), std.json.Value.parse(r#"[{"action":"openchamber_workflow_answer","resource":"*","effect":"deny"}]"#) ?? .Null, given[1].clone()]
+        }
+        let rows = launch_joined(given)
+        if !rows.is_empty() { out.push(key, queue_list(rows)) }
+    }
+    let commands = std.json.object()
+    let theirs = doc.get("commands") ?? .Null
+    for source in [ours.get("commands") ?? .Null, theirs.clone()] {
+        if source is .Object { keys, .. } {
+            for i in 0..keys.len() {
+                let key = keys.get(i)
+                if source != theirs && theirs.get_view(key).is_some() { continue }
+                commands.push(key, source.get(key) ?? .Null)
+            }
+        }
+    }
+    let named = commands.finish()
+    if named.len() > 0 { out.push("commands", named) }
+    .Ok((if custom.is_empty() { file.clone() } else { custom }, out.finish().encode()))
+}
+
+// The lists one after another. A later entry replaces an equal earlier one.
+priv fn launch_joined(lists: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for list in lists {
+        if !list.is_array() { continue }
+        for i in 0..list.len() {
+            let row = list.at(i) ?? .Null
+            let text = row.encode()
+            out = out.filter { old => old.encode() != text }
+            out.push(row)
+        }
+    }
+    out
+}

@@ -348,25 +348,31 @@ priv fn durable_dist(dist: str) -> bool needs { std.sys.Fs, std.os.Libc } {
     dist == "$base/dist" && durable_tree(dist, false, true).is_none()
 }
 
-// The user's own choices for OpenCode, which web passes on too. Every other OPENCODE_* name stays with this
-// server: it selects or guards the process, names a private file of a running OpenCode, or adds settings the
-// project check does not see.
-priv const DURABLE_OPENCODE: [str; 17] = [
-    "OPENCODE_API_KEY",
-    "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG",
-    "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT", "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS",
-    "OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_FILEWATCHER", "OPENCODE_FILEWATCHER_DISABLE",
-    "OPENCODE_DISABLE_FREE_MODELS", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_MODELS_PATH", "OPENCODE_MODELS_URL",
-    "OPENCODE_CLAUDE_PATH", "OPENCODE_FLAGS", "OPENCODE_GIT_BASH_PATH", "OPENCODE_LOG_LEVEL",
-]
-
-priv fn durable_choice(name: str) -> bool {
-    for i in 0..DURABLE_OPENCODE.len() { if DURABLE_OPENCODE[i] == name { return true } }
-    false
+// web: config-files.ts and managed-config-file.ts. The user can name the folder, one more file and a text.
+priv fn durable_options(place: Durable) -> octrust.Options needs { std.sys.Env } {
+    let out = octrust.Options { home: place.home.clone(), global_dirs: ["${place.config}/opencode", machine_config()],
+        config_content: std.sys.Env.var("OPENCODE_CONFIG_CONTENT") ?? "" }
+    let folder = occonfig.js_trim(std.sys.Env.var("OPENCODE_CONFIG_DIR") ?? "")
+    if !folder.is_empty() { out.global_dirs.push(durable_path(folder)) }
+    let file = std.sys.Env.var("OPENCODE_CONFIG") ?? ""
+    if !file.trim().is_empty() { out.config_path = durable_path(file) }
+    out
 }
 
-// What web hands to its OpenCode, without the names that belong to this server or would point
-// OpenCode at settings the project check does not see. Empty for a disposable launch.
+// A relative name counts from the folder the server was started in.
+priv fn durable_path(path: str) -> str needs { std.sys.Env } {
+    if ocdirlock.rooted(path) { return std.path.normalize(ocdirlock.admitted(path)) }
+    std.path.normalize("${std.sys.Env.var("PWD") ?? ""}/$path")
+}
+
+// These select or guard the process of this server, and the launch writes its own.
+priv fn durable_choice(name: str) -> bool {
+    let own: Vec<str> = ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_PASSWORD_FILE", "OPENCODE_SERVER_USERNAME", "OPENCODE_JWT_SECRET",
+        "OPENCODE_BINARY", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CLIENT"]
+    !own.contains(std.text.ascii_upper_str(name))
+}
+
+// What web hands to its OpenCode, without the names that belong to this server. Empty for a disposable launch.
 priv fn durable_environment(place: Durable) -> Vec<(str, str)> needs { std.sys.Env } {
     if place.home.is_empty() { return [] }
     durable_variables(place.home, std.sys.Env.vars())
@@ -403,14 +409,6 @@ priv fn durable_variables(home: str, inherited: Vec<(str, str)>) -> Vec<(str, st
         let parts: Vec<str> = []
         for part in value.split(":") { if part.starts_with("/") { parts.push(part.clone()) } }
         if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ":"))) }
-    }
-    out
-}
-
-priv fn durable_ignored() -> Vec<str> needs { std.sys.Env } {
-    let out: Vec<str> = []
-    for name in ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB"] {
-        if !(std.sys.Env.var(name) ?? "").is_empty() { out.push(name.clone()) }
     }
     out
 }

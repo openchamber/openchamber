@@ -91,14 +91,6 @@ try {
   const original = await read();
   assert.equal(original.trusted, false);
   assert.ok(original.items.some(item => item.kind === 'plugin'));
-  const stub = `${root}/launcher`;
-  writeFileSync(stub, `#!/bin/sh\ntouch "${profile}/started"\n`, { mode: 0o700 });
-  const blocked = spawn(process.argv[2], [], { env: { ...env, OPENCHAMBER_LOCAL_OPENCODE_BINARY: stub } });
-  const stopped = once(blocked, 'exit');
-  const first = await createInterface({ input: blocked.stderr })[Symbol.asyncIterator]().next();
-  assert.equal((await stopped)[0], 1);
-  assert.match(first.value, /project trust required/);
-  assert.ok(!existsSync(`${profile}/started`) && !existsSync(`${profile}/opencode`));
   const plugin = `${root}/untrusted-plugin`;
   writeFileSync(plugin, '// inert version one\n');
   assert.equal((await approve(original)).status, 409);

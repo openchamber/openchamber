@@ -158,7 +158,8 @@ static int skill_full(SkillRepo *s) {
 // All files read through the handle may take files * SKILL_OBJECT_BYTES together.
 int64_t ocfetch_skill_open(const char *dir, const char *url, const char *user, const char *secret,
     const char *proxy, const char *ref, const char *commit, int32_t system, uint64_t seconds, uint64_t files) {
-    if (seconds < 1 || seconds > 120 || strncmp(url, "https://", 8) || git_libgit2_init() < 0) return -1;
+    int ssh = system == 2; // The user is the path of a key, the secret its phrase.
+    if (seconds < 1 || seconds > 120 || (!ssh && strncmp(url, "https://", 8)) || (ssh && *commit) || git_libgit2_init() < 0) return -1;
     SkillRepo *s = calloc(1, sizeof(*s));
     if (!s) { git_libgit2_shutdown(); return -1; }
     git_remote *remote = NULL;
@@ -170,11 +171,12 @@ int64_t ocfetch_skill_open(const char *dir, const char *url, const char *user, c
         snprintf(s->url, sizeof(s->url), "%s", url) >= (int)sizeof(s->url)) goto done;
     s->session.deadline = now.tv_sec + (time_t)seconds;
     s->unread = files * SKILL_OBJECT_BYTES;
-    s->session.handle = oc_rpc_open_skill((char *)url, (char *)user, (char *)secret, (char *)proxy, system,
+    if (ssh) s->session.handle = oc_rpc_open_clone((char *)url, (char *)url, "ssh", (char *)user, (char *)secret);
+    else s->session.handle = oc_rpc_open_skill((char *)url, (char *)user, (char *)secret, (char *)proxy, system,
         seconds, SKILL_OBJECT_BYTES);
     git_remote_create_options create = GIT_REMOTE_CREATE_OPTIONS_INIT;
     create.flags = GIT_REMOTE_CREATE_SKIP_INSTEADOF | GIT_REMOTE_CREATE_SKIP_DEFAULT_FETCHSPEC;
-    if (!skill_admit(s->session.handle, 1) || skill_init(s, "part")) goto done;
+    if (!s->session.handle || !skill_admit(s->session.handle, 1) || skill_init(s, "part")) goto done;
     create.repository = s->repo;
     if (git_remote_create_with_opts(&remote, s->url, &create)) goto done;
     git_remote_callbacks calls = GIT_REMOTE_CALLBACKS_INIT;
@@ -190,6 +192,19 @@ int64_t ocfetch_skill_open(const char *dir, const char *url, const char *user, c
         const git_remote_head *head = skill_head(heads, count, ref);
         if (!head) { rc = *ref ? -3 : 1; goto done; }
         s->tip = head->oid;
+        if (ssh) {
+            // One connection carries one fetch, so it brings everything in the commit at once.
+            git_fetch_options fetch = GIT_FETCH_OPTIONS_INIT;
+            char *name = head->name;
+            git_strarray specs = {&name, 1};
+            fetch.download_tags = GIT_REMOTE_DOWNLOAD_TAGS_NONE;
+            fetch.update_fetchhead = 0;
+            fetch.callbacks = calls;
+            fetch.callbacks.transfer_progress = skill_progress;
+            fetch.callbacks.payload = &s->session;
+            rc = git_remote_download(remote, &specs, &fetch) || skill_peel(s) ? -1 : 0;
+            goto done;
+        }
     }
     git_remote_disconnect(remote);
     char oid[41];
@@ -200,7 +215,8 @@ int64_t ocfetch_skill_open(const char *dir, const char *url, const char *user, c
     // A tag can carry the asked ID and lead to another commit.
     if (!rc && *commit && git_oid_cmp(git_commit_id(s->commit), &s->tip)) rc = -1;
 done:
-    if (rc < 0 && s->session.handle && oc_rpc_denied(s->session.handle)) rc = -2;
+    // Git names every refused connection as a sign-in it could not use.
+    if (rc == -1 && (ssh || (s->session.handle && oc_rpc_denied(s->session.handle)))) rc = -2;
     git_remote_free(remote);
     if (!rc) return (int64_t)(uintptr_t)s;
     ocfetch_skill_close((uintptr_t)s);

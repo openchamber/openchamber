@@ -8,7 +8,9 @@ priv const BRIDGE_FILE: str = "runtime-bridge.json"
 
 // How OpenCode gets the plugins of this server: `file` in the configuration it starts with, `none` not at all.
 priv fn bridge_delivery(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str {
-    if config.managed && !pages.with_mutex({ mut p => p.opencode.shared }) { return "file" }
+    if config.managed && !pages.with_mutex({ mut p => p.opencode.shared }) {
+        return if config.options.config_path.is_empty() { "file" } else { "restart" }
+    }
     if config.external_remote { "remote" } else { "none" }
 }
 
@@ -155,7 +157,7 @@ priv fn bridge_sync(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     if !active && bridge_delivery(config, pages) != "none" { bridge_close(config) }
     pages.with_mutex { mut p => p.opencode.bridge = active && !p.opencode.stopped }
     // Waiting for a limit has a plugin of its own there.
-    if config.managed && !managed_tool_host(config) && bridge_delivery(config, pages) == "file" { let _ = bridge_write(config, TOOLS_FILE, false) }
+    if config.managed && !managed_tool_host(config) && !pages.with_mutex({ mut p => p.opencode.shared }) { let _ = bridge_write(config, TOOLS_FILE, false) }
 }
 
 priv fn bridge_publish(config: Access) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
@@ -221,10 +223,13 @@ priv fn bridge_word(data: std.bytes.Bytes) -> str { std.enc.base64_str(data.view
 
 priv struct BridgeList { layers: Vec<occonfig.Layer>, path: str, broken: str, listed: bool }
 
-// The user's own two files. A custom file, where there is one, is where a new entry goes.
+// The user's own two files. A file named by the environment is not one of them.
 priv fn bridge_list(config: Access) -> BridgeList needs { std.os.Libc, std.sys.Fs } fails { occonfig.Failure } {
     let found = occonfig.read_layers(config_paths(config, false))?
-    let home = if found.custom.path.is_empty() { found.user.clone() } else { found.custom.clone() }
+    // The second file takes the entry when only it has a list.
+    let second = !found.other.path.is_empty() && found.user.broken.is_empty() &&
+        ocplugins.entries([plugin_config_layer(found.user, false)]).is_empty() && !ocplugins.entries([plugin_config_layer(found.other, false)]).is_empty()
+    let home = if second { found.other.clone() } else { found.user.clone() }
     let out = BridgeList { layers: [found.user.clone()], path: home.path.clone(), broken: home.broken.clone(), listed: false }
     if !found.other.path.is_empty() { out.layers.push(found.other.clone()) }
     for layer in out.layers { if !bridge_named(config, layer).is_empty() { out.listed = true } }
@@ -265,7 +270,7 @@ priv fn bridge_edit(add: bool, config: Access, pages: std.sync.Shared<std.sync.M
     let folder = "${config.profile.path}/$BRIDGE_PLUGIN"
     if add {
         let delivery = bridge_delivery(config, pages)
-        if delivery != "none" { return json(409, "{\"error\":\"not-needed\",\"delivery\":\"$delivery\"}") }
+        if delivery != "none" && delivery != "restart" { return json(409, "{\"error\":\"not-needed\",\"delivery\":\"$delivery\"}") }
         if !bridge_plugin(config) { return json(500, r#"{"error":"write-failed","message":"Failed to write the OpenCode config."}"#) }
         let list = bridge_list(config)?
         if !list.broken.is_empty() { return bridge_broken(list.broken) }
