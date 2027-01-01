@@ -236,4 +236,5 @@ const writes: Write[] = [
 ];
 
 const out: Scene[] = sweep({ provider: 'gitlab', first: 9000, world, reads, writes });
+export { api as labApi, fork as labFork, main as labMain, mr, world as labWorld };
 export default out;

@@ -80,7 +80,7 @@ exec sleep 3600
     ...Object.fromEntries(rest.filter((item) => item.startsWith('--env=')).map((item) => { const [key = '', ...value] = item.slice(6).split('='); return [key, value.join('=')]; })),
   };
   const number = names.indexOf(name);
-  if (outside) env.NODE_EXTRA_CA_CERTS = outside.ca;
+  if (outside) Object.assign(env, { NODE_EXTRA_CA_CERTS: outside.ca, GIT_SSL_CAINFO: outside.ca });
   let command: string[];
   if (binary) {
     const libexec = path.dirname(realpathSync(binary));

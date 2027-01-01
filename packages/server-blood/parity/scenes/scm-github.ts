@@ -146,5 +146,5 @@ out.push(scene('github: lists across folders', [look, ...['issue', 'pull', 'disc
   ask({ contexts: [mine], kind: 'pull', state: 'merged' }), ask({ contexts: [mine], kind: 'pull', people: 'reviewRequested' }), ask({ contexts: [mine], kind: 'pull', cursor: 'x' }), ask({ contexts: [mine], kind: 'pull', labels: ['a', 'b c'] }), ask({ contexts: [mine], kind: 'issue', else: 1 }), ask({}), ask([])], { files: { ...repository({ origin: url('github'), fork: url('github', 'worker/widget') }), ...signedIn([['github', one]]) }, world }));
 void home;
 // A merge is followed for a while in the background, and the old server goes on with it in later scenes. scm-follow.ts asks about that alone.
-export { at, done, graphql, head, summary, waiting, world };
+export { api, at, done, fork, graphql, main, pull, head, summary, waiting, world };
 export default out.map((item) => ({ ...item, skip: [item.skip, 'tracked-items|github-merge-follow|lock\\.guard'].filter(Boolean).join('|'), ...(/states in lists/.test(item.name) ? {} : { hush: 'fragment PrSummary' }) }));
