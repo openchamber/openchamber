@@ -225,6 +225,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     cpSync(clockLibrary(), path.join(root, 'clock.so'));
     Object.assign(env, { LD_PRELOAD: '/p/clock.so', PARITY_CLOCK: '/p/clock' });
     for (const [name, text] of [['resolv.conf', ''], ['nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files\n']] as const) { writeFileSync(path.join(root, name), text, { mode: 0o644 }); offline.push('--ro-bind', path.join(root, name), `/etc/${name}`); }
+  }
   const clockFile = path.join(root, 'tmp/clock');
   let ahead = 0;
   const setClock = (minutes: number) => { ahead += minutes * 60_000; writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(ahead)]).buffer), { flag: 'r+' }); stub.ahead(ahead); };
