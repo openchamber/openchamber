@@ -5,7 +5,7 @@ behavior_prompt_hidden	settings	domains/ocsettings/behavior.blood	if doc.get_vie
 switch_answer_flipped	settings	server/provider_choice.blood	out.push("enabled", .Bool(values.contains(id)))	out.push("enabled", .Bool(!values.is_empty()))
 saved_date_kept	settings	domains/ocsettings/save.blood	    row.insert("updatedAt", "$now")	    if !row.contains("updatedAt") { row.insert("updatedAt", "$now") }
 unknown_behavior_taken	settings	domains/ocsettings/behavior.blood	if !known.contains(key) || !typed { return .None }	if known.contains(key) && !typed { return .None }
-write_escapes_folder	files	server/file_answers.blood	let target = contained_write(place)? ?? return problem(403, "Access denied")	let target = contained_write(place)? ?? place.path.clone()
+write_escapes_folder	files	server/file_answers.blood	let target = contained_write(place)? ?? return problem(403, "Access denied")	let target = contained_write(FilePlace { base: "/", ..place.clone() })? ?? return problem(403, "Access denied")
 rename_overwrites	files	server/file_answers.blood	if !ocdirlock.same(taken, info) || std.text.lower(source) != std.text.lower(target) {	if false && !ocdirlock.same(taken, info) {
 list_forgets_links	files	server/file_answers.blood	isSymbolicLink: link }	isSymbolicLink: false }
 stats_lose_reason	files	server/file_answers.blood	else if code == std.os.EACCES || code == std.os.EPERM { "denied" } else { "unknown" }	else { "unknown" }
