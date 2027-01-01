@@ -41,13 +41,13 @@ priv fn origin(raw: str) -> Option<str> {
     .Some("$scheme://${parts[0]}$suffix")
 }
 
-priv struct Item {
-    key: str,
-    group: str,
-    value: std.json.Value,
-    kind: str,
-    instance: str,
-    ref_key: str,
+pub struct Item {
+    pub key: str,
+    pub group: str,
+    pub value: std.json.Value,
+    pub kind: str,
+    pub instance: str,
+    pub ref_key: str,
 }
 
 priv fn reference(v: std.json.Value) -> str {
@@ -105,4 +105,10 @@ priv fn parse(v: std.json.Value) -> Option<Item> {
     let ref_key = reference(v)
     let key = "$provider|$instance|$kind|$ref_key$suffix"
     .Some(Item { key, group: "$provider|$instance$suffix", value: out.finish(), kind, instance, ref_key })
+}
+
+/// The pull request an object names, in the one form lists keep.
+pub fn pull_item(v: std.json.Value) -> Option<Item> {
+    let item = parse(v)?
+    if item.kind == "pull" { .Some(item) } else { .None }
 }

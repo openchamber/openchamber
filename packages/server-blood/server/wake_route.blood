@@ -1,0 +1,7 @@
+namespace server
+
+// Who hears that a watched pull request changed. An owner can be something else than a chat, such as the
+// trigger of a workflow, which has no session in OpenCode.
+priv enum WakeRoute { Chat, Done, Later(str) }
+
+priv fn wake_route(_config: Access, _queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, _owner: str, _description: str, _metadata: std.json.Value, _token: str) -> WakeRoute { .Chat }
