@@ -994,13 +994,20 @@ func (o *options) followLogs(targets []liveLocator, i installation, prefix bool,
 	}
 }
 
+func cleanWindows(path string) string {
+	return strings.TrimRight(strings.ToLower(filepath.Clean(path)), `\`)
+}
+
+func sameWindows(path, folder string) bool {
+	return path != "" && folder != "" && cleanWindows(path) == cleanWindows(folder)
+}
+
 func withinWindows(path, folder string) bool {
 	if path == "" || folder == "" {
 		return false
 	}
-	p := strings.TrimRight(strings.ToLower(filepath.Clean(path)), `\`)
-	f := strings.TrimRight(strings.ToLower(filepath.Clean(folder)), `\`)
-	return p == f || strings.HasPrefix(p, f+string(os.PathSeparator))
+	return cleanWindows(path) == cleanWindows(folder) ||
+		strings.HasPrefix(cleanWindows(path), cleanWindows(folder)+string(os.PathSeparator))
 }
 
 func startDirectory(profile string) (string, error) {
@@ -1015,7 +1022,7 @@ func startDirectory(profile string) (string, error) {
 		root := filepath.VolumeName(dir) + string(os.PathSeparator)
 		// A login shell starts in home or a drive root, and a service can start
 		// around the private profile. Do not grant either as the workspace.
-		if withinWindows(dir, home) || withinWindows(dir, root) ||
+		if sameWindows(dir, home) || sameWindows(dir, root) ||
 			withinWindows(dir, profile) || withinWindows(profile, dir) {
 			base := home
 			if base == "" {
