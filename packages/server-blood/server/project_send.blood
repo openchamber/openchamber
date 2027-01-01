@@ -727,7 +727,9 @@ priv fn project_register(body: std.json.Value, config: Access, reader: std.sync.
     if directory.is_empty() || occonfig.js_length(directory) > 4096 || directory.contains("\0") || label.as_str().is_none() || occonfig.js_length(name) > 200 {
         return node_failure(400, "invalid_request", "Name the folder to add")
     }
-    let path = project_whole(directory)
+    // A name without a folder is one beside the files this server was started for.
+    let rooted = directory.starts_with("/") || std.os.target() is .Windows
+    let path = project_whole(if rooted { directory } else { "${config.root}/$directory" })
     if legacy_clean_path(tree_probe(path, ["rev-parse", "--show-toplevel"])) != legacy_clean_path(path) { return node_failure(400, "not_a_repository", "$path is not a repository root there") }
     reader.with { mut state =>
         let row = satellite_register(config, mut state, path, name, true) ?? return node_failure(500, "intake_failed", "The project could not be added to the settings")

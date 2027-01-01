@@ -204,8 +204,8 @@ echo "${name}: not available in this stand" >&2
 exit 1
 `;
 
-export async function startServer(name: string, kind: 'old' | 'blood', { old, blood, identity, extra = {}, seed, password = PASSWORD, tools = {}, answers = {} }:
-  { old: string; blood: string; identity: Identity; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string>; answers?: Record<string, unknown> }): Promise<Server> {
+export async function startServer(name: string, kind: 'old' | 'blood', { old, blood, identity, extra = {}, seed, password = PASSWORD, tools = {}, answers = {}, keep = false, binds = [] }:
+  { old: string; blood: string; identity: Identity; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string>; answers?: Record<string, unknown>; keep?: boolean; binds?: string[] }): Promise<Server> {
   const dir = path.join(root, name);
   for (const part of ['home', 'data', 'project', 'tmp', 'tools', 'calls', 'answers']) mkdirSync(path.join(dir, part), { recursive: true });
   writeFileSync(path.join(dir, 'project/opencode.json'), '{}');
@@ -213,7 +213,8 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   const files = { ...seedFiles(password), 'relay-identity.json': JSON.stringify(identity, null, 2),
     'settings.json': JSON.stringify({ projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project' }),
     'remote-clients.json': JSON.stringify({ version: 1, clients: [] }), 'client-pairing-sessions.json': JSON.stringify({ version: 1, sessions: [] }) };
-  for (const [file, text] of Object.entries(files)) writeFileSync(path.join(dir, 'data', file), text, { mode: 0o600 });
+  // `keep` starts a server again on what the one before it left behind.
+  if (!keep) for (const [file, text] of Object.entries(files)) writeFileSync(path.join(dir, 'data', file), text, { mode: 0o600 });
   for (const program of ['docker', 'ssh']) writeFileSync(path.join(dir, 'tools', program), tool(program), { mode: 0o755 });
   for (const [program, text] of Object.entries(tools)) writeFileSync(path.join(dir, 'answers', program), text, { mode: 0o755 });
   seed?.(path.join(dir, 'data'));
@@ -252,7 +253,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', checkout, checkout, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
-    '--ro-bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
+    '--ro-bind', root, root, '--bind', dir, '/p', ...binds, '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
   children.push(child);

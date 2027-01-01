@@ -74,6 +74,9 @@ export function startStub(more: Record<string, unknown> = {}) {
       const headers = Object.fromEntries(request.headers.entries());
       const digest = sha256Of(bytes);
       log.push({ at: Date.now(), method: request.method, path: raw, query: rawQuery, body, headers, sha256: digest, length: bytes.length });
+      // A stand that needs an OpenCode with a memory answers by itself. Nothing means: as usual.
+      const own = typeof more['*'] === 'function' ? (more['*'] as (method: string, path: string, body: string) => Response | undefined)(request.method, rawPath, body) : undefined;
+      if (own) return own;
 
       const special = scene[`${request.method} ${rawPath}`];
       if (special && 'body' in special) return json(special.body, special.status ?? 200);

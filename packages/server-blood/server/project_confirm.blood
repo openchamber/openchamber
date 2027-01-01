@@ -10,7 +10,7 @@ priv enum ProjectConfirmed { Done, Missing, Private, Full, Busy, Failed }
 priv fn project_confirms(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
     if std.os.target() is .Windows { return false }
     config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() &&
-        !config.local_spaces && !config.place_enabled && config.queue_root.is_empty() && valid_profile(config)
+        config.queue_root.is_empty() && valid_profile(config)
 }
 
 // Changes the grants under the lock `project allow` takes. Nothing in the folder is read or run.

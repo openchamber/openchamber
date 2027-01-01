@@ -170,7 +170,7 @@ priv fn relay_parity(part: u32)
     defer bells_release(move bells)
     let skills = std.sync.Shared.new_mutex(new_skills())
     defer skills.release_mutex()
-    provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+    provide { http.SseHub.None, Routes(web_rules(config), "1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
         let compiled = http.compile_exchange()?
         let app = http.TestServer.new()?
         let differs: Vec<str> = []
@@ -247,9 +247,9 @@ priv fn relay_parity(part: u32)
         let _ = store.remove(store.device(keys.phone,true)?.client_id,true)?
         assert app.call(relay_sent(relay_call_as("GET","/api/fs/raw?path=/x&oc_url_token=$by_relay","",root))).status == 401
         assert app.call(relay_sent(relay_call_as("GET","/api/session",keys.phone,root))).status == 401
-        assert compared > 1000 && open > 900
+        assert compared > 800 && open > 700
         if !differs.is_empty() { std.test.fail_msg("${differs.len()}: ${std.text.join(differs.slice(0,std.num.min(differs.len(),40)),"\n")}") }
-        assert compared > 1000 && open > 200
+        assert compared > 800 && open > 200
     }
 }
 

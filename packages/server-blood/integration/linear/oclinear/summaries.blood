@@ -48,8 +48,8 @@ priv fn summaries(mut s: State, input: std.json.Value, send: Request -> Response
     let items: Vec<std.json.Value> = []
     if asked.is_empty() { return connected("items",list(items)) }
     let params = std.text.join(args,", ")
-    let fields = std.text.join(aliases," ")
-    let query = "query LinearIssueSummaries($params) { $fields }"
+    let fields = std.text.join(aliases,"\n      ")
+    let query = "query LinearIssueSummaries($params) {\n      $fields\n    }"
     let data = request(mut s,workspace,query,variables.finish(),send) catch {
         Failure.User(_) => .Null,
         _ => ?,

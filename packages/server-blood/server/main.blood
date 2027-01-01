@@ -9,12 +9,12 @@ priv fn windows_peer_identity(config: Access) -> Option<str> needs { std.sys.Fs,
     .Some(move id)
 }
 
-priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Access, children: std.sync.Mutex<Vec<ocprocess.Child>>, answers: std.sync.Mutex<AnswerOwner>,
+priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Access, children: std.sync.Mutex<Vec<ocprocess.Child>>, answers: std.sync.Mutex<AnswerOwner>,
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
-    needs { ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, VoiceProcs, LaunchImage, GuestWait, IndexProcess, ExternalCore, DesktopChannel, DuplexIO, ModelCollation, ocorchestrator.Native, ocsquad.Files, PushDisk, PushWire, MoveWriters, WatchProbe, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    needs { ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, SyncIO, VoiceProcs, LaunchImage, GuestWait, IndexProcess, ExternalCore, DesktopChannel, DuplexIO, ModelCollation, ocorchestrator.Native, ocsquad.Files, PushDisk, PushWire, MoveWriters, WatchProbe, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
     defer { signals.close() ?? () }
     let pool = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
@@ -129,7 +129,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     let upload_max = upload_limit(std.sys.Env.var("OPENCHAMBER_FS_UPLOAD_MAX_BYTES") ?? "")
     let rules = web_rules(config)
     let upload_rules = web_rules(config)
-    provide { tls.Unaudited, Managed(children), Routes(version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), WebWork(rules), http.WorkerLane.FromPool(pool), http.LiteralLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config), Squeezed(pages, rules) } {
+    provide { tls.Unaudited, Managed(children), Routes(rules, version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), WebWork(rules), http.WorkerLane.FromPool(pool), http.LiteralLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config), Squeezed(pages, rules) } {
         scope {
             let previews = fork { preview_loop(pages,queue,bells) }
             let lanes = fork { upload_lanes(uploads, config, upload_rules, upload_max, upload_root, pages) }
@@ -162,6 +162,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             defer share_stop.release()
             let shares = fork { local_share_loop(config,pages,queue,answers,share_stop) }
             let relays = fork { relay_loop(config,share_stop) }
+            let dreams = fork { dream_loop(config,pages,links,share_stop) }
             // A wait can read a pull request with the account gh or glab is signed in to.
             let agent_env = so_cli_env()
             let tree_env = tree_host_env()
@@ -177,9 +178,9 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 }
             }
             let spaces = fork {
-                if config.place_enabled { space_loop(config,pages) }
+                space_loop(config,pages,spaces_hub,queue,bells)
             }
-            let pushes = fork { provide { NativeOffers } { push_loop(config,queue,bells) } }
+            let pushes = fork { provide { NativeOffers } { push_loop(config,spaces_hub,queue,bells) } }
             let carried = fork { via_loop(config,pages,queue,bells) }
             let heard_env = so_cli_env()
             let heard = fork { provide { std.sys.Env.Fixed(heard_env.clone()) } { via_hub_loop(config,pages,queue,bells) } }
@@ -390,6 +391,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move duplex)
                 std.tasks.Task.join_ok<()>(move shares)
                 std.tasks.Task.join_ok<()>(move relays)
+                std.tasks.Task.join_ok<()>(move dreams)
                 std.tasks.Task.join_ok<()>(move monitoring)
                 uploads.close()
                 std.tasks.Task.join_ok<()>(move lanes)
@@ -931,6 +933,9 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     let review_wake = std.sync.Channel.new<u8>(1)
     defer review_wake.release()
     defer { if TUNNEL_ROUTES { tunnel_shutdown() } }
+    let spaces_hub = SpaceHub { data: config.profile.path.clone(), tools: SpaceTools { web: config.version.clone(), opencode: SPACE_OPENCODE.clone() },
+        shared: std.sync.Shared.new_mutex(SpaceShared {}) }
+    defer { let SpaceHub { shared, .. } = move spaces_hub; shared.release_mutex() }
     let drafts = std.sync.Channel.new<DraftJob>(8)
     defer drafts.release()
     let checks = std.sync.Channel.new<DraftCheck>(8)
@@ -939,7 +944,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     defer refreshes.release()
     let lists = std.sync.Channel.new<u8>(64)
     defer lists.release()
-    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
+    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(spaces_hub, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
         scope {
             let chooser = fork { draft_loop(config,pages,drafts,checks) }
             let preferred = fork { draft_checks(config,pages,checks) }
@@ -1038,7 +1043,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                         fallback.guest_failed = config.local_guests
                         if config.local_guests { std.sys.Stdio.eprintln("Saved extensions could not be opened") }
                         provide { NoGuestWait, SessionWorker(pages,fallback) } {
-                            serve(wake, port, fallback, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                            serve(spaces_hub, wake, port, fallback, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
                         }
                         return true
                     }
@@ -1058,12 +1063,12 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                     defer { let _ = state.into_inner() }
                     defer { service_db.into_inner().drain_with { move host => host.shutdown() } }
                     if !ready { return false }
-                    serve_guests(wake, state, service_db, guests, access, port, config, children, answers, todos, queue, skills,
+                    serve_guests(spaces_hub, wake, state, service_db, guests, access, port, config, children, answers, todos, queue, skills,
                         theme_change, links, output, pages, search)?
                 }
             } else {
                 provide { NoGuestWait, SessionWorker(pages,config) } {
-                    serve(wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                    serve(spaces_hub, wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
                 }
             }
             true
@@ -1071,13 +1076,13 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     }
 }
 
-priv fn serve_guests(wake: std.sync.Mutex<http.OffloadWake>, state: std.sync.Mutex<LocalCatalog>, service_db: std.sync.Mutex<Vec<ocservicehost.Host>>,
+priv fn serve_guests(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, state: std.sync.Mutex<LocalCatalog>, service_db: std.sync.Mutex<Vec<ocservicehost.Host>>,
     guests: std.sync.Mutex<GuestOwner>, access: Access, port: u16, config: Access, children: std.sync.Mutex<Vec<ocprocess.Child>>, answers: std.sync.Mutex<AnswerOwner>,
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
-    needs { ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, VoiceProcs, IndexProcess, PushDisk, PushWire, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, GuestFiles, ActionWire, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native,
+    needs { ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, SyncIO, VoiceProcs, IndexProcess, PushDisk, PushWire, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, GuestFiles, ActionWire, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native,
         std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random,
         std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable, MoveWriters, WatchProbe, ocorchestrator.Native, ocsquad.Files, DesktopChannel, DuplexIO, ExternalCore, ModelCollation, LaunchImage }
     fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
@@ -1092,10 +1097,10 @@ priv fn serve_guests(wake: std.sync.Mutex<http.OffloadWake>, state: std.sync.Mut
                             if active { close_account_guests() }
                             std.tasks.Task.join_ok<()>(move bridge)
                         }
-                        serve(wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                        serve(spaces_hub, wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
                     }
                 } else {
-                    serve(wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                    serve(spaces_hub, wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
                 }
             }
         }

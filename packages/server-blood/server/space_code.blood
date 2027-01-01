@@ -1,0 +1,416 @@
+namespace server
+
+// Code goes into a space and comes back out through Git on this computer.
+// Whatever a space sends is untrusted: it lands in a quarantine first, and hooks,
+// file monitors and the caller's Git environment never apply.
+// As code-transfer.ts, host-git.ts and code-in.ts of the old server.
+
+priv struct SpaceGit { folder: str, top: str = "", env: Vec<str> }
+
+priv struct SpaceAsked { input: str = "", env: Vec<str> = [], ms: u64 = 120000, limit: u64 = SPACE_OUTPUT, tail: bool = false, group: bool = false, watched: Option<(str, u64)> = .None }
+
+priv const SPACE_LISTING: u64 = 67108864
+
+priv fn space_git_keeps(row: str) -> bool {
+    let name = row.split("=")[0]
+    if !name.starts_with("GIT_") { return true }
+    if name.starts_with("GIT_TRACE") || name.starts_with("GIT_CONFIG_KEY_") || name.starts_with("GIT_CONFIG_VALUE_") { return false }
+    !(["DIR", "WORK_TREE", "INDEX_FILE", "OBJECT_DIRECTORY", "ALTERNATE_OBJECT_DIRECTORIES", "NAMESPACE", "COMMON_DIR", "PREFIX", "SHALLOW_FILE", "GRAFT_FILE",
+        "REPLACE_REF_BASE", "NO_REPLACE_OBJECTS", "QUARANTINE_PATH", "INTERNAL_SUPER_PREFIX", "DEFAULT_HASH", "DEFAULT_REF_FORMAT", "CONFIG_PARAMETERS", "CONFIG_COUNT",
+        "ALLOW_PROTOCOL", "LITERAL_PATHSPECS", "GLOB_PATHSPECS", "NOGLOB_PATHSPECS", "ICASE_PATHSPECS", "PROTOCOL_FROM_USER", "ATTR_SOURCE",
+        "AUTHOR_NAME", "AUTHOR_EMAIL", "AUTHOR_DATE", "COMMITTER_NAME", "COMMITTER_EMAIL", "COMMITTER_DATE"]).any({ rest => name == "GIT_$rest" })
+}
+
+priv fn space_line(text: str) -> str {
+    if text.ends_with("\r\n") { text[0..text.len() - 2].clone() } else if text.ends_with("\n") { text[0..text.len() - 1].clone() } else { text.clone() }
+}
+
+priv fn space_lines(text: str, mark: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split(mark) { if !part.is_empty() { out.push(part.clone()) } }
+    out
+}
+
+priv fn space_git(g: SpaceGit, at: str, args: Vec<str>, asked: SpaceAsked) -> SpaceResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-C", at.clone(), "-c", "core.hooksPath=${g.folder}/no-hooks", "-c", "core.fsmonitor="]
+    for item in args { cmd.args.push(item.clone()) }
+    let env = g.env.clone()
+    for item in asked.env { env.push(item.clone()) }
+    cmd.env = .Some(env)
+    space_command_run(cmd, asked.ms, std.bytes.of_str(asked.input), asked.limit, asked.tail, asked.group, asked.watched)?
+}
+
+priv fn space_said(result: SpaceResult) -> str {
+    let said = space_tail(result.err)
+    if said.is_empty() { "exit code ${result.code}" } else { said }
+}
+
+priv fn space_git_out(g: SpaceGit, at: str, args: Vec<str>, asked: SpaceAsked) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let result = space_git(g, at, args, asked)?
+    if result.code == 0 { return result.out.clone() }
+    let name = ""
+    let skip = false
+    for item in args {
+        if skip { skip = false; continue }
+        if item == "-c" { skip = true; continue }
+        if !item.starts_with("-") { name = item.clone(); break }
+    }
+    fail SpaceFault { code: "git_command_failed", message: "git $name failed: ${space_said(result)}", details: space_json("{\"exitCode\":${result.code}}") }
+}
+
+priv fn space_git_line(g: SpaceGit, at: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } { space_line(space_git_out(g, at, args, SpaceAsked {})?) }
+
+priv fn space_step_details(step: str, cause: str = "") -> std.json.Value {
+    space_json("{\"step\":${std.json.encode(step)},\"cause\":${if cause.is_empty() { "null" } else { std.json.encode(cause) }}}")
+}
+
+priv fn space_details_with(details: std.json.Value, more: str) -> std.json.Value {
+    let text = if details.is_object() && details.len() > 0 { details.encode() } else { "{}" }
+    if text == "{}" { return space_json("{$more}") }
+    space_json("${text[0..text.len() - 1]},$more}")
+}
+
+// A private folder for one transfer. Its maker removes it with space_session_end.
+priv fn space_session(name: str, code: str) -> SpaceGit needs { SpaceSide, std.sys.Fs, std.sys.Random } fails { SpaceFault } {
+    let base = SpaceSide.variable("TMPDIR")
+    if base.is_empty() { base = "/tmp" }
+    if base.len() > 1 && base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    let mark = std.enc.hex_str(std.sys.Random.bytes(6) ?? { fail space_fault(code, "No random bytes") })
+    let folder = "$base/openchamber-${name.replace(" ", "-")}-$mark"
+    for path in [folder.clone(), "$folder/no-hooks"] {
+        std.sys.Fs.create_dir_mode(path, 0o700) catch {
+            std.sys.IoError { kind, .. } => {
+                let errno = space_errno(kind)
+                fail SpaceFault { code: code.clone(), message: "Could not make a temporary folder for $name: $errno", details: space_step_details("make a temporary folder", errno) }
+            },
+        }
+    }
+    let env: Vec<str> = []
+    for row in SpaceSide.environment() { if space_git_keeps(row) && !row.starts_with("GIT_OPTIONAL_LOCKS=") && !row.starts_with("GIT_TERMINAL_PROMPT=") { env.push(row.clone()) } }
+    env.push("GIT_OPTIONAL_LOCKS=0")
+    env.push("GIT_TERMINAL_PROMPT=0")
+    SpaceGit { folder, env }
+}
+
+// Empty when the folder is gone.
+priv fn space_session_end(g: SpaceGit) -> str needs { std.sys.Fs, std.sys.Clock } {
+    for i in 0..6 {
+        if (try std.sys.Fs.remove_tree(g.folder)) is .Ok(_) { return "" }
+        if !(std.sys.Fs.exists(g.folder) ?? true) { return "" }
+        if i < 5 { space_sleep(200) }
+    }
+    g.folder.clone()
+}
+
+priv fn space_left_behind(fault: SpaceFault, left: str) -> SpaceFault {
+    if left.is_empty() { return fault.clone() }
+    SpaceFault { code: fault.code.clone(), message: fault.message.clone(), details: space_details_with(fault.details, "\"temporaryDirectoryLeft\":${std.json.encode(left)}") }
+}
+
+priv fn space_git_new_enough(g: SpaceGit, name: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let unreadable = "Could not tell which git this computer has. $name needs git to be installed and working."
+    let result = space_git(g, g.folder, ["version"], SpaceAsked {}) catch {
+        SpaceFault { code, .. } => fail SpaceFault { code: "git_version_unreadable", message: unreadable, details: space_json("{\"cause\":${std.json.encode(code)}}") },
+    }
+    let text = plain_trim(result.out)
+    let numbers: Vec<u64> = []
+    if result.code == 0 && text.starts_with("git version ") {
+        let rest = text[12..text.len()].clone()
+        for part in rest.split(".") {
+            let digits = ""
+            for c in part.chars() { if c < '0' || c > '9' { break }; digits.push_char(c) }
+            if digits.is_empty() || numbers.len() == 3 { break }
+            numbers.push(digits.parse_u64() ?? 0)
+            if digits.len() != part.len() { break }
+        }
+    }
+    if numbers.len() < 2 { fail SpaceFault { code: "git_version_unreadable", message: unreadable, details: space_json("{\"cause\":null}") } }
+    let (major, minor, patch) = (numbers[0], numbers[1], if numbers.len() > 2 { numbers[2] } else { 0 })
+    if major < 2 || (major == 2 && minor < 29) {
+        fail SpaceFault { code: "git_too_old", message: "$name needs git 2.29 or newer, and this computer has git $major.$minor.$patch. Update git, then try again.",
+            details: space_json("{\"version\":{\"major\":$major,\"minor\":$minor,\"patch\":$patch}}") }
+    }
+}
+
+priv fn space_work_tree(g: SpaceGit, repository: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if !space_is_folder(repository) { fail space_fault("project_folder_missing", "$repository does not exist, or is not a folder.") }
+    let inside = space_git(g, repository, ["rev-parse", "--is-inside-work-tree"], SpaceAsked {})?
+    if inside.code != 0 || space_line(inside.out) != "true" {
+        fail space_fault("not_a_git_work_tree", "$repository is not inside a git working tree. Code can travel between a space and this computer only for a git repository.")
+    }
+    space_resolved(space_git_line(g, repository, ["rev-parse", "--show-toplevel"])?)
+}
+
+priv fn space_git_under(top: str, path: str) -> str { space_resolved(if path.starts_with("/") { path.clone() } else { "$top/$path" }) }
+
+// What `ext::` cannot carry to the other side: control characters but C1.
+priv fn space_uncarriable(text: str) -> bool {
+    for c in text.chars() { if c < 32 || c == 127 { return true } }
+    false
+}
+
+priv fn space_ext_url(argv: Vec<str>) -> str fails { SpaceFault } {
+    let out: Vec<str> = []
+    for item in argv {
+        if item.is_empty() || space_uncarriable(item) { fail space_fault("invalid_ext_argument", "A command for git cannot carry an empty argument or a control character") }
+        out.push(item.replace("%", "%%").replace(" ", "% "))
+    }
+    "ext::${std.text.join(out, " ")}"
+}
+
+priv fn space_ext_through(docker: SpaceDocker, id: str, seconds: u64, service: str, target: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let argv = space_reach_argv(docker, id)?
+    space_args(mut argv, ["/usr/bin/timeout", "-s", "KILL", "$seconds", "/usr/bin/git", service.clone(), target.clone()])
+    space_ext_url(argv)?
+}
+
+priv fn space_ref(id: str, name: str) -> str { "refs/openchamber/spaces/$id/$name" }
+
+priv fn space_zero(format: str) -> str { if format == "sha256" { "0000000000000000000000000000000000000000000000000000000000000000" } else { "0000000000000000000000000000000000000000" } }
+
+priv fn space_object_id(format: str, text: str) -> bool { ph_hex(text, if format == "sha256" { 64 } else { 40 }) }
+
+priv fn space_bare(g: SpaceGit, folder: str, format: str, top: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let _ = space_git_out(g, g.folder, ["init", "--quiet", "--bare", "--template=", "--object-format=$format", folder.clone()], SpaceAsked {})?
+    let objects = space_git_under(top, space_git_line(g, top, ["rev-parse", "--git-path", "objects"])?)
+    space_file_put("$folder/objects/info", "alternates", "$objects\n")?
+}
+
+priv fn space_file_put(folder: str, name: str, text: str) needs { std.sys.Fs } fails { SpaceFault } {
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { kind, .. } => fail SpaceFault { code: "transfer_io", message: space_errno(kind), details: space_step_details("host side", space_errno(kind)) } }
+    std.sys.Fs.write("$folder/$name", std.bytes.of_str(text)) catch { std.sys.IoError { kind, .. } => fail SpaceFault { code: "transfer_io", message: space_errno(kind), details: space_step_details("host side", space_errno(kind)) } }
+}
+
+// Into the space.
+priv struct SpaceArrived { space: str, project: str, base: str }
+
+priv struct SpaceSnapshot { top: str, prefix: str, format: str, base: str, staged: str, start: str, branch: str, name: str, email: str }
+
+priv fn space_copyable(text: str) -> bool {
+    let units = action_units(text)
+    if units == 0 || units > 256 { return false }
+    for c in text.chars() { if c < 32 || c == 127 { return false } }
+    true
+}
+
+priv fn space_branch_now(g: SpaceGit, top: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let head = space_git(g, top, ["symbolic-ref", "--quiet", "HEAD"], SpaceAsked {})?
+    let full = if head.code == 0 { space_line(head.out) } else { "" }
+    if !full.starts_with("refs/heads/") { return "" }
+    let name = full[11..full.len()].clone()
+    let check = space_git(g, top, ["check-ref-format", "--branch", name.clone()], SpaceAsked {})?
+    if check.code != 0 || space_line(check.out) != name || name.starts_with("-") || space_uncarriable(name) {
+        fail space_fault("invalid_branch_name", "The name of the current branch is not one git accepts as a branch name.")
+    }
+    name
+}
+
+priv fn space_commit_tree(g: SpaceGit, top: str, tree: str, parent: str, message: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let env: Vec<str> = ["GIT_AUTHOR_NAME=OpenChamber", "GIT_AUTHOR_EMAIL=spaces@openchamber.invalid", "GIT_COMMITTER_NAME=OpenChamber", "GIT_COMMITTER_EMAIL=spaces@openchamber.invalid"]
+    space_line(space_git_out(g, top, ["commit-tree", "--no-gpg-sign", tree.clone(), "-p", parent.clone(), "-m", message.clone()], SpaceAsked { env })?)
+}
+
+// The user's own index is copied, never touched.
+priv fn space_uncommitted(g: SpaceGit, top: str, base: str) -> (str, str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let index = "${g.folder}/index"
+    let real = space_git_under(top, space_git_line(g, top, ["rev-parse", "--git-path", "index"])?)
+    let _ = std.sys.Fs.copy_file_with(real, index, std.sys.CopyOptions {}) catch {
+        std.sys.IoError { kind: .NotFound, .. } => 0,
+        std.sys.IoError { kind, .. } => fail SpaceFault { code: "transfer_io", message: space_errno(kind), details: space_step_details("host side", space_errno(kind)) },
+    }
+    let env: Vec<str> = ["GIT_INDEX_FILE=$index"]
+    let specs = ".\0"
+    for entry in space_lines(space_git_out(g, top, ["ls-files", "--others", "--exclude-standard", "-z"], SpaceAsked { limit: SPACE_LISTING })?, "\0") {
+        if entry.ends_with("/") { specs.push(":(exclude,literal)${entry[0..entry.len() - 1]}\0") }
+    }
+    let plain: Vec<str> = ["-c", "core.splitIndex=false", "write-tree"]
+    let staged_tree = space_line(space_git_out(g, top, plain, SpaceAsked { env: env.clone(), ms: 600000 })?)
+    let _ = space_git_out(g, top, ["-c", "core.splitIndex=false", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"], SpaceAsked { env: env.clone(), ms: 600000, input: specs })?
+    let tree = space_line(space_git_out(g, top, plain, SpaceAsked { env, ms: 600000 })?)
+    let staged = space_commit_tree(g, top, staged_tree, base, "openchamber: staged snapshot")?
+    let start = space_commit_tree(g, top, tree, staged, "openchamber: working tree snapshot")?
+    (staged, start)
+}
+
+priv fn space_no_slash(prefix: str) -> str { if prefix.ends_with("/") { prefix[0..prefix.len() - 1].clone() } else { prefix.clone() } }
+
+priv fn space_config_text(g: SpaceGit, top: str, key: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let found = space_git(g, top, ["config", "--get", key.clone()], SpaceAsked {})?
+    let text = if found.code == 0 { space_line(found.out) } else { "" }
+    if space_copyable(text) { text } else { "" }
+}
+
+priv fn space_snapshot(g: SpaceGit, repository: str, id: str, mode: str) -> SpaceSnapshot needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_id_required(id)?
+    space_git_new_enough(g, "Code in")?
+    let top = space_work_tree(g, repository)?
+    let head = space_git(g, top, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], SpaceAsked {})?
+    if head.code != 0 { fail space_fault("repository_has_no_commit", "The repository has no commit yet. Make a first commit, then create the space.") }
+    if !space_git_out(g, top, ["ls-files", "--unmerged", "-z"], SpaceAsked { limit: SPACE_LISTING })?.is_empty() {
+        fail space_fault("repository_has_unmerged_changes", "The repository is in the middle of a merge or a rebase with unresolved conflicts. Finish or abort it, then create the space.")
+    }
+    let prefix = space_git_line(g, repository, ["rev-parse", "--show-prefix"])?
+    let base = space_line(head.out)
+    let format = space_git_line(g, top, ["rev-parse", "--show-object-format"])?
+    let mark = space_ref(id, "start")
+    if space_git(g, top, ["rev-parse", "--verify", "--quiet", mark.clone()], SpaceAsked {})?.code == 0 {
+        fail space_fault("space_ref_exists", "The repository already holds a start snapshot for space $id: code already went into that space once. Remove the space, which removes this snapshot too, and create a new one.")
+    }
+    let branch = space_branch_now(g, top)?
+    let (name, email) = (space_config_text(g, top, "user.name")?, space_config_text(g, top, "user.email")?)
+    let (staged, start) = if mode == "uncommitted" { space_uncommitted(g, top, base)? } else { (base.clone(), base.clone()) }
+    if !prefix.is_empty() {
+        let folder = space_no_slash(prefix)
+        if space_line(space_git(g, top, ["cat-file", "-t", "$start:$folder"], SpaceAsked {})?.out) != "tree" {
+            fail space_fault("project_folder_does_not_travel", "The project folder $folder is empty or ignored by git, so none of it would reach the space. Open the repository folder, or a folder that holds files git keeps, and create the space from there.")
+        }
+    }
+    let _ = space_git_out(g, top, ["update-ref", mark, start.clone(), space_zero(format)], SpaceAsked {})?
+    SpaceSnapshot { top, prefix, format, base, staged, start, branch, name, email }
+}
+
+priv fn space_bring_fault(fault: SpaceFault, passing: Vec<str>, step: str) -> SpaceFault {
+    if passing.contains(fault.code) { return fault.clone() }
+    let host = fault.code == "transfer_io"
+    let text = "\"cause\":${std.json.encode(if host { field_text(fault.details, "cause") } else { fault.code.clone() })}"
+    let details = std.json.object()
+    details.push("step", .Str { value: if host { "host side" } else { step.clone() } })
+    for key in space_keys(fault.details) { if key != "step" && key != "cause" { details.push(key.clone(), space_at(fault.details, key)) } }
+    SpaceFault { code: "code_transfer_failed", message: if host { "Code in failed on the host: ${fault.message}" } else { fault.message.clone() }, details: space_details_with(details.finish(), text) }
+}
+
+priv fn space_shell(docker: SpaceDocker, id: str, script: str, args: Vec<str>, ms: u64 = 300000) -> SpaceResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let argv: Vec<str> = ["/bin/sh", "-c", script.clone(), "sh"]
+    space_args(mut argv, args)
+    space_exec(docker, id, argv, SpaceExec { timeout_ms: ms })?
+}
+
+priv fn space_inside_fault(code: str, what: str, result: SpaceResult) -> SpaceFault {
+    SpaceFault { code: code.clone(), message: "Could not $what inside the space: ${space_said(result)}",
+        details: space_json("{\"step\":${std.json.encode(what)},\"cause\":\"inside_command_failed\",\"exitCode\":${result.code}}") }
+}
+
+priv fn space_push(g: SpaceGit, sender: str, url: str, refs: Vec<str>, ms: u64, what: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let args: Vec<str> = ["-c", "protocol.ext.allow=always", "-c", "push.pushOption=", "push", "--quiet", "--no-verify", "--no-signed", "--no-follow-tags", "--no-recurse-submodules", url.clone()]
+    space_args(mut args, refs)
+    let result = space_git(g, sender, args, SpaceAsked { ms, limit: 1048576, group: true }) catch {
+        SpaceFault { code, message, .. } => fail SpaceFault { code: "code_transfer_failed", message: "Sending $what into the space did not finish: $message", details: space_step_details(what, code) },
+    }
+    if result.code != 0 { fail SpaceFault { code: "code_transfer_failed", message: "Sending $what into the space failed: ${space_said(result)}", details: space_step_details(what) } }
+}
+
+priv const SPACE_INIT_SCRIPT: str = "{ [ ! -e \"$$1\" ] && [ ! -L \"$$1\" ]; } || exit 3; if [ -n \"$$3\" ]; then git init --quiet --object-format=\"$$2\" --initial-branch=\"$$3\" \"$$1\"; else git init --quiet --object-format=\"$$2\" \"$$1\"; fi && git -C \"$$1\" config receive.shallowUpdate true"
+priv const SPACE_UNFOLD_SCRIPT: str = "cd \"$$1\" || exit 1; if [ -n \"$$3\" ]; then git config user.name \"$$3\" || exit 1; fi; if [ -n \"$$4\" ]; then git config user.email \"$$4\" || exit 1; fi; if [ -n \"$$2\" ]; then git checkout --quiet -B \"$$2\" refs/openchamber/start; else git checkout --quiet --detach refs/openchamber/start; fi || exit 1; git reset --quiet --soft refs/openchamber/base && git read-tree refs/openchamber/start-index"
+priv const SPACE_UNSHALLOW_SCRIPT: str = "cd \"$$1\" || { rm -rf \"$$2\"; exit 1; }; timeout -s KILL \"$$3\" git fetch --quiet --unshallow --no-tags \"$$2\" +refs/openchamber/base:refs/openchamber/base; status=$$?; rm -rf \"$$2\"; exit $$status"
+
+priv fn space_sent(docker: SpaceDocker, g: SpaceGit, id: str, taken: SpaceSnapshot, path: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let url = space_ext_through(docker, id, 605, "receive-pack", path)?
+    let init = space_shell(docker, id, "$SPACE_ONLY_PATH $SPACE_INIT_SCRIPT", [path.clone(), taken.format.clone(), taken.branch.clone()])?
+    if init.code == 3 { fail space_fault("space_path_in_use", "The space already holds a project at $path. Code goes into a space once: remove this space and create a new one.") }
+    if init.code != 0 { fail space_inside_fault("code_transfer_failed", "make the repository", init) }
+    let sender = "${g.folder}/sender.git"
+    space_bare(g, sender, taken.format, taken.top)?
+    space_file_put(sender, "shallow", "${taken.base}\n")?
+    space_push(g, sender, url, ["${taken.base}:refs/openchamber/base"], 600000, "the base commit")?
+    space_push(g, sender, url, ["${taken.staged}:refs/openchamber/start-index", "${taken.start}:refs/openchamber/start"], 600000, "the snapshot")?
+    let unfold = space_shell(docker, id, "$SPACE_ONLY_PATH $SPACE_UNFOLD_SCRIPT", [path.clone(), taken.branch.clone(), taken.name.clone(), taken.email.clone()])?
+    if unfold.code != 0 { fail space_inside_fault("code_unfold_failed", "unfold the snapshot", unfold) }
+}
+
+priv fn space_code_in_with(g: SpaceGit, docker: SpaceDocker, repository: str, id: str, mode: str) -> SpaceArrived needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let passing: Vec<str> = ["invalid_space_id", "invalid_snapshot_mode", "git_version_unreadable", "git_too_old", "project_folder_missing", "not_a_git_work_tree", "repository_has_no_commit",
+        "repository_has_unmerged_changes", "space_ref_exists", "invalid_branch_name", "project_folder_does_not_travel", "git_command_failed"]
+    let snapshot: Result<SpaceSnapshot, SpaceFault> = try space_snapshot(g, repository, id, mode)
+    if snapshot is .Err(fault) { fail space_bring_fault(fault, passing, "take the snapshot") }
+    let taken = snapshot?
+    let path = space_project_path(id, taken.top)
+    let done: Result<(), SpaceFault> = try space_sent(docker, g, id, taken, path)
+    if done is .Err(fault) {
+        let failure = space_bring_fault(fault, ["code_transfer_failed", "code_unfold_failed", "space_path_in_use", "git_command_failed"], "reach the space")
+        let mark = space_ref(id, "start")
+        let forgot: Result<SpaceResult, SpaceFault> = try space_git(g, taken.top, ["update-ref", "-d", mark.clone(), taken.start.clone()], SpaceAsked {})
+        let clean = if forgot is .Ok(result) { result.code == 0 } else { false }
+        if !clean { failure.details = space_details_with(failure.details, "\"refNotRemoved\":${std.json.encode(mark)}") }
+        fail failure
+    }
+    SpaceArrived { space: path.clone(), project: if taken.prefix.is_empty() { path } else { "$path/${space_no_slash(taken.prefix)}" }, base: taken.base.clone() }
+}
+
+priv fn space_code_in(docker: SpaceDocker, repository: str, id: str, mode: str) -> SpaceArrived needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let g = space_session("code in", "code_transfer_failed")?
+    let done: Result<SpaceArrived, SpaceFault> = try space_code_in_with(g, docker, repository, id, mode)
+    let left = space_session_end(g)
+    if done is .Err(fault) { fail space_left_behind(fault, left) }
+    done?
+}
+
+priv fn space_refs_with(g: SpaceGit, repository: str, id: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_id_required(id)?
+    let top = space_work_tree(g, repository)?
+    let refs = space_lines(space_git_out(g, top, ["for-each-ref", "--format=%(refname)", space_ref(id, "")], SpaceAsked {})?, "\n")
+    if refs.is_empty() { return }
+    let input = ""
+    for name in refs { input.push("delete $name\n") }
+    let _ = space_git_out(g, top, ["update-ref", "--stdin"], SpaceAsked { input })?
+}
+
+priv fn space_refs_remove(repository: str, id: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let g = space_session("code in", "code_in_failed")?
+    let done: Result<(), SpaceFault> = try space_refs_with(g, repository, id)
+    let left = space_session_end(g)
+    if done is .Err(fault) { fail space_left_behind(fault, left) }
+}
+
+priv fn space_path_asked(id: str, path: str) -> str fails { SpaceFault } {
+    let prefix = "/spaces/$id/"
+    let name = if path.starts_with(prefix) { path[prefix.len()..path.len()].clone() } else { "" }
+    if name.is_empty() || space_folder_name(name) != name { fail space_fault("invalid_space_path", "A project path in space $id is $prefix<folder>, the spacePath that code in returned") }
+    path.clone()
+}
+
+priv fn space_history_with(g: SpaceGit, docker: SpaceDocker, repository: str, id: str, path: str, base: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_git_new_enough(g, "Code in")?
+    let top = space_work_tree(g, repository)?
+    let format = space_git_line(g, top, ["rev-parse", "--show-object-format"])?
+    if space_git_line(g, top, ["rev-parse", "--is-shallow-repository"])? == "true" { return "host_shallow" }
+    if !space_object_id(format, base) || space_git(g, top, ["cat-file", "-e", "$base^{commit}"], SpaceAsked {})?.code != 0 {
+        fail SpaceFault { code: "history_transfer_failed", message: "The base of the history is not a commit of this repository.", details: space_step_details("check the base", "not_a_commit") }
+    }
+    let side = "/spaces/$id/.openchamber-history.git"
+    let url = space_ext_through(docker, id, 1805, "receive-pack", side)?
+    let shallow = space_shell(docker, id, "$SPACE_ONLY_PATH cd \"$$1\" && git rev-parse --is-shallow-repository", [path.clone()])?
+    let answer = if shallow.code == 0 { plain_trim(shallow.out) } else { "" }
+    if answer == "false" { return "already_complete" }
+    if answer != "true" { fail space_inside_fault("history_transfer_failed", "tell whether the repository still needs its history", shallow) }
+    let done: Result<(), SpaceFault> = try space_history_sent(g, docker, id, top, format, path, side, base, url)
+    if done is .Err(fault) {
+        let _ = try space_shell(docker, id, "$SPACE_ONLY_PATH rm -rf \"$$1\"", [side])
+        fail fault.clone()
+    }
+    "sent"
+}
+
+priv fn space_history_sent(g: SpaceGit, docker: SpaceDocker, id: str, top: str, format: str, path: str, side: str, base: str, url: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let init = space_shell(docker, id, "$SPACE_ONLY_PATH rm -rf \"$$1\" && git init --quiet --bare --object-format=\"$$2\" \"$$1\"", [side.clone(), format.clone()])?
+    if init.code != 0 { fail space_inside_fault("history_transfer_failed", "make the side repository for the history", init) }
+    let sender = "${g.folder}/sender.git"
+    space_bare(g, sender, format, top)?
+    space_push(g, sender, url, ["$base:refs/openchamber/base"], 1800000, "the history")?
+    let fetched = space_shell(docker, id, "$SPACE_ONLY_PATH $SPACE_UNSHALLOW_SCRIPT", [path.clone(), side.clone(), "1805"], 2100000)?
+    if fetched.code != 0 { fail space_inside_fault("history_transfer_failed", "take the history into the repository", fetched) }
+}
+
+priv fn space_code_history(docker: SpaceDocker, repository: str, id: str, path: str, base: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_id_required(id)?
+    let checked = space_path_asked(id, path)?
+    let g = space_session("code in", "history_transfer_failed")?
+    let done: Result<str, SpaceFault> = try space_history_with(g, docker, repository, id, checked, base)
+    let left = space_session_end(g)
+    if done is .Err(fault) {
+        if fault.code == "history_transfer_failed" { fail space_left_behind(fault, left) }
+        let details = if fault.code == "code_transfer_failed" { fault.details.clone() } else { space_details_with(space_json("{\"step\":\"send the history\"}"), "\"cause\":${std.json.encode(fault.code)}") }
+        fail space_left_behind(SpaceFault { code: "history_transfer_failed", message: fault.message.clone(), details }, left)
+    }
+    done?
+}

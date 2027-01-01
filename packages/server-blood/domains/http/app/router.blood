@@ -446,6 +446,7 @@ pub struct RouterBuilder {
     priv blank_tail: Set<u32> = Set.new(),
     priv rejection_json: Map<u32, str> = Map.new(),
     priv rest: Set<u32> = Set.new(),
+    priv shared: Set<u32> = Set.new(),
     priv entries: Vec<BuilderEntry>,
     priv prefix_stack: Vec<str>,
     priv prefix: str,
@@ -574,13 +575,19 @@ pub fn RouterBuilder.add_prefixed_stream(
 /// Compiles all routes queued in `b` into an immutable [[Router]], rejecting duplicate `id`
 /// registrations via [[RouteConflict.DuplicateRouteId]].
 pub fn RouterBuilder.compile(move b: RouterBuilder) -> Router fails { RouteConflict } {
-    let router = compile_entries(b.entries, b.rest)?
+    for route in b.rest.items_view() { let _ = b.shared.insert(route) }
+    let router = compile_entries(b.entries, b.shared)?
     router.rejection_json = move b.rejection_json
     router.blank_tail = move b.blank_tail
     router.trimmed_tail = move b.trimmed_tail
     router.any_tail = move b.any_tail
     router.rest = move b.rest
     move router
+}
+
+/// Lets several addresses with the same policy answer under one `route`.
+pub fn RouterBuilder.share_id(mut b: RouterBuilder, route: u32) {
+    let _ = b.shared.insert(route)
 }
 
 pub fn RouterBuilder.trim_encoded_spaces(mut b: RouterBuilder, route: u32) {

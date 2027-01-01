@@ -1,0 +1,448 @@
+namespace server
+
+// The disk the Docker place's spaces take and its clean-up, with the listing of
+// this installation's tools volumes and one-shot containers.
+// As spaces/places/docker-disk.ts and listOurs of docker-tools.ts of the old server.
+
+priv const SPACE_DISK_QUERY_MS: u64 = 60000
+priv const SPACE_DISK_TRIM_MS: u64 = 120000
+priv const SPACE_DISK_TRIM_TAIL: u64 = 500
+priv const SPACE_DISK_OUTPUT: u64 = 4194304
+
+priv struct SpaceDiskVolumeSize { name: str, bytes: u64, links: i64 }
+
+priv struct SpaceDiskUsage {
+    volumes: Vec<SpaceDiskVolumeSize>
+    images: Vec<(str, u64)>
+}
+
+priv struct SpaceDiskSpace { name: str, space_id: str }
+
+priv struct SpaceDiskImage { name: str, bytes: u64, in_use: bool, tags: Vec<str> }
+
+priv struct SpaceDiskOurs { current: str, volumes: Vec<str>, one_shots: Vec<str> }
+
+priv struct SpaceDiskMeasured {
+    usage: SpaceDiskUsage
+    ours: SpaceDiskOurs
+    spaces: Vec<SpaceDiskSpace>
+    image: Option<SpaceDiskImage>
+    retired: Vec<SpaceDiskImage>
+}
+
+priv fn space_disk_obj(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for (key, value) in pairs {
+        parts.push("${std.json.encode(key)}:${value.encode()}")
+    }
+    std.json.Value.parse("{${std.text.join(parts, ",")}}") ?? .Null
+}
+
+priv fn space_disk_array(items: Vec<std.json.Value>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for item in items { parts.push(item.encode()) }
+    std.json.Value.parse("[${std.text.join(parts, ",")}]") ?? .Null
+}
+
+priv fn space_disk_str(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+priv fn space_disk_num(value: u64) -> std.json.Value { std.json.Value.from_u64(value) }
+
+priv fn space_disk_js_text(value: std.json.Value) -> str {
+    if value.is_str() { return (value.as_str() ?? "").clone() }
+    if value.is_null() { return "null" }
+    if value.is_bool() { return if (value.as_bool() ?? false) { "true" } else { "false" } }
+    if value.is_number() { return value.encode() }
+    if value.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..value.len() {
+            let item = value.at(i) ?? .Null
+            if !item.is_null() { parts.push(space_disk_js_text(item)) }
+        }
+        return std.text.join(parts, ",")
+    }
+    "[object Object]"
+}
+
+priv fn space_disk_byte_is_space(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 || b == 11 || b == 12 }
+priv fn space_disk_byte_is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+// As parseDockerSize: decimal units docker system df prints, anything else zero.
+priv fn space_disk_size(raw: str) -> u64 {
+    let text = plain_trim(raw)
+    let n = text.len()
+    if n == 0 { return 0 }
+    let i: u64 = 0
+    while i < n && space_disk_byte_is_digit(std.text.byte(text, i)) { i += 1 }
+    if i == 0 { return 0 }
+    if i < n && std.text.byte(text, i) == 46 {
+        i += 1
+        let start = i
+        while i < n && space_disk_byte_is_digit(std.text.byte(text, i)) { i += 1 }
+        if i == start { return 0 }
+    }
+    let number_end = i
+    while i < n && space_disk_byte_is_space(std.text.byte(text, i)) { i += 1 }
+    if i >= n { return 0 }
+    let unit = text[i..n].clone()
+    let multiplier: f64 = if unit == "B" { 1.0 } else if unit == "kB" || unit == "KB" { 1000.0 } else if unit == "MB" { 1000000.0 }
+        else if unit == "GB" { 1000000000.0 } else if unit == "TB" { 1000000000000.0 } else if unit == "PB" { 1000000000000000.0 }
+        else { return 0 }
+    let number = std.num.parse_f64(text[0..number_end]) catch { _ => return 0 }
+    let rounded = std.f64.round(number * multiplier)
+    if !std.f64.is_finite(rounded) || rounded < 0.0 { return 0 }
+    rounded.to_u64()
+}
+
+// Number.parseInt(text, 10) || 0 for the Links field docker prints.
+priv fn space_disk_int_prefix(raw: str) -> i64 {
+    let text = plain_trim(raw)
+    let n = text.len()
+    let i: u64 = 0
+    let negative = false
+    let offset: u64 = 0
+    if i < n && (std.text.byte(text, i) == 43 || std.text.byte(text, i) == 45) {
+        negative = std.text.byte(text, i) == 45
+        offset = 1
+    }
+    let start = offset
+    while offset < n && space_disk_byte_is_digit(std.text.byte(text, offset)) { offset += 1 }
+    if offset == start { return 0 }
+    let value = std.text.parse_i64(text[start..offset]) catch { _ => 0 }
+    if negative { -value } else if value == 0 { 0 } else { value }
+}
+
+priv fn space_disk_parse_json(text: str) -> std.json.Value fails { SpaceFault } {
+    std.json.Value.parse(text) catch {
+        _ => fail space_fault("docker_output_unreadable", "Docker printed something that is not JSON")
+    }
+}
+
+priv fn space_disk_usage(docker: SpaceDocker) -> SpaceDiskUsage needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let out = space_docker_do(docker, ["system", "df", "--verbose", "--format", "{{json .}}"], SPACE_DISK_QUERY_MS)?
+    let doc = space_disk_parse_json(out)?
+    let volumes: Vec<SpaceDiskVolumeSize> = []
+    let images: Vec<(str, u64)> = []
+    if doc.is_object() {
+        for row in space_rows(doc, "Volumes") {
+            let name = space_disk_js_text(space_at(row, "Name"))
+            let bytes = space_disk_size(space_disk_js_text(space_at(row, "Size")))
+            let links = space_disk_int_prefix(space_disk_js_text(space_at(row, "Links")))
+            let found = false
+            for i in 0..volumes.len() {
+                if volumes[i].name == name {
+                    volumes[i].bytes = bytes
+                    volumes[i].links = links
+                    found = true
+                    break
+                }
+            }
+            if !found { volumes.push(SpaceDiskVolumeSize { name: name.clone(), bytes, links }) }
+        }
+        for row in space_rows(doc, "Images") {
+            let id = space_disk_js_text(space_at(row, "ID"))
+            let bytes = space_disk_size(space_disk_js_text(space_at(row, "UniqueSize")))
+            let found = false
+            for i in 0..images.len() {
+                if images[i].0 == id {
+                    images[i].1 = bytes
+                    found = true
+                    break
+                }
+            }
+            if !found { images.push((id.clone(), bytes)) }
+        }
+    }
+    SpaceDiskUsage { volumes, images }
+}
+
+priv fn space_disk_size_of(usage: SpaceDiskUsage, name: str) -> u64 {
+    for volume in usage.volumes {
+        if volume.name == name { return volume.bytes }
+    }
+    0
+}
+
+priv fn space_disk_links_of(usage: SpaceDiskUsage, name: str) -> i64 {
+    for volume in usage.volumes {
+        if volume.name == name { return volume.links }
+    }
+    0
+}
+
+priv fn space_disk_image_bytes(usage: SpaceDiskUsage, id: str) -> u64 {
+    for (key, bytes) in usage.images {
+        if key == id { return bytes }
+    }
+    0
+}
+
+priv fn space_disk_find_tools(docker: SpaceDocker, kind: str, role: str, owner: str) -> Vec<str>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let filters = space_tools_filter(owner, role, "")
+    let out: Vec<str> = []
+    for entry in space_find(docker, kind, filters)? {
+        let labels = space_entry_labels(kind, entry)
+        if space_tools_labelled(labels) is .Some((_, by, _)) {
+            if by == owner { out.push(space_entry_name(entry)) }
+        }
+    }
+    out
+}
+
+priv fn space_disk_list_ours(docker: SpaceDocker, current: str) -> SpaceDiskOurs
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let owner = docker.owner.clone()
+    let volumes = space_disk_find_tools(docker, "volume", "tools", owner)?
+    let fill = space_disk_find_tools(docker, "container", "tools-fill", owner)?
+    let check = space_disk_find_tools(docker, "container", "tools-check", owner)?
+    let one_shots: Vec<str> = []
+    for name in fill { one_shots.push(name.clone()) }
+    for name in check { one_shots.push(name.clone()) }
+    SpaceDiskOurs { current: current.clone(), volumes, one_shots }
+}
+
+priv fn space_disk_space_volumes(docker: SpaceDocker) -> Vec<SpaceDiskSpace>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let filters = space_filter(docker.owner, "")
+    let out: Vec<SpaceDiskSpace> = []
+    for entry in space_find(docker, "volume", filters)? {
+        let labels = space_at(entry, "Labels")
+        if space_labelled(labels) is .Some((who, role, by)) {
+            if by == docker.owner && role == "volume" {
+                out.push(SpaceDiskSpace { name: space_disk_js_text(space_at(entry, "Name")), space_id: who.id.clone() })
+            }
+        }
+    }
+    out
+}
+
+priv fn space_disk_read_image(docker: SpaceDocker, name: str, usage: SpaceDiskUsage) -> Option<SpaceDiskImage>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let entry = space_inspect(docker, "image", name)?
+    if entry.is_null() { return .None }
+    let users = space_docker_do(docker, ["ps", "--all", "--filter", "ancestor=$name", "--format", "{{.Names}}"], SPACE_DISK_QUERY_MS)?
+    let id = space_disk_js_text(space_at(entry, "Id"))
+    let bytes = space_disk_image_bytes(usage, id)
+    .Some(SpaceDiskImage {
+        name: name.clone(),
+        bytes,
+        in_use: !plain_trim(users).is_empty(),
+        tags: space_list(entry, "RepoTags"),
+    })
+}
+
+priv fn space_disk_read_retired(docker: SpaceDocker, usage: SpaceDiskUsage) -> Vec<SpaceDiskImage>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let names: Vec<str> = [SPACE_IMAGE_RETIRED.clone()]
+    let out: Vec<SpaceDiskImage> = []
+    for name in names {
+        let .Some(image) = space_disk_read_image(docker, name, usage)? else { continue }
+        let plain = true
+        for tag in image.tags {
+            if tag != image.name { plain = false }
+        }
+        if plain { out.push(image) }
+    }
+    out
+}
+
+priv fn space_disk_colima_profile(text: str) -> Option<str> {
+    if text == "colima" { return .Some("default") }
+    if !text.starts_with("colima-") { return .None }
+    let rest = text[7..text.len()]
+    if rest.is_empty() { return .None }
+    for c in rest.chars() {
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45
+        if !ok { return .None }
+    }
+    .Some(rest.clone())
+}
+
+priv fn space_disk_tail(text: str, limit: u64) -> str {
+    if text.len() <= limit { return text.clone() }
+    let start = text.floor_char_boundary(text.len() - limit)
+    text[start..text.len()].clone()
+}
+
+priv fn space_disk_machine_failed(message: str) -> std.json.Value {
+    space_disk_obj([("state", space_disk_str("failed")), ("message", space_disk_str(message))])
+}
+
+priv fn space_disk_trim_machine(docker: SpaceDocker) -> std.json.Value needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    if docker.colima.is_empty() { return space_disk_obj([("state", space_disk_str("skipped"))]) }
+    let asked: Result<SpaceResult, SpaceFault> = try space_docker_run(docker, ["info", "--format", "{{json .Name}}"], SPACE_DISK_QUERY_MS)
+    let info = match asked {
+        .Ok(value) => value,
+        .Err(fault) => return space_disk_machine_failed(fault.message),
+    }
+    if info.code != 0 { return space_disk_obj([("state", space_disk_str("skipped"))]) }
+    let parsed: Result<std.json.Value, SpaceFault> = try space_disk_parse_json(info.out)
+    let doc = match parsed {
+        .Ok(value) => value,
+        .Err(fault) => return space_disk_machine_failed(fault.message),
+    }
+    let .Some(profile) = space_disk_colima_profile(space_disk_js_text(doc)) else {
+        return space_disk_obj([("state", space_disk_str("skipped"))])
+    }
+    let cmd = std.sys.command(docker.colima)
+    let args: Vec<str> = ["ssh".clone(), "--profile".clone(), profile, "--".clone(), "sudo".clone(), "-n".clone(), "fstrim".clone(), "--all".clone()]
+    cmd.args = args
+    let input = std.bytes.of_str("")
+    let answer: Result<SpaceResult, SpaceFault> = try space_command_run(cmd, SPACE_DISK_TRIM_MS, input.view_of(), SPACE_DISK_OUTPUT, false, false)
+    let result = match answer {
+        .Ok(value) => value,
+        .Err(fault) => return space_disk_machine_failed(fault.message),
+    }
+    if result.code == 0 { return space_disk_obj([("state", space_disk_str("trimmed"))]) }
+    let said = plain_trim(result.err)
+    let message = if said.is_empty() { "exit code ${result.code}" } else { space_disk_tail(said, SPACE_DISK_TRIM_TAIL) }
+    space_disk_machine_failed(message)
+}
+
+priv fn space_disk_word_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+priv fn space_disk_phrase(text: str, phrase: str) -> bool {
+    let n = text.len()
+    let m = phrase.len()
+    if m == 0 || m > n { return false }
+    for i in 0..=(n - m) {
+        if text[i..i + m] == phrase {
+            let before = i == 0 || !space_disk_word_byte(std.text.byte(text, i - 1))
+            let after = i + m == n || !space_disk_word_byte(std.text.byte(text, i + m))
+            if before && after { return true }
+        }
+    }
+    false
+}
+
+priv fn space_disk_in_use(message: str) -> bool {
+    let lower = std.text.ascii_lower_str(message)
+    space_disk_phrase(lower, "is in use") || space_disk_phrase(lower, "being used by") ||
+        space_disk_phrase(lower, "must be forced") || space_disk_phrase(lower, "container is running")
+}
+
+priv fn space_disk_measure(docker: SpaceDocker, current: str) -> SpaceDiskMeasured
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let usage = space_disk_usage(docker)?
+    let ours = space_disk_list_ours(docker, current)?
+    let spaces = space_disk_space_volumes(docker)?
+    let image = space_disk_read_image(docker, SPACE_IMAGE, usage)?
+    let retired = space_disk_read_retired(docker, usage)?
+    SpaceDiskMeasured { usage, ours, spaces, image, retired }
+}
+
+priv fn space_disk_attempt(mut freed: u64, mut kept: Vec<std.json.Value>, kind: str, name: str, bytes: u64, problem: Option<SpaceLeftover>) -> bool {
+    match problem {
+        .None => {
+            freed += bytes
+            true
+        },
+        .Some(left) => {
+            let reason = if space_disk_in_use(left.message) { "in_use" } else { "failed" }
+            kept.push(space_disk_obj([
+                ("kind", space_disk_str(kind)),
+                ("name", space_disk_str(name)),
+                ("reason", space_disk_str(reason)),
+                ("message", space_disk_str(left.message)),
+            ]))
+            false
+        },
+    }
+}
+
+// What the disk shows: our image, tools and space volumes, and what nothing uses.
+priv fn space_disk_read(docker: SpaceDocker, current: str, pulling: bool, failure: std.json.Value) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let measured = space_disk_measure(docker, current)?
+    let old_tools: Vec<str> = []
+    for i in 0..measured.ours.volumes.len() {
+        let name = measured.ours.volumes[i].clone()
+        if name != current { old_tools.push(name) }
+    }
+    let image_bytes: std.json.Value = .Null
+    let frees_image = false
+    let free_retired: u64 = 0
+    if measured.image is .Some(image) {
+        image_bytes = space_disk_num(image.bytes)
+        frees_image = !image.in_use
+    }
+    for image in measured.retired { if !image.in_use { free_retired += image.bytes } }
+    let free_tools: Vec<str> = []
+    for name in old_tools { if space_disk_links_of(measured.usage, name) == 0 { free_tools.push(name.clone()) } }
+    let free_bytes: u64 = 0
+    for name in free_tools { free_bytes += space_disk_size_of(measured.usage, name) }
+    if frees_image {
+        if measured.image is .Some(image) { free_bytes += image.bytes }
+    }
+    free_bytes += free_retired
+    let tools_bytes: u64 = 0
+    for name in measured.ours.volumes { tools_bytes += space_disk_size_of(measured.usage, name) }
+    let spaces_bytes: u64 = 0
+    let by_space: Vec<(str, u64)> = []
+    for space in measured.spaces {
+        let bytes = space_disk_size_of(measured.usage, space.name)
+        spaces_bytes += bytes
+        let found = false
+        for i in 0..by_space.len() {
+            if by_space[i].0 == space.space_id {
+                by_space[i].1 += bytes
+                found = true
+                break
+            }
+        }
+        if !found { by_space.push((space.space_id.clone(), bytes)) }
+    }
+    let bytes_pairs: Vec<(str, std.json.Value)> = []
+    for (key, value) in by_space { bytes_pairs.push((key.clone(), space_disk_num(value))) }
+    let image_failure = if measured.image.is_none() && !pulling { failure.clone() } else { std.json.Value.Null }
+    space_disk_obj([
+        ("imageBytes", image_bytes),
+        ("imagePulling", .Bool { value: pulling }),
+        ("imageFailure", image_failure),
+        ("toolsBytes", space_disk_num(tools_bytes)),
+        ("spacesBytes", space_disk_num(spaces_bytes)),
+        ("bytesBySpace", space_disk_obj(bytes_pairs)),
+        ("freeBytes", space_disk_num(free_bytes)),
+        ("freesImage", .Bool { value: frees_image }),
+    ])
+}
+
+// What clean-up frees, what stays, and whether Colima was asked to trim its disks.
+priv fn space_disk_clean(docker: SpaceDocker, current: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let measured = space_disk_measure(docker, current)?
+    let old_tools: Vec<str> = []
+    for i in 0..measured.ours.volumes.len() {
+        let name = measured.ours.volumes[i].clone()
+        if name != current { old_tools.push(name) }
+    }
+    let freed: u64 = 0
+    let kept: Vec<std.json.Value> = []
+    let removed = false
+    let one_shots = measured.ours.one_shots.clone()
+    for name in one_shots {
+        let problem = space_remove_stopped(docker, name)
+        if space_disk_attempt(mut freed, mut kept, "container", name, 0, problem) { removed = true }
+    }
+    for name in old_tools {
+        let problem = space_remove_one(docker, "volume", name)
+        if space_disk_attempt(mut freed, mut kept, "tools", name, space_disk_size_of(measured.usage, name), problem) { removed = true }
+    }
+    if measured.image is .Some(image) {
+        let problem = space_remove_one(docker, "image", SPACE_IMAGE)
+        if space_disk_attempt(mut freed, mut kept, "image", SPACE_IMAGE, image.bytes, problem) { removed = true }
+    }
+    for image in measured.retired {
+        let problem = space_remove_one(docker, "image", image.name)
+        if space_disk_attempt(mut freed, mut kept, "image", image.name, image.bytes, problem) { removed = true }
+    }
+    let machine = if removed { space_disk_trim_machine(docker) } else { space_disk_obj([("state", space_disk_str("skipped"))]) }
+    space_disk_obj([
+        ("freedBytes", space_disk_num(freed)),
+        ("kept", space_disk_array(kept)),
+        ("machine", machine),
+    ])
+}

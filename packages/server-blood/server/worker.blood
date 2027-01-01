@@ -59,7 +59,9 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
             if fence < 0 { return .Reply(move_writer_denied(fence)) }
             defer move_writer_leave(fence)
             let scoped = match chat_scope_now(req,config,pages) {
-                .Ok(value) => value, .Err(answer) => return .Reply(answer),
+                .Ok(value) => value,
+                // Watches live in this server, so they end while OpenCode is silent too.
+                .Err(answer) => if pull_watch_route(meta.route_id) && answer.status == 503 { config.clone() } else { return .Reply(answer) },
             }
             desktop_refresh(mut scoped,pages)
             http.Outcome.Reply(if pull_watch_route(meta.route_id) { pull_watch_http(req,meta,config,pages) }
@@ -73,7 +75,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
     }
 }
 
-priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
+priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, review_wake: std.sync.Channel<u8>,
     drafts: std.sync.Channel<DraftJob>, checks: std.sync.Channel<DraftCheck>, refreshes: std.sync.Channel<u8>, lists: std.sync.Channel<u8>,
     account_turn: std.sync.Mutex<u64>,
@@ -81,7 +83,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>,
     search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, linear_config: str, scm_env: std.sys.EnvMap): http.WorkerHandler needs { AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO, octhemes.Transport, http.SseHub, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, WatchStore, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, tls.Tls } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, linear_config: str, scm_env: std.sys.EnvMap): http.WorkerHandler needs {  std.sys.Stdio, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO, octhemes.Transport, http.SseHub, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, WatchStore, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, tls.Tls } {
     let flows: std.sync.Mutex<FlowOwner> = std.sync.Mutex.new(FlowOwner {})
     let models: std.sync.Mutex<ModelsCache> = std.sync.Mutex.new(ModelsCache {})
     let models_turn: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
@@ -173,6 +175,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             let outcome = projected_read(req, meta, config, pages, meta.conn_id.raw(), home, plan)
             if plan is .Some(asked) && outcome is .Pipe { .. } {
                 let page = provide { std.sys.Env.Fixed(scm_env.clone()) } { node_list_page(asked, config, pages, reader, lists) }
+                if asked.machine.is_empty() { page.spaces = space_list_page(config, pages, spaces) }
                 pages.with_mutex { mut p => p.node_marks.insert(meta.conn_id.raw(), move page) }
             }
             return move outcome
@@ -247,22 +250,13 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
             return .Reply(move reply)
         }
-        if meta.route_id >= 1200 && meta.route_id <= 1223 {
-            let slot = pages.with_mutex { mut p => std.mem.take(mut p.tracker) }
-            let .Some(owner) = slot else { return .Reply(problem(503,"Tracker busy")) }
-            let answer = tracker_request(mut owner,req,config,linear_config,pages.with_mutex { mut p => linear_tunnel(p) })
-            pages.with_mutex { mut p => p.tracker = .Some(owner.clone()) }
-            if !call_live(pages,meta) { return .Abort }
-            return .Reply(move answer)
-        }
-
         if meta.route_id == 608 {
             if !call_live(pages,meta) { return .Abort }
             provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-                return .Reply(publication_http(req,config,reader,writes))
+                return .Reply(publication_http(mut req,config,pages))
             }
         }
-        if meta.route_id >= 610 && meta.route_id <= 615 {
+        if walk_route(meta.route_id) {
             let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
             provide { std.sys.Env.Fixed(move env) } {
                 return .Reply(walk_http(req, meta, config, walks, pending, pages))
@@ -272,7 +266,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if push_route(meta.route_id) { return .Reply(push_http(config,req,meta,queue,pages)) }
         if (meta.route_id >= 601 && meta.route_id <= 607) || (meta.route_id >= 1360 && meta.route_id <= 1371) ||
             (meta.route_id >= 630 && meta.route_id <= 646) || (meta.route_id >= 2660 && meta.route_id <= 2665) {
-            if image_request(req, meta, config, pages, account_turn, reader) is .Some(answer) { return answer }
+            if image_request(mut req, meta, config, pages, account_turn, reader) is .Some(answer) { return answer }
         }
         if meta.route_id == 413 { return .Reply(local_manual(req,meta,config,pages,queue)) }
         if meta.route_id == NODE_PREVIEW { return .Reply(node_preview_request(req,meta,config,pages)) }
@@ -369,6 +363,12 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 return repo.with { mut _state => http.Outcome.Reply(sa_http(req, meta, config, pages)) }
             }
         }
+        if tracker_route(meta.route_id) {
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(tracker_entry(req, config, home, linear_config, pages, scm_env)) }
+        }
+        if forge_wide(meta.route_id) {
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(forge_http(req, config, home, pages, scm_env)) }
+        }
         if meta.route_id == 453 { return .Reply(project_identity_request(req, meta, config, pages)) }
         if (meta.route_id >= 450 && meta.route_id <= 452) || forge_route(meta.route_id) ||
             (meta.route_id >= 712 && meta.route_id <= 715) || (meta.route_id >= 500 && meta.route_id <= 505) ||
@@ -454,6 +454,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             return .Reply(routing_request(req, meta, config, pages, writes))
         }
         if memory_route(meta.route_id) {
+            if memory_body(mut req, config) is .Some(answer) { return .Reply(answer) }
             return reader.with { mut _state => http.Outcome.Reply(memory_request(req, meta, config, pages)) }
         }
         if meta.route_id == 1299 { return .Reply(usage_sync(reports, meta, config, pages)) }
@@ -672,10 +673,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 move sent
             }
         }
-        if space_route(meta.route_id) {
-            let reply = reader.with { mut state => space_request(req,meta,config,pages,mut state) }
-            return .Reply(move reply)
-        }
+        if space_route(meta.route_id) { return .Reply(space_reply(req,meta,config,pages,spaces)) }
         if SETTINGS_SAVE && meta.route_id == 851 {
             return writes.with { mut _guard =>
                 let browser = config.web_session && req.header("cookie").is_some() && pages.with_mutex({ mut p =>

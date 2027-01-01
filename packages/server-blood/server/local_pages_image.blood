@@ -136,223 +136,121 @@ priv fn page_record(raw: str, id: str, received: bool) -> Option<std.json.Value>
     .Some(move row)
 }
 
-priv fn page_index(config: Access, dir: std.os.DirFd, mode: str, now: u64) -> http.Response needs { std.os.Libc, LaunchImage } {
-    let entries: Vec<PageEntry> = []
+// The private folder behind the account's pages, held while it changes.
+priv fn native_page_folder(config: Access, name: str) -> Option<std.os.DirFd> needs { std.sys.Fs, std.os.Libc } {
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer profile.close_quiet()
+    if !valid_profile_dir(config,profile) { return .None }
+    let dir = profile.open_dir_at_nofollow(name) catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { return .None }
+            ocdirlock.make_private(profile,name) ?? return .None
+            profile.sync() ?? return .None
+            profile.open_dir_at_nofollow(name) ?? return .None
+        },
+    }
+    let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? { dir.close_quiet(); return .None }
+    if !ocdirlock.exclusive_mode(dir.borrow(),st,0o700) { dir.close_quiet(); return .None }
+    .Some(move dir)
+}
+
+priv fn native_page_index(config: Access, mode: str, mut event: str) -> Vec<(f64,std.json.Value)>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, LaunchImage } {
     let received = mode == "received"
-    let total: u64 = 0
-    let files = dir.list_dir() ?? return page_bad_store()
-    for file in files {
+    let rows: Vec<(f64,std.json.Value)> = []
+    let .Some(dir) = native_page_folder(config,if received { "received-pages" } else { "share-pages" }) else { return rows }
+    defer dir.close_quiet()
+    let held = ocdirlock.hold(dir.open_dir_at_nofollow(".") ?? return rows,false) ?? return rows
+    defer held.close_quiet()
+    let now = queue_now()
+    if received { inbox_sync(config,dir,mut event) }
+    for file in dir.list_dir() ?? return rows {
         if file.name.len() != 40 || !file.name.ends_with(".json") { continue }
         let id = file.name[0..35]
-        if !page_name(id,received) { continue }
-        let raw = result_raw(dir,file.name) ?? return page_bad_store()
-        total += raw.len()
-        if total > RESULT_LIMIT { return page_bad_store() }
-        let row = page_record(raw,id,received) ?? return page_bad_store()
-        if ACCOUNT_IMAGE && queue_flag(row,"nativeAccount") && page_access(row).is_none() { continue }
-        if id.starts_with("ra_") && !inbox_serves(config,row) { continue }
+        if !page_name(id,received) || (received && !id.starts_with("ra_")) { continue }
+        let .Some(raw) = result_raw(dir,file.name) else { continue }
+        let .Some(row) = page_record(raw,id,received) else { continue }
+        if if received { !inbox_serves(config,row) } else { !queue_flag(row,"nativeAccount") || page_access(row).is_none() } { continue }
         let data = if received { inbox_view(row,true,now) } else { sent_view(row,mode,now) }
-        let stamp = queue_value(row,"createdAt").as_u64() ?? 0
+        let stamp = page_time(queue_value(row,"createdAt"))
         if mode == "waiting" {
             let recipients = queue_value(data,"recipients")
             if recipients.len() == 0 { continue }
-            stamp = 0
+            stamp = 0.0
             for i in 0..recipients.len() {
-                if recipients.at_view(i) is .Some(r) { stamp = std.num.max(stamp,queue_value(r,"sentAt").as_u64() ?? 0) }
+                let sent = page_time(queue_value(recipients.at(i) ?? .Null,"sentAt"))
+                if sent > stamp { stamp = sent }
             }
         }
-        entries.push(PageEntry { stamp,view_data:move data })
+        rows.push((stamp,data))
     }
-    entries.sort_by { a,b => b.stamp.cmp(a.stamp) }
-    let list: Vec<std.json.Value> = []
-    for entry in entries { list.push(entry.view_data.clone()) }
-    let out = std.json.object()
-    out.push("pages",queue_list(list))
-    json(200,out.finish().encode())
+    rows
 }
 
 priv fn native_account_pages(req: http.Request, config: Access, mut event: str) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage } {
     let path = std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path")
+    if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
     let post = req.method() == .Post
-    let received = path == "/api/openchamber/received-pages" || path.starts_with("/api/openchamber/received-pages/")
-    let settings = !post && path == "/api/openchamber/received-pages/config"
-    let .Some(env) = config.policy else { return page_bad_store() }
-    let policy = env.policy()
-    let relay = pin_relay(config)
-    if (ACCOUNT_IMAGE && config.image.enterprise) || (policy.enterpriseMode && relay.is_none()) || policy.policyError.is_some() {
-        if settings { return json(200,r#"{"available":false,"bases":[]}"#) }
-        return json(403,r#"{"error":"Page sharing unavailable","code":"enterprise_mode"}"#)
-    }
-    if !valid_profile(config) { return page_bad_store() }
-    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return page_bad_store()
-    defer profile.close_quiet()
-    if !valid_profile_dir(config,profile) { return page_bad_store() }
-    let registration = post && path == "/api/openchamber/received-pages"
-    if settings {
-        let .Some(choice) = relay else { return page_remote() }
-        return json(200,"{\"available\":${!choice.bases.is_empty()},\"bases\":${std.json.encode(choice.bases)}}")
-    }
-    let input = std.json.Value.Null
-    if post && req.body_bytes().len > 0 {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415,"Expected application/json")
-        }
-        let limit: u64 = if req.route_id == 607 && path.ends_with("/document") { 41943040 } else if ACCOUNT_IMAGE { 32768 } else { 16384 }
-        if req.body_bytes().len > limit { return problem(413,"Request too large") }
-        input = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON")
-        if !answer_unique(input) { return problem(400,"Invalid JSON") }
-    }
-    let mode = if post { "" } else { match path {
-        "/api/openchamber/received-pages" => "received",
-        "/api/openchamber/share-pages/sent" => "sent",
-        "/api/openchamber/share-pages/waiting" => "waiting",
-        _ => "",
-    } }
+    let received = path.starts_with("/api/openchamber/received-pages/")
+    let missing = problem(404,if received { "No such shared page" } else { "No shared page for this call" })
+    let input = page_parse(std.text.from_utf8_slice(req.body_bytes()) ?? "")
     let parts = path.split("/")
-    let missing = if received { problem(404,"No such shared page") } else { problem(404,"No shared page for this call") }
-    let id = ""
-    if mode.is_empty() && !registration {
-        if received {
-            if parts.len() < 5 || !page_name(parts[4],true) { return missing }
-            id = parts[4].clone()
-        } else {
-            if parts.len() < 7 || parts[3] != "sessions" || parts[5] != "share-pages" ||
-                !safe_id(parts[4]) || !safe_id(parts[6]) { return missing }
-            id = page_id("sp_",parts[4],parts[6])
-        }
-    }
-    let folder = if received { "received-pages" } else { "share-pages" }
-    let dir = profile.open_dir_at_nofollow(folder) catch {
-        std.os.Errno { code } => {
-            if code != std.os.ENOENT { return page_bad_store() }
-            if !mode.is_empty() && (!received || !page_online(config)) { return json(200,r#"{"pages":[]}"#) }
-            if !registration && mode != "received" { return missing }
-            ocdirlock.make_private(profile,folder) ?? return page_bad_store()
-            profile.sync() ?? return page_bad_store()
-            profile.open_dir_at_nofollow(folder) ?? return page_bad_store()
-        },
-    }
+    let size: u64 = if received { 5 } else { 7 }
+    let step = if parts.len() == size + 1 { parts[size].clone() } else if parts.len() == 10 { parts[9].clone() } else { "" }
+    if parts.len() < size || (received && !page_name(parts[4],true)) || (!received && (!safe_id(parts[4]) || !safe_id(parts[6]))) { return missing }
+    let id = if received { parts[4].clone() } else { page_id("sp_",parts[4],parts[6]) }
+    let .Some(dir) = native_page_folder(config,if received { "received-pages" } else { "share-pages" }) else { return page_bad_store() }
     defer dir.close_quiet()
-    let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return page_bad_store()
-    if !ocdirlock.exclusive_mode(dir.borrow(),st,0o700) { return page_bad_store() }
     // Sender detail reads one atomically replaced JSON snapshot. The
     // delivery writer can be waiting on Relay while the UI reads a receipt.
-    let detail = !post && !received && mode.is_empty() && parts.len() == 7
-    let lock: Option<ocdirlock.Held> = if detail { .None } else {
+    let lock: Option<ocdirlock.Held> = if !post && !received && step.is_empty() { .None } else {
         .Some(ocdirlock.hold(dir.open_dir_at_nofollow(".") ?? return page_bad_store(),false) ?? return page_bad_store())
     }
     defer { if move lock is .Some(held) { held.close_quiet() } }
     let now = queue_now()
-    if (mode == "received" || (id.starts_with("ra_") && post && parts.len() == 6 && parts[5] == "status")) && page_online(config) {
-        inbox_sync(config,dir,mut event)
-    }
-    if !mode.is_empty() { return page_index(config,dir,mode,now) }
-    if registration {
-        let .Some(choice) = relay else { return page_remote() }
-        return page_register(input,dir,config,now,mut event,choice.bases)
-    }
+    if received && post && step == "status" { inbox_sync(config,dir,mut event) }
     let raw = result_raw(dir,"$id.json") ?? return page_bad_store()
     if raw.is_empty() { return missing }
     let row = page_record(raw,id,received) ?? return page_bad_store()
-    if id.starts_with("ra_") {
-        if !page_online(config) || !inbox_serves(config,row) { return missing }
-        if post && parts.len() == 6 && parts[5] == "status" { return json(200,inbox_view(row,false,now).encode()) }
-        if post && parts.len() == 6 && parts[5] == "answer" { return inbox_reply(config,dir,row,raw,input,now,mut event) }
+    if if received { !inbox_serves(config,row) } else { page_access(row).is_none() } { return missing }
+    if (!post && step.is_empty()) || (received && post && (step == "status" || step == "open")) {
+        return json(200,(if received { inbox_view(row,false,now) } else { sent_view(row,"detail",now) }).encode())
     }
-    if !received && (field_text(row,"sessionId") != parts[4] || field_text(row,"callId") != parts[6]) { return missing }
-    if !queue_flag(row,"nativeAccount") && !received && !field_text(row,"relayBase").is_empty() {
-        let .Some(choice) = relay else { return page_remote() }
-        if policy.enterpriseMode && field_text(row,"relayBase") != choice.base { return problem(403,"Relay unavailable") }
-        if post && parts.len() == 8 && parts[7] == "document" {
-            return pin_upload(config,profile,dir,choice,mut row,input,now,mut event)
-        }
-        if post && parts.len() == 10 && parts[7] == "recipients" && parts[9] == "cancel" {
-            if pin_withdraw(config,profile,dir,choice,mut row,parts[8],now,mut event) is .Some(result) { return result }
-        }
-    }
-    if ACCOUNT_IMAGE && queue_flag(row,"nativeAccount") {
-        if received || !page_online(config) || page_access(row).is_none() { return problem(403,"Page unavailable") }
-        if post && parts.len() == 8 && parts[7] == "document" {
-            return page_send(config,dir,mut row,input,mut event)
-        }
-        if post && parts.len() == 10 && parts[7] == "recipients" && parts[9] == "cancel" {
-            return page_withdraw(config,dir,mut row,parts[8],mut event)
-        }
-    }
-    let size: u64 = if received { 5 } else { 7 }
-    if !post && parts.len() == size {
-        let data = if received { inbox_view(row,false,now) } else { sent_view(row,"detail",now) }
-        return json(200,data.encode())
-    }
-    if post && received && parts.len() == 6 {
-        let opened = field_text(row,"via") == "account" || queue_value(row,"secrets").is_object()
-        let answered = queue_value(row,"answer").is_object()
-        if parts[5] == "open" {
-            let pin = field_text(input,"pin")
-            if pin.len() != 6 { return problem(400,"pin must be six digits") }
-            for c in pin.chars() { if c < 48 || c > 57 { return problem(400,"pin must be six digits") } }
-            if opened { return json(200,inbox_view(row,false,now).encode()) }
-            let .Some(choice) = relay else { return page_remote() }
-            return pin_open(config,profile,dir,choice,row,raw,pin,now,mut event)
-        }
-        if parts[5] == "status" && answered { return json(200,inbox_view(row,false,now).encode()) }
-        if parts[5] == "status" && id.starts_with("rp_") {
-            let .Some(choice) = relay else { return page_remote() }
-            return pin_open(config,profile,dir,choice,row,raw,"",now,mut event)
-        }
-        if parts[5] == "answer" {
-            if field_text(input,"summary").trim().is_empty() { return problem(400,"summary is required") }
-            if !opened { return problem(409,"Open the page with its PIN first") }
-            if answered { return problem(409,"The answer was already sent") }
-            if !queue_flag(row,"wantsAnswer") { return problem(409,"This page does not take an answer") }
-            let .Some(choice) = relay else { return page_remote() }
-            return pin_reply(config,profile,dir,choice,row,raw,input,now,mut event)
-        }
-    }
-    if !post && parts.len() == size + 1 && parts[size] == (if received { "document" } else { "preview" }) {
-        let opened = !received || field_text(row,"via") == "account" || queue_value(row,"secrets").is_object()
-        let html = if opened { result_raw(dir,"$id.html") ?? return page_bad_store() } else { "" }
+    if !post {
+        let html = result_raw(dir,"$id.html") ?? return page_bad_store()
         if html.is_empty() { return problem(404,if received { "The page has not been opened yet" } else { "The page has not been prepared yet" }) }
-        let out = std.json.object()
-        out.push("html",.Str(html))
-        return json(200,out.finish().encode())
+        return json(200,squad_fields([("html",.Str(html))]).encode())
     }
-    if post && parts.len() == size + 1 && parts[size] == "archive" {
+    if step == "archive" {
         let .Some(archive) = queue_value(input,"archived").as_bool() else { return problem(400,"archived must be a boolean") }
         if archive == queue_value(row,"archivedAt").is_null() {
-            let value = if archive { std.json.Value.from_u64(now) } else { std.json.Value.Null }
-            row = service_replace(row,"archivedAt",.Some(value))
+            row = page_set(row,"archivedAt",if archive { std.json.Value.from_u64(now) } else { .Null })
             if !checkpoint(dir,config,"$id.json",raw,row.encode()) { return page_bad_store() }
             event = page_changed(row,received)
         }
-        return json(200,if archive { r#"{"archived":true}"# } else { r#"{"archived":false}"# })
+        return json(200,squad_fields([("archived",.Bool(archive))]).encode())
     }
-    if post && !received && parts.len() == 10 && parts[7] == "recipients" && (parts[9] == "cancel" || parts[9] == "dismiss") {
-        match page_cancel(row,parts[8],parts[9] == "dismiss") {
-            .Err(error) => return error,
-            .Ok(next) => {
-                if next != row {
-                    if !checkpoint(dir,config,"$id.json",raw,next.encode()) { return page_bad_store() }
-                    event = page_changed(next,false)
-                }
-                return json(200,sent_view(next,"detail",now).encode())
-            },
+    if received { return if step == "answer" { inbox_reply(config,dir,row,raw,input,now,mut event) } else { missing } }
+    if step == "document" { return page_send(config,dir,mut row,input,mut event) }
+    if step == "cancel" { return page_withdraw(config,dir,mut row,parts[8],mut event) }
+    if step == "dismiss" {
+        let next = match page_cancel(row,parts[8],true) { .Err(error) => return error, .Ok(value) => value.clone() }
+        if next != row {
+            if !checkpoint(dir,config,"$id.json",raw,next.encode()) { return page_bad_store() }
+            event = page_changed(next,false)
         }
+        return json(200,sent_view(next,"detail",now).encode())
     }
-    if post { return page_remote() }
-    missing
+    page_remote()
 }
 
-priv fn image_request(req: http.Request, meta: http.RequestMeta, config: Access,
+priv fn image_request(mut req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Outcome>
-    needs { LoginIO, SyncIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage, PushDisk } {
+    needs { LoginIO, SyncIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, LaunchImage, PushDisk } {
     if meta.route_id >= 601 && meta.route_id <= 607 {
         if !call_live(pages,meta) { return .Some(.Abort) }
-        let event = ""
-        let result = native_account_pages(req,config,mut event)
-        if !event.is_empty() { local_page_events(pages,[event.clone()]) }
-        return .Some(.Reply(move result))
+        return .Some(.Reply(page_http(mut req,meta.route_id,config,pages)))
     }
     image_account_request(req,meta,config,pages,writes,reader)
 }

@@ -1,0 +1,85 @@
+namespace ocforge
+
+// Parts of a unified diff by file, as git/patch-paths.ts names them.
+pub fn git_name(token: str) -> Option<str> {
+    if token.len() < 2 || !token.starts_with("\"") || !token.ends_with("\"") { return if token.contains("\u{fffd}") { .None } else { .Some(token.clone()) } }
+    let x = cut(token, 1, token.len() - 1)
+    let raw: Vec<u8> = []
+    let i: u64 = 0
+    while i < x.len() {
+        let c = x.byte(i)
+        if c != 92 || i + 1 >= x.len() { raw.push(c); i += 1; continue }
+        let d = x.byte(i + 1)
+        if i + 3 < x.len() && d >= '0' && d <= '7' && all_digits(x[x.floor_char_boundary(i + 1)..x.floor_char_boundary(i + 4)]) {
+            raw.push((((d - 48).to_u64() * 64 + (x.byte(i + 2) - 48).to_u64() * 8 + (x.byte(i + 3) - 48).to_u64()) & 255).to_u8())
+            i += 4
+            continue
+        }
+        raw.push(match d { 'a' => 7, 'b' => 8, 't' => 9, 'n' => 10, 'v' => 11, 'f' => 12, 'r' => 13, _ => d })
+        i += 2
+    }
+    if x.contains("\u{fffd}") { return .None }
+    (try std.text.from_utf8_slice(raw)).ok()
+}
+priv fn bare_side(x: str) -> str { if x.starts_with("a/") || x.starts_with("b/") { tail(x, 2) } else { x.clone() } }
+// The new path named by a `diff --git` line.
+priv fn header_path(line: str) -> Option<str> {
+    let names_part = tail(line, 11)
+    if names_part.ends_with("\"") {
+        let i = names_part.len() - 1
+        while i > 0 {
+            i -= 1
+            if names_part.byte(i) == '"' && (i == 0 || names_part.byte(i - 1) == ' ') { return .Some(bare_side(git_name(tail(names_part, i)) ?? return .None)) }
+        }
+        return .None
+    }
+    if names_part.len() > 5 {
+        let half = (names_part.len() - 5) / 2
+        let same = cut(names_part, 2, names_part.floor_char_boundary(2 + half))
+        if names_part == "a/$same b/$same" { return .Some(same) }
+    }
+    .Some(tail(names_part, (spot(names_part, " b/") ?? return .None) + 3))
+}
+pub fn patches_by_file(diff: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let lines = diff.split("\n")
+    if !lines.is_empty() && lines[lines.len() - 1].is_empty() { lines.truncate(lines.len() - 1) }
+    let starts: Vec<u64> = []
+    for i in 0..lines.len() { if lines[i].starts_with("diff --git ") { starts.push(i) } }
+    for k in 0..starts.len() {
+        let to = if k + 1 < starts.len() { starts[k + 1] } else { lines.len() }
+        let found: Option<str> = .None
+        let named = false
+        for (marker, prefix) in [("+++ ", "b/"), ("rename to ", ""), ("copy to ", ""), ("--- ", "a/")] {
+            if named { break }
+            for i in starts[k]..to {
+                let line = lines[i].clone()
+                if line.starts_with("@@ ") { break }
+                if !line.starts_with(marker) { continue }
+                if line == "$marker/dev/null" { break }
+                let value = tail(line, marker.len())
+                if spot(value, "\t") is .Some(at_tab) { value = cut(value, 0, at_tab) }
+                named = true
+                found = git_name(value)
+                if found is .Some(x) && !prefix.is_empty() && x.starts_with(prefix) { found = .Some(tail(x, prefix.len())) }
+                break
+            }
+        }
+        if !named { found = header_path(lines[starts[k]]) }
+        let .Some(path) = found else { continue }
+        if path.is_empty() { continue }
+        let text = ""
+        for i in starts[k]..to { text.push(lines[i]); text.push("\n") }
+        out.push((path, text))
+    }
+    out
+}
+pub fn data_url(raw: Vec<u8>) -> str fails { Fail } {
+    if raw.len() > 31457280 { fail err("This file is too large to compare", "file-too-large", 413) }
+    if raw.is_empty() { "" } else { "data:application/octet-stream;base64,${std.enc.base64_str(raw, .Standard)}" }
+}
+pub fn full_text(text: str) -> str fails { Fail } {
+    if text.len() > 5242880 { fail err("This file is too large to show in full", "file-too-large", 413) }
+    text.clone()
+}
+pub fn is_sha(x: str) -> bool { (x.len() == 40 || x.len() == 64) && all_hex(x) }

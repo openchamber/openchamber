@@ -1,0 +1,262 @@
+namespace ocforge
+
+// Requests to Gerrit, as gerrit/client.ts and gerrit/verify.ts make them.
+pub struct GerritApi {
+    pub provider: str
+    pub origin: str
+    pub login: str = ""
+    pub token: str = ""
+}
+pub struct GerritCall {
+    pub method: str = "GET"
+    pub path: str
+    pub query: Vec<(str, str)> = []
+    // None sends no body; Some sends JSON even when the value is JSON null.
+    pub body: Option<std.json.Value> = .None
+    // json or text.
+    pub wants: str = "json"
+}
+pub struct GerritGot {
+    pub value: std.json.Value = .Null
+    pub heard: Heard
+}
+pub struct GerritPage {
+    pub items: Vec<std.json.Value> = []
+    pub more: bool = false
+}
+priv enum Step { Done(GerritGot), Wait, Refused(Fail) }
+
+priv fn strip_xssi(s: str) -> str {
+    if !s.starts_with(")]}'") { return s.clone() }
+    let start = 4u64
+    if spot(s, "\n") is .Some(i) && i >= start { return s[i + 1..].clone() }
+    ""
+}
+priv fn without_space(s: str) -> str {
+    let out = ""
+    for c in s.chars() { if !std.text.is_whitespace(c) { out.push_char(c) } }
+    out
+}
+priv fn gerrit_fail(message: str, status: u16 = 0, kind: str = "provider-error") -> Fail {
+    Fail { message: message.clone(), status, kind: kind.clone() }
+}
+pub fn gerrit_api_of(session: Session) -> GerritApi {
+    GerritApi { provider: session.provider.clone(), origin: session.instance.clone(), login: session.login.clone(), token: session.token.clone() }
+}
+// The URL and headers one request carries; checks that it stays on the instance API.
+priv fn gerrit_ask(api: GerritApi, call: GerritCall) -> Ask fails { Fail } {
+    let base = parse_url(api.origin) ?? fail gerrit_fail("Invalid URL")
+    if base.origin() != api.origin { fail gerrit_fail("Gerrit client needs a normalized instance origin") }
+    let authenticated = !api.login.is_empty() && !api.token.is_empty()
+    let prefix = if authenticated { "/a/" } else { "/" }
+    let root = parse_url("${api.origin}$prefix") ?? fail gerrit_fail("Invalid URL")
+    let path = call.path.clone()
+    while path.starts_with("/") { path = tail(path, 1) }
+    let u = resolve_url(root, path) ?? fail gerrit_fail("Invalid URL")
+    if u.origin() != base.origin() || !u.path.starts_with(prefix) || !authenticated && u.path.starts_with("/a/") {
+        fail gerrit_fail("Gerrit request path leaves the instance API")
+    }
+    let rows: Vec<(str, str)> = []
+    for (key, value) in call.query.clone() { if !value.is_empty() { rows.push((key.clone(), value.clone())) } }
+    let target = u.href()
+    if !rows.is_empty() { target = "$target${if target.contains("?") { "&" } else { "?" }}${query(rows)}" }
+    let headers: Vec<(str, str)> = [("accept", if call.wants == "json" { "application/json" } else { "text/plain" })]
+    if authenticated { headers.push(("authorization", "Basic ${std.enc.base64_str(std.bytes.of_str("${api.login}:${api.token}"), .Standard)}")) }
+    let body: Option<Vec<u8>> = .None
+    if call.body is .Some(value) {
+        body = .Some(std.bytes.of_str(dump(value)))
+        headers.push(("content-type", "application/json"))
+    }
+    Ask { url: target, method: call.method.clone(), headers, body, ms: 15000, redirect: "manual" }
+}
+priv fn gerrit_error_text(body: str) -> str {
+    let value = trim(strip_xssi(body))
+    if !value.starts_with("{") { return value }
+    let parsed = std.json.Value.parse(value.clone()) ?? return value
+    if parsed.is_object() {
+        let error = g(parsed, "error")
+        if is_text(error) && !trim(text(error)).is_empty() { return trim(text(error)) }
+    }
+    value
+}
+priv fn gerrit_refusal(h: Heard) -> Fail {
+    let said = gerrit_error_text(h.text())
+    let message = if units(said) > 500 { "${first_units(said, 500)}…" } else { said.clone() }
+    let words = if message.is_empty() { "Gerrit request failed with status ${h.status}" } else { message }
+    let kind = if h.status == 401 { "invalid-token" } else if h.status == 429 || h.status >= 500 { "temporarily-unavailable" } else { "provider-error" }
+    Fail { message: words, status: h.status, kind }
+}
+priv fn gerrit_step(call: GerritCall, h: Heard, attempt: u64, attempts: u64) -> Step {
+    if !h.error.is_empty() {
+        if h.error == "redirect" { return .Refused(gerrit_fail("Gerrit answered with a redirect; requests stay on the instance", if h.status > 0 { h.status } else { 502 })) }
+        if attempt >= attempts { return .Refused(network_fail(h)) }
+        return .Wait
+    }
+    if h.status >= 300 && h.status < 400 {
+        return .Refused(gerrit_fail("Gerrit answered with a redirect; requests stay on the instance", if h.status == 0 { 502 } else { h.status }))
+    }
+    if h.ok() {
+        if h.status == 204 { return .Done(GerritGot { value: .Null, heard: h.clone() }) }
+        if call.wants == "text" { return .Done(GerritGot { value: .Str(h.text()), heard: h.clone() }) }
+        let stripped = strip_xssi(h.text())
+        if trim(stripped).is_empty() { return .Done(GerritGot { value: .Null, heard: h.clone() }) }
+        let value = std.json.Value.parse(stripped.clone()) ?? return .Refused(gerrit_fail(json_fault(stripped)))
+        .Done(GerritGot { value, heard: h.clone() })
+    } else {
+        if attempt < attempts && (h.status == 429 || h.status == 502) { return .Wait }
+        .Refused(gerrit_refusal(h))
+    }
+}
+pub fn gerrit_call(api: GerritApi, call: GerritCall) -> GerritGot needs { Host } fails { Fail } {
+    let attempts: u64 = if call.method == "GET" { 3 } else { 1 }
+    for attempt in 1..attempts + 1 {
+        let ask = gerrit_ask(api.clone(), call.clone())?
+        let h = Host.send(ask)
+        match gerrit_step(call.clone(), h, attempt, attempts) {
+            .Done(got) => return got,
+            .Refused(why) => fail why,
+            .Wait => { Host.sleep((1u64 << attempt) * 250) },
+        }
+    }
+    fail gerrit_fail("fetch failed", 0, "unreachable")
+}
+// GET requests started together; each keeps its own retries and failure.
+pub fn gerrit_many(api: GerritApi, calls: Vec<GerritCall>) -> Vec<Result<GerritGot, Fail>> needs { Host } {
+    let slots: Vec<Option<Result<GerritGot, Fail>>> = []
+    for _ in 0..calls.len() { slots.push(.None) }
+    let active: Vec<u64> = [i for i in 0..calls.len()]
+    let round = 1u64
+    while round <= 3 && !active.is_empty() {
+        let asks: Vec<Ask> = []
+        let live: Vec<u64> = []
+        for idx in active.clone() {
+            match try gerrit_ask(api.clone(), calls[idx].clone()) {
+                .Ok(ask) => { asks.push(ask); live.push(idx) },
+                .Err(why) => { slots[idx] = .Some(.Err(why)) },
+            }
+        }
+        if !asks.is_empty() {
+            let heard = Host.send_all(asks)
+            let next: Vec<u64> = []
+            for pos in 0..live.len() {
+                let idx = live[pos]
+                let call = calls[idx].clone()
+                let attempts: u64 = if call.method == "GET" { 3 } else { 1 }
+                match gerrit_step(call, heard[pos].clone(), round, attempts) {
+                    .Done(got) => { slots[idx] = .Some(.Ok(got)) },
+                    .Refused(why) => { slots[idx] = .Some(.Err(why)) },
+                    .Wait => { if round < attempts { next.push(idx) } else { slots[idx] = .Some(.Err(gerrit_fail("fetch failed", 0, "unreachable"))) } },
+                }
+            }
+            active = next
+        } else { active = [] }
+        if !active.is_empty() { Host.sleep((1u64 << round) * 250) }
+        round += 1
+    }
+    let out: Vec<Result<GerritGot, Fail>> = []
+    for i in 0..calls.len() {
+        out.push(match slots[i] { .Some(x) => x.clone(), .None => .Err(gerrit_fail("fetch failed", 0, "unreachable")) })
+    }
+    out
+}
+pub fn gerrit_get(api: GerritApi, path: str, query: Vec<(str, str)> = []) -> std.json.Value needs { Host } fails { Fail } {
+    gerrit_call(api, GerritCall { path: path.clone(), query: query.clone() })?.value
+}
+pub fn gerrit_send(api: GerritApi, method: str, path: str, body: std.json.Value = undef()) -> std.json.Value needs { Host } fails { Fail } {
+    let payload = if is_undef(body) || body.is_null() { obj([]) } else { body.clone() }
+    gerrit_call(api, GerritCall { method: method.clone(), path: path.clone(), body: .Some(payload) })?.value
+}
+pub fn gerrit_post(api: GerritApi, path: str, body: std.json.Value = undef()) -> std.json.Value needs { Host } fails { Fail } { gerrit_send(api, "POST", path, body)? }
+pub fn gerrit_put(api: GerritApi, path: str, body: std.json.Value = undef()) -> std.json.Value needs { Host } fails { Fail } { gerrit_send(api, "PUT", path, body)? }
+pub fn gerrit_delete(api: GerritApi, path: str) -> std.json.Value needs { Host } fails { Fail } {
+    gerrit_call(api, GerritCall { method: "DELETE", path: path.clone() })?.value
+}
+pub fn gerrit_text_base64(value: std.json.Value) -> Vec<u8> fails { Fail } {
+    if !value.is_str() { fail gerrit_fail("Gerrit returned an invalid text answer") }
+    let cleaned = without_space(text(value))
+    std.enc.base64_decode_vec(cleaned, .Standard) ?? []
+}
+pub fn gerrit_base64(api: GerritApi, path: str, query: Vec<(str, str)> = []) -> Vec<u8> needs { Host } fails { Fail } {
+    let got = gerrit_call(api, GerritCall { path: path.clone(), query: query.clone(), wants: "text" })?
+    gerrit_text_base64(got.value)?
+}
+pub fn gerrit_page(api: GerritApi, path: str, query: Vec<(str, str)>, start: u64, limit: u64, changes: bool) -> GerritPage needs { Host } fails { Fail } {
+    let rows = query.clone()
+    rows.push(("n", "$limit"))
+    if start > 0 { rows.push(("S", "$start")) }
+    let got = gerrit_call(api, GerritCall { path: path.clone(), query: rows })?
+    if !got.value.is_array() { fail gerrit_fail("Gerrit returned an invalid list") }
+    let items = arr(got.value)
+    let more = if changes {
+        if items.len() > 0 && flag(items[items.len() - 1], "_more_changes") { true } else { false }
+    } else { items.len() >= limit }
+    GerritPage { items, more }
+}
+
+priv fn verify_refusal(code: str, message: str) -> Fail {
+    let body = obj([("error", s(message)), ("code", s(code))])
+    Fail { message: message.clone(), status: 400, body: obj([("status", n(400)), ("body", body)]) }
+}
+pub fn gerrit_verify(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } {
+    if trim(username).is_empty() { fail verify_refusal("GERRIT_USERNAME_REQUIRED", "A Gerrit username is required") }
+    if token.is_empty() { fail verify_refusal("GERRIT_PASSWORD_REQUIRED", "A Gerrit HTTP password is required") }
+    let api = GerritApi { provider: provider.clone(), origin: instance.clone(), login: trim(username), token: token.clone() }
+    let raw = gerrit_get(api, "/accounts/self")?
+    if !raw.is_object() { fail gerrit_fail("Invalid Gerrit account response") }
+    let account = g(raw, "_account_id")
+    let id = int(account) ?? fail gerrit_fail("Invalid Gerrit account response")
+    if id < 0 { fail gerrit_fail("Invalid Gerrit account response") }
+    let named = g(raw, "username")
+    if !is_text(named) || trim(text(named)).is_empty() {
+        fail verify_refusal("GERRIT_ACCOUNT_WITHOUT_USERNAME", "This Gerrit account has no username for Git over HTTP")
+    }
+    let rows: Vec<(str, std.json.Value)> = [("id", account.clone()), ("login", s(trim(text(named))))]
+    let name = g(raw, "name")
+    if is_text(name) && !text(name).is_empty() { rows.push(("name", name.clone())) }
+    let email = g(raw, "email")
+    if is_text(email) && !text(email).is_empty() { rows.push(("email", email.clone())) }
+    let avatars = g(raw, "avatars")
+    if avatars.is_array() {
+        for entry in arr(avatars) {
+            if !entry.is_object() { continue }
+            let url = g(entry, "url")
+            if is_text(url) && !text(url).is_empty() { rows.push(("avatarUrl", url.clone())); break }
+        }
+    }
+    obj(rows)
+}
+priv fn version_pair(version: str) -> Option<(u64, u64)> {
+    let i: u64 = 0
+    if i < version.len() && version.byte(i) == 'v' { i += 1 }
+    let major_start = i
+    while i < version.len() && version.byte(i) >= '0' && version.byte(i) <= '9' { i += 1 }
+    if i == major_start { return .None }
+    let major = std.num.parse_u64(cut(version, major_start, i)) ?? return .None
+    if i >= version.len() || version.byte(i) != '.' { return .None }
+    i += 1
+    let minor_start = i
+    while i < version.len() && version.byte(i) >= '0' && version.byte(i) <= '9' { i += 1 }
+    if i == minor_start { return .None }
+    let minor = std.num.parse_u64(cut(version, minor_start, i)) ?? return .None
+    .Some((major, minor))
+}
+pub fn gerrit_probe(provider: str, instance: str, token: str, username: str) -> Probe needs { Host } fails { Fail } {
+    let anonymous = GerritApi { provider: provider.clone(), origin: instance.clone() }
+    let first = gerrit_get(anonymous, "/config/server/version") catch { Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+        if status != 401 && status != 403 { fail Fail { message, code, status, upstream, kind, extra, body, unapplied } }
+        if username.is_empty() || token.is_empty() { return Probe { version: "", supported: true } }
+        return gerrit_probe_version(provider, instance, token, username)?
+    } }
+    gerrit_probe_answer(first)?
+}
+priv fn gerrit_probe_version(provider: str, instance: str, token: str, username: str) -> Probe needs { Host } fails { Fail } {
+    let api = GerritApi { provider: provider.clone(), origin: instance.clone(), login: username.clone(), token: token.clone() }
+    gerrit_probe_answer(gerrit_get(api, "/config/server/version")?)?
+}
+priv fn gerrit_probe_answer(payload: std.json.Value) -> Probe fails { Fail } {
+    if !is_text(payload) || trim(text(payload)).is_empty() { fail gerrit_fail("The instance did not answer as Gerrit") }
+    let version = text(payload)
+    let parsed = version_pair(version.clone())
+    let supported = if parsed is .Some(pair) { pair.0 > 3 || pair.0 == 3 && pair.1 >= 8 } else { true }
+    Probe { version: version.clone(), supported, message: if supported { "" } else { "Gerrit $version is older than OpenChamber supports (3.8)" } }
+}

@@ -74,6 +74,9 @@ pub fn Journal.new(project: str) -> Journal {
 
 pub fn Journal.encode(j: Journal) -> str { std.json.encode(j) }
 
+// Windows drop a list with a smaller number, so a store without a file counts from now.
+pub fn Journal.begin(mut j: Journal, now: u64) { j.pulls = std.num.max(j.pulls,now) }
+
 pub fn Journal.resume(mut j: Journal, now: u64) -> bool {
     if now > 9007199254740991 { return false }
     j.revision = std.num.max(j.revision,now)

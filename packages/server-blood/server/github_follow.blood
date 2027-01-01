@@ -111,7 +111,7 @@ priv fn hub_publish(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         payload.push("desktopStdoutActive",.Bool(false))
         let frame = "{\"type\":\"openchamber:notification\",\"properties\":${payload.finish().encode()}}"
         pages.with_mutex { mut p =>
-            if !p.admission.closed && p.merge_notices.len() < 64 { p.merge_notices.push((frame.clone(),hidden)) }
+            if !p.admission.closed && p.merge_notices.len() < 64 { p.merge_notices.push(MergeNotice { payload: std.json.Value.parse(frame) ?? std.json.Value.Null, hidden, shown: false }) }
         }
     }
 }

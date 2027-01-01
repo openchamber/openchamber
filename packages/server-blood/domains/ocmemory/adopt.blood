@@ -21,16 +21,21 @@ priv fn move_memory(profile: str, source: str, target: str, now: u64) needs { st
         order(mut all)
         save(memory_path(into), document(render(all, detector()?)))?
     }
+    // Whoever links the state keeps it where it is. The joined file is a new one.
     let place = "${into.dir}/memory-dream.json"
     if load(place)?.is_some() { return }
-    let state = dream(from) ?? return
-    let out = std.json.object()
-    out.push("version", std.json.Value.from_u64(1))
-    for key in ["lastRunAt", "record", "snapshot", "after"] {
-        let bound = state.bound || key == "lastRunAt" || key == "record"
-        out.push(key, if bound { field(state.data, key) } else { .Null })
-    }
-    out.push("memoryFile", .Str(memory_path(into)))
-    save(place, out.finish().encode())?
-    std.sys.Fs.remove(state.file) ?? ()
+    let old = "${from.dir}/memory-dream.json"
+    let .Some(doc) = load(old)? else { return }
+    if !doc.is_object() || doc.get_view("memoryFile") is .Some(v) && !v.is_str() { return }
+    let bound = text(doc, "memoryFile")
+    if if bound.is_empty() { link(old) } else { bound != landing(memory_path(from))? } { return }
+    let record = field(doc, "record")
+    let state = Dream { record: record.clone(), undone: field(record, "undone").as_bool() ?? false }
+    let kept = if moment(field(record, "finishedAt")) == "null" { "null" } else { stored(state) }
+    let snapshot = field(doc, "snapshot")
+    let after = versions(field(doc, "after"))
+    save(place, dream_document(landing(memory_path(into))?, moment(field(doc, "lastRunAt")), kept,
+        if bound.is_empty() || !snapshot.is_array() { "null" } else { snapshot.encode() },
+        if bound.is_empty() { "null" } else { after.encode() }))?
+    if !link(old) { std.sys.Fs.remove(old) ?? () }
 }

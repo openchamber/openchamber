@@ -385,7 +385,9 @@ priv fn model_failure(status: u16, code: str = "", message: str = "") -> (u16,st
 
 priv fn model_overflow(status: u16, error: std.json.Value) -> bool {
     if field_text(error,"reason") == "rate_limit" { return false }
-    if status == 413 || model_limit(error,"status") == 413 { return true }
+    // OpenCode's client declares no 413, so the reason of one never got through.
+    if status == 413 { return false }
+    if model_limit(error,"status") == 413 { return true }
     let message = std.text.ascii_lower_str(field_text(error,"message")).replace("_"," ")
     for deny in ["rate limit","too many requests","max tokens must be less than","please wait"] {
         if message.contains(deny) { return false }
