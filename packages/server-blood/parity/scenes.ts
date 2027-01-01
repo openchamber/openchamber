@@ -210,7 +210,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     writeFileSync(file, bytes ?? (typeof content === 'string' ? content : JSON.stringify(content)), { mode: 0o600 });
   }
   const set = async (core: Core | undefined, world: Scene['world']) => Promise.all([
-    core && fetch(server.stub, { method: 'PUT', body: JSON.stringify(core) }), world && fetch(server.world ?? '', { method: 'PUT', body: JSON.stringify(world) })]);
+    core && fetch(server.stub, { method: 'PUT', body: JSON.stringify(core).replaceAll('<port>', new URL(server.url).port) }), world && fetch(server.world ?? '', { method: 'PUT', body: JSON.stringify(world) })]);
   await set(scene.core ?? {}, scene.world ?? {});
   const heard: Json[] = [];
   const end = new AbortController();
@@ -246,7 +246,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     if (step.both || !step.auth || step.auth === 'owner') headers.cookie = server.cookie;
     if (step.talk) return converse(server, step, headers);
     const init: RequestInit = { method: step.method ?? 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(40_000) };
-    if (step.body !== undefined) { init.body = filled(JSON.stringify(step.body)).replace(/"=(\d+)"/g, '$1').replace('<account>', account).replace(/<key (\d)>/g, (_, at: string) => names[Number(at)] ?? '<unknown>'); headers['content-type'] ??= 'application/json'; }
+    if (step.body !== undefined) { init.body = filled(JSON.stringify(step.body)).replaceAll('<port>', new URL(server.url).port).replace(/"=(\d+)"/g, '$1').replace('<account>', account).replace(/<key (\d)>/g, (_, at: string) => names[Number(at)] ?? '<unknown>'); headers['content-type'] ??= 'application/json'; }
     if (step.raw !== undefined) init.body = step.raw;
     let reply: Json;
     try {

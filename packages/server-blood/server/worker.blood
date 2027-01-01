@@ -222,7 +222,10 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
                 attempts.with { mut registry => oauth_forget(req, mut registry) }
                 return forward(req, meta, config, pages, home)
             }
-            let answer: Option<http.Outcome> = attempts.with { mut registry => oauth(req, config, mut registry, writes) }
+            let answer: Option<http.Outcome> = attempts.with { mut registry =>
+                // The address a sign-in returns to may say localhost, which only a name lookup understands.
+                provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { oauth(req, config, mut registry, writes) }
+            }
             return move answer ?? forward(req, meta, config, pages, home)
         }
         if meta.route_id == 2213 { return provider_disabled(config) }
@@ -263,7 +266,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         if walk_route(meta.route_id) {
             let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
             provide { std.sys.Env.Fixed(move env) } {
-                return .Reply(walk_http(req, meta, config, walks, pending, pages))
+                provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { return .Reply(walk_http(req, meta, config, walks, pending, pages)) }
             }
         }
         if notice_route(meta.route_id) { return .Reply(notice_request(req,meta,config,pages,queue,reports,scm_env)) }
@@ -290,7 +293,9 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             return tunnels.with { mut _guard =>
                 let slot = pages.with_mutex { mut p => std.mem.take(mut p.tunnel) }
                 let .Some(owner) = slot else { return http.Outcome.Reply(problem(503,"Tunnel busy")) }
-                let response = tunnel_request(req,meta,config,home,pages,mut owner)
+                let response = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                    tunnel_request(req,meta,config,home,pages,mut owner)
+                }
                 pages.with_mutex { mut p => p.tunnel = .Some(owner.clone()) }
                 http.Outcome.Reply(move response)
             }
