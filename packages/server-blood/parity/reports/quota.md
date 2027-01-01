@@ -67,13 +67,14 @@ Kept apart from the old server:
 The server used to give every outgoing request `http.LiteralLookup`, which knows addresses only. A place that reached a
 public name without a `http.DnsLookup` of its own failed on a real machine. The stands did not show it where no scene
 went by name. Now the whole server starts with `http.DnsLookup`. It hands an address like 127.0.0.1 back without asking
-anybody, so requests to OpenCode and to peers on this machine go out as before. `scenes/names.ts` plays the repaired
-places in the daily check.
+anybody, so requests to OpenCode and to peers on this machine go out as before. `scenes/names.ts` and
+`scenes/walks.ts` play the repaired places in the daily check.
 
 Broken, now repaired:
 
 | Place | What failed |
 | --- | --- |
+| `walk_forge.blood`, walkthrough of a pull request | its text and its files from the Git host. It also needed a saved binding of the folder and did not know the repository, so it read no pull request at all. Now it reads through `ocforge` like every other request about pull requests (`scenes/walks.ts`, five Git hosts) |
 | `tunnel_registry.blood`, tunnel doctor | the reachability of `api.ngrok.com` and `api.trycloudflare.com`, always "fetch failed" |
 | `oauth.blood`, sign-in callback through a hub | an address that says `localhost` instead of `127.0.0.1` |
 | `scm_pat.blood` and `scm_lifecycle.blood` under `git_https_auth` | checking a login of `gh` or `glab` for clone, fetch and push over HTTPS, for submodules and for extensions that use Git |

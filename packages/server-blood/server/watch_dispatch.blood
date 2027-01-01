@@ -96,11 +96,11 @@ priv fn watch_replay(config: Access, heard: Map<str,u64>, mut told: Vec<str>) ->
     if row.archived { return false }
     if ctx.lead == .Some(true) && config.supervised.is_none() {
         let .Some(active) = dispatch_active(config) else { return false }
-        let working = false
+        let work = config.lead_work
         for entry in lock.file.journal.pending() {
-            if entry.parent == id && (active.get_view(entry.child).is_some() || !entry.saved_turn.is_empty()) { working = true }
+            if entry.parent == id && (active.get_view(entry.child).is_some() || !entry.saved_turn.is_empty()) { if work is .Idle { work = .Busy } }
         }
-        if !dispatch_allowed(config) || (!working && !WatchStore.stopped(ctx)) { return false }
+        if !dispatch_allowed(config) || (!config.lead_unknown && !WatchStore.stopped(ctx,work)) { return false }
     }
     let .Some(batch) = WatchStore.deliveries(ctx) else { return false }
     let alarms = false

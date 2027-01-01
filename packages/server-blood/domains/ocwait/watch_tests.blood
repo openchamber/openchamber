@@ -1,0 +1,38 @@
+namespace ocwait
+
+priv fn read(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+test "a pull request tells what changed since the last read" {
+    let open = read(r#"{"state":"open","headSha":"a","checks":{"state":"pending"},"mergeableState":"clean","activity":1,"title":"T"}"#)
+    let was = pull_snapshot(open)
+    assert was.encode() == r#"{"state":"open","headSha":"a","checks":"pending","merge":"clean","activity":1,"title":"T"}"#
+    assert pull_changes(.Null, was).is_empty() && pull_changes(was, was).is_empty()
+    let next = pull_snapshot(read(r#"{"state":"open","headSha":"b","checks":{"state":"failure"},"mergeableState":"dirty","activity":3}"#))
+    assert pull_changes(was, next) == ["checks-failed", "conflict", "activity"]
+    assert pull_changes(.Null, pull_snapshot(read(r#"{"state":"merged"}"#))) == ["merged"]
+    assert pull_snapshot(read(r#"{"state":"draft"}"#)).is_null()
+}
+
+priv fn gone(time: str) -> std.json.Value { read("{\"latestQueueRemoval\":{\"id\":\"$time\",\"createdAt\":\"2026-01-01T00:00:${time}Z\",\"reason\":\" <b>  tests \"}}") }
+
+test "only a removal from the merge queue after the start wakes" {
+    let start: u64 = 1767225610000
+    let armed = removal_armed(.Null, read(r#"{"latestQueueRemoval":null}"#), start)
+    assert armed.encode() == r#"{"cursor":null}"#
+    let .Some(step) = removal_step(armed, gone("12"), start) else { assert false; return }
+    assert step.removed && step.reason == "b tests"
+    assert removal_step(step.state, gone("12"), start).is_none()
+    assert !(removal_step(armed, gone("08"), start) ?? step).removed
+    // Without a first read the same second could be history.
+    let blind = removal_armed(.Null, read("{}"), start)
+    assert (removal_step(blind, gone("10"), start) ?? step).degraded && (removal_step(blind, gone("11"), start) ?? step).removed
+}
+
+test "the file of watches survives a round trip" {
+    let raw = r#"{"version":1,"revision":7,"watches":[{"sessionID":"ses_1","directory":"/p","url":"https://github.com/o/r/pull/4","item":{"provider":"github","kind":"pull","owner":"o","repo":"r","number":4},"startedAt":5,"baselineAt":4,"last":null,"wake":{"events":["activity"],"messageID":null,"failedChecks":[],"authors":["a","b"]},"queueRemoval":{"cursor":null}},{"sessionID":"x"}]}"#
+    let .Some((rows, revision)) = watched_read(raw) else { assert false; return }
+    assert rows.len() == 1 && revision == 7 && rows[0].status() == "waking"
+    assert (watched_read(watched_text(rows, 8)) ?? ([], 0)).1 == 8
+    assert (field(rows[0].message("msg_1"), "description")) == .Str("Pull request #4: someone commented or reviewed (a, b)")
+    assert watched_read("[]").is_none()
+}

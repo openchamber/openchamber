@@ -245,7 +245,8 @@ priv fn review_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         }
     }
     if (try db.transaction { tx => try oclead.review_toggle(tx,owner,enabled,machine_time()) }).is_err() { return false }
-    // The clock reads its plan anew and asks for a review that is due.
+    // The clock may have read its plan before this was written.
+    if enabled && (oclead.review_in(db,owner,0) ?? 1) == 0 && pages.with_mutex({ mut p => p.lead_time.running(owner) }) { review_want(pages,owner) }
     lead_changed(queue,owner)
     true
 }

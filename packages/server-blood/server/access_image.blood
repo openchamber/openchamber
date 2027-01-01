@@ -38,8 +38,11 @@ priv struct Access {
     // The session the user hands to a lead right now.
     handing: str = "",
     lead_private: bool = false,
-    // Agents of the lead in question with work in the background, and since when.
+    // Who of the team of the lead in question works and since when, `job:<chat>` for its background commands.
     lead_jobs: Map<str, u64> = Map.new(),
+    // What runs for the lead besides its squads, or that nobody knows yet.
+    lead_work: ocwatch.WorkState = .Idle,
+    lead_unknown: bool = false,
     move_session: str = "",
     fork_root: Profile = Profile {},
     session_work_root: Profile = Profile {},
@@ -244,7 +247,7 @@ priv fn lan_key(fields: http.ClientHeaders, config: Access) -> bool needs { occr
     auth.starts_with("Bearer oc_client_") && !auth.starts_with("Bearer oc_client_desktop_") && !authorized(fields, config.token)
 }
 
-priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool needs { occrypt.Crypto, std.sys.Fs } {
+priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str, near: bool = false) -> bool needs { occrypt.Crypto, std.sys.Fs } {
     let proxy_origin = pinned_proxy_origin(fields, config)
     let proxy = !proxy_origin.is_empty()
     if proxy && route == 33 && fields.get("origin") != .Some(proxy_origin.clone()) { return false }
@@ -294,8 +297,8 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
     }
     // Git's helper and the plugins of this computer's OpenCode bring their own secrets. Their addresses ask for the same machine themselves.
     let helper = route == 404 || (config.limit_token.len() >= 32 && authorized(fields, config.limit_token))
-    if !relay && !helper && (!config.foreground_host.is_empty() || (config.desktop_lan && desktop_address(host))) &&
-        (!lan_key(fields, config) || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597) { return false }
+    if !relay && !helper && (network_bound(config) || (config.desktop_lan && desktop_address(host))) &&
+        (!(lan_key(fields, config) || (near && !sc_forwarded(fields))) || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597) { return false }
     // A preview page is sandboxed and has no origin. The grant in its address decides.
     if route == 1783 { return true }
     // Origin rules for WebSocket upgrades and writes live in admission.
@@ -362,7 +365,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     let .Some(fields) = request_headers(req) else { return .Reply(problem(400, "Invalid headers")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let upgrade = fields.get("upgrade").is_some() || fields.get("sec-websocket-key").is_some()
-    if !local(fields, config, req.route_id, path) {
+    if !local(fields, config, req.route_id, path, scope_state.near) {
         let host = fields.get("host") ?? ""
         if config.ui_password.is_empty() && !relay_proved(fields,config) && !sc_rebind_safe(host, config.lan_host) {
             let refusal = sc_host_refusal(host)
@@ -463,6 +466,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
     if disabled_account(path,config) is .Some(answer) {
         // The sign-in page asks some of these. The ones about machines want to know the caller first.
+        if std.text.ascii_lower_str(path).starts_with("/api/openchamber-account") &&
+            forward_admission(req,fields,config,session) is .Reply(refusal) && refusal.status == 401 { return .Reply(problem(401, "Authentication required")) }
         if std.text.ascii_lower_str(path).starts_with("/api/openchamber/node") && node_admission(req,fields,config,session) is .Reply(refusal) && refusal.status == 401 { return .Reply(refusal) }
         return .Reply(answer)
     }
@@ -778,7 +783,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) }
     }
     // Scheduled tasks ask only for a sign-in. Their handlers answer the rest.
-    if task_route(req.route_id) || (req.route_id == 310 || req.route_id == 311) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
+    if task_route(req.route_id) || (req.route_id == 310 || req.route_id == 311 || pull_watch_route(req.route_id)) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
     if local_timer_route(req.route_id) {
         if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id)))) || config.supervised.is_some() ||
             !config.satellite.is_empty() || !config.move_session.is_empty() {

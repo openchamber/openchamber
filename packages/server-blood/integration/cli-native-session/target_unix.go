@@ -5,8 +5,11 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,30 +62,57 @@ func owners(ctx context.Context, port int) ([]owner, error) {
 	return live, nil
 }
 
-// Linux OFF binds IPv4 loopback. Match the accepted half of this exact
-// connection to a descriptor of the registered process before HTTP writes.
+// Match the accepted half of this exact connection to a descriptor of the
+// registered process before HTTP writes. A server on :: has its IPv4
+// connections in the IPv6 table.
 func (o owner) accepted(ctx context.Context, clientPort int) bool {
 	if runtime.GOOS == "darwin" {
 		cmd := lifecycle(ctx, "--session-accepted", strconv.Itoa(o.PID), strconv.Itoa(o.Port), strconv.Itoa(clientPort))
 		return cmd != nil && cmd.Run() == nil
 	}
-	table, err := os.Open("/proc/net/tcp")
+	for _, path := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		if socket := acceptedSocket(path, net.ParseIP(o.address()), o.Port, clientPort); socket != "" {
+			return holdsSocket(o.PID, socket) || o.npmServerHolds(socket)
+		}
+	}
+	return false
+}
+
+func acceptedSocket(path string, address net.IP, serverPort, clientPort int) string {
+	table, err := os.Open(path)
 	if err != nil {
-		return false
+		return ""
 	}
 	defer table.Close()
-	server := fmt.Sprintf("0100007F:%04X", o.Port)
-	client := fmt.Sprintf("0100007F:%04X", clientPort)
 	rows := bufio.NewScanner(table)
 	for rows.Scan() {
 		fields := strings.Fields(rows.Text())
-		if len(fields) < 10 || fields[1] != server || fields[2] != client || fields[3] != "01" || fields[9] == "0" {
+		if len(fields) < 10 || fields[3] != "01" || fields[9] == "0" {
 			continue
 		}
-		socket := "socket:[" + fields[9] + "]"
-		return holdsSocket(o.PID, socket) || o.npmServerHolds(socket)
+		// A connection to an own address starts from the same one, to any 127.x from 127.0.0.1.
+		if tableEnd(fields[1], address, serverPort) && (tableEnd(fields[2], address, clientPort) ||
+			address.IsLoopback() && tableEnd(fields[2], net.IPv4(127, 0, 0, 1), clientPort)) {
+			return "socket:[" + fields[9] + "]"
+		}
 	}
-	return false
+	return ""
+}
+
+// The kernel prints each 32-bit word of an address in the order of the machine.
+func tableEnd(field string, address net.IP, port int) bool {
+	raw, number, ok := strings.Cut(field, ":")
+	if !ok || number != fmt.Sprintf("%04X", port) {
+		return false
+	}
+	words, err := hex.DecodeString(raw)
+	if err != nil || len(words) != net.IPv4len && len(words) != net.IPv6len {
+		return false
+	}
+	for i := 0; i < len(words); i += 4 {
+		binary.NativeEndian.PutUint32(words[i:], binary.BigEndian.Uint32(words[i:]))
+	}
+	return address.Equal(net.IP(words))
 }
 
 func holdsSocket(pid int, socket string) bool {

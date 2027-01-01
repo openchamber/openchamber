@@ -12,36 +12,7 @@ priv struct Pull {
     activity: Option<u64> = .None,
 }
 
-pub fn Journal.keep_pulls(mut j: Journal) {
-    let rest: Vec<Wait> = []
-    for w in j.entries { if w.source == "pr" { rest.push(w.clone()) } }
-    j.entries = move rest
-}
-
-// The host decides which watches a caller may see and names them by token.
-pub fn Journal.only_pulls(j: Journal, tokens: Vec<str>) -> Journal {
-    let out = j.clone()
-    out.entries = j.entries.filter { w => w.source == "pr" && tokens.contains(w.token) }
-    out
-}
-
-pub fn Journal.drop_pulls(mut j: Journal, tokens: Vec<str>) {
-    j.entries = j.entries.filter { w => w.source != "pr" || !tokens.contains(w.token) }
-    j.pulls += 1
-}
-
-// Ties a watch that has no owner yet to the one its reads now belong to.
-pub fn Journal.pin_pull(mut j: Journal, token: str, owner: str) {
-    for w in mut j.entries { if w.source == "pr" && w.token == token { w.pull_owner = owner.clone() } }
-}
-
 priv fn bad_url() -> ocdispatch.Reply { error(400,"url must be the address of a GitHub pull request or a GitLab merge request") }
-
-// The answer for a chat without watches.
-pub fn pull_stopped_none(input: std.json.Value) -> (u16, str) {
-    if input.get_view("url").is_some() && parse_url((input.get("url") ?? .Null).as_str() ?? "").is_none() { return (400, bad_url().json) }
-    (200, "{\"watching\":[],\"stopped\":false}")
-}
 
 priv fn parse_url(url: str) -> Option<Pull> {
     let prefix: u64 = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { return .None }
@@ -150,7 +121,7 @@ priv fn start_pull(mut j: Journal, mut w: Wait, a: std.json.Value, input: std.js
     let _ = queue_update(mut w,c.baseline,true)
     retained.push(w.clone())
     j.entries = move retained
-    j.pulls = std.num.max(j.pulls,w.started) + 1
+    j.pulls += 1
     let next = "A message arrives in this session when a check fails, every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or the pull request is merged or closed. One also arrives, ending the wait, when OpenChamber could not read the pull request for 30 minutes."
     ok("{\"watching\":${view_wait(w,true)},\"next\":${q(next)}}")
 }

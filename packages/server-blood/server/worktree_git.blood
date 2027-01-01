@@ -24,7 +24,7 @@ priv fn worktree_git_route(id: u32) -> bool { id == 278 || id == 279 || (id >= 2
 
 priv fn tree_fault(message: str, code: str = "") -> TreeFault { TreeFault { message: message.clone(), code: code.clone() } }
 
-priv fn tree_home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "" }
+priv fn tree_home() -> str needs { std.sys.Env } { host_home() }
 
 priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "", seconds: u64 = 600, whole: Option<Vec<str>> = .None) -> GitRan
     needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
@@ -46,7 +46,7 @@ priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "
     cmd.env = .Some(env)
     let options = std.sys.SpawnOptions.piped()
     options.own_group = true
-    let child = std.sys.spawn_io(cmd, options) ?? return failed
+    let child = std.sys.spawn_io(host_ready(cmd), options) ?? return failed
     defer std.sys.IoChild.abort(move child)
     if !input.is_empty() { let _ = try child.write_all(input) }
     child.close_stdin()
@@ -100,17 +100,15 @@ priv fn tree_dir(path: str) -> bool needs { std.sys.Fs } {
     info.kind is .Dir
 }
 
-priv fn tree_real(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(path) ?? std.path.normalize(path) }
+priv fn tree_real(path: str) -> str needs { std.sys.Fs } { ocdirlock.wire(std.sys.Fs.resolve(path) ?? std.path.normalize(path)) }
 
 priv fn tree_from(base: str, path: str) -> str {
-    std.path.normalize(if path.starts_with("/") { path.clone() } else { "$base/$path" })
+    std.path.normalize(if ocdirlock.rooted(path) { path.clone() } else { "$base/$path" })
 }
 
 priv fn tree_target(raw: str) -> str needs { std.sys.Fs, std.sys.Env } {
     let path = raw.trim()
-    if path == "~" { return tree_home() }
-    if path.starts_with("~/") { return tree_from(tree_home(), path[2..path.len()].clone()) }
-    write_dir_target(path)
+    write_dir_target(path, if path.starts_with("~") { tree_home() } else { "" })
 }
 
 priv fn tree_common_dir(directory: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {

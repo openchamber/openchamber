@@ -413,3 +413,29 @@ test "a report after an unanswered turn belongs to the turn that made it" {
     live.late_report(rows)
     assert((live.report.get("afterIdleId") ?? .Null).as_str() == .Some("two"))
 }
+
+test "an archived chat tells every answer, also of a turn without an end" {
+    let rows = std.json.Value.parse(r#"[{"type":"assistant","content":[{"type":"text","text":"Third"}]},{"type":"user","id":"m3"},{"type":"idle","id":"b","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"Second"}]},{"type":"idle","id":"a","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"First"}]},{"type":"idle","id":"zero","outcome":"succeeded"}]"#)?
+    let journal = Journal { entries:[Entry { parent:"p",child:"c",cursor:"zero",follow:true,standing:.Some(new_standing()) }],revision:1 }
+    let live = Live { child:"c",parent:"p",owner:"p",allowed:true,idle:true,previous:"zero",turn:"",outcome:"",answer:"",message:"msg_a",
+        report:std.json.Value.parse(r#"{"state":"done","afterIdleId":"a","summary":"Built"}"#)? }
+    assert live.read(rows,true)
+    live.read_all(rows)
+    assert live.turn == "b" && live.before == ["First"] && live.previous == "zero"
+    let whole = journal.clone()
+    let post = whole.finish(live,false) ?? fail std.NotFound {}
+    let text = text(std.json.Value.parse(post.json)?,"text")
+    assert text.contains("First") && text.contains("Second") && text.contains("Status: done")
+    assert unended(rows) && !journal.gives_up("p","c",1000) && !journal.gives_up("p","c",300999) && journal.gives_up("p","c",301000)
+    live.cut_off(rows,true)
+    assert live.before == ["First","Second"] && live.answer == "Third" && live.outcome == "interrupted"
+    assert Journal.decode(whole.encode()).is_some()
+    // A chat that is gone still tells the answer held for it.
+    let state = new_standing()
+    state.held = .Some(5)
+    state.kept = ["Held answer"]
+    let gone = Journal { entries:[Entry { parent:"p",child:"c",cursor:"zero",follow:true,standing:.Some(state) }],revision:1 }
+    let last = Live { child:"c",parent:"p",owner:"p",allowed:true,idle:true,previous:"zero",turn:"",outcome:"",answer:"",message:"msg_b" }
+    assert (gone.finish(last,true) ?? fail std.NotFound {}).json.contains("Held answer")
+    assert Journal.decode(gone.encode()).is_some()
+}

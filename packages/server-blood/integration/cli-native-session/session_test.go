@@ -121,29 +121,33 @@ func TestForkWaitStaysWithTheAssignedPrompt(t *testing.T) {
 }
 
 func TestOwnerMatchesTheAcceptedConnection(t *testing.T) {
-	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	addr := listener.Addr().(*net.TCPAddr)
-	client, err := net.DialTCP("tcp4", nil, addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	conn, err := listener.AcceptTCP()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	o := owner{Port: addr.Port, PID: os.Getpid()}
-	port := client.LocalAddr().(*net.TCPAddr).Port
-	if !o.accepted(t.Context(), port) || o.accepted(t.Context(), addr.Port) {
-		t.Fatal("expected only the registered connection")
-	}
-	o.PID = os.Getppid()
-	if o.accepted(t.Context(), port) {
-		t.Fatal("the parent process does not own the accepted socket")
+	// The address the server listens on, and the one its commands dial.
+	for bound, dialed := range map[string]string{"127.0.0.1": "", "0.0.0.0": "127.0.0.1", "::": "127.0.0.1", "::1": "::1"} {
+		t.Run(bound, func(t *testing.T) {
+			listener, err := net.Listen("tcp", net.JoinHostPort(bound, "0"))
+			if err != nil {
+				t.Skip(err)
+			}
+			defer listener.Close()
+			o := owner{Port: listener.Addr().(*net.TCPAddr).Port, PID: os.Getpid(), Address: dialed}
+			client, err := net.Dial("tcp", net.JoinHostPort(o.address(), strconv.Itoa(o.Port)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			conn, err := listener.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			port := client.LocalAddr().(*net.TCPAddr).Port
+			if !o.accepted(t.Context(), port) || o.accepted(t.Context(), o.Port) {
+				t.Fatal("expected only the registered connection")
+			}
+			o.PID = os.Getppid()
+			if o.accepted(t.Context(), port) {
+				t.Fatal("the parent process does not own the accepted socket")
+			}
+		})
 	}
 }

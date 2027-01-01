@@ -252,8 +252,13 @@ async function exercise(previousToken, enterprise = false, identityOnly) {
       headers: { ...(auth && { authorization: `Bearer ${auth}` }), 'content-type': 'application/json' },
       method, body, redirect: 'error', signal: AbortSignal.timeout(path === '/api/config/reload' ? 45000 : 10000),
     });
-    const health = await (await request('/health')).json();
+    let health = await (await request('/health')).json();
     assert.match(health.runtime, /^(desktop|web)$/);
+    // OpenCode starts after the server already takes requests.
+    for (let i = 0; i < 300 && !health.isOpenCodeReady; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      health = await (await request('/health')).json();
+    }
     assert.equal(health.isOpenCodeReady, true);
     const first = descendants(child.pid);
     tree = first.pids;

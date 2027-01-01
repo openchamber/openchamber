@@ -277,6 +277,15 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
       active = true;
       disconnect = config.connectDesktop?.(desktopCallbacks(options, () => active));
       deadline.signal.throwIfAborted();
+      // The server takes requests before its OpenCode is up, and OpenCode can restart later.
+      const follow = () => {
+        setTimeout(async () => {
+          if (!active) return;
+          try { health = await readHealth(); } catch { /* the next look may succeed */ }
+          follow();
+        }, health.isOpenCodeReady ? 5000 : 250).unref();
+      };
+      if (socketPath) follow();
       const handle = {
         nativeVoice: config.nativeVoice === true,
         pid: child.pid, closed, stop, getPort: () => assigned,

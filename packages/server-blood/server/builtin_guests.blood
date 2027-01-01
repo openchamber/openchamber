@@ -48,14 +48,8 @@ priv fn builtin_admit(req: http.Request, fields: http.ClientHeaders, valid: bool
     .Proceed
 }
 
-// Darwin's loader may return the spelling used at launch, including links.
 priv fn builtin_exe() -> Option<str> needs { std.sys.Fs, std.os.Libc } {
-    if std.os.target() is .MacOs {
-        let path = std.os.self_path() ?? return .None
-        return .Some(std.sys.Fs.resolve(path) ?? return .None)
-    }
-    if !(std.os.target() is .Windows) { return .Some(std.sys.Fs.resolve("/proc/self/exe") ?? return .None) }
-    let path = ocdirlock.windows_path(std.os.self_path() ?? return .None)
+    let path = ocdirlock.program()
     if path.is_empty() { .None } else { .Some(path) }
 }
 

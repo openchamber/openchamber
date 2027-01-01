@@ -81,3 +81,7 @@ test "saved accounts keep the file shape of the old server" {
         assert (Host.load(GITHUB_FILE)? ?? "").starts_with("{\n  \"version\": 2,\n  \"activeCredentialId\"")
     }
 }
+test "a clock set back and an endless sign-in stay numbers" {
+    assert since(5, 9) == 0 && since(9, 5) == 4
+    assert millis(-1.0) == 0 && millis(1.5) == 1500 && millis(1.0e300) == 31536000000000
+}

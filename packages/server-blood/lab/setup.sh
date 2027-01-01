@@ -77,7 +77,7 @@ export PATH="$bun:/usr/local/go/bin:$PATH"
 kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-x64-v4}
 if [[ ! -s $kit/SHA256SUMS ]]; then
   part=$work/kit voice=$work/voice es=espeak-ng-ed530aa113046142eb5115cf2fc9157854d0ffe1
-  mkdir -p "$part/blood" "$part/sysroot" "$voice/phon" "$voice/sherpa/sherpa-onnx/c-api" "$work/transcribe"
+  mkdir -p "$part/blood" "$part/sysroot" "$voice/phon" "$voice/sherpa/sherpa-onnx/c-api"
   # The compiler checks each package against the hash in package.lock.
   (cd "$repo/packages/server-blood" && HOME=$work/home XDG_CACHE_HOME=$work/cache "$blood/blood" pkg fetch)
   mkdir "$part/blood/pkgs"
@@ -85,16 +85,13 @@ if [[ ! -s $kit/SHA256SUMS ]]; then
   bash "$repo/packages/server-blood/distribution/awslc.sh" "$part/blood/pkgs" linux-x64
   get deb
   for file in "$work"/deb.*; do dpkg-deb -x "$file" "$part/sysroot"; done
-  for name in espeak piper header sherpa transcribe; do get "$name"; done
+  for name in espeak piper header sherpa; do get "$name"; done
   tar -xzf "$work/espeak.0" -C "$voice" "$es/src"
   tar -xzf "$work/piper.0" --strip-components=1 -C "$voice/phon"
   mv "$voice/phon/swift-api-examples/espeak-ng-data" "$voice/"
   cp "$work/header.0" "$voice/sherpa/sherpa-onnx/c-api/c-api.h"
   tar -xzf "$work/sherpa.0" --strip-components=1 -C "$voice" package/{libonnxruntime,libsherpa-onnx-c-api}.so
   bash "$repo/packages/server-blood/distribution/prepare-voice.sh" "$voice" "$part/sdk"
-  tar -xzf "$work/transcribe.0" --strip-components=1 -C "$work/transcribe"
-  NIX_BUILD_CORES=$(nproc) bash "$repo/packages/server-blood/distribution/prepare-transcribe.sh" "$work/transcribe" "$work/decoder"
-  cp -R "$work/decoder/." "$part/sdk/"
   mv "$voice" "$part/voice"
   (cd "$part" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > "$work/sums" && mv "$work/sums" SHA256SUMS)
   mkdir -p "$(dirname "$kit")"

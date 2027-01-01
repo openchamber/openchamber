@@ -22,6 +22,7 @@ priv extern service Linux {
     fn select() -> i32 = "npmio_select"
     fn start(pkg:[u8], version:[u8], port:u64, mode:i32) -> u64 = "npmio_start"
     fn probe(port:u64, mut out:[u8]) -> u64 = "npmio_probe"
+    fn address(mut out:[u8]) -> u64 = "npmio_address"
     fn stop() -> i32 = "npmio_stop"
     fn next(mut out:[u8]) -> u64 = "npmio_next"
     fn answer(accept:i32) -> i32 = "npmio_answer"
@@ -51,6 +52,13 @@ priv fn canonical(path:str) -> str needs { Linux } {
     let buf = std.bytes.Bytes.zeroed(4096)
     let n = Linux.canonical(path,mut buf.slice_mut(0,4096))
     std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? ""
+}
+
+// Names the server's own address, so the log of a service shows where to open it.
+priv fn say_listening(port:u64) needs { Linux, std.sys.Stdio } {
+    let buf = std.bytes.Bytes.zeroed(280)
+    let n = Linux.address(mut buf.slice_mut(0,280))
+    std.sys.Stdio.eprintln("Listening on http://${std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? "127.0.0.1"}:$port")
 }
 
 priv fn digits(s:str) -> bool {
@@ -183,7 +191,7 @@ priv fn run() -> u8 needs { Linux, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     o.port = launch(o,o.prefix,o.version)
     if o.port == 0 { return 1 }
     defer { Linux.stop() }
-    std.sys.Stdio.eprintln("Listening on http://127.0.0.1:${o.port}")
+    say_listening(o.port)
     let buf = std.bytes.Bytes.zeroed(128)
     while Linux.live() == 1 {
         let n = Linux.next(mut buf.slice_mut(0,128))

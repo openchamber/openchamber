@@ -26,7 +26,7 @@ priv fn agent_callback_routes(mut b: http.RouterBuilder) fails { http.RouteConfl
 priv fn agent_signed(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { occrypt.Crypto } {
     if config.limit_token.len() < 32 { return false }
     let near = if config.embedded_dir.is_empty() {
-        pages.with_mutex({ mut p => peer_of(p.peers, meta.conn_id) }) is .Some(ip) && loopback_ip(ip)
+        helper_peer(config, route_peer(pages, meta.conn_id))
     } else { req.header("x-openchamber-embedded-network").is_none() }
     if !near { return false }
     let sent = req.header("authorization") ?? return false
@@ -105,7 +105,7 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
             scoped.lead_private = true
             scoped.watch_owner = call.session.clone()
             scoped.session_work_root = config.automation_root.clone()
-            return provide { LivePullForge } { call_reply(dispatch_finish(call, waits_tool(scoped, call, pages, queue, timer_project(scoped) ?? ""))) }
+            return provide { LivePullReader } { call_reply(dispatch_finish(call, waits_tool(scoped, call, queue))) }
         }
         let fence = field_text(body, "poolFence")
         call_reply(if call.action.starts_with("workflow.") { local_workflow(scoped, call, pages) }

@@ -36,6 +36,8 @@ priv struct ScopeState {
     tunnel_until: u64 = 0,
     // Socket peer as an IPv4 number, when the server recorded it.
     peer: Option<u32> = .None,
+    // The caller is this computer, at loopback or the one address the server listens on.
+    near: bool = false,
     account_ready: bool = false,
 }
 
@@ -706,11 +708,6 @@ priv fn sc_rate_limit_key(fields: http.ClientHeaders, peer: str, relayed: bool, 
         client = "$hop"
     }
     client.clone()
-}
-
-priv fn sc_peer_text(peer: Option<u32>) -> str {
-    let .Some(ip) = peer else { return "" }
-    "${ip >> 24}.${(ip >> 16) & 255}.${(ip >> 8) & 255}.${ip & 255}"
 }
 
 // ---- Tunnel request scope -----------------------------------------------

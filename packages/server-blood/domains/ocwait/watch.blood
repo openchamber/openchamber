@@ -1,0 +1,258 @@
+namespace ocwait
+
+// Pull requests that chats wait on, as pr-watch/runtime.ts kept them in
+// `pr-watch.json`. One watch ends with one wake.
+
+pub struct PullWake {
+    pub events: Vec<str>
+    // The id of the message, once it was chosen.
+    pub message: str = ""
+    pub failed: Vec<str> = []
+    pub authors: Vec<str> = []
+    pub reason: str = ""
+    pub not_before: u64 = 0
+}
+
+pub struct Watched {
+    pub session: str
+    pub directory: str
+    pub url: str
+    pub item: std.json.Value
+    pub started: u64
+    pub baseline: u64 = 0
+    // What was last read, in the order of the file.
+    pub last: std.json.Value = .Null
+    // The last removal from the merge queue that is known, and since when none is.
+    pub removal: std.json.Value = .Null
+    pub wake: Option<PullWake> = .None
+    // Not written to the file.
+    pub key: str = ""
+    pub serial: u64 = 0
+    pub applied: u64 = 0
+    pub read_at: u64 = 0
+    pub rotated: bool = false
+    pub enriching: bool = false
+}
+
+pub const PULL_UNREADABLE_MS: u64 = 1800000
+
+priv fn verdict(v: std.json.Value) -> bool { ["success", "failure", "pending", "unknown"].any { x => v == .Str(x.clone()) } }
+
+/// What one read of a pull request says. Null when it is not a readable state.
+pub fn pull_snapshot(state: std.json.Value) -> std.json.Value {
+    let phase = field(state, "state").as_str() ?? return .Null
+    if phase != "open" && phase != "closed" && phase != "merged" { return .Null }
+    for key in ["title", "headSha", "head", "headRepository"] { if state.get_view(key) is .Some(v) && !(v is .Str(_)) { return .Null } }
+    let merge = field(state, "mergeableState")
+    if !merge.is_null() && !(merge is .Str(_)) { return .Null }
+    let checks = field(state, "checks")
+    if !checks.is_null() {
+        checks = field(checks, "state")
+        if !verdict(checks) { return .Null }
+    }
+    if state.get_view("activity").is_some() && num(state, "activity").is_none() { return .Null }
+    octasks.fields([("state", .Str(phase)), ("headSha", field(state, "headSha")), ("checks", checks), ("merge", merge),
+        ("activity", field(state, "activity")), ("title", .Str(field(state, "title").as_str() ?? ""))])
+}
+
+priv fn stored_snapshot(v: std.json.Value) -> bool {
+    if v.is_null() { return true }
+    for key in ["headSha", "checks", "merge", "activity"] { if v.get_view(key).is_none() { return false } }
+    let phase = field(v, "state").as_str() ?? return false
+    let checks = field(v, "checks")
+    (phase == "open" || phase == "closed" || phase == "merged") && field(v, "title") is .Str(_) &&
+        (field(v, "headSha").is_null() || field(v, "headSha") is .Str(_)) && (field(v, "merge").is_null() || field(v, "merge") is .Str(_)) &&
+        (checks.is_null() || verdict(checks)) &&
+        (field(v, "activity").is_null() || num(v, "activity").is_some())
+}
+
+pub fn pull_changes(before: std.json.Value, next: std.json.Value) -> Vec<str> {
+    let phase = field(next, "state").as_str() ?? return []
+    if phase != "open" { return [phase] }
+    if before.is_null() { return [] }
+    let out: Vec<str> = []
+    let (was, now) = (field(before, "headSha").as_str() ?? "", field(next, "headSha").as_str() ?? "")
+    let moved = !was.is_empty() && !now.is_empty() && was != now
+    for (state, event) in [("failure", "checks-failed"), ("success", "checks-passed")] {
+        if field(next, "checks").as_str() == .Some(state.clone()) && (field(before, "checks").as_str() != .Some(state.clone()) || moved) { out.push(event.clone()) }
+    }
+    for (state, event) in [("dirty", "conflict"), ("behind", "behind")] {
+        if field(next, "merge").as_str() == .Some(state.clone()) && field(before, "merge").as_str() != .Some(state.clone()) { out.push(event.clone()) }
+    }
+    if num(next, "activity") is .Some(n) && num(before, "activity") is .Some(m) && n > m { out.push("activity") }
+    out
+}
+
+// The merge queue.
+
+priv fn cursor_fits(v: std.json.Value) -> bool { text(v, "id") != "" && timestamp(v).is_some() }
+
+// None when the read says nothing about it, null when nothing was ever removed.
+priv fn removal_seen(state: std.json.Value) -> Option<std.json.Value> {
+    let v = state.get("latestQueueRemoval") ?? return .None
+    if v.is_null() || cursor_fits(v) { .Some(v) } else { .None }
+}
+
+priv fn cursor_next(previous: Option<std.json.Value>, seen: Option<std.json.Value>) -> Option<std.json.Value> {
+    let .Some(now) = seen else { return previous.clone() }
+    if now.is_null() { return .Some(if previous is .Some(old) { old.clone() } else { .Null }) }
+    if previous is .Some(old) && !old.is_null() &&
+        (field(old, "id") == field(now, "id") || (timestamp(now) ?? 0) < (timestamp(old) ?? 0)) { return .Some(old.clone()) }
+    .Some(octasks.fields([("id", field(now, "id")), ("createdAt", field(now, "createdAt"))]))
+}
+
+priv fn removal_state(cursor: Option<std.json.Value>, since: Option<u64>) -> std.json.Value {
+    let out: Vec<(str, std.json.Value)> = []
+    if cursor is .Some(c) { out.push(("cursor", c.clone())) }
+    if since is .Some(n) { out.push(("since", .from_u64(n))) }
+    octasks.fields(out)
+}
+
+pub fn removal_armed(previous: std.json.Value, state: std.json.Value, armed: u64) -> std.json.Value {
+    let cursor = cursor_next(cursor_of(previous), removal_seen(state))
+    removal_state(cursor, if cursor.is_none() { .Some(armed) } else { .None })
+}
+
+priv fn cursor_of(v: std.json.Value) -> Option<std.json.Value> { if v.get_view("cursor").is_none() { .None } else { .Some(field(v, "cursor")) } }
+
+pub struct RemovalStep { pub state: std.json.Value, pub removed: bool = false, pub degraded: bool = false, pub reason: str = "" }
+
+pub fn removal_step(previous: std.json.Value, state: std.json.Value, armed: u64) -> Option<RemovalStep> {
+    let seen = removal_seen(state)?
+    let old = cursor_of(previous)
+    let kept = num(previous, "since")
+    let since = kept ?? (if old.is_none() { armed } else { 0 })
+    let blind = kept.is_some() || old.is_none()
+    let cursor = cursor_next(old, .Some(seen.clone()))
+    if cursor == old && kept.is_none() { return .None }
+    let out = RemovalStep { state: removal_state(cursor, .None) }
+    let now = cursor ?? .Null
+    if now.is_null() || cursor == old { return .Some(out) }
+    let at = timestamp(now) ?? 0
+    if at + 1000 <= armed { return .Some(out) }
+    out.removed = !blind || at > since
+    out.degraded = !out.removed
+    if out.removed { out.reason = clean_name(field(seen, "reason").as_str() ?? "", true) }
+    .Some(out)
+}
+
+// What people and agents see.
+
+pub fn Watched.number(w: Watched) -> u64 { num(w.item, "number") ?? 0 }
+pub fn Watched.title(w: Watched) -> str { field(w.last, "title").as_str() ?? "" }
+
+pub fn Watched.status(w: Watched) -> str {
+    if w.wake.is_some() { return "waking" }
+    if w.last.is_null() { return "unknown" }
+    match field(w.last, "checks").as_str() ?? "" { "pending" => "pending", "success" => "passed", "failure" => "failed", _ => "open" }
+}
+
+pub fn Watched.shown(w: Watched) -> std.json.Value {
+    octasks.fields([("sessionID", .Str(w.session.clone())), ("directory", .Str(w.directory.clone())), ("url", .Str(w.url.clone())),
+        ("number", .from_u64(w.number())), ("title", .Str(w.title())), ("status", .Str(w.status())), ("startedAt", .from_u64(w.started))])
+}
+
+pub fn Watched.label(w: Watched) -> str { if w.title().is_empty() { "#${w.number()}" } else { "#${w.number()} ${w.title()}" } }
+
+pub fn Watched.waiting(w: Watched) -> std.json.Value {
+    octasks.fields([("waitId", .Str(w.url.clone())), ("sessionID", .Str(w.session.clone())), ("directory", .Str(w.directory.clone())), ("source", .Str("pr")),
+        ("extension", .Str("OpenChamber")), ("title", .Str(w.label())), ("label", .Str(w.status())), ("args", octasks.fields([("url", .Str(w.url.clone()))])),
+        ("startedAt", .from_u64(w.started)), ("status", .Str(if w.wake.is_some() { "waking" } else { "waiting" }))])
+}
+
+priv fn names_json(names: Vec<str>) -> std.json.Value { octasks.list([std.json.Value.Str(x.clone()) for x in names]) }
+
+priv fn pull_said(event: str, k: PullWake) -> str {
+    let said = match event {
+        "merged" => "it was merged",
+        "closed" => "it was closed without merging",
+        "checks-failed" => "a check failed",
+        "checks-passed" => "every check passed",
+        "conflict" => "it conflicts with its base branch",
+        "behind" => "its branch is behind the base branch",
+        "queue-removed" => "it was removed from the merge queue",
+        "activity" => "someone commented or reviewed",
+        _ => "OpenChamber could not read it for 30 minutes",
+    }
+    let more = match event {
+        "queue-removed" => k.reason.clone(),
+        "checks-failed" => name_list(clean_names(k.failed)),
+        "activity" => name_list(clean_names(k.authors)),
+        _ => "",
+    }
+    if more.is_empty() { said } else { "$said ($more)" }
+}
+
+/// The message that wakes the chat.
+pub fn Watched.message(w: Watched, id: str) -> std.json.Value {
+    let k = w.wake ?? PullWake { events: [] }
+    let said = [pull_said(x, k) for x in k.events]
+    let next = if k.events.contains("merged") || k.events.contains("closed") { "There is nothing more to wait for." }
+        else if k.events.contains("unreadable") { "You are no longer watching it, and nothing about it is known since. Check it yourself; call wait.start with source \"pr\" again when you need to wait for it once more." }
+        else { "You are no longer watching it. Read what changed and act on it; call wait.start with source \"pr\" again when you need to wait for it once more." }
+    let n = w.number()
+    let url = w.url.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    let meta: Vec<(str, std.json.Value)> = [("source", .Str("openchamber-pr-watch")), ("url", .Str(w.url.clone())), ("events", names_json(k.events)),
+        ("failedChecks", names_json(clean_names(k.failed))), ("authors", names_json(clean_names(k.authors)))]
+    if !k.reason.is_empty() { meta.push(("queueRemovalReason", .Str(k.reason.clone()))) }
+    octasks.fields([("id", .Str(id.clone())),
+        ("text", .Str("<openchamber-pull-request url=\"$url\" number=\"$n\">\nPull request #$n: ${std.text.join(said, "; ")}.\n$next\n</openchamber-pull-request>")),
+        ("description", .Str("Pull request #$n: ${std.text.join(said, ", ")}")), ("metadata", octasks.fields(meta)), ("delivery", .Str("steer")), ("resume", .Bool(true))])
+}
+
+// The file.
+
+priv fn names_of(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in octasks.rows(v) { out.push(x.as_str() ?? return []) }
+    out
+}
+
+priv const PULL_EVENTS: str = "merged closed checks-failed checks-passed conflict behind queue-removed activity unreadable"
+
+priv fn watched_row(v: std.json.Value) -> Option<Watched> {
+    let session = full(v, "sessionID")?
+    if !named(session) || session.len() > 128 || !stored_snapshot(v.get("last") ?? return .None) || v.get_view("item").is_none() { return .None }
+    let w = Watched { session, directory: full(v, "directory")?, url: full(v, "url")?, item: field(v, "item"), started: stamp(v, "startedAt")?,
+        baseline: stamp(v, "baselineAt") ?? 0, last: field(v, "last") }
+    let removal = field(v, "queueRemoval")
+    let cursor = field(removal, "cursor")
+    if removal is .Object { .. } && (cursor.is_null() || cursor_fits(cursor)) && (removal.get_view("since").is_none() || stamp(removal, "since").is_some()) { w.removal = removal }
+    let raw = v.get("wake") ?? return .None
+    if raw.is_null() { return .Some(w) }
+    let events = names_of(field(raw, "events"))
+    let known = PULL_EVENTS.split(" ")
+    if events.is_empty() || events.any({ x => !known.contains(x) }) { return .None }
+    if raw.get_view("messageID").is_none() || !(field(raw, "messageID").is_null() || field(raw, "messageID") is .Str(_)) { return .None }
+    w.wake = .Some(PullWake { events, message: field(raw, "messageID").as_str() ?? "", failed: names_of(field(raw, "failedChecks")), authors: names_of(field(raw, "authors")),
+        reason: clean_name(field(raw, "queueRemovalReason").as_str() ?? "", true), not_before: stamp(raw, "notBefore") ?? 0 })
+    .Some(w)
+}
+
+/// The stored watches and their revision. Nothing when the file is unreadable.
+pub fn watched_read(raw: str) -> Option<(Vec<Watched>, u64)> {
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !field(doc, "watches").is_array() { return .None }
+    let out: Vec<Watched> = []
+    for v in octasks.rows(field(doc, "watches")) { if watched_row(v) is .Some(w) { out.push(w.clone()) } }
+    .Some((out, num(doc, "revision") ?? 0))
+}
+
+pub fn watched_text(rows: Vec<Watched>, revision: u64) -> str {
+    let out: Vec<std.json.Value> = []
+    for w in rows {
+        let wake: std.json.Value = .Null
+        if w.wake is .Some(k) {
+            let parts: Vec<(str, std.json.Value)> = [("events", names_json(k.events)), ("messageID", if k.message.is_empty() { .Null } else { .Str(k.message.clone()) }),
+                ("failedChecks", names_json(k.failed)), ("authors", names_json(k.authors))]
+            if !k.reason.is_empty() { parts.push(("queueRemovalReason", .Str(k.reason.clone()))) }
+            if k.not_before > 0 { parts.push(("notBefore", .from_u64(k.not_before))) }
+            wake = octasks.fields(parts)
+        }
+        let row: Vec<(str, std.json.Value)> = [("sessionID", .Str(w.session.clone())), ("directory", .Str(w.directory.clone())), ("url", .Str(w.url.clone())), ("item", w.item.clone()),
+            ("startedAt", .from_u64(w.started)), ("baselineAt", .from_u64(w.baseline)), ("last", w.last.clone()), ("wake", wake)]
+        if !w.removal.is_null() { row.push(("queueRemoval", w.removal.clone())) }
+        out.push(octasks.fields(row))
+    }
+    octasks.fields([("version", .from_u64(1)), ("revision", .from_u64(revision)), ("watches", octasks.list(out))]).encode()
+}
