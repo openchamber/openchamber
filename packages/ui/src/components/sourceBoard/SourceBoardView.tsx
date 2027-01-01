@@ -65,7 +65,7 @@ import { SourceBoardAcrossNote } from './SourceBoardAcrossNote';
 import { SourceBoardChecksDialog } from './SourceBoardChecksDialog';
 import { SourceBoardAssignees, SourceBoardLabels, SourceBoardReviewerPicker } from './SourceBoardMetaEditors';
 import { SourceBoardContainerPicker, SourceBoardProjectPicker, SourceBoardRepositoryPicker } from './SourceBoardPickers';
-import { choiceForFocus, resolveBoardTab, shouldRememberAll, useBoardRepository, useLinkRepository, useRepositoryLinkFocus } from './boardRepository';
+import { choiceForFocus, resolveBoardTab, shouldRememberAll, useBoardProjects, useBoardRepository, useLinkRepository, useRepositoryLinkFocus } from './boardRepository';
 import { isSameRepositoryItemLink } from './openTrackerItem';
 import { usePullAttachments } from './pullAttachments';
 import { useThreadActions } from './threadActions';
@@ -158,7 +158,7 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
     const { t } = useI18n();
     const trackerTabs = useTrackerSources();
     const trackersPending = useTrackerSourcesPending();
-    const projects = useProjectsStore((state) => state.projects);
+    const projects = useBoardProjects();
     const activeProjectId = useProjectsStore((state) => state.activeProjectId);
     const choice = useSourceBoardChoice();
     const updateChoice = useSourceBoardStore((state) => state.update);
@@ -571,7 +571,7 @@ const SourceBoardBody: React.FC<{
         if (context && previewItem?.source === 'repository') {
             const { sourceRepo, number } = previewItem.reference;
             const item = { owner: sourceRepo.owner, repo: sourceRepo.repo, number };
-            await sourceControl.refreshProviderReads(context, { item }).catch(() => undefined);
+            await sourceControl.refreshProviderReads(context, { item, directory: context.directory }).catch(() => undefined);
             forgetRepositoryPullStatus(item);
         }
         await refreshRepositoryItem();
@@ -587,7 +587,7 @@ const SourceBoardBody: React.FC<{
             if (tracker) {
                 await refreshTrackerBoard(trackers, tracker);
             } else {
-                if (listContext) await sourceControl.refreshProviderReads(listContext, { lists: true }).catch(() => undefined);
+                if (listContext) await sourceControl.refreshProviderReads(listContext, { lists: true, directory: listContext.directory }).catch(() => undefined);
                 forgetRepositoryPullStatuses();
             }
             await retryList();

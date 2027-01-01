@@ -13,6 +13,7 @@ import type { ChangeRequestReviewStateResult } from '@openchamber/ui/lib/source-
 import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { z } from 'zod';
 import { providerPath } from './source-control-providers';
+import { machineScopeQuery } from './source-control-queries';
 import { parseSourceReferenceLinks } from './source-reference-link';
 
 type ReferencesFetch = (input: string, init?: RuntimeFetchOptions) => Promise<Response>;
@@ -370,6 +371,7 @@ export const fetchRepositoryReferencesAcross = async (
   const response = await fetch(providerPath(first, '/references/across'), {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    query: machineScopeQuery(first.directory),
     body: JSON.stringify({ contexts, ...options, query: options.query?.trim() }),
   });
   const page = await readPayload(response, referencesAcrossResultSchema, 'Failed to load issues and pull requests');

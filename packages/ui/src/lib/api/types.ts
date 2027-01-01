@@ -1310,7 +1310,7 @@ type GitHubPullRequestHeadRepo = {
 
 export type RepositoryItemRef = RepositorySelector & { number: number; host?: string };
 
-export type ProviderReadsRefreshScope = { item: RepositoryItemRef } | { lists: true };
+export type ProviderReadsRefreshScope = { item: RepositoryItemRef; directory?: string } | { lists: true; directory?: string };
 
 export type ChangeRequestLiveSummary = RepositoryItemRef & {
   isInMergeQueue?: boolean;

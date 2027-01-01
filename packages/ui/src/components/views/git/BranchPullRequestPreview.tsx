@@ -96,7 +96,7 @@ export const BranchPullRequestPreview: React.FC<{
     };
     const refreshFromHost = async () => {
         const pull = { owner: reference.sourceRepo.owner, repo: reference.sourceRepo.repo, number: reference.number };
-        await sourceControl.refreshProviderReads(context, { item: pull }).catch(() => undefined);
+        await sourceControl.refreshProviderReads(context, { item: pull, directory: context.directory }).catch(() => undefined);
         forgetRepositoryPullStatus(pull);
         setRevision((value) => value + 1);
         await Promise.all([refreshDetail(), onChanged()]);

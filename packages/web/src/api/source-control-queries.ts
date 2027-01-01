@@ -1,4 +1,4 @@
-import type { SourceControlReadContext } from '@openchamber/ui/lib/api/types';
+import type { ProviderReadsRefreshScope, SourceControlReadContext } from '@openchamber/ui/lib/api/types';
 import { nodeIdOfLocation } from '@openchamber/ui/lib/locations/location';
 
 export const machineScopeQuery = (directory?: string): URLSearchParams | undefined =>
@@ -8,6 +8,14 @@ export const capabilitiesQuery = (directory?: string, options?: { noDeviceGrant?
   if (!options?.noDeviceGrant) return machineScopeQuery(directory);
   const query = machineScopeQuery(directory) ?? new URLSearchParams();
   query.set('noDeviceGrant', '1');
+  return query;
+};
+
+export const providerReadsRefreshQuery = (scope: ProviderReadsRefreshScope): URLSearchParams => {
+  const query = new URLSearchParams('item' in scope
+    ? { scope: 'item', owner: scope.item.owner, repo: scope.item.repo, number: String(scope.item.number) }
+    : { scope: 'lists' });
+  for (const [key, value] of machineScopeQuery(scope.directory) ?? []) query.set(key, value);
   return query;
 };
 

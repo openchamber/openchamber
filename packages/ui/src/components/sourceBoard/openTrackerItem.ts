@@ -11,16 +11,17 @@ import { guestsOn } from '@/lib/guests/machine-store';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 import { nodeIdOfLocation } from '@/lib/locations/location';
-import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { RepositoryReferenceKind } from '@/lib/api/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { normalizeProjectPath, resolveProjectForSessionDirectory } from '@/lib/projectResolution';
+import { normalizeProjectPath } from '@/lib/projectResolution';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
 import { useRepositoryUrlMatcher, type RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { isAppLinkUrl, openExternalUrl } from '@/lib/url';
 import { useTrackerUrlMatcher, type TrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { isTrackerConnected, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { resolveProjectAt } from '@/lib/locations/machineProjectAt';
 import { useSourceBoardStore } from '@/stores/useSourceBoardStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -105,13 +106,13 @@ export function useShowTrackerItem() {
         const projects = useProjectsStore.getState().projects;
         const worktreesByProject = useSessionUIStore.getState().availableWorktreesByProject;
         const project = target.source === 'repository'
-            ? resolveProjectForSessionDirectory(projects, worktreesByProject, directory ?? null)
+            ? resolveProjectAt(projects, worktreesByProject, directory ?? null)
             : null;
         if (target.source === 'repository' && !project) return false;
 
         const panelDirectory = mobile ? undefined : resolveEffectiveDirectory();
         if (panelDirectory) {
-            const panelProject = resolveProjectForSessionDirectory(projects, worktreesByProject, panelDirectory);
+            const panelProject = resolveProjectAt(projects, worktreesByProject, panelDirectory);
             const ui = useUIStore.getState();
             const zone = zoneOfMode(ui.contextSurfaceZones, 'pr');
             const wasOpen = isZoneShown(ui.contextPanelByDirectory[normalizeContextPanelDirectoryKey(panelDirectory)], ui.contextSurfaceZones, zone);

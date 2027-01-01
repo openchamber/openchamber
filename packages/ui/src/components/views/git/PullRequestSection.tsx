@@ -577,14 +577,14 @@ export const PullRequestSection: React.FC<{
       await refresh({ force: true });
       if (pr && status?.repo && statusIdentity) {
         const item = { owner: status.repo.owner, repo: status.repo.repo, number: pr.number };
-        await sourceControl.refreshProviderReads(statusIdentity, { item }).catch(() => undefined);
+        await sourceControl.refreshProviderReads(statusIdentity, { item, directory }).catch(() => undefined);
       }
     } finally {
       const remaining = PR_MANUAL_REFRESH_MIN_SPIN_MS - (Date.now() - startedAt);
       if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining));
       if (manualRefreshMountedRef.current) setIsManualRefreshing(false);
     }
-  }, [isManualRefreshing, pr, refresh, sourceControl, status?.repo, statusIdentity]);
+  }, [directory, isManualRefreshing, pr, refresh, sourceControl, status?.repo, statusIdentity]);
 
   React.useEffect(() => {
     if (!readContext || !prStatusKey) return;

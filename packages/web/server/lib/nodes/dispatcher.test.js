@@ -697,6 +697,32 @@ describe('git batch answers', () => {
     }
   });
 
+  it('keeps discovered repository folders on their machine when listing references across them', async () => {
+    machine.answer = () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        repositories: [{ directory: '/Users/me/a', status: 'included', repository: 'acme/app', total: 1 }],
+        items: [{ number: 1, title: 'Fix', url: 'https://github.com/acme/app/pull/1', directory: '/Users/me/a', provider: 'github' }],
+      }),
+    });
+    try {
+      const machineFolder = '/Users/me/a';
+      const context = { provider: 'github', directory: machineFolder };
+      const answer = await send(`/api/source-control/github/references/across?directory=${encodeURIComponent(key('/Users/me'))}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ contexts: [context], kind: 'pull', page: 1 }),
+      });
+      expect(JSON.parse(machine.seen[0].body.toString('utf8')).contexts[0].directory).toBe(machineFolder);
+      expect(answer.json()).toEqual({
+        repositories: [{ directory: key(machineFolder), status: 'included', repository: 'acme/app', total: 1 }],
+        items: [{ number: 1, title: 'Fix', url: 'https://github.com/acme/app/pull/1', directory: key(machineFolder), provider: 'github' }],
+      });
+    } finally {
+      machine.answer = null;
+    }
+  });
+
   it('keeps a discovered nested repository on its machine when the Git panel reads its status', async () => {
     const root = '/Users/me/project';
     const nested = `${root}/src/code`;
@@ -802,6 +828,7 @@ describe('bodies', () => {
     'POST /api/git/validate-directory', 'POST /api/git/canonicalize-worktree-state', 'POST /api/git/status/batch',
     'POST /api/git/integrate/plan', 'POST /api/git/integrate/abort', 'POST /api/git/projects', 'POST /api/git/project-worktrees',
     'POST /api/walkthrough/generate', 'POST /api/walkthrough/cancel',
+    'POST /api/source-control/github/references/across',
   ].map((entry) => {
     const [method, pathname] = entry.split(' ');
     return { method, pathname, route: BODY_PATH_FIELDS.find((route) => route.method === method && route.pattern.test(pathname)) };

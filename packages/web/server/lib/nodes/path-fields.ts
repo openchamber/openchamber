@@ -47,6 +47,7 @@ export const BODY_PATH_FIELDS: readonly BodyPathRoute[] = Object.freeze([
   route('POST', /^\/api\/git\/(?:status\/batch|projects|project-worktrees)$/, Object.freeze(['directories'])),
   route('POST', /^\/api\/git\/integrate\/[a-z-]+$/, INTEGRATE_FIELDS),
   route('POST', /^\/api\/walkthrough\/(?:generate|cancel)$/, DIRECTORY_FIELD),
+  route('POST', /^\/api\/source-control\/[a-z][a-z0-9-]{0,31}\/references\/across$/, Object.freeze(['contexts.*.directory'])),
 ]);
 
 export const bodyRouteOf = (method: string, pathname: string) => BODY_PATH_FIELDS
@@ -81,7 +82,13 @@ const translateField = (nodeId: string, holder: JsonObject, segments: string[]):
   const [head, ...rest] = segments;
   if (head === undefined || !(head in holder)) return true;
   const value = holder[head];
-  if (rest.length > 0) return isJsonObject(value) ? translateField(nodeId, value, rest) : true;
+  if (rest.length > 0) {
+    if (Array.isArray(value)) {
+      if (rest[0] !== '*') return true;
+      return value.every((entry) => isJsonObject(entry) ? translateField(nodeId, entry, rest.slice(1)) : true);
+    }
+    return isJsonObject(value) ? translateField(nodeId, value, rest) : true;
+  }
   if (Array.isArray(value)) {
     const translated: JsonValue[] = [];
     for (const entry of value) {

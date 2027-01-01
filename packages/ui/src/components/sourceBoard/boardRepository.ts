@@ -12,6 +12,9 @@ import type { SourceControlProviderDescriptor } from '@/lib/source-control/provi
 import { useSourceControlProviders } from '@/lib/source-control/providers/registry';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useGitStore, useIsGitRepo, useNestedRepos, type NestedRepoDiscovery } from '@/stores/useGitStore';
+import { useMachineProjects } from '@/components/session/sidebar/list/useMachineProjects';
+import type { ProjectEntry } from '@/lib/api/types';
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSourceBoardStore, type SourceBoardTab } from '@/stores/useSourceBoardStore';
 import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
@@ -20,6 +23,12 @@ import { normalizeContextPanelDirectoryKey } from '@/stores/useUIStore';
 import { repositoryUrlOfItemLink } from './openTrackerItem';
 
 const NO_FOLDERS: string[] = [];
+
+export const useBoardProjects = (): ProjectEntry[] => {
+    const registered = useProjectsStore((state) => state.projects);
+    const machineProjects = useMachineProjects(registered);
+    return React.useMemo(() => [...registered, ...machineProjects], [machineProjects, registered]);
+};
 
 export type BoardRepository = {
     status: 'pending' | 'failed' | 'ready';

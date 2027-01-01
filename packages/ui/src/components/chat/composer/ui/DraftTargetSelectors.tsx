@@ -47,6 +47,7 @@ import { ProjectLabel } from './DraftProjectLabel';
 import { FIT_LABEL_CLASS, FOLDED_LABEL_CLASS, useFittingLabels } from '@/hooks/useFittingLabels';
 import { useAutoMachineTarget } from './useAutoMachineTarget';
 import { resolveDraftMachineState, type DraftMachineOption, type MachineTargetOption, type MachineWorktreeOption } from '../state/machineTargetOptions';
+import { ProjectMachineMark } from '@/components/session/sidebar/works/MachineStatus';
 
 export { ProjectIcon, ProjectLabel } from './DraftProjectLabel';
 
@@ -470,6 +471,7 @@ interface ProjectPickerSheetProps {
     title: string;
     searchPlaceholder: string;
     addProjectLabel?: string;
+    machineMarks?: boolean;
 }
 
 export function ProjectPickerSheet({
@@ -482,6 +484,7 @@ export function ProjectPickerSheet({
     title,
     searchPlaceholder,
     addProjectLabel,
+    machineMarks = false,
 }: ProjectPickerSheetProps) {
     const [query, setQuery] = React.useState('');
 
@@ -506,7 +509,10 @@ export function ProjectPickerSheet({
                             onClose();
                         }}
                     >
-                        <ProjectLabel project={project} theme={theme} />
+                        <span className="flex min-w-0 items-center gap-1.5">
+                            <ProjectLabel project={project} theme={theme} />
+                            {machineMarks ? <ProjectMachineMark directory={project.path} className="shrink-0" /> : null}
+                        </span>
                     </MobileSheetRow>
                 ))}
             {addProjectLabel ? (
