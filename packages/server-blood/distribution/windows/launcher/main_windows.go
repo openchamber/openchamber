@@ -75,9 +75,6 @@ func run() error {
 	switch strings.ToLower(filepath.Base(exe)) {
 	case "openchamber-server.exe":
 		root := filepath.Dir(dir)
-		if err := verify(root); err != nil {
-			return err
-		}
 		version, err := os.ReadFile(filepath.Join(root, "libexec", "version"))
 		if err != nil {
 			return err

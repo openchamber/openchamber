@@ -640,6 +640,12 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     let due: u64 = 0
     let pulse = OpencodePulse {}
     // The first start happens here, so that the page opens without waiting for OpenCode.
+    // Before it takes its first request the server looks like one that is stopping. A start that early gave up
+    // and waited for the first pause of a retry.
+    while !server.is_ready() {
+        if pages.with_mutex({ mut p => p.opencode.stopped }) { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 2000000 })
+    }
     let first = pages.with_mutex { mut p => p.opencode.port == 0 && p.opencode.again }
     if first { due = std.sys.Clock.now() }
     loop {
@@ -652,6 +658,7 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         if stopped { return }
         if wanted {
             let answer = opencode_restart(config, pages, children, server)
+            let why = std.text.from_utf8_lossy(answer.body.as_bytes())
             let down = pages.with_mutex { mut p =>
                 p.opencode.restarting = false
                 opencode_answer(mut p, answer)
@@ -659,7 +666,9 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
             }
             server.wake()
             if down && first {
-                std.sys.Stdio.eprintln("Failed to start OpenCode: ${pages.with_mutex({ mut p => p.opencode.error.clone() })}")
+                let said = pages.with_mutex { mut p => p.opencode.error.clone() }
+                // Some refusals are only in the answer.
+                std.sys.Stdio.eprintln("Failed to start OpenCode: ${if said.is_empty() { why } else { said }}")
                 std.sys.Stdio.eprintln("Continuing without OpenCode integration...")
             }
             first = false

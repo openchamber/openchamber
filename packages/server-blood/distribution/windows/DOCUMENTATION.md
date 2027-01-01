@@ -172,8 +172,8 @@ per architecture can own that cache in a checkout.
 
 ## Launch and release checks
 
-`bin/openchamber-server.exe` verifies the installed tree and discovers Core
-before spawning the server. Electron verifies the same tree and starts
+`bin/openchamber-server.exe` discovers Core before spawning the server. Packaging
+has verified the tree, neither start does it again. Electron starts
 `libexec/server.exe` directly so the pipe peer is its actual parent. Pass
 `OPENCHAMBER_LOCAL_OPENCODE_BINARY` pointing to the bundled `launch.exe`.
 For managed tools Blood verifies that path against its own install directory

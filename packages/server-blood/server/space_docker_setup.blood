@@ -80,8 +80,8 @@ priv fn space_dockset_env(base: std.json.Value) -> std.json.Value {
             pairs.push((key.clone(), base.get(key) ?? .Null))
         }
     }
-    pairs.push(("NONINTERACTIVE".clone(), space_dockset_str("1")))
-    pairs.push(("HOMEBREW_NO_ENV_HINTS".clone(), space_dockset_str("1")))
+    pairs.push(("NONINTERACTIVE", space_dockset_str("1")))
+    pairs.push(("HOMEBREW_NO_ENV_HINTS", space_dockset_str("1")))
     space_dockset_obj(pairs)
 }
 
@@ -157,7 +157,7 @@ priv fn space_dockset_start_colima(
         .Ok(value) => value,
         .Err(fault) => return .Err(fault),
     }
-    let list_args: Vec<str> = ["list".clone(), "--json".clone()]
+    let list_args: Vec<str> = ["list", "--json"]
     let listed = match space_dockset_run_step(run, env, colima, list_args, SPACE_SETUP_READ_MS) {
         .Ok(value) => value,
         .Err(fault) => return .Err(fault),
@@ -179,11 +179,11 @@ priv fn space_dockset_start_colima(
             }
         }
     }
-    let profile = if profiles.contains("default") { "default".clone() }
-        else if profiles.len() > 0 { profiles[0].clone() } else { "".clone() }
+    let profile = if profiles.contains("default") { "default" }
+        else if profiles.len() > 0 { profiles[0].clone() } else { "" }
     let start_args: Vec<str> = if profile.is_empty() {
-        ["start".clone(), "--memory".clone(), SPACE_SETUP_COLIMA_MEMORY.clone()]
-    } else { ["start".clone(), profile] }
+        ["start", "--memory", SPACE_SETUP_COLIMA_MEMORY.clone()]
+    } else { ["start", profile] }
     match space_dockset_run_step(run, env, colima, start_args, SPACE_SETUP_START_MS) {
         .Ok(_) => .Ok(()),
         .Err(fault) => .Err(fault),
@@ -196,7 +196,7 @@ priv fn space_dockset_start_desktop(
     wait: (u64) -> (),
     env: std.json.Value,
 ) -> Result<(), SpaceSetupFault> {
-    let open_args: Vec<str> = ["-a".clone(), "Docker".clone()]
+    let open_args: Vec<str> = ["-a", "Docker"]
     match space_dockset_run_step(run, env, "/usr/bin/open", open_args, SPACE_SETUP_READ_MS) {
         .Ok(_) => (),
         .Err(fault) => return .Err(fault),
@@ -229,7 +229,7 @@ priv fn space_dockset_run_action(
             .Ok(value) => value,
             .Err(fault) => return .Err(fault),
         }
-        let args: Vec<str> = ["install".clone(), "colima".clone(), "docker".clone()]
+        let args: Vec<str> = ["install", "colima", "docker"]
         match space_dockset_run_step(run, env, brew, args, SPACE_SETUP_INSTALL_MS) {
             .Ok(_) => (),
             .Err(fault) => return .Err(fault),
@@ -241,7 +241,7 @@ priv fn space_dockset_run_action(
             .Ok(value) => value,
             .Err(fault) => return .Err(fault),
         }
-        let args: Vec<str> = ["install".clone(), "docker".clone()]
+        let args: Vec<str> = ["install", "docker"]
         match space_dockset_run_step(run, env, brew, args, SPACE_SETUP_INSTALL_MS) {
             .Ok(_) => (),
             .Err(fault) => return .Err(fault),
@@ -263,7 +263,7 @@ priv fn space_dockset_read_memory(
     run: (str, Vec<str>, u64, std.json.Value) -> Result<SpaceResult, SpaceSetupFault>,
     env: std.json.Value,
 ) -> std.json.Value {
-    let args: Vec<str> = ["info".clone(), "--format".clone(), "[{{json .MemTotal}},{{json .Name}},{{json .OperatingSystem}}]".clone()]
+    let args: Vec<str> = ["info", "--format", "[{{json .MemTotal}},{{json .Name}},{{json .OperatingSystem}}]"]
     let result = match run(options.docker_path, args, SPACE_SETUP_READ_MS, env) {
         .Ok(value) => value,
         .Err(_) => return std.json.Value.Null,
@@ -300,7 +300,7 @@ priv fn space_dockset_remedy(
     if space_dockset_truthy(space_dockset_field(checked, "available")) { return std.json.Value.Null }
     let has_colima = find_program("colima") is .Some(_)
     let code = space_dockset_field(checked, "code")
-    let code_text = if code.is_str() { (code.as_str() ?? "").clone() } else { "".clone() }
+    let code_text = if code.is_str() { (code.as_str() ?? "").clone() } else { "" }
     if code_text == "docker_permission_denied" { return space_dockset_str("permission") }
     if code_text == "docker_cli_missing" {
         if options.platform == "darwin" {

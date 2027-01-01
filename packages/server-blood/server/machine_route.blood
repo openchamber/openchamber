@@ -91,8 +91,8 @@ priv fn machine_control(config: Access) -> Option<str> needs { std.sys.Fs, std.o
     let dir = "${config.profile.path}/nodes/ssh"
     if dir.len() + 41 > 100 { return .None }
     if !(std.sys.Fs.exists(dir) ?? return .None) {
-        std.os.mkdir("${config.profile.path}/nodes",0o700) catch { _ => () }
-        std.os.mkdir(dir,0o700) catch { _ => return .None }
+        let _ = try std.os.mkdir("${config.profile.path}/nodes",0o700)
+        std.os.mkdir(dir,0o700) ?? return .None
     }
     .Some(dir)
 }
@@ -143,7 +143,14 @@ priv fn machine_wire(config: Access, route: std.json.Value) -> Result<std.json.V
     }
     if kind == "forward" {
         let host = field_text(route,"hostId")
-        let port: u64 = if config.embedded_forward && !host.trim().is_empty() && host.len() <= 200 { (embedded_call("forward",host) ?? .Null).as_u64() ?? 0 } else { 0 }
+        let port: u64 = 0
+        if config.embedded_forward && !host.trim().is_empty() && host.len() <= 200 {
+            let reply = embedded_call("forward",host) ??
+                return .Err(machine_fault("node_unreachable","The machine could not be reached: The operation was aborted due to timeout"))
+            let why = field_text(reply,"error")
+            if !why.is_empty() { return .Err(machine_fault("node_unreachable","The machine could not be reached: $why")) }
+            port = reply.as_u64() ?? 0
+        }
         if port == 0 { return .Err(machine_fault("ssh_not_connected","Connect this machine over SSH in the desktop app to see its sessions here")) }
         wire.push("kind",.Str("direct"))
         wire.push("url",.Str("http://127.0.0.1:$port"))
