@@ -414,6 +414,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.terminalContext': '{terminal}, рядки {start}-{end}',
   'chat.chatInput.context.more': 'Ще {count}',
   'chat.chatInput.context.showLess': 'Згорнути',
+  'chat.chatInput.context.addedAt': 'Додано {date}',
   'chat.chatInput.attachment.unavailable': 'Не прикріплено: файл загубився, коли апка перезавантажилась. Прикріпи його ще раз або видали цей чип.',
   'chat.chatInput.waitingForOpenCode': 'Чекаємо на OpenCode…',
   'chat.chatInput.waitingForOpenCodeHint': 'Повідомлення піде, щойно OpenCode запуститься',

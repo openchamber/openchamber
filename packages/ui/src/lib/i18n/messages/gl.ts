@@ -416,6 +416,7 @@ export const dict: LocaleDictionary = {
   "chat.chatInput.terminalContext": "{terminal}, liñas {start}-{end}",
   "chat.chatInput.context.more": "+{count} máis",
   "chat.chatInput.context.showLess": "Amosar menos",
+  "chat.chatInput.context.addedAt": "Engadido o {date}",
   "chat.chatInput.attachment.unavailable": "Sen anexar: o ficheiro perdeuse ao recargar a app. Anéxao de novo ou borra este chip.",
   "chat.chatInput.waitingForOpenCode": "Agardando por OpenCode…",
   "chat.chatInput.waitingForOpenCodeHint": "A mensaxe enviarase en canto OpenCode se inicie",

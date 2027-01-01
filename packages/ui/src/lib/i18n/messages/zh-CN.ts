@@ -404,6 +404,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.terminalContext': '{terminal}，第 {start}-{end} 行',
   'chat.chatInput.context.more': '还有 {count} 项',
   'chat.chatInput.context.showLess': '收起',
+  'chat.chatInput.context.addedAt': '添加于 {date}',
   'chat.chatInput.attachment.unavailable': '未附加：应用重新加载时文件丢失了。请重新附加，或删除这个标签。',
   'chat.chatInput.waitingForOpenCode': '正在等待 OpenCode…',
   'chat.chatInput.waitingForOpenCodeHint': 'OpenCode 启动后会立即发送消息',

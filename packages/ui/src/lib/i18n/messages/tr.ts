@@ -327,6 +327,7 @@ export const dict = {
   'chat.chatInput.terminalContext': '{terminal}, {start}-{end}. satırlar',
   'chat.chatInput.context.more': '+{count} daha',
   'chat.chatInput.context.showLess': 'Daha az göster',
+  'chat.chatInput.context.addedAt': 'Eklenme zamanı: {date}',
   'chat.chatInput.attachment.unavailable': 'Eklenmedi: uygulama yeniden yüklenince dosya kayboldu. Yeniden ekleyin ya da bu çipi silin.',
   'chat.chatInput.waitingForOpenCode': 'OpenCode bekleniyor…',
   'chat.chatInput.waitingForOpenCodeHint': 'Mesaj, OpenCode başlar başlamaz gönderilecek',

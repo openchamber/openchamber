@@ -404,6 +404,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.terminalContext': '{terminal}, {start}-{end}행',
   'chat.chatInput.context.more': '{count}개 더 보기',
   'chat.chatInput.context.showLess': '간단히 보기',
+  'chat.chatInput.context.addedAt': '추가됨: {date}',
   'chat.chatInput.attachment.unavailable': '첨부되지 않음: 앱을 다시 불러올 때 파일이 사라졌습니다. 다시 첨부하거나 이 칩을 삭제하세요.',
   'chat.chatInput.waitingForOpenCode': 'OpenCode 대기 중…',
   'chat.chatInput.waitingForOpenCodeHint': 'OpenCode가 시작되면 바로 메시지가 전송됩니다',

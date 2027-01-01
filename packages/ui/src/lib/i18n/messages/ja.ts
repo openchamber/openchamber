@@ -404,6 +404,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.terminalContext': '{terminal}、{start}〜{end}行',
   'chat.chatInput.context.more': 'さらに {count} 件',
   'chat.chatInput.context.showLess': '表示を減らす',
+  'chat.chatInput.context.addedAt': '追加日時: {date}',
   'chat.chatInput.attachment.unavailable': '添付されていません: アプリの再読み込みでファイルが失われました。もう一度添付するか、このチップを削除してください。',
   'chat.chatInput.waitingForOpenCode': 'OpenCode を待機中…',
   'chat.chatInput.waitingForOpenCodeHint': 'OpenCode が起動するとすぐにメッセージが送信されます',

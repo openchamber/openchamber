@@ -414,6 +414,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.terminalContext': '{terminal}, líneas {start}-{end}',
   'chat.chatInput.context.more': '+{count} más',
   'chat.chatInput.context.showLess': 'Mostrar menos',
+  'chat.chatInput.context.addedAt': 'Añadido el {date}',
   'chat.chatInput.attachment.unavailable': 'Sin adjuntar: el archivo se perdió al recargar la app. Adjúntalo de nuevo o borra este chip.',
   'chat.chatInput.waitingForOpenCode': 'Esperando a OpenCode…',
   'chat.chatInput.waitingForOpenCodeHint': 'El mensaje se enviará en cuanto OpenCode se inicie',

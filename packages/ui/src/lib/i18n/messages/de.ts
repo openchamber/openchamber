@@ -3135,6 +3135,7 @@ export const dict = {
   'chat.chatInput.terminalContext': '{terminal}, Zeilen {start}-{end}',
   'chat.chatInput.context.more': '+{count} weitere',
   'chat.chatInput.context.showLess': 'Weniger anzeigen',
+  'chat.chatInput.context.addedAt': 'Hinzugefügt am {date}',
   'chat.chatInput.attachment.unavailable': 'Nicht angehängt: Die Datei ging beim Neuladen der App verloren. Hänge sie erneut an oder lösche diesen Chip.',
   'chat.chatInput.waitingForOpenCode': 'Warte auf OpenCode…',
   'chat.chatInput.waitingForOpenCodeHint': 'Die Nachricht wird gesendet, sobald OpenCode gestartet ist',

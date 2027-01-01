@@ -26,6 +26,8 @@ import { useSourceControlDescriptorOf } from '@/lib/source-control/providers/reg
 import { cn } from '@/lib/utils';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { INLINE_REFERENCE_CHIP_CLASS, REFERENCE_CHIP_LABEL_CLASS } from '@/lib/messages/inlineMessageLinks';
+import { formatDateTimeForPreference } from '@/lib/timeFormat';
+import { useUIStore, type TimeFormatPreference } from '@/stores/useUIStore';
 import { isWholeFileComment } from '@/components/comments/wholeFileComment';
 import {
     EMPTY_INLINE_COMMENT_DRAFTS,
@@ -85,6 +87,31 @@ const location = (file: string, start: number, end: number): string => {
     return start === end ? `${file}:${start}` : `${file}:${start}-${end}`;
 };
 
+const addedOn = (createdAt: number, today: number, preference: TimeFormatPreference) => {
+    if (new Date(createdAt).setHours(0, 0, 0, 0) === today) return null;
+    const full = formatDateTimeForPreference(createdAt, preference, { dateStyle: 'medium', timeStyle: 'short' });
+    if (!full) return null;
+    const otherYear = new Date(createdAt).getFullYear() !== new Date(today).getFullYear();
+    return {
+        full,
+        short: formatDateTimeForPreference(createdAt, preference, { month: 'short', day: 'numeric' }),
+        withYear: formatDateTimeForPreference(createdAt, preference, { month: 'short', day: 'numeric', year: otherYear ? 'numeric' : undefined }),
+    };
+};
+
+const readToday = () => new Date().setHours(0, 0, 0, 0);
+
+const subscribeToReturn = (onReturn: () => void) => {
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('openchamber:system-resume', onReturn);
+    return () => {
+        document.removeEventListener('visibilitychange', onReturn);
+        window.removeEventListener('focus', onReturn);
+        window.removeEventListener('openchamber:system-resume', onReturn);
+    };
+};
+
 type FinishEdit = (forSend?: boolean) => boolean | Promise<boolean>;
 
 const NEEDS_COMMENT_TEXT = new Set<InlineCommentDraft['source']>(['diff', 'plan', 'file']);
@@ -113,8 +140,11 @@ const DraftRow: React.FC<{
     onOpenScreenshot: (() => void) | null;
     onRemoveScreenshot: () => void;
     quoteNumber: number | null;
-}> = ({ finishEditRef, draftTarget, draft, view, open, editsInPlace, phoneLayout, onToggle, onClose, onRemove, onSaveComment, composing, onComposeText, onComposeFinish, onComposeCancel, onFocusQuote, onRevealQuote, onOpenSource, openSourceLabel, attachmentFilenames, onOpenScreenshot, onRemoveScreenshot, quoteNumber }) => {
+    today: number;
+}> = ({ finishEditRef, draftTarget, draft, view, open, editsInPlace, phoneLayout, onToggle, onClose, onRemove, onSaveComment, composing, onComposeText, onComposeFinish, onComposeCancel, onFocusQuote, onRevealQuote, onOpenSource, openSourceLabel, attachmentFilenames, onOpenScreenshot, onRemoveScreenshot, quoteNumber, today }) => {
     const { t } = useI18n();
+    const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
+    const added = addedOn(draft.createdAt, today, timeFormatPreference);
     const [typedText, setTypedText] = React.useState<string | null>(null);
     const editText = typedText ?? view.comment;
     const imagePaste = useCommentImagePaste();
@@ -203,6 +233,16 @@ const DraftRow: React.FC<{
         if (editing) event.preventDefault();
     };
 
+    const addedLabel = added ? t('chat.chatInput.context.addedAt', { date: added.full }) : '';
+    const addedDate = added ? (
+        <span className="shrink-0 whitespace-nowrap text-muted-foreground" title={addedLabel}>
+            <span aria-hidden="true">{open ? added.withYear : added.short}</span>
+            <span className="sr-only">{addedLabel}</span>
+        </span>
+    ) : null;
+
+    const sourceWidth = view.editable ? cn('max-w-[45%]', !added && 'shrink-0') : 'flex-1';
+
     const actions = (
         <span
             className={cn(
@@ -282,7 +322,7 @@ const DraftRow: React.FC<{
                         dir="auto"
                         className={cn(
                             'min-w-0 truncate text-start text-muted-foreground underline-offset-2 hover:underline',
-                            view.editable ? 'max-w-[45%] shrink-0' : 'flex-1',
+                            sourceWidth,
                         )}
                         style={{ minHeight: 0, minWidth: 0 }}
                         onClick={(event) => {
@@ -299,7 +339,7 @@ const DraftRow: React.FC<{
                         dir="auto"
                         className={cn(
                             'min-w-0 truncate text-muted-foreground',
-                            view.editable ? 'max-w-[45%] shrink-0' : 'flex-1',
+                            sourceWidth,
                         )}
                     >
                         {view.snippet}
@@ -307,7 +347,7 @@ const DraftRow: React.FC<{
                 )}
                 {view.editable ? (
                     hasComment ? (
-                        <span dir="auto" className="flex min-w-0 flex-1 items-center overflow-hidden whitespace-pre text-foreground">
+                        <span dir="auto" className={cn('flex min-w-0 flex-1 items-center overflow-hidden whitespace-pre text-foreground', added && '!basis-24')}>
                             {withAttachmentChips(firstLine(view.comment), attachmentFilenames, `row-${draft.id}`).map((node, index, nodes) => (
                                 React.isValidElement(node)
                                     ? <span key={node.key ?? `chip-${index}`} className="flex min-w-[2.5rem] shrink">{node}</span>
@@ -321,6 +361,7 @@ const DraftRow: React.FC<{
                 {onOpenScreenshot && draft.screenshot ? (
                     <Icon name="image" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label={draft.screenshot} />
                 ) : null}
+                {addedDate}
                 {actions}
             </div>
         );
@@ -370,6 +411,7 @@ const DraftRow: React.FC<{
                 ) : (
                     <span dir="auto" className="min-w-0 flex-1 truncate" title={view.title}>{view.title}</span>
                 )}
+                {addedDate}
                 {actions}
             </div>
             {view.quote.trim() ? (
@@ -461,6 +503,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
     const openCommentSource = useOpenCommentSource(draftTarget?.directory ?? null);
     const [openId, setOpenId] = React.useState<string | null>(null);
     const [showAll, setShowAll] = React.useState(false);
+    const today = React.useSyncExternalStore(subscribeToReturn, readToday, readToday);
     const openRowEditsRef = React.useRef(false);
     const finishEditRef = React.useRef<FinishEdit | null>(null);
     const listRef = React.useRef<HTMLDivElement>(null);
@@ -681,6 +724,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
                 attachmentFilenames={attachmentFilenames}
                 onOpenScreenshot={draft.screenshot && attachmentFilenames.includes(draft.screenshot) ? () => onOpenAttachment(draft.screenshot ?? '') : null}
                 quoteNumber={quoteNumbers.get(draft.id) ?? null}
+                today={today}
             />
         );
     });

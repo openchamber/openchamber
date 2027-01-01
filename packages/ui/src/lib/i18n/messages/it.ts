@@ -3129,6 +3129,7 @@ export const dict = {
   'chat.chatInput.terminalContext': "{terminal}, righe {start}-{end}",
   'chat.chatInput.context.more': "+{count} altri",
   'chat.chatInput.context.showLess': "Mostra meno",
+  'chat.chatInput.context.addedAt': "Aggiunto il {date}",
   'chat.chatInput.attachment.unavailable': "Non allegato: il file è andato perso al ricaricamento dell’app. Allegalo di nuovo o elimina questo elemento.",
   'chat.chatInput.waitingForOpenCode': "In attesa di OpenCode…",
   'chat.chatInput.waitingForOpenCodeHint': "Il messaggio parte non appena OpenCode si avvia",
