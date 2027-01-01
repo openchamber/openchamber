@@ -252,8 +252,8 @@ so chats, sign-ins and settings are shared with the user's other OpenCode.
   so a start beside it is refused with "Another server already uses".
 - After an update such a server, or the old web one, may still run. The desktop
   app restarts the ones `openchamber serve` put in the background with its own
-  command before it starts (`restartOlderServers`), on their port and with their
-  password. One in a terminal stays, and the app names it in a dialog. On
+  command before it starts (`restartOlderServers`), on their port, in their folder and
+  with their password. One in a terminal stays, and the app names it in a dialog. On
   Windows and in an AppImage the app only names them. In a terminal
   `openchamber serve` names the server and `openchamber restart` replaces it.
 - A shared file turn covers reading and writing that file. Git, requests and

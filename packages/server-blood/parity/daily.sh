@@ -139,7 +139,7 @@ if [[ $group == machines ]]; then
   #   PARITY_ONLY=<regexp>   plays some scenes
   machines() {
     local kind=$1; shift
-    if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record "cases/$kind.jsonl" "$@"; else set -- blood-blood --replay "cases/$kind.jsonl" --accepted cases/machines.accepted.tsv "$@"; fi
+    if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record "cases/$kind.jsonl" "$@"; else set -- blood-blood --replay "cases/$kind.jsonl" --accepted "cases/$([[ $kind == machines-leads ]] && echo machines-leads || echo machines).accepted.tsv" "$@"; fi
     # A server reports how much room its disk has, so the stand gets a memory disk of its own. On the shared one
     # the folders of other stands decide whether it is full.
     unshare -rnm sh -c 'ip link set lo up; mount -t tmpfs -o size=16g,mode=1777 tmpfs /dev/shm; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
@@ -147,6 +147,7 @@ if [[ $group == machines ]]; then
   rc=0; machines machines || rc=$?
   machines machines-domain --domain || rc=$?
   machines machines-agents --agents || rc=$?
+  machines machines-leads --leads || rc=$?
   if [[ -x ${PARITY_OPENCODE:-$HOME/.opencode/bin/opencode} ]]; then machines machines-moves --moves || rc=$?; else echo 'No OpenCode here, moves of chats not played'; fi
   exit "$rc"
 fi

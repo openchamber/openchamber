@@ -117,3 +117,4 @@ hook_twice	workflows	server/webhooks.blood	octasks.set(mut seen, name, .from_u64
 limit_short_lease	workflows	domains/oclimit/runtime.blood	return now >= t.opened + 20000	return now >= t.opened + 2000
 once_never_waits	workflows	domains/octasks/rules.blood	kind(task) == "once" && next_run(task, 0) == .Some(due)	kind(task) == "once" && next_run(task, due) == .Some(due)
 watch_query_taken	workflows	server/watch_store.blood	if op is .Http { if ocwatch.page_asked	if op is .Read { if ocwatch.page_asked
+extension_kept_forgotten	extensions	server/ext_background.blood	if !p.extensions.duties.kept.is_empty() { next = now + EXT_KEEP_LOOK }	if false { next = now + EXT_KEEP_LOOK }

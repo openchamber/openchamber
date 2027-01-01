@@ -27,7 +27,7 @@ const origin = (server: Server) => {
 const worked = (server: Server, from: number): Json => chats(server).log.slice(from).filter((item) => item.method !== 'GET' && item.path.startsWith('/api/session')).map((item) => ({ method: item.method, path: item.path, body: item.body }));
 
 type Far = { at: number; id: string; name: string; run: string; hubFrom: number; peerFrom: number };
-const ready = async (play: Play, script: string): Promise<Far> => {
+export const ready = async (play: Play, script: string): Promise<Far> => {
   for (const server of [play.hub, play.peer]) origin(server);
   mkdirSync(path.join(play.hub.dir, 'project/.openchamber/workflows'), { recursive: true });
   for (const server of [play.hub, play.peer]) await play.send(server, 'PUT', '/api/config/settings', { body: { agentWorkflowToolEnabled: true } });

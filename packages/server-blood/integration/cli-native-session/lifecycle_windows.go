@@ -400,10 +400,7 @@ func (o *options) showVersion() {
 	}
 	version = strings.TrimSpace(string(raw))
 	if o.json {
-		o.showJSON(struct {
-			Status  string `json:"status"`
-			Version string `json:"version"`
-		}{"ok", version})
+		o.showJSON(versionResponse(version))
 	} else {
 		fmt.Println(version)
 	}
