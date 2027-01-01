@@ -1,0 +1,226 @@
+namespace server
+
+// Compression of answers that pass through the pipe, as the compression middleware of the old server did.
+// The library compresses a whole body only. Here every piece leaves complete, in one gzip member, so a
+// reader never waits for the next one, and no piece holds the event loop for long.
+
+priv const SQUEEZE_WINDOW: u64 = 32768
+priv const SQUEEZE_HEADS: u64 = 16384
+priv const SQUEEZE_LENGTHS: [u32; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+priv const SQUEEZE_LENGTH_BITS: [u32; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+priv const SQUEEZE_AWAY: [u32; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+
+priv struct Squeeze {
+    // The last bytes sent, which later pieces may refer to, and then the piece at hand.
+    text: Vec<u8> = []
+    // Where three bytes with this hash were last seen in `text`, plus one.
+    heads: Vec<u32> = []
+    table: Vec<u32> = []
+    crc: u32 = 0xffffffff
+    size: u32 = 0
+    started: bool = false
+    bits: u64 = 0
+    count: u32 = 0
+}
+
+priv fn squeeze_new() -> Squeeze {
+    let heads: Vec<u32> = []
+    for _ in 0..SQUEEZE_HEADS { heads.push(0) }
+    let table: Vec<u32> = []
+    for n in 0..256u32 {
+        let c = n
+        for _ in 0..8 { c = if (c & 1) == 1 { 0xedb88320u32 ^ (c >> 1) } else { c >> 1 } }
+        table.push(c)
+    }
+    Squeeze { heads, table }
+}
+
+priv fn squeeze_bits(mut s: Squeeze, mut out: Vec<u8>, value: u32, count: u32) {
+    s.bits = s.bits | (value.to_u64() << s.count)
+    s.count += count
+    while s.count >= 8 {
+        out.push((s.bits & 255).to_u8())
+        s.bits = s.bits >> 8
+        s.count -= 8
+    }
+}
+
+// Huffman codes go out from their highest bit, everything else from the lowest.
+priv fn squeeze_code(mut s: Squeeze, mut out: Vec<u8>, code: u32, count: u32) {
+    let turned: u32 = 0
+    for i in 0..count { if ((code >> i) & 1) == 1 { turned = turned | (1u32 << (count - 1 - i)) } }
+    squeeze_bits(mut s, mut out, turned, count)
+}
+
+// The fixed alphabet of RFC 1951, 3.2.6.
+priv fn squeeze_symbol(mut s: Squeeze, mut out: Vec<u8>, symbol: u32) {
+    if symbol < 144 { squeeze_code(mut s, mut out, 48 + symbol, 8) }
+    else if symbol < 256 { squeeze_code(mut s, mut out, 400 + symbol - 144, 9) }
+    else if symbol < 280 { squeeze_code(mut s, mut out, symbol - 256, 7) }
+    else { squeeze_code(mut s, mut out, 192 + symbol - 280, 8) }
+}
+
+priv fn squeeze_match(mut s: Squeeze, mut out: Vec<u8>, length: u32, away: u32) {
+    let at: u64 = 28
+    while SQUEEZE_LENGTHS[at] > length { at -= 1 }
+    squeeze_symbol(mut s, mut out, 257 + at.to_u32())
+    squeeze_bits(mut s, mut out, length - SQUEEZE_LENGTHS[at], SQUEEZE_LENGTH_BITS[at])
+    let far: u64 = 29
+    while SQUEEZE_AWAY[far] > away { far -= 1 }
+    squeeze_code(mut s, mut out, far.to_u32(), 5)
+    squeeze_bits(mut s, mut out, away - SQUEEZE_AWAY[far], if far < 4 { 0 } else { (far.to_u32() >> 1) - 1 })
+}
+
+priv fn squeeze_hash(text: Vec<u8>, at: u64) -> u64 {
+    let three = text[at].to_u32() | (text[at + 1].to_u32() << 8) | (text[at + 2].to_u32() << 16)
+    ((three.to_u64() * 2654435761) >> 12) & (SQUEEZE_HEADS - 1)
+}
+
+// Everything `data` adds to the compressed answer. `done` ends it.
+priv fn squeeze_push(mut s: Squeeze, data: [u8], done: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if !s.started {
+        s.started = true
+        for byte in [31u8, 139, 8, 0, 0, 0, 0, 0, 0, 255] { out.push(byte) }
+    }
+    if data.len() > 0 {
+        if s.text.len() > 4 * SQUEEZE_WINDOW {
+            // Positions start again. Older text is out of reach of a match anyway.
+            let kept: Vec<u8> = []
+            kept.push_bytes(s.text.view_of()[s.text.len() - SQUEEZE_WINDOW..s.text.len()])
+            s.text = move kept
+            for i in 0..SQUEEZE_HEADS { s.heads[i] = 0 }
+            for i in 0..SQUEEZE_WINDOW - 2 {
+                let slot = squeeze_hash(s.text, i)
+                s.heads[slot] = (i + 1).to_u32()
+            }
+        }
+        for byte in data {
+            s.crc = s.table[((s.crc ^ byte.to_u32()) & 255).to_u64()] ^ (s.crc >> 8)
+        }
+        s.size = ((s.size.to_u64() + data.len()) & 0xffffffff).to_u32()
+        let at = s.text.len()
+        s.text.push_bytes(data)
+        let end = s.text.len()
+        squeeze_bits(mut s, mut out, 2, 3)
+        while at < end {
+            let length: u64 = 0
+            let away: u64 = 0
+            if at + 3 <= end {
+                let slot = squeeze_hash(s.text, at)
+                let seen = s.heads[slot].to_u64()
+                s.heads[slot] = (at + 1).to_u32()
+                if seen > 0 && at + 1 - seen <= SQUEEZE_WINDOW {
+                    let from = seen - 1
+                    let most = std.num.min(258, end - at)
+                    while length < most && s.text[from + length] == s.text[at + length] { length += 1 }
+                    away = at - from
+                }
+            }
+            if length >= 3 {
+                squeeze_match(mut s, mut out, length.to_u32(), away.to_u32())
+                let next = at + 1
+                while next < at + length && next + 3 <= end {
+                    let slot = squeeze_hash(s.text, next)
+                    s.heads[slot] = (next + 1).to_u32()
+                    next += 1
+                }
+                at += length
+            } else {
+                let byte = s.text[at].to_u32()
+                squeeze_symbol(mut s, mut out, byte)
+                at += 1
+            }
+        }
+        squeeze_symbol(mut s, mut out, 256)
+    }
+    if done {
+        squeeze_bits(mut s, mut out, 3, 3)
+        squeeze_symbol(mut s, mut out, 256)
+        if s.count > 0 { squeeze_bits(mut s, mut out, 0, 8 - s.count) }
+        for value in [s.crc ^ 0xffffffff, s.size] {
+            for i in 0..4u32 { out.push(((value >> (i * 8)) & 255).to_u8()) }
+        }
+    } else if data.len() > 0 {
+        // An empty stored block brings the reader to the end of this piece.
+        squeeze_bits(mut s, mut out, 0, 3)
+        if s.count > 0 { squeeze_bits(mut s, mut out, 0, 8 - s.count) }
+        for byte in [0u8, 0, 255, 255] { out.push(byte) }
+    }
+    out
+}
+
+priv fn squeeze_head(rules: WebRules, status: u16, headers: http.ClientHeaders) -> bool {
+    status >= 200 && status != 204 && status != 206 && status != 304 && rules.squeeze && rules.squeeze_api &&
+        headers.get("content-encoding").is_none() && headers.get("content-range").is_none() &&
+        web_squeezable(headers.get("content-type") ?? "") &&
+        !std.text.ascii_lower_str(headers.get("cache-control") ?? "").contains("no-transform")
+}
+
+// Over everything that reads or changes an answer in the pipe.
+priv layer Squeezed(pages: std.sync.Shared<std.sync.Mutex<Pages>>, rules: WebRules): http.PipeLane needs { http.PipeLane } {
+    let running: std.sync.Mutex<Map<u64, Squeeze>> = std.sync.Mutex.new(Map.new())
+    fn is_active() -> bool { http.PipeLane.is_active() }
+    fn claim_reactor(r: u64) -> bool { http.PipeLane.claim_reactor(r) }
+    fn release_reactor(r: u64, mut poll: std.sys.Poller) {
+        running.with { mut list => list.clear() }
+        http.PipeLane.release_reactor(r, mut poll)
+    }
+    fn next_deadline_ns(r: u64) -> Option<u64> { http.PipeLane.next_deadline_ns(r) }
+    fn enqueue(r: u64, conn: http.ConnId, meta: http.RequestMeta, move upstream: http.ClientRequest,
+        flight: http.FlightId, head_only: bool, minor: u8) -> bool {
+        running.with { mut list => let _ = list.remove(conn.raw()) }
+        http.PipeLane.enqueue(r, conn, meta, move upstream, flight, head_only, minor)
+    }
+    fn cancel(r: u64, conn: http.ConnId) {
+        running.with { mut list => let _ = list.remove(conn.raw()) }
+        http.PipeLane.cancel(r, conn)
+    }
+    fn step(r: u64, mut poll: std.sys.Poller, ready: [std.sys.PollEvent], now: u64, mut out: Vec<http.PipeAction>) -> bool {
+        let actions: Vec<http.PipeAction> = []
+        let more = http.PipeLane.step(r, mut poll, ready, now, mut actions)
+        running.with { mut list =>
+            for action in move actions {
+                match move action {
+                    .OpenedHead { conn, meta, status, headers, head_only, minor, has_body } => {
+                        let _ = list.remove(conn.raw())
+                        if !head_only && has_body && forward_slow(meta.route_id) && squeeze_head(rules, status, headers) &&
+                            pages.with_mutex({ mut p => p.calls.lookup(conn.slot) is .Some(ticket) && ticket.id == meta.request_id && ticket.gzip }) {
+                            headers.set("content-encoding", "gzip") ?? ()
+                            headers.remove("content-length")
+                            list.insert(conn.raw(), squeeze_new())
+                        }
+                        out.push(.OpenedHead { conn, meta, status, headers, head_only, minor, has_body })
+                    }
+                    .Chunk { conn, meta, flight, chunk, done, minor } => {
+                        if list.remove(conn.raw()) is .Some(state) {
+                            let small = squeeze_push(mut state, chunk.view_of(), done)
+                            std.crypto.Wipe.wipe_in_place(mut chunk)
+                            if !done { list.insert(conn.raw(), move state) }
+                            if done || small.len() > 0 { out.push(.Chunk { conn, meta, flight, chunk: small, done, minor }) }
+                        } else { out.push(.Chunk { conn, meta, flight, chunk, done, minor }) }
+                    }
+                    .Abort { conn } => {
+                        let _ = list.remove(conn.raw())
+                        out.push(.Abort { conn })
+                    }
+                    .OpenFailed { conn, meta, status, head_only } => {
+                        let _ = list.remove(conn.raw())
+                        out.push(.OpenFailed { conn, meta, status, head_only })
+                    }
+                }
+            }
+        }
+        more
+    }
+    fn refill(r: u64, mut poll: std.sys.Poller, ready: [http.ConnId], now: u64, mut aborts: Vec<http.ConnId>) -> bool {
+        let more = http.PipeLane.refill(r, mut poll, ready, now, mut aborts)
+        // The server closes these itself, without `cancel`.
+        running.with { mut list => for conn in aborts { let _ = list.remove(conn.raw()) } }
+        more
+    }
+    fn finish_conn(r: u64, mut poll: std.sys.Poller, conn: http.ConnId, abort: bool, now: u64) {
+        running.with { mut list => let _ = list.remove(conn.raw()) }
+        http.PipeLane.finish_conn(r, mut poll, conn, abort, now)
+    }
+}
