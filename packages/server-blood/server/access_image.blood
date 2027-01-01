@@ -375,7 +375,10 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             } else if !signed {
                 return .Reply(ws_plain(401, "UI authentication required"))
             }
-            if !sc_origin_allowed(fields, config.allow_dev_origins, public_origin) {
+            // A program on a paired computer has no page and so no origin. A browser always names one.
+            let program = req.route_id == 832 && (fields.get("origin") ?? "").trim().is_empty()
+            if program && fields.get("authorization").is_none() { return .Reply(ws_plain(403, "Client authentication required")) }
+            if !program && !sc_origin_allowed(fields, config.allow_dev_origins, public_origin) {
                 return .Reply(ws_invalid_origin())
             }
             ws_allowed = socket_opens(req)

@@ -20,13 +20,13 @@ cache=${XDG_CACHE_HOME:-$HOME/.cache}
 kept=$cache/openchamber-parity
 mkdir -p "$kept"; chmod 700 "$kept"
 target=server/parity_tests.blood
-run=()
+run=() at=
 if [[ $group == files ]]; then
   # Names, links and modes on disk are compared too, so the server runs where /p is its own folder.
   target=server/parity_files_tests.blood
-  own=$(mktemp -d "$kept/.files.XXXXXX")
+  own=$(mktemp -d "$kept/.files.XXXXXX"); at=$(cd .. && pwd -P)
   run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib
-    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp --bind "$HOME" "$HOME" --bind "$own" /p --chdir "$(cd .. && pwd -P)" --setenv PARITY_ROOT /p)
+    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
 elif [[ $group == git ]]; then
   target=server/parity_git_tests.blood
   own=$(mktemp -d "$kept/.git-root.XXXXXX"); gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX"); server=$(cd .. && pwd -P)
@@ -51,7 +51,7 @@ ready=
 if [[ -s $program.args ]]; then ready=1; fi
 if [[ -z $ready ]]; then
   new=$program.$$
-  (cd .. && "${run[@]}" env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
+  (cd .. && "${run[@]}" ${at:+--chdir "$at"} env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
   # Someone else may have edited a source meanwhile. Then this program belongs to neither version.
   if [[ -s $new.args && $(code) == "$code" ]]; then mv -f "$new" "$program"; mv -f "$new.args" "$program.args"; fi
   rm -f "$new" "$new.args"
