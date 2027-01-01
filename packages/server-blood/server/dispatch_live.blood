@@ -246,6 +246,30 @@ priv fn dispatch_ended(config: Access, child: str, due: Vec<ocdispatch.Watched>)
     .Some(out)
 }
 
+priv fn dispatch_ending(entry: ocdispatch.Pending, title: str) -> Option<ocdispatch.Live> needs { std.sys.Random } {
+    let random = std.sys.Random.bytes(16) ?? return .None
+    .Some(ocdispatch.Live { child: entry.child.clone(), parent: entry.parent.clone(), owner: entry.parent.clone(), allowed: true, idle: true,
+        previous: entry.cursor.clone(), turn: "", outcome: "", answer: "", title: title.clone(), message: "msg_${std.enc.hex_str(random)}" })
+}
+
+// Tells the owner how a worker ended whose session is gone or archived. False stops the whole pass.
+priv fn dispatch_last(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, parent: DispatchSession, live: ocdispatch.Live, deleted: bool,
+    defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(outgoing) = owner.file.journal.finish(live,deleted) else {
+        owner.file.journal.retire(entry.parent,entry.child)
+        return save_results(mut owner,config)
+    }
+    if !save_results(mut owner,config) { return false }
+    let status: u16 = 200
+    if !(defer_post(outgoing,parent) ?? return false) {
+        if !dispatch_allowed(config) { return false }
+        let reply = execute(config,"/api/session/${entry.parent}/synthetic",.Some(outgoing.shown())) ?? return true
+        status = reply.status
+    }
+    !owner.file.journal.ack(outgoing,status) || save_results(mut owner,config)
+}
+
 priv fn replay_results(config: Access, heard: Map<str,u64>,
     replace_child: (str, str, str) -> bool,
     defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
@@ -269,10 +293,27 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         if owner.file.quarantined.contains(entry.parent) || owner.file.quarantined.contains(entry.child) { continue }
         let .Some(parent) = dispatch_owner(config, entry) else { continue }
         let .Some(child) = dispatch_session(config, entry.child) else {
-            if entry.remote.is_some() && workflow_missing(config,entry.child) && !remote_end(config,mut owner,entry,"") { return false }
+            if !workflow_missing(config,entry.child) { continue }
+            if entry.remote.is_some() { if !remote_end(config,mut owner,entry,"") { return false } }
+            else if !dispatch_last(config,mut owner,entry,parent,dispatch_ending(entry,"") ?? return false,true,defer_post) { return false }
             continue
         }
-        if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived {
+        let followed = entry.follow || !entry.saved_turn.is_empty()
+        if child.archived && followed && child.parent == entry.parent && entry.remote.is_none() {
+            // Its last turn still counts, so it has to end first.
+            if (dispatch_active(config) ?? continue).get_view(entry.child).is_some() { continue }
+            let rows = dispatch_history(config,entry.child,if entry.cursor.starts_with("@lead-by-time:") { "" } else { entry.cursor.clone() }) ?? continue
+            let live = dispatch_ending(entry,child.title) ?? return false
+            live.report = child.report.clone()
+            if oclead.read_turn(mut live,rows,true,entry.saved_turn) {
+                live.reply = live.answer.clone()
+                live.assignment = ocdispatch.measured(rows,live.turn)
+                live.context = context_line(config,entry.child) ?? ""
+            }
+            if !dispatch_last(config,mut owner,entry,parent,live,false,defer_post) { return false }
+            continue
+        }
+        if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived && (followed || entry.remote.is_some()) {
             if entry.remote.is_some() && entry.follow && !child.archived {
                 let notice = "Taken over on ${server_label()}: the user works in this session there now, so its answers no longer come here."
                 let last = ocdispatch.Parting { title: child.title.clone(), chosen_by_auto: if entry.remote is .Some(remote) { remote.auto } else { false } }
