@@ -40,7 +40,7 @@ const server = createServer((request, response) => {
   if (chat && read().chatty) return send(200, { data: { id: chat, title: 'Lab', projectID: 'project', location: { directory: '/p/project' }, time: { created: 1700000000000, updated: 1700000000000 }, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } });
   if (path === '/api/session/active' && read().chatty) return send(200, { data: {} });
   if (path === '/api/session' && read().chatty) return send(200, { data: [], cursor: {} });
-  if (path.endsWith('/synthetic')) {
+  if (path.endsWith('/synthetic') && !plan.forward) {
     let text = ''; request.on('data', (part) => { text += part; });
     request.on('end', () => { appendFileSync('/p/asked.log', `${JSON.stringify({ at: Date.now(), path, body: JSON.parse(text) })}\n`); const status = (read().synthetic ?? [])[asked++] ?? 200; send(status, status === 200 ? { data: {} } : { _tag: 'ConflictError' }); });
     return undefined;
