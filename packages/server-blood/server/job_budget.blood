@@ -7,7 +7,7 @@ namespace server
 
 // Tasks of an idle server at most, with one for each pool. The process has more threads, because
 // Blood keeps those of ended tasks. The scene load-rest of parity/chat/load watches their number.
-priv const LASTING_TASKS: u64 = 121
+priv const LASTING_TASKS: u64 = 126
 priv const POOLS: u64 = 13
 // Requests each pool may always run, whatever the others do.
 priv const KEPT_JOBS: u64 = 2

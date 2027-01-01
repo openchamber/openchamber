@@ -210,6 +210,8 @@ priv fn hook_script_event(mail: HookMail, body: std.json.Value, rows: Vec<(str, 
     out
 }
 
+priv fn hook_maybe(text: str) -> std.json.Value { if text.is_empty() { .Null } else { .Str(text.clone()) } }
+
 priv fn hook_take(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hook: std.json.Value, mail: HookMail) -> HookAnswer
     needs { occrypt.Crypto, AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
     let key = octasks.text(hook, "key")
@@ -252,8 +254,7 @@ priv fn hook_take(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
         return hook_answer(config, queue, key, note)
     }
     let ref = std.enc.base64_str(std.sys.Random.bytes(12) catch { _ => fail run_fault(500, "no random numbers") }, .UrlNoPad)
-    let maybe = { text: str => if text.is_empty() { std.json.Value.Null } else { std.json.Value.Str(text.clone()) } }
-    let summary: Vec<(str, std.json.Value)> = [("kind", .Str("webhook")), ("provider", .Str(provider)), ("event", maybe(info.event)), ("action", maybe(info.action)), ("deliveryId", maybe(info.delivery)),
+    let summary: Vec<(str, std.json.Value)> = [("kind", .Str("webhook")), ("provider", .Str(provider)), ("event", hook_maybe(info.event)), ("action", hook_maybe(info.action)), ("deliveryId", hook_maybe(info.delivery)),
         ("receivedAt", .Str(context_iso(mail.at.to_f64()) ?? "")), ("via", .Str(mail.via.clone()))]
     let file = hook_event_file(config, ref)
     if !runs_write(file, hook_script_event(mail, body, summary).encode()) { fail run_fault(500, "Could not save the event of a webhook") }
