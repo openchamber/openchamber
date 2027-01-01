@@ -217,7 +217,8 @@ func (c *spaceCall) realtime(req *http.Request, src *bufio.Reader) {
 	}
 	carrier := &http.Transport{DisableCompression: true, DisableKeepAlives: true}
 	open := func(ctx context.Context, _, _ string) (net.Conn, error) { return t.open(ctx) }
-	if through, _ := http.ProxyFromEnvironment(ask); through == nil {
+	if through, _ := http.ProxyFromEnvironment(ask); through == nil && t.server != "" {
+		// Only an unnamed server may redirect, and then to an address of its choice.
 		carrier.DialContext, carrier.DialTLSContext = open, open
 	} else {
 		carrier.Proxy = http.ProxyFromEnvironment

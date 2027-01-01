@@ -189,8 +189,10 @@ async function live(keyless: boolean, base: string, token: string, show: (config
   };
   const far = http.createServer((req, res) => {
     tell(req);
+    if (req.headers.host?.startsWith('localhost')) came.push(`asked as localhost ${req.url}`);
     if (req.url === '/health' && (open || req.headers['x-access'])) { res.setHeader('content-type', 'application/json').end(JSON.stringify({ serverId: id })); return; }
     if (req.headers['x-access'] !== 'pass') { res.writeHead(403).end('Access'); return; }
+    if (req.url?.startsWith('/api/notifications/stream?away')) { res.writeHead(302, { location: `http://localhost:${at.split(':')[1]}/api/event` }).end(); return; }
     if (req.url?.startsWith('/api/notifications/stream')) { res.writeHead(302, { location: '/api/event' }).end(); return; }
     if (req.url?.startsWith('/api/openchamber/events')) { res.writeHead(503, { 'content-type': 'text/plain' }).end('later'); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-far': '1' });
@@ -274,6 +276,7 @@ async function live(keyless: boolean, base: string, token: string, show: (config
     for (const serverId of ['', id]) {
       show({ ...config, serverId });
       await stream(`redirected ${serverId}`, `http://${at}/api/notifications/stream`);
+      await stream(`redirected away ${serverId}`, `http://${at}/api/notifications/stream?away`);
       await stream(`refused ${serverId}`, `http://${at}/api/openchamber/events`);
     }
     for (const target of [`http://${at}/api/config/settings`, `http://${at}/api/event/`, `http://other.example/api/event`, `https://${at}/api/event`, `ws://${at}/api/event`, 'nonsense', '']) await stream(`target ${target.replace(at, '<far>')}`, target);

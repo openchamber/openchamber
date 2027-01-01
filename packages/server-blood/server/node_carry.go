@@ -48,7 +48,8 @@ func (c *spaceCall) machine(req *http.Request, src *bufio.Reader) {
 	// Closing over unread bytes would take the answer back from the window.
 	if client, ok := c.client.(*net.TCPConn); ok && client.CloseWrite() == nil {
 		client.SetReadDeadline(time.Now().Add(2 * time.Second))
-		io.Copy(io.Discard, src)
+		// The transport may still read src for a body the machine did not wait for.
+		io.Copy(io.Discard, client)
 	}
 }
 
