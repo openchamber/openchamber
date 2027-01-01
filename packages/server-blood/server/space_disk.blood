@@ -88,7 +88,7 @@ priv fn space_disk_size(raw: str) -> u64 {
     let multiplier: f64 = if unit == "B" { 1.0 } else if unit == "kB" || unit == "KB" { 1000.0 } else if unit == "MB" { 1000000.0 }
         else if unit == "GB" { 1000000000.0 } else if unit == "TB" { 1000000000000.0 } else if unit == "PB" { 1000000000000000.0 }
         else { return 0 }
-    let number = std.num.parse_f64(text[0..number_end]) catch { _ => return 0 }
+    let number = std.num.parse_f64(text[0..number_end]) ?? return 0
     let rounded = std.f64.round(number * multiplier)
     if !std.f64.is_finite(rounded) || rounded < 0.0 { return 0 }
     rounded.to_u64()
@@ -108,7 +108,7 @@ priv fn space_disk_int_prefix(raw: str) -> i64 {
     let start = offset
     while offset < n && space_disk_byte_is_digit(std.text.byte(text, offset)) { offset += 1 }
     if offset == start { return 0 }
-    let value = std.text.parse_i64(text[start..offset]) catch { _ => 0 }
+    let value = std.text.parse_i64(text[start..offset]) ?? 0
     if negative { -value } else if value == 0 { 0 } else { value }
 }
 
@@ -286,7 +286,7 @@ priv fn space_disk_trim_machine(docker: SpaceDocker) -> std.json.Value needs { s
         return space_disk_obj([("state", space_disk_str("skipped"))])
     }
     let cmd = std.sys.command(docker.colima)
-    let args: Vec<str> = ["ssh".clone(), "--profile".clone(), profile, "--".clone(), "sudo".clone(), "-n".clone(), "fstrim".clone(), "--all".clone()]
+    let args: Vec<str> = ["ssh", "--profile", profile, "--", "sudo", "-n", "fstrim", "--all"]
     cmd.args = args
     let input = std.bytes.of_str("")
     let answer: Result<SpaceResult, SpaceFault> = try space_command_run(cmd, SPACE_DISK_TRIM_MS, input.view_of(), SPACE_DISK_OUTPUT, false, false)

@@ -91,8 +91,8 @@ priv fn machine_control(config: Access) -> Option<str> needs { std.sys.Fs, std.o
     let dir = "${config.profile.path}/nodes/ssh"
     if dir.len() + 41 > 100 { return .None }
     if !(std.sys.Fs.exists(dir) ?? return .None) {
-        std.os.mkdir("${config.profile.path}/nodes",0o700) catch { _ => () }
-        std.os.mkdir(dir,0o700) catch { _ => return .None }
+        let _ = try std.os.mkdir("${config.profile.path}/nodes",0o700)
+        std.os.mkdir(dir,0o700) ?? return .None
     }
     .Some(dir)
 }
