@@ -147,7 +147,7 @@ priv fn tree_carry_all(from: str, to: str) needs { std.sys.Process, std.sys.Cloc
 }
 
 priv fn tree_setup_run(pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: TreeJob, halted: () -> bool)
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native } {
     let fault = ""
     // The request that made the checkout still writes its branch settings.
     let free = tree_locked(job.config, job.scope) { true }
@@ -197,7 +197,7 @@ priv fn tree_host_env() -> std.sys.EnvMap needs { std.sys.Env } {
 
 priv fn tree_setup_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     bells: std.sync.Shared<Bells>)
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native, std.tasks.Tasks } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native, std.tasks.Tasks } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
         for _ in 0..TREE_LANES { tasks.push_linear(fork { tree_setup_loop(config, pages, queue, bells) }) }
@@ -207,7 +207,7 @@ priv fn tree_setup_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
 
 priv fn tree_setup_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     bells: std.sync.Shared<Bells>)
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native } {
     while !queue.with_mutex({ mut q => q.stopped }) {
         let next = pages.with_mutex { mut p =>
             let first = p.tree_jobs.get_cloned(0)

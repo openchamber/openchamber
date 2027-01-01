@@ -136,7 +136,7 @@ priv fn release(move lock: Option<ocdirlock.Held>) needs { std.os.Libc } {
 }
 
 priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Held>, launch: str = "", folder: str = "") -> Child
-    needs { std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error } {
     errdefer release(move lock)
     let options = std.sys.SpawnOptions.piped()
     // Windows has no SIGTERM. `serve --stdio` exits when this pipe closes,
@@ -177,7 +177,7 @@ pub fn discard(move c: Child) needs { std.sys.Process, std.os.Libc } {
 }
 
 priv fn launch(cmd: std.sys.Command, secret: str, budget: u64, move lock: Option<ocdirlock.Held>) -> Child
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error } {
     settle(spawn(cmd, secret, move lock)?, budget)?
 }
 
@@ -267,7 +267,7 @@ pub fn electron_launch(binary: str) -> bool {
 /// a home of its own inside `profile`. `profile` is locked and is the working directory either way.
 /// `launch`, from `launch_mark`, leaves a proof in `profile` with which `claim` finds this process later.
 pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, config_file: str = "", user: Vec<(str, str)> = [], launch: str = "") -> Child
-    needs { std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
     let windows = std.os.target() is .Windows
     if windows {
         if !ocdirlock.absolute(binary) || !ocdirlock.absolute(profile) { fail .Invalid }

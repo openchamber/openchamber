@@ -94,7 +94,7 @@ priv fn sb_auxiliary(root: str, body: std.json.Value, repo: std.json.Value) -> O
 
 priv fn sb_http(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, paired_read: bool = false) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
     let read = (req.route_id == 682 || req.route_id == 683) && req.method() == http.Method.Get
     if (!owner_request(req,config) && !(read && (paired_read || scm_browser_reader(req,meta,config,pages)))) ||
         !request_header(req,config) || !repo_live(config,meta,pages) {
@@ -140,7 +140,7 @@ priv fn sb_named_repository(config: Access) -> Option<std.json.Value> needs { st
 
 priv fn sb_request(req: http.Request, meta: http.RequestMeta, original: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str) -> ScmReply
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
     let config = git_binding_scope(original)
     let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_BINDING")
     let denied = scm_error(403,"METHOD_NOT_ALLOWED")

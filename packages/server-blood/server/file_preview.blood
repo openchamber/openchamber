@@ -41,7 +41,7 @@ priv fn file_open_routes(mut b: http.RouterBuilder) fails { http.RouteConflict }
 
 // Runs before the folder checks: a page's own address can contain anything.
 priv fn file_open_admit(req: http.Request, fields: http.ClientHeaders, config: Access, session: BrowserSession) -> Option<http.ExchangeHeadVerdict>
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !file_open_route(req.route_id) { return .None }
     if req.route_id == 1783 {
         // The grant is the whole authority. Everything else here needs a sign-in.

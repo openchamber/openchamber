@@ -181,7 +181,7 @@ priv fn signin_loopback(origin: str) -> bool {
 
 // None when OpenCode answers the request itself.
 priv fn mcp_signin(req: http.Request, config: Access, place: Access, mut registry: ocoauth.Registry, writes: std.sync.Mutex<u64>,
-    name: str, search: str, body: str) -> Option<http.Outcome> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Net, occapabilities.Idna } {
+    name: str, search: str, body: str) -> Option<http.Outcome> needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Net, occapabilities.Idna } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return .Some(signin_error()) }
     // OpenCode reads the folder of its query first.
     let named = query_values(req,"location[directory]")

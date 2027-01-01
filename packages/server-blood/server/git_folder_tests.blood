@@ -33,7 +33,7 @@ test "the Git credential helper is answered on this machine alone" {
 test "a server open to the network still answers Git's helper and its own plugins, and no other bare token" {
     let config = Access { port: 4321, token: "owner", root: "/a", upstream: 0, foreground_host: "0.0.0.0", ui_password: "synthetic",
         limit_token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
-    provide { std.sys.MemFs } {
+    provide { occrypt.Crypto, std.sys.MemFs } {
         let asked: Vec<(str, u32, bool)> = [("any", 404, true), ("any", 235, false), ("owner", 235, false), (config.limit_token.clone(), 826, true)]
         for (token, route, passes) in asked {
             let fields = http.ClientHeaders.new()
@@ -45,8 +45,8 @@ test "a server open to the network still answers Git's helper and its own plugin
 }
 
 priv layer GitFolderApp(config: Access, session: BrowserSession, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Random,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Random,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/git/status", 4)?
@@ -79,7 +79,7 @@ priv fn git_ask(route: str, folder: str, body: str) -> http.TestReq {
 
 test "the owner and a paired device change Git in open projects and their worktrees, others are refused" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, std.sys.Host, std.os.Libc, ocrepo.Native, IndexProcess, ocgitrefs.Locks, FetchNative, occapabilities.Idna, ocpairing.Native,
+    provide { octls.Sys, octls.Live, std.sys.Host, std.os.Libc, ocrepo.Native, IndexProcess, ocgitrefs.Locks, FetchNative, occapabilities.Idna, ocpairing.Native,
         http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let config = file_fixture("git-folders")?
         let fixture = config.clone()

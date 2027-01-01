@@ -51,7 +51,7 @@ priv fn installed_wait_view(c: LocalCatalog, paired: bool) -> Option<GuestWaitVi
 
 priv fn installed_wait_lease(c: LocalCatalog, services: std.sync.Mutex<Vec<ocservicehost.Host>>,
     raw: str, id: str, paired: bool) -> Option<ocservicehost.Lease>
-    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna,ServiceHost,std.sys.Process,
+    needs { occrypt.Crypto, std.sys.Fs,std.os.Libc,occapabilities.Idna,ServiceHost,std.sys.Process,
         std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll, tls.Tls, ocrepo.Native } {
     let dir = std.os.DirFd.open_dir(c.profile) ?? return .None
     defer dir.close_quiet()
@@ -70,7 +70,7 @@ priv fn installed_wait_lease(c: LocalCatalog, services: std.sync.Mutex<Vec<ocser
 
 priv layer InstalledWait(config: Access, guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
     services: std.sync.Mutex<Vec<ocservicehost.Host>>): GuestWait
-    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna,ServiceHost,http.Client,std.sys.Process,
+    needs { occrypt.Crypto, std.sys.Fs,std.os.Libc,occapabilities.Idna,ServiceHost,http.Client,std.sys.Process,
         std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll, tls.Tls, ocrepo.Native } {
     fn read() -> Option<GuestWaitView> {
         guests.with { mut _g => state.with { mut c =>

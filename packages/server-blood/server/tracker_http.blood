@@ -13,7 +13,7 @@ priv fn tracker_name(path: str) -> str {
 }
 
 priv fn tracker_entry(req: http.Request, config: Access, home: str, linear_config: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, whole: std.sys.EnvMap) -> http.Response
-    needs { FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client, ModelCollation } {
+    needs { tls.Tls, occrypt.Crypto, FetchNative, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client, ModelCollation } {
     let path = std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path")
     let low = std.text.ascii_lower_str(path)
     while low.len() > 1 && low.ends_with("/") { low = low[0..low.len() - 1].clone() }
@@ -63,7 +63,7 @@ priv fn tracker_twin(provider: str, req: http.Request) -> str {
 
 priv fn tracker_answer(req: http.Request, method: str, path: str, config: Access, linear_config: str, registry: octrackers.Registry, reads: bool,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ocforge.Host, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { tls.Tls, occrypt.Crypto, ocforge.Host, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     if !path.starts_with("/api/tracker") {
         return linear_session(pages,config,linear_config,reads) { mut state =>
             linear_http(req,method,path,mut state,{ request => linear_send(config,request) }) ?? problem(404,"Not found")

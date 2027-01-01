@@ -3,7 +3,7 @@ namespace server
 // A caller may stop only its own directly acknowledged, promoted input.
 // Neither the client nor a history lookup supplies the message ID.
 priv fn managed_interrupt(config:Access,meta:http.RequestMeta,req:http.Request,mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>)
-    -> http.Response needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+    -> http.Response needs { occrypt.Crypto, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
         ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let denied = problem(403,"Access denied")
     let fields = request_headers(req) ?? return denied
@@ -39,7 +39,7 @@ priv fn managed_interrupt(config:Access,meta:http.RequestMeta,req:http.Request,m
     let admitted = book.with_mutex { mut state =>
         let .Some(entry) = state.active.lookup(user) else { return false }
         state.instance == witness.binding.instance && state.generation == generation &&
-            entry.admitted && entry.session == session && std.crypto.ct_eq(entry.client.bearer,bearer)
+            entry.admitted && entry.session == session && occrypt.same(entry.client.bearer,bearer)
     }
     if !admitted { return denied }
     let revision = policy_capture(config,mut host.policy_cursor,target,generation)
@@ -56,7 +56,7 @@ priv fn managed_interrupt(config:Access,meta:http.RequestMeta,req:http.Request,m
 
 priv fn interrupt_pinned(config:Access,mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,
     witness:SessionWitness,principal:ocauthority.Scope,bearer:str,before:std.json.Value,user:str,seq:u64,pin:u64,resume:bool)
-    -> http.Response needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+    -> http.Response needs { occrypt.Crypto, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
         ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let denied = problem(403,"Access denied")
     let target = witness.target

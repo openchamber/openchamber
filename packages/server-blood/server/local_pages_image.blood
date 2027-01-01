@@ -188,7 +188,7 @@ priv fn native_page_index(config: Access, mode: str, mut event: str) -> Vec<(f64
 }
 
 priv fn native_account_pages(req: http.Request, config: Access, mut event: str) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage } {
     let path = std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path")
     if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
     let post = req.method() == .Post
@@ -247,7 +247,7 @@ priv fn native_account_pages(req: http.Request, config: Access, mut event: str) 
 
 priv fn image_request(mut req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Outcome>
-    needs { LoginIO, SyncIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, LaunchImage, PushDisk, http.Client } {
+    needs { occrypt.Crypto, LoginIO, SyncIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, LaunchImage, PushDisk, http.Client } {
     if meta.route_id >= 601 && meta.route_id <= 607 {
         if !call_live(pages,meta) { return .Some(.Abort) }
         return .Some(.Reply(page_http(mut req,meta.route_id,config,pages)))

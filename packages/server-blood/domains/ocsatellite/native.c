@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <git2.h>
+#include <stdio.h>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -28,7 +29,6 @@ static int inet_aton(const char *s, struct in_addr *out) {
 #include <arpa/inet.h>
 #include <errno.h>
 #include <limits.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>

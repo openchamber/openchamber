@@ -6,16 +6,16 @@ namespace server
 // The body is that of POST /api/git/worktrees.
 priv fn tree_make(config: Access, folder: str, body: std.json.Value, home: str, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     tree_ask(272, config, folder, body, home, meta, pages, owner)
 }
 
 // The task title of a worktree. `by` is user or agent, `session` may be empty.
 priv fn tree_title_set(config: Access, folder: str, title: str, by: str, session: str, home: str, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let body = service_replace(net_pair("title", title), "by", .Some(.Str(by.clone())))
     if !session.is_empty() { body = service_replace(body, "session", .Some(.Str(session.clone()))) }
     let answer = tree_ask(274, config, folder, body, home, meta, pages, owner)
@@ -25,8 +25,8 @@ priv fn tree_title_set(config: Access, folder: str, title: str, by: str, session
 
 priv fn tree_ask(id: u32, config: Access, folder: str, body: std.json.Value, home: str, asked: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let scope = git_group_scope(config, folder)
     let .Some(bound) = repo_bind(scope.root) else { return legacy_git_error(id, write_dir_error(scope.root)) }
     scope.git_origin = .Some(bound.clone())

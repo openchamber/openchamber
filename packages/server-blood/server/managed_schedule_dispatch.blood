@@ -73,7 +73,7 @@ priv fn managed_schedule_section(config:Access, mut host:OwnedHost, bearer:str, 
 }
 
 priv fn managed_schedule_http(config:Access, mut host:OwnedHost, meta:http.RequestMeta, req:http.Request) -> Option<http.Response>
-    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+    needs { occrypt.Crypto, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
         ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let fields = request_headers(req)?
     if !window_candidate(req,fields) || meta.cancelled || meta.request_id == 0 || meta.route_id != req.route_id ||

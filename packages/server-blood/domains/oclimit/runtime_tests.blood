@@ -5,23 +5,25 @@ priv fn fixture() -> str {
 }
 
 test "report and outcome routes require the managed token and validate the shape" {
-    let r = Runtime.new()
-    let base = "/api/openchamber/limit-failover"
-    for path in [base.clone(), "$base/settle"] {
-        let req = Request { method: "POST", path: path.clone(), authorization: "Bearer other", body: "{}" }
-        let .Immediate(bad) = r.receive(req, "stub", 0) else { assert false; return }
-        assert bad.status == 401
-        req.authorization = "Bearer stub"
-        let .Immediate(invalid) = r.receive(req, "stub", 0) else { assert false; return }
-        assert invalid.status == 400
+    provide { occrypt.Crypto } {
+        let r = Runtime.new()
+        let base = "/api/openchamber/limit-failover"
+        for path in [base.clone(), "$base/settle"] {
+            let req = Request { method: "POST", path: path.clone(), authorization: "Bearer other", body: "{}" }
+            let .Immediate(bad) = r.receive(req, "stub", 0) else { assert false; return }
+            assert bad.status == 401
+            req.authorization = "Bearer stub"
+            let .Immediate(invalid) = r.receive(req, "stub", 0) else { assert false; return }
+            assert invalid.status == 400
+        }
+        assert r.receive(Request { method: "GET", path: base, authorization: "", body: "" }, "", 0) is .Unmatched
+        assert !configured(parse(r#"{"fallbackModel":"broken/","accountSwitchProviders":"p"}"#))
+        assert plugin_directory("/tmp", parse(r#"{"fallbackModel":"p/m"}"#)).is_some()
     }
-    assert r.receive(Request { method: "GET", path: base, authorization: "", body: "" }, "", 0) is .Unmatched
-    assert !configured(parse(r#"{"fallbackModel":"broken/","accountSwitchProviders":"p"}"#))
-    assert plugin_directory("/tmp", parse(r#"{"fallbackModel":"p/m"}"#)).is_some()
 }
 
 test "a lost caller releases a pending move and settlement is single use" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let r = Runtime.new()
         let base = "/api/openchamber/limit-failover"
         let settings = parse(r#"{"accountSwitchProviders":["p"]}"#)

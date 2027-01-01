@@ -157,7 +157,7 @@ priv fn automation_report(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 }
 
 priv layer OwnerFlows(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta): FlowHost
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client, AutomationVM, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client, AutomationVM, ocrepo.Native } {
     fn resolve(action: str, run: str, session: str, name: str) -> Option<ocflow.Scope> {
         let stopping = action == "stop"
         if action == "webhook" || !automation_live(config,pages,meta,stopping) { return .None }
@@ -252,7 +252,7 @@ priv fn workflow_card_tree(project:Access,req:http.Request) -> Option<Access>
 
 priv fn automation_http(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, flows: std.sync.Mutex<FlowOwner>, mut channel: HookOwner, zone: str)
-    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client, AutomationVM, ocrepo.Native } {
+    -> http.Response needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client, AutomationVM, ocrepo.Native } {
     if config.supervised.is_some() { return problem(404,"Not found") }
     let denied = problem(403,"Workflow access denied")
     let stopping = flow_action(req) == "stop"
@@ -328,7 +328,7 @@ priv fn automation_blocked(config: Access) -> bool needs { std.sys.Fs, occapabil
 
 priv fn automation_delivery(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     meta: http.RequestMeta, mut channel: HookOwner)
-    -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, FlowHost } {
+    -> Option<http.Response> needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, FlowHost } {
     if req.query().len != 0 { return .None }
     let id = req.param(0) ?? return .None
     let headers = request_headers(req)?
@@ -340,7 +340,7 @@ priv fn automation_delivery(req: http.Request, config: Access, pages: std.sync.S
 // before the start effect and leaves the hook log to its own journal.
 priv fn automation_accept(id: str, headers: http.ClientHeaders, bytes: [u8], collected: bool, received_at: u64, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta, mut channel: HookOwner)
-    -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, FlowHost } {
+    -> Option<http.Response> needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, FlowHost } {
     if channel.retired { return .None }
     for h in headers.entries() {
         if headers.get_all(h.name).len() != 1 { return .None }
@@ -359,7 +359,7 @@ priv fn automation_accept(id: str, headers: http.ClientHeaders, bytes: [u8], col
     let name = ""
     for i in 0..rows.len() {
         let row = rows.at(i) ?? return .None
-        if !std.crypto.ct_eq(field_text(row,"id"),id) { continue }
+        if !occrypt.same(field_text(row,"id"),id) { continue }
         if name != "" || field_text(row,"directory") != config.root { return .None }
         name = field_text(row,"name")
     }
@@ -367,7 +367,7 @@ priv fn automation_accept(id: str, headers: http.ClientHeaders, bytes: [u8], col
     if !automation_name(name) { return .None }
     let p = AutomationFile { directory: config.root.clone(), name: name.clone(), fingerprint: "", catalog: .Null }
     let hook = automation_row(raw,"hooks",p)?
-    if !std.crypto.ct_eq(field_text(hook,"id"),id) { return automation_outcome(scope,move evidence) }
+    if !occrypt.same(field_text(hook,"id"),id) { return automation_outcome(scope,move evidence) }
     let now = machine_time()
     let count = webhook_count(mut channel,id,now)
     evidence.push("known",.Bool(true))
@@ -539,19 +539,18 @@ priv fn automation_direct_rule(row: std.json.Value) -> bool {
     row.len() == 0 || (row.len() == 5 + extra && automation_queue(row).is_some())
 }
 
-priv fn automation_generation(hook: std.json.Value, grant: ocflow.Scope) -> str {
+priv fn automation_generation(hook: std.json.Value, grant: ocflow.Scope) -> str needs { occrypt.Crypto } {
     let identity: Vec<str> = [grant.directory.clone(),grant.saved_name.clone(),grant.delivery_id.clone(),
         field_text(hook,"id"),field_text(hook,"secret"),(hook.get("createdAt") ?? .Null).encode()]
-    std.enc.hex_32(std.crypto.sha256(std.json.encode(identity)))
+    std.enc.hex_32(occrypt.sha256(std.json.encode(identity)))
 }
 
-priv fn automation_seal(config: Access, hook: std.json.Value, grant: ocflow.Scope, digest: str) -> str {
+priv fn automation_seal(config: Access, hook: std.json.Value, grant: ocflow.Scope, digest: str) -> str needs { occrypt.Crypto } {
     let pins = "${config.profile.dev}:${config.profile.inode}:${config.automation_root.dev}:${config.automation_root.inode}"
     let message = "ocflow-start-v2:$pins:${automation_generation(hook,grant)}:$digest"
-    let mac = std.bytes.Bytes.zeroed(32)
     let secret = field_text(hook,"secret")
-    std.crypto.hmac_sha256_into(if secret == "" { field_text(hook,"id") } else { secret },message,mut mac.slice_mut(0,32))
-    "v2:${std.enc.hex_str(mac.view_of())}"
+    let mac = occrypt.hmac_sha256(if secret == "" { field_text(hook,"id") } else { secret },message)
+    "v2:${std.enc.hex_32(mac)}"
 }
 
 // An offer is only a wakeup. The claim fences the uncertain interval

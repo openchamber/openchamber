@@ -1,13 +1,13 @@
 namespace server
 
 priv layer CloneAsk(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
-    needs { ocrepo.Native, FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+    needs { occrypt.Crypto, ocrepo.Native, FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Post, "/api/fs/clone", 1709)? }
     fn handle(mut req: http.Request) -> http.Response { file_clone(req, config.options.home, config, pages) }
 }
 
 test "a server held to one folder does not clone through a link that leaves it" {
-    provide { tls.Unaudited, Natives, std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { octls.Sys, octls.Live, Natives, std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let config = file_fixture("clone-link")?
         defer cleanup_fixture(config.clone())
         let outside = run_path("clone-outside")?

@@ -2,7 +2,7 @@ namespace server
 
 test "a chat moved into a worktree keeps its events, a foreign checkout stays out" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc, ocrepo.Native } {
+    provide { octls.Sys, octls.Live, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc, ocrepo.Native } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         provide { std.sys.Env.Fixed(move env) } {
@@ -187,7 +187,7 @@ priv fn titled_event(name: str, id: str, folder: str) -> str {
 
 test "after a restart a move back reaches the open chat once and in order" {
     if !(std.os.target() is .Linux) { return }
-    provide { ocrepo.Native, tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, octls.Sys, octls.Live, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
         move_bench() { b =>
             let config = b.config
             let root = config.root.clone()
@@ -221,7 +221,7 @@ test "after a restart a move back reaches the open chat once and in order" {
 
 test "a worktree of a second open project gets its events until the project is closed" {
     if !(std.os.target() is .Linux) { return }
-    provide { ocrepo.Native, tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, octls.Sys, octls.Live, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
         move_bench() { b =>
             let config = b.config
             let none: Vec<(str, str)> = []
@@ -248,7 +248,7 @@ test "a worktree of a second open project gets its events until the project is c
 
 test "a chat outside the worktrees of open projects stays silent, before and after its move" {
     if !(std.os.target() is .Linux) { return }
-    provide { ocrepo.Native, tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, octls.Sys, octls.Live, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
         move_bench() { b =>
             let config = b.config
             let root = config.root.clone()
@@ -266,7 +266,7 @@ test "a chat outside the worktrees of open projects stays silent, before and aft
     }
 }
 
-priv layer EventDoor(config: Access): http.App needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv layer EventDoor(config: Access): http.App needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/global/event/ws", 41)?
         b.add(http.Method.Get, "/api/event/ws", 2041)?

@@ -51,7 +51,7 @@ priv fn entity_missing(route: u32) -> str {
 }
 
 priv fn entity_apply(req: http.Request, config: Access, paths: occonfig.Paths, name: str, body: std.json.Value, order: (str, str) -> Ordering) -> occonfig.Reply
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
     let route = req.route_id
     let project = occonfig.text(body, "scope") == "project"
     let machine = mcp_route(route) && call_access(req, config).authority is .Hub(_)
@@ -95,7 +95,7 @@ priv fn entity_apply(req: http.Request, config: Access, paths: occonfig.Paths, n
 }
 
 priv fn entity_request(req: http.Request, config: Access, order: (str, str) -> Ordering) -> http.Response
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
     let route = req.route_id
     let name = ""

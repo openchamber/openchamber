@@ -1,7 +1,7 @@
 namespace server
 
 test "Code Mode schedule aliases reach native admission without pinning a task to the caller project" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let home = std.r#test.TempDir.with_prefix("oc-schedule-plugin")?
         defer home.close_quiet()
         let setup = r###"
@@ -82,10 +82,12 @@ process.exit(0)
 }
 
 test "paired scheduler lookup retains taskId without an agent project" {
-    let access = occaller.Access { authority:.Hub("hub"), allow_remote:true, allow_agents:true }
-    let body = r#"{"action":"schedule.list","input":{"taskId":"t"}}"#
-    let .Ok(call) = occaller.admit(.Node,access,body) else { assert(false); return }
-    assert call.directory.is_empty() && field_text(call.input,"taskId") == "t"
-    access.allow_agents = false
-    assert occaller.admit(.Node,access,body).is_err()
+    provide { occrypt.Crypto } {
+        let access = occaller.Access { authority:.Hub("hub"), allow_remote:true, allow_agents:true }
+        let body = r#"{"action":"schedule.list","input":{"taskId":"t"}}"#
+        let .Ok(call) = occaller.admit(.Node,access,body) else { assert(false); return }
+        assert call.directory.is_empty() && field_text(call.input,"taskId") == "t"
+        access.allow_agents = false
+        assert occaller.admit(.Node,access,body).is_err()
+    }
 }

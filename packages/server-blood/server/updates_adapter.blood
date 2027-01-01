@@ -3,7 +3,7 @@ namespace server
 priv fn update_route(id: u32) -> bool { id >= 801 && id <= 808 }
 
 priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
         return .Reply(problem(400,"Ambiguous credentials"))
     }
@@ -398,7 +398,7 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
 }
 
 priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let route = req.route_id
     if route == 808 { return update_shells_response(config, pages) }
     let .Some(params) = parameters(req) else { return problem(400,"Invalid query") }

@@ -1,21 +1,23 @@
 namespace server
 
 test "paired dispatch distinguishes the current desktop window from a hub" {
-    let config = Access { port: 4321, token: "oc_client_launch", root: "", upstream: 0, desktop_channel: true }
-    let pages = std.sync.Shared.new_mutex(pages_new())
-    defer pages.release_mutex()
-    pages.with_mutex { mut p => p.desktop_token = "oc_client_desktop_first" }
-    assert local_client_token("Bearer oc_client_desktop_first",config,pages)
-    pages.with_mutex { mut p => p.desktop_token = "oc_client_desktop_next" }
-    assert !local_client_token("Bearer oc_client_desktop_first",config,pages)
-    assert !local_client_token("Bearer oc_client_launch",config,pages)
-    assert !local_client_token("Bearer oc_client_peer",config,pages)
-    assert local_client_token("Bearer oc_client_desktop_next",config,pages)
+    provide { occrypt.Crypto } {
+        let config = Access { port: 4321, token: "oc_client_launch", root: "", upstream: 0, desktop_channel: true }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        pages.with_mutex { mut p => p.desktop_token = "oc_client_desktop_first" }
+        assert local_client_token("Bearer oc_client_desktop_first",config,pages)
+        pages.with_mutex { mut p => p.desktop_token = "oc_client_desktop_next" }
+        assert !local_client_token("Bearer oc_client_desktop_first",config,pages)
+        assert !local_client_token("Bearer oc_client_launch",config,pages)
+        assert !local_client_token("Bearer oc_client_peer",config,pages)
+        assert local_client_token("Bearer oc_client_desktop_next",config,pages)
+    }
 }
 
 test "health and desktop preflights are live before OpenCode is ready" {
     let config = Access { port: 4321, token: "oc_client_desktop_first", root: "", upstream: 0, web_session: true, ui_password: "test" }
-    provide { ocrepo.Native, tls.Unaudited, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
+    provide { ocrepo.Native, octls.Sys, octls.Live, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
         let reg = octerminal.init([])
         defer octerminal.release(move reg)
         let pages = std.sync.Shared.new_mutex(pages_new())

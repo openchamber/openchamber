@@ -36,19 +36,19 @@ priv fn push_enabled(config: Access) -> bool {
         config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
 }
 
-priv fn push_owner(config: Access) -> str { push_key("${config.root}\0${config.token}") }
+priv fn push_owner(config: Access) -> str needs { occrypt.Crypto } { push_key("${config.root}\0${config.token}") }
 
-priv fn push_device_identity(id: str) -> str { push_key("client:$id") }
+priv fn push_device_identity(id: str) -> str needs { occrypt.Crypto } { push_key("client:$id") }
 
 priv fn push_session(config: Access, req: http.Request, port: u16) -> Option<(str,bool)>
-    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
     let (token,local_only) = ui_token(config,req,port)?
     .Some((push_key(token),local_only))
 }
 
 // Names the caller the way the web server does: the session cookie, or the device.
 priv fn ui_token(config: Access, req: http.Request, port: u16) -> Option<(str,bool)>
-    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
     let fields = request_headers(req) ?? return .None
     if fields.get("cookie").is_none() {
         if authorized(fields,config.token) { return .Some(("${config.root}\0${config.token}",false)) }
@@ -71,7 +71,7 @@ priv fn ui_token(config: Access, req: http.Request, port: u16) -> Option<(str,bo
 
 // The devices whose access ended, and those that take no pushes here. A browser
 // that signed out keeps its notices.
-priv fn push_invalid(config: Access) -> Set<str> needs { std.sys.Fs, std.os.Libc, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
+priv fn push_invalid(config: Access) -> Set<str> needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
     let out = Set.new<str>()
     let .Some(store) = device_store(config) else { return out }
     for client in store.clients() ?? [] {
@@ -85,7 +85,7 @@ priv fn client_text(client: Map<str,std.json.Value>, key: str) -> str { (client.
 
 // The phones and browsers of devices that lost their access, wherever else
 // they are signed in, unless another live device has them too.
-priv fn push_forget(config: Access, ended: Vec<str>) needs { PushDisk, std.sys.Fs, std.os.Libc, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
+priv fn push_forget(config: Access, ended: Vec<str>) needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
     if !push_enabled(config) { return }
     let keep = Set.new<str>()
     if device_store(config) is .Some(store) {
@@ -125,7 +125,7 @@ priv fn push_keys(config: Access, doc: std.json.Value) -> std.json.Value needs {
 }
 
 // The key browsers subscribe with. Both servers keep it in the settings.
-priv fn push_vapid(config: Access, dir: i32, doc: std.json.Value) -> std.json.Value needs { PushDisk, std.sys.Fs, std.os.Libc } {
+priv fn push_vapid(config: Access, dir: i32, doc: std.json.Value) -> std.json.Value needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc } {
     let known = push_get(doc,"vapidKeys")
     if push_get(known,"publicKey").is_str() && push_get(known,"privateKey").is_str() { return doc.clone() }
     let made = relay_call(dir,"vapid",.Null)
@@ -190,7 +190,7 @@ priv fn push_phones(rows: std.json.Value) -> std.json.Value {
 // Call with the profile locked, send after the unlock.
 priv fn push_register(config: Access, dir: i32, route: u32, body: std.json.Value, identity: str, agent: str,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut tell: Vec<PushMessage>) -> http.Response
-    needs { PushDisk, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, PushDisk, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let doc = push_load(dir)
     let phone = route == 1543 || route == 1544
     if !phone {
@@ -265,7 +265,7 @@ priv fn relay_holds(records: std.json.Value, token: str) -> bool {
 
 priv fn push_http(config: Access, req: http.Request, meta: http.RequestMeta,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { PushDisk, PushWire, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    needs { occrypt.Crypto, PushDisk, PushWire, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
     if !push_enabled(config) || !call_live(pages,meta) || !valid_profile(config) { return problem(403,"Owner access required") }
     // The worker is created before the listener binds an ephemeral port.
     let port = pages.with_mutex { mut p => p.diagnostic_port }
@@ -306,7 +306,7 @@ priv fn push_http(config: Access, req: http.Request, meta: http.RequestMeta,
 }
 
 priv fn push_job(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { AccountOffers, ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    needs { occrypt.Crypto, AccountOffers, ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
     let session = PushTag { tag: "", session: job.session.clone() }
     match job.kind {
         "read" | "turn" | "deleted" => {
@@ -335,7 +335,7 @@ priv fn push_claimed(mut q: QueueOwner, event: str) -> bool {
 }
 
 priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
-    current: (str,bool) -> bool) needs { AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    current: (str,bool) -> bool) needs { occrypt.Crypto, AccountOffers, PushDisk, PushWire, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     let .Some(notice) = job.notice else { return }
     let .Some(settings) = assist_settings(config) else { return }
     let .Some(env) = config.policy else { return }
@@ -417,7 +417,7 @@ priv fn push_wanted(doc: std.json.Value) -> bool {
     push_get(doc,"subscriptionsBySession").len() > 0 || push_get(doc,"tokensBySession").len() > 0
 }
 
-priv fn push_restore(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { PushDisk, std.sys.Fs, occapabilities.Idna } {
+priv fn push_restore(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna } {
     let dir = push_profile_lock(config)
     if dir < 0 { return }
     defer PushDisk.unlock(dir)
@@ -426,7 +426,7 @@ priv fn push_restore(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
 }
 
 priv fn push_loop(config: Access, hub: SpaceHub, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { std.sys.Stdio, std.sys.Process, SpaceIO, AccountOffers, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native, ocrepo.Native, std.tasks.Tasks } {
+    needs { occrypt.Crypto, std.sys.Stdio, std.sys.Process, SpaceIO, AccountOffers, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native, ocrepo.Native, std.tasks.Tasks } {
     if !push_enabled(config) { return }
     push_restore(config,queue)
     let line = push_line(queue)

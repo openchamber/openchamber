@@ -32,7 +32,7 @@ priv fn move_local_session(config: Access, pages: std.sync.Shared<std.sync.Mutex
 priv fn move_peer(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { MoveWriters, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, MoveWriters, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     let .Some(peer) = hub(req, config) else { return problem(401, "Authentication required") }
     let .Some(root) = writes.with({ mut state => state.root.clone() }) else { return problem(403, "Project unavailable") }

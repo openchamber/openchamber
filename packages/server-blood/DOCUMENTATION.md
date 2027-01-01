@@ -134,6 +134,30 @@ skill files opts into the JSON 400. A blank encoded theme ID on DELETE stays
 unmatched, but the authenticated head gate can return the web error without
 invoking deletion.
 
+### TLS and secrets
+
+Blood's own TLS and `std.crypto` are not audited. The server uses AWS-LC
+instead, linked in statically from archives pinned by hash:
+
+- `domains/octls` is the HTTPS client for everything the server asks over the
+  network. It is a fork of Blood's `pkg/tls/awslc` with TLS 1.2 added and the
+  rules of the old server: no RSA key under 2048 bits, no signature with SHA-1,
+  a trusted self-signed certificate is accepted, `NODE_EXTRA_CA_CERTS` adds to
+  the certificates of the system. `main` provides it once for the whole
+  program. A server that speaks TLS 1.2 with DHE key exchange only cannot be
+  reached, because AWS-LC has no DHE.
+- `domains/occrypt` holds the same archives and what guards a secret: comparing
+  tokens, digests of tokens, HMAC and AES-256-GCM.
+
+`std.crypto.sha256` and `sha1` remain for names of files, cache entries and
+revisions. `distribution/sources.sh`, which every release and
+`lab/blood.sh` go through, refuses `tls.Unaudited` and the rest of
+`std.crypto`. OpenSSL stays for passkeys, browser sessions and libgit2. The Go
+parts use the Go library, including every request through a proxy.
+
+`distribution/awslc.sh` puts the archive into the package cache for a build
+without network. Otherwise Blood downloads it.
+
 ## Running the server
 
 Run the checkout binary or `bin/openchamber-server --port 0` from an

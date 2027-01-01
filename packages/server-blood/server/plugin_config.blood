@@ -129,7 +129,7 @@ priv fn plugin_config_error(e: ocplugins.Error) -> http.Response {
 
 // What the page shows beside each plugin: whether its files are there, and the newest version in the npm registry.
 priv fn plugin_config_registry(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: bool) -> http.Response
-    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.os.Libc } {
     let asked = query_values(req, "spec")
     if asked.is_empty() {
         for value in query_values(req, "specs") {
@@ -396,7 +396,7 @@ priv fn plugin_config_reply(req: http.Request, meta: http.RequestMeta, config: A
 }
 
 priv fn plugin_config_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { std.sys.Process, http.Client, std.tasks.Tasks, FetchNative, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns,
+    -> http.Response needs { occrypt.Crypto, std.sys.Process, http.Client, std.tasks.Tasks, FetchNative, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns,
         occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
     let route = req.route_id
