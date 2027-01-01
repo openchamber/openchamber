@@ -50,7 +50,7 @@ if [[ $group == files ]]; then
   target=server/parity_files_tests.blood
   own=$(mktemp -d "$kept/.files.XXXXXX"); at=$(cd .. && pwd -P)
   run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib
-    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
+    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
 elif [[ $group == git ]]; then
   target=server/parity_git_tests.blood
   own=$(mktemp -d "$kept/.git-root.XXXXXX"); gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX"); server=$(cd .. && pwd -P)

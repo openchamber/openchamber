@@ -1,6 +1,6 @@
 # files, terminal and preview: old server at ee5b826bb2 against Blood
 
-656 scenes, 5286 steps. Old against old: 5286 steps, 2 differences. Old against new: 2 differences. Another 62 requests went to neighbouring addresses.
+656 scenes, 5287 steps. Old against old: 5287 steps, 0 differences. Old against new: 0 differences. Another 62 requests went to neighbouring addresses.
 
 | Address | Result | Requests | Answered | Statuses of the old server |
 |---|---|---|---|---|
@@ -15,9 +15,9 @@
 | `POST /api/fs/create` | same | 113 | 13 | 200 400 401 403 409 500 |
 | `POST /api/fs/delete` | same | 113 | 56 | 200 400 401 403 500 |
 | `GET /api/fs/directory-stat` | same | 101 | 19 | 200 400 401 403 404 500 |
-| `POST /api/fs/directory-stats` | same | 91 | 62 | 200 400 401 403 |
-| `POST /api/fs/exec` | 1 requests differ | 123 | 40 | 200 400 401 403 500 |
-| `GET /api/fs/exec/{}` | 1 requests differ | 13 | 9 | 200 401 404 |
+| `POST /api/fs/directory-stats` | same | 92 | 63 | 200 400 401 403 |
+| `POST /api/fs/exec` | same | 123 | 40 | 200 400 401 403 500 |
+| `GET /api/fs/exec/{}` | same | 13 | 9 | 200 401 404 |
 | `GET /api/fs/find-by-name` | same | 122 | 36 | 200 400 401 500 |
 | `GET /api/fs/find-in-files` | same | 184 | 106 | 200 400 401 500 |
 | `GET /api/fs/git-dirs` | same | 88 | 12 | 200 400 401 404 500 |
@@ -48,8 +48,3 @@
 | `GET /api/terminal/shells` | same | 10 | 7 | 200 401 |
 | `POST /api/terminal/touch` | same | 18 | 12 | 200 400 401 403 |
 | `WS /api/terminal/ws` | same | 69 | 50 | 101 401 403 |
-
-## What differs
-
-- `POST /api/fs/exec {"commands":["echo before; (sleep 4; echo late > late.txt) & sleep 30","echo after"],"cwd":"/p/project`, answer.body.results.0.error: old `"Command timed out after 2500ms"`, new `"Command timed out after 2500.0ms"`
-- `GET /api/fs/exec/{{slow}}`, answer.body.results.0.error: old `"Command timed out after 2500ms"`, new `"Command timed out after 2500.0ms"`
