@@ -2,9 +2,6 @@
 set -eu
 case "$0" in */*) bindir=${0%/*} ;; *) bindir=. ;; esac
 base=$(CDPATH= cd -P -- "$bindir/.." && pwd -P)
-# Perl reports an unknown locale on stderr, where the owner reads one line.
-(cd "$base" && LC_ALL=C /usr/bin/shasum -a 256 -c SHA256SUMS >/dev/null)
-(cd "$base/data" && LC_ALL=C /usr/bin/shasum -a 256 -c SHA256SUMS >/dev/null)
 read -r version < "$base/libexec/version"
 export OPENCHAMBER_VERSION="${OPENCHAMBER_VERSION:-$version}"
 # The bundled OpenSSL would otherwise read a configuration from its build host.

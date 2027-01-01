@@ -256,7 +256,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
     mkdirSync(path.join(dir, 'data/logs'), { recursive: true });
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DICTATION: 'native',
-      OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_SERVER_ID: serverId, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'),
+      OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'),
       OPENCHAMBER_LOCAL_DIST: `${place}/dist`, ...(real ? { OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1' } : {}), OPENCHAMBER_LOCAL_UI_PASSWORD: password });
   } else {
     command = ['/usr/bin/node', path.join(checkout, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];

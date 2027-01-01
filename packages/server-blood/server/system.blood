@@ -66,6 +66,7 @@ priv fn system_info(req: http.Request, meta: http.RequestMeta, config: Access, p
     out.push("runtime", .Str(config.runtime.clone()))
     out.push("pid", std.json.Value.from_u64(PreviewIO.pid()))
     out.push("startedAt", .Str(config.started.clone()))
+    if !config.container.is_empty() { out.push("containerInstanceId", .Str(config.container.clone())) }
     let fields = request_headers(req) ?? http.ClientHeaders.new()
     let state = scope_state(pages, fields, meta.conn_id)
     let known = if state.scope is .Local { system_known(req, config, mut current) } else { state.tunnel_session }

@@ -62,7 +62,7 @@ owner uses pinned offline releases and its own directory layout.
 The CLI and server require a compatible CPU, Linux with `/proc` and glibc.
 The loader is `/lib64/ld-linux-x86-64.so.2` on x64 and
 `/lib/ld-linux-aarch64.so.1` on arm64. The archived launcher uses
-`/bin/sh` and GNU `/usr/bin/sha256sum` on every start. The installer asks
+`/bin/sh`. The installer checks the archive with GNU `/usr/bin/sha256sum` and asks
 the host loader to resolve the actual archive binaries with the bundled
 libraries. A missing symbol version or a system substitute for a bundled
 library fails installation. This check covers startup dependencies, not

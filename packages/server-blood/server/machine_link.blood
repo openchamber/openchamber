@@ -562,8 +562,9 @@ priv fn machine_watch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
     needs { std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     let seeded = false
+    let icon = ""
     while !queue.with_mutex({ mut q => q.stopped }) {
-        if !seeded { seeded = seed_machine_icon(config) }
+        if !seeded { seeded = seed_machine_icon(config,mut icon) }
         account_machines_tick(config,pages)
         let active = Set.new<str>()
         if machine_book(config) is .Some(book) {

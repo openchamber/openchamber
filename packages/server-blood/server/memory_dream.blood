@@ -59,7 +59,8 @@ priv fn dream_call(config: Access, method: str, path: str, folder: str, body: Op
         connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
     })) catch {
         http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => fail DreamStop.Failed("The operation was aborted due to timeout"),
-        _ => fail DreamStop.Failed("fetch failed"),
+        // The server is stopping. The pass leaves no record, and the next start removes its session.
+        _ => if std.tasks.scope_cancelled() { fail DreamStop.Over } else { fail DreamStop.Failed("fetch failed") },
     }
     if reply.status < 200 || reply.status > 299 { fail DreamStop.Failed("$method $path answered ${reply.status}") }
     if reply.body.len() == 0 { return .Null }

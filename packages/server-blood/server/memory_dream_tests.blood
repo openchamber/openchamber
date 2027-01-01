@@ -21,3 +21,31 @@ test "memory of an account waits for its first round" {
         assert dream_settled(std.json.Value.parse("{\"namespaces\":{\"memory\":$row}}")?) == ready
     }
 }
+
+test "a stop cuts the request to an OpenCode that never answers" {
+    provide { std.sys.Host, occrypt.Crypto, octls.Sys, octls.Live, http.LiteralLookup, std.tasks.Tasks = std.tasks.PoolTasks,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        // Connections wait in the backlog, and nobody takes them.
+        let silent = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move silent)
+        let port = std.sys.Net.local_port(silent)?
+        let base = forward_test_config("/")
+        let config = Access { upstream: port, ..base }
+        let result = std.sync.Mutex.new<str>("")
+        let gate = std.sync.Channel.new<u8>(1)
+        defer gate.release()
+        let began = std.sys.Clock.now()
+        scope {
+            let asking = fork {
+                let end = try { let _ = dream_call(config, "GET", "/api/session/active", "", .None)?; "answered" } catch { DreamStop.Over => "stopped", DreamStop.Failed(text) => text }
+                result.with { mut r => r = end }
+            }
+            let _ = gate.recv_timeout(300000000)
+            std.tasks.Task.cancel(move asking)
+        }
+        let took = (std.sys.Clock.now() - began) / 1000000
+        let end = result.into_inner()
+        if end != "stopped" || took >= 2000 { std.sys.Stdio.eprintln("$end after $took ms") }
+        assert end == "stopped" && took < 2000
+    }
+}
