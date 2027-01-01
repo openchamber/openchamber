@@ -49,7 +49,9 @@ priv struct ExtState {
     starters: Map<str, str> = Map.new(),
     mounted: ocextplugin.MountedMemory = ocextplugin.MountedMemory {},
     // The extensions changed, and OpenCode has not been told.
-    stale: bool = false,
+    stale: bool = true,
+    // Folders with the skills extensions give to agents.
+    skills: Vec<str> = [],
     reload_at: u64 = 0,
 }
 

@@ -55,6 +55,24 @@ if [[ $group == opencode ]]; then
   [[ $rc == 0 ]] || bun -e 'for (const row of await Bun.file(process.argv[1]).json()) console.log(`${row.scene} | ${row.request.slice(0, 160)}\n  ${row.what}: ${row.old}\n  now: ${row.now}`)' "$out/routes.json" | cut -c1-300 | head -120
   exit "$rc"
 fi
+if [[ $group == extensions ]]; then
+  # Extensions run programs, draw panels over WebSockets and work when nobody asks: the built server again, with
+  # a stand-in for GitHub, npm and OpenCode. There is no list of accepted differences.
+  #   PARITY_RECORD=<old checkout> daily.sh extensions   compares both servers and writes the answers again
+  #   PARITY_ONLY=<regexp>                               plays some scenes
+  export PARITY_VERSION=2.12.1
+  out=$(mktemp -d); stand=
+  trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
+  place=$(cd ../../.. && pwd -P); servers=(--alone); mode=--replay
+  server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  if [[ -n ${PARITY_RECORD:-} ]]; then mode=--record; place=$PARITY_RECORD; servers=(); fi
+  limits=(--env=OPENCHAMBER_PLUGIN_KEY_FILE=/p/home/plugin-key --env=OPENCHAMBER_GUEST_UPLOAD_MAX_BYTES=70000)
+  bun stand.ts "$out/state.json" "$place" --world "${limits[@]}" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
+  for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
+  rc=0; bun extensions/run.ts "$out/state.json" blood "${PARITY_OUT:-$out/result.json}" "$mode" cases/extensions.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
+  exit "$rc"
+fi
 if [[ $group == machines ]]; then
   # Two computers, the relay between them and a Docker: real connections again, in a network of their own.
   # Both computers run Blood. PARITY_RECORD=<old checkout> writes down what two old ones did.
