@@ -26,3 +26,16 @@ foreign_write_taken	signin	server/access_image.blood	    if writing && !sc_inbou
 key_beats_session	signin	server/login.blood	{ "authorization" } else { "cookie" }	{ "cookie" } else { "authorization" }
 squad_worker_runs_free	sessions	server/agent_callbacks.blood	field_text(link, "kind") != "workflow-agent"	field_text(link, "kind") == "workflow-agent"
 moved_queue_left_behind	sessions	server/queue_api.blood	    owner.with_mutex { mut q => queue_moves(mut q, config) }	    owner.with_mutex { mut q => if false { queue_moves(mut q, config) } }
+config_backup_lost	opencode	domains/occonfig/files.blood	if backup && !has_secrets(before)	if !backup && !has_secrets(before)
+plugin_conflict_code	opencode	server/plugin_config.blood	return problem(409, "Plugin file \"${target.name}\" already exists")	return problem(400, "Plugin file \"${target.name}\" already exists")
+plugin_source_open_to_hub	opencode	server/plugin_config.blood	if route == 1644 || (route == 1637 && paired)	if route == 1644 && paired
+skill_path_escape	opencode	server/skills.blood	if skill_child_unsafe(child) { fail	if false && skill_child_unsafe(child) { fail
+provider_id_taken	opencode	server/provider_machine.blood	return problem(409, "This provider ID is already in use.")	return problem(410, "This provider ID is already in use.")
+trust_gate_open	opencode	server/trust.blood	return .Some(json(403, "{\"error\":\"OpenCode is paused	return .Some(json(409, "{\"error\":\"OpenCode is paused
+oauth_port_order	opencode	server/mcp_oauth.blood	    ports.sort()	    
+oauth_public_origin	opencode	server/mcp_oauth.blood	req.header("x-forwarded-proto") ?? ""	req.header("x-forwarded-scheme") ?? ""
+chat_list_machines	opencode	server/node_oauth.blood	return .Some("[]")	return .None
+chat_list_tag	opencode	server/web_answer.blood	"W/\"${web_hex(body.len())}-	"\"${web_hex(body.len())}-
+restart_pause	opencode	server/opencode_restart.blood	match step { 0 => 5000000000, 1 => 15000000000,	match step { 0 => 15000000000, 1 => 15000000000,
+program_path	opencode	server/opencode_program.blood	let folders: Vec<str> = [std.path.parent(binary) ?? ""]	let folders: Vec<str> = []
+workflow_answer_allowed	opencode	server/login_shell.blood	"openchamber_workflow_answer","resource":"*","effect":"deny"	"openchamber_workflow_answer","resource":"*","effect":"allow"

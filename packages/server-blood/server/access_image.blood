@@ -544,7 +544,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     let valid = if in_tunnel { // The key of another machine opens the tunnel, and its own rules below decide the rest as on a direct address.
         scope_state.tunnel_session || session.machine || own_way || (websocket && ws_allowed && ws_route(req.route_id)) } else { local_valid }
     if !valid && machine_open(req.route_id) && hub(req, config) is .Some(peer) {
-        peer.guard(path, [request_folder(req)]) ?? return .Reply(transit())
+        peer.guard(path, [request_folder(req)]) ?? return .Reply(if trust_route(req.route_id) { settings_plain(transit(), true) } else { transit() })
         // Resets spend the account of this computer, which its policy protects from others.
         if (req.route_id == 1297 || req.route_id == 1298) && quota_enterprise(config) {
             return .Reply(json(403, r#"{"code":"enterprise_mode","error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode."}"#))

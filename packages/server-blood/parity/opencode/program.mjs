@@ -24,6 +24,7 @@ const server = createServer((request, response) => {
   const path = request.url.split('?')[0];
   const send = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
   if (request.headers.authorization !== wait) return send(401, { error: 'Unauthorized' });
+  if (path === '/api/experimental/migration/v1') return send(200, { status: plan.stop ? 'error' : 'completed' });
   if (path === '/api/info') return read().sick ? send(500, { error: 'sick' }) : send(200, { version, pid: process.pid });
   if (path === '/api/event') { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(':ok\n\n'); return undefined; }
   if (path === '/api/experimental/persistent-pty/handoff') {
@@ -33,6 +34,21 @@ const server = createServer((request, response) => {
   return send(200, { data: [] });
 });
 const at = args.indexOf('--port');
+// A run on a copy of the database moves the chats of OpenCode 1, all or up to one of them.
+if (args.includes('--stdio')) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(process.env.OPENCODE_DB);
+  for (const { id } of db.prepare('SELECT id FROM session ORDER BY id').all()) {
+    if (id === plan.stop) { db.prepare("UPDATE kv SET value = ? WHERE key = 'migration.v1-v2'").run(JSON.stringify({ phase: 'sessions', cursor: id })); break; }
+    db.prepare('INSERT INTO session_v2 SELECT id, title, time_updated FROM session WHERE id = ?').run(id);
+    db.prepare('INSERT INTO session_message SELECT id, session_id, data FROM message WHERE session_id = ?').run(id);
+    db.prepare('INSERT INTO event_sequence VALUES (?, 1)').run(id);
+  }
+  if (!plan.stop) db.exec("UPDATE kv SET value = '{\"phase\":\"completed\"}' WHERE key = 'migration.v1-v2'");
+  if (plan.ahead) db.exec("INSERT INTO migration VALUES ('newer')");
+  db.close();
+  process.stdin.on('end', () => process.exit(0)).resume();
+}
 const host = service ? '127.0.0.1' : args[args.indexOf('--hostname') + 1];
 server.listen(service ? Number(process.env.STUB_PORT || 0) : Number(args[at + 1]), host, () => {
   if (service) {
@@ -40,4 +56,5 @@ server.listen(service ? Number(process.env.STUB_PORT || 0) : Number(args[at + 1]
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${dir}/service.json`, JSON.stringify({ id: randomBytes(8).toString('hex'), version, url: `http://${host}:${server.address().port}`, pid: process.pid, password }));
   }
-  if (!plan.silent) console.log(`opencode server listening on http://${host}:${server.address().port}`); });
+  if (args.includes('--stdio')) console.log(JSON.stringify({ url: `http://${host}:${server.address().port}` }));
+  else if (!plan.silent) console.log(`opencode server listening on http://${host}:${server.address().port}`); });

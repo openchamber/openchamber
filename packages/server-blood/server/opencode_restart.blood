@@ -268,7 +268,7 @@ priv struct OpencodeFault { why: str, again: bool = true, launched: bool = true,
 // web: startOpenCode. A program of its own is asked for its version first, because
 // an OpenCode 1 would start and write into the data of OpenCode 2.
 priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches: str, mark: str, halted: () -> bool) -> Result<ocprocess.Child, OpencodeFault>
-    needs { ExternalCore, DuplexIO, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    needs { ocorchestrator.Native, std.sys.Stdio, ExternalCore, DuplexIO, http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let binary = config.opencode_binary
     if binary.is_empty() { return .Err(OpencodeFault { why: "spawn opencode ENOENT", launched: false }) }
     if !program_bundled(binary) {
@@ -281,6 +281,8 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         if attempt > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 750000000 }) }
         if halted() { return .Err(fault) }
         let next = plugin.clone()
+        old_chats_bring(config, next, halted)
+        if halted() { return .Err(fault) }
         if !duplex_prepare(mut next) { return .Err(fault) }
         let (file, text) = match launch_config(config, next.config, switches) { .Ok(pair) => pair, .Err(why) => return .Err(OpencodeFault { why }) }
         next.config = text
@@ -356,7 +358,7 @@ priv fn opencode_begun(config: Access, mut child: ocprocess.Child, halted: () ->
 
 priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     children: std.sync.Mutex<Vec<ocprocess.Child>>, server: http.ServerHandle) -> http.Response
-    needs { ExternalCore, DuplexIO, WatchProbe, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.os.Libc, http.Client } {
+    needs { ocorchestrator.Native, ExternalCore, DuplexIO, WatchProbe, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.os.Libc, http.Client } {
     let stopping = problem(503, "Server stopping")
     if opencode_halted(pages, server) { return stopping }
     if launch.opencode_nowhere { return opencode_down(pages, OPENCODE_NOWHERE, false) }
@@ -529,7 +531,7 @@ priv fn opencode_external_tick(pages: std.sync.Shared<std.sync.Mutex<Pages>>, up
 // keeps trying, because the old process is gone.
 priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     children: std.sync.Mutex<Vec<ocprocess.Child>>, server: http.ServerHandle, bells: std.sync.Shared<Bells>)
-    needs { ExternalCore, DuplexIO, WatchProbe, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.os.Libc, http.Client } {
+    needs { ocorchestrator.Native, ExternalCore, DuplexIO, WatchProbe, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.os.Libc, http.Client } {
     if config.external_core {
         let next: u64 = 0
         if !config.external_fault.is_empty() {

@@ -2,6 +2,7 @@
 //   bun opencode/life.ts <old checkout> <server binary> <out.json> [--only <regexp>] [--record <cases.json>] [--replay <cases.json>]
 // `--record` keeps what the old server did, `--replay` plays only the new one against that.
 import { spawn } from 'bun';
+import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -36,11 +37,11 @@ const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
 });
-type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; sick?: boolean; mute?: boolean };
-type Life = { name: string; plan?: Plan; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
+type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
+type Life = { name: string; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
 type Row = { name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
 type Run = {
-  note: (label: string, value: unknown) => void; get: (at: string) => Promise<[number, unknown]>; post: (at: string, body?: unknown) => Promise<[number, unknown]>;
+  chats: () => unknown; leftovers: () => string[];  note: (label: string, value: unknown) => void; get: (at: string) => Promise<[number, unknown]>; post: (at: string, body?: unknown) => Promise<[number, unknown]>;
   put: (at: string, body: unknown) => Promise<[number, unknown]>; plan: (plan: Plan) => void; started: () => Row[]; until: (done: () => Promise<boolean> | boolean, seconds?: number) => Promise<boolean>;
   file: (name: string, text: string, mode?: number) => void; kill: () => void; health: () => Promise<unknown>; seen: (name: string) => string; managed: () => unknown; bridge: () => unknown; remove: (at: string) => Promise<[number, unknown]>; up: () => Promise<boolean>;
 };
@@ -99,7 +100,26 @@ const care = async (run: Run) => {
   run.note('upgrade', await run.post('/api/opencode/upgrade'));
   run.note('programs run', brief(run.started()));
 };
+// A database where OpenCode 2 already moved its chats, and OpenCode 1 wrote two more.
+const CHATS = `CREATE TABLE migration (id TEXT PRIMARY KEY); CREATE TABLE project (id TEXT PRIMARY KEY, name TEXT); CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT, time_created INTEGER, time_updated INTEGER);
+CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, time_updated INTEGER); CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT); CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT, data BLOB); CREATE INDEX by_session ON message (session_id);
+CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, time_updated INTEGER); CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT); CREATE TABLE event_sequence (aggregate_id TEXT PRIMARY KEY, seq INTEGER);
+INSERT INTO migration VALUES ('first'); INSERT INTO project VALUES ('p1', 'One'); INSERT INTO kv VALUES ('migration.v1-v2', '{"phase":"completed"}', 1, 100);
+INSERT INTO session VALUES ('ses_a', 'Moved', 50), ('ses_b', 'Later', 150), ('ses_c', 'Last', 160), ('ses_d', 'Left out on purpose', 90); INSERT INTO message VALUES ('m1', 'ses_b', 'hello'), ('m2', 'ses_c', 'there'); INSERT INTO part VALUES ('x1', 'ses_b', x'00ff'); INSERT INTO session_v2 VALUES ('ses_a', 'Moved', 50);`;
+const moved = async (run: Run) => {
+  run.note('running', await run.until(run.up));
+  run.note('runs', run.started().filter((row) => row.args[0] !== '--version').map(({ args, secret }) => ({ args, secret })));
+  run.note('chats', run.chats());
+  run.note('left behind', run.leftovers());
+};
 const lives: Life[] = [
+  { name: 'chats of OpenCode 1', chats: CHATS, steps: moved },
+  { name: 'chats of OpenCode 1 stop halfway', chats: CHATS, plan: { stop: 'ses_c' }, steps: moved },
+  { name: 'chats of OpenCode 1 and a newer program', chats: CHATS, plan: { ahead: true }, steps: moved },
+  { name: 'chats still being moved', chats: CHATS.replace('"completed"', '"sessions"'), steps: moved },
+  { name: 'chats all moved', chats: CHATS.replace("', 1, 100)", "', 1, 200)"), steps: moved },
+  { name: 'chats in a database of another name', chats: CHATS, env: { OPENCODE_DB: 'named.db' }, steps: moved },
+  { name: 'chats in a broken database', chats: '', steps: moved },
   { name: 'found on the PATH', steps: async (run) => {
     await first(run);
     run.note('reload', await run.post('/api/config/reload'));
@@ -232,6 +252,9 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
   const id = `path_${Buffer.from('/p/project').toString('base64url')}`;
   file('data/settings.json', JSON.stringify({ projects: [{ id, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: id, lastDirectory: '/p/project', ...life.settings }));
   for (const [name, text] of Object.entries(seedFiles(PASSWORD))) file(`data/${name}`, text);
+  const book = path.join(dir, 'home/.local/share/opencode', life.env?.OPENCODE_DB ?? 'opencode.db');
+  if (life.chats) { mkdirSync(path.dirname(book), { recursive: true }); const db = new Database(book, { create: true }); db.exec(life.chats); db.close(); }
+  else if (life.chats === '') file('home/.local/share/opencode/opencode.db', 'not a database');
   const port = await freePort();
   const env: Record<string, string> = {
     PATH: '/p/tools:/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp', SHELL: '/bin/sh',
@@ -291,7 +314,9 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
       return Object.fromEntries(['openCodeRunning', 'isOpenCodeReady', 'lastOpenCodeError', 'openCodeAuthSource', 'openCodeSecureConnection', 'openCodeWatchShortage'].map((key) => [key, body[key] ?? null]));
     };
     const until: Run['until'] = async (done, seconds = 40) => { const end = Date.now() + seconds * 1000; while (Date.now() < end) { if (await done()) return true; await Bun.sleep(150); } return false; };
-    await life.steps({ note: (label, value) => { notes[label] = value; }, get: (at) => ask('GET', at), post: (at, body) => ask('POST', at, body), put: (at, body) => ask('PUT', at, body),
+    const chats = () => { try { const db = new Database(book, { readonly: true }); try { return Object.fromEntries(['session', 'session_v2', 'session_message', 'event_sequence', 'kv', 'project', 'migration'].map((name) => [name, db.query(`SELECT * FROM ${name} ORDER BY 1`).all()])); } finally { db.close(); } } catch { return 'unreadable'; } };
+    const leftovers = () => ['tmp', 'data'].flatMap((name) => readdirSync(path.join(dir, name)).filter((entry) => entry.includes('v1-import')));
+    await life.steps({ chats, leftovers, note: (label, value) => { notes[label] = value; }, get: (at) => ask('GET', at), post: (at, body) => ask('POST', at, body), put: (at, body) => ask('PUT', at, body),
       plan: (plan) => file('program.json', JSON.stringify(plan)), started, until, file, health, managed: () => configOf(dir, started().at(-1)), remove: (at) => ask('DELETE', at),
       bridge: () => { const at = path.join(dir, 'data/runtime-bridge.json'); if (!existsSync(at)) return null; const text = readFileSync(at, 'utf8'); const doc = JSON.parse(placed(text)) as Record<string, unknown>;
         const plugin = path.join(dir, 'data/plugins/openchamber');
