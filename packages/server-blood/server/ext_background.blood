@@ -27,6 +27,8 @@ priv struct ExtDuties {
     tasks: Vec<ExtTask> = []
     kept: Map<str, ExtKept> = Map.new()
     slots: Map<str, ExtSlot> = Map.new()
+    // The list of extensions changed, for the lane of session events.
+    renewed: bool = false
     // The installed extensions or their rights changed since the last look.
     moved: bool = true
 }
@@ -128,13 +130,13 @@ priv fn ext_server_error(error: std.json.Value) -> std.json.Value {
 
 priv layer ExtEventWorld(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>): ocextevents.World
     needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
-    fn opencode(method: str, path: str, directory: str) -> Option<(u16, std.json.Value)> { ext_own(config, method, path, .None, directory, 10000) }
+    fn opencode(method: str, path: str, directory: str) -> Option<(u16, std.json.Value)> { ext_own(config, method, path, .None, directory, 2000) }
     fn last_reply(session_id: str, directory: str) -> str {
         let .Some((status, said)) = ext_own(config, "GET", "/api/session/${service_part(session_id)}/message?limit=5", .None, directory, 3000) else { return "" }
         if status == 200 { notice_reply_of(said, "") } else { "" }
     }
     fn metadata(session_id: str, directory: str) -> std.json.Value {
-        let .Some((status, said)) = ext_own(config, "GET", "/api/session/${service_part(session_id)}", .None, directory, 3000) else { return .Null }
+        let .Some((status, said)) = ext_own(config, "GET", "/api/session/${service_part(session_id)}", .None, directory, 2000) else { return .Null }
         if status != 200 { return .Null }
         ocext.field(if ocext.field(said, "data").is_object() { ocext.field(said, "data") } else { said }, "metadata")
     }
@@ -237,31 +239,25 @@ priv fn ext_duties_due(pages: std.sync.Shared<std.sync.Mutex<Pages>>, zone: str)
     }
 }
 
-priv fn ext_duties_calls(p: Pages) -> bool { p.extensions.duties.moved || !p.extensions.duties.heard.is_empty() || !p.extensions.duties.answered.is_empty() }
+priv fn ext_duties_calls(p: Pages) -> bool { p.extensions.duties.moved }
+priv fn ext_events_calls(p: Pages) -> bool { p.extensions.duties.renewed || !p.extensions.duties.heard.is_empty() || !p.extensions.duties.answered.is_empty() }
 
 // ---- The loop that decides, and the workers that ask the services
 
-priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, zone: str, bells: std.sync.Shared<Bells>)
+// Session events ask OpenCode about the chat first, so they have a lane of their own: a slow OpenCode holds up nothing else.
+priv fn ext_events(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
     needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let events = ocextevents.Events.new()
     let guests: Vec<std.json.Value> = []
-    let look: u64 = 0
-    let watch = ExtWatch {}
     provide { ExtHost(config, pages, env) } {
         provide { ExtEventWorld(config, pages, queue) } {
             loop {
-                let (closed, moved, heard, answered) = pages.with_mutex { mut p => (p.extensions.services.closed, std.mem.replace(mut p.extensions.duties.moved, false),
+                let (closed, renewed, heard, answered) = pages.with_mutex { mut p => (p.extensions.services.closed, std.mem.replace(mut p.extensions.duties.renewed, false),
                     std.mem.replace(mut p.extensions.duties.heard, []), std.mem.replace(mut p.extensions.duties.answered, [])) }
                 if closed { break }
-                if moved && ext_list(config, pages) is .Some(rows) {
+                if renewed && ext_list(config, pages) is .Some(rows) {
                     guests = rows
                     events.reconcile()
-                    ext_channels_settle(pages, queue, reports, guests)
-                    ext_duties_settle(pages, guests, zone)
-                    let listening = false
-                    for guest in guests { if ocextevents.subscriber(guest) { listening = true } }
-                    pages.with_mutex { mut p => p.extensions.duties.listening = listening }
-                    look = 0
                 }
                 let out: Vec<ocextevents.Delivery> = []
                 for row in answered {
@@ -278,6 +274,35 @@ priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                     for row in events.due(guests, machine_time()) { out.push(row.clone()) }
                 }
                 pages.with_mutex { mut p => for row in out { p.extensions.duties.tasks.push(.Event { id: ocext.text(row.guest, "id"), delivery: row.clone() }) } }
+                if !out.is_empty() { bells_ring(bells, .Panels) }
+                let now = machine_time()
+                let until = events.next_due() ?? std.u64.MAX
+                let quiet = !pages.with_mutex({ mut p => ext_events_calls(p) })
+                bells_rest(bells, .Heard, quiet, 1000000, if until <= now { 1000000 } else { std.num.min(until - now, 1000) * 1000000 })
+            }
+            events.stop()
+        }
+    }
+}
+
+priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, zone: str, bells: std.sync.Shared<Bells>)
+    needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    let guests: Vec<std.json.Value> = []
+    let look: u64 = 0
+    let watch = ExtWatch {}
+    provide { ExtHost(config, pages, env) } {
+            loop {
+                let (closed, moved) = pages.with_mutex { mut p => (p.extensions.services.closed, std.mem.replace(mut p.extensions.duties.moved, false)) }
+                if closed { break }
+                if moved && ext_list(config, pages) is .Some(rows) {
+                    guests = rows
+                    ext_channels_settle(pages, queue, reports, guests)
+                    ext_duties_settle(pages, guests, zone)
+                    let listening = false
+                    for guest in guests { if ocextevents.subscriber(guest) { listening = true } }
+                    pages.with_mutex { mut p => p.extensions.duties.listening = listening; p.extensions.duties.renewed = true }
+                    look = 0
+                }
                 ext_channels_pass(pages, queue)
                 if moved || (watch.at != 0 && machine_time() >= watch.at) {
                     let folders = ocext.folder_installs(ocext.read_store(ext_file(config)) ?? .Null)
@@ -288,12 +313,10 @@ priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 if machine_time() >= look { look = ext_duties_due(pages, zone) }
                 if pages.with_mutex({ mut p => !p.extensions.duties.tasks.is_empty() }) { bells_ring(bells, .Panels) }
                 let now = machine_time()
-                let until = std.num.min(std.num.min(events.next_due() ?? std.u64.MAX, look), if watch.at == 0 { std.u64.MAX } else { watch.at })
+                let until = std.num.min(look, if watch.at == 0 { std.u64.MAX } else { watch.at })
                 let quiet = !pages.with_mutex({ mut p => ext_duties_calls(p) })
-                bells_rest(bells, .Duties, quiet, 1000000, if until <= now { 1000000 } else { std.num.min((until - now) * 1000000, BELL_NS) })
+                bells_rest(bells, .Duties, quiet, 1000000, if until <= now { 1000000 } else { std.num.min(until - now, 1000) * 1000000 })
             }
-            events.stop()
-        }
     }
 }
 
@@ -305,7 +328,7 @@ priv fn ext_task_event(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
         .Err((code, message)) => ExtAnswered { id: id.clone(), delivery: delivery.clone(), code: code.clone(), message: message.clone() },
     }
     pages.with_mutex { mut p => p.extensions.duties.answered.push(row) }
-    bells_ring(bells, .Duties)
+    bells_ring(bells, .Heard)
 }
 
 priv fn ext_task_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, id: str)

@@ -105,6 +105,20 @@ bun opencode/report.ts out/routes.json reports/opencode.md # one row per address
 - `opencode/life.ts` starts both servers in a namespace without OpenCode, puts `opencode/program.mjs` there as the program and watches it: how it is found, with which arguments, environment and configuration it starts, what happens when it exits, hangs, is too old or is killed, the shared service, chats left over from OpenCode 1.
 - There is no list of accepted differences. Scenes never ask a model or a public service.
 
+## Extensions
+
+Extensions are played as scenes too: what is installed, which permissions were given, then requests of the owner, a paired device, another computer and somebody who is not signed in. Compared are status, body, headers, files with their modes and links, what GitHub, npm and OpenCode were asked, and the words of a panel over its WebSocket.
+
+```sh
+parity/daily.sh extensions                                 # recorded old answers against a new build, 4 minutes
+PARITY_ONLY='schedule|panel' parity/daily.sh extensions    # some scenes
+PARITY_RECORD=<old checkout> parity/daily.sh extensions    # compares both servers and writes the answers again
+bun extensions/report.ts <result.json> reports/extensions.md # one row per address; PARITY_OUT of daily.sh names the result
+```
+
+- `extensions/background.ts` holds the work nobody asks for: session events, services that always run, schedules, changed files, notification channels. The service of these scenes keeps a diary in its own folder, and the diary is compared.
+- There is no list of accepted differences.
+
 ## Sign-in
 
 Access depends on who asks and from where, so `signin` is compared as a full table, not only by search. All of it uses invented accounts from `fixtures.ts` and runs without a network (`unshare -rn`, then `ip link set lo up`).

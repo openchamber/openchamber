@@ -71,3 +71,13 @@ page_short_pin	knowledge	server/page_files.blood	"p" => value.is_str() && page_p
 walkthrough_reason_lost	knowledge	domains/ocwalkthrough/jobs.blood	error(400,"There are no changes to review","empty-diff")	error(400,"There are no changes to review","")
 tidying_variant_lost	knowledge	server/memory_dream.blood	let variant = dream_text(settings, "agentMemoryDreamingVariant")	let variant = ""
 silence_kept	opencode	server/feed.blood	if ok && e.since != 0 && now >= e.silent { ok = false }	if ok && e.since != 0 && now < e.silent { ok = true }
+extension_reads_ungranted	extensions	server/ext_reads.blood	ext_reader(row) && ocext.granted(row).contains("opencode")	ext_reader(row)
+extension_paused_runs	extensions	server/ext_background.blood	ocext.enabled(guest) && ocext.granted(guest).contains("service")	ocext.granted(guest).contains("service")
+extension_asset_link	extensions	domains/ocext/files.blood	if !inside(base, found) || !is_file(found) { return .None }	if !is_file(found) { return .None }
+extension_panel_unapproved	extensions	server/ext_surface.blood	"surface") || !ocext.approved(guest) {	"surface") {
+extension_call_ungranted	extensions	server/ext_calls.blood	    if ocext.granted(guest).contains(capability) { .None }	    if true { .None }
+extension_state_ignored	extensions	domains/ocextauth/oauth.blood	if index.is_object() && ocext.text(index, "state") != trimmed {	if false {
+extension_model_ungranted	extensions	server/ext_work.blood	if !ocext.granted(guest).contains("model") {	if false {
+extension_watch_blind	extensions	server/ext_watch.blood	if row.seen == now && row.reported != now {	if false {
+extension_store_open	extensions	domains/ocext/files.blood	put_new(temporary, text, 0o600)	put_new(temporary, text, 0o644)
+extension_page_origins	extensions	server/ext_routes.blood	if ocext.granted(guest).contains("origins") {	if true {
