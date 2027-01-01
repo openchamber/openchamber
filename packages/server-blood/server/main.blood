@@ -44,7 +44,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 24, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 24 } })?
     defer helpers.release()
     // What services of extensions ask of this server.
-    let callers = git_pool(8)?
+    let callers = git_pool(4)?
     defer callers.release()
     let cron_ready = std.sync.Channel.new<u8>(1)
     defer cron_ready.release()
@@ -359,6 +359,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             }
             let shells = fork { shell_loop(config, pages, queue, bells) }
             let folders = fork { chat_places_loop(config, pages, queue, bells) }
+            let cleaning = fork { chat_cleanup_loop(config, pages, queue, bells) }
+            let recovery_loops = fork { recovery_loop(config, pages, queue, bells) }
             let trees = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { tree_setup_lanes(config, pages, queue, bells) } }
             let renames = fork { rename_loop(config, tree_env.clone(), pages, queue, bells) }
             let inside = fork { space_inside_loop(config, pages, queue, handle, bells) }
@@ -453,6 +455,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move switches)
                 std.tasks.Task.join_ok<()>(move shells)
                 std.tasks.Task.join_ok<()>(move folders)
+                std.tasks.Task.join_ok<()>(move cleaning)
+                std.tasks.Task.join_ok<()>(move recovery_loops)
                 std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
                 std.tasks.Task.join_ok<()>(move renames)
@@ -712,6 +716,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
             }
             if !requested_profile.is_empty() && (!standalone_profile(requested_profile) ||
                 supervised_paths(requested_profile, config.root).is_some()) { return startup_refused("supervised profile") }
+            startup_data_migrate(config)
             let opened = provide { http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { external_open(mut config) }
             if !opened {
                 std.sys.Stdio.eprintln("External OpenCode requires an allowed HTTP(S) origin with an explicit port or skip-start with OPENCODE_PORT")
@@ -1114,7 +1119,8 @@ priv fn serve_guests(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>,
     reports: std.sync.Shared<std.sync.Mutex<Reports>>)
-    needs { occrypt.Crypto, ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, SyncIO, VoiceProcs, IndexProcess, PushDisk, PushWire, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, GuestFiles, ActionWire, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native,        std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random,
+    needs { occrypt.Crypto, ocsqueeze.Native, ocgitrefs.Locks, ProjectFiles, Front, LoginIO, AccountGate, SyncIO, VoiceProcs, IndexProcess, PushDisk, PushWire, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, GuestFiles, ActionWire, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native,
+        std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random,
         std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable, MoveWriters, WatchProbe, ocorchestrator.Native, ocsquad.Files, DesktopChannel, DuplexIO, ExternalCore, ModelCollation, LaunchImage }
     fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     provide { NativeGuestHost(state,service_db), NativeServiceHost(guests,service_db,state) } {

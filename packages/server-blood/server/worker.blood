@@ -380,7 +380,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         }
         if provider_choice_route(meta.route_id) {
             return writes.with { mut _guard =>
-                reader.with { mut _settings => http.Outcome.Reply(provider_choice(req, meta, config, pages)) }
+                http.Outcome.Reply(provider_choice(req, meta, config, pages, reader))
             }
         }
         if entity_route(meta.route_id) {

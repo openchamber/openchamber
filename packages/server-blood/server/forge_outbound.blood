@@ -2,8 +2,8 @@ namespace server
 
 // What the service of an extension asks of its Git host or tracker: the old outbound-handles.ts.
 // The service holds a one-time word. The sign-in is added here, and the service never sees it.
-priv const FORGE_OUTBOUND: u32 = 3
-priv const TRACKER_OUTBOUND: u32 = 4
+priv const FORGE_OUTBOUND: u32 = 5
+priv const TRACKER_OUTBOUND: u32 = 6
 
 priv fn forge_outbound_route(id: u32) -> bool { id == FORGE_OUTBOUND || id == TRACKER_OUTBOUND }
 

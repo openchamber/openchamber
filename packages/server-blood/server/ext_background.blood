@@ -10,6 +10,7 @@ priv enum ExtTask {
     Panel(ExtPanelWork),
     Event { id: str, delivery: ocextevents.Delivery },
     Keep { id: str },
+    Folder { root: str },
     Scheduled { id: str, entry: str, at: u64 },
     Notice { provider: str },
 }
@@ -52,6 +53,7 @@ priv fn ext_event_of(payload: std.json.Value, kind: str, properties: std.json.Va
     let out = std.json.object()
     out.push("type", .Str(kind.clone()))
     out.push("id", .Str(ocext.text(payload, "id")))
+    if occonfig.has(payload, "created") { out.push("created", ocext.field(payload, "created")) }
     out.push("properties", properties)
     out.finish()
 }
@@ -244,6 +246,7 @@ priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let events = ocextevents.Events.new()
     let guests: Vec<std.json.Value> = []
     let look: u64 = 0
+    let watch = ExtWatch {}
     provide { ExtHost(config, pages, env) } {
         provide { ExtEventWorld(config, pages, queue) } {
             loop {
@@ -276,10 +279,16 @@ priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 }
                 pages.with_mutex { mut p => for row in out { p.extensions.duties.tasks.push(.Event { id: ocext.text(row.guest, "id"), delivery: row.clone() }) } }
                 ext_channels_pass(pages, queue)
+                if moved || (watch.at != 0 && machine_time() >= watch.at) {
+                    let folders = ocext.folder_installs(ocext.read_store(ext_file(config)) ?? .Null)
+                    let changed = watch.look(folders)
+                    watch.at = if folders.is_empty() { 0 } else { machine_time() + EXT_WATCH_MS }
+                    pages.with_mutex { mut p => for root in changed { p.extensions.duties.tasks.push(.Folder { root: root.clone() }) } }
+                }
                 if machine_time() >= look { look = ext_duties_due(pages, zone) }
                 if pages.with_mutex({ mut p => !p.extensions.duties.tasks.is_empty() }) { bells_ring(bells, .Panels) }
                 let now = machine_time()
-                let until = std.num.min(events.next_due() ?? std.u64.MAX, look)
+                let until = std.num.min(std.num.min(events.next_due() ?? std.u64.MAX, look), if watch.at == 0 { std.u64.MAX } else { watch.at })
                 let quiet = !pages.with_mutex({ mut p => ext_duties_calls(p) })
                 bells_rest(bells, .Duties, quiet, 1000000, if until <= now { 1000000 } else { std.num.min((until - now) * 1000000, BELL_NS) })
             }
@@ -346,6 +355,7 @@ priv fn ext_task(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
         match task {
             .Panel(work) => if work.pump { ext_surface_pump(config, pages, env, work) } else { ext_surface_drain(config, pages, env, work) },
             .Event { id, delivery } => ext_task_event(config, pages, env, bells, id, delivery),
+            .Folder { root } => ext_folder_changed(config, pages, root),
             .Keep { id } => ext_task_keep(config, pages, env, id),
             .Scheduled { id, entry, at } => ext_task_scheduled(config, pages, env, id, entry, at),
             .Notice { provider } => ext_channel_deliver(config, pages, queue, reports, env, provider),

@@ -41,6 +41,10 @@ priv fn ext_vault(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
 // Only the OpenCode of this program reads secrets: it is taught to take them from the vault.
 priv fn ext_secrets(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, launching: bool = false) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if !launching && (!config.managed || pages.with_mutex({ mut p => p.opencode.shared })) { return false }
+    ext_bundled(config)
+}
+
+priv fn ext_bundled(config: Access) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     provide { std.sys.Env.Fixed(config.extensions.env.clone()) } { health_binary_source(config, config.opencode_binary) == "bundled" }
 }
 
@@ -158,7 +162,10 @@ priv fn ext_share(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 priv fn ext_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, options: bool = false) -> bool
     needs { occrypt.Crypto, FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let share = ext_share(config, pages)
-    if bridge_delivery(config, pages) != "file" { return false }
+    let told = pages.with_mutex { mut p => std.mem.replace(mut p.extensions.skills, share.skills.clone()) }
+    let delivery = bridge_delivery(config, pages)
+    if delivery == "none" && told != share.skills { bridge_sync(config, pages) }
+    if delivery != "file" { return false }
     let before = agent_file("${config.profile.path}/$SWITCH_CONFIG")
     if !switch_refresh(config, .Some(share)) { return false }
     if options || agent_file("${config.profile.path}/$SWITCH_CONFIG") != before {
