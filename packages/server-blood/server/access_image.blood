@@ -298,7 +298,7 @@ priv fn old_signin(req: http.Request, config: Access) -> bool {
 // Quota, usage, notices and session status answer a paired computer like any device.
 priv fn machine_open(id: u32) -> bool {
     push_route(id) || (notice_route(id) && id != 1760) || (id >= 193 && id <= 195) || id == 1748 || (id >= 1294 && id <= 1299) || id == 1825 ||
-        id == 58 || id == 59 || id == 174
+        id == 58 || id == 59 || id == 174 || task_route(id)
 }
 
 priv fn tunnel_required(fields: http.ClientHeaders) -> http.Response {
@@ -819,6 +819,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
+    // Scheduled tasks ask only for a sign-in. Their handlers answer the rest.
+    if task_route(req.route_id) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
     if local_timer_route(req.route_id) {
         if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id)))) || config.supervised.is_some() ||
             !config.satellite.is_empty() || !config.move_session.is_empty() {
