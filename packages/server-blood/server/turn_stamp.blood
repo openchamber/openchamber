@@ -1,0 +1,68 @@
+namespace server
+
+// Names in the event that ends a turn which message the turn answered. Windows
+// and paired machines read it from `openchamberTurn`.
+priv struct TurnStamps {
+    priv items: Map<str, str> = Map.new()
+    priv order: Vec<str> = []
+    priv runs: Map<str, TurnRun> = Map.new()
+    priv answered: Map<str, str> = Map.new()
+}
+
+priv struct TurnRun {
+    priv user: str = ""
+    priv reports: u64 = 0
+}
+
+fn TurnStamps.stamp(mut t: TurnStamps, move block: str) -> str {
+    if !block.contains("\"session.execution.") && !block.contains("\"session.inbox.") { return block }
+    let doc = ocevents.parse(block) ?? return block
+    let wrapped = doc.get_view("payload").is_some()
+    let payload = if wrapped { doc.get("payload") ?? .Null } else { doc.clone() }
+    let kind = field_text(payload, "type")
+    let data = payload.get("data") ?? .Null
+    let id = field_text(data, "sessionID")
+    let inbox = field_text(data, "inboxID")
+    if id.is_empty() { return block }
+    match kind {
+        "session.execution.started" => {
+            if t.runs.len() >= 5000 { t.runs = Map.new() }
+            t.runs.insert(id.clone(), TurnRun {})
+        },
+        "session.inbox.enqueued" if !inbox.is_empty() => {
+            let item = data.get("item") ?? .Null
+            let source = field_text(queue_value(queue_value(item, "payload"), "metadata"), "source")
+            let mark = match field_text(item, "type") { "user" => "user", "synthetic" if source == "subagent" => "report", _ => "other" }
+            if !t.items.contains(inbox) { t.order.push(inbox.clone()) }
+            t.items.insert(inbox.clone(), mark)
+            if t.order.len() > 10000 {
+                for old in t.order.slice(0, 5000) { let _ = t.items.remove(old) }
+                t.order = t.order.slice(5000, t.order.len())
+            }
+        },
+        "session.inbox.delivered" if !inbox.is_empty() => {
+            let mark = t.items.lookup(inbox) ?? "user"
+            let .Some(run) = t.runs.remove(id) else { return block }
+            if mark == "user" { run.user = inbox.clone() }
+            if mark == "report" { run.reports += 1 }
+            t.runs.insert(id.clone(), move run)
+        },
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
+            let .Some(run) = t.runs.remove(id) else { return block }
+            let message = run.user.clone()
+            if !message.is_empty() {
+                if t.answered.len() >= 5000 { t.answered = Map.new() }
+                t.answered.insert(id.clone(), message.clone())
+            } else if run.reports > 0 { message = t.answered.lookup(id) ?? "" }
+            let turn = field_text(payload, "id")
+            if turn.is_empty() { turn = "$id-${t.order.len()}" }
+            let stamp = std.json.object()
+            stamp.push("messageID", if message.is_empty() { .Null } else { .Str(message) })
+            stamp.push("turnID", .Str(turn))
+            let stamped = fork_replace(payload, "data", fork_replace(data, "openchamberTurn", stamp.finish()))
+            return "data: ${(if wrapped { fork_replace(doc, "payload", stamped) } else { stamped }).encode()}\n"
+        },
+        _ => {},
+    }
+    block
+}

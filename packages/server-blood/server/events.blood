@@ -37,6 +37,7 @@ priv struct Events {
     pub waiting: Map<u64, Subscription>,
     pub hub: ocevents.Hub,
     priv tracker: ocevents.Tracker = ocevents.Tracker.new(),
+    priv stamps: TurnStamps = TurnStamps {},
     pub gate: ocevents.Hub,
     pub input: std.bytes.Bytes,
     // Events of chats whose folder is still being asked for.
@@ -219,9 +220,9 @@ priv fn live_event(mut e: Events, delivery: ocevents.Delivery, payload: std.json
     }
 }
 
-priv fn publish_local(mut e: Events, changes: Vec<str>) needs { std.sys.Clock } {
+priv fn publish_local(mut e: Events, changes: Vec<str>, directory: str = "global") needs { std.sys.Clock } {
     for payload in changes {
-        let block = "data: {\"directory\":\"global\",\"payload\":$payload}"
+        let block = "data: {\"directory\":${std.json.encode(directory)},\"payload\":$payload}"
         if e.hub.accept(.Host, block) is .Some(delivery) {
             // Unlike transient notices, local changes also carry replay cursors.
             let now = std.sys.Clock.now()
@@ -340,8 +341,10 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     if admission.busy is .Some(busy) {
         let extra = "data: {\"directory\":${std.json.encode(accepted.directory)},\"payload\":${std.json.encode(busy)}}"
         if e.hub.accept(.Host, extra, placement) is .Some(delivery) {
-            let _ = observe_event(pages, busy)
+            let heard = observe_event(pages, busy)
             live_event(mut e, delivery, busy, now)
+            show_notices(mut e, heard.each, delivery.audience)
+            show_notices(mut e, heard.changed)
         }
     }
     // A quiet compaction never reports the end of its turn to anyone else.
@@ -354,6 +357,10 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     }
     let heard = observe_event(pages, payload)
     pages.with_mutex { mut p => goal_observe(mut p,payload) }
+    if turns_kept(config) {
+        let at = if accepted.directory != "global" { accepted.directory.clone() } else if !placement.is_empty() { placement.clone() } else { config.root.clone() }
+        queue.with_mutex { mut owner => turn_event(mut owner.turns, payload, at, machine_time()) }
+    }
     if !config.inside.permission.is_empty() { pages.with_mutex { mut p => space_chat_seen(mut p,payload) } }
     linear_admitted(config,pages,payload,accepted.sse,now)
     let follow_up = accepted.directory == config.root ||
@@ -396,7 +403,8 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
         queue.with_mutex { mut owner => context_enqueue(mut owner, payload, accepted.directory) }
     }
     live_event(mut e, delivery, payload, now)
-    publish_local(mut e, heard)
+    show_notices(mut e, heard.each, delivery.audience)
+    show_notices(mut e, heard.changed)
 }
 
 // Events that waited for the folder of their chat.
@@ -438,7 +446,7 @@ priv fn consume_events(mut e: Events, config: Access, pages: std.sync.Shared<std
         if skip { continue }
         if b == 10 || b == 13 {
             if e.newline {
-                let block = opencode_text(e.input.to_str() ?? return false)
+                let block = e.stamps.stamp(opencode_text(e.input.to_str() ?? return false))
                 e.input.clear()
                 if e.failures != 0 && feed_working(block) { e.failures = 0 }
                 e.deliver(config, pages, todos, queue, links, block, now)

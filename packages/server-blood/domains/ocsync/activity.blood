@@ -68,6 +68,8 @@ pub struct Directory {
     request_epoch: u64 = 0
     // Other folders of this host whose chats are shown.
     others: Vec<str> = []
+    // Sessions whose turn just ended. See cooled.
+    cooling: Vec<str> = []
 }
 
 pub fn Directory.folders(mut d: Directory, directories: Vec<str>) { d.others = directories.clone() }

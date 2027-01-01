@@ -66,3 +66,44 @@ priv fn work_change(move p: Pending, row: std.json.Value, metadata: std.json.Val
     let merged = merge(metadata, patch)
     call(move p, .Update, "{\"metadata\":${merged.encode()}}")
 }
+
+// Sessions that a message of their own puts in work.
+pub fn can_work(row: std.json.Value, chat: bool) -> bool {
+    let oc = field(field(row, "metadata"), "openchamber")
+    let kind = text(oc, "kind")
+    !chat && parent(row, oc) == "" && kind != "review" && kind != "btw" && kind != "scheduled"
+}
+
+pub fn child(row: std.json.Value) -> bool { parent(row, field(field(row, "metadata"), "openchamber")) != "" }
+
+/// `asked` is when the message was sent. Done after that closes it again.
+pub fn open_patch(metadata: std.json.Value, asked: u64, now: u64, pinned_in_work: bool) -> Option<std.json.Value> {
+    let oc = field(metadata, "openchamber")
+    if !pinned_in_work && field(field(oc, "pinned"), "at").is_number() { return .None }
+    let current = state(oc)
+    if current == "open" || (current == "done" && done_at(oc) >= asked.to_f64()) { return .None }
+    try std.json.Value.parse("{\"openchamber\":{\"work\":{\"state\":\"open\",\"openedAt\":$now,\"openedBy\":\"auto\",\"doneAt\":null,\"suggestDoneAt\":null}}}")
+}
+
+/// A new turn answers a hint that the work looked done.
+pub fn retire_patch(metadata: std.json.Value) -> Option<std.json.Value> {
+    let oc = field(metadata, "openchamber")
+    let change = std.json.object()
+    if field(field(oc, "work"), "suggestDoneAt").is_number() && state(oc) != "" {
+        change.push("work", std.json.Value.parse(r#"{"suggestDoneAt":null}"#) ?? .Null)
+    }
+    if field(field(oc, "reviewOffer"), "at").is_number() { change.push("reviewOffer", .Null) }
+    let text = change.finish().encode()
+    if text == "{}" { return .None }
+    try std.json.Value.parse("{\"openchamber\":$text}")
+}
+
+pub fn suggest_patch(metadata: std.json.Value, now: u64) -> Option<std.json.Value> {
+    let oc = field(metadata, "openchamber")
+    if state(oc) != "open" { return .None }
+    let offer = if field(field(oc, "reviewOffer"), "at").is_number() { ",\"reviewOffer\":null" } else { "" }
+    try std.json.Value.parse("{\"openchamber\":{\"work\":{\"suggestDoneAt\":$now}$offer}}")
+}
+
+/// The whole metadata with a patch on top. Null removes a field.
+pub fn patched(metadata: std.json.Value, patch: std.json.Value) -> std.json.Value { merge(metadata, patch) }

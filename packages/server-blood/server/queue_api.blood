@@ -14,6 +14,7 @@ priv struct QueueOwner {
     priv push_badges: Vec<str> = []
     priv agent: AgentNotices = AgentNotices {}
     priv assist: AssistState
+    priv turns: TurnWork = TurnWork {}
     priv notices: Vec<std.json.Value> = []
     priv context_jobs: ContextJobs
     priv queue: ocqueue.Queue
@@ -1385,6 +1386,13 @@ priv fn queue_can_send(config: Access, owner: std.sync.Shared<std.sync.Mutex<Que
     allowed ?? false
 }
 
+// As web wrote it, with URLSearchParams: a space is a plus there.
+priv fn queue_scope(config: Access) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, config.root, .Component)
+    out.replace("%20", "+")
+}
+
 priv fn queue_post(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket,
     action: str, body: str) -> ocqueue.Completion needs { http.Client, std.sys.Fs, std.os.Libc } {
     queue_attempt(config, owner, t, action, body) ?? .Rejected
@@ -1396,7 +1404,7 @@ priv enum QueueRefusal { SkillMissing }
 priv fn queue_attempt(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket,
     action: str, body: str) -> ocqueue.Completion needs { http.Client, std.sys.Fs, std.os.Libc } fails { QueueRefusal } {
     if !queue_can_send(config, owner, t) { return .Rejected }
-    let .Some(reply) = queue_fetch(config, "/api/session/${t.session}/$action", .Some(body.clone())) else { return .Ambiguous }
+    let .Some(reply) = queue_fetch(config, "/api/session/${t.session}/$action?directory=${queue_scope(config)}", .Some(body.clone())) else { return .Ambiguous }
     if reply.status < 200 || reply.status >= 300 {
         if reply.status >= 500 || reply.status == 408 { return .Ambiguous }
         if action == "prompt" && reply.status == 400 {

@@ -136,7 +136,7 @@ priv fn allowed(h: Hub, owner: Owner, directory: str) -> bool {
     false
 }
 
-priv fn parse(block: str) -> Option<std.json.Value> {
+pub fn parse(block: str) -> Option<std.json.Value> {
     if block.len() > 16777216 { return .None }
     let data = ""
     for line in block.lines() {

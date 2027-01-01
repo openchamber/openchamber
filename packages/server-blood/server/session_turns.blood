@@ -1,0 +1,200 @@
+namespace server
+
+// Follows the turns of every session on the host: keeps how long a turn took
+// and puts a session in work when its user writes to it.
+priv struct TurnJob {
+    priv id: str
+    priv directory: str
+    // When the turn ended. 0 opens the session in work instead.
+    priv ended: u64 = 0
+    priv took: u64 = 0
+    priv asked: u64 = 0
+    priv due: u64 = 0
+    priv failures: u64 = 0
+    priv serial: u64 = 0
+    // An archived session waits to be restored.
+    priv archived: bool = false
+}
+
+priv struct TurnWork {
+    priv starts: Map<str, u64> = Map.new()
+    priv seen: Vec<str> = []
+    priv jobs: Vec<TurnJob> = []
+    priv serial: u64 = 0
+}
+
+priv enum TurnDone { Settled, Archived, Gone, Failed }
+
+priv const TURN_RETRIES: [u64; 3] = [2000, 10000, 60000]
+
+priv fn turns_kept(config: Access) -> bool {
+    config.upstream != 0 && !config.token.is_empty() && config.satellite.is_empty() && config.move_session.is_empty()
+}
+
+priv fn turn_calls(t: TurnWork, now: u64) -> bool {
+    for job in t.jobs { if !job.archived && job.due <= now { return true } }
+    false
+}
+
+priv fn turn_add(mut t: TurnWork, move job: TurnJob) {
+    t.serial += 1
+    job.serial = t.serial
+    // Only the newest message of a session decides.
+    if job.ended == 0 { turn_drop(mut t, job.id, false) }
+    if t.jobs.len() >= 1000 { let _ = try t.jobs.remove(0) }
+    t.jobs.push(move job)
+}
+
+priv fn turn_drop(mut t: TurnWork, id: str, all: bool) {
+    let left: Vec<TurnJob> = []
+    for job in t.jobs { if job.id != id || (!all && job.ended != 0) { left.push(job.clone()) } }
+    t.jobs = move left
+}
+
+priv fn turn_seen(mut t: TurnWork, id: str) -> bool {
+    if t.seen.contains(id) { return true }
+    if t.seen.len() >= 500 { let _ = try t.seen.remove(0) }
+    t.seen.push(id.clone())
+    false
+}
+
+priv fn turn_event(mut t: TurnWork, payload: std.json.Value, directory: str, now: u64) {
+    let kind = field_text(payload, "type")
+    if !kind.starts_with("session.") { return }
+    let data = payload.get("data") ?? .Null
+    let id = field_text(data, "sessionID").trim()
+    if !work_id(id) { return }
+    let at = (payload.get("created") ?? .Null).as_u64() ?? now
+    let status = match kind {
+        "session.execution.started" | "session.retry.scheduled" => "busy",
+        "session.step.started" if !field_text(data, "assistantMessageID").trim().is_empty() => "busy",
+        "session.status" => field_text(queue_value(data, "status"), "type"),
+        "session.execution.succeeded" | "session.execution.failed" | "session.idle" => "ended",
+        "session.execution.interrupted" if field_text(data, "reason").trim() != "shutdown" => "ended",
+        "session.inbox.enqueued" if field_text(queue_value(data, "item"), "type") == "user" => "asked",
+        "session.shell.started" => "asked",
+        "session.unarchived" => "restored",
+        "session.deleted" => "deleted",
+        _ => return,
+    }
+    match status {
+        "busy" | "retry" => if !t.starts.contains(id) { t.starts.insert(id.clone(), at) },
+        "ended" => {
+            let start = t.starts.remove(id) ?? return
+            turn_add(mut t, TurnJob { id: id.clone(), directory: directory.clone(), ended: at, took: if at > start { at - start } else { 0 } })
+        },
+        "asked" => {
+            let message = if kind == "session.shell.started" { field_text(payload, "id") } else { field_text(data, "inboxID").trim() }
+            if message.is_empty() || turn_seen(mut t, message) { return }
+            turn_add(mut t, TurnJob { id: id.clone(), directory: directory.clone(), asked: at })
+        },
+        "restored" => for i in 0..t.jobs.len() { if t.jobs[i].id == id { t.jobs[i].archived = false } },
+        "deleted" => {
+            let _ = t.starts.remove(id)
+            turn_drop(mut t, id, true)
+        },
+        _ => {},
+    }
+}
+
+priv fn turn_next(t: TurnWork, now: u64) -> Option<TurnJob> {
+    for job in t.jobs { if !job.archived && job.due <= now { return .Some(job.clone()) } }
+    .None
+}
+
+priv fn turn_finish(mut t: TurnWork, job: TurnJob, done: TurnDone, now: u64) {
+    for i in 0..t.jobs.len() {
+        if t.jobs[i].serial != job.serial { continue }
+        if done is .Archived { t.jobs[i].archived = true; return }
+        if done is .Failed && job.ended == 0 && job.failures < TURN_RETRIES.len() {
+            t.jobs[i].due = now + TURN_RETRIES[job.failures]
+            t.jobs[i].failures += 1
+            return
+        }
+        let _ = try t.jobs.remove(i)
+        return
+    }
+}
+
+priv layer TurnGate(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>): DispatchGate {
+    fn current() -> bool { !queue.with_mutex({ mut q => q.stopped }) }
+}
+
+priv fn turn_fetch(config: Access, id: str, body: Option<str> = .None) -> Option<http.ClientResponse> needs { http.Client } {
+    let req = signed_request(config, "/api/session/$id", body, false, body.is_some())?
+    try opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: 5000, headers_ms: 5000, idle_ms: 5000, total_ms: 5000
+    }))
+}
+
+priv fn turn_tree_pinned(folder: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+        let .Ok(listing) = (try ocworktrees.registry(folder)) else { return false }
+        for row in listing.rows { if row.path == folder && row.admin.contains("/worktrees/") && row.pinned_at > 0 { return true } }
+    }
+    false
+}
+
+// Reads the session and writes its metadata under the lock that other writers
+// of this profile take, so a change made meanwhile is kept.
+priv fn turn_change(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, folder: str,
+    change: std.json.Value -> Result<std.json.Value, TurnDone>) -> TurnDone
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let lock = work_owner(config) ?? return .Failed
+    defer release_results(move lock)
+    let reply = turn_fetch(config, id) ?? return .Failed
+    if reply.status == 404 { return .Gone }
+    if reply.status != 200 { return .Failed }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Failed
+    let row = doc.get("data") ?? doc.clone()
+    if field_text(row, "id") != id { return .Settled }
+    let patch = match change(row) { .Ok(value) => value, .Err(done) => return done }
+    let metadata = ocsession.patched(queue_value(row, "metadata"), patch).encode()
+    let saved = turn_fetch(config, id, .Some("{\"metadata\":$metadata}")) ?? return .Failed
+    if saved.status == 404 { return .Gone }
+    if saved.status < 200 || saved.status >= 300 { return .Failed }
+    let event = "{\"type\":\"openchamber:session-metadata\",\"properties\":{\"sessionID\":${std.json.encode(id)},\"metadata\":$metadata}}"
+    pages.with_mutex { mut p => p.folder_events.push((folder.clone(), event)) }
+    .Settled
+}
+
+priv fn turn_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: TurnJob) -> TurnDone
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let scope = project_scoped(config, job.directory)
+    if job.ended != 0 {
+        return turn_change(scope, pages, job.id, job.directory) { row =>
+            if ocsession.child(row) { return .Err(.Settled) }
+            .Ok(std.json.Value.parse("{\"openchamber\":{\"turn\":{\"endedAt\":${job.ended},\"durationMs\":${job.took}}}}") ?? return .Err(.Settled))
+        }
+    }
+    let settings = assist_settings(config) ?? return .Failed
+    if !assist_enabled(settings, "sessionWorkEnabled") { return .Settled }
+    let pinned = context_field(settings, "sessionWorkIncludesPinned") == .Bool(true)
+    let chats: Vec<str> = [chats_root(config), "${config.profile.path}/chats"]
+    turn_change(scope, pages, job.id, job.directory) { row =>
+        let folder = field_text(queue_value(row, "location"), "directory")
+        if folder.is_empty() { folder = job.directory.clone() }
+        let chat = false
+        for root in chats { if folder == root || folder.starts_with("$root/") { chat = true } }
+        let patch = ocsession.open_patch(queue_value(row, "metadata"), job.asked, machine_time(), pinned) ?? return .Err(.Settled)
+        if !ocsession.can_work(row, chat) || (!pinned && turn_tree_pinned(folder)) { return .Err(.Settled) }
+        if !queue_value(queue_value(row, "time"), "archived").is_null() { return .Err(.Archived) }
+        .Ok(patch)
+    }
+}
+
+priv fn turn_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !turns_kept(config) { return }
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let next = queue.with_mutex { mut q => turn_next(q.turns, machine_time()) }
+        let .Some(job) = next else {
+            bells_rest(bells, .Turns, !queue.with_mutex({ mut q => turn_calls(q.turns, machine_time()) }), 100000000)
+            continue
+        }
+        let here = opencode_here(config, pages)
+        let done = provide { TurnGate(queue) } { turn_run(here, pages, job) }
+        queue.with_mutex { mut q => turn_finish(mut q.turns, job, done, machine_time()) }
+    }
+}

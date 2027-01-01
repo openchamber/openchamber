@@ -1,0 +1,123 @@
+namespace ocsync
+
+/// What windows knew about a session before an event.
+pub struct Live {
+    label: str
+    phase: Phase
+}
+
+pub fn Directory.live(mut d: Directory, id: str, now_ms: u64) -> Live {
+    let .Some(entry) = d.entries.lookup(normalized(id)) else { return Live { label: "", phase: .Absent } }
+    Entry.expire_cooldown(mut entry, now_ms)
+    let label = if entry.report is .Some(report) { report.label.clone() } else { "" }
+    Live { label: move label, phase: entry.phase }
+}
+
+priv fn status_notice(id: str, label: str, metadata: std.json.Value, started: Option<u64>, now: u64) -> str {
+    let out = std.json.object()
+    out.push("sessionID", .Str(id.clone()))
+    out.push("status", .Str(label.clone()))
+    out.push("timestamp", std.json.Value.from_u64(now))
+    out.push("metadata", metadata)
+    if started is .Some(at) { out.push("turnStartedAt", std.json.Value.from_u64(at)) }
+    "{\"type\":\"openchamber:session-status\",\"properties\":${out.finish().encode()}}"
+}
+
+priv fn phase_notice(id: str, phase: str) -> str {
+    "{\"type\":\"openchamber:session-activity\",\"properties\":{\"sessionId\":${std.json.encode(id)},\"phase\":\"$phase\"}}"
+}
+
+priv fn retry_metadata(status: Status) -> std.json.Value {
+    let metadata = std.json.object()
+    if status is .Retrying(retry) {
+        if retry.attempt is .Some(n) { metadata.push("attempt", std.json.Value.from_u64(n)) }
+        if retry.message is .Some(s) { metadata.push("message", .Str(s.clone())) }
+        if retry.next is .Some(n) { metadata.push("next", std.json.Value.from_u64(n)) }
+    }
+    metadata.finish()
+}
+
+priv fn Directory.cools(mut d: Directory, id: str) {
+    if !d.cooling.contains(id) { d.cooling.push(id.clone()) }
+}
+
+/// The notices of one accepted event. `each` repeats every report of the
+/// stream, `changed` tells only what is new to this server.
+pub struct Notices {
+    pub each: Vec<str> = []
+    pub changed: Vec<str> = []
+}
+
+pub fn Directory.announce(mut d: Directory, payload: std.json.Value, before: Live, now_ms: u64) -> Notices {
+    let data = field(payload, "data")
+    let id = text(data, "sessionID")
+    let out = Notices {}
+    if id.is_empty() { return out }
+    let started: Option<u64> = .None
+    let status: Status = match transition(text(payload, "type"), data, field(payload, "created").as_u64() ?? now_ms) {
+        .Started(at) => { started = .Some(at); .Busy },
+        .StatusUpdate(next) => next.clone(),
+        .Interrupted(reason) if normalized(reason) != "shutdown" => .Idle,
+        .Deleted => {
+            if before.phase is .Busy { out.changed.push(phase_notice(id, "idle")) }
+            return out
+        },
+        _ => return out,
+    }
+    let running = !(status is .Idle)
+    let label = match status { .Idle => "idle", .Busy => "busy", .Retrying(_) => "retry" }
+    if running && started.is_none() { started = d.started_at(id) }
+    out.each.push(status_notice(id, label, retry_metadata(status), started, now_ms))
+    out.each.push(phase_notice(id, if running { "busy" } else { "idle" }))
+    let cooling = !running && before.phase is .Busy
+    if running && !(before.phase is .Busy) { out.changed.push(phase_notice(id, "busy")) }
+    if cooling {
+        d.cools(id)
+        out.changed.push(phase_notice(id, "cooldown"))
+    }
+    if before.label != label {
+        out.changed.push(status_notice(id, label, reported_metadata(d, id), started, now_ms))
+    }
+    if !running && before.phase is .Absent { out.changed.push(phase_notice(id, "idle")) }
+    out
+}
+
+priv fn reported_metadata(d: Directory, id: str) -> std.json.Value {
+    let .Some(entry) = d.entries.get_view(id) else { return std.json.object().finish() }
+    let .Some(report) = entry.report else { return std.json.object().finish() }
+    field(Report.value(report, .None), "metadata")
+}
+
+/// The notices of sessions whose state came from a list of running ones.
+pub fn Directory.adopted(mut d: Directory, changes: Vec<Change>, now_ms: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for change in changes {
+        let id = change.id
+        if change.status is .Idle {
+            d.cools(id)
+            out.push(phase_notice(id, "cooldown"))
+            out.push(status_notice(id, "idle", reported_metadata(d, id), .None, now_ms))
+        } else {
+            out.push(status_notice(id, "busy", reported_metadata(d, id), .None, now_ms))
+            out.push(phase_notice(id, "busy"))
+        }
+    }
+    out
+}
+
+/// Two seconds after a turn its session is plainly idle again.
+pub fn Directory.cooled(mut d: Directory, now_ms: u64) -> Vec<str> {
+    if d.cooling.is_empty() { return [] }
+    let out: Vec<str> = []
+    let left: Vec<str> = []
+    for id in d.cooling {
+        let .Some(entry) = d.entries.lookup(id) else { continue }
+        if entry.phase is .Busy || entry.phase is .Absent { continue }
+        if entry.phase is .Cooldown && elapsed(now_ms, entry.phase_at) < 2000 { left.push(id.clone()); continue }
+        Entry.expire_cooldown(mut entry, now_ms)
+        d.entries.insert(id.clone(), move entry)
+        out.push(phase_notice(id, "idle"))
+    }
+    d.cooling = move left
+    out
+}

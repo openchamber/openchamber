@@ -769,8 +769,15 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         let socket: i32 = -1
         events.with { mut feeds =>
             if resume && !ensure_feed(mut feeds, config.root) { return }
+            let (live, foldered) = pages.with_mutex { mut p =>
+                let notices = std.mem.take(mut p.live_notices)
+                for event in p.activity.cooled(machine_time()) { notices.push(event.clone()) }
+                (move notices, std.mem.take(mut p.folder_events))
+            }
             for feed in mut feeds {
                 if resume { feed.running = true }
+                show_notices(mut feed, live)
+                for (folder, event) in foldered { publish_local(mut feed, [event.clone()], folder) }
                 for id in learned { feed.gate.hide(.Host, id); feed.hub.hide(.Host, id) }
                 publish_local(mut feed, changes)
                 publish_local(mut feed, queued)

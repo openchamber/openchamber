@@ -118,7 +118,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             return forward(req, meta, config, pages, home)
         }
         if meta.route_id == 32 && !request_folder(req).starts_with("/nodes/") {
-            compact_mark(req, meta, pages)
+            compact_mark(req, meta, config, pages)
             let outcome = forward(req, meta, config, pages, home)
             if outcome is .Pipe { .. } { return move outcome }
             if outcome is .Abort {

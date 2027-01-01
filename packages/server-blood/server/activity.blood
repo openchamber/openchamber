@@ -1,34 +1,26 @@
 namespace server
 
-// OpenCode names a retry only on the message. Windows read the start and end of
-// the busy state from its events, but not the attempt and the time of the next one.
-priv fn retry_notice(id: str, status: ocsync.Status, started: Option<u64>, now: u64) -> str {
-    let out = std.json.object()
-    out.push("sessionID",.Str(id.clone()))
-    out.push("status",.Str(match status { .Idle => "idle", .Busy => "busy", .Retrying(_) => "retry" }))
-    out.push("timestamp",std.json.Value.from_u64(now))
-    if started is .Some(at) { out.push("turnStartedAt",std.json.Value.from_u64(at)) }
-    if status is .Retrying(retry) {
-        let row = std.json.object()
-        if retry.attempt is .Some(n) { row.push("attempt",std.json.Value.from_u64(n)) }
-        if retry.message is .Some(text) { row.push("message",.Str(text.clone())) }
-        if retry.next is .Some(n) { row.push("next",std.json.Value.from_u64(n)) }
-        out.push("metadata",row.finish())
-    }
-    "{\"type\":\"openchamber:session-status\",\"properties\":${out.finish().encode()}}"
-}
-
 // Returns what windows should hear after the event itself.
-priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> Vec<str> needs { std.sys.Clock } {
+priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> ocsync.Notices needs { std.sys.Clock } {
     let id = field_text(payload.get("data") ?? .Null,"sessionID")
     pages.with_mutex { mut p =>
-        lead_sleep_event(mut p.lead_sleep, payload, machine_time())
+        let now = machine_time()
+        lead_sleep_event(mut p.lead_sleep, payload, now)
         let stream = p.activity.stream()
-        let before = p.activity.status(id)
-        if p.activity.wire(stream, payload, machine_time()) { warming_event(mut p.warming, payload, p.activity) }
-        let after = p.activity.status(id)
-        if before == after || !(before is .Retrying(_) || after is .Retrying(_)) { return [] }
-        [retry_notice(id, after, p.activity.started_at(id), machine_time())]
+        let before = p.activity.live(id, now)
+        if p.activity.wire(stream, payload, now) { warming_event(mut p.warming, payload, p.activity) }
+        p.activity.announce(payload, before, now)
+    }
+}
+
+// Not kept for a reconnect: the client then reads the status itself.
+// `folder` also reaches the sockets that follow one folder.
+priv fn show_notices(mut e: Events, notices: Vec<str>, folder: str = "") {
+    for payload in notices {
+        let frame = "{\"type\":\"event\",\"directory\":\"global\",\"payload\":$payload}"
+        for peer in mut e.sockets {
+            if peer.ready && (peer.folder.is_empty() || peer.folder == folder) { event_frame(mut peer, frame) }
+        }
     }
 }
 

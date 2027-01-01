@@ -165,6 +165,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             }
             let pushes = fork { push_loop(config,queue,bells) }
             let assistance = fork { assist_loop(config, queue, bells) }
+            let turns = fork { turn_loop(config, pages, queue, bells) }
             let goals = fork { goal_loop(config, pages, queue, bells) }
             let linear = linear_env()
             let cards = fork { cards_loop(config, queue, pages, linear, bells) }
@@ -367,6 +368,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move decoder)
                 std.tasks.Task.join_ok<()>(move pushes)
                 std.tasks.Task.join_ok<()>(move assistance)
+                std.tasks.Task.join_ok<()>(move turns)
                 std.tasks.Task.join_ok<()>(move goals)
                 std.tasks.Task.join_ok<()>(move cards)
                 std.tasks.Task.join_ok<()>(move context)
