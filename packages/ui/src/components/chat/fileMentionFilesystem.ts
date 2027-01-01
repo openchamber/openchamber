@@ -42,9 +42,10 @@ export function parseFilesystemMentionQuery(
   query: string,
   homeDirectory: string | null | undefined,
   workingDirectory?: string | null,
+  options?: { allowSpace?: boolean },
 ): FilesystemMentionQuery | null {
   const raw = (query ?? '').trim();
-  if (!raw || /\s/.test(raw)) return null;
+  if (!raw || (!options?.allowSpace && /\s/.test(raw))) return null;
   const normalized = normalizeSeparators(raw);
   if (normalized === '~' || normalized.startsWith('~/')) {
     if (!homeDirectory || !homeDirectory.trim() || homeDirectory.trim() === '/') return null;

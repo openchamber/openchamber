@@ -32,7 +32,6 @@ import {
 } from '@/sync/session-ordering';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useGitAllBranches, useGitStore } from '@/stores/useGitStore';
-import { useFileSearchStore } from '@/stores/useFileSearchStore';
 import { useDeviceInfo } from '@/lib/device';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
@@ -71,7 +70,10 @@ import { MatchHighlight } from './MatchHighlight';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { buildCommandPaletteFileSearchKey, scoreCommandPaletteFiles } from './commandPaletteFilesState';
+import { parseCommandPaletteFilesystemQuery, scoreCommandPaletteFilesystemFiles, type CommandPaletteFileHit } from './commandPaletteFilesState';
+import { useCommandPaletteFilesystemSearch } from '@/hooks/useCommandPaletteFilesystemSearch';
+import { useCommandPaletteProjectFiles } from '@/hooks/useCommandPaletteProjectFiles';
+import { useGlobalSyncStore } from '@/sync/global-sync-store';
 import { fileRowMatchRanges, projectRowMatchRanges, splitRelativePath } from './commandPaletteMatches';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useMessageSearch } from '@/hooks/useMessageSearch';
@@ -104,7 +106,7 @@ import { rankConversationMetadata } from '@/lib/search/conversationSearch';
 import { Button } from './button';
 
 
-type FileHit = { path: string; name: string; relativePath: string };
+type FileHit = CommandPaletteFileHit;
 const NO_RANGES: MatchRange[] = [];
 const MESSAGE_PREVIEW_LIMIT = 3;
 const MESSAGE_PAGE_SIZE = 30;
@@ -162,10 +164,12 @@ export const CommandPalette: React.FC = () => {
     [isCommandPaletteOpen],
   ));
   const currentDirectory = useDirectoryStore((s) => s.currentDirectory);
+  const syncedHome = useGlobalSyncStore((state) => state.path.home);
+  const storeHome = useDirectoryStore((state) => state.homeDirectory);
+  const homeDirectory = syncedHome || storeHome;
   const activeProject = useProjectsStore((s) => s.getActiveProject());
   const projects = useProjectsStore((s) => s.projects);
   const effectiveDirectory = useEffectiveDirectory();
-  const searchFiles = useFileSearchStore((s) => s.searchFiles);
   const { files: filesApi, git: gitApi } = useRuntimeAPIs();
   const ensureGitStatus = useGitStore((s) => s.ensureStatus);
   const { isMobile } = useDeviceInfo();
@@ -647,33 +651,41 @@ export const CommandPalette: React.FC = () => {
     [orderedActiveSessions, orderedArchivedSessions],
   );
 
-  const [fileResults, setFileResults] = React.useState<FileHit[]>([]);
-  const [fileResultsKey, setFileResultsKey] = React.useState('');
+  const liveFilesystemQuery = React.useMemo(
+    () => parseCommandPaletteFilesystemQuery(liveTrimmed, homeDirectory, currentRoot),
+    [currentRoot, homeDirectory, liveTrimmed],
+  );
+  const filesystemMode = liveFilesystemQuery !== null;
+  const projectFiles = useCommandPaletteProjectFiles({
+    open: isCommandPaletteOpen && !filesystemMode,
+    currentRoot,
+    trimmedQuery,
+  });
+  const filesystem = useCommandPaletteFilesystemSearch({
+    open: isCommandPaletteOpen,
+    query: liveTrimmed,
+    trimmedQuery: filesystemMode ? trimmedQuery : '',
+    homeDirectory,
+    workingDirectory: currentRoot,
+    filesApi,
+  });
+  const filesystemHits = React.useMemo(
+    () => filesystem.hits.length > 0 ? scoreCommandPaletteFilesystemFiles(filesystem.hits, filesystem.prefix) : [],
+    [filesystem.hits, filesystem.prefix],
+  );
 
-  const fileSearchKey = buildCommandPaletteFileSearchKey(currentRoot, trimmedQuery);
-
-  const availableWorktrees = useSessionUIStore((s) => s.availableWorktrees);
-  const nestedWorktreePrefixes = React.useMemo(() => {
-    if (!currentRoot) return [];
-    return availableWorktrees
-      .map((worktree) => normalizePath(worktree.path))
-      .filter((path) => path.startsWith(`${currentRoot}/`))
-      .map((path) => `${path}/`);
-  }, [availableWorktrees, currentRoot]);
-  const nestedWorktreePrefixesRef = React.useRef(nestedWorktreePrefixes);
-  nestedWorktreePrefixesRef.current = nestedWorktreePrefixes;
 
   const messageSearchEnabled = useUIStore((state) => state.messageSearchEnabled) && !inPanelWindow;
   const messageSearchSupported = messageSearchEnabled && !isVSCodeRuntime();
   const { state: messageSearch, loadMore: loadMoreMessages } = useMessageSearch({
     query: trimmedQuery,
-    enabled: isCommandPaletteOpen && messageSearchSupported,
+    enabled: isCommandPaletteOpen && messageSearchSupported && !filesystemMode,
     limit: view === 'messages' ? MESSAGE_PAGE_SIZE : MESSAGE_PREVIEW_LIMIT,
     lifecycle: 'all',
   });
   const { state: archivedMessageSearch, loadMore: loadMoreArchivedMessages } = useMessageSearch({
     query: trimmedQuery,
-    enabled: isCommandPaletteOpen && messageSearchSupported,
+    enabled: isCommandPaletteOpen && messageSearchSupported && !filesystemMode,
     limit: view === 'messages' ? MESSAGE_PAGE_SIZE : MESSAGE_PREVIEW_LIMIT,
     lifecycle: 'archived',
   });
@@ -716,41 +728,8 @@ export const CommandPalette: React.FC = () => {
   )) : [];
   const moreArchivedMessages = archivedAnswerUsable && archivedMessageSearch.status === 'ready' && archivedMessageSearch.next !== null;
 
-  React.useEffect(() => {
-    if (!isCommandPaletteOpen || !currentRoot || !fileSearchKey) {
-      setFileResults([]);
-      setFileResultsKey('');
-      return;
-    }
-    let cancelled = false;
-    const excludedPrefixes = nestedWorktreePrefixesRef.current;
-    const limit = excludedPrefixes.length > 0 ? 100 : 40;
-    void searchFiles(currentRoot, trimmedQuery, limit, { type: 'file' })
-      .then((results) => {
-        if (cancelled) return;
-        setFileResults(
-          results
-            .map((file) => ({
-              path: normalizePath(file.path),
-              name: file.name,
-              relativePath: file.relativePath,
-            }))
-            .filter((file) => !excludedPrefixes.some((prefix) => file.path.startsWith(prefix))),
-        );
-        setFileResultsKey(fileSearchKey);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setFileResults([]);
-          setFileResultsKey(fileSearchKey);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isCommandPaletteOpen, currentRoot, trimmedQuery, fileSearchKey, searchFiles]);
-
   const scoredCommands = React.useMemo(() => {
+    if (filesystemMode) return [];
     if (!hasQuery) {
       return commands.filter((item) => !item.secondary).map((item) => ({ item, score: 0, ranges: NO_RANGES }));
     }
@@ -763,13 +742,13 @@ export const CommandPalette: React.FC = () => {
       ...rankBySubsequence(candidates, liveTrimmed, (c) => c.searchText),
       ...rankBySubsequence(byKeywords, liveTrimmed, (c) => `${c.searchText} ${c.keywords}`),
     ].slice(0, 7);
-  }, [commands, extensionCommands, inPanelWindow, liveTrimmed, hasQuery]);
+  }, [commands, extensionCommands, filesystemMode, inPanelWindow, liveTrimmed, hasQuery]);
 
   const scoredSettings = React.useMemo(() => {
-    if (!hasQuery || inPanelWindow) return [];
+    if (!hasQuery || inPanelWindow || filesystemMode) return [];
     const candidates = settingsEntries.filter((item) => matchesWordStarts(item.searchText, liveTrimmed));
     return rankBySubsequence(candidates, liveTrimmed, (c) => c.searchText, { limit: 7 });
-  }, [settingsEntries, inPanelWindow, liveTrimmed, hasQuery]);
+  }, [filesystemMode, settingsEntries, inPanelWindow, liveTrimmed, hasQuery]);
 
   const rankSessions = React.useCallback((metadata: Parameters<typeof rankConversationMetadata>[0], options: { limit: number; titlesOnly?: boolean }) => (
     rankConversationMetadata(metadata, liveTrimmed, options).flatMap((match) => {
@@ -779,24 +758,25 @@ export const CommandPalette: React.FC = () => {
   ), [liveTrimmed, sessionsById]);
 
   const scoredSessions = React.useMemo(() => {
+    if (filesystemMode) return [];
     if (!hasQuery) return orderedActiveSessions.slice(0, 5).map((item) => ({ item, score: 0, ranges: NO_RANGES }));
     return rankSessions(activeSessionMetadata, { limit: 7 });
-  }, [hasQuery, orderedActiveSessions, activeSessionMetadata, rankSessions]);
+  }, [filesystemMode, hasQuery, orderedActiveSessions, activeSessionMetadata, rankSessions]);
 
   const scoredArchivedSessions = React.useMemo(
-    () => (hasQuery ? rankSessions(archivedSessionMetadata, { limit: ARCHIVED_SESSION_LIMIT, titlesOnly: true }) : []),
-    [hasQuery, archivedSessionMetadata, rankSessions],
+    () => (!filesystemMode && hasQuery ? rankSessions(archivedSessionMetadata, { limit: ARCHIVED_SESSION_LIMIT, titlesOnly: true }) : []),
+    [filesystemMode, hasQuery, archivedSessionMetadata, rankSessions],
   );
 
   const scoredFiles = React.useMemo(() => {
-    if (!isCommandPaletteOpen) return [];
-    return scoreCommandPaletteFiles(fileResults, trimmedQuery, fileSearchKey, fileResultsKey);
-  }, [isCommandPaletteOpen, fileResults, fileResultsKey, fileSearchKey, trimmedQuery]);
+    if (!isCommandPaletteOpen || filesystemMode) return [];
+    return projectFiles.scoredFiles;
+  }, [isCommandPaletteOpen, filesystemMode, projectFiles.scoredFiles]);
 
-  const isFileSearchStale = isCommandPaletteOpen && fileSearchKey.length > 0 && fileResultsKey !== fileSearchKey;
+  const isFileSearchStale = isCommandPaletteOpen && (filesystemMode ? filesystem.stale : projectFiles.isFileSearchStale);
 
   const scoredProjects = React.useMemo(() => {
-    if (!hasQuery || inPanelWindow) return [];
+    if (!hasQuery || inPanelWindow || filesystemMode) return [];
     const projectEntries = projects.map((project) => ({
       ...project,
       displayName: project.label || project.path.split('/').pop() || project.path,
@@ -804,7 +784,7 @@ export const CommandPalette: React.FC = () => {
     }));
     const candidates = projectEntries.filter((project) => matchesWordStarts(project.searchText, liveTrimmed));
     return rankBySubsequence(candidates, liveTrimmed, (p) => p.searchText, { limit: 7 }).map(({ item, score, ranges }) => ({ item, score, ...projectRowMatchRanges(item, ranges) }));
-  }, [projects, inPanelWindow, liveTrimmed, hasQuery]);
+  }, [filesystemMode, projects, inPanelWindow, liveTrimmed, hasQuery]);
 
   const contextTabs = useUIStore((s) => (isCommandPaletteOpen && currentRoot ? s.contextPanelByDirectory[currentRoot]?.tabs : undefined));
   const openFiles = React.useMemo<FileHit[]>(() => {
@@ -817,11 +797,12 @@ export const CommandPalette: React.FC = () => {
         const path = normalizePath(tab.targetPath ?? '');
         if (!path) return [];
         const relativePath = path.startsWith(`${currentRoot}/`) ? path.slice(currentRoot.length + 1) : path;
-        return [{ path, name: splitRelativePath(relativePath).name, relativePath }];
+        return [{ path, name: splitRelativePath(relativePath).name, relativePath, kind: 'file' as const }];
       });
   }, [contextTabs, currentRoot]);
 
   const groupOrder = React.useMemo<('openFiles' | 'commands' | 'settings' | 'sessions' | 'files' | 'projects' | 'messages')[]>(() => {
+    if (filesystemMode) return [];
     if (!hasQuery) return ['openFiles', 'sessions', 'commands'];
     const best = (arr: { score: number }[]): number => arr.reduce((top, entry) => Math.max(top, entry.score), Number.NEGATIVE_INFINITY);
     const groups: { key: 'commands' | 'settings' | 'sessions' | 'files' | 'projects'; score: number }[] = [
@@ -833,7 +814,7 @@ export const CommandPalette: React.FC = () => {
     ];
     groups.sort((a, b) => b.score - a.score);
     return [...groups.map((g) => g.key), 'messages'];
-  }, [hasQuery, scoredCommands, scoredSettings, scoredSessions, scoredArchivedSessions, scoredFiles, scoredProjects]);
+  }, [filesystemMode, hasQuery, scoredCommands, scoredSettings, scoredSessions, scoredArchivedSessions, scoredFiles, scoredProjects]);
 
   const handleOpenMessage = React.useCallback((hit: MessageSearchHit) => {
     close();
@@ -877,16 +858,24 @@ export const CommandPalette: React.FC = () => {
   );
 
   const renderFileItem = (file: FileHit, keyPrefix: string, ranges: ReadonlyArray<MatchRange>) => {
-    const { name, directory, nameRanges, directoryRanges } = fileRowMatchRanges(file.relativePath || file.name, ranges);
+    const displayPath = file.kind === 'directory' ? file.relativePath.replace(/\/$/, '') : file.relativePath;
+    const { name, directory, nameRanges, directoryRanges } = fileRowMatchRanges(displayPath || file.name, ranges);
     return (
       <CommandItem
         key={`${keyPrefix}:${file.path}`}
         value={`${keyPrefix}:${file.path}`}
         onSelect={() => {
-          void handleOpenFile(file.path);
+          if (file.kind === 'directory') {
+            setQuery(file.relativePath);
+            inputRef.current?.focus();
+          } else {
+            void handleOpenFile(file.path);
+          }
         }}
       >
-        <FileTypeIcon filePath={file.path} className="me-2 size-4 shrink-0" />
+        {file.kind === 'directory'
+          ? <Icon name="folder-3-fill" className="me-2 size-4 shrink-0 text-primary/60" />
+          : <FileTypeIcon filePath={file.path} className="me-2 size-4 shrink-0" />}
         <span className="shrink-0 truncate" aria-label={file.relativePath}>
           <Matched text={name} ranges={nameRanges} />
         </span>
@@ -1129,6 +1118,11 @@ export const CommandPalette: React.FC = () => {
               return null;
             })}
 
+            {filesystemMode && filesystem.hits.length > 0 ? (
+              <CommandGroup heading={t('commandPalette.group.files')}>
+                {filesystemHits.map(({ item, ranges }) => renderFileItem(item, 'filesystem', ranges))}
+              </CommandGroup>
+            ) : null}
             {isFileSearchStale ? (
               <div className="px-4 py-2 typography-meta text-muted-foreground">
                 {t('commandPalette.empty.searchingFiles')}

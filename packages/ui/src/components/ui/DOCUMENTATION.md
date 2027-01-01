@@ -25,6 +25,17 @@ This folder owns runtime-independent controls and their Base UI integration, inc
 - The command palette is its input and one list: no filter chips, tabs or
   typed flags, and nothing kept between openings. Text such as `project:foo`
   is searched as it is typed, and Tab keeps its default behavior.
+- A file query that starts with `/`, a Windows drive, `~/` or `./`/`../` lists
+  that directory instead of searching the project. Relative queries resolve
+  against the active directory; `~` resolves against the home folder. The
+  list holds the current folder's directories and files, narrowed by a
+  subsequence match on the entry name (directories first with no prefix),
+  and shows hidden and gitignored entries by the Files tree's settings. It
+  replaces the other groups while it is active and skips project and message
+  search. Picking a directory replaces the query with its path and a slash;
+  picking a file runs the same open check and opens the file in the context
+  panel. Path mode needs an active directory; with none, the query stays a
+  project search.
 - With a query the list has a Sessions group (active sessions, by title,
   project, worktree or folder) and right under it an Archived group (archived
   sessions, by title only, three at most). The other name groups sort around
@@ -234,6 +245,10 @@ Commands, Settings pages and projects match word starts, and English Settings ti
 ### Why palette file search excludes nested worktree copies
 
 Nested worktrees hold duplicate project files that usually lead to the wrong copy. Filtering them consumes result slots, so the request limit increases when exclusions exist; without a query, already-open files come first because switching between them is the common use.
+
+### Why path input in the command palette reuses the @ path resolver
+
+Typing `/`, `~/`, `./` or `../` into the palette is a different scope from the project index, not a second palette: it lists one directory with the same resolver and current-level ranking as the composer's `@` path list, then opens a file by the same check the palette already uses. Sharing the resolver keeps the path forms, Windows drives and relative resolution identical in both places, and a separate opener panel would duplicate the palette's input, keyboard and open code while adding a second shortcut to learn.
 
 ### Why find in files owns its scope instead of following the Files tree
 
