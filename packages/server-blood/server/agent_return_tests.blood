@@ -117,7 +117,9 @@ priv fn return_collect(hub: Access, node: Access, lost: bool) -> bool
     let db = orchestrator(hub)
     let timer = std.sync.Mutex.new(WatchTimer {})
     defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
-    provide { ReturnNode(node,lost) } { return_stored(hub,RETURN_NODE,"island",db,timer) }
+    let queue = std.sync.Shared.new_mutex(queue_init(hub))
+    defer queue.release_mutex()
+    provide { ReturnNode(node,lost) } { return_stored(hub,queue,RETURN_NODE,"island",db,timer) }
 }
 
 priv fn return_stub(root: str) -> http.ClientStubConfig {

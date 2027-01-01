@@ -82,6 +82,38 @@ priv fn run_folder(a: ocrun.Agent) -> (str, str) {
     (node.clone(), node_local_path(node, octasks.text(a.node ?? .Null, "directory")) ?? "")
 }
 
+/// The end of a turn on another machine, also of a run that is over. True: the run
+/// has it on disk and the machine may forget it.
+priv fn runs_receive(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, node: str, entry: std.json.Value) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let to = queue_value(entry, "recipient")
+    let told = queue_value(queue_value(entry, "metadata"), "outcome")
+    let id = field_text(to, "runId")
+    let key = field_text(to, "agentKey")
+    let turn = field_text(told, "turn")
+    if field_text(to, "kind") != "workflow-agent" || !ocrun.valid_run(id) || turn.is_empty() || !queue_value(told, "errorMessage").is_str() { return false }
+    let live: Option<ocrun.Run> = queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { .Some(q.flows.open[i].run.clone()) } else { .None } }
+    let here = live.is_some()
+    let run = live ?? runs_read(config, id) ?? return false
+    let .Some(a) = run.find(key) else { return false }
+    if run_folder(a).0 != node { return false }
+    let request = field_text(told, "requestId")
+    if !request.is_empty() && request != run_request(run, key, a.turn ?? 1) { return false }
+    if a.delivered is .Some(kept) { if octasks.text(kept, "turn") == turn { return true } }
+    let outcome = octasks.fields([("state", queue_value(queue_value(entry, "metadata"), "state")), ("text", queue_value(entry, "text")), ("errorMessage", queue_value(told, "errorMessage"))])
+    for name in ["answer", "idleId", "context", "leftRunning"] { if told.get_view(name).is_some() { octasks.set(mut outcome, name, queue_value(told, name)) } }
+    let delivered = octasks.fields([("turn", .Str(turn)), ("outcome", outcome)])
+    octasks.set_null(mut delivered, "usage", queue_value(told, "usage"))
+    if !here {
+        a.delivered = .Some(delivered)
+        run.keep(a)
+        return runs_write(runs_file(config, id), run.encode())
+    }
+    let _ = runs_agent(queue, id, key, { one => let next = one.clone(); next.delivered = .Some(delivered.clone()); next })
+    if (try runs_save(config, queue, id)) is .Err(_) { return false }
+    queue.with_mutex { mut q => let i = q.flows.at(id) ?? return; let n = q.flows.open[i].job(key) ?? return; q.flows.open[i].work[n].next = 0; q.flows.rang = true }
+    true
+}
+
 // The machine leaves the end of a turn in its outbox. The run keeps it before the
 // machine may forget it.
 priv fn runs_outbox(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, run: ocrun.Run, a: ocrun.Agent, node: str, turn: str)
@@ -96,19 +128,9 @@ priv fn runs_outbox(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
             if page.status != 200 { return }
             for entry in octasks.rows(queue_value(page.data, "entries")) {
                 let to = queue_value(entry, "recipient")
-                if field_text(to, "kind") != "workflow-agent" || field_text(to, "runId") != run.id || field_text(to, "agentKey") != a.key { continue }
-                let told = queue_value(queue_value(entry, "metadata"), "outcome")
-                let found = field_text(told, "turn") == turn
-                if found {
-                    let outcome = octasks.fields([("state", queue_value(queue_value(entry, "metadata"), "state")), ("text", queue_value(entry, "text")), ("errorMessage", queue_value(told, "errorMessage"))])
-                    for name in ["answer", "idleId", "context", "leftRunning"] { if told.get_view(name).is_some() { octasks.set(mut outcome, name, queue_value(told, name)) } }
-                    let delivered = octasks.fields([("turn", .Str(turn.clone())), ("outcome", outcome)])
-                    octasks.set_null(mut delivered, "usage", queue_value(told, "usage"))
-                    let _ = runs_agent(queue, run.id, a.key, { one => let next = one.clone(); next.delivered = .Some(delivered.clone()); next })
-                    if (try runs_save(config, queue, run.id)) is .Err(_) { return }
-                }
+                if field_text(to, "runId") != run.id || field_text(to, "agentKey") != a.key || !runs_receive(config, queue, node, entry) { continue }
                 let _ = workflow_send(scope, book, peer, "$OUTBOX_PATH/ack", .Some("{\"ids\":[${std.json.encode(field_text(entry, "id"))}]}"))
-                if found { return }
+                if field_text(queue_value(queue_value(entry, "metadata"), "outcome"), "turn") == turn { return }
             }
             let next = field_text(page.data, "next")
             if next.is_empty() || next == after { return }

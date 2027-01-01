@@ -49,6 +49,8 @@ const start = async (play: Play, far: Far) => {
   const begun = await play.send(play.hub, 'POST', `${FLOWS}/start`, { body: { directory: '/p/project', name: 'far' } });
   far.run = String(begun.body?.runId ?? begun.body?.run?.id ?? 'wf_none00000000');
   play.same(far.run, '<run>');
+  const chat = String(begun.body?.sessionId ?? '');
+  if (chat) play.same(chat, '<chat of the run>');
   play.note('start', { status: begun.status, body: begun.body });
 };
 const detail = (play: Play, far: Far) => play.send(play.hub, 'GET', `${FLOWS}/${far.run}`);
