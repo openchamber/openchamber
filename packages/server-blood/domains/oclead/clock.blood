@@ -57,6 +57,8 @@ pub struct Team {
     /// Background commands of a team that began or ended.
     pub work: Vec<(str,JobNews)> = [],
     pub spent: Vec<(str,u64)> = [],
+    /// Odd while counted time moves into the database, so nobody adds up both places or neither.
+    pub saves: u64 = 0,
     pub prompts: Vec<Prompt> = [],
     /// Answers to cards that reached their lead: chat, message and what it carried.
     pub answers: Vec<(str,str,std.json.Value)> = [],
