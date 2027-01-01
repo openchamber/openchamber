@@ -44,6 +44,16 @@ const open = (play: Play, server: Server, folder: string) => {
 const onDisk = (server: Server, name: string) => { const file = path.join(server.dir, name); return existsSync(file) ? readFileSync(file, 'utf8') : '<missing>'; };
 
 export const scenes: { [name: string]: Scene } = {
+  // First, because the old server goes on naming a removed machine in its list of chats.
+  'status of this computer': async (play) => {
+    await play.until('owner', play.hub, '/api/openchamber/node/status', (body) => Boolean(body?.icon));
+    await play.ask('no machines', play.hub, 'GET', NODES);
+    await play.ask('chats without machines', play.hub, 'GET', '/api/session?limit=5');
+    const made = await play.send(play.hub, 'POST', '/api/client-auth/clients', { body: { label: 'Other', clientKind: 'hub', hubServerId: play.peer.serverId } });
+    await play.ask('another computer', play.hub, 'GET', '/api/openchamber/node/status', { who: made.body.token });
+    await play.ask('its projects', play.hub, 'GET', '/api/openchamber/node/projects', { who: made.body.token });
+    await play.send(play.hub, 'DELETE', `/api/client-auth/clients/${made.body.client?.id}`);
+  },
   'every address for every caller': async (play) => {
     const added = await play.ask('add', play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } });
     const id = nodeOf(added);
@@ -57,15 +67,6 @@ export const scenes: { [name: string]: Scene } = {
     git: (folder, ...args) => git(play.hub, folder, ...args),
   })),
   ...awayScenes({ repository, open, git }),
-  'status of this computer': async (play) => {
-    await play.until('owner', play.hub, '/api/openchamber/node/status', (body) => Boolean(body?.icon));
-    await play.ask('no machines', play.hub, 'GET', NODES);
-    await play.ask('chats without machines', play.hub, 'GET', '/api/session?limit=5');
-    const made = await play.send(play.hub, 'POST', '/api/client-auth/clients', { body: { label: 'Other', clientKind: 'hub', hubServerId: play.peer.serverId } });
-    await play.ask('another computer', play.hub, 'GET', '/api/openchamber/node/status', { who: made.body.token });
-    await play.ask('its projects', play.hub, 'GET', '/api/openchamber/node/projects', { who: made.body.token });
-    await play.send(play.hub, 'DELETE', `/api/client-auth/clients/${made.body.client?.id}`);
-  },
   'add with a password': async (play) => {
     const added = await play.ask('add', play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } });
     const id = nodeOf(added);

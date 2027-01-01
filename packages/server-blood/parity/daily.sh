@@ -87,6 +87,8 @@ if [[ $group == extensions ]]; then
   server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
   [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
   if [[ -n ${PARITY_RECORD:-} ]]; then mode=--record; place=$PARITY_RECORD; servers=(); fi
+  # The mask of a person's shell, so that a secret left readable for others shows.
+  export PARITY_PERSON=1
   limits=(--env=OPENCHAMBER_PLUGIN_KEY_FILE=/p/home/plugin-key --env=OPENCHAMBER_GUEST_UPLOAD_MAX_BYTES=70000)
   bun stand.ts "$out/state.json" "$place" --world "${limits[@]}" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
   for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done

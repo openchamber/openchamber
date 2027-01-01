@@ -2,7 +2,7 @@
 // requests to the outside world and to OpenCode.
 //   bun extensions/run.ts <state.json> <old|server name> <out.json> [--only <regexp>] [--record <cases.jsonl>] [--replay <cases.jsonl>]
 // `old` compares the old server with its second copy and must find nothing.
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
@@ -359,6 +359,8 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       if (scene.ownOnly) for (const item of seen) item.sent = [];
       const saved = kept.get(scene.id)?.[i];
       if (replay && saved?.mark !== mark(step)) throw new Error('The scene changed since it was recorded');
+      // Whole seconds left of a minute depend on how long the calls before took.
+      for (const item of seen) { const left = Number(item.headers['retry-after']); if (left >= 50 && left <= 60) item.headers['retry-after'] = '<under a minute>'; }
       const [a, b] = (replay ? [short(saved?.seen), short(seen[0])] : seen) as [Seen, Seen];
       compareSeen(a, b, (what, x, y) => diffs.push({ scene: scene.id, step: i, request: request.slice(0, 500), what, old: typeof x === 'string' ? x.slice(0, 900) : JSON.stringify(x)?.slice(0, 900) ?? 'nothing', now: typeof y === 'string' ? y.slice(0, 900) : JSON.stringify(y)?.slice(0, 900) ?? 'nothing' }));
       play.push({ mark: mark(step), seen: short(replay ? seen[0] : (results[0] as { seen: Seen }).seen) });
@@ -370,7 +372,12 @@ await settle();
 gitWorld.stop();
 writeFileSync(out, JSON.stringify(diffs, null, 1));
 const record = option('--record');
-if (record) writeFileSync(record, recorded.map((item) => JSON.stringify(item)).join('\n') + '\n');
+if (record) {
+  // With --only the other scenes keep what was written down for them.
+  const kept = new Map((existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean) : []).map((line) => [JSON.parse(line).id as string, line]));
+  for (const item of recorded) kept.set(item.id, JSON.stringify(item));
+  writeFileSync(record, scenes.flatMap((item) => kept.get(item.id) ?? []).join('\n') + '\n');
+}
 const wrong = new Set(diffs.map((diff) => diff.scene));
 console.log(`${asked} requests in ${scenes.filter((item) => only.test(item.id)).length} scenes, ${diffs.length} differences in ${wrong.size} scenes, ${Math.round(performance.now() - began)} ms`);
 process.exit(asked === 0 ? 2 : diffs.length > 0 ? 1 : 0);

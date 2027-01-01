@@ -419,6 +419,8 @@ priv fn durable_variables(home: str, inherited: Vec<(str, str)>) -> Vec<(str, st
         for part in value.split(":") { if part.starts_with("/") { parts.push(part.clone()) } }
         if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ":"))) }
     }
+    let libraries = octerminal.library_path(inherited)
+    if !libraries.is_empty() && !windows { out.push(("LD_LIBRARY_PATH", libraries)) }
     out
 }
 

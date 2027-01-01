@@ -6,6 +6,8 @@ pub enum Error {
     Entropy,
     Profile,
     Spawn,
+    /// The system did not create the process.
+    Refused { kind: std.sys.IoKind },
     Exited,
     Timeout,
     Output,

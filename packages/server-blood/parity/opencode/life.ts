@@ -464,6 +464,8 @@ const lives: Life[] = [
 
 async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, unknown>> {
   const dir = path.join(root, `${kind}-${life.name.replaceAll(' ', '-')}`);
+  // A scene played again starts without the files of the first time.
+  rmSync(dir, { recursive: true, force: true });
   for (const part of ['home/own', 'data', 'project', 'tmp', 'tools', 'other', 'folder', 'opencode-server']) mkdirSync(path.join(dir, part), { recursive: true });
   const program = readFileSync(path.join(import.meta.dir, 'program.mjs'), 'utf8');
   const file = (name: string, text: string, mode = 0o600) => { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); chmodSync(path.join(dir, name), mode); };
