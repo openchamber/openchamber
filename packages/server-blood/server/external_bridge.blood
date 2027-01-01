@@ -250,12 +250,6 @@ priv fn bridge_write(config: Access, name: str, failover: bool) -> bool needs { 
     occonfig.write_atomic("${config.profile.path}/$name", "${std.json.format_pretty(out.finish().encode()) ?? return false}\n", true)
 }
 
-// Whether this request comes from the plugin: the token is only in a file of this user.
-priv fn bridge_authorized(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
-    let fields = request_headers(req) ?? return false
-    !config.limit_token.is_empty() && pages.with_mutex({ mut p => p.opencode.bridge }) && authorized(fields, config.limit_token)
-}
-
 // web: isBridgePluginLoaded. Only the plugin knows the token, so it proves itself with it.
 priv fn bridge_loaded(config: Access, folder: str) -> std.json.Value needs { http.Client, std.sys.Random, std.sys.Clock } {
     let scoped = config.clone()
