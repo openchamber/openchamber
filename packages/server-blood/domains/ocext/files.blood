@@ -1,8 +1,12 @@
 namespace ocext
 
+priv fn wire_path(path: str) -> str {
+    if std.os.target() is .Windows { path.replace("\\", "/") } else { path }
+}
+
 pub fn real(path: str) -> Option<str> needs { std.sys.Fs } {
     if path.is_empty() { return .None }
-    .Some(std.sys.Fs.resolve(path) ?? return .None)
+    .Some(wire_path(std.sys.Fs.resolve(path) ?? return .None))
 }
 
 // What stands at a path after its links are followed.

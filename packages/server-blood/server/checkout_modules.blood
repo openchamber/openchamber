@@ -38,7 +38,7 @@ priv fn module_endpoint(parent: str, raw: str) -> str {
 }
 
 priv fn checkout_module_auth(config: Access, grant: CheckoutGrant, url: str) -> Option<GitTransportAuth>
-    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, occapabilities.Idna } {
     let mode = grant.mode
     if git_ssh_endpoint(url) {
         if mode != "managed" || !grant.reference.starts_with("ocgit:v1:ssh:") { return .None }
@@ -99,10 +99,10 @@ priv fn checkout_module_fetch(stage: str, auth: GitTransportAuth, refspec: str) 
 // Publish only an exact detached gitlink. A directory rename cannot replace
 // a file or a nonempty directory, including one edited during the download.
 priv fn checkout_module_install(config: Access, root: str, job: ModuleDownload, lease: str, operation: str) -> str
-    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, occapabilities.Idna } {
     let dest = "$root/${job.path}"
     let parent = std.path.parent(dest) ?? return "INVALID_REQUEST"
-    if (std.sys.Fs.resolve(parent) ?? "") != parent || (std.sys.Fs.resolve(dest) ?? "") != dest ||
+    if ocdirlock.wire(std.sys.Fs.resolve(parent) ?? "") != parent || ocdirlock.wire(std.sys.Fs.resolve(dest) ?? "") != dest ||
         !(std.sys.Fs.list(dest) ?? return "INVALID_REQUEST").is_empty() { return "INVALID_REQUEST" }
     let grant = checkout_grant(config,root,"submodule",job.link.url) ?? return "AUTHENTICATION_REQUIRED"
     let auth = checkout_module_auth(config,grant,job.link.url) ?? return "AUTHENTICATION_REQUIRED"
@@ -136,7 +136,7 @@ priv fn checkout_module_install(config: Access, root: str, job: ModuleDownload, 
     if current.endpoint != auth.endpoint || current.user != auth.user || current.secret != auth.secret ||
         checkout_head(job.parent) != .Some(job.revision.clone()) ||
         sb_command(job.parent,git,["ls-files","-s","-z","--",link.path.clone()]) != .Some("160000 ${link.oid} 0\t${link.path}\0") ||
-        (std.sys.Fs.resolve(dest) ?? "") != dest { return "INVALID_REQUEST" }
+        ocdirlock.wire(std.sys.Fs.resolve(dest) ?? "") != dest { return "INVALID_REQUEST" }
     if checkout_stopped(lease) { return "CANCELLED" }
     ocdirlock.rename_at(private_dir,name,dir,dest[parent.len()+1..]) ?? return "TRANSPORT_FAILED"
     installed = true

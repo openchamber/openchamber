@@ -461,7 +461,8 @@ uint32_t ocdl_protect(const uint8_t *path, uint64_t size) {
     if (target(OCWF_CWD, text, &t)) { free(text); return ERROR_INVALID_NAME; }
     free(text);
     if (!private_access(&sd, CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE)) return ERROR_ACCESS_DENIED;
-    HANDLE h = nt_open(&t, WRITE_DAC, SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, NULL);
+    // SetSecurityInfo reads the old descriptor through the same handle.
+    HANDLE h = nt_open(&t, READ_CONTROL | WRITE_DAC, SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, NULL);
     if (!h) return ERROR_ACCESS_DENIED;
     DWORD error = SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
         NULL, NULL, &sd.dacl.acl, NULL);

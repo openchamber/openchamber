@@ -61,15 +61,21 @@ test('inherited launch settings, passwords and channels never reach the server',
   assert.equal('OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE' in env, false);
 });
 
-test('settings of another launch and those the server cannot take yet stay out', () => {
-  const env = launch({
+test('settings of another launch stay out, an OpenCode of the person is passed on where the server can use it', () => {
+  const source = {
     OPENCHAMBER_HOST: '0.0.0.0', OPENCHAMBER_DIST_DIR: '/old', HTTPS_PROXY: 'http://127.0.0.1:9',
     OPENCHAMBER_INJECTED_ENV: 'OPENCHAMBER_HOST,OPENCHAMBER_DIST_DIR',
     OPENCODE_JWT_SECRET: 'x', OPENCODE_HOST: 'http://127.0.0.1:4096', OPENCODE_PORT: '4096', OPENCODE_SKIP_START: 'true',
-  });
-  for (const name of ['OPENCHAMBER_HOST', 'OPENCHAMBER_DIST_DIR', 'OPENCODE_JWT_SECRET', 'OPENCODE_HOST', 'OPENCODE_PORT', 'OPENCODE_SKIP_START']) {
-    assert.equal(name in env, false, name);
+  };
+  const env = launch(source);
+  const windows = launch({ ...source, SystemRoot: 'C:\\Windows' }, 'win32');
+  for (const name of ['OPENCHAMBER_HOST', 'OPENCHAMBER_DIST_DIR']) assert.equal(name in env, false, name);
+  for (const name of ['OPENCODE_HOST', 'OPENCODE_PORT', 'OPENCODE_SKIP_START']) {
+    assert.equal(env[name], source[name], name);
+    assert.equal(name in windows, false, name);
   }
+  assert.equal(windows.OPENCODE_JWT_SECRET, 'x');
+  assert.equal(env.OPENCODE_JWT_SECRET, 'x');
   assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:9');
   assert.equal(launch({ OPENCHAMBER_HOST: 'from-person' }).OPENCHAMBER_HOST, 'from-person');
 });

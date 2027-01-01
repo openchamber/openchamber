@@ -10,7 +10,7 @@ pub struct SkillPlace {
 
 // fs.realpathSync names the first part of the path that is missing.
 priv fn node_real(path: str) -> str needs { std.sys.Fs } fails { Failure } {
-    if (try std.sys.Fs.resolve(path)) is .Ok(found) { return found }
+    if (try std.sys.Fs.resolve(path)) is .Ok(found) { return wire_path(found) }
     let chain = ancestors(path, "")
     chain.reverse()
     for part in chain { if !exists(part) { fail Failure { message: "ENOENT: no such file or directory, lstat '$part'" } } }

@@ -3,7 +3,7 @@
 Package {
     name: "occrypt"
     ffi: Ffi {
-        symbols: ["occrypt_compare", "occrypt_sha256", "occrypt_hmac_sha256", "occrypt_aes_seal", "occrypt_aes_open"]
+        symbols: ["occrypt_compare", "occrypt_sha256", "occrypt_hmac_sha256", "occrypt_aes_seal", "occrypt_aes_open", "occrypt_p256_shared"]
         archives: [
             Archive {
                 target: "linux-x64"

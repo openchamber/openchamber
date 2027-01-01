@@ -40,7 +40,7 @@ priv fn sb_nested_lfs(root: str, path: str) -> Option<std.json.Value>
     let depth: u64 = 0
     for part in path.split("/") {
         child.push("/$part")
-        if (std.sys.Fs.resolve(child) ?? return .None) != child { return .None }
+        if ocdirlock.wire(std.sys.Fs.resolve(child) ?? return .None) != child { return .None }
         if !relative.is_empty() { relative.push("/") }
         relative.push(part)
         if repo_missing("$child/.git") { continue }
@@ -76,12 +76,12 @@ priv fn sb_nested_lfs(root: str, path: str) -> Option<std.json.Value>
         let common = sb_command(parent,git,["rev-parse","--path-format=absolute","--git-common-dir"])?.trim()
         let expected = "$common/modules/$module"
         let marker = "$child/.git"
-        if (std.sys.Fs.resolve(marker) ?? return .None) != marker { return .None }
+        if ocdirlock.wire(std.sys.Fs.resolve(marker) ?? return .None) != marker { return .None }
         if directory(marker).is_empty() {
             let text = (repo_text(marker) ?? return .None).trim()
             if !text.starts_with("gitdir: ") { return .None }
             let dest = std.path.normalize(std.path.join(child,text[8..].clone()))
-            if dest != expected || (std.sys.Fs.resolve(expected) ?? return .None) != expected { return .None }
+            if dest != expected || ocdirlock.wire(std.sys.Fs.resolve(expected) ?? return .None) != expected { return .None }
         }
         if sb_command(child,git,["rev-parse","--show-toplevel"])?.trim() != child ||
             sb_command(child,git,["rev-parse","--verify","HEAD^{commit}"])?.trim() != oid ||

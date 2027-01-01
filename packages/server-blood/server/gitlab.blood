@@ -25,7 +25,7 @@ priv struct GlPage {
 priv fn gl_call(g: ScmGrant, path: str, method: http.Method, data: std.json.Value,
     dir: std.os.DirFd, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> Option<std.json.Value>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, occapabilities.Idna } {
     let page = gl_page(g,path,method,data,dir,config,meta,pages)?
     if page.more { return .None }
     .Some(move page.doc)
@@ -33,7 +33,7 @@ priv fn gl_call(g: ScmGrant, path: str, method: http.Method, data: std.json.Valu
 
 priv fn gl_current(g: ScmGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, occapabilities.Idna } {
     if !repo_live(config,meta,pages) || !writer_dir(config,dir) { return false }
     if !config.scm_fixture { return so_access(g,dir,config).is_some() }
     if !scm_bound(config,g.binding) { return false }
@@ -45,7 +45,7 @@ priv fn gl_current(g: ScmGrant, dir: std.os.DirFd, config: Access, meta: http.Re
 priv fn gl_page(g: ScmGrant, path: str, method: http.Method, data: std.json.Value,
     dir: std.os.DirFd, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> Option<GlPage>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, occapabilities.Idna } {
     let refused: u64 = 0
     gl_exchange(g,path,method,data,dir,config,meta,pages,mut refused)
 }
@@ -53,7 +53,7 @@ priv fn gl_page(g: ScmGrant, path: str, method: http.Method, data: std.json.Valu
 priv fn gl_exchange(g: ScmGrant, path: str, method: http.Method, data: std.json.Value,
     dir: std.os.DirFd, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut refused: u64)
     -> Option<GlPage>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, occapabilities.Idna } {
     let b = g.binding
     let url = if path == "viewer" && method == .Get { "${b.instance}/api/v4/user" }
         else if path == "/api/graphql" && method == .Post { "${b.instance}/api/graphql" }
