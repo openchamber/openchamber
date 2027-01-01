@@ -5,7 +5,11 @@ namespace server
 priv struct CardAccount { auth: str, oauth: bool = false }
 
 // Until when a GitHub host asked to be left alone, in milliseconds.
-priv struct CardPauses { hosts: Map<str,u64> = Map.new() }
+priv struct CardPauses {
+    hosts: Map<str,u64> = Map.new()
+    // What the service said to the last read it refused, for whoever asked for just that one.
+    refused: Option<ServiceStop> = .None
+}
 
 priv fn card_account(config: Access, batch: octracked.Batch) -> Option<CardAccount>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
@@ -92,7 +96,13 @@ priv fn card_told(host: str, account: CardAccount, part: Vec<CardAsked>, removal
     ask = ask.with_header("Authorization",account.auth) ?? return .Away
     ask = ask.with_header("User-Agent",ocforge.HUB_AGENT) ?? return .Away
     ask = ask.with_header("Accept","application/vnd.github.v3+json") ?? return .Away
-    let res = card_ask(move ask) ?? return .Away
+    let res = http.Client.execute(ask.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout { total_ms: 30000, connect_ms: 10000, headers_ms: 30000 })) catch {
+        http.ClientError.Request { kind, .. } => {
+            if (try std.url.parse(url)) is .Ok(at) { pauses.refused = .Some(ServiceStop { status: 500, message: discover_reason(kind,at) }) }
+            return .Away
+        },
+        http.ClientError.Response { .. } => { pauses.refused = .Some(ServiceStop { status: 500, message: "other side closed" }); return .Away },
+    }
     if res.status == 401 { return .Gone }
     let doc = std.json.Value.parse_bytes(res.body) ?? .Null
     let limited = res.status == 429 || (res.status == 403 && (res.header("x-ratelimit-remaining") == .Some("0") ||
@@ -111,6 +121,9 @@ priv fn card_told(host: str, account: CardAccount, part: Vec<CardAsked>, removal
     let asks = false
     for row in part { if row.item.queue_removal { asks = true } }
     if removals && asks && (rejected || res.status == 502 || res.status == 504) { return card_told(host,account,part,false,details,mut pauses) }
+    if res.status < 200 || res.status >= 300 {
+        pauses.refused = .Some(ServiceStop { status: res.status, message: ocforge.hub_answer_says(std.text.from_utf8_lossy(res.body),res.header("content-type") ?? "") })
+    }
     .Away
 }
 

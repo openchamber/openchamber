@@ -38,16 +38,20 @@ priv enum PullTurn { Nothing, Load, Gone(str), Seen(octracked.Heard), Look, Wake
 
 // Reads go to the services of the person, so tests can put another in place.
 priv service PullReader {
-    fn read(config: Access, batch: octracked.Batch) -> octracked.Response;
+    // Also what the service said when it refused.
+    fn read(config: Access, batch: octracked.Batch) -> (octracked.Response, Option<ServiceStop>);
 }
 
 priv layer LivePullReader: PullReader
     needs { std.sys.Process, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, occrypt.Crypto, occapabilities.Idna } {
-    fn read(config: Access, batch: octracked.Batch) -> octracked.Response {
+    fn read(config: Access, batch: octracked.Batch) -> (octracked.Response, Option<ServiceStop>) {
         let env = std.sys.EnvMap.empty()
         for item in config.shell_env { env = env.clone().set(item.name, item.value) ?? env.clone() }
         let pauses = CardPauses {}
-        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}), std.sys.Env.Fixed(env) } { card_live(config, batch, mut pauses) }
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}), std.sys.Env.Fixed(env) } {
+            let read = card_live(config, batch, mut pauses)
+            (read, pauses.refused.clone())
+        }
     }
 }
 
@@ -210,7 +214,9 @@ priv fn pulls_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     let baseline = machine_time()
     let state: std.json.Value = .Null
     let hub = field_text(item.value, "provider") == "github"
-    match PullReader.read(config, pulls_batch(item, true, false)) {
+    let (read, refused) = PullReader.read(config, pulls_batch(item, true, false))
+    if refused is .Some(why) { fail why.clone() }
+    match read {
         .Disconnected => fail pulls_refused(400, "OpenChamber has no ${if hub { "GitHub" } else { "GitLab" }} account connected for ${item.instance}, so it cannot follow this pull request"),
         .Unavailable(_) => (),
         .Ok(found) => {
@@ -278,6 +284,12 @@ priv fn pulls_answer(req: http.Request, config: Access, queue: std.sync.Shared<s
 
 priv fn pull_watch_route(id: u32) -> bool { id == 312 || id == 313 }
 
+// Everybody who waits on a pull request now.
+priv fn pulls_owners(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
+    pulls_load(config, queue)?
+    queue.with_mutex { mut q => let out: Vec<str> = []; for w in q.pulls.rows { if !out.contains(w.session) { out.push(w.session.clone()) } }; out }
+}
+
 // What comes from OpenCode and the cards.
 
 priv fn pulls_event(mut b: PullBoard, payload: std.json.Value) needs { std.sys.Clock } {
@@ -337,7 +349,7 @@ priv fn pulls_apply(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     let details = events.contains("checks-failed") || events.contains("activity")
     if !pulls_ring(config, queue, serial, wake, details) { return }
     if details {
-        let read = PullReader.read(config, pulls_batch(item, false, true))
+        let (read, _) = PullReader.read(config, pulls_batch(item, false, true))
         let more = if read is .Ok(all) && !all.pulls.is_empty() { all.pulls[0].clone() } else { std.json.Value.Null }
         if !more.is_null() {
             if events.contains("checks-failed") { for x in octasks.rows(queue_value(more, "failedChecks")) { wake.failed.push(x.as_str() ?? continue) } }
@@ -450,6 +462,12 @@ priv fn pulls_wake(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
         .Unknown => { pulls_retry(config, queue, w, "could not read whether the session is archived"); return },
         .Archived => { let _ = pulls_drop(config, queue, session, { _ => true }); return },
         .Active => {},
+    }
+    let said = w.message("")
+    match wake_route(config, queue, session, field_text(said, "description"), queue_value(said, "metadata"), "$session ${w.key}@${w.started}") {
+        .Done => { let _ = pulls_drop(config, queue, session, { x => x.serial == w.serial }); return },
+        .Later(why) => { pulls_retry(config, queue, w, why); return },
+        .Chat => {},
     }
     let id = if w.wake is .Some(k) { k.message.clone() } else { "" }
     if id.is_empty() {
