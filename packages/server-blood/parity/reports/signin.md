@@ -100,8 +100,3 @@ Roles: nobody, the owner's session, a paired device, another machine, unknown, e
 
 - A real shutdown and a real update.
 - Without a password: addresses that go on to OpenCode. This server takes an OpenCode that already runs only together with a password.
-
-## Small things left without a password
-
-- A device key beside a session cookie is not marked as used on `hub-exchange` and on `PATCH /api/client-auth/clients/{}`.
-- A revoked key is refused at the dictation socket. The old server took its bearer for the local visitor.

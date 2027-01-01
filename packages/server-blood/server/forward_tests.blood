@@ -573,3 +573,57 @@ test "waiting for a checkout never takes every forwarding worker" {
         assert (git_part(id) == .Some(.Forward)) == (id != 2)
     }
 }
+
+test "a new worktree is waited for by the journal kept beside the worktrees" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native } {
+        let temp = std.r#test.TempDir.with_prefix("oc-forward-tree")?
+        defer temp.close_quiet()
+        let base = std.sys.Fs.resolve(temp.path())?
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = base.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$base", "GIT_CONFIG_NOSYSTEM=1"])
+        cmd.args = ["-ec", "umask 077; mkdir profile; git init -q -b main project"]
+        let _ = std.sys.Process.run(cmd)?
+        let config = forward_test_config("$base/project")
+        config.profile = private_directory("$base/profile")
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        assert forward_bootstrap_status(config, config.root, pages).status == "ready"
+        let .Some(origin) = repo_bind(config.root) else { assert false; return }
+        let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
+        std.sys.write_text("${tree_state(config)}/$key.json", "{\"entries\":[{\"path\":${std.json.encode(config.root)},\"status\":\"failed\",\"phase\":\"setup\",\"error\":\"Setup broke\"}]}")?
+        let seen = forward_bootstrap_status(config, config.root, pages)
+        assert seen.status == "failed" && seen.error == "Setup broke"
+    }
+}
+
+test "the dictation socket of a server without a password asks for no key" {
+    let config = Access { port: 4321, token: "owner", root: "/", upstream: 0 }
+    config.open_ui = true
+    let fields = http.ClientHeaders.new()
+    fields.set("host", "127.0.0.1:4321")?
+    fields.set("authorization", "Bearer oc_client_revoked")?
+    assert open_losing(fields, config, BrowserSession {}, 442) == "authorization"
+    assert open_losing(fields, config, BrowserSession {}, 2).is_empty()
+    assert open_losing(fields, config, BrowserSession { stale: true }, 2) == "authorization"
+}
+
+test "the themes and notification switches a profile lacks are written once, and chosen ones stay" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("ocsettings-")?
+        defer temp.close_quiet()
+        let dir = std.sys.Fs.resolve(temp.path())?
+        std.sys.write_text("$dir/settings.json", r#"{"darkThemeId":"night","notifyOnError":false}"#)?
+        let pin = private_directory(dir)
+        let reader = ocsettings.Reader.new(dir)
+        assert reader.migrate_templates(pin.dev, pin.inode, ocsettings.Options {}, 1, occomposer.profile_key)
+        let stored = std.sys.Fs.read_text("$dir/preferences.json")?
+        let fields = std.json.Value.parse(stored)?.get("fields") ?? .Null
+        assert field_text(fields.get("lightThemeId") ?? .Null, "value") == "openchamber-light"
+        assert ((fields.get("notifyOnQuestion") ?? .Null).get("value") ?? .Null) == .Bool(true)
+        assert fields.get_view("darkThemeId").is_none() || field_text(fields.get("darkThemeId") ?? .Null, "value") == "night"
+        assert reader.migrate_templates(pin.dev, pin.inode, ocsettings.Options {}, 2, occomposer.profile_key)
+        assert std.sys.Fs.read_text("$dir/preferences.json")? == stored
+    }
+}

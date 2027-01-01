@@ -79,6 +79,10 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
         if update.is_object() {
             let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
             if !tunnel_settings_sync(update, config, meta, pages, now) { return Option.None }
+            // The old server had filled these in when it started.
+            if valid_profile(config) && !owned {
+                let _ = state.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key)
+            }
             if !valid_profile(config) || !state.save(config.profile.dev, config.profile.inode, update, options, now,
                 occomposer.profile_key,project_edit,project_live) {
                 return Option.None
