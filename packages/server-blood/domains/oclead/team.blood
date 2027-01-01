@@ -199,9 +199,13 @@ priv fn team(db: ocorchestrator.Db, s: Scope, io: Request -> Reply) -> Reply nee
     // What agents on other computers are called and spent.
     for row in db.all("SELECT json_object('id',session,'parentID',parent,'machine',substr(member,1,length(member)-length(session)-1),'name',machine,'title',title,'tokens',tokens,'cost',cost) FROM lead_workers WHERE owner=? AND member<>session",[.Text(s.session.clone())])? {
         let kept = std.json.Value.parse(string_cell(row,0)?) ?? fail .Invalid
+        // A helper there belongs to `<computer>:<chat>`.
+        let above = text(kept,"parentID")
+        let place = "${text(kept,"machine")}:"
+        if above.starts_with(place) { kept = put(kept,"parentID",.Str(above[place.len()..above.len()].clone())) }
         let at: Option<u64> = .None
         for i in 0..all.len() { if text(all[i],"id") == text(kept,"id") && text(all[i],"machine") == text(kept,"machine") { at = .Some(i) } }
-        if at is .Some(i) { for name in ["name","title","tokens","cost"] { if has(kept,name) { all[i] = put(all[i],name,field(kept,name)) } } }
+        if at is .Some(i) { for name in ["parentID","name","title","tokens","cost"] { if has(kept,name) && (name != "parentID" || flag(all[i],"below")) { all[i] = put(all[i],name,field(kept,name)) } } }
         else { all.push(put(kept,"archived",.Bool(true))) }
     }
     let members: Vec<std.json.Value> = []
