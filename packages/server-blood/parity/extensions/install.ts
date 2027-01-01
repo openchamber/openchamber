@@ -4,6 +4,13 @@ import { del, get, post, put, send, type Scene } from './scenes.ts';
 
 const strip = (files: Files, prefix: string): Files => Object.fromEntries(Object.entries(files).map(([name, value]) => [name.slice(prefix.length), value]));
 const gitConfig = { 'home/.gitconfig': '[url "http://127.0.0.1:{{gitport}}/"]\n\tinsteadOf = https://ghe.example.com/\n' } as Files;
+// `git` finds this ssh first. It writes down how it was called and goes to the sshd of this run.
+const sshWorld = withFiles({
+  'tools/ssh': { text: `#!/bin/bash\necho "ssh $*" >> /p/data/ssh-calls.txt\nwords=(); for word; do words+=("\${word/#git@/}"); done\nexec /usr/bin/ssh -F /p/home/ssh/config "\${words[@]}"\n`, mode: 0o755 },
+  'home/ssh/config': 'Host *\n  HostName 127.0.0.1\n  Port {{sshport}}\n  IdentityFile /p/home/ssh/person\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n',
+  'home/ssh/person': { text: '{{sshkey}}', mode: 0o600 },
+  'data/git-identities.json': JSON.stringify({ profiles: [{ id: 'work', name: 'Work', userName: 'Mona', userEmail: 'mona@example.com', sshKey: '/p/home/ssh/person' }, { id: 'lost', name: 'Lost', userName: 'Mona', userEmail: 'mona@example.com', sshKey: "/p/home/no key's" }] }),
+}) as Files;
 const zipSmall = packageOfZip({ id: 'zipguest', name: 'Zip guest' }, { 'text.txt': 'from zip\n' });
 const zipRooted = packageOfZip({ id: 'ziproot', name: 'Zip root' }, {}, 'single-root');
 const zipBad = Buffer.from('not a zip').toString('base64');
@@ -124,6 +131,11 @@ export const install = (): Scene[] => [
     ],
   },
   {
+    id: 'upload of many megabytes',
+    files: gitConfig,
+    steps: [60_000_000, 70_000_001].map((size) => send('POST', '/api/guests/upload', { bytesRepeat: [0, size, 0x78] })),
+  },
+  {
     id: 'install upload',
     files: { 'ext/zipguest/package.json': manifestText('zipguest') },
     steps: [
@@ -219,6 +231,42 @@ export const install = (): Scene[] => [
       post('/api/guests/folderpkg/updates/check'),
       put('/api/guests/seeded/enabled', { enabled: false }),
       del('/api/guests/seeded'),
+    ],
+  },
+  {
+    id: 'install git over ssh',
+    files: sshWorld,
+    repos: { sshpkg: strip(packageOf({ id: 'sshpkg', name: 'SSH guest' }), 'ext/sshpkg/'), sshtwo: strip(packageOf({ id: 'sshtwo', name: 'Two' }), 'ext/sshtwo/') },
+    steps: [
+      post('/api/guests', { url: 'git@git.example.com:sshpkg.git' }),
+      get('/api/guests'),
+      post('/api/guests', { url: 'ssh://git@git.example.com/sshtwo.git', gitIdentityId: 'work' }),
+      post('/api/guests', { url: 'ssh://git@git.example.com/sshtwo.git', gitIdentityId: 'lost', replace: true }),
+      post('/api/guests', { url: 'ssh://git.example.com/sshtwo.git', gitIdentityId: 'nobody', replace: true }),
+      post('/api/guests', { url: 'git@git.example.com:missing.git' }),
+      { method: 'POST', target: '/api/guests/sshpkg/update', remote: { repo: 'sshpkg', files: strip(packageOf({ id: 'sshpkg', name: 'SSH guest', version: '2.0.0' }), 'ext/sshpkg/') } },
+      get('/api/guests'),
+    ],
+  },
+  {
+    // What checks and updates of a server that was killed left behind. Process 4194303 does not run, 1 does.
+    id: 'update checks clear what a killed one left',
+    files: withFiles(gitConfig, {
+      'tmp/openchamber-update-check-4194303-aB3dE6/HEAD': { text: 'old', hours: 3 },
+      'tmp/openchamber-update-check-4194303-fresh1/HEAD': 'new',
+      'tmp/openchamber-update-check-1-aB3dE6/HEAD': { text: 'its server runs', hours: 3 },
+      'tmp/openchamber-update-check-4194303-toolong/HEAD': { text: 'another name', hours: 3 },
+      'tmp/openchamber-update-check-04194303-aB3dE6/HEAD': { text: 'another name', hours: 3 },
+    }),
+    repos: { gitleft: strip(packageOf({ id: 'gitleft', name: 'Left guest' }), 'ext/gitleft/') },
+    steps: [
+      post('/api/guests', { url: 'https://ghe.example.com/gitleft.git' }),
+      post('/api/guests/updates/check', { force: true }, { write: {
+        'data/extensions/gitleft/.git/objects/pack/tmp_pack_old': { text: 'x', hours: 3 },
+        'data/extensions/gitleft/.git/objects/pack/tmp_pack_new': 'x',
+        'data/extensions/gitleft/.git/objects/pack/pack-1.keep': { text: 'fetch-pack 7 on here', hours: 3 },
+        'data/extensions/gitleft/.git/objects/pack/pack-2.keep': { text: 'kept by hand', hours: 3 },
+      }, left: ['tmp', 'data/extensions/gitleft/.git/objects/pack'] }),
     ],
   },
 ];

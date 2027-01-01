@@ -173,6 +173,9 @@ jobs:
         run: |
           mkdir -p -m 700 /tmp/opencode
           bun run test:blood
+      - name: Go tests of the server
+        if: *blood-mode
+        run: bash packages/server-blood/integration/go-tests/check.sh
 
   # Catches what type-check cannot: bundling, Vite-only syntax, the web
   # build's memory ceiling. The packages whose `build` is only a type-check (`tsc -b`)
