@@ -44,7 +44,7 @@ priv fn page_commit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 }
 
 priv fn page_poll(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut poll: PagePoll)
-    needs { ocrepo.Native, DispatchGate, http.Client, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, ocrepo.Native, DispatchGate, http.Client, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock, std.sys.Random } {
     let now = machine_time()
     let line = pages.with_mutex { mut p => p.page_work.line }
     if line != poll.line { poll.line = line; poll.due = 0 }
@@ -99,7 +99,7 @@ priv fn page_poll(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 
 // Uploads that a restart cut short.
 priv fn page_resume(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, side: PageSide)
-    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna } {
     let .Ok(groups) = page_load(config, false) else { return }
     if !side.open() { return }
     for group in groups {

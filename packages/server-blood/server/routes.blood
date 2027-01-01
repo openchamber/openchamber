@@ -50,12 +50,12 @@ priv struct Failure {
     pub error: str,
 }
 
-priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.Registry, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, reg: octerminal.Registry, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     theme_change: std.sync.Shared<std.sync.Mutex<bool>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
     output: std.sync.Shared<std.sync.Mutex<GitOutput>>, voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>,
     uploads: std.sync.Channel<UploadJob>, bells: std.sync.Shared<Bells>, skills: std.sync.Shared<std.sync.Mutex<Skills>>): http.Exchange, http.Ticker
-    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
+    needs { occrypt.Crypto, std.sys.Stdio, AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
     let peers: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     let previews: std.sync.Mutex<PreviewTunnels> = std.sync.Mutex.new(PreviewTunnels { live: Vec.new_linear<PreviewBridge>() })
     defer preview_shutdown(move previews)
@@ -89,7 +89,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
         b.add(http.Method.Post, "/api/credential/{id}/activate", 828, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
-        let tracker_plan = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+        let tracker_plan = http.BodyPlan.Worker { max_bytes: .Some(WEB_WIRE) }
         b.add_with_plan(http.Method.Get, "/linear/oauth/callback", 1210, tracker_plan)?
         b.add_with_plan(http.Method.Get, "/api/linear/auth/status", 1211, tracker_plan)?
         b.add_with_plan(http.Method.Get, "/api/linear/issues/list", 1212, tracker_plan)?
@@ -104,6 +104,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/linear/mapping", 1221, tracker_plan)?
         b.add_with_plan(http.Method.Put, "/api/linear/preferences", 1222, tracker_plan)?
         b.add_with_plan(http.Method.Delete, "/api/linear/auth", 1223, tracker_plan)?
+        b.add_with_plan(http.Method.Post, "/api/linear/read-cache/refresh", 1224, tracker_plan)?
         let tracker_route: u32 = 1200
         for method in [http.Method.Get, http.Method.Post, http.Method.Put, http.Method.Delete, http.Method.Patch] {
             b.add_with_plan(method, "/api/tracker", tracker_route, tracker_plan)?
@@ -713,6 +714,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if std.mem.replace(mut p.guests_changed, false) {
                 notices.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#)
             }
+            forge_activity(mut p.forge, machine_time(), mut notices)
             (p.browser_commands.context_pending,std.mem.take(mut p.merge_notices))
         }
         if theme_change.with_mutex({ mut pending => std.mem.replace(mut pending, false) }) {
@@ -725,15 +727,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         // The socket frames also carry what plugins and the agent's tool sent.
         let shown = pages.with_mutex { mut p =>
-            for (frame,require_hidden) in merges {
-                if !require_hidden || !visible { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
-            }
+            for merge in merges { follow_deliver(mut p,queue,merge,visible,std.sys.Clock.now()) }
             for frame in agent { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
             std.mem.take(mut p.notice_frames)
         }
         for notice in notices { if !panel_only(notice) { changes.push(notice.clone()) } }
         for frame in pages.with_mutex({ mut p => std.mem.take(mut p.socket_events) }) { changes.push(frame.clone()) }
-        for frame in pages.with_mutex({ mut p => std.mem.take(mut p.space_frames) }) { changes.push(frame.clone()) }
         pages.with_mutex { mut p =>
             notice_share(mut p,changes)
             notice_share(mut p,queued)
@@ -828,14 +827,15 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
         if meta.route_id == NODE_PREVIEW { return node_preview_intercept(meta,req,config,session,pages) }
         if node_dispatched(req) { return .Pass }
-        if !config.place_enabled && !config.local_spaces && !upload_route(meta.route_id) { return .Pass }
+        let spaces = pages.with_mutex { mut p => p.spaces_on }
+        if !spaces && !upload_route(meta.route_id) { return .Pass }
         let scope = config.clone()
         desktop_refresh(mut scope,pages)
-        if config.place_enabled || config.local_spaces {
+        if spaces {
             if request_headers(req) is .Some(fields) && relay_refused(req,fields,scope,url_rest(req).len() != req.query().len) is .Some(answer) {
                 return .Reply(answer)
             }
-            let taken = space_intercept(meta,req,scope,session,captures,pages)
+            let taken = space_intercept(meta,req,config,scope,web,session,captures,pages)
             if !(taken is .Pass) { return move taken }
         }
         if !upload_route(meta.route_id) { return .Pass }
@@ -851,7 +851,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             upload_attach(_meta, move detached, upload_heads, uploads, pages)
             return .None
         }
-        if _flight.raw() == 0 && config.place_enabled {
+        if _flight.raw() == 0 && captures.with({ mut m => m.lookup(_meta.conn_id.slot).is_some() }) {
             let pending = captures.with { mut m => m.remove(_meta.conn_id.slot) }
             let .Some(head) = pending else { return .Some(move detached) }
             if head.serial != _meta.request_id { return .Some(move detached) }
@@ -961,7 +961,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                     grant = session.with { mut current => .Some(remember_visit(scope_state.tunnel_digest.clone(), scope_state.tunnel_until, mut current)) }
                 }
             }
-            if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || ((_meta.route_id == 831 || _meta.route_id == 832) && !file_here(req, scope))) && grant.is_none() && key.is_none() && !scope_state.tunnel_session && !authorized(fields, scope.token) &&
+            if ((_meta.route_id >= 441 && _meta.route_id <= 443) || ((_meta.route_id == 831 || _meta.route_id == 832) && !file_here(req, scope))) && grant.is_none() && key.is_none() && !scope_state.tunnel_session && !authorized(fields, scope.token) &&
                 hub(req, scope).is_none() && !node_preview_paired(req, scope) {
                 return .Reply(problem(401, "Authentication required"))
             }

@@ -261,7 +261,7 @@ priv fn ready_paths(env: Vec<occapabilities.Variable>) -> Vec<str> {
 }
 
 // One look at the address, two seconds at most. None when nothing answered.
-priv fn ready_probe(url: str, paths: Vec<str>) -> Option<u64> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
+priv fn ready_probe(url: str, paths: Vec<str>) -> Option<u64> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let until = std.sys.Clock.now() + 2000000000
     let target = ready_parse(url)?
     for hop in 0..4 {
@@ -276,14 +276,14 @@ priv fn ready_probe(url: str, paths: Vec<str>) -> Option<u64> needs { std.sys.Pr
     .None
 }
 
-priv fn ready_ask(target: ReadyUrl, ms: u64, paths: Vec<str>) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
+priv fn ready_ask(target: ReadyUrl, ms: u64, paths: Vec<str>) -> Option<(u64, str)> needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let port = std.num.parse_u64(target.port) ?? (if target.scheme == "https" { 443 } else { 80 })
     if probe_blocked(port) { return .None }
     if target.scheme == "https" && ["localhost", "127.0.0.1", "[::1]"].any({ name => name == target.host }) { return ready_ask_self_signed(target, ms, paths) }
     let place = target.clone()
     place.rest = target.rest.split("#")[0].clone()
     let ask = http.ClientRequest.get(ready_text(place)).with_timeout(http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms })
-    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         let opened: Result<http.OpenedResponse, http.ClientError> = try http.Client.open(ask)
         match move opened {
             .Ok(reply) => {

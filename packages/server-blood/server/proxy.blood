@@ -96,7 +96,7 @@ priv fn published_page(config: Access, owner: str, query: str, raw: str) -> Opti
 
 priv fn projected_read(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64, home: str, plan: Option<NodeListPlan> = .None) -> http.Outcome
-    needs { std.sys.Fs, std.os.Libc, ocorchestrator.Native, occapabilities.Idna, ocpairing.Native, std.sys.Clock,
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, ocorchestrator.Native, occapabilities.Idna, ocpairing.Native, std.sys.Clock,
         http.Client, ocrepo.Native } {
     let path = forward_path(req)
     let shells = req.header("x-openchamber-part-shells") ?? ""

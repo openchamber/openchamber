@@ -1,8 +1,8 @@
 Package {
     name: "occhatassets"
     ffi: Ffi { symbols: [] }
-    deps: [Dep { name: "ocdirlock", allow_ffi: true },
+    deps: [Dep { name: "occrypt", allow_ffi: true }, Dep { name: "ocdirlock", allow_ffi: true },
         Dep { name: "ocfiles", caps: [.Clock], allow_ffi: true }
-        Dep { name: "occaller" }
+        Dep { name: "occaller", allow_ffi: true }
     ]
 }

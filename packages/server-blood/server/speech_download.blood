@@ -5,7 +5,7 @@ namespace server
 priv const VOICE_DOWNLOADS: u64 = 4
 
 priv fn voice_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
+    needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.tasks.Tasks } {
     model_sweep(config)
     let ready = std.sync.Channel.new<str>(VOICE_DOWNLOADS)
     defer ready.release()
@@ -31,11 +31,11 @@ priv fn model_replaced(config: Access, root: str, model: SpeechModel) needs { st
 }
 
 priv fn voice_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, ready: std.sync.Channel<str>)
-    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.tasks.Tasks } {
     loop {
         let id = ready.recv() ?? break
         let .Some(model) = speech_model(id) else { continue }
-        let error = provide { tls.Unaudited, http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } { 
+        let error = provide { http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } { 
             model_install(config, model, { done, total => voice_seen(pages, id, done, total) })
         }
         pages.with_mutex { mut p =>

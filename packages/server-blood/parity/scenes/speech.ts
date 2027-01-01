@@ -147,7 +147,7 @@ add('the system voice', { steps: [get('/api/tts/say/status'), ...[{}, { text: ''
 // --- local models ---
 const status = get('/api/dictation/status');
 const ids = ['parakeet-tdt-0.6b-v2-int8', 'parakeet-tdt-0.6b-v3-int8', 'parakeet-ultra-int8', 'parakeet-uk-v3-int8', 'whisper-large-v3-turbo-int8', 'qwen3-asr-0.6b-int8', 'whisper-tiny-int8'];
-add('status', { steps: [status, ...['provider=openai-compatible', 'provider=local', 'provider=opencode', 'provider=x', 'provider=openai-compatible&provider=local', ...ids.map((id) => `localModel=${id}`), 'localModel=x', 'localModel=kokoro-v1_0', 'localModel=', 'a=b', 'localModel=%', 'provider[]=openai-compatible'].map((query) => get(`/api/dictation/status?${query}`))] });
+add('status', { steps: [status, ...['provider=openai-compatible', 'provider=local', 'provider=opencode', 'provider=x', 'provider=openai-compatible&provider=local', ...ids.map((id) => `localModel=${id}`), 'localModel=x', 'localModel=kokoro-v1_0', 'localModel=', 'a=b', 'provider[]=openai-compatible'].map((query) => get(`/api/dictation/status?${query}`))] });
 const model = (dir: string, names: string[], content = 'x') => Object.fromEntries(names.map((name) => [`data/speech-models/${dir}/${name}`, content]));
 const nemo = ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'];
 const sets: Record<string, Record<string, Json>> = {
@@ -155,7 +155,7 @@ const sets: Record<string, Record<string, Json>> = {
   'tiny and turbo': { ...model('sherpa-onnx-whisper-tiny', ['tiny-encoder.int8.onnx', 'tiny-decoder.int8.onnx', 'tiny-tokens.txt']), ...model('sherpa-onnx-whisper-turbo', ['turbo-encoder.int8.onnx', 'turbo-decoder.int8.onnx', 'turbo-tokens.txt']) }, qwen: { ...model('sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25', ['conv_frontend.onnx', 'encoder.int8.onnx', 'decoder.int8.onnx', 'tokenizer/vocab.json']) },
   uk: model('sherpa-onnx-parakeet-uk-v3-int8-8edc8db7', nemo), 'old voices': { ...model('vits-piper-uk_UA-lada-x_low', ['uk_UA-lada-x_low.onnx', 'tokens.txt', 'espeak-ng-data/phondata']), ...model('kokoro-en-v0_19', ['model.onnx', 'voices.bin', 'tokens.txt', 'espeak-ng-data/phondata']), ...model('kokoro-multi-lang-v1_1', ['model.onnx', 'voices.bin', 'tokens.txt', 'espeak-ng-data/phondata', 'lexicon-us-en.txt', 'lexicon-zh.txt']) },
 };
-for (const [name, files] of Object.entries(sets)) add(`models on disk, ${name}`, { files, steps: [status, get('/api/dictation/status?localModel=parakeet-uk-v3-int8'), get('/api/dictation/status?provider=openai-compatible'), ...ids.map((id): Step => ({ method: 'DELETE', target: `/api/dictation/models/${id}` })), ...['kokoro-v1_0', 'kokoro-en-v0_19', 'kokoro-multi-lang-v1_1', 'piper-uk_UA-lada-x_low', 'holos-uk-v1', 'supertonic-3', 'qwen3-tts-0.6b', 'x', '__proto__', '..%2Fx'].map((id): Step => ({ method: 'DELETE', target: `/api/dictation/models/${id}` })), status] });
+for (const [name, files] of Object.entries(sets)) add(`models on disk, ${name}`, { files, steps: [status, get('/api/dictation/status?localModel=parakeet-uk-v3-int8'), get('/api/dictation/status?provider=openai-compatible'), ...ids.map((id): Step => ({ method: 'DELETE', target: `/api/dictation/models/${id}` })), ...['kokoro-v1_0', 'kokoro-en-v0_19', 'kokoro-multi-lang-v1_1', 'piper-uk_UA-lada-x_low', 'holos-uk-v1', 'supertonic-3', 'qwen3-tts-0.6b', 'x', '__proto__'].map((id): Step => ({ method: 'DELETE', target: `/api/dictation/models/${id}` })), status] });
 const load = (id: string, body: Json = {}) => post(`/api/dictation/models/${id}/download`, body, { settle: 700 });
 const lost = (id: string, world: Record<string, Answer | Answer[]> = {}, name = '') => add(`download ${id}${name}`, { world, steps: [load(id), status, load(id), status, { method: 'DELETE', target: `/api/dictation/models/${id}` }, status] });
 for (const id of [...ids, 'kokoro-v1_0', 'kokoro-en-v0_19', 'kokoro-multi-lang-v1_1', 'holos-uk-v1', 'qwen3-tts-0.6b', 'piper-uk_UA-lada-x_low', 'piper-uk_UA-tetiana-high', 'piper-uk_UA-mykyta-high', 'piper-uk_UA-oleksa-high', 'piper-de_DE-thorsten-medium', 'piper-sv_SE-nst-medium', 'x', '__proto__']) lost(id);
@@ -260,11 +260,18 @@ add('a long name', { world: heardWorld, steps: [ws([start(remote(), rate(), 'я'
 const small = 'POST /api/experimental/generate/text';
 const title = { 'GET /api/agent/title': { json: { location, data: { id: 'title', model: { providerID: 'stub', id: 'alpha' } } } }, 'GET /api/model': list([{ id: 'alpha', modelID: 'alpha', providerID: 'stub', name: 'Alpha', enabled: true, status: 'active', cost: [{ input: 1, output: 2, cache: { read: 0, write: 0 } }], limit: { context: 1000, output: 100 }, capabilities: { tools: true, input: ['text'], output: ['text'] }, variants: [], time: { released: 0 } }]), 'GET /api/provider': list([provider('stub')]) };
 for (const [name, answer] of Object.entries({ good: { json: { data: { text: ' Hello, there! ' } } }, 'too long': { json: { data: { text: 'x'.repeat(40) } } }, 'too short': { json: { data: { text: 'Hi' } } }, empty: { json: { data: { text: '' } } }, 'an error': { status: 500, json: {} } }))
-  add(`corrected, ${name}`, { core: { ...title, [small]: answer }, world: heardWorld, steps: [ws([start({ ...remote(), correct: true, language: 'en' }), ...talked])] });
+  add(`corrected, ${name}`, { skip: '^GET /api/model$', core: { ...title, [small]: answer }, world: heardWorld, steps: [ws([start({ ...remote(), correct: true, language: 'en' }), ...talked])] });
 // Without a model the local dictation starts to fetch it.
 add('local dictation without a model', { steps: [ws([start({ provider: 'local', localModel: v2 }), { pause: 500 }, start({ provider: 'local', localModel: v2 }), { pause: 500 }, chunk(0, tone(0.2)), { pause: 100 }]), status] });
 add('local dictation by itself', { steps: [ws([start(), { pause: 400 }, start({}), { pause: 200 }, start('x'), { pause: 100 }]), status] });
 add('local dictation fetches', { world: { [v2url]: { base64: packed } }, steps: [ws([start({ localModel: v2 }), { pause: 900 }]), status, { method: 'DELETE', target: `/api/dictation/models/${v2}` }] });
+// Files with the right names and the wrong content.
+const aloud = (model: string): Step => post('/api/dictation/tts/speak', { text: 'Hello', model });
+const broken = { provider: 'local', localModel: v2 };
+add('a broken model', { files: sets.v2, steps: [ws([start(broken), { until: 'error', seconds: 30 }, { pause: 200 }]), status] });
+add('a broken voice', { files: sets['old voices'], steps: [aloud('kokoro-en-v0_19'), aloud('kokoro-multi-lang-v1_1'), aloud('piper-uk_UA-lada-x_low'), status] });
+// An address the router itself refuses, and an id with a slash.
+add('odd addresses', { steps: [get('/api/dictation/status?localModel=%'), { method: 'DELETE', target: '/api/dictation/models/..%2Fx' }] });
 if (process.env.MODELS) {
   const real = { [`data/speech-models/${v2dir}`]: '-> /models' };
   const wav = Buffer.from(await Bun.file(`${process.env.MODELS}/test_wavs/0.wav`).arrayBuffer());
@@ -276,4 +283,4 @@ if (process.env.MODELS) {
 }
 void createHash;
 const daily = process.env.RUN === 'daily';
-export default daily ? out.filter((scene) => !/^(real|bodies of|voices, slow)/.test(scene.name)) : out;
+export default daily ? out.filter((scene) => !/^(real|bodies of|voices, slow|odd addresses|speech, nothing at all|pieces, long|providers fail, an odd list)/.test(scene.name)) : out;

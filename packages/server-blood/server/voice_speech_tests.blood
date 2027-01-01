@@ -41,14 +41,17 @@ test "a provider's words are read as the web's client reads them" {
 }
 
 test "an approval holds for one provider, origin, login and key" {
-    let login = VoiceLogin { id: "p", name: "P", login: "cred_1", origin: .None, typed: "" }
-    let keys = SpeechKeys { secret: "01234567890123456789012345678901" }
-    keys.grants.push(speech_grant(keys, login, "http://a.test", "key-one"))
-    assert speech_granted(keys, login, "http://a.test", "key-one")
-    assert !speech_granted(keys, login, "http://a.test", "key-two")
-    assert !speech_granted(keys, login, "http://a.test:81", "key-one")
-    let other = login.clone()
-    other.login = "cred_2"
-    assert !speech_granted(keys, other, "http://a.test", "key-one")
-    assert speech_known(keys, "http://a.test", .None) && !speech_known(keys, "http://a.test", .Some("q"))
+    provide { occrypt.Crypto } {
+        let login = VoiceLogin { id: "p", name: "P", login: "cred_1", origin: .None, key: "key-one" }
+        let keys = SpeechKeys { secret: "01234567890123456789012345678901" }
+        keys.grants.push(speech_grant(keys, login, "http://a.test"))
+        assert speech_granted(keys, login, "http://a.test") && !speech_granted(keys, login, "http://a.test:81")
+        let changed = login.clone()
+        changed.key = "key-two"
+        assert !speech_granted(keys, changed, "http://a.test")
+        let other = login.clone()
+        other.login = "cred_2"
+        assert !speech_granted(keys, other, "http://a.test")
+        assert speech_known(keys, "http://a.test", .None) && !speech_known(keys, "http://a.test", .Some("q"))
+    }
 }

@@ -86,7 +86,7 @@ priv fn clone_folder(remote: str) -> str {
 
 // As the planned clone of Git settings, run at once with the machine's Git and its own sign-ins.
 priv fn clone_now(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, remote: str, destination: str, identity: str) -> http.Response
-    needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+    needs { occrypt.Crypto, ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
     let failed = problem(500, "Failed to clone repository")
     let taken = problem(409, "Destination path already exists")
     let ask = std.json.object()
@@ -116,7 +116,7 @@ priv fn clone_now(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 }
 
 priv fn file_clone(req: http.Request, home: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { ocrepo.Native, FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+    needs { occrypt.Crypto, ocrepo.Native, FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
     let body = file_object(req)
     if (body.get("unverifiedConfirmed") ?? .Null) != .Bool(true) {
         return file_said(409, r#"{"code":"GIT_NETWORK_OPERATION_REQUIRED","error":"Use a planned clone with explicit transport selection, or explicitly confirm unverified System Git."}"#)
@@ -198,7 +198,7 @@ priv fn clone_stage(config: Access, root: ocfiles.Root, plan: CloneRequest, auth
 }
 
 priv fn clone_setup(config: Access, root: ocfiles.Root, plan: CloneRequest, key: str) -> Vec<ocgitnet.Hydrated>
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
     if !root.current() { return [ocgitnet.Hydrated { kind: "lfs", path: ".", code: "INVALID_REQUEST" }] }
     // Cloning an empty remote leaves an unborn HEAD and no checkout.
     let destination = plan.destination

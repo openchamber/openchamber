@@ -26,8 +26,9 @@ priv fn voice_speech_routes(mut b: http.RouterBuilder) fails { http.RouteConflic
     b.add(http.Method.Post, "/api/tts/voices/approval", 1818, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Get, "/api/voice/keys", 1819, .Worker { max_bytes: .Some(0) })?
     b.add(http.Method.Put, "/api/voice/keys", 1820, large_body(WEB_WIRE))?
-    let retired = ["/api/voice/token", "/api/text/summarize", "/api/stt/transcribe"]
-    for i in 0..retired.len() { b.add(http.Method.Post, retired[i], VOICE_RETIRED + i.to_u32(), large_body(WEB_WIRE))? }
+    b.add(http.Method.Post, "/api/voice/token", 1821, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/text/summarize", 1822, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/stt/transcribe", 1823, large_body(WEB_WIRE))?
 }
 
 // What the server's own environment says about speech.
@@ -140,13 +141,13 @@ priv fn speech_keys_save(config: Access, meta: http.RequestMeta, pages: std.sync
 }
 
 // Names a key to a window without telling it. The name lasts as long as the server.
-priv fn speech_key_id(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str) -> str needs { std.sys.Random } {
+priv fn speech_key_id(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str) -> str needs { occrypt.Crypto, std.sys.Random } {
     let seal = provider_label_key(pages)
     if key.is_empty() || seal.is_empty() { return "" }
     speech_digest(std.enc.hex_str(seal), "voice-key\n$key")
 }
 
-priv fn speech_keys_answer(pages: std.sync.Shared<std.sync.Mutex<Pages>>, keys: SpeechKeys) -> http.Response needs { std.sys.Random } {
+priv fn speech_keys_answer(pages: std.sync.Shared<std.sync.Mutex<Pages>>, keys: SpeechKeys) -> http.Response needs { occrypt.Crypto, std.sys.Random } {
     let out = std.json.object()
     out.push("openai", .Bool(!keys.openai.is_empty()))
     out.push("openaiCompatible", .Bool(!keys.compatible.is_empty()))
@@ -181,7 +182,7 @@ priv fn speech_refused_patch(issues: Vec<str>) -> http.Response {
 }
 
 priv fn speech_keys_change(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let patch = if session_project_json(req) || !req.body_bytes().is_empty() { std.json.Value.parse_bytes(req.body_bytes()) ?? std.json.Value.Null } else { std.json.Value.Null }
     if !patch.is_object() {
         // Nothing but an object or a list passes the reader, so null is a body that is missing.
@@ -299,18 +300,16 @@ priv fn speech_key_plain(key: str) -> bool {
     true
 }
 
-priv fn speech_digest(secret: str, key: str) -> str {
-    let mac = std.bytes.Bytes.zeroed(32)
-    std.crypto.hmac_sha256_into(secret, std.bytes.of_str(key), mut mac.slice_mut(0, 32))
-    std.enc.base64_str(mac.view_of(), .UrlNoPad)
+priv fn speech_digest(secret: str, key: str) -> str needs { occrypt.Crypto } {
+    std.enc.base64_str(occrypt.hmac_sha256(secret, std.bytes.of_str(key)), .UrlNoPad)
 }
 
-priv fn speech_grant(keys: SpeechKeys, login: VoiceLogin, origin: str) -> SpeechGrant {
+priv fn speech_grant(keys: SpeechKeys, login: VoiceLogin, origin: str) -> SpeechGrant needs { occrypt.Crypto } {
     SpeechGrant { provider: login.id.clone(), origin: origin.clone(), entry: login.login.clone(), digest: speech_digest(keys.secret, login.key) }
 }
 
 // Bound to the key's bytes: another key under the same login needs a new answer.
-priv fn speech_granted(keys: SpeechKeys, login: VoiceLogin, origin: str) -> bool {
+priv fn speech_granted(keys: SpeechKeys, login: VoiceLogin, origin: str) -> bool needs { occrypt.Crypto } {
     !keys.secret.is_empty() && keys.grants.contains(speech_grant(keys, login, origin))
 }
 
@@ -322,7 +321,7 @@ priv fn speech_known(keys: SpeechKeys, origin: str, provider: Option<str>) -> bo
 
 // The chosen provider's key, or the only provider on this origin, once confirmed.
 priv fn speech_provider_key(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, keys: SpeechKeys, choice: Option<str>, address: str) -> str
-    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(origin) = voice_origin(address) else { return "" }
     if choice == .Some("") || !speech_known(keys, origin, choice) { return "" }
     let found: Vec<VoiceLogin> = []
@@ -335,7 +334,7 @@ priv fn speech_provider_key(config: Access, pages: std.sync.Shared<std.sync.Mute
 
 // The saved key of a custom server. Runs under the writes lock.
 priv fn speech_approve_saved(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, origin: str) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let keys = speech_keys(config)
     let now = speech_key_id(pages, keys.compatible)
     if now.is_empty() || now != id { return json(200, r#"{"approval":"refused"}"#) }
@@ -346,7 +345,7 @@ priv fn speech_approve_saved(config: Access, meta: http.RequestMeta, pages: std.
 }
 
 priv fn speech_approve_login(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, login: VoiceLogin, origin: str) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let failed = problem(500, "Could not store the approval")
     let keys = speech_keys(config)
     if speech_granted(keys, login, origin) { return json(200, r#"{"approval":"kept"}"#) }
@@ -358,7 +357,7 @@ priv fn speech_approve_login(config: Access, meta: http.RequestMeta, pages: std.
 }
 
 priv fn speech_approve(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, input: std.json.Value, address: str) -> http.Response
-    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let refused = json(200, r#"{"approval":"refused"}"#)
     let provider = field_text(input, "keyProvider")
     let id = field_text(input, "keyId")
@@ -464,7 +463,7 @@ priv fn speech_delay(headers: http.ClientHeaders, attempt: u64) -> u64 {
 
 // The first try and two more, all within ten minutes, like the web's client.
 priv fn speech_ask(ask: SpeechAsk, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> SpeechReply
-    needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let end = std.sys.Clock.now() + SPEECH_NS
     let failed = SpeechReply.Failed { status: 0, message: "Connection error." }
     let attempt: u64 = 0
@@ -477,7 +476,7 @@ priv fn speech_ask(ask: SpeechAsk, meta: http.RequestMeta, pages: std.sync.Share
         req = req.with_header("Accept-Encoding", "identity") ?? return failed
         let timed = req.with_max_response_bytes(SPEECH_BYTES).with_timeout(http.ClientTimeout {
             connect_ms: std.num.min(ms, 10000), headers_ms: ms, total_ms: ms, idle_ms: ms })
-        let sent = provide { tls.Unaudited, ClassifierLookup(now + 10000000000), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let sent = provide { ClassifierLookup(now + 10000000000), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             speech_send(timed, meta, pages)
         }
         if !speech_live(meta, pages) { return .Gone }
@@ -531,7 +530,7 @@ priv fn speech_failure(input: std.json.Value, message: str) -> http.Response {
 }
 
 priv fn speech_speak(input: std.json.Value, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, enterprise: bool) -> http.Response
-    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    needs { occrypt.Crypto, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let base = speech_address(input.get("baseURL") ?? .Null, config, enterprise)
     if !base.error.is_empty() { return problem(400, base.error) }
     let path = match speech_path(input.get("endpointPath") ?? .Null) { .Ok(value) => value, .Err(error) => return problem(400, error) }
@@ -644,7 +643,7 @@ priv fn speech_moved(base: str, location: str) -> bool {
 }
 
 priv fn speech_list(input: std.json.Value, address: str, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    needs { occrypt.Crypto, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let keys = speech_keys(config)
     let saved = !keys.compatible.is_empty()
     let approved = saved && keys.origins.contains(voice_origin(address) ?? "")
@@ -660,7 +659,7 @@ priv fn speech_list(input: std.json.Value, address: str, meta: http.RequestMeta,
         req.with_header("Accept", "application/json")?.with_header("Accept-Encoding", "identity")?
     }
     if signed is .Some(req) {
-        let sent = provide { tls.Unaudited, ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let sent = provide { ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
             speech_send(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout { connect_ms: 5000, headers_ms: 5000, total_ms: 5000, idle_ms: 5000 }), meta, pages)
         }
         let status: u16 = 0
@@ -847,7 +846,7 @@ priv fn speech_refusal(config: Access, model: str, status: u16, body: [u8]) -> S
 }
 
 priv fn voice_speech(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>) -> http.Response
-    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    needs { occrypt.Crypto, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     if !speech_live(meta, pages) { return problem(401, "Unauthorized") }
     if voice_retired(meta.route_id) { return json(410, r#"{"error":"This OpenChamber route has been retired"}"#) }
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }

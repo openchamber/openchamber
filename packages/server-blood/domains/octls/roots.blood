@@ -1,0 +1,67 @@
+namespace octls
+
+priv const PEM_BEGIN: str = "-----BEGIN CERTIFICATE-----"
+priv const PEM_END: str = "-----END CERTIFICATE-----"
+
+// Every certificate of a PEM file, also those the reader of Blood does not take.
+priv fn pem_certificates(text: str) -> Option<Vec<Vec<u8>>> {
+    let out: Vec<Vec<u8>> = []
+    let parts = text.split(PEM_BEGIN)
+    for i in 1..parts.len() {
+        let end = parts[i].find(PEM_END) ?? return .None
+        let raw = parts[i][0..end].clone()
+        let body = ""
+        for line in raw.split("\n") { body.push(line.trim()) }
+        out.push(std.enc.base64_decode_vec(body, .Standard) ?? return .None)
+    }
+    .Some(move out)
+}
+
+// Node adds the certificates of NODE_EXTRA_CA_CERTS to its own list once per process and goes on
+// without them when the file cannot be used.
+/// The certificates of NODE_EXTRA_CA_CERTS, for [[Roots]].
+pub fn extra_roots() -> Vec<Vec<u8>> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let path = std.sys.Env.var("NODE_EXTRA_CA_CERTS") ?? ""
+    if path == "" { return [] }
+    let text = std.sys.Fs.read_text(path) catch { _ => return ignored(path) }
+    let out = pem_certificates(text) ?? return ignored(path)
+    if out.is_empty() { ignored(path) } else { move out }
+}
+
+priv fn ignored(path: str) -> Vec<Vec<u8>> needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Ignoring extra certificates from $path: the file cannot be used")
+    []
+}
+
+/// Hands the trusted certificates that Blood cannot read, such as a CA with a P-521 key, to AWS-LC.
+/// `main` calls it once inside [[Roots]], before the first connection.
+pub fn keep_roots() needs { std.sys.TlsRoots, Sys } {
+    let certs = match std.sys.TlsRoots.system_roots() catch { _ => return } {
+        .Pem { bytes } => pem_certificates(bytes.to_str() ?? return) ?? return,
+        // The system's own list on macOS and Windows has to say which of them may sign.
+        .Der { ca_only: true, .. } => return,
+        .Der { certs, .. } => certs,
+    }
+    for der in certs {
+        if (try tls.Cert.parse_anchor(der)).is_err() { let _ = Sys.keep_root(der) }
+    }
+}
+
+/// The system's trusted certificates and `extra`. Goes inside `std.sys.Host`.
+pub layer Roots(extra: Vec<Vec<u8>>): std.sys.TlsRoots needs { std.sys.TlsRoots } {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        let base = std.sys.TlsRoots.system_roots()?
+        if extra.is_empty() { return base }
+        let certs = extra.clone()
+        match base {
+            .Pem { bytes } => for der in pem_certificates(bytes.to_str() ?? "") ?? [] { certs.push(der.clone()) }
+            .Der { certs: own, ca_only, denied } => {
+                // A certificate the user named may be no CA, so the system's list is filtered before they meet.
+                let store = tls.TrustStore.from_source(.Der { certs: own.clone(), ca_only, denied: [] }) catch { _ => tls.TrustStore.new() }
+                for anchor in store.anchors() { certs.push(anchor.der.clone()) }
+                return .Der { certs, denied: denied.clone() }
+            }
+        }
+        .Der { certs, denied: [] }
+    }
+}

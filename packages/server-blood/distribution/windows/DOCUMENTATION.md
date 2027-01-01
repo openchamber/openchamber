@@ -113,6 +113,12 @@ SDK archive, whose SHA-256 CI checks **before** extraction:
   on the build host or in the SDK. Put `bin/` on `PATH` and `lib/` on
   `LD_LIBRARY_PATH` before running the SDK checks.
 
+AWS-LC for `domains/occrypt` is built on the same host by `awslc.sh` from its
+pinned source with a pinned Zig and NASM, because the published x64 archive
+needs the static C runtime of Visual Studio and there is none for arm64. It
+needs the network once, `cmake`, `dpkg-deb` and `xz`, and takes a few minutes.
+`awslc-compat.c` stands in for the few functions that Zig's runtime would add.
+
 Before sealing the archive, run this twice with different empty `WORK`
 directories. Compare `checks.zip` and `link/lib` byte for byte. Pin the
 ZIP digest as `checks_sha256` for `win32-$arch` in `OPENCHAMBER_DESKTOP_SDK`.

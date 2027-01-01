@@ -64,6 +64,8 @@ priv struct Registration {
 }
 
 priv struct BrowserSession {
+    // The request at hand goes to an isolated space.
+    space: bool = false,
     priv keys: Option<ocpasskey.Runtime> = .None,
     priv registrations: Map<str, Registration> = Map.new(),
     priv active: Vec<BrowserGrant> = [],
@@ -109,15 +111,15 @@ priv fn browser_sessions(blocked: bool, open: bool = false) -> std.sync.Mutex<Br
 // of another address too. Only the one named for this address counts.
 priv fn cookie_named(pair: str, name: str) -> bool { !pair.starts_with("oc_ui_session") || pair.starts_with("$name=") }
 
-priv fn device_grant(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> Option<BrowserGrant> {
+priv fn device_grant(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> Option<BrowserGrant> needs { occrypt.Crypto } {
     let auth = fields.get("authorization")?
     if fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return .None }
-    let key = std.enc.hex_32(std.crypto.sha256(auth))
-    for grant in session.active { if !grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(grant.key, key) { return .Some(grant.clone()) } }
+    let key = std.enc.hex_32(occrypt.sha256(auth))
+    for grant in session.active { if !grant.client.is_empty() && now < grant.until && occrypt.same(grant.key, key) { return .Some(grant.clone()) } }
     .None
 }
 
-priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, websocket: bool, now: u64) -> Option<BrowserGrant> {
+priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, websocket: bool, now: u64) -> Option<BrowserGrant> needs { occrypt.Crypto } {
     // A device key still has to be a real one, and Relay carries nothing else.
     if session.open && !session.blocked && !relay_carried(fields) && !(fields.get("authorization") ?? "").starts_with("Bearer oc_client_") {
         return .Some(BrowserGrant { id: OPEN_BROWSER, cookie: "", until: std.u64.MAX })
@@ -130,7 +132,7 @@ priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, webso
     for pair in (fields.get("cookie") ?? "").split(";") {
         if !cookie_named(pair.trim(), name) { continue }
         for grant in session.active {
-            if grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(pair.trim(), grant.cookie) {
+            if grant.client.is_empty() && now < grant.until && occrypt.same(pair.trim(), grant.cookie) {
                 if found.is_some() { return .None }
                 found = .Some(grant.clone())
             }
@@ -142,7 +144,7 @@ priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, webso
 
 // Without a password only a device key means something, and the addresses that
 // ask who is there take anybody else for the local visitor.
-priv fn open_losing(fields: http.ClientHeaders, config: Access, session: BrowserSession, route: u32) -> str {
+priv fn open_losing(fields: http.ClientHeaders, config: Access, session: BrowserSession, route: u32) -> str needs { occrypt.Crypto } {
     let auth = fields.get("authorization") ?? return ""
     let spare = if fields.get("cookie").is_some() { "cookie" } else { "" }
     if authorized(fields, config.token) { return spare }
@@ -158,17 +160,17 @@ priv fn open_losing(fields: http.ClientHeaders, config: Access, session: Browser
 // A device key that opens nothing any more, where the old server then looked
 // past it. Asking about a key counts as its use, so nobody else asks here.
 priv fn key_stale(req: http.Request, config: Access) -> bool
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = req.header("authorization") ?? ""
     let route = req.route_id
     config.open_ui && (route == 1800 || ((route == SYSTEM_INFO || (device_route(route) && route != 1808)) &&
-        web_unnamed(req.header("host") ?? "", req.header("x-forwarded-host") ?? "", req.header("cookie") ?? ""))) && auth.starts_with("Bearer oc_client_") && !std.crypto.ct_eq(auth, "Bearer ${config.token}") &&
+        web_unnamed(req.header("host") ?? "", req.header("x-forwarded-host") ?? "", req.header("cookie") ?? ""))) && auth.starts_with("Bearer oc_client_") && !occrypt.same(auth, "Bearer ${config.token}") &&
         device_key(auth, config, relayed(req, config)).is_none() && hub(req, config).is_none()
 }
 
 // These two asked about the key before they looked at the cookie. That counts as its use, whoever then answers.
 priv fn key_passed(req: http.Request, config: Access)
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = req.header("authorization") ?? ""
     if config.open_ui && (req.route_id == 1808 || req.route_id == 1901) && auth.starts_with("Bearer oc_client_") && req.header("cookie").is_some() &&
         device_key(auth, config, relayed(req, config)).is_none() { let _ = hub(req, config) }
@@ -176,7 +178,7 @@ priv fn key_passed(req: http.Request, config: Access)
 
 // Handlers know a person by the cookie that admission let through. A visitor of
 // a server without a password may have none, so the request gets one here.
-priv fn visitor_cookie(mut req: http.Request, config: Access) {
+priv fn visitor_cookie(mut req: http.Request, config: Access) needs { occrypt.Crypto } {
     if !config.open_ui || relayed(req, config) || req.header("cookie").is_some() || req.header("authorization").is_some() { return }
     let start = req.head.headers.off.to_u64()
     let block = std.bytes.Bytes.new()
@@ -193,7 +195,7 @@ priv fn visitor_cookie(mut req: http.Request, config: Access) {
 // server, a live session cookie decides and otherwise the key does. Names the
 // header that loses, or nothing when only one was sent.
 priv fn losing_credential(fields: http.ClientHeaders, config: Access, session: BrowserSession, route: u32, tunnel: bool) -> str
-    needs { std.sys.Clock } {
+    needs { occrypt.Crypto, std.sys.Clock } {
     // The Git credential helper and an agent bring a secret of their own, which their handlers check.
     if route == 404 || agent_callback(route) { return "" }
     if session.open && !relay_carried(fields) { return open_losing(fields, config, session, route) }
@@ -207,7 +209,7 @@ priv fn losing_credential(fields: http.ClientHeaders, config: Access, session: B
 }
 
 priv fn settle_credentials(mut fields: http.ClientHeaders, config: Access, session: BrowserSession, route: u32, tunnel: bool)
-    needs { std.sys.Clock } {
+    needs { occrypt.Crypto, std.sys.Clock } {
     let name = losing_credential(fields, config, session, route, tunnel)
     if !name.is_empty() { let _ = fields.remove(name) }
 }
@@ -221,14 +223,14 @@ priv fn credential_strip(mut req: http.Request, meta: http.RequestMeta, pages: s
     if !name.is_empty() { header_strip(mut req, [name]) }
 }
 
-priv fn cookie_authorized(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> bool {
+priv fn cookie_authorized(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> bool needs { occrypt.Crypto } {
     if session.blocked || fields.get_all("cookie").len() != 1 || relay_carried(fields) { return false }
     let found: Option<BrowserGrant> = .None
     let name = sc_session_cookie_name(fields)
     for pair in (fields.get("cookie") ?? "").split(";") {
         if !cookie_named(pair.trim(), name) { continue }
         for grant in session.active {
-            if grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(pair.trim(), grant.cookie) {
+            if grant.client.is_empty() && now < grant.until && occrypt.same(pair.trim(), grant.cookie) {
                 if found.is_some() { return false }
                 found = .Some(grant.clone())
             }
@@ -257,7 +259,7 @@ priv fn key_read(route: u32, path: str) -> bool {
 }
 
 priv fn restore_device(fields: http.ClientHeaders, config: Access, mut current: BrowserSession)
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let auth = fields.get("authorization") ?? return
     if !auth.starts_with("Bearer oc_client_") || fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return }
     let relay = relay_proved(fields, config)
@@ -267,11 +269,11 @@ priv fn restore_device(fields: http.ClientHeaders, config: Access, mut current: 
     remember_device(auth, move device, mut current)
 }
 
-priv fn remember_device(auth: str, move verified: Option<ocpairing.Device>, mut current: BrowserSession) needs { std.sys.Clock } {
+priv fn remember_device(auth: str, move verified: Option<ocpairing.Device>, mut current: BrowserSession) needs { occrypt.Crypto, std.sys.Clock } {
     let now = std.sys.Clock.now()
-    let key = std.enc.hex_32(std.crypto.sha256(auth))
+    let key = std.enc.hex_32(occrypt.sha256(auth))
     let old: u64 = 0
-    for grant in current.active { if std.crypto.ct_eq(grant.key, key) { old = grant.id } }
+    for grant in current.active { if occrypt.same(grant.key, key) { old = grant.id } }
     let .Some(device) = verified else {
         if old != 0 { expire_browsers(mut current, now, old) }
         return
@@ -323,7 +325,7 @@ priv fn expire_devices(mut current: BrowserSession, clients: Vec<str>, now: u64)
     for id in ids { expire_browsers(mut current, now, id) }
 }
 
-priv fn browser_authorized(fields: http.ClientHeaders, session: BrowserSession, websocket: bool) -> bool needs { std.sys.Clock } {
+priv fn browser_authorized(fields: http.ClientHeaders, session: BrowserSession, websocket: bool) -> bool needs { occrypt.Crypto, std.sys.Clock } {
     session.tunnel || session.machine || session.keyed.is_some() || browser_grant(fields, session, websocket, std.sys.Clock.now()).is_some()
 }
 
@@ -372,7 +374,7 @@ priv fn with_rate_headers(move response: http.Response, decision: RateDecision, 
 }
 
 priv fn login(req: http.Request, config: Access, mut current: BrowserSession, peer: str = "") -> http.Response
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
     if config.ui_password.is_empty() { return problem(400, "UI password not configured") }
     let fields = request_headers(req) ?? http.ClientHeaders.new()
     let key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "rate-limit:no-ip")
@@ -385,7 +387,7 @@ priv fn login(req: http.Request, config: Access, mut current: BrowserSession, pe
     let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let candidate = field_text(input, "password")
     let matched = if config.web_session { ocuisecret.matchesPassword(candidate, config.ui_password) }
-        else { std.crypto.ct_eq(candidate, config.ui_password) }
+        else { occrypt.same(candidate, config.ui_password) }
     if !matched {
         sc_login_failed(mut current.login_rate, key.clone(), now_ms)
         let denied = clear_cookie(config, fields, problem(401, "Invalid credentials"))
@@ -413,7 +415,7 @@ priv fn login(req: http.Request, config: Access, mut current: BrowserSession, pe
 }
 
 priv fn issue_session(req: http.Request, config: Access, mut current: BrowserSession, expected: str = "") -> http.Response
-    needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
+    needs { occrypt.Crypto, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
     let fields = request_headers(req) ?? return problem(400, "Invalid headers")
     let now = std.sys.Clock.now()
     expire_browsers(mut current, now)

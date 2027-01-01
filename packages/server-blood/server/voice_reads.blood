@@ -49,7 +49,7 @@ priv struct KeyProviders {
 }
 
 priv fn voice_read(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.Client, occapabilities.Idna, ModelCollation, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random } {
+    needs { occrypt.Crypto, http.Client, occapabilities.Idna, ModelCollation, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random } {
     if meta.route_id == 1713 || meta.route_id == 1714 { return say_http(req, meta, config, pages) }
     let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
     let enterprise = env.policy().enterpriseMode
@@ -288,7 +288,7 @@ priv fn voice_logins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
 }
 
 priv fn voice_key_providers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, address: str) -> Option<Vec<KeyProvider>>
-    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let logins = voice_logins(config, pages)?
     let origin = voice_origin(address)
     let keys = speech_keys(config)

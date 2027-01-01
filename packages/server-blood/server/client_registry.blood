@@ -30,7 +30,7 @@ priv fn registry_enabled(config:Access) -> bool needs { std.sys.Fs, occapabiliti
 }
 
 priv fn registry_http(config:Access, req:http.Request, mut host:OwnedHost, book:std.sync.Shared<std.sync.Mutex<PromptBook>>)
-    -> http.Response needs { LaunchImage, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ochandoff.Channel, ocpairing.Native, ocprincipal.Native, ocruntimebinding.Wire, ocunlockedsource.Wire } {
+    -> http.Response needs { occrypt.Crypto, LaunchImage, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ochandoff.Channel, ocpairing.Native, ocprincipal.Native, ocruntimebinding.Wire, ocunlockedsource.Wire } {
     let profile = config.profile
     if config.image.api.is_empty() { return accounts_unavailable() }
     if !valid_profile(config) || !ochandoff.has_managed_host() || req.query().len != 0 { return problem(403,"Access denied") }
@@ -105,7 +105,7 @@ priv fn registry_http(config:Access, req:http.Request, mut host:OwnedHost, book:
 
 priv fn registry_submit(config:Access,mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,
     session:str,bearer:str,text:str,mut uncertain:bool) -> Option<str>
-    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+    needs { occrypt.Crypto, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
         ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if !registry_enabled(config) || bearer.len() != 53 || !bearer.starts_with("oc_client_") { return .None }
     let fingerprint = agent_digest(bearer)

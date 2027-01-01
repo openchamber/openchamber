@@ -138,7 +138,7 @@ priv fn start_pull(mut j: Journal, mut w: Wait, a: std.json.Value, input: std.js
     let _ = queue_update(mut w,c.baseline,true)
     retained.push(w.clone())
     j.entries = move retained
-    j.pulls += 1
+    j.pulls = std.num.max(j.pulls,w.started) + 1
     let next = "A message arrives in this session when a check fails, every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or the pull request is merged or closed. One also arrives, ending the wait, when OpenChamber could not read the pull request for 30 minutes."
     ok("{\"watching\":${view_wait(w,true)},\"next\":${q(next)}}")
 }

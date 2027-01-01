@@ -1,0 +1,295 @@
+namespace server
+
+// What the host keeps about isolated spaces while it runs, the places they live
+// on, and how one is found. As manager.ts and the state of journey.ts in the old server.
+
+priv struct SpaceOutcome { turn: u64, fault: Option<SpaceFault> = .None }
+
+priv struct SpacePending {
+    id: str, name: str, place: str, project: str, directory: str, created: str, state: str = "preparing", step: str = "checking_place",
+    failure: std.json.Value = .Null, network: std.json.Value = .Null, setup: u64 = 0,
+}
+
+// A place that did not answer is left alone for a while, each time longer.
+priv struct SpaceAway { fault: SpaceFault, failures: u64, until: i64 }
+
+priv struct SpaceSetupRun { index: u64, total: u64, command: str, started: str }
+
+priv struct SpaceTask { kind: str, id: str = "", data: std.json.Value = .Null }
+
+priv struct SpaceShared {
+    // Off means there are no spaces at all. `turning` is a switch on its way.
+    on: bool = false, turning: bool = false, places: Vec<SpaceDocker> = [],
+    running: Map<str, u64> = Map.new(), done: Map<str, SpaceOutcome> = Map.new(), turn: u64 = 0,
+    steps: Map<str, str> = Map.new(), pull_failures: Map<str, (str, str)> = Map.new(),
+    pending: Map<str, SpacePending> = Map.new(), access_failures: Map<str, Vec<std.json.Value>> = Map.new(),
+    busy: Map<str, bool> = Map.new(), stray: Map<str, bool> = Map.new(), repairs: Map<str, bool> = Map.new(), held: Map<str, bool> = Map.new(),
+    away: Map<str, SpaceAway> = Map.new(), setups: Map<str, SpaceSetupRun> = Map.new(), closing: bool = false, docking: std.json.Value = .Null, unavailable: str = "",
+    jobs: Vec<SpaceTask> = [], events: Vec<(str, str)> = [], changed: bool = false,
+    known: Vec<SpaceKnown> = [], known_at: u64 = 0, known_fault: Option<SpaceFault> = .None, listing: bool = false,
+    index: SpaceIndex = SpaceIndex {},
+    // The end of a login its issuer would not renew.
+    refused: Map<str, i64> = Map.new(),
+}
+
+priv struct SpaceHub { data: str, tools: SpaceTools, shared: std.sync.Shared<std.sync.Mutex<SpaceShared>> }
+
+// What the rest of the server knows and a space needs. Absent answers are .Null.
+priv service SpaceSide {
+    fn projects() -> Vec<str>
+    fn idle() -> std.json.Value
+    fn save_idle(setting: std.json.Value) -> ()  fails { SpaceFault }
+    fn mode() -> std.json.Value
+    fn login(provider: str) -> std.json.Value
+    fn custom(id: str, repository: str) -> std.json.Value
+    fn customs(directory: str) -> Vec<std.json.Value>
+    fn catalog(id: str, repository: str) -> std.json.Value fails { SpaceFault }
+    fn catalogs(directory: str) -> std.json.Value fails { SpaceFault }
+    fn stored_key(integration: str) -> str
+    fn stored_login(integration: str) -> bool
+    fn variable(name: str) -> str
+    fn inside(id: str, method: str, path: str, body: str, seconds: u64, limit: u64) -> SpaceAnswer fails { SpaceFault }
+    // A request to this computer's own OpenCode.
+    fn outside(method: str, path: str, body: str) -> SpaceAnswer fails { SpaceFault }
+    // The places of the settings as they stand now.
+    fn build() -> Vec<SpaceDocker> fails { SpaceFault }
+    fn persist(key: str, value: std.json.Value) -> () fails { SpaceFault }
+    fn program(name: str) -> Option<str>
+    // NAME=value rows of this server's own environment.
+    fn environment() -> Vec<str>
+    fn log(text: str) -> ()
+}
+
+priv fn space_mark_step(mut s: SpaceShared, id: str, step: str) needs { std.sys.Clock } {
+    s.steps.insert(id.clone(), step.clone())
+    if step != "tools" { space_mark(mut s, id, step) }
+}
+
+priv fn space_now_ms() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1000000 }
+
+priv fn space_mark(mut s: SpaceShared, id: str, step: str, failure: std.json.Value = .Null) needs { std.sys.Clock } {
+    let .Some(entry) = s.pending.get_cloned(id) else { return }
+    entry.step = step.clone()
+    entry.state = if step == "failed" { "failed" } else if step == "ready" { "running" } else { "preparing" }
+    entry.failure = failure.clone()
+    let directory = entry.directory.clone()
+    s.pending.insert(id.clone(), entry)
+    s.events.push((id.clone(), "{\"type\":\"openchamber:space-progress\",\"properties\":{\"spaceId\":${std.json.encode(id)},\"step\":${std.json.encode(step)},\"directory\":${std.json.encode(directory)},\"failure\":${failure.encode()},\"timestamp\":${std.time.wall_ns() / 1000000}}}"))
+}
+
+priv fn space_say(hub: SpaceHub, id: str, event: str) { hub.shared.with_mutex { mut s => s.events.push((id.clone(), event.clone())) } }
+
+priv fn space_progress(hub: SpaceHub, id: str, step: str, failure: std.json.Value = .Null) needs { std.sys.Clock } { hub.shared.with_mutex { mut s => space_mark(mut s, id, step, failure) } }
+
+priv fn space_changed(hub: SpaceHub) { hub.shared.with_mutex { mut s => s.changed = true } }
+
+priv fn space_later(hub: SpaceHub, job: SpaceTask) { hub.shared.with_mutex { mut s => s.jobs.push(job.clone()) } }
+
+priv fn space_fault_json(fault: SpaceFault) -> str {
+    "{\"code\":${std.json.encode(fault.code)},\"message\":${std.json.encode(fault.message)},\"details\":${fault.details.encode()}}"
+}
+
+priv fn space_fault_value(fault: SpaceFault) -> std.json.Value { std.json.Value.parse(space_fault_json(fault)) ?? .Null }
+
+// One user action on a space at a time.
+priv fn space_claim(hub: SpaceHub, id: str) fails { SpaceFault } {
+    let free = hub.shared.with_mutex { mut s =>
+        if s.busy.contains(id) { return false }
+        s.busy.insert(id.clone(), true)
+        true
+    }
+    if !free { fail space_fault("space_busy", "Another action on this space is still running. Wait for it to finish.") }
+}
+
+priv fn space_unclaim(hub: SpaceHub, id: str) { hub.shared.with_mutex { mut s => let _ = s.busy.remove(id) } }
+
+priv fn space_busy(hub: SpaceHub, id: str) -> bool { hub.shared.with_mutex { mut s => s.busy.contains(id) } }
+
+// Settings reach the spaces one change after another.
+priv fn space_hold(hub: SpaceHub, name: str) needs { std.sys.Clock } {
+    loop {
+        let mine = hub.shared.with_mutex { mut s =>
+            if s.held.contains(name) { return false }
+            s.held.insert(name.clone(), true)
+            true
+        }
+        if mine { return }
+        space_sleep(20)
+    }
+}
+
+priv fn space_unhold(hub: SpaceHub, name: str) { hub.shared.with_mutex { mut s => let _ = s.held.remove(name) } }
+
+// Places.
+priv fn space_places(hub: SpaceHub) -> Vec<SpaceDocker> { hub.shared.with_mutex { mut s => s.places.clone() } }
+
+priv fn space_place_named(hub: SpaceHub, id: str) -> Option<SpaceDocker> {
+    let name = std.text.ascii_lower_str(plain_trim(id))
+    for place in space_places(hub) { if place.place == name { return .Some(place.clone()) } }
+    .None
+}
+
+priv fn space_place_asked(hub: SpaceHub, id: str) -> SpaceDocker fails { SpaceFault } {
+    let .Some(place) = space_place_named(hub, id) else { fail space_fault("place_not_found", "There is no place $id") }
+    place
+}
+
+priv fn space_list_of(hub: SpaceHub, place: SpaceDocker) -> Vec<SpaceListed> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let now = space_now_ms()
+    let rest = hub.shared.with_mutex { mut s => s.away.get_cloned(place.place) }
+    if rest is .Some(away) { if now < away.until { fail away.fault.clone() } }
+    let result: Result<Vec<SpaceListed>, SpaceFault> = try space_listing(place)
+    match result {
+        .Ok(rows) => {
+            hub.shared.with_mutex { mut s => let _ = s.away.remove(place.place) }
+            rows
+        },
+        .Err(fault) => {
+            let failures = (if rest is .Some(away) { away.failures } else { 0 }) + 1
+            let delay: i64 = if failures >= 6 { 300000 } else { 15000 * (1 << (failures - 1)).to_i64() }
+            let entry = SpaceAway { fault: fault.clone(), failures, until: space_now_ms() + std.num.min(delay, 300000) }
+            hub.shared.with_mutex { mut s => s.away.insert(place.place.clone(), entry) }
+            fail fault.clone()
+        },
+    }
+}
+
+// Where a space lives: its record says so, otherwise every place is asked.
+priv fn space_docker_of(hub: SpaceHub, id: str) -> SpaceDocker needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_id_required(id)?
+    let record = space_record(hub, id)
+    if !record.is_null() {
+        let name = field_text(record, "placeId")
+        let .Some(place) = space_place_named(hub, name) else { fail space_fault("place_not_found", "The place $name this space was made on is no longer configured.") }
+        return place
+    }
+    let first: Option<SpaceFault> = .None
+    for place in space_places(hub) {
+        let rows: Result<Vec<SpaceListed>, SpaceFault> = try space_list_of(hub, place)
+        match rows {
+            .Ok(found) => { if found.any({ row => row.id == id }) { return place.clone() } },
+            .Err(fault) => { if first.is_none() { first = .Some(fault.clone()) } },
+        }
+    }
+    if first is .Some(fault) { fail fault.clone() }
+    fail space_fault("space_not_found", "There is no space $id on any place")
+}
+
+priv fn space_work(hub: SpaceHub, docker: SpaceDocker) -> SpaceWork { SpaceWork { docker: docker.clone(), tools: hub.tools.clone() } }
+
+priv struct SpaceAll { spaces: Vec<SpaceListed>, unavailable: Vec<(str, SpaceFault)> }
+
+// Spaces of a place that cannot be asked are listed from the host's records.
+priv fn space_all(hub: SpaceHub) -> SpaceAll needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let out = SpaceAll { spaces: [], unavailable: [] }
+    let records: Vec<(str, std.json.Value)> = []
+    for row in space_record_list(hub.data) { records.push((row.id.clone(), row.record.clone())) }
+    let missing: Vec<str> = []
+    for place in space_places(hub) {
+        let rows: Result<Vec<SpaceListed>, SpaceFault> = try space_list_of(hub, place)
+        match rows {
+            .Ok(found) => { for row in found { out.spaces.push(row.clone()) } },
+            .Err(fault) => { out.unavailable.push((place.place.clone(), fault.clone())); space_remembered(mut out.spaces, records, place.place) },
+        }
+    }
+    for (_, record) in records {
+        let name = field_text(record, "placeId")
+        if missing.contains(name) || space_places(hub).any({ place => place.place == name }) { continue }
+        missing.push(name.clone())
+        out.unavailable.push((name.clone(), space_fault("place_not_found", "The place $name these spaces were made on is no longer configured.")))
+        space_remembered(mut out.spaces, records, name)
+    }
+    let names: Vec<str> = []
+    for (name, _) in out.unavailable { names.push(name.clone()) }
+    names.sort()
+    let joined = std.text.join(names, ",")
+    let news = hub.shared.with_mutex { mut s => if s.unavailable == joined { return false }; s.unavailable = joined.clone(); true }
+    if news {
+        for (name, fault) in out.unavailable { SpaceSide.log("[spaces] place $name cannot be asked, its spaces are listed from the records: ${fault.code}") }
+        if joined.is_empty() { SpaceSide.log("[spaces] every place answers again") }
+    }
+    out
+}
+
+priv fn space_remembered(mut out: Vec<SpaceListed>, records: Vec<(str, std.json.Value)>, place: str) {
+    for (id, record) in records {
+        if field_text(record, "placeId") != place { continue }
+        let repository = field_text(record, "repository")
+        let name = field_text(record, "name")
+        out.push(SpaceListed { id: id.clone(), name: if space_at(record, "name").is_null() { id.clone() } else { name },
+            project: if repository.is_empty() { "" } else { space_project_hash(repository) ?? "" },
+            created: field_text(record, "created"), place: place.clone(), state: "unreachable" })
+    }
+}
+
+priv fn space_run(hub: SpaceHub, id: str, argv: Vec<str>, how: SpaceExec) -> SpaceResult
+    needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } { space_exec(space_docker_of(hub, id)?, id, argv, how)? }
+
+// Folders.
+priv fn space_folder_name(directory: str) -> str {
+    let base = ""
+    for part in directory.replace("\\", "/").split("/") { if !part.is_empty() { base = part.clone() } }
+    let out = ""
+    let gap = false
+    for c in base.chars() {
+        let good = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '_' || c == '-'
+        if good { out.push_char(c) } else if !gap { out.push("-") }
+        gap = !good
+    }
+    let at: u64 = 0
+    while at < out.len() && (out.byte(at) == 45 || out.byte(at) == 46) { at += 1 }
+    let name = out[at..std.num.min(out.len(), at + 64)].clone()
+    let word = false
+    for c in name.chars() { if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { word = true } }
+    if !word || std.text.ascii_lower_str(name) == "node_modules" { "project" } else { name }
+}
+
+priv fn space_project_path(id: str, directory: str) -> str { "/spaces/$id/${space_folder_name(directory)}" }
+
+priv fn space_listed_directory(id: str, project: Option<str>, record: std.json.Value) -> Option<str> {
+    let .Some(directory) = project else { return .None }
+    for key in ["projectPath", "spacePath"] { if space_at(record, key).as_str() is .Some(path) { return .Some(path.clone()) } }
+    .Some(space_project_path(id, directory))
+}
+
+priv fn space_window(grant: str) -> str { "http://gatekeeper:8080/model/$grant" }
+
+priv fn space_text(value: Option<str>) -> str { if value is .Some(text) { std.json.encode(text) } else { "null" } }
+
+priv fn space_upper_drive(path: str) -> str {
+    if path.len() > 1 && path.byte(1) == 58 && path.byte(0) >= 97 && path.byte(0) <= 122 { let drive = path[0..1].clone()
+        "${drive.upper()}${path[1..path.len()]}" } else { path.clone() }
+}
+
+// path.resolve of an absolute path. A relative one names no project.
+priv fn space_resolved(path: str) -> str {
+    if !path.starts_with("/") { return path.clone() }
+    let out: Vec<str> = []
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { let _ = try out.pop(); continue }
+        out.push(part.clone())
+    }
+    "/${std.text.join(out, "/")}"
+}
+
+// Records, one file per space, see space_records.blood. An unreadable one is .Null here.
+priv fn space_record(hub: SpaceHub, id: str) -> std.json.Value needs { std.sys.Fs, std.sys.Stdio } {
+    let found = space_record_read(hub.data, id) ?? return .Null
+    found.record.clone()
+}
+
+// Calls on different threads change one record, so each change reads and writes it alone.
+priv fn space_record_change(hub: SpaceHub, id: str, changes: str) -> bool needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    space_hold(hub, "records")
+    defer space_unhold(hub, "records")
+    let value = std.json.Value.parse(changes) ?? return false
+    let done = space_record_update(hub.data, id, value) ?? return false
+    done.status == "ok"
+}
+
+priv fn space_is_folder(path: str) -> bool needs { std.sys.Fs } {
+    // `stat` does not follow a link, `resolve` does.
+    let info = std.sys.Fs.stat(std.sys.Fs.resolve(path) ?? return false) ?? return false
+    info.kind is .Dir
+}

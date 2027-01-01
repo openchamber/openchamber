@@ -7,7 +7,7 @@ priv struct PullRead {
 }
 
 priv fn pull_read(config: Access, url: str) -> Option<PullRead>
-    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
     let (stamp,result) = pull_observation(config,url,machine_time())?
     if result.status != 200 && result.status != 503 { return .None }
     .Some(PullRead { url: url.clone(), stamp, data: result.data.clone() })
@@ -16,8 +16,8 @@ priv fn pull_read(config: Access, url: str) -> Option<PullRead>
 // An unreadable provider advances the unreadable timer. A missing or
 // replaced grant must never be treated as a provider observation.
 priv fn pull_observation(config: Access, url: str, requested: u64) -> Option<(CardStamp,ocwait.Observation)>
-    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
-    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         pull_observed(config,url,requested) { target => card_current(config,target) }
     }
 }
@@ -69,7 +69,7 @@ priv fn owned_pull_current(journal: ocwait.Journal, item: ocwait.Pending, stamp:
 // One observation per URL per pass. Recheck each waiter separately before
 // committing, including waits removed or replaced while the provider replied.
 priv fn pull_poll(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, items: Vec<ocwait.Pending>, now: u64)
-    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random, ochandoff.Channel, std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock } {
+    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random, ochandoff.Channel, std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock } {
     let read: Option<(CardStamp,ocwait.Observation)> = .None
     let url = ""
     for item in items {

@@ -30,21 +30,20 @@ test "speech without its voice starts the download only for Kokoro and Holos" {
     provide { std.sys.Host } {
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
-        let missing = { id => voice_missing(speech_model(id) ?? tts_models()[0], pages) }
         for id in [KOKORO, HOLOS, KOKORO] {
-            let reply = missing(id)
+            let reply = voice_missing(speech_model(id) ?? tts_models()[0].clone(), pages)
             assert reply.status == 503 && said(reply) == r#"{"error":"TTS model is downloading","retryable":true,"reasonCode":"model_download_in_progress"}"#
         }
         for id in ["supertonic-3", "qwen3-tts-0.6b"] {
-            assert said(missing(id)).contains("models_missing")
+            assert said(voice_missing(speech_model(id) ?? tts_models()[0].clone(), pages)).contains("models_missing")
         }
         assert pages.with_mutex({ mut p => p.voice_files.waiting.clone() }) == [KOKORO, HOLOS]
 
         // One failure is told once, then the next request tries again.
         pages.with_mutex { mut p => p.voice_files.jobs.insert(KOKORO.clone(), VoiceJob { error: "no route" }) }
-        assert said(missing(KOKORO)) == r#"{"error":"Failed to download TTS model: no route","retryable":true,"reasonCode":"model_download_failed"}"#
+        assert said(voice_missing(speech_model(KOKORO) ?? tts_models()[0].clone(), pages)) == r#"{"error":"Failed to download TTS model: no route","retryable":true,"reasonCode":"model_download_failed"}"#
         assert pages.with_mutex({ mut p => p.voice_files.waiting.len() }) == 2
-        assert said(missing(KOKORO)).contains("model_download_in_progress")
+        assert said(voice_missing(speech_model(KOKORO) ?? tts_models()[0].clone(), pages)).contains("model_download_in_progress")
         assert pages.with_mutex({ mut p => p.voice_files.waiting.len() }) == 3
     }
 }

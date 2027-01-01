@@ -436,7 +436,8 @@ priv fn tls_read_io(
         socket_check_cancel()?
         match flow {
             .Moved { .. } => break true,
-            .Ended => break false,
+            // Node ends a body of unknown length here too. A body with a length still reports the cut.
+            .Ended | .Failed(.Truncated { .. }) => break false,
             .Failed(error) => fail tls_socket_fault(move error),
             .Blocked => {
                 let want: std.sys.Interest = if stream.wants_write() { std.sys.Interest.of(.Readable).with(.Writable) } else { std.sys.Interest.of(.Readable) }

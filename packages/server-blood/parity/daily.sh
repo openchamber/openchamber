@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
-#   daily.sh [--accept] settings|files
+#   daily.sh [--accept] settings|files|quota|speech
 #   daily.sh sessions|knowledge [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
@@ -11,12 +11,17 @@ group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
 if [[ $group == sessions || $group == knowledge ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
-if [[ $group == quota ]]; then
-  # This group is about what the server asks others, so it needs real connections: one Blood server, a
+if [[ $group == quota || $group == speech ]]; then
+  # These groups are about what the server asks others, so they need real connections: one Blood server, a
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
-  #   PARITY_RECORD=<old checkout> daily.sh quota   writes the answers of the old server again
+  #   PARITY_RECORD=<old checkout> daily.sh $group  writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
   scenes=roles,notices,usage,logins,resets,saved,providers
+  own=()
+  if [[ $group == speech ]]; then
+    scenes=speech
+    own=(--managed --env=OPENCHAMBER_ALLOW_REMOTE_OPENAI_COMPAT_URLS=true --env=INVENTED_KEY=invented-from-environment)
+  fi
   out=$(mktemp -d); stand=
   trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
   mode=replay; place=$(cd ../../.. && pwd -P); servers=(--alone)
@@ -26,8 +31,10 @@ if [[ $group == quota ]]; then
     [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
     servers+=("blood=$server")
   fi
-  bun stand.ts "$out/state.json" "$place" --world "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
+  bun stand.ts "$out/state.json" "$place" --world "${own[@]}" "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
   for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
+  # OpenCode itself starts after the server does.
+  [[ $group != speech ]] || sleep 15
   rc=0; bun scenes.ts "$scenes" "$mode" "cases/$group.jsonl" "$out/state.json" > "$out/play" || rc=$?
   tail -1 "$out/play"
   # One line per difference with the first scene that shows it, the most frequent first.
@@ -54,6 +61,15 @@ if [[ $group == opencode ]]; then
   bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json || rc=$?
   [[ $rc == 0 ]] || bun -e 'for (const row of await Bun.file(process.argv[1]).json()) console.log(`${row.scene} | ${row.request.slice(0, 160)}\n  ${row.what}: ${row.old}\n  now: ${row.now}`)' "$out/routes.json" | cut -c1-300 | head -120
   exit "$rc"
+fi
+if [[ $group == machines ]]; then
+  # Two computers, the relay between them and a Docker: real connections again, in a network of their own.
+  # Both computers run Blood. PARITY_RECORD=<old checkout> writes down what two old ones did.
+  server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
+  if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record cases/machines.jsonl; else set -- blood-blood --replay cases/machines.jsonl --accepted cases/machines.accepted.tsv; fi
+  exec unshare -rn sh -c 'ip link set lo up; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
 fi
 log=$(mktemp)
 own=

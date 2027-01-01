@@ -50,10 +50,10 @@ priv fn push_store_file(dir: i32, name: str, doc: std.json.Value) -> bool needs 
     }
 }
 
-priv fn push_key(raw: str) -> str { "sha256:${std.enc.hex_32(std.crypto.sha256(raw))}" }
+priv fn push_key(raw: str) -> str needs { occrypt.Crypto } { "sha256:${std.enc.hex_32(occrypt.sha256(raw))}" }
 
 // Before keys were hashed a file held them as they are.
-priv fn push_records(file: std.json.Value, channel: str) -> std.json.Value {
+priv fn push_records(file: std.json.Value, channel: str) -> std.json.Value needs { occrypt.Crypto } {
     let out = std.json.object().finish()
     if push_get(file,"version").as_f64() != .Some(1.0) { return out }
     if push_get(file,channel) is .Object { keys, .. } {
@@ -74,7 +74,7 @@ priv fn push_records(file: std.json.Value, channel: str) -> std.json.Value {
     out
 }
 
-priv fn push_load(dir: i32) -> std.json.Value needs { PushDisk } {
+priv fn push_load(dir: i32) -> std.json.Value needs { occrypt.Crypto, PushDisk } {
     let doc = std.json.object()
     for (channel,name) in PUSH_CHANNELS() { doc.push(channel,push_records(push_file(dir,name),channel)) }
     doc.push("vapidKeys",push_get(push_file(dir,"settings.json"),"vapidKeys"))

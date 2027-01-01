@@ -61,7 +61,7 @@ priv fn preview_port(req: http.Request) -> u64 {
 
 priv fn preview_upgrade(req: http.Request, id: u64, browser: u64, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     config: Access, tunnels: std.sync.Mutex<PreviewTunnels>) -> http.Outcome
-    needs { std.sys.Clock, std.sys.Fs, PreviewIO, occapabilities.Idna, ocpairing.Native, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs, PreviewIO, occapabilities.Idna, ocpairing.Native, std.os.Libc } {
     let port = preview_port(req)
     if port == 0 { return .Reply(ws_plain(400,"Invalid port")) }
     let result = upgrade(req,id)

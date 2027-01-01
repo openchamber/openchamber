@@ -3,7 +3,7 @@ namespace server
 // Keep the peer grant live through target reads, queue admission and save.
 priv layer TimerPeerGate(config:Access,req:http.Request,call:occaller.Call,meta:http.RequestMeta,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,reader:std.sync.Mutex<ocsettings.Reader>): DispatchGate
-    needs { occapabilities.Idna,ocpairing.Native,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna,ocpairing.Native,std.sys.Fs,std.os.Libc,std.sys.Clock } {
     fn current() -> bool {
         call_live(pages,meta) && timer_project(config).is_some() && peer_gate(req,call,config,reader).is_none()
     }
@@ -11,7 +11,7 @@ priv layer TimerPeerGate(config:Access,req:http.Request,call:occaller.Call,meta:
 
 priv fn timer_control(req:http.Request,call:occaller.Call,meta:http.RequestMeta,config:Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,reader:std.sync.Mutex<ocsettings.Reader>,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocpairing.Native } {
+    needs { occrypt.Crypto, IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocpairing.Native } {
     let task = field_text(call.input,"taskId").trim()
     if call.action == "schedule.status" { return local_timer_http(req,meta,config,pages,queue,call.action,call.input) }
     if task.is_empty() {

@@ -8,7 +8,7 @@ priv service AutomationLease {
 // The profile lock covers both paths. Startup precedes the HTTP workers.
 // Returns the committed run event, or nothing when the run did not move.
 priv fn automation_consume(config: Access, grant: ocflow.Scope, id: str, event: str)
-    -> str needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ClockScript, AutomationLease } {
+    -> str needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ClockScript, AutomationLease } {
     let profile = std.os.DirFd.open_dir(config.profile.path) ?? return ""
     defer profile.close_quiet()
     if !writer_dir(config,profile) || grant.directory != config.root { return "" }
@@ -32,7 +32,7 @@ priv fn automation_consume(config: Access, grant: ocflow.Scope, id: str, event: 
         let slot = ocflow.trigger_slot(config.profile.path,scope) ?? return ""
         let claim = result_raw(runs,"$id.claim") ?? return ""
         let raw = result_raw(runs,"$id.json") ?? return ""
-        if !legacy && !std.crypto.ct_eq(generation,automation_seal(config,hook,scope,std.enc.hex_32(std.crypto.sha256(raw)))) { return "" }
+        if !legacy && !occrypt.same(generation,automation_seal(config,hook,scope,std.enc.hex_32(occrypt.sha256(raw)))) { return "" }
         if slot.pending != id || slot.id != id || slot.notification != event ||
             (result_raw(runs,"$id.generation") ?? return "") != generation ||
             (pass == 0 && claim != "") || (pass == 1 && claim != id) ||

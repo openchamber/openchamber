@@ -63,7 +63,7 @@ priv fn move_owner_exchange(dir: i32, peer: MachinePeer, config: Access, wire: s
 priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { DesktopChannel, MoveWriters, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let access = call_access(req, config)
     if access.authority is .Denied || !call_live(pages, meta) { return problem(401, "Unauthorized") }
     if access.authority is .Hub(_) && meta.route_id != 1943 {
@@ -146,6 +146,9 @@ priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Acc
     }
     if !move_session_id(req.param(1) ?? "") {
         return json(400, r#"{"code":"invalid_session","error":"Name a session"}"#)
+    }
+    if (from == "local" || target == "local") && !config.managed {
+        return json(409, r#"{"error":"Session moves need the OpenCode server managed by OpenChamber","code":"move_needs_managed_opencode"}"#)
     }
     let insecure = json(409, r#"{"code":"insecure_route","error":"Update OpenChamber on both computers before moving a session"}"#)
     let session = req.param(1) ?? ""

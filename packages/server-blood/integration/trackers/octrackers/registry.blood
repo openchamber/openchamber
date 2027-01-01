@@ -41,6 +41,11 @@ pub fn linear() -> Entry {
     Entry { descriptor, optional: ["mapping.get", "mapping.set", "preferences.get", "preferences.set", "sessionStatus.post"] }
 }
 
+// An extension implements every optional action. Its descriptor says which of them it has.
+pub fn extension(descriptor: std.json.Value, uncached: bool) -> Entry {
+    Entry { descriptor: descriptor.clone(), uncached, optional: ["auth.cancel","auth.connectToken","auth.setOAuthClient","auth.completeAuthorization","comments.create","filters","mapping.get", "mapping.set", "preferences.get", "preferences.set", "sessionStatus.post"] }
+}
+
 priv fn valid_id(id: str) -> bool {
     if id.is_empty() || id.len() > 32 || id.byte(0) < 97 || id.byte(0) > 122 { return false }
     for c in id.chars() {

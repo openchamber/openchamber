@@ -138,7 +138,7 @@ export const scenes: Scene[] = [
     get(progressGet()),
     { opencode: { do: 'answer', match: 'POST /api/experimental/generate/text', status: 200, body: { data: { text: walk() } }, delay: 1200 } },
     post(GEN, genBody(), { later: 'gen' }),
-    { until: { sent: '/api/experimental/generate/text' } },
+    { until: { sent: '/api/experimental/generate/text' }, within: 30_000 },
     get(progressGet()), get(walkGet()), post(CANCEL, { directory: dir, source: WT }),
     { answer: 'gen' },
     get(progressGet()), post(CANCEL, { directory: dir, source: WT }),

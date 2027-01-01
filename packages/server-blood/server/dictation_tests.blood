@@ -17,7 +17,7 @@ priv fn spoken(seconds: u64, loud: i64) -> Vec<u8> {
 }
 
 test "a dictation through a server answers, is cut at a pause and ends once its words are there" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, occrypt.Crypto } {
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
         let config = Access { port: 4321, token: "", root: "", upstream: 0 }

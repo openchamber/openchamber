@@ -204,12 +204,11 @@ priv fn hub_crew(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     let changes = std.sync.Channel.new<u8>(1)
     defer changes.release()
     scope {
-        let following = fork { hub_follow_loop(config,pages,desk,changes) }
+        // forge_follow.blood follows merges.
         let tasks = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
         for _ in 0..HUB_TASKS { tasks.push_linear(fork { hub_task(config,pages,desk,ready,server,changes) }) }
         tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
         changes.close()
-        std.tasks.Task.join_ok<()>(move following)
     }
 }
 
@@ -219,11 +218,11 @@ priv fn hub_host(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     ready: std.sync.Channel<u64>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
     needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.tasks.Tasks,
-        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     scope {
         let cut = std.tasks.scope_token()
         let crew = fork {
-            provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
+            provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {
                 allow_http: config.scm_fixture, allow_private_ips: config.scm_fixture
             }) } { hub_crew(config,pages,desk,ready,server) }
         }

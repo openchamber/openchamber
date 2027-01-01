@@ -284,7 +284,7 @@ priv fn contributor_fetch(run: TreeRun, request: ForkRequest, dir: std.os.DirFd,
 priv fn contributor_create(run: TreeRun, ctx: octree.Context, op: octree.Operation, body: std.json.Value,
     config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     extra: std.sync.Mutex<Vec<RefTicket>>, mut pin: str) -> http.Response
-    needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, http.Client, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, http.Client, std.sys.Random } {
     let invalid = json(400,r#"{"code":"INVALID_CONTRIBUTOR_WORKTREE","error":"Invalid contributor worktree request"}"#)
     let stale = json(409,r#"{"code":"SOURCE_CONTROL_CHANGE_REQUEST_STALE","error":"Change request head changed"}"#)
     let denied = problem(403,"Worktree not authorized")
@@ -430,7 +430,7 @@ priv fn contributor_publish(mut run: TreeRun, request: ForkRequest, dir: std.os.
 priv fn contributor_add(mut run: TreeRun, request: ForkRequest, cmd: octree.Command,
     config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     extra: std.sync.Mutex<Vec<RefTicket>>) -> Option<octree.Output>
-    needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, http.Client, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, http.Client, std.sys.Random } {
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
     defer dir.close_quiet()
     let fork = request.fork

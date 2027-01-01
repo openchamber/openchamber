@@ -61,7 +61,7 @@ priv layer OwnedRoutes(config: Access,
     voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>, bells: std.sync.Shared<Bells>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     line: std.sync.Shared<std.sync.Mutex<WaitLine>>): http.Exchange, http.Ticker
-    needs { std.sys.Net, ManagedZip, LaunchImage, std.sys.Random, ochandoff.Channel, std.sys.Fs, std.sys.Clock, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+    needs { occrypt.Crypto, std.sys.Net, ManagedZip, LaunchImage, std.sys.Random, ochandoff.Channel, std.sys.Fs, std.sys.Clock, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
     let sockets: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     defer voice_close(move sockets)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -232,7 +232,7 @@ priv layer OwnedRoutes(config: Access,
 priv layer OwnedWorker(config: Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>, changed:std.sync.Shared<std.sync.Mutex<bool>>, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>): http.WorkerHandler
-    needs { Sherpa, KokoroPcm, VoiceProcs, std.sys.Process, FetchNative, ManagedZip, PushDisk, PushWire, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, Sherpa, KokoroPcm, VoiceProcs, std.sys.Process, FetchNative, ManagedZip, PushDisk, PushWire, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.cancelled || !wait_live(line, meta) { return .Abort }
         if !owned_live(gate) || !gate.with_mutex({ mut g => host_enter(mut g) }) {
@@ -301,7 +301,7 @@ priv layer OwnedWorker(config: Access,
 
 priv fn owned_worker_dispatch(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, meta: http.RequestMeta, req: http.Request) -> http.Outcome
-    needs { CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, OwnedDispatchContext } {
+    needs { occrypt.Crypto, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, OwnedDispatchContext } {
         if meta.route_id == 298 { return .Reply(answer_connection(req, config)) }
         if meta.route_id >= 290 && meta.route_id <= 294 {
             return .Reply(owned_answer_http(config, writer, req))
@@ -346,7 +346,7 @@ priv fn owned_pass(config: Access, mut host: OwnedHost) -> bool
 
 priv fn owned_timer(pages:std.sync.Shared<std.sync.Mutex<Pages>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle, sends: PushLine)
-    needs { GuestWait, LoginIO, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+    needs { occrypt.Crypto, GuestWait, LoginIO, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
         PushDisk, PushWire, ocpairing.Native, ocprincipal.Native, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files } {
     let login_next: u64 = 0
@@ -418,7 +418,7 @@ priv fn owned_timer(pages:std.sync.Shared<std.sync.Mutex<Pages>>,book:std.sync.S
 priv fn owned_run(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
     server: http.ServerHandle, signals: std.sys.SignalWatcher)
-    needs { occlassify.Resolver, GuestWait, std.sys.Process, Sherpa, KokoroPcm, VoiceProcs, ManagedZip, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+    needs { occlassify.Resolver, occrypt.Crypto, GuestWait, std.sys.Process, Sherpa, KokoroPcm, VoiceProcs, ManagedZip, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
     let m: Option<ocruntimebinding.Membership> = if ACCOUNT_IMAGE { ocruntimebinding.membership() } else { .None }
     let instance = if m is .Some(member) { member.instance.clone() } else { "" }
@@ -479,7 +479,7 @@ priv fn managed_voice_current(config:Access) -> bool needs { ochandoff.Channel, 
 }
 
 priv fn supervised_serve(mut config: Access, pins: SupervisedPaths)
-    needs { occlassify.Resolver, Sherpa, KokoroPcm, VoiceProcs, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+    needs { occlassify.Resolver, occrypt.Crypto, Sherpa, KokoroPcm, VoiceProcs, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, GuestFiles }
     fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     config.profile = pins.data.clone()

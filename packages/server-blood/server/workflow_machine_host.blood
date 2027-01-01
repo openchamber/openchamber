@@ -367,7 +367,7 @@ priv fn machine_turn_execute(config:Access,owner:str,action:str,input:std.json.V
 }
 
 priv fn workflow_machine_host(req:http.Request,meta:http.RequestMeta,config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { ocrepo.Native, ocpairing.Native,std.sys.Clock,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    -> http.Response needs { occrypt.Crypto, ocrepo.Native, ocpairing.Native,std.sys.Clock,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
     let peer = hub(req,config) ?? return machine_turn_error(403,"hub_only","A paired hub is required")
     let invalid = machine_turn_error(400,"invalid_request","The workflow agent request is not valid")
     let raw = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid

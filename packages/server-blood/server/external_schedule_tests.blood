@@ -3,7 +3,7 @@ namespace server
 // Real admission and handlers. Only the listener is absent.
 priv layer TimerApp(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>): http.Exchange
-    needs { ocrepo.Native,http.Client,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native,
+    needs { occrypt.Crypto, ocrepo.Native,http.Client,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native,
         std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get,"/api/extension-waits",310)?

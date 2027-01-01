@@ -5,8 +5,7 @@
 ///
 /// Reading stops the moment the reply's own framing is whole (`Content-Length`, a chunked
 /// terminator, or a HEAD/empty status), because a peer may close TCP without a TLS `close_notify`;
-/// an incomplete body or an unauthenticated EOF on a close-delimited TLS body is `Short` or
-/// `TlsError.Truncated`.
+/// an incomplete body is `Short`. A close-delimited body ends there, with TLS too, as in Node.
 namespace http;
 
 /// The body cap a request starts with: a reply over 8 MiB is refused, whatever its framing.
