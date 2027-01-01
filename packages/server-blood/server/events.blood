@@ -322,6 +322,10 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
             }
         }
     }
+    let happened = field_text(payload, "type")
+    if happened.starts_with("session.execution.") || happened == "session.deleted" || happened == "session.moved" {
+        pages.with_mutex { mut p => p.usage_events.push((happened.clone(), field_text(queue_value(payload, "data"), "sessionID"))) }
+    }
     let admission = pages.with_mutex { mut p => p.quiet.admit(payload, now / 1000000) }
     // Core can send a session delta or completion with no location. Bind
     // just the directory delivery to the same placement checked at admission.
@@ -372,9 +376,6 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
             kind == "session.execution.interrupted" || kind == "session.idle" {
             pages.with_mutex { mut p => p.cards_changed = true }
         }
-    }
-    if field_text(payload,"type") == "session.moved" {
-        pages.with_mutex { mut p => p.usage_moves += 1 }
     }
     links.with_mutex { mut owner => children_event(mut owner, payload) }
     todos.with_mutex { mut owner => todos_event(mut owner, payload) }

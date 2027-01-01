@@ -36,11 +36,11 @@ priv fn xai_read(login: QuotaLogin, at: ocquota.At, ask: QuotaAsk -> QuotaHeard)
     })
     if response.read is .Timeout { return .Timeout }
     if response.read is .Answer { status, .. } { return ocquota.xai_usage(status, response.grpc_status, response.bytes, at) }
-    .Failed("Request failed")
+    .Failed("fetch failed")
 }
 
 priv fn cursor_credentials(doc: std.json.Value) -> QuotaLogin {
-    QuotaLogin { key: field_text(doc, "accessToken").trim(), refresh: field_text(doc, "refreshToken").trim() }
+    QuotaLogin { key: credential_text(doc, "accessToken"), refresh: credential_text(doc, "refreshToken") }
 }
 
 priv fn cursor_login(config: Access) -> QuotaLogin needs { std.sys.Fs, std.os.Libc } {
@@ -84,7 +84,7 @@ priv fn cursor_access(login: QuotaLogin, at: ocquota.At, ask: QuotaAsk -> QuotaH
         body: .Some(data.finish().encode()), headers: [("Content-Type", "application/json")] })
     if response.read is .Timeout { return .Err(.Timeout) }
     let status = quota_status(response.read)
-    if status == 0 { return .Err(.Failed("Request failed")) }
+    if status == 0 { return .Err(.Failed("fetch failed")) }
     let doc = quota_body(response.read)
     if (doc.get("shouldLogout") ?? .Null) == .Bool(true) { return .Err(.Failed("Session expired - please sign in to Cursor again")) }
     if status == 401 { return .Err(.Failed("Cursor session expired")) }
@@ -125,12 +125,12 @@ priv fn cursor_read(a: ocquota.Adapter, config: Access, login: QuotaLogin, at: o
     for method in ["GetCurrentPeriodUsage", "GetPlanInfo", "GetCreditGrantsBalance"] {
         let response = ask(cursor_call(token, method))
         reads.push(response.read.clone())
-        if reads.len() == 1 && (quota_status(response.read) < 200 || quota_status(response.read) >= 300) {
-            return ocquota.normalize(a, .Key, reads, at)
-        }
     }
+    let first = quota_status(reads[0])
+    if first < 200 || first >= 300 { return ocquota.normalize(a, .Key, reads, at) }
     let usage = quota_body(reads[0])
-    if !usage.is_null() && (usage.get("enabled") ?? .Null) != .Bool(false) && (usage.get("planUsage") ?? .Null).is_null() {
+    let readable = if reads[0] is .Answer { body, .. } { (try std.json.Value.parse(body)).is_ok() } else { false }
+    if readable && (usage.get("enabled") ?? .Null) != .Bool(false) && (usage.get("planUsage") ?? .Null).is_null() {
         let profile = ask(cursor_call(token, "auth/full_stripe_profile"))
         let body = std.json.object()
         let team = quota_body(profile.read).get("teamId") ?? .Null

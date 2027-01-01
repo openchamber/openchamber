@@ -18,7 +18,7 @@ export type Seen = { reply: Reply; files: Record<string, Json>; modes: Record<st
 export type Diff = { name: string; old: string; now: string; key: string };
 
 const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
-const calm = (value: Json, own: Server): Json => {
+export const calm = (value: Json, own: Server): Json => {
   if (typeof value === 'number') return near(value) ? '<now ms>' : near(value * 1000) ? '<now s>' : value;
   if (typeof value === 'string') {
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && near(Date.parse(value))) return '<now iso>';
@@ -29,7 +29,7 @@ const calm = (value: Json, own: Server): Json => {
     : key === 'token' && typeof item === 'string' && /^[\w-]{43}$/.test(item) ? '<secret>' : calm(item, own)]));
   return value;
 };
-const parse = (text: string): { value: Json; text: boolean } => {
+export const parse = (text: string): { value: Json; text: boolean } => {
   try { return { value: JSON.parse(text), text: false }; } catch { return { value: text, text: true }; }
 };
 const kind = (value: Json | undefined) => (value === undefined ? 'nothing' : value === null ? 'null' : Array.isArray(value) ? 'list' : typeof value);

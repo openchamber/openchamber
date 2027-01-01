@@ -883,6 +883,13 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                 account_stop.close()
                 std.tasks.Task.join_ok<()>(move account)
             }
+            let usage_stop = std.sync.Channel.new<u8>(1)
+            defer usage_stop.release()
+            let spending = fork { usage_loop(config,reports,pages,usage_stop) }
+            defer {
+                usage_stop.close()
+                std.tasks.Task.join_ok<()>(move spending)
+            }
             let satellite_stop = std.sync.Channel.new<u8>(1)
             defer satellite_stop.release()
             // A forked lane cannot read the process environment, so it gets the part Git sign-ins use.

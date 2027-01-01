@@ -94,6 +94,7 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                     e.refresh_delay = 500000000
                     pages.with_mutex { mut p =>
                         p.connected = true
+                        if e.retry != 0 { p.usage_events.push(("", "")) }
                         warming_connected(mut p.warming)
                         lead_sleep_connected(mut p.lead_sleep)
                         p.quiet.reset()

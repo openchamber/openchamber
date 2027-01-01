@@ -376,10 +376,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/quota/accounts/usage", 1295, read)?
         b.add_with_plan(http.Method.Get, "/api/quota/extensions", 1296, read)?
         b.add_with_plan(http.Method.Get, "/api/quota/{provider}/limit-resets", 1297, read)?
-        b.add_with_plan(http.Method.Post, "/api/quota/{provider}/limit-reset/use", 1298, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Post, "/api/quota/{provider}/limit-reset/use", 1298, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, "/api/notifications/channels", 194, read)?
         b.add_with_plan(http.Method.Get, "/api/usage-history", 195, read)?
-        b.add_with_plan(http.Method.Post, "/api/usage-history/sync", 1299, read)?
+        b.add_with_plan(http.Method.Post, "/api/usage-history/sync", 1299, write)?
         b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}", 1250, read)?
         b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, .Worker { max_bytes: .Some(4194304) })?
         b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, write)?
@@ -1035,6 +1035,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || repo_route(_meta.route_id) || git_diff_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {
             head.headers.set("cache-control", if _meta.route_id == 100 && status == 200 { "no-cache" } else { "no-store" }) ?? ()
         }
+        if quota_kept(_meta.route_id, status) { head.headers.remove("cache-control") }
         if plugin_config_route(_meta.route_id) { head.headers.set("cache-control", "no-store") ?? () }
         if !forward_proxy(_meta.route_id) && (head.headers.get("content-type") ?? "").starts_with("text/event-stream") {
             head.headers.set("cache-control", "no-cache, no-transform") ?? ()

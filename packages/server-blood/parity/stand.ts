@@ -9,9 +9,13 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { startStub } from './stub.ts';
+import { openWorld } from './world.ts';
 
 process.umask(0o077);
-const [statePath, checkout, ...rest] = process.argv.slice(2);
+const [statePath, checkout, ...given] = process.argv.slice(2);
+// With --world every public host leads to world.mjs on this machine.
+const rest = given.filter((item) => !item.startsWith('--'));
+const outside = given.includes('--world') ? await openWorld(2 + rest.length) : null;
 if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [name=server ...]');
 const here = import.meta.dir;
 const old = realpathSync(checkout);
@@ -24,7 +28,7 @@ const freePort = () => new Promise<number>((done) => {
     probe.close(() => done(typeof address === 'object' && address ? address.port : 0));
   });
 });
-export type Server = { name: string; url: string; cookie: string; dir: string; hook: string; stub: string };
+export type Server = { name: string; url: string; cookie: string; dir: string; hook: string; stub: string; world?: string };
 const children: Subprocess[] = [];
 const stubs: ReturnType<typeof startStub>[] = [];
 
@@ -47,6 +51,8 @@ async function start(name: string, binary: string): Promise<Server> {
     // The Blood server takes a running OpenCode only in its Docker mode, so both run in it.
     OPENCHAMBER_DOCKER: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
   };
+  const number = names.indexOf(name);
+  if (outside) env.NODE_EXTRA_CA_CERTS = outside.ca;
   let command: string[];
   if (binary) {
     const libexec = path.dirname(realpathSync(binary));
@@ -71,7 +77,7 @@ async function start(name: string, binary: string): Promise<Server> {
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', old, old, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
-    '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
+    ...(outside ? outside.binds(number) : []), '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
   children.push(child);
@@ -82,7 +88,7 @@ async function start(name: string, binary: string): Promise<Server> {
       headers: { origin: url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }).catch(() => null);
     if (login?.ok) {
       const cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
-      return { name, url, cookie, dir, hook: binary ? '' : `http://127.0.0.1:${hookPort}`, stub: `http://127.0.0.1:${control.port}/${name}` };
+      return { name, url, cookie, dir, hook: binary ? '' : `http://127.0.0.1:${hookPort}`, stub: `http://127.0.0.1:${control.port}/${name}`, ...(outside ? { world: outside.control(number) } : {}) };
     }
     await Bun.sleep(100);
   }
@@ -91,8 +97,12 @@ async function start(name: string, binary: string): Promise<Server> {
 
 // What each server asked OpenCode, for the comparison process.
 const names: string[] = [];
-const control = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
-  const stub = stubs[names.indexOf(new URL(request.url).pathname.slice(1))];
+const control = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+  const [name, verb] = new URL(request.url).pathname.slice(1).split('/');
+  const stub = stubs[names.indexOf(name ?? '')];
+  // PUT sets the answers of a scene, POST .../events sends events to whoever listens.
+  if (stub && request.method === 'PUT') { stub.scene(await request.json()); return new Response(null, { status: 204 }); }
+  if (stub && request.method === 'POST' && verb === 'events') { stub.send(await request.json()); return new Response(null, { status: 204 }); }
   return stub ? Response.json(stub.log.splice(0)) : new Response(null, { status: 404 });
 } });
 const stop = async () => {
@@ -100,6 +110,7 @@ const stop = async () => {
   await Promise.race([Promise.all(children.map((child) => child.exited)), Bun.sleep(8000)]);
   for (const child of children) child.kill('SIGKILL');
   for (const stub of stubs) stub.stop();
+  outside?.stop();
   rmSync(root, { recursive: true, force: true });
   rmSync(statePath, { force: true });
 };

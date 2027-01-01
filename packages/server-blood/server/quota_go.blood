@@ -7,7 +7,7 @@ priv fn go_read(a: ocquota.Adapter, entries: std.json.Value, at: ocquota.At, ask
         let value = row.get("value") ?? .Null
         let attempt = ocquota.Attempt { bound: true, label: field_text(row, "label") }
         let request = QuotaAsk { url: "https://opencode.ai/console/api/go/status", key: field_text(value, "key").trim(),
-            headers: [("Accept", "application/json"), ("User-Agent", "OpenChamber quota provider")] }
+            headers: [("Accept", "application/json"), ("User-Agent", "OpenChamber quota provider")], follow: false }
         if field_text(value, "type") == "oauth" {
             if id != "opencode" { continue }
             let meta = value.get("metadata") ?? .Null
@@ -26,11 +26,12 @@ priv fn go_read(a: ocquota.Adapter, entries: std.json.Value, at: ocquota.At, ask
         if !attempt.expired {
             attempt.reads.push(ask(request).read.clone())
             let usable = ocquota.normalize(a, attempt.grant, attempt.reads, at) is .Success(_)
-            if attempt.grant == .Console && usable {
+            if attempt.grant == .Console {
                 request.url = "https://opencode.ai/console/api/billing/status"
                 attempt.reads.push(ask(request).read.clone())
-            } else if attempt.grant != .Console && !usable {
+            } else if !usable {
                 request.url = "https://opencode.ai/zen/go/v1/usage"
+                request.follow = true
                 request.headers.push(("x-opencode-session", "openchamber-usage"))
                 attempt.reads.push(ask(request).read.clone())
             }

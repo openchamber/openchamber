@@ -1,0 +1,102 @@
+namespace ocquota
+
+priv fn budget_money(v: std.json.Value) -> Option<f64> {
+    if v is .Str(_) { return .None }
+    let n = v.as_f64() ?? return .None
+    if n >= 0.0 && n.is_finite() { .Some(n) } else { .None }
+}
+
+priv fn texts(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_array() { return .None }
+    for i in 0..v.len() { if !(v.at(i) ?? .Null).is_str() { return .None } }
+    .Some(v.clone())
+}
+
+// One budget as the usage page reads it, with the amount left. None for one that does not fit.
+priv fn budget(row: std.json.Value) -> Option<(f64, std.json.Value)> {
+    let limit = budget_money(pick(row, "limit"))?
+    let spent = budget_money(pick(row, "spent"))?
+    let scope_name = pick(row, "scope").as_str()?
+    let per = pick(row, "per").as_str()?
+    let coverage = pick(row, "coverage").as_str()?
+    if scope_name != "each" && scope_name != "combined" || per != "set" && per != "model" || coverage != "all" && coverage != "models" { return .None }
+    let id = pick(row, "id").as_str()?
+    let picked = pick(row, "picked").as_bool()?
+    let shared = pick(row, "shared").as_bool()?
+    let resets = pick(row, "resetsAt")
+    if resets is .Str(_) { return .None }
+    let _ = resets.as_f64()?
+    let vendors = texts(pick(row, "vendors"))?
+    let listed = pick(row, "models")
+    if !listed.is_array() { return .None }
+    let models: Vec<std.json.Value> = []
+    for i in 0..listed.len() {
+        let name = pick(listed.at(i) ?? .Null, "name").as_str()?
+        models.push(.Str(name.clone()))
+    }
+    let price = std.json.Value.Null
+    if row.get_view("inputPriceAtLeast") is .Some(value) {
+        let _ = budget_money(value)?
+        price = pick(row, "inputPriceAtLeast")
+    }
+    let kind = if coverage == "all" { "all" } else if vendors.len() > 0 { "vendors" } else if !price.is_null() { "price" }
+        else if picked { "models" } else { "each" }
+    let out = std.json.object()
+    out.push("id", .Str(id.clone()))
+    out.push("limit", numeric(.Some(limit)))
+    out.push("spent", numeric(.Some(spent)))
+    out.push("usedPercent", numeric(.Some(if limit > 0.0 { std.num.min(100.0, spent / limit * 100.0) } else { 100.0 })))
+    out.push("reached", .Bool(spent >= limit))
+    out.push("resetsAt", resets)
+    out.push("sharing", .Str(if scope_name == "each" { "you" } else if shared { "everyone" } else { "group" }))
+    out.push("perModel", .Bool(per == "model"))
+    out.push("kind", .Str(kind))
+    out.push("vendors", vendors)
+    out.push("models", .List { items: models.items })
+    out.push("inputPriceAtLeast", price)
+    .Some((limit - spent, out.finish()))
+}
+
+// The limits OpenCode reports for its Console account, and whether that account has Go.
+priv fn budgets(data: std.json.Value) -> Option<(std.json.Value, bool)> {
+    let workspace = data.get("workspace") ?? return .None
+    if !workspace.is_object() { return .None }
+    let name = workspace.get("name") ?? .Null
+    if workspace.get_view("name").is_some() && !name.is_str() { return .None }
+    let list = data.get("budgets") ?? return .None
+    if !list.is_array() { return .None }
+    let rows: Vec<(f64, std.json.Value)> = []
+    for i in 0..list.len() {
+        let .Some((left, row)) = budget(list.at(i) ?? .Null) else { continue }
+        // The one closest to its limit comes first. Equal ones keep their order.
+        let at = rows.len()
+        while at > 0 && rows[at - 1].0 > left { at -= 1 }
+        rows.insert(at, (left, row)) ?? ()
+    }
+    if rows.is_empty() { return .None }
+    let items: Vec<std.json.Value> = []
+    for (_, row) in rows { items.push(row.clone()) }
+    let out = std.json.object()
+    out.push("workspace", name)
+    out.push("budgets", .List { items: items.items })
+    .Some((out.finish(), data.get_view("go").is_some()))
+}
+
+/// Adds the Console budgets to OpenCode Go usage. They are shown alone when the account has no Go plan.
+pub fn with_budgets(answer: Response, data: std.json.Value) -> Response {
+    let .Some((shown_budgets, subscribed)) = budgets(data) else { return answer.clone() }
+    if answer is .Success(sample) {
+        let more = sample.clone()
+        more.budgets = .Some(shown_budgets)
+        return .Success(more)
+    }
+    if subscribed { return answer.clone() }
+    let alone = Sample { windows: std.json.object().finish(), budgets: .Some(shown_budgets) }
+    match answer {
+        .Missing => {},
+        .Failed(reason) => { alone.note = if reason.is_empty() { "Request failed" } else { reason.clone() } },
+        .Timeout => { alone.note = "Request timed out" },
+        _ => { alone.note = "Request failed" },
+    }
+    .Success(alone)
+}

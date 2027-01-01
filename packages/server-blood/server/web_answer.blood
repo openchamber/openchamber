@@ -287,7 +287,8 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775
+    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 ||
+        route == 1298 || route == CREDENTIAL_SAVE || route == GIFT_USE
 }
 
 priv fn web_json_typed(kind: str) -> bool { kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") }
@@ -365,6 +366,8 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
         return .None
     }
     let bytes = req.body_bytes()
+    // These three had their own limit.
+    if bytes.len > 16384 && (req.route_id == 1298 || req.route_id == CREDENTIAL_SAVE || req.route_id == GIFT_USE) { return .Some(web_broken(413)) }
     if bytes.len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
         req.body_span.off += 3
         req.body_span.len -= 3
