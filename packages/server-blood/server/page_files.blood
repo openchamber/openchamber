@@ -35,7 +35,7 @@ priv fn page_hex(id: str) -> bool {
 }
 
 priv fn page_link(text: str) -> bool {
-    let at = text.find(":") catch { _ => return false }
+    let at = text.find(":") ?? return false
     at > 0 && text.len() > at + 1 && !text.contains(" ") && (text.starts_with("https://") || text.starts_with("http://") || !text[at..text.len()].starts_with("://"))
 }
 

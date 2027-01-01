@@ -128,10 +128,9 @@ priv fn environment_adopt(config: Access, pages: std.sync.Shared<std.sync.Mutex<
     defer dir.close_quiet()
     for _ in 0..8 {
         let raw = result_raw(dir, ENVIRONMENT_FILE) ?? return "environment.json is unreadable"
-        let file = occapabilities.environment_file(raw) catch { _ => return "environment.json is unreadable" }
-        let moved = file.adopt(source, target) catch {
-            _ => return "The joined project variables exceed the limits; they stay under the old project until there is room",
-        }
+        let file = occapabilities.environment_file(raw) ?? return "environment.json is unreadable"
+        let moved = file.adopt(source, target) ??
+            return "The joined project variables exceed the limits; they stay under the old project until there is room"
         if !moved { return "" }
         if checkpoint(dir, config, ENVIRONMENT_FILE, raw, file.text() ?? return "environment.json cannot be saved") {
             environment_forget(pages)
@@ -218,10 +217,13 @@ priv fn identity_used(folders: Vec<str>, except: u64, folder: str) -> bool {
 priv fn identities_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, rows: std.json.Value)
     needs { ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let file = "${config.profile.path}/project-identities.json"
-    let raw = std.sys.Fs.read_text(file) catch {
-        std.sys.IoError { kind: .NotFound, .. } => "",
-        std.Malformed { .. } => "{",
-        _ => return,
+    let saved = std.sys.Fs.exists(file) ?? return
+    let raw = ""
+    if saved {
+        raw = std.sys.Fs.read_text(file) catch {
+            std.Malformed { .. } => "{",
+            std.sys.IoError { .. } => return,
+        }
     }
     let records: Vec<ocknowledge.IdentityRecord> = []
     if ocknowledge.registry_read(raw) is .Some(found) { records = found } else {
