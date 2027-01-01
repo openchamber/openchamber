@@ -101,7 +101,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@remixicon/react": "4.9.0",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "autoprefixer": "10.7.1",
     "concurrently": "10.1.0",
     "cross-env": "10.1.0",
@@ -114,6 +114,6 @@
     "tw-animate-css": "1.5.0",
     "typescript": "7.1.2",
     "unified": "11.0.5",
-    "vite": "8.4.4"
+    "vite": "8.4.6"
   }
 }
