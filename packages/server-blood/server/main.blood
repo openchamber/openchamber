@@ -166,6 +166,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             // A wait can read a pull request with the account gh or glab is signed in to.
             let agent_env = so_cli_env()
             let tree_env = tree_host_env()
+            let lead_reviews = fork { lead_review_loop(config,pages,queue,links,share_stop) }
             let duplex = fork {
                 provide { std.sys.Env.Fixed(agent_env.clone()) } { duplex_loop(config,children,pages,queue,agent_quota,answers,reg) }
             }
@@ -394,6 +395,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move shares)
                 std.tasks.Task.join_ok<()>(move relays)
                 std.tasks.Task.join_ok<()>(move dreams)
+                std.tasks.Task.join_ok<()>(move lead_reviews)
                 std.tasks.Task.join_ok<()>(move monitoring)
                 uploads.close()
                 std.tasks.Task.join_ok<()>(move lanes)

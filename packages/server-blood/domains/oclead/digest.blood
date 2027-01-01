@@ -91,6 +91,26 @@ priv fn validate_links(db: ocorchestrator.Db, owner: str, lead: std.json.Value, 
     ok(.Null)
 }
 
+priv fn merged_track(old: std.json.Value, change: std.json.Value, at: u64) -> std.json.Value {
+    let record = std.json.object()
+    record.push("id",field(change,"id"))
+    for key in ["title","line","goal"] {
+        let value = change.get(key) ?? field(old,key)
+        if !value.is_null() { record.push(key,value) }
+    }
+    for key in ["results","assignmentIds","reportIds","sessionIds","poolIds"] {
+        let combined = strings(field(old,key))
+        for item in [old.clone(),change.clone()] {
+            if key == "sessionIds" && text(item,"sessionId") != "" && !combined.contains(text(item,"sessionId")) { combined.push(text(item,"sessionId")) }
+            for value in strings(field(item,key)) { if !combined.contains(value) { combined.push(value.clone()) } }
+        }
+        record.push(key,parsed(std.json.encode(combined)))
+    }
+    record.push("updatedAt",number(at))
+    record.push("closedAt",if flag(change,"close") { number(at) } else { .Null })
+    record.finish()
+}
+
 priv fn store_tracks(db: ocorchestrator.Db, s: Scope, previous: std.json.Value, changeset: Vec<std.json.Value>) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
     for change in changeset {
         let id = text(change,"id")
@@ -100,23 +120,8 @@ priv fn store_tracks(db: ocorchestrator.Db, s: Scope, previous: std.json.Value, 
         else {
             for item in rows(field(previous,"tracks")) { if text(item,"id") == id { old = item.clone() } }
         }
-        let record = std.json.object()
-        record.push("id",.Str(id.clone()))
-        for key in ["title","line","goal"] {
-            let value = change.get(key) ?? field(old,key)
-            if !value.is_null() { record.push(key,value) }
-        }
-        for key in ["results","assignmentIds","reportIds","sessionIds","poolIds"] {
-            let combined = strings(field(old,key))
-            for item in [old.clone(),change.clone()] {
-                if key == "sessionIds" && text(item,"sessionId") != "" && !combined.contains(text(item,"sessionId")) { combined.push(text(item,"sessionId")) }
-                for value in strings(field(item,key)) { if !combined.contains(value) { combined.push(value.clone()) } }
-            }
-            record.push(key,parsed(std.json.encode(combined)))
-        }
-        record.push("updatedAt",number(s.now))
-        record.push("closedAt",if flag(change,"close") { number(s.now) } else { .Null })
-        db.run("INSERT INTO lead_directions VALUES(?,?,?) ON CONFLICT(owner,id) DO UPDATE SET body=excluded.body WHERE json_extract(lead_directions.body,'$.updatedAt')<=json_extract(excluded.body,'$.updatedAt')",[.Text(s.session.clone()),.Text(id),.Text(record.finish().encode())])?
+        let record = merged_track(old,change,s.now)
+        db.run("INSERT INTO lead_directions VALUES(?,?,?) ON CONFLICT(owner,id) DO UPDATE SET body=excluded.body WHERE json_extract(lead_directions.body,'$.updatedAt')<=json_extract(excluded.body,'$.updatedAt')",[.Text(s.session.clone()),.Text(id),.Text(record.encode())])?
     }
 }
 

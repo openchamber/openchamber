@@ -4,7 +4,7 @@
 //   bun chat/run.ts record <old checkout> <cases.jsonl>      writes what the old server did
 //   bun chat/run.ts check  <old checkout> <cases.jsonl> <server binary>
 // --report <file.md> writes a row per address of the group.
-// Options: --only <regexp>, --jobs <n>, --out <file with every difference>, --accepted <file>
+// Options: --only <regexp>, --jobs <n>, --out <file with every difference>, --accepted <file>, --seen <file for what the checked server did>
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
@@ -21,6 +21,8 @@ const jobs = Number(option('jobs') ?? 6);
 const out = option('out');
 const acceptedPath = option('accepted');
 const reportPath = option('report');
+const seenPath = option('seen');
+const seen: Transcript[] = [];
 const [mode = '', old = '', casesPath = '', binary = ''] = args;
 if (!['twice', 'record', 'check'].includes(mode) || !old || (mode !== 'twice' && !casesPath) || (mode === 'check' && !binary)) throw new Error('Usage: see the head of chat/run.ts');
 
@@ -121,6 +123,7 @@ await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async (_
       played += 1;
       if (mode === 'record') { recorded.set(scene.id, first); continue; }
       const second = await play(scene, old, mode === 'check' ? binary : '', outside);
+      if (seenPath) seen.push(second);
       const mine = accepted.get(scene.id) ?? [];
       const found = compare(first, second);
       for (const item of found) if (!mine.includes(item)) wrong.push(`${scene.id}\t${item}`);
@@ -141,6 +144,7 @@ if (reportPath) {
   });
   writeFileSync(reportPath, `| Address | Requests | Scenes | Callers | Differences | Accepted |\n|---|---:|---:|---|---:|---:|\n${body.join('\n')}\n`);
 }
+if (seenPath) writeFileSync(seenPath, seen.map((item) => `${JSON.stringify(item)}\n`).join(''));
 if (out) writeFileSync(out, `${wrong.join('\n')}\n`);
 for (const line of wrong.slice(0, 80)) console.log(line.slice(0, 700));
 if (wrong.length > 80) console.log(`… ${wrong.length - 80} more${out ? ` in ${out}` : ', use --out'}`);

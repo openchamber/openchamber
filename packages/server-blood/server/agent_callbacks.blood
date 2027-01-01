@@ -41,8 +41,7 @@ priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config
     }
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     if meta.route_id == AGENT_PERMISSION { return permission_evaluate(body, config, pages) }
-    // Reviews of a lead's work run over the private channel, so none waits here.
-    if meta.route_id == AGENT_REVIEW { return web_send_status(403) }
+    if meta.route_id == AGENT_REVIEW { return review_answer(body, config, pages) }
     let session = service_text(body, "sessionID")
     if meta.route_id == AGENT_CONTEXT {
         let line: Option<str> = if session.is_empty() { .None } else { context_line(config, session) }

@@ -132,6 +132,8 @@ export class Names {
       .replace(/queued-\d{13}-[a-z0-9]+/g, (all) => this.name('queued', all))
       .replace(/attachment-(\d{13}|queued|<queued)[-a-z0-9 >]*/g, (all) => this.name('attachment', all))
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
+      // A name for files of a worker, made of the secret of its turn.
+      .replace(/\boc-squad-[0-9a-f]{32}/g, 'oc-squad-<secret>')
       .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
       // A start of a process, written down with the boot of this computer.
       .replace(/\blinux:[0-9a-f-]{36}:\d+/g, '<process>')
