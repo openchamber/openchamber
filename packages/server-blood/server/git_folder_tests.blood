@@ -19,6 +19,33 @@ test "an installed launch opens Git without a setting, and a launcher can still 
     }
 }
 
+test "the Git credential helper is answered on this machine alone" {
+    let config = Access { port: 4321, token: "", root: "/a", upstream: 0 }
+    for (bound, peer, answered) in [("", "127.0.0.1", true), ("", "192.168.1.5", false), ("", "", false), ("0.0.0.0", "192.168.1.5", false),
+        ("192.168.1.5", "192.168.1.5", true), ("192.168.1.5", "127.0.0.1", true), ("192.168.1.5", "192.168.1.6", false)] {
+        config.foreground_host = bound.clone()
+        if helper_peer(config, peer) != answered { std.test.fail_msg("$bound $peer") }
+    }
+    config.foreground_host = "192.168.1.5"
+    assert helper_host(config) == "192.168.1.5"
+    config.foreground_host = "0.0.0.0"
+    assert helper_host(config) == "127.0.0.1"
+}
+
+test "a server open to the network still answers Git's helper and its own plugins, and no other bare token" {
+    let config = Access { port: 4321, token: "owner", root: "/a", upstream: 0, foreground_host: "0.0.0.0", ui_password: "synthetic",
+        limit_token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+    provide { std.sys.MemFs } {
+        let asked: Vec<(str, u32, bool)> = [("any", 404, true), ("any", 235, false), ("owner", 235, false), (config.limit_token.clone(), 826, true)]
+        for (token, route, passes) in asked {
+            let fields = http.ClientHeaders.new()
+            fields.set("host", "127.0.0.1:4321")?
+            fields.set("authorization", "Bearer $token")?
+            if local(fields, config, route, "/api/x") != passes { std.test.fail_msg("$token $route") }
+        }
+    }
+}
+
 priv layer GitFolderApp(config: Access, session: BrowserSession, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
     needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Random,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.os.Libc, std.sys.Clock } {
@@ -26,6 +53,7 @@ priv layer GitFolderApp(config: Access, session: BrowserSession, pages: std.sync
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/api/git/status", 4)?
         b.add(http.Method.Post, "/api/git/stage", 235)?
+        b.add(http.Method.Post, "/api/git/unstage", 236)?
         b.add(http.Method.Post, "/api/git/commit", 239)?
         b.add(http.Method.Post, "/api/git/unstage", 236)?
         b.add(http.Method.Post, "/api/git/branches", 240)?
@@ -76,6 +104,8 @@ for name in launch second closed; do
     git -C $name commit -q --allow-empty -m first
     echo change > $name/file
 done
+git init -q -b main "$HOME/chat"
+echo change > "$HOME/chat/file"
 ln -s ../closed launch/link"#]
         let _ = std.sys.Process.run(cmd)?
         config.profile = private_directory(path)
@@ -125,7 +155,8 @@ ln -s ../closed launch/link"#]
             assert http.call_req(git_ask("branches", config.root, r#"{"name":"next"}"#).header("sec-fetch-site", "same-origin").header("cookie", "owner=session")).status == 200
 
             // Git group routes use any folder the caller names, without a confirmed project.
-            for folder in ["$projects/closed", stranger.clone()] {
+            // One of them lies inside the profile, as a chat without a project does.
+            for folder in ["$projects/closed", stranger.clone(), "$path/chat"] {
                 let staged = http.call_req(git_ask("stage", folder, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session"))
                 if staged.status != 200 { std.test.fail_msg("$folder ${staged.status}") }
                 let cleared = http.call_req(git_ask("unstage", folder, r#"{"path":"file"}"#).header("sec-fetch-site", "same-origin").header("cookie", "owner=session"))

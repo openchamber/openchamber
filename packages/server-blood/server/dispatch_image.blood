@@ -30,13 +30,11 @@ priv fn dispatch_local(config: Access, call: occaller.Call, session_http: bool =
         .Agent => ocdispatch.Caller.Plugin,
         .Human(_) => .Human,
         .Cli(_) => .Cli,
-        // peer_create admitted this pairing and supplies the gate.
-        .Hub(_) if !settings.is_null() && call.action == "session.create" => .Cli,
         _ => return denied,
     }
     // A worker can report while reconciliation owns the profile. Wait only
     // before admission: neither a metadata write nor a fork can be replayed.
-    let owner = if caller == .Plugin || call.caller is .Hub(_) { work_owner(config) ?? return unavailable }
+    let owner = if caller == .Plugin { work_owner(config) ?? return unavailable }
         else { result_owner(config) ?? return unavailable }
     defer release_results(move owner)
     let target = field_text(call.input, "sessionId").trim()
@@ -138,11 +136,11 @@ priv fn dispatch_local(config: Access, call: occaller.Call, session_http: bool =
     if control {
         if caller != .Cli || !call.session.is_empty() || forked || own || lead || session_http { return denied }
         if create && (dispatched || options) {
-            let picked = if call.caller is .Hub(_) { peer_selection(config,settings,args) } else { control_selection(config,settings,args,.Null) }
+            let picked = control_selection(config,settings,args,.Null)
             match picked {
                 .Ok(selected) => {
-                    if !selected.model.is_empty() || call.caller is .Hub(_) {
-                        if !dispatched && !selected.model.is_empty() { initial = control_model(selected) }
+                    if !selected.model.is_empty() {
+                        if !dispatched { initial = control_model(selected) }
                         choice = .Some(selected.clone())
                     }
                 },
@@ -245,7 +243,7 @@ priv fn dispatch_local(config: Access, call: occaller.Call, session_http: bool =
                 receipt.push("goalEnabled",.Bool(true))
                 if budget is .Some(n) { receipt.push("goalTokenBudget",std.json.Value.from_u64(n)) }
             }
-            let ready = if call.caller is .Hub(_) { peer_prepare(config,target,selected,scope.owner) } else { control_prepare_prompt(config,target,selected,scope.owner) }
+            let ready = control_prepare_prompt(config,target,selected,scope.owner)
             if !ready {
                 if goal { return goal_partial(target,config.root) }
                 if !create { let _ = control_fence(owner,config,fence,false) }

@@ -2,7 +2,7 @@ namespace server
 
 test "a chat moved into a worktree keeps its events, a foreign checkout stays out" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, std.sys.Host, std.os.Libc, ocrepo.Native } {
+    provide { tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc, ocrepo.Native } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
         provide { std.sys.Env.Fixed(move env) } {
@@ -121,7 +121,7 @@ priv fn event_names(raw: str) -> str {
 // Each call is a server after a restart that knows only the rows Core listed. Core answers `late` after the
 // events have come. With `closed` the person revokes every folder grant before those events.
 priv fn after_restart(config: Access, tree: str, rows: Vec<(str, str)>, blocks: Vec<str>, late: Vec<(str, str)>, closed: Vec<str>) -> MoveSeen
-    needs { ocrepo.Native, std.sys.Host, std.os.Libc, tls.Tls } {
+    needs { ocrepo.Native, http.SseHub, std.sys.Host, std.os.Libc, tls.Tls } {
     let failed = MoveSeen { all: "no server" }
     let core = http.ClientReactorCore.open(http.ClientReactorConfig.default()) ?? return failed
     let events = new_events(move core, "restart-test", config.root)
@@ -187,7 +187,7 @@ priv fn titled_event(name: str, id: str, folder: str) -> str {
 
 test "after a restart a move back reaches the open chat once and in order" {
     if !(std.os.target() is .Linux) { return }
-    provide { ocrepo.Native, tls.Unaudited, std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
         move_bench() { b =>
             let config = b.config
             let root = config.root.clone()
@@ -221,7 +221,7 @@ test "after a restart a move back reaches the open chat once and in order" {
 
 test "a worktree of a second open project gets its events until the project is closed" {
     if !(std.os.target() is .Linux) { return }
-    provide { ocrepo.Native, tls.Unaudited, std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
         move_bench() { b =>
             let config = b.config
             let none: Vec<(str, str)> = []
@@ -248,7 +248,7 @@ test "a worktree of a second open project gets its events until the project is c
 
 test "a chat outside the worktrees of open projects stays silent, before and after its move" {
     if !(std.os.target() is .Linux) { return }
-    provide { ocrepo.Native, tls.Unaudited, std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
         move_bench() { b =>
             let config = b.config
             let root = config.root.clone()
@@ -286,7 +286,7 @@ priv fn door(path: str, key: str) -> u16 needs { http.App } {
     http.call_req(req).status
 }
 
-test "event sockets open for the owner alone, not for a stranger or a paired machine" {
+test "event sockets open for the owner and a paired machine, not for a stranger" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let config = file_fixture("event-sockets")?
         defer cleanup_fixture(config.clone())
@@ -302,7 +302,8 @@ test "event sockets open for the owner alone, not for a stranger or a paired mac
         provide { EventDoor(config) } {
             for path in ["/api/event/ws", "/api/global/event/ws"] {
                 assert door(path, TEST_TOKEN) == 200
-                for key in ["", "wrong", hub.clone()] {
+                assert door(path, hub) == 200
+                for key in ["", "wrong"] {
                     let status = door(path, key)
                     assert status == 401 || status == 403
                 }

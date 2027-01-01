@@ -53,6 +53,8 @@ priv struct Entry {
     phase: Phase = .Absent
     phase_at: u64 = 0
     last_start: Option<u64> = .None
+    // The turn whose start was already looked up.
+    asked: Option<u64> = .None
 }
 
 pub struct Directory {
@@ -68,7 +70,15 @@ pub struct Directory {
     request_epoch: u64 = 0
     // Other folders of this host whose chats are shown.
     others: Vec<str> = []
+    // Chats of any folder of this computer count.
+    any: bool = false
+    // Sessions whose turn just ended. See cooled.
+    cooling: Vec<str> = []
+    // Sessions found running without a known start. See missing_starts.
+    unknown: Vec<str> = []
 }
+
+pub fn Directory.open(mut d: Directory) { d.any = true }
 
 pub fn Directory.folders(mut d: Directory, directories: Vec<str>) { d.others = directories.clone() }
 
@@ -109,6 +119,28 @@ pub fn Directory.missing_start(owner: Directory, id: str) -> Option<StartRead> {
     let .Some(entry) = owner.entries.get_view(id) else { return .None }
     if entry.status is .Idle || entry.started.is_some() { return .None }
     .Some(StartRead { stream: owner.stream(), id: id.clone(), turn: entry.turn })
+}
+
+/// The running turns with an unknown start, each once.
+pub fn Directory.missing_starts(mut owner: Directory) -> Vec<StartRead> {
+    let out: Vec<StartRead> = []
+    for id in owner.unknown {
+        let .Some(entry) = owner.entries.lookup(id) else { continue }
+        if entry.status is .Idle || entry.started.is_some() || entry.asked == .Some(entry.turn) { continue }
+        entry.asked = .Some(entry.turn)
+        out.push(StartRead { stream: owner.stream(), id: id.clone(), turn: entry.turn })
+        owner.entries.insert(id.clone(), move entry)
+    }
+    owner.unknown = []
+    out
+}
+
+pub fn Directory.seeks_starts(owner: Directory) -> bool { !owner.unknown.is_empty() }
+
+pub fn Directory.seek_start(mut owner: Directory, id: str) {
+    let .Some(entry) = owner.entries.get_view(id) else { return }
+    if entry.status is .Idle || entry.started.is_some() || entry.asked == .Some(entry.turn) || owner.unknown.contains(id) { return }
+    owner.unknown.push(id.clone())
 }
 
 pub fn Directory.restore_start(mut owner: Directory, read: StartRead, at: u64) -> bool {

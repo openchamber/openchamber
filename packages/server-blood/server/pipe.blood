@@ -14,6 +14,7 @@ priv struct BrowserPipe {
 
 priv struct Pages {
     priv render_port: u16 = 0,
+    priv modes: ModeWork = ModeWork {},
     // The Core whose agents have openchamber_secret now.
     priv secret_port: u16 = 0,
     // Where each open connection came from, see secret_channel.blood.
@@ -34,6 +35,14 @@ priv struct Pages {
     // New worktrees still waiting for their files, and the folders being set up.
     priv tree_jobs: Vec<TreeJob> = [],
     priv tree_busy: Vec<str> = [],
+    // Worktrees a chat waits to move into while their setup commands run, by what was asked.
+    priv trees_waiting: Map<str,str> = Map.new(),
+    // Chats whose turn ended since another computer's results were looked at.
+    priv remote_ended: Set<str> = Set.new(),
+    // Chats that got a new name. Their worktree may be called after them.
+    priv chat_renames: Vec<str> = [],
+    // Chats whose model is Auto, whoever chose it: the person, the queue.
+    priv autos: Set<str> = Set.new(),
     // Failed checkouts looked at lately: the failure, and when to look again.
     priv tree_checked: Map<str,(u64, u64)> = Map.new(),
     // Network operations that run with the person's own Git, see net_run.blood.
@@ -60,7 +69,8 @@ priv struct Pages {
     priv linear_events: Vec<str> = [],
     priv card_job: Option<CardJob> = .None,
     priv cards_changed: bool = false,
-    priv usage_moves: u64 = 0,
+    // What a chat did that may have cost something, with its session. An empty kind is a new connection.
+    priv usage_events: Vec<(str, str)> = [],
     priv limits: Limits = Limits {},
     priv environment: EnvironmentRuns = EnvironmentRuns {},
     priv browser_commands: BrowserCommands = BrowserCommands {},
@@ -93,6 +103,14 @@ priv struct Pages {
     priv goal_busy: bool = false,
     // Unlike review events these also go to /api/openchamber/events.
     priv routing_events: Vec<str> = [],
+    priv safety_seen: Vec<SafetySeen> = [],
+    priv page_work: PageWork = PageWork {},
+    // For the global stream alone.
+    priv socket_events: Vec<str> = [],
+    // The same for events of one folder: the folder and the event.
+    priv folder_events: Vec<(str, str)> = [],
+    // Status changes learned outside the event stream.
+    priv live_notices: Vec<str> = [],
     priv preview: PreviewState = PreviewState {},
     priv indexing: SearchInbox = SearchInbox {},
     priv warming: Warming = Warming {},
@@ -150,15 +168,26 @@ priv fn pages_new(root: str = "") -> Pages {
         buffers: ocproxy.Buffers.new(), heads: Map.new(), deliveries: Map.new(), ready: Map.new() }
 }
 
-priv fn compact_mark(req: http.Request, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Clock } {
+// Whether the chat was read is asked before the compaction moves its idle time.
+priv fn compact_mark(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { http.Client, std.sys.Fs, std.sys.Clock } {
     let session = req.param(0) ?? ""
+    let held = pages.with_mutex { mut p =>
+        p.compacting.insert(meta.conn_id.raw(), session.clone())
+        p.quiet.begin(session)
+    }
+    let .Some(read) = held else { return }
+    let reply = if work_id(session) { turn_fetch(opencode_here(config, pages), session) } else { Option<http.ClientResponse>.None }
+    let row: std.json.Value = .Null
+    if reply is .Some(answer) && answer.status == 200 {
+        let doc = std.json.Value.parse_bytes(answer.body) ?? .Null
+        row = doc.get("data") ?? .Null
+    }
     let now = std.sys.Clock.now() / 1000000
     pages.with_mutex { mut p =>
-        if p.quiet.begin(session) is .Some(read) {
-            // Without the unread store, never synthesize a viewed baseline.
-            let _ = p.quiet.mark(move read, .None, now)
-        }
-        p.compacting.insert(meta.conn_id.raw(), session.clone())
+        let since = p.baseline.get(machine_time()).since
+        let times: Option<occompact.Times> = if row.is_object() { .Some(sleep_times(row, since)) } else { .None }
+        let _ = p.quiet.mark(move read, times, now)
     }
 }
 
@@ -251,12 +280,14 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
             }
             let page = !head_only && has_body && status >= 200 && status < 300 &&
                 kind.split(";")[0].trim().eq_ignore_ascii_case("application/json")
+            if head_only && p.buffers.has(id) { headers.set("content-type", "application/json; charset=utf-8") ?? () }
             if !page || !p.buffers.has(id) { p.pass_on(id) }
             if p.buffers.has(id) {
                 for key in ["etag", "content-length", "content-encoding", "last-modified", "content-md5", "digest"] {
                     headers.remove(key)
                 }
                 headers.set("cache-control", "no-store") ?? ()
+                headers.set("content-type", "application/json; charset=utf-8") ?? ()
                 p.heads.insert(id, .OpenedHead { conn, meta, status, headers, head_only, minor, has_body })
             } else {
                 // Its body goes out as it is. Left here, the buffer would answer a second time.
@@ -305,7 +336,8 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
                 }
             }
             if ok && p.active.remove(id) is .Some(read) {
-                let (projected, _) = filter_active(mut p.buffers, mut p.quiet, mut p.activity, read, id, now)
+                let (projected, _, adopted) = filter_active(mut p.buffers, mut p.quiet, mut p.activity, read, id, now)
+                for event in adopted { p.live_notices.push(event.clone()) }
                 ok = projected
             }
             if ok && p.heads.remove(id) is .Some(head) {
@@ -448,7 +480,7 @@ priv layer Projected(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Acce
 }
 
 priv fn filter_active(mut buffers: ocproxy.Buffers, mut quiet: occompact.Quiet, mut activity: ocsync.Directory,
-    read: ocsync.Read, id: u64, now: u64) -> (bool, bool) needs { std.sys.Clock } {
+    read: ocsync.Read, id: u64, now: u64) -> (bool, bool, Vec<str>) needs { std.sys.Clock } {
     let snapshot: Option<Vec<str>> = .None
     let ok = buffers.transform(id) { raw =>
         let body = std.json.Value.parse(raw) ?? return .None
@@ -462,6 +494,8 @@ priv fn filter_active(mut buffers: ocproxy.Buffers, mut quiet: occompact.Quiet, 
         .Some(std.json.encode(visible))
     }
     if !ok { snapshot = .None }
-    let committed = activity.finish_at(read, snapshot, (std.sys.Clock.wall().ns / 1000000).to_u64())
-    (ok, committed.is_some())
+    let wall = machine_time()
+    let committed = activity.finish_at(read, snapshot, wall)
+    let notices = if committed is .Some(changes) { activity.adopted(changes, wall) } else { [] }
+    (ok, committed.is_some(), move notices)
 }

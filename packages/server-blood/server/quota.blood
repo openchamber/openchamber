@@ -1,13 +1,16 @@
 namespace server
 
 priv fn quota_entries(config: Access) -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc } {
-    let bytes: u64 = 0
-    if call_page(config, "/api/credential", mut bytes) is .Some(doc) {
-        // This launcher passes no provider keys and has no guest grants.
-        // Neither the host environment nor a client's headers are a source.
-        return doc.get("data") ?? .Null
-    }
-    .Null
+    // This launcher passes no provider keys and has no guest grants.
+    // Neither the host environment nor a client's headers are a source.
+    if config.upstream == 0 || !valid_profile(config) || refusal(config, config.root, false).is_some() { return .Null }
+    let req = signed_request(config, "/api/credential", .None) ?? return .Null
+    let response = opencode_execute(req.with_timeout(http.ClientTimeout { total_ms: 2500 }).with_max_response_bytes(16777216)) ?? return .Null
+    // A text instead of a list says why there is none, in the words of OpenCode's client.
+    if response.status != 200 { return .Str("UnexpectedStatus: ${response.status}") }
+    let doc = std.json.Value.parse_bytes(response.body) ?? return .Null
+    let rows = doc.get("data") ?? return .Null
+    if rows.is_array() { rows } else { .Null }
 }
 
 priv fn control_usage(call: occaller.Call, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
@@ -30,11 +33,11 @@ priv fn quota_guard(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     if meta.cancelled || std.tasks.scope_cancelled() || !call_live(pages, meta) { return .Some(problem(401, "Unauthorized")) }
     if !valid_profile(config) || config.upstream == 0 { return .Some(problem(503, "OpenCode unavailable")) }
     if refusal(config, config.root, false) is .Some(answer) { return .Some(move answer) }
-    let denied = json(403, r#"{"code":"enterprise_mode","error":"Usage is not available on this server"}"#)
-    let .Some(env) = config.policy else { return .Some(move denied) }
-    let policy = env.policy()
-    if policy.enterpriseMode || policy.policyError.is_some() { return .Some(move denied) }
     if !direct {
+        let denied = json(403, r#"{"code":"enterprise_mode","error":"Usage is not available on this server"}"#)
+        let .Some(env) = config.policy else { return .Some(move denied) }
+        let policy = env.policy()
+        if policy.enterpriseMode || policy.policyError.is_some() { return .Some(move denied) }
         let snap = reader.with { mut state =>
             state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
         }

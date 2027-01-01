@@ -181,12 +181,20 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                     if who == "hub" && i == open.len() + 7 { continue }
                     // A hub may read release notes; a request without version gets the handler's 400.
                     if who == "hub" && i == 8 { continue }
+                    // The old server opens its Git addresses to a paired hub as to any other device.
+                    if who == "hub" && ((i >= 10 && i <= 13) || (i >= 16 && i < open.len())) { continue }
                     if status == 401 || status == 403 { continue }
                     leaks += 1
                     std.sys.Stdio.eprintln("refusal $i $who answered $status")
                 }
             }
             assert leaks == 0
+            // Git's own helper signs in with a secret. Without it nobody is answered, not even the owner.
+            for auth in ["", "owner", phone.clone(), peer.clone()] {
+                let asked = http.TestReq.post("/api/git/repository-credential").body_json(r#"{"operation":"get"}"#)
+                let answer = app.call(control_as(asked, auth))
+                if answer.status < 400 || std.text.from_utf8_lossy(answer.body).contains("password") { std.test.fail_msg("credential ${answer.status}") }
+            }
             let foreign = "/api/project-context/"
             std.enc.push_percent(mut foreign, ocknowledge.project_id("/another"), .Component)
             told(app.call(control_as(http.TestReq.get(foreign), phone)), 403, "Project not authorized")

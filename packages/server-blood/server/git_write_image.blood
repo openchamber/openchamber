@@ -372,8 +372,7 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
                 }
                 if !answer_unique(data) || selected != config.root { return problem(403, "Worktree not authorized") }
                 // Only contributor_create derives the remote from a verified PR.
-                let browser = config.git_store && scm_browser_reader(req,meta,config,pages)
-                if !browser { return problem(403, "Worktree not authorized") }
+                if !config.git_store { return problem(403, "Worktree not authorized") }
             }
         }
         if config.managed && (meta.route_id == 285 || meta.route_id == 286) &&

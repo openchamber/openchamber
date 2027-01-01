@@ -9,6 +9,9 @@ priv const WEB_CORS_HEADERS: str = "Content-Type,Authorization,Accept,X-Requeste
 priv const WEB_SQUEEZE_FROM: u64 = 1024
 // Big bodies are compressed on a worker thread, not on the thread that reads sockets.
 priv const WEB_INLINE_GZIP: u64 = 262144
+// What a group address takes from the wire. web_limit then refuses in the old
+// words; past this the connection itself refuses.
+priv const WEB_WIRE: u64 = 52428800
 
 priv struct WebRules {
     frames: str = "",
@@ -206,7 +209,7 @@ priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> ht
             body: .Text(r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#) }
     }
     let removed = res.header("x-oc-account-removed").is_some()
-    let out = if web_sign_in_json_route(ask.route) || ask.accept.contains("application/json") {
+    let out = if web_sign_in_json_route(ask.route) || ask.accept.contains("application/json") || ask.path == "/api/notifications/emit" {
         http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
             body: .Text(r#"{"error":"UI authentication required","locked":true}"#) }
     } else { http.Response.text(401, "Authentication required").with_content_type("text/plain; charset=utf-8") }
@@ -268,11 +271,11 @@ priv fn web_uncached(route: u32) -> bool {
 priv fn web_private(path: str) -> bool {
     for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
         "/api/fs/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
-        "/api/config/themes/", "/api/provider/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/push/", "/api/preview/",
-        "/api/openchamber/sessions/", "/api/secrets"] {
-        if path.starts_with(prefix) { return true }
+        "/api/config/themes/", "/api/provider/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/preview/",
+        "/api/secrets"] {
+        if path.starts_with(prefix) { return path != "/api/openchamber/node/agent-action" }
     }
-    path == "/api/openchamber/update-shells" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
+    path == "/api/push/delivery" || path == "/api/openchamber/update-shells" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
 }
 
 priv fn web_vary(mut headers: http.ClientHeaders, name: str) {
@@ -334,7 +337,8 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     }
     // The handshake never passed the middleware that adds these.
     if head.status == 101 { return }
-    if head.status >= 300 && head.headers.get("content-type") == .Some("text/plain") { head.headers.set("content-type", "text/plain; charset=utf-8") ?? () }
+    // OpenCode's own answers keep the type it gave them.
+    if head.status >= 300 && ask.route != 10 && ask.route != 22 && !forward_proxy(ask.route) && !projection_route(ask.route) && head.headers.get("content-type") == .Some("text/plain") { head.headers.set("content-type", "text/plain; charset=utf-8") ?? () }
     head.headers.set("x-robots-tag", "noindex, nofollow") ?? ()
     if !ask.path.starts_with("/api/preview/proxy/") {
         // A handler that set its own value meant it.
@@ -367,7 +371,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     if head.headers.get("x-oc-frame").is_some() { head.headers.remove("cache-control") }
     head.headers.remove("x-oc-frame")
     if web_uncached(ask.route) && head.status >= (if ask.route == 167 || ask.route == 47 || ask.route == 205 { 400 } else { 200 }) && head.status != 201 { head.headers.remove("cache-control") }
-    if head.headers.get("cache-control") == .Some("no-store") && (!web_private(ask.path) || git_public || batch_refused || (rules.open && head.status == 401 && ask.route != 1901 && ask.path.starts_with("/api/"))) { head.headers.remove("cache-control") }
+    if head.headers.get("cache-control") == .Some("no-store") && (!web_private(ask.path) || git_public || batch_refused || (ask.path == "/api/permission-auto-accept" && head.status != 200) || (rules.open && head.status == 401 && ask.route != 1901 && ask.path.starts_with("/api/"))) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) && (ask.path != "/robots.txt" || !ask.read) &&
         (ask.path != "/api/openchamber/realtime-proxy/sse" || (head.status >= 400 && head.status != 404)) { web_vary(mut head.headers, "Accept-Encoding") }
@@ -376,7 +380,8 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 ||
+    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 || agent_callback(route) || chat_json(route) ||
+        (route >= 1541 && route <= 1546) || (route >= 1761 && route <= 1764) || route == 1298 || route == CREDENTIAL_SAVE || route == GIFT_USE ||
         route == 42 || route == 43 || route == 47 || route == 50 || (route >= 202 && route <= 205) || route == 207 || route == 1800 ||
         route == 1806 || route == 1808 || route == 1901 || route == 1908 || route == 1931 || route == 1910 || route == 1929 ||
         route == 221 || route == 222 || route == 223 || route == 227 || (route >= 235 && route <= 248) ||
@@ -385,6 +390,18 @@ priv fn web_json(route: u32) -> bool {
         route == 392 || (route >= 395 && route <= 404) || route == 390 || route == 391 || route == 2709 ||
         route == 270 || route == 271 || route == 272 || route == 274 || route == 275 || route == 277 ||
         route == 279 || route == 280 || route == 282 || route == 283 || route == 284 || route == 285 || route == 286
+}
+
+// Queue, drafts, folders, goals, notes, control and the actions on chats.
+priv fn chat_json(id: u32) -> bool {
+    (id >= 52 && id <= 53) || id == 55 || id == 61 || (id >= 111 && id <= 113) || id == 115 || id == 172 || id == 179 ||
+        id == 182 || id == 183 || (id >= 292 && id <= 294) || id == 296 || (id >= 301 && id <= 308) || id == 1743 || id == 1744
+}
+
+// The same group with its reads. A paired computer may use all of it.
+priv fn chat_group(id: u32) -> bool {
+    chat_json(id) || event_socket(id) || (id >= 51 && id <= 57) || (id >= 70 && id <= 73) || id == 100 || (id >= 110 && id <= 117) ||
+        id == 130 || id == 148 || id == 171 || (id >= 178 && id <= 180) || (id >= 290 && id <= 298) || id == 300
 }
 
 priv fn web_json_typed(kind: str) -> bool { kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") }
@@ -457,6 +474,19 @@ priv fn web_broken(status: u16) -> http.Response {
     web_error_page(status, http.reason(status))
 }
 
+// How much express.json read for an address of the group.
+priv fn web_limit(route: u32) -> u64 {
+    match route {
+        294 => 4096,
+        // These had their own limit.
+        172 | 302 | 1298 | CREDENTIAL_SAVE | GIFT_USE => 16384,
+        292 => 65536,
+        293 => 524288,
+        182 | 183 | 301 | 303 | 304 | 305 | 306 | 307 | 308 | 61 | 1743 | 1744 => 1048576,
+        _ => std.u64.MAX,
+    }
+}
+
 // Gives the handler what express.json would: no byte order mark, every key
 // once. The settings save treats a missing body as {}, the others let their
 // schema refuse it. Broken JSON never reaches a handler.
@@ -471,6 +501,7 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
         return .None
     }
     let bytes = req.body_bytes()
+    if bytes.len > web_limit(req.route_id) { return .Some(web_broken(413)) }
     if bytes.len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
         req.body_span.off += 3
         req.body_span.len -= 3

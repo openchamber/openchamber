@@ -6,6 +6,11 @@ namespace server
 // profile, never from the home or the environment of the server's user.
 priv fn quota_slow(id: u32) -> bool { id == 1825 || id == 1295 || id == 1297 || id == 1298 }
 
+// The old server forbade keeping only the two account lists.
+priv fn quota_kept(id: u32, status: u64) -> bool {
+    id == 193 || id == 1825 || id >= 1296 && id <= 1298 || quota_credential_route(id) || (id == 1294 || id == 1295) && status == 400
+}
+
 priv const QUOTA_BUDGET: u64 = 25000000000
 // How long a read outlives its closed page, so that a reloaded page can join it.
 priv const QUOTA_ALONE: u64 = 1000000000
@@ -22,6 +27,8 @@ priv struct QuotaAsk {
     grpc: bool = false,
     authorize: bool = true,
     ms: u64 = 15000,
+    // Whether a redirect is followed, or ends the read.
+    follow: bool = true,
 }
 
 priv struct QuotaHeard {
@@ -29,6 +36,8 @@ priv struct QuotaHeard {
     bytes: Vec<u8> = [],
     grpc_status: Option<str> = .None,
     retry: str = "",
+    // Where a redirect points.
+    next: str = "",
     // The page is closed and nobody joined, or the login changed. The caller abandons the read.
     dropped: bool = false,
 }
@@ -223,9 +232,22 @@ priv fn balance_finish(mut r: ocquota.Registry, job: ocquota.Request, turn: u64,
     r.finish(job.ticket, response, "", now)
 }
 
+// The budgets of the Console account OpenCode itself uses.
+priv fn quota_limits(config: Access) -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let bytes: u64 = 0
+    let doc = call_page(config, "/api/experimental/usage/limits", mut bytes) ?? return .Null
+    doc.get("data") ?? .Null
+}
+
 priv fn quota_sources(config: Access, id: str, aliases: Vec<str>) -> Option<QuotaSources> needs { http.Client, std.sys.Fs, std.os.Libc } {
-    let entries = quota_entries(config)
+    // These three keep their login here, not in OpenCode.
+    let own = id == "cursor" || id == "exe-dev" || id == "zenmux"
+    let entries = if own { std.json.Value.parse("[]") ?? .Null } else { quota_entries(config) }
     if !entries.is_array() { return .None }
+    // These two once kept a login here. The old server removed it at every read.
+    if (id == "opencode-go" || id == "ollama-cloud") && valid_profile(config) {
+        let _ = try std.sys.Fs.remove("${config.profile.path}/quota/$id.json")
+    }
     let src = QuotaSources { entries }
     let parts: Vec<str> = []
     match id {
@@ -369,15 +391,60 @@ priv fn quota_native(ask: QuotaAsk, ms: u64, proxy: str) -> QuotaHeard needs { F
     let encoded = field_text(reply, "body")
     let bytes: Vec<u8> = if encoded.is_empty() { [] } else { std.enc.base64_decode_vec(encoded, .Standard) ?? return failed }
     let retry = field_text(reply, "retry_after").trim()
+    let next = field_text(reply, "location")
     if ask.grpc {
         let grpc: Option<str> = if reply.get_view("grpc_status").is_some() { .Some(field_text(reply, "grpc_status")) } else { .None }
         return QuotaHeard { read: .Answer { status: status_value.to_u16(), body: "" }, bytes, grpc_status: grpc }
     }
     let body = std.text.from_utf8_slice(bytes) ?? ""
-    QuotaHeard { read: .Answer { status: status_value.to_u16(), body }, retry }
+    QuotaHeard { read: .Answer { status: status_value.to_u16(), body }, retry, next }
 }
 
-priv fn quota_send(ask: QuotaAsk, left: u64, config: Access) -> QuotaHeard
+// What JavaScript's fetch calls itself when a request names no client.
+priv const QUOTA_CLIENT: str = "node"
+
+priv fn quota_site(url: str) -> str {
+    let rest = url.split("/")
+    if rest.len() < 3 { url.clone() } else { "${rest[0]}//${rest[2]}" }
+}
+
+// The address a redirect leads to, or nothing for one this server does not follow.
+priv fn quota_moved(from: str, to: str) -> Option<str> {
+    if to.starts_with("https://") { return .Some(to.clone()) }
+    if to.starts_with("//") { return .Some("https:$to") }
+    if to.starts_with("/") { return .Some("${quota_site(from)}$to") }
+    .None
+}
+
+priv fn quota_send(first: QuotaAsk, left: u64, config: Access) -> QuotaHeard
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let failed = QuotaHeard { read: .Failed }
+    let ask = first.clone()
+    let named = false
+    for (name, _) in ask.headers { if name.eq_ignore_ascii_case("user-agent") { named = true } }
+    if !named && !ask.grpc { ask.headers.push(("User-Agent", QUOTA_CLIENT)) }
+    let began = std.sys.Clock.now()
+    for _ in 0..21 {
+        let spent = (std.sys.Clock.now() - began) / 1000000
+        if spent >= left || spent >= ask.ms { return QuotaHeard { read: .Timeout } }
+        let heard = quota_once(ask, left - spent, config)
+        let status = quota_status(heard.read)
+        if status != 301 && status != 302 && status != 303 && status != 307 && status != 308 { return heard }
+        if !ask.follow { return failed }
+        if heard.next.is_empty() { return heard }
+        let next = quota_moved(ask.url, heard.next) ?? return failed
+        // Another site never sees the key.
+        if quota_site(next) != quota_site(ask.url) {
+            ask.authorize = false
+            ask.headers = ask.headers.filter { row => !row.0.eq_ignore_ascii_case("cookie") && !row.0.eq_ignore_ascii_case("authorization") }
+        }
+        ask.url = next.clone()
+        if status == 303 || status < 303 && ask.body.is_some() { ask.body = .None }
+    }
+    failed
+}
+
+priv fn quota_once(ask: QuotaAsk, left: u64, config: Access) -> QuotaHeard
     needs { http.Client, FetchNative, std.sys.Fs, occapabilities.Idna } {
     let failed = QuotaHeard { read: .Failed }
     if left == 0 { return QuotaHeard { read: .Timeout } }
@@ -390,12 +457,15 @@ priv fn quota_send(ask: QuotaAsk, left: u64, config: Access) -> QuotaHeard
         .Proxy(proxy) => return quota_native(ask, ms, proxy),
         .Direct => (),
     }
-    let req = if ask.body is .Some(body) { http.ClientRequest.post(ask.url).with_bytes_body(std.bytes.of_str(body)) }
+    let req = if ask.body is .Some(body) {
+            let post = http.ClientRequest.post(ask.url)
+            if body.is_empty() { post } else { post.with_bytes_body(std.bytes.of_str(body)) }
+        }
         else { http.ClientRequest.get(ask.url) }
     if ask.authorize { req = req.with_header("Authorization", "${ask.scheme} ${ask.key}") ?? return failed }
     req = req.with_header("Accept-Encoding", "identity") ?? return failed
     for (name, value) in ask.headers { req = req.with_header(name, value) ?? return failed }
-    // This client follows no redirect: a 3xx is an answer like any other.
+    // This client follows no redirect.
     let res = http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
         total_ms: ms, connect_ms: ms, headers_ms: ms
     })) catch {
@@ -406,7 +476,7 @@ priv fn quota_send(ask: QuotaAsk, left: u64, config: Access) -> QuotaHeard
         return QuotaHeard { read: .Answer { status: res.status, body: "" }, bytes: res.body.clone(), grpc_status: res.headers.get("grpc-status") }
     }
     QuotaHeard { read: .Answer { status: res.status, body: std.text.from_utf8_slice(res.body) ?? "" },
-        retry: (res.headers.get("retry-after") ?? "").trim() }
+        retry: (res.headers.get("retry-after") ?? "").trim(), next: (res.headers.get("location") ?? "").trim() }
 }
 
 priv fn quota_stale(quota: std.sync.Mutex<ocquota.Registry>, ticket: u64) -> bool { quota.with { mut r => r.stale(ticket) } }
@@ -473,7 +543,7 @@ priv fn quota_plain(id: str, key: str) -> Option<QuotaAsk> {
             headers.push(("Content-Type", "application/json")),
         _ => {},
     }
-    .Some(QuotaAsk { url: url.clone(), key: key.clone(), headers })
+    .Some(QuotaAsk { url: url.clone(), key: key.clone(), headers, follow: id != "mistral" })
 }
 
 // Providers whose login this server keeps itself, except Cursor.
@@ -517,9 +587,10 @@ priv fn quota_body(read: ocquota.Read) -> std.json.Value {
 priv fn quota_reads(a: ocquota.Adapter, first: QuotaAsk, at: ocquota.At, ask: QuotaAsk -> QuotaHeard) -> ocquota.Response {
     let reads: Vec<ocquota.Read> = [ask(first).read]
     if quota_second(first, a.id) is .Some(next) {
-        // MiniMax tries its older plan only when the first answer is no use. The others add detail to a good one.
+        // MiniMax tries its older plan only when the first answer is no use, Z.ai adds detail to a good one.
+        // The rest ask for both at once.
         let good = ocquota.normalize(a, .Key, reads, at) is .Success(_)
-        if good != a.id.starts_with("minimax") { reads.push(ask(next).read.clone()) }
+        if a.id == "mistral" || a.id == "ollama-cloud" || good != a.id.starts_with("minimax") { reads.push(ask(next).read.clone()) }
     }
     ocquota.normalize(a, .Key, reads, at)
 }
@@ -583,7 +654,7 @@ priv fn claude_read(a: ocquota.Adapter, login: QuotaLogin, at: ocquota.At, ask: 
 priv fn codex_ask(login: QuotaLogin) -> QuotaAsk {
     let headers: Vec<(str, str)> = [("Content-Type", "application/json")]
     if !login.owner.is_empty() { headers.push(("ChatGPT-Account-Id", login.owner.clone())) }
-    QuotaAsk { url: "https://chatgpt.com/backend-api/wham/usage", key: login.key.clone(), headers }
+    QuotaAsk { url: "https://chatgpt.com/backend-api/wham/usage", key: login.key.clone(), headers, follow: false }
 }
 
 priv fn codex_read(a: ocquota.Adapter, login: QuotaLogin, cli: QuotaLogin, at: ocquota.At, quota: std.sync.Mutex<ocquota.Registry>,
@@ -681,17 +752,34 @@ priv fn zen_read(entries: std.json.Value, at: ocquota.At, ask: QuotaAsk -> Quota
         headers.push(("x-org-id", org))
     }
     if key.is_empty() { return .Missing }
-    let base = QuotaAsk { url: "https://opencode.ai/console/api", key, headers }
-    let reads = ocquota.ZenReads { daily: zen_range_read(base, "24h", ask), weekly: [], monthly: [], budgets: .Skipped }
-    let status = quota_status(reads.daily[reads.daily.len() - 1])
-    // The first refusal is already the answer.
-    if status >= 200 && status < 300 {
-        reads.weekly = zen_range_read(base, "7d", ask)
-        reads.monthly = zen_range_read(base, "30d", ask)
-        base.url.push("/budgets/service-accounts/status")
-        reads.budgets = ask(base).read
-    }
+    let base = QuotaAsk { url: "https://opencode.ai/console/api", key, headers, follow: false }
+    let reads = ocquota.ZenReads { daily: zen_range_read(base, "24h", ask), weekly: zen_range_read(base, "7d", ask),
+        monthly: zen_range_read(base, "30d", ask), budgets: .Skipped }
+    base.url.push("/budgets/service-accounts/status")
+    reads.budgets = ask(base).read
     ocquota.normalize_zen(reads, at)
+}
+
+// The host of a Copilot login. Only a bare domain of an Enterprise server is accepted.
+priv fn copilot_host(address: str) -> Option<str> {
+    if address.is_empty() { return .Some("github.com") }
+    let host = address.lower()
+    if host.contains("://") {
+        if host.starts_with("https://") { host = host[8..].clone() }
+        else if host.starts_with("http://") { host = host[7..].clone() }
+        else { return .None }
+    }
+    if host.ends_with("/") { host = host[0..host.len() - 1].clone() }
+    let parts = host.split(".")
+    if parts.len() < 2 { return .None }
+    for part in parts {
+        if part.is_empty() || part.starts_with("-") || part.ends_with("-") { return .None }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-') { return .None }
+        }
+    }
+    .Some(host)
 }
 
 priv fn quota_fetch(a: ocquota.Adapter, config: Access, src: QuotaSources, at: ocquota.At,
@@ -715,8 +803,9 @@ priv fn quota_fetch(a: ocquota.Adapter, config: Access, src: QuotaSources, at: o
             let .Some(row) = quota_row(entries, alias) else { continue }
             let value = row.get("value") ?? .Null
             // An Enterprise login belongs to its own host. Never show it to github.com.
-            if !field_text(value.get("metadata") ?? .Null, "enterpriseUrl").trim().is_empty() { return off }
-            return quota_reads(a, QuotaAsk { url: "https://api.github.com/copilot_internal/user", key: field_text(value, "access"), scheme: "token",
+            let host = copilot_host(field_text(value.get("metadata") ?? .Null, "enterpriseUrl").trim())
+                ?? return .Failed("Invalid GitHub Copilot Enterprise URL")
+            return quota_reads(a, QuotaAsk { url: "https://api.$host/copilot_internal/user", key: field_text(value, "access"), scheme: "token",
                 headers: [("Accept", "application/json"), ("Editor-Version", "vscode/1.96.2"), ("X-Github-Api-Version", "2025-04-01")] }, at, ask)
         }
         return .Missing
@@ -783,7 +872,6 @@ priv fn quota_direct(req: http.Request, meta: http.RequestMeta, config: Access, 
     if meta.route_id == 1295 { return quota_accounts(req, meta, config, pages, quota, reader, ocusage.offset(zone, machine_time().to_i64())) }
     let id = ""
     std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid provider ID")
-    if id.len() > 128 { return problem(400, "Invalid provider ID") }
     let offset = ocusage.offset(zone, machine_time().to_i64())
     match quota_provider(id, meta, config, pages, quota, reader, offset, true, std.sys.Clock.now() + QUOTA_BUDGET) {
         .Denied(answer) => answer.clone(),
@@ -815,6 +903,7 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
             .Join(ticket) => quota_wait(quota, id, identity.turn, ticket, until + 1000000000, pages, meta) ?? quota.with { mut r => r.late(id, selection, machine_time()) },
             .Fetch(job) => {
                 let refused = std.sync.Atomic.new(0u32)
+                let limits = if id == "opencode-go" { quota_limits(config) } else { std.json.Value.Null }
                 // This client refuses private addresses, unlike the worker's own.
                 let response = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
                     quota_fetch(job.adapter, config, src, at, quota) { ask =>
@@ -829,6 +918,7 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
                         heard
                     }
                 }
+                if id == "opencode-go" { response = ocquota.with_budgets(response, limits) }
                 if refused.load(.SeqCst) != 0 {
                     // Not an answer of the provider. Whoever joined still has a right to one.
                     let moved = quota.with { mut r =>

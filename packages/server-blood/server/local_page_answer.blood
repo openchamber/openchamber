@@ -15,16 +15,13 @@ priv layer LocalAnswerWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
             if meta.cancelled { return .Abort }
             return answers.with { mut owner => http.Outcome.Reply(secret_http(req,meta,config,pages,mut owner)) }
         }
-        if !config.managed || config.supervised.is_some() || config.writer_pin.path != "wait.lock" ||
+        if config.supervised.is_some() || config.writer_pin.path != "wait.lock" ||
             (meta.route_id != 290 && meta.route_id != 292) {
             return http.WorkerHandler.handle(meta,mut req,body)
         }
         if meta.cancelled { return .Abort }
         let config = opencode_here(config,pages)
         return answers.with { mut owner =>
-            if meta.route_id == 292 && !page_current(req,meta,config,pages) {
-                return http.Outcome.Reply(problem(403,"Profile ownership required"))
-            }
             let response = answer_run(req,meta,config,pages,mut owner,true) { _ => .Unavailable }
             if !owner.runtimes.is_empty() && owner.runtimes[0].needs_reload() { owner.runtimes.clear(); owner.pending.clear() }
             http.Outcome.Reply(move response)
@@ -32,43 +29,15 @@ priv layer LocalAnswerWorker(config: Access, pages: std.sync.Shared<std.sync.Mut
     }
 }
 
-priv fn page_current(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
-    if meta.route_id != 292 || !local_answer_listener(config) || config.writer_pin.path != "wait.lock" ||
-        config.automation_root.path.is_empty() || fork_root(config.root) != config.automation_root ||
-        !work_clean(config.profile.path) { return false }
-    if !owner_request(req,config) && !(pages.with_mutex({ mut p =>
-        let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
-        ticket.id == meta.request_id && ticket.browser != 0
-    })) { return false }
-    call_live(pages,meta)
-}
-
-priv fn page_receipt(config: Access, ticket: ocanswers.Ticket, body: str) -> bool
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
-    let session = ticket.key.session
-    let doc = dispatch_get(config,"/api/session/$session/message/${ticket.id}") ?? return false
-    if !answer_unique(doc) { return false }
-    let row = queue_value(doc,"data")
-    let expected = std.json.Value.parse(body) ?? return false
-    field_text(row,"sessionID") == session && field_text(row,"id") == ticket.id &&
-        field_text(row,"type") == "synthetic" && field_text(row,"text") == field_text(expected,"text") &&
-        field_text(row,"description") == field_text(expected,"description") &&
-        queue_value(row,"metadata") == queue_value(expected,"metadata")
-}
-
-priv fn local_page_answer(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    mut owner: AnswerOwner, input: std.json.Value, session: str, message: str) -> ocanswers.Reply
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
-    let denied = ocanswers.Reply { status: 403, body: "{\"error\":\"Access denied\"}" }
-    if !work_id(session) || field_text(input,"sessionId") != session || !local_page_writer(config,owner) ||
-        !page_current(req,meta,config,pages) { return denied }
-    let key = ocanswers.Key { session:session.clone(),call:field_text(input,"callId") }
+// An answer goes to the waiting agent when there is one, otherwise into the
+// saved page. Any signed-in window may answer, as on the old server.
+priv fn local_page_answer(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: AnswerOwner,
+    input: std.json.Value, message: str) -> ocanswers.Reply needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !local_page_writer(config, owner) { return ocanswers.Reply { status: 503, body: r#"{"error":"Could not deliver the answer"}"# } }
+    let key = ocanswers.Key { session: field_text(input,"sessionId").trim(), call: field_text(input,"callId").trim() }
     for page in mut owner.pending {
         if page.key != key || !page.result.is_null() { continue }
-        let current = queue_target(config,session) ?? return denied
-        if render_access(config,current,"") != .Some(true) || !page_current(req,meta,config,pages) { return denied }
-        return owner.runtimes[0].apply(.Session(session.clone()),.Answer,input,machine_time(),message) { effect =>
+        return owner.runtimes[0].apply(.Owner,.Answer,input,machine_time(),message) { effect =>
             match effect {
                 .Live { key: target, answer } if target == key => { page.result = answer.clone(); .Accepted },
                 .Draw { key: target, ack } if target == key => { page.result = ack.clone(); .Accepted },
@@ -76,32 +45,8 @@ priv fn local_page_answer(req: http.Request, meta: http.RequestMeta, config: Acc
             }
         }
     }
-    local_stored_answer(req,meta,config,pages,mut owner.runtimes[0],input,session,message)
-}
-
-priv fn local_stored_answer(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    mut runtime: ocanswers.Runtime, input: std.json.Value, session: str, message: str) -> ocanswers.Reply
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
-    let (reply,claimed) = runtime.answer_once(session,config.root,input,machine_time(),message)
-    defer { local_page_events(pages,runtime.drain()) }
-    if reply.status != 200 || !page_current(req,meta,config,pages) { return move reply }
-    let .Some(ticket) = claimed else { return move reply }
-    provide { AnswerGate(meta,pages) } {
-        let current = dispatch_get(config,"/api/session/$session") ?? return move reply
-        if !answer_unique(current) { return move reply }
-        let row = dispatch_row(config,session,current) ?? return move reply
-        if !queue_value(queue_value(row.row,"time"),"suspended").is_null() { return move reply }
-        let body = runtime.post(ticket,row.archived) ?? return move reply
-        if !page_current(req,meta,config,pages) { return move reply }
-        let status: u16 = if queue_fetch(config,"/api/session/$session/synthetic",.Some(body.clone())) is .Some(response) {
-            response.status
-        } else { 0 }
-        if !page_current(req,meta,config,pages) { return move reply }
-        if (status >= 200 && status < 300) || status == 404 || status == 409 {
-            let _ = runtime.ack(ticket,status,machine_time())
-        } else if page_receipt(config,ticket,body) && page_current(req,meta,config,pages) {
-            let _ = runtime.ack(ticket,200,machine_time())
-        }
-    }
-    move reply
+    let reply = owner.runtimes[0].apply(.Owner,.Answer,input,machine_time(),message) { _ => .Unavailable }
+    local_page_events(pages,owner.runtimes[0].drain())
+    page_touch(pages)
+    reply
 }

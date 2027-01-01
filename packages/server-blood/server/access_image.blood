@@ -12,6 +12,8 @@ priv struct Access {
     socket_home: str = "",
     guest_lease: str = "",
     vapid_subject: str = "",
+    // Only to choose the proxy: push_relay.go reads the address itself.
+    push_relay: str = "https://api.openchamber.dev",
     guest_project: Profile = Profile {},
     guest_adapter_scope: bool = false,
     guest_state: Profile = Profile {},
@@ -266,12 +268,20 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
     } else if config.ui_password.is_empty() {
         if !sc_rebind_safe(host, config.lan_host) { return false }
     }
-    if !relay && (!config.foreground_host.is_empty() || (config.desktop_lan && desktop_address(host))) &&
+    // Git's helper and the plugins of this computer's OpenCode bring their own secrets. Their addresses ask for the same machine themselves.
+    let helper = route == 404 || (config.limit_token.len() >= 32 && authorized(fields, config.limit_token))
+    if !relay && !helper && (!config.foreground_host.is_empty() || (config.desktop_lan && desktop_address(host))) &&
         (!lan_key(fields, config) || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597) { return false }
     // A preview page is sandboxed and has no origin. The grant in its address decides.
     if route == 1783 { return true }
     // Origin rules for WebSocket upgrades and writes live in admission.
     true
+}
+
+// Quota, usage, notices and session status answer a paired computer like any device.
+priv fn machine_open(id: u32) -> bool {
+    push_route(id) || (notice_route(id) && id != 1760) || (id >= 193 && id <= 195) || id == 1748 || (id >= 1294 && id <= 1299) || id == 1825 ||
+        id == 58 || id == 59 || id == 174
 }
 
 priv fn tunnel_required(fields: http.ClientHeaders) -> http.Response {
@@ -469,7 +479,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if !config.move_session.is_empty() && req.method() != http.Method.Get && !call_route(req.route_id) {
         return .Reply(problem(403, "Exclusive move launcher"))
     }
-    if req.route_id == 201 { return .Proceed }
+    if req.route_id == 201 || agent_callback(req.route_id) { return .Proceed }
     if passkey_route(req.route_id) || req.route_id == 50 || req.route_id == 209 { return passkey_admit(req, fields, config, session) }
     if account_policy_reply(req,fields,session,path,config) is .Some(answer) { return .Reply(answer) }
     if static_route(req.route_id) {
@@ -521,6 +531,14 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         (websocket && ws_allowed && ws_route(req.route_id))
     let valid = if in_tunnel { // The key of another machine opens the tunnel, and its own rules below decide the rest as on a direct address.
         scope_state.tunnel_session || session.machine || own_way || (websocket && ws_allowed && ws_route(req.route_id)) } else { local_valid }
+    if !valid && machine_open(req.route_id) && hub(req, config) is .Some(peer) {
+        peer.guard(path, [request_folder(req)]) ?? return .Reply(transit())
+        // Resets spend the account of this computer, which its policy protects from others.
+        if (req.route_id == 1297 || req.route_id == 1298) && quota_enterprise(config) {
+            return .Reply(json(403, r#"{"code":"enterprise_mode","error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode."}"#))
+        }
+        valid = true
+    }
     if config.checkout_pin.is_some() && !valid { return .Reply(problem(403,"Owner access required")) }
     if SETTINGS_SAVE && req.route_id == 851 {
         if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() ||
@@ -546,7 +564,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     let device = (!in_tunnel || session.machine) && valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
     if git_group_route(req.route_id) {
         // Repository credentials authenticate themselves in their handler.
-        if req.route_id == 404 && !sb_credential_near(config, scope_state.peer) { return .Reply(http.Response { status: 403, content_type: "", headers: "Cache-Control: no-store\r\n", body: .Empty }) }
         if req.route_id == 404 || valid || device_request(req, config) || (hub(req, config).is_some() && !machine_transit(req)) { return .Proceed }
         if config.web_session && !config.ui_password.is_empty() {
             return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
@@ -599,9 +616,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if !push_enabled(config) { return .Reply(problem(503,"Push unavailable")) }
         if !valid || (fields.get("cookie").is_some() && (!config.web_session || fields.get("authorization").is_some())) {
             return .Reply(problem(401,"Authentication required"))
-        }
-        if req.route_id < 1548 && req.method() != .Get && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return .Reply(problem(415,"Expected application/json"))
         }
         if !valid_profile(config) { return .Reply(problem(403,"Profile unavailable")) }
         return .Proceed
@@ -876,20 +890,11 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if !valid && hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
         return .Proceed
     }
-    if browser_work_route(req.route_id) && browser_work(config) {
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400, "Ambiguous credentials"))
-        }
-        if !valid { return .Reply(problem(401, "Authentication required")) }
-        if fields.get("authorization").is_some() && !device { return .Reply(problem(403, "Browser session required")) }
-        return .Proceed
-    }
-    if req.route_id == 287 || (req.route_id >= 300 && req.route_id <= 308) {
-        let disabled = if req.route_id == 287 { config.fork_root.path.is_empty() } else { config.session_work_root.path.is_empty() }
-        if disabled { return .Reply(problem(404, "Not found")) }
+    if req.route_id == 287 {
+        if config.fork_root.path.is_empty() { return .Reply(problem(404, "Not found")) }
         if !authorized(fields, config.token) { return .Reply(problem(401, "Unauthorized")) }
         if fields.get("cookie").is_some() || fields.get("x-opencode-directory").is_none() {
             return .Reply(problem(403, "Owner and directory required"))
@@ -921,9 +926,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        // The managed launcher does not yet issue a callback token or a
-        // trusted live session/message/call/tool binding.
-        if req.route_id == 181 { return .Reply(problem(401, "Unauthorized")) }
         if !valid && carried_hub(req, fields, config).is_none() { return .Reply(problem(401, "Authentication required")) }
         if repo_route(req.route_id) || agent_route(req.route_id) {
             if !valid { return .Reply(problem(403, "Owner access required")) }
@@ -933,7 +935,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             if !valid && req.route_id >= 193 { return .Reply(problem(403, "Owner access required")) }
             return .Proceed
         }
-        if req.route_id == 183 && valid { return .Reply(problem(403, "Paired hub required")) }
+        if req.route_id == 183 && valid { return .Reply(problem(403, "This route accepts paired hub agent actions only.")) }
         if mcp_route(req.route_id) {
             if !valid && req.route_id >= 188 { return .Reply(problem(403, "Owner access required")) }
             return .Proceed
@@ -980,7 +982,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         connection_route(req.route_id) || (req.route_id >= 27 && req.route_id <= 35)
     let pairing = req.route_id == 167 || (req.route_id >= 42 && req.route_id <= 46 && (!config.server_id.is_empty() || req.route_id == 43) && !config.token.is_empty())
     if !proxy_request && !pairing && !(req.route_id >= 1520 && req.route_id <= 1526) && !(req.route_id >= 174 && req.route_id <= 180) && !(req.route_id >= 49 && req.route_id <= 59) && !trust_route(req.route_id) && !git_route(req.route_id) && !(req.route_id >= 5 && req.route_id <= 9) && !(req.route_id >= 11 && req.route_id <= 18) && !(req.route_id >= 840 && req.route_id <= 842) &&
-        !index_route(req.route_id) && req.route_id != 100 && !permission_route(req.route_id) && !(req.route_id >= 110 && req.route_id <= 117) && req.route_id != 130 && !(req.route_id >= 140 && req.route_id <= 142) && req.route_id != 148 && req.route_id != 809 && !composer_route(req.route_id) && !skill_route(req.route_id) && !file_route(req.route_id) && !file_open_route(req.route_id) {
+        !index_route(req.route_id) && req.route_id != 100 && !permission_route(req.route_id) && !(req.route_id >= 110 && req.route_id <= 117) && !(req.route_id >= 300 && req.route_id <= 308) && req.route_id != 130 && !(req.route_id >= 140 && req.route_id <= 142) && req.route_id != 148 && req.route_id != 809 && !composer_route(req.route_id) && !skill_route(req.route_id) && !file_route(req.route_id) && !file_open_route(req.route_id) {
         if !path.starts_with("/api/") { return .Reply(express_missing(http.method_name(req.method()), path)) }
         return .Reply(problem(404, "Not found"))
     }
@@ -1012,7 +1014,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             config.checkout_pin.is_none() && ((directory_present(req) && request_folder(req) == config.root) ||
                 (node_session_lookup(req) && !directory_present(req) && req.query().len == 0)) &&
             config.managed && config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
-        if !signin && !scoped_read && !paired_create(req,config) {
+        if !signin && !scoped_read && !paired_create(req,config) && !chat_group(req.route_id) {
             return .Reply(problem(403, "Owner access required"))
         }
     } else if !valid {

@@ -787,6 +787,8 @@ priv layer GitFront(shared: std.sync.Shared<std.sync.Mutex<GitPlay>>): Front nee
 @timeout(ms: 600000)
 test "parity git" {
     if !(std.os.target() is .Linux) { return }
+    let apart = provide { std.sys.Host } { std.sys.Env.var("OC_TEST_OWN_TMP") is .Some(_) }
+    if apart { std.test.skip("run it with parity/daily.sh git"); return }
     provide { Heap } { let _ = Heap.fixed() }
     provide { Natives, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcesses } {
         if std.sys.Env.var("OC_PARITY_KEEP") is .Some(keep) {

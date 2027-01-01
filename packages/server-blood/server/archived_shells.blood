@@ -7,23 +7,17 @@ namespace server
 // already off the running list when the second one reads it.
 priv struct ShellOrder {
     id: str,
-    // The folder the request was allowed for. A replaced one ends the order.
-    pin: Profile,
 }
 
 priv struct ShellJob { id: str, session: str, command: str }
 
 priv const SHELL_LINEAGE_DEPTH: u64 = 8
 
-priv fn shell_order(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, id: str) {
-    pages.with_mutex { mut p => p.shell_orders.push(ShellOrder { id: id.clone(), pin: config.session_work_root.clone() }) }
+priv fn shell_order(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) {
+    pages.with_mutex { mut p => p.shell_orders.push(ShellOrder { id: id.clone() }) }
 }
 
-priv fn shell_allowed(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, order: ShellOrder) -> bool
-    needs { std.sys.Fs, std.os.Libc } {
-    !order.pin.path.is_empty() && fork_root(config.root) == order.pin && work_clean(config.profile.path) &&
-        !queue.with_mutex({ mut q => q.stopped })
-}
+priv fn shell_allowed(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> bool { !queue.with_mutex({ mut q => q.stopped }) }
 
 // "" for a session without a parent. A workflow agent of a run has none here.
 priv fn shell_parent(session: std.json.Value) -> str {
@@ -121,7 +115,7 @@ priv fn shell_stop(config: Access, session: str, jobs: Vec<ShellJob>) -> bool
 
 priv fn shell_run(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, order: ShellOrder)
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
-    if !shell_allowed(config,queue,order) { return }
+    if !shell_allowed(queue) { return }
     let .Some(jobs) = shell_owned(config,order.id) else {
         std.sys.Stdio.eprintln("Could not list the background commands of archived ${order.id}")
         return
@@ -133,7 +127,7 @@ priv fn shell_run(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     let owners: Vec<str> = []
     for job in jobs { if !owners.contains(job.session) { owners.push(job.session.clone()) } }
     for owner in owners {
-        if !shell_allowed(config,queue,order) { return }
+        if !shell_allowed(queue) { return }
         let own: Vec<ShellJob> = []
         for job in jobs { if job.session == owner { own.push(job.clone()) } }
         if !shell_stop(config,owner,own) { std.sys.Stdio.eprintln("Could not stop the background commands of $owner") }

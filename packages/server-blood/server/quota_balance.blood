@@ -63,7 +63,8 @@ priv fn quota_label(infra: bool, doc: std.json.Value) -> Option<str> {
 priv fn quota_balance_answer(a: ocquota.Adapter, read: ocquota.Read) -> ocquota.Response {
     match read {
         .Timeout => .Timeout,
-        .Failed | .Skipped => .Failed("Request failed"),
+        .Failed => .Failed("fetch failed"),
+        .Skipped => .Failed("Request failed"),
         .Answer { status, body } => quota_balance_sample(a, status, body),
     }
 }

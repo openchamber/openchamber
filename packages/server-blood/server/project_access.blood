@@ -189,6 +189,8 @@ priv fn git_group_scope(config: Access, folder: str) -> Access needs { std.sys.F
     // The profile stays the one of the launch folder, wherever Git runs.
     if scope.root != config.root && scope.queue_launch.is_empty() { scope.queue_launch = config.root.clone() }
     scope.queue_root = ""
+    // The profile still belongs to the launch folder: the named one may hold it, as a home folder does, or lie in it.
+    if scope.root != config.root && scope.queue_launch.is_empty() { scope.queue_launch = config.root.clone() }
     scope.git_group_access = true
     scope.git_writes = true
     scope.git_primary = ""
@@ -350,8 +352,9 @@ priv fn checkout_open(config: Access, folder: str, id: str, checkout_read: bool,
     if sealed && !id.is_empty() && !repo_missing("$prefix$id") { return moved_checkout(tree,folder,id,admin,head) }
     // Composer reads carry no session ID. A missing seal must not turn a
     // recorded MOVE into an ordinary checkout.
-    for entry in std.sys.Fs.list(config.profile.path) ?? return false {
-        let file = "${config.profile.path}/${entry.name}"
+    let state = std.path.parent(tree.journal) ?? return false
+    for entry in std.sys.Fs.list(state) ?? return false {
+        let file = "$state/${entry.name}"
         if !file.starts_with(prefix) { continue }
         let session = file[prefix.len()..file.len()].clone()
         // A MOVE that is still writing its journal must not lose a save.
@@ -535,6 +538,8 @@ priv fn project_scoped(config: Access, folder: str) -> Access {
 // A request that works in a folder never falls back to the launch folder when the named one cannot be used.
 // A request about a chat goes where the chat is.
 priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
+    // The knowledge summary answers an unknown folder with an empty summary.
+    if (req.route_id == 148 && req.method() == .Get) || req.route_id == 100 { return .None }
     if git_group_route(req.route_id) { return .None }
     let named = request_folder(req)
     if named.is_empty() || !project_route(req.route_id) || !request_chat(req).is_empty() || named == scope.root ||

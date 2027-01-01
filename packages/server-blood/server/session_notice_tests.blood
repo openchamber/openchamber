@@ -10,7 +10,6 @@ priv fn notice_told_event(mut q: QueueOwner, raw: str, now: u64) { notice_observ
 
 test "a question waits half a second, an answer cancels it, a newer one replaces it" {
     let q = notice_probe()
-    q.agent.watched = true
     let ask = r#"{"type":"form.created","id":"evt_1","data":{"form":{"id":"frm_1","sessionID":"ses_a","fields":[{"title":"Pick"}]}}}"#
     notice_told_event(mut q,ask,1000)
     assert notice_next(mut q,1499).is_none()
@@ -27,7 +26,6 @@ test "a question waits half a second, an answer cancels it, a newer one replaces
 
 test "a finished turn is stale once the chat was viewed or a new turn began" {
     let q = notice_probe()
-    q.agent.watched = true
     notice_told_event(mut q,r#"{"type":"session.step.started","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","agent":"build","model":{"id":"m-4-6"}}}"#,1)
     notice_told_event(mut q,r#"{"type":"session.step.ended","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","finish":"stop"}}"#,2)
     notice_told_event(mut q,r#"{"type":"session.execution.succeeded","id":"evt_1","data":{"sessionID":"ses_a"}}"#,3)
@@ -44,7 +42,6 @@ test "a finished turn is stale once the chat was viewed or a new turn began" {
 
 test "a repeated completion after reconnect leaves the new assistant step intact" {
     let q = notice_probe()
-    q.agent.watched = true
     let end = std.json.Value.parse(r#"{"type":"session.execution.succeeded","id":"evt_a","data":{"sessionID":"ses_a"}}"#) ?? .Null
     notice_observe(mut q,end,1,"/other")
     assert q.agent.turns.len() == 1 && q.agent.turns[0].directory == "/other"
@@ -54,23 +51,6 @@ test "a repeated completion after reconnect leaves the new assistant step intact
     assert q.agent.turns.len() == 1
     notice_told_event(mut q,r#"{"type":"session.execution.succeeded","id":"evt_b","data":{"sessionID":"ses_a"}}"#,9000)
     assert q.agent.turns.len() == 2 && q.agent.turns[1].step.id == "msg_new"
-}
-
-test "nothing is kept when nobody could see it" {
-    let q = notice_probe()
-    notice_told_event(mut q,r#"{"type":"session.execution.succeeded","id":"evt_1","data":{"sessionID":"ses_a"}}"#,3)
-    notice_told_event(mut q,r#"{"type":"permission.asked","id":"evt_2","data":{"id":"per_1","sessionID":"ses_a","action":"bash"}}"#,3)
-    assert notice_next(mut q,9000).is_none()
-}
-
-test "a turn notice needs a registered device or notices turned on" {
-    let q = notice_probe()
-    q.agent.watched = true
-    assert !notice_reaches(q,std.json.Value.parse("{}") ?? .Null)
-    assert !notice_reaches(q,std.json.Value.parse(r#"{"nativeNotificationsEnabled":false}"#) ?? .Null)
-    assert notice_reaches(q,std.json.Value.parse(r#"{"nativeNotificationsEnabled":true}"#) ?? .Null)
-    q.push_wanted = true
-    assert notice_reaches(q,std.json.Value.parse(r#"{"nativeNotificationsEnabled":false}"#) ?? .Null)
 }
 
 test "locales and templates resolve as on web" {

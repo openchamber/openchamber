@@ -1,0 +1,158 @@
+namespace ocknowledge
+
+// Ported from web/server/lib/pools/worker-policy.ts.
+pub const WORKER_GUIDANCE: str = "Use the supplied inputs. Do not look up tools, poll or read other sessions. Only for missing data call tools.openchamber({action,parameters:{squad}}) in execute or openchamber directly. Your claim identifies the squad. The owner arranges review in manual squads, otherwise the coordinator does. Never delegate or ask the user. Report directly with openchamber_report."
+
+pub struct LeadState {
+    pub active: bool = false
+    pub brief: Option<str> = .None
+    pub model_approval: bool = true
+}
+
+pub struct Input {
+    pub linking: bool = true
+    pub lead: LeadState = LeadState {}
+    pub worker: bool = false
+    pub entries: Vec<Entry> = []
+}
+
+pub struct Built {
+    pub tools: Tools
+    pub entries: Vec<Entry>
+}
+
+// readLead: metadata.openchamber.lead.at is a finite number and the session
+// has no parent. Core's metadata reader drops copied marks on children too.
+pub fn lead_mark(row: std.json.Value) -> bool {
+    let parent = get_field(row, "parentID")
+    let empty_str = match parent.as_str() {
+        .Some(value) => value.is_empty(),
+        .None => false,
+    }
+    let zero = match parent.as_f64() {
+        .Some(value) => value == 0.0,
+        .None => false,
+    }
+    let no_parent = parent.is_null() || parent.as_bool() == .Some(false) || empty_str || zero
+    if !no_parent { return false }
+    let lead = get_field(get_field(get_field(row, "metadata"), "openchamber"), "lead")
+    if !lead.is_object() { return false }
+    get_field(lead, "at").is_number()
+}
+
+// workerLink: openchamber.kind is workflow-agent and poolId is a non-empty string.
+pub fn worker_link(row: std.json.Value) -> bool {
+    let link = get_field(get_field(row, "metadata"), "openchamber")
+    if get_field(link, "kind").as_str() != .Some("workflow-agent") { return false }
+    let pool = get_field(link, "poolId").as_str() ?? ""
+    !clean(pool).is_empty()
+}
+
+pub fn lead_entries(linking: bool, lead: LeadState) -> Vec<Entry> {
+    if !linking || !lead.active {
+        return [
+            Entry { key: "openchamber.lead", value: "" },
+            Entry { key: "openchamber.lead-brief", value: "" },
+            Entry { key: "openchamber.lead-decisions", value: "" },
+        ]
+    }
+    let out: Vec<Entry> = [Entry { key: "openchamber.lead", value: lead_guidance(lead.model_approval) }]
+    if lead.brief is .Some(text) {
+        out.push(Entry { key: "openchamber.lead-brief", value: text.clone() })
+    }
+    out
+}
+
+pub fn build(input: Input) -> Built {
+    let entries = input.entries.clone()
+    for entry in lead_entries(input.linking, input.lead.clone()) {
+        entries.push(entry.clone())
+    }
+    let tools = if input.worker { Tools.Worker(WORKER_GUIDANCE.clone()) } else { Tools.Available }
+    Built { tools, entries }
+}
+
+const LEGACY_MARKER: str = "<!-- lead strands: set and closed with lead.brief strands -->"
+const BRIEF_LIMIT: u64 = 12000
+
+priv fn trim_end(value: str) -> str {
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in value.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) { end = next }
+        pos = next
+    }
+    if end == 0 { return "" }
+    value[0..end].clone()
+}
+
+priv fn js_space(c: std.text.Char) -> bool {
+    c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c))
+}
+
+priv fn brief_heading(line: str) -> bool {
+    let text = line.trim_start()
+    if text.is_empty() || text.byte(0) != '#' { return false }
+    let n: u64 = 0
+    while n < text.len() && text.byte(n) == '#' { n += 1 }
+    if n < 1 || n > 6 || n >= text.len() { return false }
+    js_space(std.text.decode_char(text, n).c)
+}
+
+// /^### [a-z0-9][a-z0-9-]{0,39}$/ after trimEnd.
+priv fn note_heading(line: str) -> bool {
+    let text = trim_end(line)
+    if !text.starts_with("### ") { return false }
+    let id = text[4..text.len()]
+    if id.is_empty() || id.len() > 40 { return false }
+    let first = id.byte(0)
+    if !((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')) { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+// briefDirection in web/server/lib/session-lead/brief-document.ts.
+priv fn brief_direction(file: str) -> str {
+    if !file.contains(LEGACY_MARKER) { return file.clone() }
+    let kept: Vec<str> = []
+    let legacy = false
+    let status = false
+    for line in file.replace("\r\n", "\n").split("\n") {
+        if clean(line) == LEGACY_MARKER {
+            legacy = true
+            continue
+        }
+        if legacy {
+            if clean(line) == "## Strands" { continue }
+            if brief_heading(line) {
+                status = note_heading(line)
+                if !status { legacy = false }
+            }
+            if status { continue }
+        }
+        kept.push(line.clone())
+    }
+    std.text.join(kept, "\n")
+}
+
+// leadBriefEntry in web/server/lib/session-lead/brief-entry.ts.
+pub fn lead_brief_text(path: str, file: str) -> str {
+    let direction = brief_direction(file)
+    let team = if path.ends_with(".md") { "${path[0..path.len() - 3]}.team.md" } else { path.clone() }
+    let lines: Vec<str> = [
+        "Your brief: $path. Edit this Markdown file with your file tools. Keep the goal, agreed outcomes, rules and user corrections here. Work status lives on lead.board.",
+        "Team rules: $team. Aim for 1,000 characters: every edit adds the whole file to each worker's history.",
+    ]
+    if direction != file { lines.push("Read the file for older work notes omitted here.") }
+    let n: u64 = 0
+    for _ in file.chars() { n += 1 }
+    if n > BRIEF_LIMIT {
+        lines.push("Brief: $n characters, ${n - BRIEF_LIMIT} over the recommended $BRIEF_LIMIT. Keep work status on lead.board.")
+    }
+    lines.push(if clean(direction).is_empty() { "No brief yet." } else { "Current brief:\n$direction" })
+    std.text.join(lines, "\n")
+}

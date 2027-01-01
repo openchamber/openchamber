@@ -155,6 +155,7 @@ func loginFetch(api, token string, beat []byte, pending []loginPending, refresh,
 // answer from before the request says nothing about the service now.
 func loginPrepareRenewal(q loginWire) {
 	setLoginProxy(q.Proxy)
+	setLoginVersion(q.Version)
 	for range 3 {
 		if loginPrepareOnce(q) {
 			return

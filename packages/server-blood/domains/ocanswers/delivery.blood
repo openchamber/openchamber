@@ -78,7 +78,7 @@ pub fn Runtime.disconnect(mut r: Runtime) {
 pub fn Runtime.next(mut r: Runtime, now: u64) -> Option<Ticket> {
     if r.stopped || !r.connected { return .None }
     for row in mut r.rows {
-        if row.message.is_empty() || row.claimed || row.sending || row.due > now { continue }
+        if row.message.is_empty() || row.sending || row.due > now { continue }
         row.sending = true
         row.serial += 1
         return .Some(Ticket { key: row.page.key.clone(), id: row.message.clone(), attempt: row.serial })
@@ -86,23 +86,27 @@ pub fn Runtime.next(mut r: Runtime, now: u64) -> Option<Ticket> {
     .None
 }
 
-// A foreground request may claim only the identity it just committed. Persist
-// the uncertain outcome before handing out a body, including across restart.
-pub fn Runtime.answer_once(mut r: Runtime, session: str, directory: str, input: std.json.Value, now: u64, message: str)
-    -> (Reply, Option<Ticket>) needs { std.sys.Fs } {
-    let key = Key { session: text(input,"sessionId"), call: text(input,"callId") }
-    let denied = error(403,"Access denied")
-    if r.stopped || session.is_empty() || key.session != session || directory.is_empty() { return (denied,.None) }
-    if flag(input,"drawn") { return (ok("{\"drawn\":false}"),.None) }
-    if !valid(key) { return (error(400,"sessionId and callId are required"),.None) }
-    let slot = locate(r.rows,key)
-    if slot is .Some(i) && r.rows[i].page.directory != directory { return (denied,.None) }
-    let reply = answer_page(mut r,key,input,now,message,true) { _ => .Unavailable }
-    let .Some(i) = slot else { return (reply,.None) }
-    if reply.status != 200 || r.rows[i].message != message || !r.rows[i].claimed { return (reply,.None) }
-    r.rows[i].sending = true
-    r.rows[i].serial += 1
-    (reply,.Some(Ticket { key, id: message.clone(), attempt: r.rows[i].serial }))
+/// When the next delivery is due, none while nothing waits for one.
+pub fn Runtime.due(r: Runtime) -> Option<u64> {
+    if r.stopped || !r.connected { return .None }
+    let at: Option<u64> = .None
+    for row in r.rows {
+        if row.message.is_empty() || row.sending { continue }
+        at = .Some(if at is .Some(found) { std.num.min(found, row.due) } else { row.due })
+    }
+    at
+}
+
+/// A message under this ID exists with another text. Deliver under a new one.
+/// None when that was done once already or the page is gone.
+pub fn Runtime.rotate(mut r: Runtime, ticket: Ticket, message: str) -> Option<Ticket> needs { std.sys.Fs } {
+    let i = active(r, ticket)?
+    if r.rows[i].rotated { return .None }
+    let rows = r.rows.clone()
+    rows[i].message = message.clone()
+    rows[i].rotated = true
+    if !commit(mut r, move rows, "") { return .None }
+    .Some(Ticket { key: ticket.key.clone(), id: message.clone(), attempt: ticket.attempt })
 }
 
 priv fn active(r: Runtime, ticket: Ticket) -> Option<u64> {
@@ -123,7 +127,6 @@ pub fn Runtime.ack(mut r: Runtime, ticket: Ticket, status: u16, now: u64) -> boo
     if (status >= 200 && status < 300) || status == 409 || status == 404 {
         let rows = r.rows.clone()
         rows[i].message = ""
-        rows[i].claimed = false
         rows[i].failed = false
         rows[i].sending = false
         return commit(mut r, move rows, ticket.key.session)

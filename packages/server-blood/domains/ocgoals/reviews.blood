@@ -3,6 +3,8 @@ namespace ocgoals
 @derive(Copy)
 pub enum ReviewError { Invalid, Storage, Denied }
 
+pub enum ReviewRotate { Rotated, Aborted, Failed, AlreadyRotated }
+
 pub struct ReviewNotice {
     pub original: str,
     pub directory: str,
@@ -14,23 +16,21 @@ pub struct ReviewNotice {
 
 priv struct ReviewSlot {
     run: ReviewRun,
-    activated: bool = false,
     due: Option<u64> = .None,
     flight: u64 = 0,
     sending: bool = false,
     reads: u64 = 0,
     sends: u64 = 0,
     checks: u64 = 0,
+    rotated: Vec<str> = [],
 }
 
 pub struct Reviews {
-    priv owner: str,
     priv epoch: str,
     priv path: str,
     priv revision: u64,
     priv slots: Vec<ReviewSlot>,
     priv connected: bool = false,
-    priv explicit_only: bool = false,
     priv serial: u64 = 0,
     priv notices: Vec<ReviewNotice>,
 }
@@ -42,71 +42,56 @@ priv fn locate(s: Reviews, id: str) -> Option<u64> {
     .None
 }
 
-// The runs of a file shared by all projects that belong to the owner beyond doubt: its folder is the
-// owner, and no other row names the same chat. The file is only read, so a damaged one stays as it is.
-priv fn take_own(mut s: Reviews, path: str, now: u64) needs { std.sys.Fs } fails { ReviewError } {
-    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) catch {
-        std.sys.IoError { kind: .NotFound, .. } => return,
-        std.sys.IoError { .. } => fail .Storage,
-    }
-    let root = std.json.Value.parse_bytes(bytes.view_of()) ?? return
-    if root.get_view("owner").is_some() && text(root, "owner") != s.owner { return }
-    let rows = field(root, "runs")
-    if !rows.is_array() { return }
-    let seen: Map<str, u64> = Map.new()
-    for i in 0..rows.len() {
-        let id = text(rows.at(i) ?? .Null, "originalSessionID")
-        seen.insert(id.clone(), (seen.lookup(id) ?? 0) + 1)
-    }
-    for i in 0..rows.len() {
-        let row = rows.at(i) ?? continue
-        if text(row, "directory") != s.owner || seen.lookup(text(row, "originalSessionID")) != .Some(1) { continue }
-        s.slots.push(ReviewSlot { run: restore_run(row, now) ?? continue })
-    }
-    s.revision = std.num.max(number(root, "revision"), now)
+priv fn file_revision(root: std.json.Value) -> Option<u64> {
+    let .Some(value) = root.get_view("revision") else { return .Some(0) }
+    let n = value.as_f64() ?? return .None
+    if !n.is_finite() || n < 0.0 || n > 9007199254740991.0 { return .None }
+    let whole = n.to_u64()
+    if whole.to_f64() != n { return .None }
+    .Some(whole)
 }
 
-/// `file` holds the runs of the owner alone. While it does not exist, the runs of the owner in `shared` are
-/// used, where the owner is the project folder. The first change writes `file`. `shared` is only read.
-pub fn Reviews.open(data_dir: str, owner: str, epoch: str, now: u64, file: str = "auto-review.json", shared: str = "", explicit_only: bool = false) -> Reviews needs { std.sys.Fs } fails { ReviewError } {
-    if owner == "" || epoch == "" || !ocdirlock.accepted(data_dir) { fail .Invalid }
-    let path = std.path.join(data_dir, file)
-    let s = Reviews { owner: owner.clone(), epoch: epoch.clone(), path: path.clone(), revision: now, slots: [], notices: [], explicit_only }
+/// One `auto-review.json` in the profile holds the runs of every folder.
+pub fn Reviews.open(data_dir: str, epoch: str, now: u64) -> Reviews needs { std.sys.Fs } fails { ReviewError } {
+    if epoch == "" || !ocdirlock.accepted(data_dir) { fail .Invalid }
+    let path = std.path.join(data_dir, "auto-review.json")
+    let s = Reviews { epoch: epoch.clone(), path: path.clone(), revision: now, slots: [], notices: [] }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) catch {
-        std.sys.IoError { kind: .NotFound, .. } => {
-            if !shared.is_empty() && shared != file { take_own(mut s, std.path.join(data_dir, shared), now)? }
-            return s
-        },
+        std.sys.IoError { kind: .NotFound, .. } => return s,
         std.sys.IoError { .. } => fail .Storage,
     }
     let root = std.json.Value.parse_bytes(bytes.view_of()) ?? .Null
-    // Quarantine changes the profile too. Check ownership before recovery.
-    if root.get_view("owner").is_some() && text(root, "owner") != owner { fail .Denied }
+    let revision = if root.is_object() { file_revision(root) } else { Option<u64>.None }
     let rows = field(root, "runs")
-    let revision = number(root, "revision")
-    if !rows.is_array() || (root.get_view("revision").is_some() && field(root, "revision").as_f64() != .Some(revision.to_f64())) {
+    if !root.is_object() || revision is .None || !rows.is_array() {
         let backup = "$path.corrupt-$now"
-        if std.sys.Fs.exists(backup) ?? true { fail .Storage }
-        std.sys.Fs.rename(path, backup) ?? fail .Storage
+        std.sys.Fs.rename(path, backup) ?? ()
         return s
     }
-    s.revision = std.num.max(revision, now)
+    s.revision = std.num.max(revision ?? 0, now)
     for i in 0..rows.len() {
         let row = rows.at(i) ?? continue
         let run = restore_run(row, now) ?? continue
-        let activated = text(root, "owner") == owner && run.directory == owner && field(row, "ownerActivated") == .Bool(true)
-        if locate(s, run.originalSessionID).is_none() { s.slots.push(ReviewSlot { run, activated }) }
+        if locate(s, run.originalSessionID).is_none() { s.slots.push(ReviewSlot { run }) }
     }
     s
 }
 
-priv fn encode_runs(s: Reviews, private_fields: bool) -> str {
-    let result = "{\"revision\":${s.revision},"
-    if private_fields { result.push("\"version\":1,\"owner\":${quoted(s.owner)},") }
-    result.push("\"runs\":[")
+priv fn encode_file(s: Reviews) -> str {
+    let result = "{\"version\":1,\"revision\":${s.revision},\"runs\":["
     for i in 0..s.slots.len() {
         if i > 0 { result.push(",") }
-        result.push(run_json(s.slots[i].run, private_fields, s.slots[i].activated))
+        result.push(run_json(s.slots[i].run, true))
+    }
+    result.push("]}")
+    result
+}
+
+priv fn encode_snapshot(s: Reviews) -> str {
+    let result = "{\"revision\":${s.revision},\"runs\":["
+    for i in 0..s.slots.len() {
+        if i > 0 { result.push(",") }
+        result.push(run_json(s.slots[i].run, false))
     }
     result.push("]}")
     result
@@ -130,16 +115,15 @@ priv fn persist_reviews(s: Reviews) needs { std.sys.Fs } fails { ReviewError } {
         if !(meta.kind is .File) { fail .Storage }
         std.sys.Fs.remove(pending) ?? fail .Storage
     }
-    std.sys.write_text(pending, encode_runs(s, true)) ?? fail .Storage
+    std.sys.write_text(pending, encode_file(s)) ?? fail .Storage
     errdefer { std.sys.Fs.remove(pending) ?? () }
     let st = std.sys.Fs.lstat(pending) ?? fail .Storage
     if !(st.kind is .File) || !private_file(pending, st.mode) { fail .Storage }
     std.sys.Fs.rename(pending, s.path) ?? fail .Storage
 }
 
-pub fn Reviews.snapshot(s: Reviews, owner: str) -> Reply {
-    if owner != s.owner { return error(403, "Forbidden") }
-    Reply { status: 200, body: encode_runs(s, false) }
+pub fn Reviews.snapshot(s: Reviews) -> Reply {
+    Reply { status: 200, body: encode_snapshot(s) }
 }
 
 pub fn Reviews.holds(s: Reviews, original: str) -> bool {
@@ -149,16 +133,22 @@ pub fn Reviews.holds(s: Reviews, original: str) -> bool {
 
 pub fn Reviews.pending(s: Reviews) -> bool {
     for slot in s.slots {
-        if slot.run.status == "running" && (!s.explicit_only || slot.activated) { return true }
+        if slot.run.status == "running" { return true }
     }
     false
+}
+
+/// The chats whose queue waits for the end of a review.
+pub fn Reviews.held(s: Reviews) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for slot in s.slots { if slot.run.status == "running" { let _ = out.insert(slot.run.originalSessionID.clone()) } }
+    out
 }
 
 // A queued turn can be read after its review has already ended.
 pub fn Reviews.notice_coverage(s: Reviews) -> Map<str,u64> {
     let coverage: Map<str,u64> = Map.new()
     for slot in s.slots {
-        if s.explicit_only && !slot.activated { continue }
         let run = slot.run
         let through = if run.status == "running" { std.u64.MAX } else { run.updatedAt }
         for id in [run.originalSessionID.clone(),run.reviewSessionID.clone()] {
@@ -214,24 +204,27 @@ priv fn prune(mut s: Reviews) {
     }
 }
 
-pub fn Reviews.start(mut s: Reviews, pair: ReviewPair, body: std.json.Value, now: u64, activated: bool = false) -> Reply needs { std.sys.Fs } {
-    if pair.owner != s.owner { return error(403, "Forbidden") }
-    let parsed = try new_run(pair, body, now)
-    let run = match parsed { .Ok(value) => value, .Err(reason) => return reason }
-    if s.holds(pair.original) { return error(409, "an auto-review is already running for this session") }
+pub fn Reviews.start(mut s: Reviews, body: std.json.Value, now: u64) -> Reply needs { std.sys.Fs } {
+    let parsed = try new_run(body, now)
+    let run = match parsed {
+        .Ok(value) => value,
+        .Err(reason) => return reason,
+    }
+    let original = run.originalSessionID.clone()
+    let directory = run.directory.clone()
+    if s.holds(original) { return error(409, "an auto-review is already running for this session") }
     let candidate = s.clone()
-    let slot = ReviewSlot { run, activated, due: if s.connected { .Some(now) } else { .None } }
-    if locate(s, pair.original) is .Some(i) { candidate.slots[i] = slot }
+    let slot = ReviewSlot { run, due: if s.connected { .Some(now) } else { .None } }
+    if locate(s, original) is .Some(i) { candidate.slots[i] = slot }
     else { candidate.slots.push(slot) }
     prune(mut candidate)
-    commit_reviews(mut candidate, pair.original, pair.directory, false) ?? return error(500, "Failed to start the auto-review")
+    commit_reviews(mut candidate, original.clone(), directory, false) ?? return error(500, "Failed to start the auto-review")
     s = move candidate
-    mutation(s, pair.original)
+    mutation(s, original)
 }
 
-pub fn Reviews.remove(mut s: Reviews, owner: str, original: str, now: u64) -> Reply needs { std.sys.Fs } {
+pub fn Reviews.remove(mut s: Reviews, original: str, now: u64) -> Reply needs { std.sys.Fs } {
     let _ = now
-    if owner != s.owner { return error(403, "Forbidden") }
     if !valid_id(original) { return error(400, "originalSessionID is invalid") }
     let i = locate(s, original) ?? return mutation(s, original)
     let candidate = s.clone()

@@ -4,7 +4,7 @@
 |---|---|---|
 | `matrix.ts signin` | 5220 answers: each address for every role and every host, origin and forwarded header | 35 lines at 4 addresses, named below |
 | `matrix.ts signin-open`, no password | 2254 answers | only what the table names and what needs OpenCode |
-| `scenarios.ts` | 65 steps: sign in, pair, revoke, reset, limits | the two push files, an extra `etag` on `/api/fs/raw` |
+| `scenarios.ts` | 65 steps: sign in, pair, revoke, reset, limits | an extra `etag` on `/api/fs/raw` |
 | `doors.ts`, tunnel and sockets | 806 steps | fields of sessions and settings, two `cache-control` headers, and one refusal: another machine that lists terminals without naming a folder gets 400 `no_transit`, the old server 200 (terminals) |
 | `doors.ts`, no password | 228 steps | only what needs OpenCode |
 
@@ -14,10 +14,10 @@ Roles: nobody, the owner's session, a paired device, another machine, unknown, e
 |---|---|---|
 | `POST /api/auth/reset` | same | the reset itself in `scenarios.ts` |
 | `POST /api/client-auth/account-grant/redeem` | same |  |
-| `DELETE /api/client-auth/clients` | differs in files | `push-subscriptions.json` and `apns-tokens.json` are not cleaned here. Delivery checks the device each time (notifications) |
+| `DELETE /api/client-auth/clients` | same | the two push files are cleaned too, compared with the `quota` scenes |
 | `GET /api/client-auth/clients` | same |  |
 | `POST /api/client-auth/clients` | same |  |
-| `DELETE /api/client-auth/clients/{}` | differs in files | same two files (notifications) |
+| `DELETE /api/client-auth/clients/{}` | same | the two push files are cleaned too |
 | `PATCH /api/client-auth/clients/{}` | same |  |
 | `POST /api/client-auth/clients/hub-exchange` | same |  |
 | `GET /api/client-auth/connection/candidates` | same |  |
@@ -100,8 +100,3 @@ Roles: nobody, the owner's session, a paired device, another machine, unknown, e
 
 - A real shutdown and a real update.
 - Without a password: addresses that go on to OpenCode. This server takes an OpenCode that already runs only together with a password.
-
-## Small things left without a password
-
-- A device key beside a session cookie is not marked as used on `hub-exchange` and on `PATCH /api/client-auth/clients/{}`.
-- A revoked key is refused at the dictation socket. The old server took its bearer for the local visitor.

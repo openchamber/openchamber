@@ -149,9 +149,27 @@ priv fn routing_begin(router: ocrouting.Router, id: str, body: str, raw: str, co
 // A send waits for its turn and then for the classifier. Meanwhile its caller
 // can sign out, a queued message can be cancelled and the folder can lose its
 // trust. `live` says whether the sender still wants this send.
+priv const AUTO_MODEL: str = "{\"model\":{\"providerID\":\"openchamber\",\"id\":\"auto\"}}"
+
+priv fn auto_noted(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, chosen: bool) {
+    pages.with_mutex { mut p => let _ = if chosen { p.autos.insert(id.clone()) } else { p.autos.remove(id) } }
+}
+
+priv fn auto_chat(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> bool { pages.with_mutex { mut p => p.autos.contains(id) } }
+
+// A message the server itself sends to a chat on Auto picks the model again, as a typed one does.
+priv fn auto_send(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, text: str) -> Option<http.Outcome>
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    if !auto_chat(pages, id) { return .None }
+    let router = ocrouting.Router.new()
+    if !(router.note(id, AUTO_MODEL) ?? false) { return .None }
+    let selected: Option<ocrouting.Model> = .None
+    select_auto(config, mut router, id, "{\"text\":${std.json.encode(text)}}", mut selected, pages, { => true })
+}
+
 priv fn select_auto(config: Access, mut router: ocrouting.Router, id: str, body: str, mut selected: Option<ocrouting.Model>,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,live: () -> bool) -> Option<http.Outcome>
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
     let .Some(raw) = routing_config(config) else { return .Some(.Reply(problem(503, "Routing profile unavailable"))) }
     let attempt = match routing_begin(router, id, body, raw, ocrouting.Context { available: true }) {
         .Ok(value) => move value,
@@ -197,7 +215,7 @@ priv fn select_auto(config: Access, mut router: ocrouting.Router, id: str, body:
 // The routing mutex serializes selection and delivery through the final upstream
 // response. Interrupt stays on the live pipe and never queues behind a send.
 priv fn route_send(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut routing: Routing) -> http.Outcome
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
     if !config.fork_root.path.is_empty() {
         let owner = result_owner(config) ?? return .Reply(problem(503, "Dispatch unavailable"))
         defer release_results(move owner)
@@ -210,7 +228,7 @@ priv fn route_send(req: http.Request, meta: http.RequestMeta, config: Access, pa
 }
 
 priv fn route_unlocked(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut routing: Routing) -> http.Outcome
-    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
     if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
     let id = req.param(0) ?? ""
     let path = std.text.from_utf8_slice(req.path()) ?? ""
@@ -227,6 +245,7 @@ priv fn route_unlocked(req: http.Request, meta: http.RequestMeta, config: Access
     if req.route_id == 27 && ocproxy.auto_selection(body) {
         if !valid_profile(config) { return .Reply(problem(501, "Automatic model routing unavailable")) }
         if !(routing.router.note(id, body) ?? false) { return .Reply(problem(400, "Invalid model")) }
+        auto_noted(pages, id, true)
         return .Reply(http.Response.no_content())
     }
     if req.route_id == 27 || req.route_id == 28 {
@@ -237,10 +256,12 @@ priv fn route_unlocked(req: http.Request, meta: http.RequestMeta, config: Access
         doc.get_view("model").is_some() {
         return .Reply(problem(400, "Invalid OpenCode selector"))
     }
+    if auto_chat(pages, id) && !routing.router.auto(id) { let _ = routing.router.note(id, AUTO_MODEL) ?? false }
     let selected: Option<ocrouting.Model> = .None
     if !settle(config, mut routing, id) { return .Reply(problem(409, "Previous turn has not committed its model")) }
     if req.route_id == 27 {
         if routing.router.note(id, body) ?? true { return .Reply(problem(400, "Invalid model")) }
+        auto_noted(pages, id, false)
     } else if req.route_id == 31 {
         if !knowledge(id, config, body, if directory_present(req) { encoded_root(config) } else { "" },pages,{ => call_live(pages,meta) }) { return .Reply(problem(400, "Invalid agent")) }
     } else if routing.router.auto(id) {

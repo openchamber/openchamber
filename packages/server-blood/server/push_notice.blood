@@ -15,11 +15,15 @@ priv struct PushNotice {
     priv message: str = "",
     priv name: str = "",
     priv cause: str = "",
+    // What a locked screen may say, when the kind alone says too little.
+    priv scenario: str = "",
+    priv link: str = "",
+    priv stays: bool = false,
 }
 
 priv fn push_notice(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, notice: PushNotice) {
     queue.with_mutex { mut q =>
-        if !q.push_wanted || q.stopped || q.push_jobs.len() >= 128 { return }
+        if q.stopped || q.push_jobs.len() >= 128 { return }
         q.push_jobs.push(PushJob { event: "", session: notice.session.clone(), kind: "plugin", notice: .Some(notice.clone()) })
     }
 }
@@ -53,32 +57,6 @@ priv fn notice_room(mut ledger: PushLedger, tag: str, session: str) {
     ledger.open = move open
 }
 
-// "GET /api/session/ID" must know the session. An id from the caller alone
-// never reaches a push.
-priv fn notice_payload(notice: PushNotice, session: Option<std.json.Value>, tag: str, nid: u64, badge: u64,
-    clear: Vec<str>) -> Option<std.json.Value> {
-    let data = std.json.object()
-    let name = ""
-    if session is .Some(found) {
-        name = push_text(found,"title").trim()
-        data.push("url",.Str("/?session=${notice.session}"))
-        data.push("sessionId",.Str(notice.session.clone()))
-    } else { data.push("url",.Str("/")) }
-    data.push("type",.Str("plugin"))
-    data.push("sessionName",.Str(name))
-    data.push("nid",.Str("$nid"))
-    let payload = std.json.object()
-    payload.push("title",.Str(notice.title.clone()))
-    payload.push("body",.Str(notice.body.clone()))
-    let phone = if notice.body.trim().is_empty() { notice.title.clone() } else { "${notice.title}: ${notice_cut(notice.body.trim())}" }
-    payload.push("phoneBody",.Str(phone))
-    payload.push("tag",.Str(tag.clone()))
-    payload.push("badge",std.json.Value.from_u64(badge))
-    payload.push("clear",std.json.Value.parse(std.json.encode(clear)) ?? return .None)
-    payload.push("data",data.finish())
-    .Some(payload.finish())
-}
-
 // Web cuts phone text at 250 UTF-16 units.
 priv fn notice_cut(text: str) -> str {
     let units: u64 = 0
@@ -92,78 +70,22 @@ priv fn notice_cut(text: str) -> str {
 }
 
 priv fn push_plugin(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
-    needs { ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native } {
-    let .Some(notice) = job.notice else { return }
-    let session = if work_id(notice.session) { queue_target(config,notice.session) } else { Option<std.json.Value>.None }
-    let dir = push_lock(config)
-    if dir < 0 { return }
-    defer PushDisk.unlock(dir)
-    let .Some(doc) = push_load(dir,false) else { return }
-    push_plugin_deliver(config,dir,doc,notice,session,clients,queue) { id,phone =>
-        push_authorized(config,doc,id,machine_time(),phone)
+    needs { AccountOffers, ocrepo.Native, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    let .Some(given) = job.notice else { return }
+    // OpenCode must know the session. An id from the caller alone never
+    // reaches a push.
+    let session = if work_id(given.session) { queue_target(config,given.session) } else { Option<std.json.Value>.None }
+    let .Some(tag) = notice_tag(given.tag) else { return }
+    let notice = given.clone()
+    notice.tag = tag
+    notice.phone = if notice.body.trim().is_empty() { notice.title.clone() } else { "${notice.title}: ${notice_cut(notice.body.trim())}" }
+    if session is .Some(found) {
+        notice.name = push_text(found,"title").trim()
+        notice.url = "/?session=${notice.session}"
+    } else {
+        notice.session = ""
+        notice.url = "/"
     }
-}
-
-priv fn push_plugin_deliver(config: Access, dir: i32, doc: std.json.Value, notice: PushNotice, session: Option<std.json.Value>,
-    clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, current: (str,bool) -> bool)
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
-    let web = push_current_guarded(doc,false,current)
-    let phones = push_current_guarded(doc,true,current)
-    if web.len() == 0 && phones.len() == 0 { return }
-    let .Some(settings) = assist_settings(config) else { return }
-    let .Some(env) = config.policy else { return }
-    let .Some(tag) = notice_tag(notice.tag) else { return }
-    let ledger = push_ledger(doc) ?? return
-    let now = machine_time()
-    ledger.last = std.num.max(now,ledger.last+1)
-    let claimed = session.is_some()
-    if claimed { notice_room(mut ledger,tag,notice.session) }
-    else {
-        // It replaces a session's notice with the same tag. Opening that
-        // session must not remove it.
-        let keep: Vec<PushTag> = []
-        for row in ledger.open { if row.tag != tag { keep.push(row.clone()) } }
-        ledger.open = move keep
-    }
-    let reserved = push_save_ledger(doc,ledger) ?? return
-    if !push_put(dir,reserved) { return }
-    let badge = queue.with_mutex { mut q =>
-        let skip = q.stopped
-        // A view or message queued after this notice already handled it.
-        for later in q.push_jobs { if claimed && later.session == notice.session && later.kind == "read" { skip = true } }
-        if skip { 0 } else if q.push_badges.contains(tag) { q.push_badges.len() } else { q.push_badges.len()+1 }
-    }
-    if badge == 0 { return }
-    let owner = std.json.object()
-    owner.push("enterprise",.Bool(env.policy().enterpriseMode))
-    owner.push("currentClaim",.Bool(true))
-    owner.push("requireNoSse",.Bool(true))
-    owner.push("suppressMobilePushWhileDesktopActive",push_get(settings,"suppressMobilePushWhileDesktopActive"))
-    owner.push("clients",clients)
-    owner.push("now",std.json.Value.from_u64(now))
-    owner.push("deadlineAt",std.json.Value.from_u64(now+5000))
-    owner.push("subscriptionsBySession",web)
-    owner.push("tokensBySession",phones)
-    owner.push("vapidKeys",push_keys(config,doc))
-    let payload = notice_payload(notice,session,tag,ledger.last,badge,push_except(ledger.recent,tag)) ?? return
-    let batch = push_fanout_guarded(dir,owner.finish(),payload,current)
-    if batch.result.sent {
-        if claimed {
-            push_record(mut ledger,tag,batch.result.native_sent,notice.session)
-            reserved = push_save_ledger(reserved,ledger) ?? return
-        }
-        if batch.result.native_sent {
-            queue.with_mutex { mut q =>
-                if !q.push_badges.contains(tag) {
-                    if q.push_badges.len() >= 500 { q.push_badges = q.push_badges.slice(1,q.push_badges.len()) }
-                    q.push_badges.push(tag.clone())
-                }
-            }
-        }
-    }
-    if batch.result.dropped > 0 || (batch.result.sent && claimed) {
-        let updated = push_cleanup(reserved,web,phones,batch)
-        let wanted = push_wanted(updated)
-        if push_put(dir,updated) { queue.with_mutex { mut q => q.push_wanted = wanted } }
-    }
+    let invalid = push_invalid(config)
+    push_deliver(config,PushJob { event: "", session: notice.session.clone(), kind: "plugin", notice: .Some(notice) },clients,queue) { id,_phone => !invalid.contains(id) }
 }

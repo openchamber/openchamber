@@ -956,6 +956,8 @@ priv fn forward(req: http.Request, meta: http.RequestMeta, config: Access, pages
     let method = req.method()
     let _ = std.text.from_utf8_slice(req.path()) ?? return .Reply(problem(400, "Invalid path"))
     let path = forward_path(req)
+    // An encoded slash in the id does not match the queue's own routes.
+    if path.starts_with("/api/message-queue/sessions/") && std.text.ascii_lower_str(path).contains("%2f") { return .Reply(problem(400, "sessionId is invalid")) }
     let raw_query = std.text.from_utf8_slice(req.query()) ?? ""
     let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
     let pairs = forward_query(raw_query)
@@ -1086,7 +1088,9 @@ priv fn forward(req: http.Request, meta: http.RequestMeta, config: Access, pages
         url.push("?")
         url.push(query)
     }
-    let upstream = http.ClientRequest.new(method, url)
+    // The old server read a chat itself, also when only the head was asked for.
+    let whole = method == http.Method.Head && (req.route_id == 19 || req.route_id == 20)
+    let upstream = http.ClientRequest.new(if whole { http.Method.Get } else { method }, url)
     let marker = fields.get("x-opencode-directory-encoding")
     let raw_header_directory = fields.get("x-opencode-directory")
     let replace_directory = false

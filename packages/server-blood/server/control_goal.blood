@@ -60,7 +60,7 @@ priv fn goal_partial(id: str, directory: str) -> ocdispatch.Reply {
 }
 
 priv fn goal_intro(budget: Option<u64>, id: str = "") -> str {
-    let text = "<system-reminder>\nGoal mode is active for this session. The next user message defines the goal objective."
+    let text = "<system-reminder>\nGoal mode is active for this session. The user message above defines the goal objective."
     if budget is .Some(n) { text.push(" A token budget of $n tokens applies to this goal.") }
     text.push("\n\n")
     text.push(GOAL_INSTRUCTIONS)

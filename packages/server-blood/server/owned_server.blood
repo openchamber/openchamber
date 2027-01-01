@@ -233,7 +233,7 @@ priv layer OwnedRoutes(config: Access,
 priv layer OwnedWorker(config: Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>, changed:std.sync.Shared<std.sync.Mutex<bool>>, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>): http.WorkerHandler
-    needs { Sherpa, KokoroPcm, VoiceProcs, std.sys.Process, FetchNative, ManagedZip, PushDisk, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { Sherpa, KokoroPcm, VoiceProcs, std.sys.Process, FetchNative, ManagedZip, PushDisk, PushWire, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.cancelled || !wait_live(line, meta) { return .Abort }
         if !owned_live(gate) || !gate.with_mutex({ mut g => host_enter(mut g) }) {
@@ -346,7 +346,7 @@ priv fn owned_pass(config: Access, mut host: OwnedHost) -> bool
 }
 
 priv fn owned_timer(pages:std.sync.Shared<std.sync.Mutex<Pages>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
-    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle)
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle, sends: PushLine)
     needs { GuestWait, LoginIO, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
         PushDisk, PushWire, ocpairing.Native, ocprincipal.Native, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files } {
@@ -363,7 +363,7 @@ priv fn owned_timer(pages:std.sync.Shared<std.sync.Mutex<Pages>>,book:std.sync.S
             if owned_live(gate) && ochandoff.has_binding() {
                 writer.with_mutex { mut host =>
                     owned_push_tick(config,mut host)
-                    if owned_live(gate) { owned_push_feed(config,gate,host) }
+                    if owned_live(gate) { provide { NativeOffers } { owned_push_feed(config,gate,host) } }
                 }
                 writer.with_mutex { mut host => managed_wait_tick(config,mut host,machine_time()) }
                 if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) &&
@@ -395,7 +395,7 @@ priv fn owned_timer(pages:std.sync.Shared<std.sync.Mutex<Pages>>,book:std.sync.S
         if ACCOUNT_IMAGE {
             writer.with_mutex { mut host =>
                 prompt_sweep(config,mut host,book)
-                if owned_live(gate) { page_tick(config,mut host,machine_time()) }
+                if owned_live(gate) { provide { NativeOffers } { page_tick(config,mut host,machine_time()) } }
             }
         }
         if owned_live(gate) && ochandoff.core_pid() != 0 && !core_step(config,writer,book,gate) {
@@ -407,12 +407,13 @@ priv fn owned_timer(pages:std.sync.Shared<std.sync.Mutex<Pages>>,book:std.sync.S
                 }
             }
         }
+        writer.with_mutex { mut host => push_flush(host.queue,sends) }
         gate.with_mutex { mut g => host_leave(mut g) }
         let _ = wait_nudge(line, server)
         std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
     }
     if ACCOUNT_IMAGE { FetchNative.skill_stop() }
-    writer.with_mutex { mut host => host.dispatch_source.reset() }
+    writer.with_mutex { mut host => push_finish(host.queue,sends); host.dispatch_source.reset() }
 }
 
 priv fn owned_run(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
@@ -437,13 +438,17 @@ priv fn owned_run(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmis
     defer voice.release_mutex()
     let bells = bells_new(.None)
     defer bells_release(move bells)
+    let sends = writer.with_mutex { mut host => push_line(host.queue) }
+    defer push_line_release(move sends)
     provide { OwnedRoutes(config, voice, bells, pages, gate, line), OwnedWorker(config, pages, changed, gate, writer,book, line), http.SseHub.None, http.PipeLane.None,
         http.WorkerLane.FromPool(pool) } {
         scope {
             let decoder = fork { if ACCOUNT_IMAGE { decode_loop("${config.profile.path}/speech-models",voice,bells) } }
             let voices_kept = fork { if ACCOUNT_IMAGE { voice_lanes(config,pages) } }
             let workers = fork { pool.run() }
-            let timer = fork { owned_timer(pages,book,config, gate, writer, line, server) }
+            let timer = fork { owned_timer(pages,book,config, gate, writer, line, server, sends) }
+            let senders = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+            for _ in 0..PUSH_SENDERS { senders.push_linear(fork { provide { NativeOffers } { push_sender(config,sends) } }) }
             defer {
                 gate.with_mutex { mut g =>
                     if !g.closed {
@@ -458,6 +463,7 @@ priv fn owned_run(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmis
                 std.tasks.Task.cancel(move voices_kept)
                 std.tasks.Task.join_ok<()>(move decoder)
                 std.tasks.Task.join_ok<()>(move timer)
+                senders.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
                 std.tasks.Task.join_ok<()>(move workers)
                 writer.with_mutex { mut host =>
                     host.queue.with_mutex { mut q => queue_stop(mut q) }

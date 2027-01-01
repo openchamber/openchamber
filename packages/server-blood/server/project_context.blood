@@ -93,6 +93,21 @@ priv fn project_context_receipt(route: u32, reply: http.Response) -> Option<http
     .Some(json(201,std.json.encode(out.finish())))
 }
 
+// The chat is known, is not hidden and lies in this folder.
+priv fn todos_session(raw: str, id: str, root: str) -> bool {
+    let parsed = std.json.Doc.parse_with(raw, std.json.ParseOptions { max_depth: raw.len() }) ?? return false
+    let doc = parsed.root()
+    let session = if doc.get("cursor").is_none() { doc.get("data") ?? doc } else { doc }
+    let .Some(key) = session.get("id") else { return false }
+    if key.as_str() != .Some(id.clone()) { return false }
+    let .Some(location) = session.get("location") else { return false }
+    let .Some(dir) = location.get("directory") else { return false }
+    if dir.as_str() != .Some(root.clone()) { return false }
+    if session.get("metadata") is .Some(meta) && meta.get("hidden") is .Some(hidden) &&
+        hidden.as_bool() == .Some(true) { return false }
+    true
+}
+
 priv fn project_context_request(req:http.Request, meta:http.RequestMeta, launch:Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>, managed_session:Option<str> = .None)
     -> http.Response needs { ProjectFiles, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
@@ -160,7 +175,7 @@ priv fn project_context_request(req:http.Request, meta:http.RequestMeta, launch:
     // Other windows learn of a saved change even when this request may no longer be answered in full.
     if req.method() != http.Method.Get && code >= 200 && code < 300 &&
         result < 1000000000000 && (meta.route_id != 1267 || code == 201) {
-        project_context_changed(pages,project)
+        project_context_changed(pages,config.root,project)
     }
     let response = std.text.from_utf8_slice(out.slice_mut(0,count)) ?? return problem(503,"Invalid response")
     if !call_live(pages,meta) || knowledge_folder(launch, project) != .Some(folder.clone()) ||

@@ -1,0 +1,207 @@
+namespace server
+
+// A chat another computer starts here for its own agent, and what that computer
+// may do with it later, as openchamber-control/remote-children.ts does it.
+priv const CHILD_NOTE: str = "The user does not interact with this session. Your parent agent started it as part of its own work and can reply with a follow-up message.\n\nThe assignment is yours to finish. Decide what it leaves open the way its outcome points: the approach, the order, how to prove it, a defect you meet on the way. Name each choice that matters in your report, so your parent can see what you settled. A question costs your parent a turn and costs you the wait, so keep it for a real fork: a choice your parent or the user would judge differently from you, or one your assignment says is not yours.\n\nFor such a question, go on with everything that does not depend on the answer, then put the question in plain text in your answer, call openchamber_report with state \"needs-decision\" and the question, and end your turn. Do not use tools that wait for an answer, and do not draw openui-lang blocks with buttons or choices.\n\nWhen an action is refused, do not get it done another way: say in your answer what was refused and why the work needs it.\n\nsession.list {peers:true} lists the other sessions your parent agent runs. Settle shared files, branches or machines with one of them directly through session.send.\n\nWhat you start must wake you: run a long command as a background command of your shell tool, or use wait.start. A process you detach yourself (nohup, &, tmux) wakes nobody when it ends.\n\nEnd every turn by calling openchamber_report. The report is how your parent learns where the assignment stands, so its state has to be true of the whole assignment, not of this turn.\n- done: the whole assignment is finished and nothing you started still runs; what was done and the proof that it works. A finished step, a passed check or a subagent's interim note is progress, not done: while part of the assignment is still ahead of you or still running, you are working or waiting.\n- waiting: only when something you started will wake you (a background shell command, a subagent, wait.start). Say in waitingFor what you wait for, and name it in waitingOn when you have its id. An estimate in minutes is optional and nothing depends on it: while what you wait for still runs nobody disturbs you, however long it takes. When what you reported waiting for has come or is no longer needed, add waitOver: true.\nWoken with nothing new while what you wait for still runs: end the turn at once, with no report and no other tool. Your wait stands, and every turn rereads your whole context.\nRun several builds or checks as one background command that exits when all have ended, so they wake you once. Ask a subagent to answer once, when its work is finished.\nWhen something you wait for looks stuck rather than slow, that is yours to look into: find the cause, and fix it or report failed with what you found.\n- needs-decision: the question in plain text, with the option you would take. Your parent is woken to answer it.\n- failed: what stopped you and what you tried.\nThe parent reads the report: put everything it needs in it once, in the language of the assignment, brief and to the point. Then end the turn with one line. Never repeat or translate the report in your answer; long details go in a file the report names.\nA dev server or another process you keep for later is not something you wait for. Report your status while it runs and stop it when you no longer need it."
+priv const HUB_FOLDERS: str = "hub-folders.blood.json"
+priv const HUB_OWNER_SHAPE: str = "remoteOwner names the hub session that owns the new one: { sessionId }"
+
+// The actions the paired hub route alone takes.
+priv fn peer_route_action(action: str) -> bool {
+    let known: Vec<str> = ["projects.list", "session.list", "usage.read", "models.list", "session.markDone", "session.track", "session.link",
+        "session.unlink", "work.name", "session.moveToWorktree"]
+    action.starts_with("schedule.") || known.contains(action)
+}
+
+priv struct HubOwner { priv hub: str = "", priv session: str = "", priv label: str = "", priv auto: bool = false }
+
+priv fn peer_owner(row: std.json.Value) -> HubOwner {
+    let oc = queue_value(queue_value(row, "metadata"), "openchamber")
+    let owner = queue_value(oc, "remoteOwner")
+    if field_text(oc, "kind") != "operator-child" || ocdispatch.remote_owner(owner).is_none() { return HubOwner {} }
+    HubOwner { hub: field_text(owner, "hub"), session: field_text(owner, "sessionId"), label: field_text(owner, "hubLabel"), auto: queue_flag(owner, "chosenByAuto") }
+}
+
+// Chats of a hub can work outside the saved projects, in a worktree for one.
+// Their results are followed per folder, so the folders are kept too.
+priv fn peer_folders(config: Access) -> Vec<str> needs { std.sys.Fs } {
+    instructions_strings(std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/$HUB_FOLDERS") ?? "[]") ?? .Null)
+}
+
+priv fn peer_folder_keep(config: Access, folder: str) needs { std.sys.Fs } {
+    let known = peer_folders(config)
+    if known.contains(folder) { return }
+    let kept: Vec<str> = []
+    for path in known { if std.sys.Fs.exists(path) ?? true { kept.push(path.clone()) } }
+    kept.push(folder.clone())
+    let file = "${config.profile.path}/$HUB_FOLDERS"
+    std.sys.Fs.write_atomic(file, std.json.encode(kept)) ?? ()
+}
+
+priv fn peer_follow(config: Access, work: RemoteWork, id: str, baseline: str) -> bool
+    needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !work.returns { return true }
+    // The message is already sent. Without this entry its answer has no way back.
+    let owner = work_owner(config, 60000000000) ?? return false
+    defer release_results(move owner)
+    if !remote_follow(mut owner, config, work, id, baseline) { return false }
+    peer_folder_keep(config, config.root)
+    true
+}
+
+priv fn peer_unfollow(config: Access, work: RemoteWork, id: str) needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let owner = work_owner(config) ?? return
+    defer release_results(move owner)
+    remote_unfollow(mut owner, config, work, id)
+}
+
+priv fn peer_rules(config: Access, row: std.json.Value, rules: str) -> bool needs { http.Client, std.sys.Fs, std.os.Libc } {
+    team_write(config, field_text(row, "id"), ocknowledge.team(row).update(.Some(rules.clone()), .None))
+}
+
+// Before the first prompt, so a turn that ends at once is not missed.
+priv fn peer_prepare(config: Access, work: RemoteWork, id: str) needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    if work.owner.session.is_empty() { return }
+    if work.own && !work.rules.is_empty() && !peer_rules(config, service_session(config, id)?, work.rules) {
+        fail ServiceStop { status: 500, message: TEAM_FAILED.clone() }
+    }
+    if !peer_follow(config, work, id, "") { fail ServiceStop { status: 500, message: "Could not start the prompt" } }
+}
+
+priv fn peer_work(input: std.json.Value, hub: str, label: str) -> RemoteWork fails { ServiceStop } {
+    let slot = input.get("requireSlot") ?? .Bool(false)
+    if !slot.is_bool() { fail ServiceStop { status: 400, message: "requireSlot must be a boolean" } }
+    let place = RemoteWork { owner: ocdispatch.Remote { hub: hub.clone(), label: label.clone(), session: "" }, own: false, returns: false }
+    let .Some(asked) = input.get_view("remoteOwner") else { return place }
+    let peer = ocpairing.Hub { client_id: "", server_id: hub.clone(), agents_off: false }
+    match remote_request(input, peer, label) {
+        .Ok(.Some(found)) => {
+            let work = found.clone()
+            work.auto = asked.get_view("chosenByAuto").is_some() && queue_flag(asked.to_owned(), "chosenByAuto")
+            work
+        },
+        _ => fail ServiceStop { status: 400, message: HUB_OWNER_SHAPE.clone() },
+    }
+}
+
+// What a request about another computer's chat does before the action itself.
+// `.None` leaves the action to run as it does for the owner here.
+priv fn peer_run(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str) -> Option<std.json.Value>
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    fails { ServiceStop } {
+    let asks = input.get_view("remoteOwner").is_some() || input.get_view("requireSlot").is_some()
+    if hub.is_empty() {
+        if asks { fail ServiceStop { status: 403, message: "remoteOwner and requireSlot come only from another OpenChamber that added this one as a machine" } }
+        return .None
+    }
+    let id = field_text(input, "sessionId")
+    let request = queue_value(input, "remoteOwner")
+    if call.action == "session.stop" || (call.action == "session.status" && input.get_view("remoteOwner").is_some()) {
+        if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
+        let owner = peer_owner(control_exists(config, id)?)
+        if owner.hub != hub || owner.session.is_empty() || owner.session != field_text(request, "sessionId") {
+            fail ServiceStop { status: 403, message: "Only the owner can manage this session" }
+        }
+        let out = std.json.object()
+        if call.action == "session.status" {
+            out.push("registered", .Bool(peer_registered(config, owner, id)?))
+            return .Some(out.finish())
+        }
+        let answered = peer_interrupt(config, id)?
+        let reply = if answered.get_view("data").is_some() { service_data(answered) } else { answered }
+        out.push("sessionId", .Str(id))
+        out.push("stopped", .Bool(queue_flag(reply, "interrupted")))
+        return .Some(out.finish())
+    }
+    if call.action == "session.status" {
+        // The hub also shows the chat as its own list does.
+        let shown = control_look(call, input, config, meta, pages)?
+        let row = control_exists(config, id)?
+        if archive_kept(config, id) is .Some(at) { row = fork_replace(row, "time", if at.is_null() { marks_without(queue_value(row, "time"), "archived") } else { fork_replace(queue_value(row, "time"), "archived", at) }) }
+        let work = control_work(service_settings(config))
+        work.chat = control_chatty(config, service_text(queue_value(row, "location"), "directory"))
+        return .Some(fork_replace(shown, "session", ocsession.listed_session(row, work, false)))
+    }
+    if call.action == "session.create" {
+        let work = peer_work(input, hub, label)?
+        let made = control_submit(call, input, config, meta, pages, writes, queue, .Some(work))?
+        let made_id = field_text(made, "sessionId")
+        if queue_flag(input, "requireSlot") && queue_flag(made, "promptDispatched") && safe_id(made_id) { workflow_load(pages, made_id, true) }
+        return .Some(made)
+    }
+    if asks {
+        if call.action != "session.send" || input.get_view("remoteOwner").is_none() || input.get_view("requireSlot").is_some() {
+            fail ServiceStop { status: 400, message: "requireSlot applies to session.create; remoteOwner applies to session.create and session.send" }
+        }
+        return .Some(peer_send(call, input, config, meta, pages, writes, queue, hub, label)?)
+    }
+    if call.action == "session.archive" {
+        if id.is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
+        if peer_owner(control_exists(config, id)?).hub != hub { fail ServiceStop { status: 403, message: "$id was not started by this hub; only those can be archived from there" } }
+        let only: Vec<str> = [id.clone()]
+        let done = archive_batch(config, pages, std.json.Value.parse("{\"ids\":${std.json.encode(only)}}") ?? .Null, true)?
+        if queue_value(done, "failedIds").len() > 0 { fail ServiceStop { status: 502, message: "Could not archive $id" } }
+        return .Some(std.json.Value.parse("{\"sessionId\":${std.json.encode(id)},\"archived\":true}") ?? .Null)
+    }
+    .None
+}
+
+priv fn peer_interrupt(config: Access, id: str) -> std.json.Value needs { http.Client } fails { ServiceStop } {
+    let asked = http.ClientRequest.post("http://127.0.0.1:${config.upstream}/api/session/${service_part(id)}/interrupt")
+    let signed = asked.with_header("Authorization", config.upstream_auth) ?? fail ServiceStop { status: 500, message: "Transport" }
+    let reply = opencode_execute(signed) ?? fail ServiceStop { status: 500, message: "Transport" }
+    if reply.status != 200 { fail ServiceStop { status: 500, message: "UnexpectedStatus: ${reply.status}" } }
+    std.json.Value.parse_bytes(reply.body) ?? .Null
+}
+
+priv fn peer_scope(config: Access, id: str) -> Access needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let home = control_home(config, id)
+    if home.is_empty() { config.clone() } else { service_scope(config, home) }
+}
+
+priv fn peer_registered(config: Access, owner: HubOwner, id: str) -> bool needs { http.Client, std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    let scope = peer_scope(config, id)
+    let kept = result_owner(scope) ?? fail ServiceStop { status: 503, message: "Dispatch unavailable" }
+    defer release_results(move kept)
+    let key = ocdispatch.Remote { hub: owner.hub.clone(), label: "", session: owner.session.clone() }.key()
+    for entry in kept.file.journal.pending() { if entry.parent == key && entry.child == id { return true } }
+    false
+}
+
+priv fn peer_send(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation }
+    fails { ServiceStop } {
+    let id = field_text(input, "sessionId")
+    let request = queue_value(input, "remoteOwner")
+    let wanted = field_text(request, "sessionId")
+    if id.is_empty() || wanted.is_empty() { fail ServiceStop { status: 400, message: "Name the session and the hub session that owns it" } }
+    let row = control_exists(config, id)?
+    let owner = peer_owner(row)
+    let quiet = queue_value(request, "returnResult") == .Bool(false)
+    if owner.hub != hub || owner.session != wanted {
+        if quiet { return control_submit(call, input, config, meta, pages, writes, queue, .None, true)? }
+        fail ServiceStop { status: 403, message: "$id is not owned by that session on this hub" }
+    }
+    if queue_value(request, "teamRules") is .Str(rules) {
+        if !peer_rules(peer_scope(config, id), row, rules) { fail ServiceStop { status: 500, message: TEAM_FAILED.clone() } }
+        if queue_flag(request, "rulesOnly") { return control_submit(call, input, config, meta, pages, writes, queue, .None, true)? }
+    }
+    let archived = (queue_value(queue_value(row, "time"), "archived").as_f64() ?? 0.0) != 0.0
+    let resumes = archived && queue_value(input, "returnResult") != .Bool(false) && queue_value(input, "wait") != .Bool(true)
+    let sent = control_submit(call, input, config, meta, pages, writes, queue, .None, true)?
+    if !queue_flag(sent, "promptDispatched") { return sent }
+    if quiet && !resumes { return fork_replace(sent, "remoteOwnerConfirmed", .Bool(true)) }
+    let work = RemoteWork { owner: ocdispatch.Remote { hub: owner.hub, label: label.clone(), session: owner.session }, own: true, returns: true }
+    let scheduled = provide { AnswerGate(meta, pages) } { peer_follow(peer_scope(config, id), work, id, field_text(sent, "baselineIdleRecordId")) }
+    fork_replace(sent, "remoteResultScheduled", .Bool(scheduled))
+}
+
+priv fn peer_label(config: Access, client: str) -> str
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for row in store_for(config).clients() ?? [] {
+        if row.lookup("id") == .Some(.Str(client.clone())) { return ((row.lookup("label") ?? .Null).as_str() ?? "").trim() }
+    }
+    ""
+}

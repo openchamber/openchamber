@@ -86,7 +86,7 @@ priv fn issuer_bridge_answer(config: Access, host: OwnedHost, req: http.Request,
         _ => return .None,
     }
     if (std.text.from_utf8_slice(req.path()) ?? "") != route { return .None }
-    let input = answer_input(req, config.root)?
+    let input = answer_input(req)?
     let session = field_text(input, "sessionId")
     let id = field_text(input, "callId")
     let call = host.receivers.lookup("$session:$id")?

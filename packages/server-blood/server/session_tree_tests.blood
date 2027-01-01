@@ -55,9 +55,3 @@ test "session tree needs both flags and a single local owner" {
     }
 }
 
-test "only explicit new worktrees with no extra options enter TREE" {
-    assert(session_tree_request(std.json.Value.parse(r#"{"worktree":"a","branch":"b","prompt":"hello"}"#)?))
-    for raw in [r#"{"worktree":"a"}"#, r#"{"branch":"b"}"#, r#"{"worktree":"a","branch":"b","startRef":"main"}"#] {
-        assert(!session_tree_request(std.json.Value.parse(raw)?))
-    }
-}

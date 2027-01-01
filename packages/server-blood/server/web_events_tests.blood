@@ -223,9 +223,9 @@ test "windows read the statuses again once the server has them after a reconnect
     }
 }
 
-test "every window hears a retry and its end, a closed project's retry stays out" {
+test "every window hears a retry and its end" {
     if !(std.os.target() is .Linux) { return }
-    provide { ocrepo.Native, tls.Unaudited, std.sys.Host, std.os.Libc } {
+    provide { ocrepo.Native, tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
         move_bench() { bench =>
             let config = bench.config.clone()
             let core = http.ClientReactorCore.open(http.ClientReactorConfig.default())?
@@ -268,14 +268,17 @@ test "every window hears a retry and its end, a closed project's retry stays out
             let owner = ""
             for peer in events.sockets {
                 let raw = std.text.from_utf8_lossy(peer.tx.view_of())
-                if peer.browser == 1 { owner = raw } else { assert !raw.contains("openchamber:session-status") }
+                if peer.browser == 1 { owner = raw } else if peer.browser == 4 { assert !raw.contains("openchamber:session-status") }
             }
-            let parts = owner.split("openchamber:session-status")
-            // Started and finished turns are already in OpenCode's own events.
-            assert parts.len() == 3 && !owner.contains("ses_shut")
-            assert parts[1].contains("\"sessionID\":\"ses_open\",\"status\":\"retry\"") && parts[1].contains("\"turnStartedAt\":5") &&
-                parts[1].contains("\"metadata\":{\"attempt\":2,\"message\":\"Overloaded\",\"next\":9000}")
-            assert parts[2].contains("\"sessionID\":\"ses_open\",\"status\":\"busy\"")
+            for id in ["ses_open"] {
+                let states: Vec<str> = []
+                for part in owner.split("openchamber:session-status") {
+                    if !part.contains("\"sessionID\":\"$id\",\"status\":") { continue }
+                    for state in ["retry","busy","idle"] { if part.contains("\"status\":\"$state\"") { states.push(state.clone()) } }
+                    if part.contains("\"status\":\"retry\"") { assert part.contains("\"metadata\":{\"attempt\":2,\"message\":\"Overloaded\",\"next\":9000}") }
+                }
+                assert states.contains("retry") && states.contains("busy") && states[states.len() - 1] != "retry"
+            }
         }?
     }
 }

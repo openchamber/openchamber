@@ -27,7 +27,7 @@ priv fn set_phase(mut entry: Entry, phase: Phase, now: u64) {
     entry.phase_at = now
 }
 
-priv fn Entry.expire_cooldown(mut entry: Entry, now: u64) {
+fn Entry.expire_cooldown(mut entry: Entry, now: u64) {
     if entry.phase is .Cooldown && elapsed(now, entry.phase_at) >= 2000 {
         let deadline = entry.phase_at + 2000
         set_phase(mut entry, .Idle, deadline)
@@ -55,7 +55,7 @@ priv fn observe(mut entry: Entry, now: u64, snapshot: bool) {
     entry.report = .Some(move report)
 }
 
-priv fn Report.value(report: Report, start: Option<u64>) -> std.json.Value {
+fn Report.value(report: Report, start: Option<u64>) -> std.json.Value {
     let row = std.json.object()
     row.push("status", .Str(report.label.clone()))
     row.push("lastUpdateAt", std.json.Value.from_u64(report.at))

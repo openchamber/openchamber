@@ -1,41 +1,21 @@
 namespace server
 
 priv fn objective_request(req: http.Request, config: Access) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, http.Client } {
-    if !valid_profile(config) || config.upstream == 0 { return problem(503, "Session unavailable") }
-    let id = req.param(0) ?? ""
-    if !ocgoals.valid_id(id) { return problem(400, "invalid session id") }
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    for (name, value) in params {
-        if (name == "directory" || name == "location[directory]") && value != config.root {
-            return problem(403, "Directory not authorized")
-        }
-    }
-    let body = std.json.Value.Null
-    if req.route_id == 179 {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415, "Expected application/json")
-        }
-        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-    }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
-    let .Some(reply) = execute(config, "/api/session/$id", .None) else { return problem(502, "Session unavailable") }
-    if reply.status == 404 { return problem(404, "objective not found") }
-    if reply.status != 200 { return problem(502, "Session unavailable") }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return problem(502, "Invalid session response")
-    let session = doc.get("data") ?? .Null
-    let location = field_text(session.get("location") ?? .Null, "directory")
-    let directory = field_text(session, "directory")
-    let metadata = session.get("metadata") ?? .Null
-    if field_text(session, "id") != id || (directory != config.root && location != config.root) ||
-        (!directory.is_empty() && directory != config.root) || (!location.is_empty() && location != config.root) ||
-        (metadata.get("hidden") ?? .Null).as_bool() == .Some(true) { return problem(404, "objective not found") }
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    let id = req.param(0) ?? ""
     let store = ocgoals.Store.new(config.profile.path)
     let result = match req.route_id {
         178 => store.get(id),
-        179 => store.put(id, body, ocgoals.parse(metadata)),
+        179 => {
+            let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+            let goal: Option<ocgoals.Goal> = .None
+            if body.get_view("goalId").is_some() {
+                let known = marks_read(config, id) catch { ServiceStop { message, .. } => return problem(500, if message.is_empty() { "Failed to write goal objective" } else { message }) }
+                goal = ocgoals.parse(queue_value(known, "metadata"))
+            }
+            store.put(id, body, goal)
+        },
         _ => store.delete(id),
     }
     json(result.status, move result.body)

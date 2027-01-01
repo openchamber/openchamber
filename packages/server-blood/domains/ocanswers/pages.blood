@@ -6,12 +6,12 @@ priv struct Row {
     answer: std.json.Value = .Null,
     answered: Option<u64> = .None,
     message: str = "",
-    claimed: bool = false,
     failed: bool = false,
     attempts: u64 = 0,
     due: u64 = 0,
     sending: bool = false,
     serial: u64 = 0,
+    rotated: bool = false,
 }
 
 priv struct Slot {
@@ -36,7 +36,6 @@ priv fn nullable(s: str) -> str {
 priv fn stored(row: Row) -> str {
     let p = row.page
     let capture = if p.captured.is_empty() { "" } else { ",\"questionCaptured\":${std.json.encode(p.captured)}" }
-    if row.claimed { capture.push(",\"deliveryUnknown\":true") }
     "{\"sessionId\":${std.json.encode(p.key.session)},\"callId\":${std.json.encode(p.key.call)},\"directory\":${nullable(p.directory)},\"title\":${std.json.encode(p.title)},\"field\":${std.json.encode(p.field)},\"question\":${std.json.encode(p.question)}$capture,\"openedAt\":${row.opened},\"answer\":${row.answer.encode()},\"answeredAt\":${std.json.encode(row.answered)},\"messageID\":${nullable(row.message)}}"
 }
 
@@ -83,8 +82,7 @@ priv fn row_of(v: std.json.Value) -> Option<Row> {
             }
         }
     } else if !message.is_empty() { return .None }
-    let claimed = !message.is_empty() && flag(v, "deliveryUnknown")
-    .Some(Row { page, opened: field(v, "openedAt").as_u64()?, answer: if a.is_null() { .Null } else { answer.finish() }, answered, message, claimed, failed: claimed })
+    .Some(Row { page, opened: field(v, "openedAt").as_u64()?, answer: if a.is_null() { .Null } else { answer.finish() }, answered, message })
 }
 
 priv fn locate(rows: Vec<Row>, key: Key) -> Option<u64> {
@@ -176,7 +174,7 @@ priv fn commit(mut r: Runtime, move rows: Vec<Row>, session: str) -> bool needs 
     }
     r.rows = move rows
     r.revision += 1
-    announce(mut r, session)
+    if !session.is_empty() { announce(mut r, session) }
     true
 }
 

@@ -78,7 +78,8 @@ pub fn Switch.writes(s: Switch, owner: Scope, data: Knowledge, current: Option<C
     }
     let changes: Vec<Write> = []
     for name in ["memory-rules", "memory", "guidance", "naming", "render", "secrets", "workflow",
-                 "cards", "actions", "machines", "pinned", "extensions", "checkout", "lead", "lead-brief"] {
+                 "cards", "actions", "machines", "pinned", "extensions", "checkout", "lead", "lead-brief",
+                 "lead-decisions"] {
         let key = "openchamber.$name"
         let .Some(text) = intended(data, name, key) else { continue }
         if current is .Some(list) {
