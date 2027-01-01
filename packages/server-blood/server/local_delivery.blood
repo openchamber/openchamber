@@ -98,11 +98,11 @@ priv fn local_wake_seen(config:Access,post:ocwait.Post,body:std.json.Value,priva
 priv fn local_wait_journal(dir:std.os.DirFd,project:str) -> Option<ocwait.Journal> needs { std.os.Libc } {
     let saved = result_raw(dir,LOCAL_WAIT_JOURNAL)?
     let journal = if saved.is_empty() {
-        let raw = result_raw(dir,"extension-waits.json")?
         let pulls = result_raw(dir,"pr-watch.json")?
-        ocwait.from_web(project,if raw.is_empty() { .None } else { .Some(move raw) },
-            if pulls.is_empty() { .None } else { .Some(move pulls) })?
+        ocwait.from_web(project,.None,if pulls.is_empty() { .None } else { .Some(move pulls) })?
     } else { ocwait.Journal.decode(project,saved)? }
+    // Timers, alarms and scripts are in `extension-waits.json`, see waits.blood.
+    journal.keep_pulls()
     // Guest projections require the guest host. Never return a partial list.
     if journal.guest_waits().is_some() { return .None }
     .Some(move journal)

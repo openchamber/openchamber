@@ -1,0 +1,463 @@
+namespace ocwait
+
+// The waits of every chat of the profile, as extension-waits/wait-file.ts kept
+// them in `extension-waits.json`. Pull requests have a journal of their own.
+
+pub struct Wake {
+    pub ended: bool
+    pub summary: str
+    // The id of the message, once it was chosen.
+    pub message: str = ""
+}
+
+pub struct Saved {
+    pub id: str
+    pub session: str
+    pub directory: std.json.Value
+    // Empty for a wait of OpenChamber itself.
+    pub guest: str = ""
+    pub extension: std.json.Value = .Null
+    pub kind: str
+    pub title: str
+    pub label: std.json.Value
+    pub args: std.json.Value
+    pub state: std.json.Value = .Null
+    pub started: u64
+    pub due: u64
+    pub failing: Option<u64> = .None
+    pub wake: Option<Wake> = .None
+}
+
+pub const SAVED_FAILURE_LIMIT: u64 = 21600000
+
+priv fn named(id: str) -> bool { valid_id(id) && id.len() >= 4 }
+
+/// Whether this is a session ID that a wait may belong to.
+pub fn session_fits(id: str) -> bool { named(id) }
+
+priv fn stamp(v: std.json.Value, key: str) -> Option<u64> {
+    let n = field(v, key).as_f64()?
+    if n < 0.0 || n > 9007199254740991.0 { return .None }
+    .Some(n.to_u64())
+}
+
+priv fn full(v: std.json.Value, key: str) -> Option<str> {
+    let found = field(v, key).as_str()?
+    if found.is_empty() { .None } else { .Some(found.clone()) }
+}
+
+priv fn full_or_null(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v.get_view(key).is_none() { return .None }
+    if field(v, key) is .Null { return .Some(.Null) }
+    .Some(.Str(full(v, key)?))
+}
+
+priv fn saved_row(v: std.json.Value) -> Option<Saved> {
+    let id = full(v, "id")?
+    if !id.starts_with("wait_") || id.len() < 13 || id.len() > 69 || id[5..id.len()].contains("_") || !valid_id(id) { return .None }
+    let session = full(v, "sessionID")?
+    if !named(session) { return .None }
+    let guest = full_or_null(v, "guestId")?
+    let given = field(v, "args")
+    let .Object { values, .. } = given else { return .None }
+    for i in 0..values.len() { if !(values[i].as_str().is_some() || values[i].as_f64().is_some() || values[i].as_bool().is_some()) { return .None } }
+    let wake: Option<Wake> = .None
+    let raw = v.get("wake") ?? return .None
+    if !raw.is_null() {
+        let outcome = full(raw, "outcome")?
+        if outcome != "fired" && outcome != "ended" { return .None }
+        if raw.get_view("messageID").is_none() || !(field(raw, "messageID").is_null() || field(raw, "messageID").as_str().is_some()) { return .None }
+        wake = .Some(Wake { ended: outcome == "ended", summary: full(raw, "summary")?, message: field(raw, "messageID").as_str() ?? "" })
+    }
+    .Some(Saved {
+        id, session, directory: full_or_null(v, "directory")?, guest: guest.as_str() ?? "", extension: full_or_null(v, "extensionName") ?? .Null,
+        kind: full(v, "type")?, title: full(v, "title")?, label: full_or_null(v, "label")?, args: given.clone(), state: field(v, "state"),
+        started: stamp(v, "startedAt")?, due: stamp(v, "nextCheckAt")?, failing: stamp(v, "failingSince"), wake,
+    })
+}
+
+/// The stored waits and their revision. Nothing when the file is unreadable.
+pub fn saved_read(raw: str, now: u64) -> Option<(Vec<Saved>, u64)> {
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !(doc.get("waits") ?? .Null).is_array() { return .None }
+    let revision: u64 = 0
+    if doc.get_view("revision").is_some() { revision = num(doc, "revision")? }
+    if doc.get_view("savedAt").is_some() { let _ = stamp(doc, "savedAt")? }
+    let out: Vec<Saved> = []
+    let seen: Set<str> = Set.new()
+    for v in octasks.rows(field(doc, "waits")) {
+        let .Some(row) = saved_row(v) else { continue }
+        if !seen.insert(row.id.clone()) { continue }
+        // The time the server was off is not a time of failed checks.
+        if row.failing is .Some(since) {
+            let saved = stamp(doc, "savedAt") ?? since
+            let held = if saved > since { saved - since } else { 0 }
+            row.failing = .Some(if now > held { now - held } else { 0 })
+        }
+        out.push(move row)
+    }
+    .Some((move out, revision))
+}
+
+pub fn saved_text(waits: Vec<Saved>, revision: u64, now: u64) -> str {
+    let rows: Vec<std.json.Value> = []
+    for w in waits {
+        let wake: std.json.Value = .Null
+        if w.wake is .Some(k) {
+            wake = octasks.fields([("outcome", .Str(outcome(k))), ("summary", .Str(k.summary.clone())),
+                ("messageID", if k.message.is_empty() { .Null } else { .Str(k.message.clone()) })])
+        }
+        rows.push(octasks.fields([("id", .Str(w.id.clone())), ("sessionID", .Str(w.session.clone())), ("directory", w.directory.clone()),
+            ("guestId", if w.guest.is_empty() { .Null } else { .Str(w.guest.clone()) }), ("extensionName", w.extension.clone()), ("type", .Str(w.kind.clone())),
+            ("title", .Str(w.title.clone())), ("label", w.label.clone()), ("args", w.args.clone()), ("state", w.state.clone()),
+            ("startedAt", .from_u64(w.started)), ("nextCheckAt", .from_u64(w.due)), ("failingSince", if w.failing is .Some(at) { std.json.Value.from_u64(at) } else { .Null }), ("wake", wake)]))
+    }
+    octasks.fields([("version", .from_u64(1)), ("revision", .from_u64(revision)), ("savedAt", .from_u64(now)), ("waits", octasks.list(rows))]).encode()
+}
+
+priv fn outcome(k: Wake) -> str { if k.ended { "ended" } else { "fired" } }
+
+pub fn Saved.source(w: Saved) -> str { if w.guest.is_empty() { w.kind.clone() } else { "${w.guest}/${w.kind}" } }
+
+pub fn Saved.script(w: Saved) -> bool { w.guest.is_empty() && w.kind == "script" }
+
+pub fn Saved.automation(w: Saved) -> str { if w.script() { field(w.state, "automationID").as_str() ?? "" } else { "" } }
+
+priv fn history(from: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if num(from, "runCount") is .Some(n) { out.push(("runCount", .from_u64(n))) }
+    if field(from, "lastRunAt").as_f64().is_some() { out.push(("lastRunAt", field(from, "lastRunAt"))) }
+    out
+}
+
+/// What the app and an agent see of it.
+pub fn Saved.shown(w: Saved) -> std.json.Value {
+    let extension: std.json.Value = if !w.extension.is_null() { w.extension.clone() } else if !w.guest.is_empty() { .Str(w.guest.clone()) } else { .Str("OpenChamber") }
+    let rows: Vec<(str, std.json.Value)> = [("waitId", .Str(w.id.clone())), ("sessionID", .Str(w.session.clone())), ("directory", w.directory.clone()), ("source", .Str(w.source())),
+        ("extension", extension), ("title", .Str(w.title.clone())), ("label", w.label.clone()), ("args", w.args.clone()), ("startedAt", .from_u64(w.started)),
+        ("status", .Str(if w.wake.is_some() { "waking" } else { "waiting" }))]
+    if w.script() { for row in history(w.state) { rows.push(row.clone()) } }
+    octasks.fields(rows)
+}
+
+priv fn bare(s: str) -> str { octasks.trim(s.replace("<", "").replace(">", "")) }
+
+priv fn attribute(s: str) -> str { s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;") }
+
+pub fn Saved.subject(w: Saved) -> str {
+    if w.label.as_str() is .Some(label) { "${bare(w.title)} (${bare(label.clone())})" } else { bare(w.title) }
+}
+
+/// The message that wakes the chat, under the given ID.
+pub fn Saved.message(w: Saved, id: str) -> std.json.Value {
+    let .Some(k) = w.wake else { return .Null }
+    let own = w.guest.is_empty()
+    let alarm = own && w.kind == "alarm"
+    let script = own && w.kind == "script"
+    let timer = own && w.kind == "timer"
+    let subject = w.subject()
+    let summary = if script || alarm { octasks.trim(k.summary) } else { bare(k.summary) }
+    let shown = if script || alarm { alarm_escape(summary) } else { summary.clone() }
+    let note = field(w.args, "note").as_str() ?? ""
+    let lines: Vec<str> = []
+    if alarm {
+        lines = ["Alarm ${if k.ended { "ended without firing" } else { "fired" }}. Your note: ${alarm_escape(note)}", shown.clone()]
+    } else if k.ended {
+        lines = ["$subject ended without firing: $shown.", if script { "Nothing will wake you for it any more. Go on without it, or fix the script and start it again." }
+            else { "Nothing will wake you for it any more. Go on without it, or start it again once the extension is back." }]
+    } else {
+        if timer {
+            lines = ["$subject fired: $summary"]
+            if !note.is_empty() { lines.push("Your note: ${octasks.clip(bare(note), 1000)}") }
+        } else if script { lines = ["$subject fired. What your script returned:", shown.clone()] }
+        else { lines = ["$subject fired. What the extension \"${if own { "null" } else { w.guest.clone() }}\" reports, its own words and not the user's:", summary.clone()] }
+        lines.push("The wait is over. Act on it; start another wait only for something still pending that will not wake you itself.")
+    }
+    let first = octasks.clip(summary.split("\n").get(0) ?? "", 160)
+    let meta = octasks.fields([("source", .Str("openchamber-wait")), ("waitId", .Str(w.id.clone())), ("extension", if own { .Null } else { .Str(w.guest.clone()) }), ("type", .Str(w.kind.clone())),
+        ("title", .Str(w.title.clone())), ("label", w.label.clone()), ("outcome", .Str(outcome(k))), ("minutes", if own { field(w.args, "minutes") } else { .Null }), ("subject", .Str(subject.clone())), ("summary", .Str(summary.clone()))])
+    octasks.fields([("id", .Str(id.clone())),
+        ("text", .Str("<openchamber-wait source=\"${attribute(w.source())}\" wait=\"${attribute(w.id)}\" outcome=\"${outcome(k)}\">\n${std.text.join(lines, "\n")}\n</openchamber-wait>")),
+        ("description", .Str(if k.ended { "$subject ended: $first" } else { "$subject: $first" })), ("metadata", meta), ("delivery", .Str("steer")), ("resume", .Bool(true))])
+}
+
+/// A wait of OpenChamber itself that may start, and what the agent reads.
+pub struct Plan {
+    pub wait: Saved
+    pub next: str
+}
+
+priv fn plan_wait(at: Saved, kind: str, title: str, label: str, args: std.json.Value, due: u64, next: str) -> Plan {
+    let wait = at.clone()
+    wait.kind = kind.clone()
+    wait.title = title.clone()
+    wait.label = .Str(label.clone())
+    wait.args = args.clone()
+    wait.due = due
+    Plan { wait, next: next.clone() }
+}
+
+/// A new wait of this chat, before it has a kind.
+pub fn blank(id: str, session: str, directory: str, now: u64) -> Saved {
+    Saved { id: id.clone(), session: session.clone(), directory: if directory.is_empty() { .Null } else { .Str(directory.clone()) }, kind: "", title: "", label: .Null, args: .Null, started: now, due: now }
+}
+
+// An object, or the JSON text of one.
+pub fn given_args(raw: std.json.Value) -> std.json.Value {
+    let value = if raw is .Str(s) { std.json.Value.parse(s) ?? raw.clone() } else { raw.clone() }
+    if value.is_null() { octasks.fields([]) } else { value }
+}
+
+/// Arguments as the declared params of a wait ask: name, type and whether it is required.
+pub fn args_read(raw: std.json.Value, params: Vec<(str, str, bool)>) -> Result<std.json.Value, str> {
+    let value = given_args(raw)
+    let .Object { keys, .. } = value else { return .Err("args must be an object") }
+    let out: Vec<(str, std.json.Value)> = []
+    let names: Vec<str> = []
+    for (name, kind, required) in params {
+        names.push(name.clone())
+        if value.get_view(name).is_none() {
+            if required { return .Err("Argument \"$name\" is required") }
+            continue
+        }
+        let item = field(value, name)
+        let fits = match kind { "string" => item.as_str().is_some(), "number" => item.as_f64().is_some(), _ => item.as_bool().is_some() }
+        if !fits { return .Err("Argument \"$name\" must be a $kind") }
+        if kind == "string" && units(item.as_str() ?? "") > 2000 { return .Err("Argument \"$name\" is longer than 2000 characters") }
+        out.push((name.clone(), item))
+    }
+    for i in 0..keys.len() {
+        if !names.contains(keys[i]) { return .Err("Unknown argument \"${keys[i]}\"; this wait takes ${if names.is_empty() { "none" } else { std.text.join(names, ", ") }}") }
+    }
+    .Ok(octasks.fields(out))
+}
+
+pub fn timer_plan(at: Saved, raw: std.json.Value) -> Result<Plan, str> {
+    let args = match args_read(raw, [("minutes", "number", true), ("note", "string", false)]) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let n = num(args, "minutes") ?? 0
+    if n < 1 || n > 1440 { return .Err("minutes must be a whole number from 1 to 1440") }
+    .Ok(plan_wait(at, "timer", "Timer", "$n min", args, at.started + n * 60000,
+        "A message arrives in this session in ${minutes(n)}. One wake ends the wait: call wait.start again only for something still pending that will not wake you itself. If a wake is already arranged, stop this timer with wait.stop and waitId \"${at.id}\". End your turn now if you have nothing else to do."))
+}
+
+priv fn script_number(args: std.json.Value, name: str, most: u64) -> Result<u64, str> {
+    if field(args, name).as_f64().is_none() { return .Err("$name must be a number") }
+    let n = num(args, name) ?? 0
+    if n < 1 || n > most { return .Err("$name must be a whole number from 1 to $most") }
+    .Ok(n)
+}
+
+/// A script wait. Its state still has to name the automation that runs it.
+pub fn script_plan(at: Saved, raw: std.json.Value) -> Result<Plan, str> {
+    let value = given_args(raw)
+    let .Object { keys, .. } = value else { return .Err("args must be an object") }
+    let code = octasks.trim(field(value, "code").as_str() ?? return .Err("code is required"))
+    if code.is_empty() { return .Err("code is required") }
+    if units(code) > 8000 { return .Err("code is longer than 8000 characters") }
+    let n = match script_number(value, "minutes", 1440) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let hours: u64 = 24
+    if value.get_view("hours").is_some() { hours = match script_number(value, "hours", 168) { .Ok(v) => v, .Err(e) => return .Err(e) } }
+    for i in 0..keys.len() {
+        if keys[i] != "code" && keys[i] != "minutes" && keys[i] != "hours" { return .Err("Unknown argument \"${keys[i]}\"; a script takes code, minutes and hours") }
+    }
+    let args = octasks.fields([("code", .Str(code)), ("minutes", .from_u64(n)), ("hours", .from_u64(hours))])
+    .Ok(plan_wait(at, "script", "Script", "every ${minutes(n)}", args, at.started + 60000,
+        "The script runs every ${minutes(n)} for up to $hours h, and a message arrives in this session when it returns a wake. One wake ends the wait. End your turn now if you have nothing else to do; never wait with a sleep loop."))
+}
+
+pub fn scripts_supported(version: str) -> bool { supports(version, 4) }
+
+pub fn script_name(owner: str) -> str { "OpenChamber script wait $owner" }
+
+/// What OpenCode is asked to run.
+pub fn Saved.automation_order(w: Saved, owner: str, version: str) -> std.json.Value {
+    let n = num(w.args, "minutes") ?? 1
+    let hours = num(w.args, "hours") ?? 24
+    let out: Vec<(str, std.json.Value)> = [("sessionID", .Str(w.session.clone())), ("name", .Str(script_name(owner))),
+        ("trigger", octasks.fields([("type", .Str("every")), ("every", .Str(minutes(n)))])),
+        ("action", octasks.fields([("type", .Str("code")), ("code", .Str(wrap(text(w.args, "code"))))]))]
+    if supports(version, 6) { out.push(("timeout", .Str("30 seconds"))) }
+    out.push(("expires", .Str(if hours == 1 { "in 1 hour" } else { "in $hours hours" })))
+    octasks.fields(out)
+}
+
+priv fn over(why: str) -> Option<Wake> { .Some(Wake { ended: true, summary: why.clone() }) }
+
+/// One answer about the automation of a script. False when it could not be read.
+pub fn Saved.script_checked(mut w: Saved, status: u16, doc: std.json.Value, now: u64) -> bool {
+    if status == 404 { w.failing = .None; w.wake = over("its automation was deleted in OpenCode"); return true }
+    let kind = field(doc, "status").as_str()
+    if status < 200 || status >= 300 || kind.is_none() {
+        let since = w.failing ?? now
+        w.failing = .Some(since)
+        if now >= since + SAVED_FAILURE_LIMIT { w.wake = over("every check of it failed for six hours") } else { w.due = now + 60000 }
+        return false
+    }
+    w.failing = .None
+    let state = field(doc, "state")
+    let thrown = field(state, "error").as_str()
+    if thrown.is_some() || field(doc, "lastOutcome") == .Str("failed") {
+        let why = octasks.trim(if thrown is .Some(said) { said.clone() } else { field(doc, "lastOutput").as_str() ?? "" })
+        w.wake = over(clip("the script failed: ${if why.is_empty() { "it gave no error text" } else { why }}", 500, true))
+    } else if kind == .Some("done") {
+        let said = octasks.trim(field(state, "wake").as_str() ?? "")
+        w.wake = if said.is_empty() { over("its time ran out without the script waking the session") } else { .Some(Wake { ended: false, summary: clip(said, 2000, true) }) }
+    } else {
+        w.due = now + 60000
+        let next: Vec<(str, std.json.Value)> = [("automationID", .Str(w.automation()))]
+        let fresh = history(doc)
+        for row in history(w.state) {
+            let (key, _) = row
+            let replaced = false
+            for (other, _) in fresh { if other == key { replaced = true } }
+            if !replaced { next.push(row.clone()) }
+        }
+        for row in fresh { next.push(row.clone()) }
+        w.state = octasks.fields(next)
+    }
+    true
+}
+
+priv fn said(c: std.json.Value, key: str) -> str {
+    let v = field(c, key)
+    if v is .Str(s) { return s.clone() }
+    if v.is_null() || v == .Bool(false) || v.as_f64() == .Some(0.0) { "" } else { v.encode() }
+}
+
+priv fn names(c: std.json.Value, key: str) -> str {
+    let out: Vec<str> = []
+    for v in octasks.rows(field(c, key)) { out.push(v.as_str() ?? v.encode()) }
+    std.text.join(out, ", ")
+}
+
+// The note of an alarm that got none says what it watches.
+priv fn described(value: std.json.Value) -> str {
+    if value.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..value.len() { parts.push(described(value.at(i) ?? .Null)) }
+        return std.text.join(parts, " or ")
+    }
+    let c = if value.is_object() { value.clone() } else { octasks.fields([]) }
+    if !said(c, "session").is_empty() { return "Session ${said(c, "session")} finished" }
+    if !said(c, "task").is_empty() { return "Task ${said(c, "task")} finished" }
+    if !said(c, "at").is_empty() { return "Alarm at ${said(c, "at")}" }
+    if field(c, "all").is_array() { return "All finished: ${names(c, "all")}" }
+    if field(c, "any").is_array() { return "One finished: ${names(c, "any")}" }
+    if !said(c, "silentMinutes").is_empty() { return "Silent for ${said(c, "silentMinutes")} minutes" }
+    if !said(c, "waitingMinutes").is_empty() { return "Waiting for ${said(c, "waitingMinutes")} minutes" }
+    "Check progress: ${c.encode()}"
+}
+
+pub fn alarm_described(args: std.json.Value) -> std.json.Value {
+    if args.get_view("note").is_some() && !field(args, "note").is_null() { return args.clone() }
+    let out = args.clone()
+    octasks.set(mut out, "note", .Str(octasks.clip(described(field(args, "when")), 1000)))
+    out
+}
+
+pub fn alarm_plan(at: Saved, raw: std.json.Value, squads: Vec<AlarmMember>) -> Result<Plan, str> {
+    let invalid = "An alarm takes note (1 to 1000 characters) and when (one condition or an array of up to 32): $ALARM_EXAMPLES"
+    let value = given_args(raw)
+    if !shape(value, ["note", "when"], []) { return .Err(invalid) }
+    let note = octasks.trim(field(value, "note").as_str() ?? return .Err(invalid))
+    if note.is_empty() || units(note) > 1000 { return .Err(invalid) }
+    let list = alarm_conditions(field(value, "when")) ?? return .Err(invalid)
+    let owned: Set<str> = Set.new()
+    for m in squads { let _ = owned.insert(m.id.clone()) }
+    let due = at.started + WEEK
+    for c in list {
+        let tasks: Vec<str> = std.json.decode(field(c, "all").encode()) ?? []
+        if c.get_view("task").is_some() { tasks.push(text(c, "task")) }
+        for id in tasks {
+            if id.contains("/") && !owned.contains(shown_task(id)) { return .Err("Use squad_…/key for an existing task in a squad you own. Coordinators wait with report state waiting.") }
+        }
+        if c.get_view("squad").is_some() && !owned.contains(text(c, "squad")) {
+            return .Err("Unknown squad. Use a squad id like squad_abc from squad.list, without a task key or batch number.")
+        }
+        if alarm_time(c) is .Some(t) { if t <= at.started || t > at.started + WEEK { return .Err("at must be a future ISO date and time with a time zone within 7 days") } }
+        due = std.num.min(due, next_alarm(c, at.started, at.started))
+    }
+    let label = octasks.clip(alarm_line(note), 80)
+    .Ok(plan_wait(at, "alarm", "Alarm", label, octasks.fields([("note", .Str(note)), ("when", .Str(std.json.encode(list)))]), due,
+        "The first matching condition wakes you once with your note. End your turn when you have nothing else to do."))
+}
+
+// Every run of white space becomes one space.
+priv fn alarm_line(note: str) -> str {
+    let out = ""
+    let gap = false
+    for word in note.replace("\r", " ").replace("\n", " ").replace("\t", " ").split(" ") {
+        if word.is_empty() { continue }
+        if gap { out.push(" ") }
+        out.push(word)
+        gap = true
+    }
+    out
+}
+
+priv fn alarm_saved(w: Saved) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let .Object { keys, values } = w.state else { return out }
+    for i in 0..keys.len() { out.insert(keys[i].clone(), values[i].as_str() ?? return Map.new()) }
+    out
+}
+
+pub fn Saved.alarm_wants(w: Saved) -> AlarmReads {
+    let list = alarm_conditions(field(w.args, "when")) ?? return AlarmReads {}
+    alarm_reads(list, alarm_saved(w))
+}
+
+/// Checks an alarm. False when nothing it waits for can happen any more, so it ends without a word.
+pub fn Saved.alarm_checked(mut w: Saved, now: u64, members: Vec<AlarmMember>, available: bool) -> bool {
+    let list = alarm_conditions(field(w.args, "when")) ?? []
+    if list.is_empty() || w.args.len() != 2 || text(w.args, "note").is_empty() {
+        w.wake = .Some(Wake { ended: true, summary: "The saved alarm conditions could not be read" })
+        return true
+    }
+    let saved = alarm_saved(w)
+    let readable = available
+    let pending: Vec<std.json.Value> = []
+    let next = w.started + WEEK
+    for c in list {
+        let summary = ""
+        if num(c, "afterMinutes") is .Some(after) {
+            if now >= w.started + after * 60000 {
+                let id = text(c, "squad")
+                let found = false
+                let over = false
+                for m in members {
+                    if m.id != id { continue }
+                    let .Some(p) = m.pace else { continue }
+                    found = true
+                    over = m.state == "done" || m.state == "stopping" || m.state == "stopped" || p.ended == p.total || p.ended >= (num(c, "endedBelow") ?? 0)
+                    if !over { summary = "$id: ${p.ended} of ${p.total} ended, ${p.working} working, ${p.stuck} stuck, ${p.waiting} waiting for an answer." }
+                    break
+                }
+                if !found { readable = false }
+                if over { continue }
+            }
+        } else { summary = alarm_match(c, now, members, mut saved) }
+        if !summary.is_empty() { w.wake = .Some(Wake { ended: false, summary }); return true }
+        pending.push(c.clone())
+        next = std.num.min(next, next_alarm(c, w.started, now))
+    }
+    if pending.is_empty() { return false }
+    if now >= w.started + WEEK {
+        w.wake = .Some(Wake { ended: true, summary: if readable { "The 7 days ran out" } else { "The 7 days ran out and some conditions could not be checked" } })
+        return true
+    }
+    let kept: Vec<(str, std.json.Value)> = []
+    for (key, value) in saved.entries() { kept.push((key.clone(), .Str(value.clone()))) }
+    w.state = octasks.fields(kept)
+    if pending.len() != list.len() { octasks.set(mut w.args, "when", .Str(std.json.encode(pending))) }
+    w.due = next
+    true
+}
+
+/// The waits an agent may start here. Pull requests come from their own watcher.
+pub fn own_sources(version: str) -> Vec<std.json.Value> {
+    let all = std.json.Value.parse(sources(version)) ?? .Null
+    let out: Vec<std.json.Value> = []
+    for i in 0..all.len() { out.push(all.at(i) ?? .Null) }
+    out
+}

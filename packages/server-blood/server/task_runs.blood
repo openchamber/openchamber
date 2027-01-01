@@ -163,7 +163,7 @@ priv enum TaskRest { Quiet, Working, Lost }
 
 /// One look at a finished run: removes its worktree once the chat rests.
 /// Answers when to look again, nothing when this record is done with here.
-priv fn task_cleanup(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, record: std.json.Value) -> Option<u64>
+priv fn task_cleanup(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, record: std.json.Value, first: bool) -> Option<u64>
     needs { std.sys.Stdio, SessionTrees, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } {
     let session = field_text(record, "sessionID")
     let project = field_text(record, "projectID")
@@ -172,7 +172,7 @@ priv fn task_cleanup(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
     let remove = field_text(record, "phase") == "removing"
     if task_tree_mark(folder) == mark {
         if (try task_core_ready(config)).is_err() { return .None }
-        match task_rest(config, service_scope(config, folder), session, octasks.moment(record, "startedAt") ?? 0) {
+        match task_rest(config, service_scope(config, folder), session, octasks.moment(record, "startedAt") ?? 0, first) {
             .Quiet => remove = task_tree_mark(folder) == mark,
             .Working => return .Some(5000),
             .Lost => return .None,
@@ -220,10 +220,12 @@ priv fn task_cleanup(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
 // Whether the chat, its children, goal or background commands still work.
 // A chat that works is asked again later: a wait for its end would hold this
 // worker, and the stop of the server, for as long as the chat goes on.
-priv fn task_rest(config: Access, scope: Access, session: str, started: u64) -> TaskRest
+priv fn task_rest(config: Access, scope: Access, session: str, started: u64, first: bool) -> TaskRest
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let before = queue_read(scope, "/api/session/active") ?? return .Lost
-    if before.get_view(session).is_some() { return .Working }
+    if !first {
+        let before = queue_read(scope, "/api/session/active") ?? return .Lost
+        if before.get_view(session).is_some() { return .Working }
+    }
     let .Some(req) = signed_request(scope, "/api/experimental/session/${service_part(session)}/wait", .Some(""), false, false) else { return .Lost }
     let reply = opencode_execute(req.with_timeout(http.ClientTimeout { connect_ms: 2000, headers_ms: 5000, idle_ms: 5000, total_ms: 5000 })) catch {
         // It began to work again.
@@ -660,8 +662,9 @@ priv fn task_clean(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
             .None
         }
         let .Some(item) = found else { return }
-        if item.until == 0 { item.until = clock + 1800000 }
-        let again: Option<u64> = if clock >= item.until { .None } else { task_cleanup(config, queue, item.record) }
+        let first = item.until == 0
+        if first { item.until = clock + 1800000 }
+        let again: Option<u64> = if clock >= item.until { .None } else { task_cleanup(config, queue, item.record, first) }
         queue.with_mutex { mut q =>
             q.tasks.cleaning.remove(field_text(item.record, "sessionID"))
             if again is .Some(rest) { q.tasks.cleanups.push(TaskSweep { record: item.record.clone(), next: task_clock() + rest, until: item.until }) }

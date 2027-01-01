@@ -12,6 +12,12 @@ priv struct Pull {
     activity: Option<u64> = .None,
 }
 
+pub fn Journal.keep_pulls(mut j: Journal) {
+    let rest: Vec<Wait> = []
+    for w in j.entries { if w.source == "pr" { rest.push(w.clone()) } }
+    j.entries = move rest
+}
+
 // The host decides which watches a caller may see and names them by token.
 pub fn Journal.only_pulls(j: Journal, tokens: Vec<str>) -> Journal {
     let out = j.clone()

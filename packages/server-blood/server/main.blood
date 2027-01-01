@@ -62,6 +62,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     defer task_ready.release()
     let task_sweep = std.sync.Channel.new<u8>(4)
     defer task_sweep.release()
+    let waits_ready = std.sync.Channel.new<u8>(8)
+    defer waits_ready.release()
     let machines_ready = std.sync.Channel.new<u8>(1)
     defer machines_ready.release()
     // Taken before any request can start a run. A later time would make the
@@ -304,6 +306,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 }
             }
             let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
+            let waits = fork { waits_lanes(config, pages, queue, waits_ready) }
             let dispatch = fork {
                 let next = boot
                 while !queue.with_mutex({ mut q => q.stopped }) {
@@ -332,6 +335,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                     let quiet = queue.with_mutex { mut q => !queue_calls(q,queue_now()) }
                     let clock = machine_time()
                     let left = if config.writer_pin.path != "schedule.lock" { BELL_NS } else if next > clock { (next - clock) * 1000000 } else { 1000000 }
+                    left = std.num.min(left, std.num.max(waits_tick(config, queue, waits_ready), 1) * 1000000)
                     bells_rest(bells,.Queue,quiet,50000000,left)
                 }
             }
@@ -363,6 +367,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 cron_ready.close()
                 task_ready.close()
                 task_sweep.close()
+                waits_ready.close()
                 pull_ready.close()
                 guest_ready.close()
                 squad_ready.close()
@@ -439,6 +444,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move inside)
                 std.tasks.Task.join_ok<()>(move renames)
                 std.tasks.Task.join_ok<()>(move scheduled)
+                std.tasks.Task.join_ok<()>(move waits)
                 std.tasks.Task.join_ok<()>(move workers)
                 std.tasks.Task.join_ok<()>(move downloads)
                 std.tasks.Task.join_ok<()>(move running)
