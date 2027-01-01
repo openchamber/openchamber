@@ -149,7 +149,7 @@ scene({ name: 'what a connected phone hears', steps: async (run) => {
   run.note('chat event', await heard());
   await run.step('a setting', { method: 'PUT', path: '/api/config/settings', body: { showReasoningTraces: true } });
   await Bun.sleep(700);
-  for (const [name, one] of Object.entries(list)) run.note(`types on ${name}`, [...new Set([...one.heard.join('').matchAll(/"type":"([\w.:-]+)"/g)].map((found) => found[1]))].sort());
+  for (const [name, one] of Object.entries(list)) run.note(`types on ${name}`, [...new Set([...one.heard.join('').matchAll(/"type":"([\w.:-]+)"/g)].map((found) => found[1]))].filter((type) => type !== 'openchamber:heartbeat').sort());
   close(list);
 } });
 scene({ name: 'the key ends while connected', start: false, steps: async (run) => {

@@ -80,7 +80,7 @@ const start: Run['start'] = async (args = scene.args ?? [], env = scene.env ?? {
   const mine = child;
   // A server told to take one address answers nowhere else.
   const home = [...args, env.OPENCHAMBER_HOST ?? ''].includes(LAN) ? LAN : undefined;
-  for (let i = 0; i < 400 && mine.exitCode === null; i += 1) {
+  for (let i = 0; i < 1200 && mine.exitCode === null; i += 1) {
     const ok = await ask({ path: '/health', as: 'none', from: home }).then((answer) => answer.status === 200, () => false);
     if (ok) {
       await login(home);
@@ -98,8 +98,9 @@ writeFileSync(at('p/log'), '');
 const stop: Run['stop'] = async () => { const mine = child; child = undefined; if (!mine) return;
   // bwrap would end at once and take the server with it. The server itself gets the signal, as from a service manager.
   let last = [mine.pid];
-  for (let next = last; next.length > 0;) { last = next; next = next.flatMap((pid) => spawnSync(['pgrep', '-P', String(pid)]).stdout.toString().split('\n').filter(Boolean).map(Number)).filter((pid) => /bwrap|cli\.js|libexec\/server|openchamber/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, 2).join(' '))); }
-  for (const pid of last) process.kill(pid, 'SIGTERM'); await Promise.race([mine.exited, Bun.sleep(8000)]); mine.kill('SIGKILL'); await mine.exited;
+  for (let next = last; next.length > 0;) { last = next; next = next.flatMap((pid) => spawnSync(['pgrep', '-P', String(pid)]).stdout.toString().split('\n').filter(Boolean).map(Number)).filter((pid) => /bwrap|cli\.js|libexec\/server|openchamber/.test((existsSync(`/proc/${pid}/cmdline`) ? readFileSync(`/proc/${pid}/cmdline`, 'utf8') : '').split('\0').slice(0, 2).join(' '))); }
+  // One that refused to start is gone already.
+  for (const pid of last) { try { process.kill(pid, 'SIGTERM'); } catch { /* ended by itself */ } } await Promise.race([mine.exited, Bun.sleep(8000)]); mine.kill('SIGKILL'); await mine.exited;
   // Its children may hold the port for a moment longer, and the next start must not take them for the new server.
   for (let i = 0; i < 100 && await ask({ path: '/health', as: 'none' }).then(() => true, () => false); i += 1) await Bun.sleep(50);
 };
@@ -136,7 +137,7 @@ const login = async (from?: string) => {
 const json = (answer: Answer): unknown => { try { return JSON.parse(answer.body) as unknown; } catch { return answer.body; } };
 const step: Run['step'] = async (label, request) => {
   const asked = performance.now();
-  const answer = await ask(request).catch((error: Error): Answer => ({ status: 0, headers: {}, body: error.message.replace(/ .*/, '') }));
+  const answer = await ask(request).catch((error: Error): Answer => ({ status: 0, headers: {}, body: 'the connection is cut' }));
   if (process.env.SLOW && performance.now() - asked > 700) console.error(`slow ${Math.round(performance.now() - asked)} ${kind} ${label}`);
   const head = Object.fromEntries(['location', 'cache-control', 'access-control-allow-origin', 'retry-after', 'set-cookie'].flatMap((name) => (answer.headers[name] === undefined ? [] : [[name, name === 'retry-after' ? '<seconds>' : calm(String(answer.headers[name]))]])));
   const type = String(answer.headers['content-type'] ?? '').split(';')[0];

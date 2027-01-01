@@ -549,7 +549,7 @@ priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Acce
 }
 
 priv fn user_environment_view(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { occrypt.Crypto, std.sys.Fs } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     let view = occapabilities.environment(config.profile.path) catch { error => return json(500, error.json()) }
     let secure = !space_here(config) && environment_connection_secure(req, meta, config, pages)
