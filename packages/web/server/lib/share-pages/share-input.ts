@@ -50,7 +50,7 @@ const namesFromText = z.string().transform((text, ctx) => {
 const shareInputSchema = z.object({
   recipients: z.union([recipientList, namesFromText]),
   summary: z.string().optional(),
-  expectAnswer: z.union([z.boolean(), z.literal('true').transform(() => true), z.literal('false').transform(() => false)]).optional(),
+  expectAnswer: z.union([z.boolean(), z.string().toLowerCase().pipe(z.enum(['true', 'false'])).transform((value) => value === 'true')]).optional(),
   expiresInHours: z.union([z.number(), z.string().trim().regex(/^\d+$/).transform(Number)]).pipe(z.number().finite().min(SHARE_MIN_HOURS)).optional(),
   message: z.string().max(SHARE_MAX_MESSAGE_LENGTH).optional(),
   plan: planSchema.optional(),

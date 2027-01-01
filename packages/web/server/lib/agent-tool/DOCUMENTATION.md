@@ -437,8 +437,8 @@ default and when to set it. Field names and JSON types carry the rest.
   `lastAssistant` on a dispatch with a usage error naming `returnResult`
   (`agentOnlyUsageError`). `session.messages` does not wait either: it reads
   what is there. The control service keeps `wait` for the CLI only.
-- Boolean inputs cross two checks. The generated adapter normalizes exactly
-  the strings `"true"` and `"false"` for the fields the calling tool's own
+- Boolean inputs cross two checks. The generated adapter normalizes the
+  strings `"true"` and `"false"`, in any letter case (`"True"`), for the fields the calling tool's own
   parameter schema declares `type: 'boolean'` (derived from that schema at
   generation time), because a harness can stringify a boolean on the way and
   every downstream `=== true` would read it as false. Every other value keeps

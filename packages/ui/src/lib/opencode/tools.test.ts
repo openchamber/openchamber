@@ -421,12 +421,16 @@ describe("renderedPage", () => {
     expect(renderedPage("openchamber_render", running(nested))?.ask).toEqual({ kind: "waiting" })
     const flat = { action: "render.page", html: "<p>a</p>", title: "Pick", awaitAnswer: "true" }
     expect(renderedPage("openchamber_render", running(flat))?.ask).toEqual({ kind: "waiting" })
+    // Any letter case, as the plugin lowercases it before matching.
+    const capitalized = { action: "render.page", parameters: { html: "<p>a</p>", title: "Pick", awaitAnswer: "True" } }
+    expect(renderedPage("openchamber_render", running(capitalized))?.ask).toEqual({ kind: "waiting" })
     expect(renderedPage("openchamber_render", { status: "error", input: nested, error: "aborted", time: { start: 1, end: 2 } })?.ask)
       .toEqual({ kind: "unanswered" })
     // "false" is false: the page shows and asks nothing.
     const shown = { action: "render.page", parameters: { html: "<p>a</p>", title: "Pick", awaitAnswer: "false" } }
     expect(renderedPage("openchamber_render", running(shown))).toBeNull()
     expect(renderedPage("openchamber_render", completed(shown, accepted))?.ask).toEqual({ kind: "show" })
+    expect(renderedPage("openchamber_render", running({ ...shown, parameters: { ...shown.parameters, awaitAnswer: "FALSE" } }))).toBeNull()
     // Any other value reads as absent, as the server's strict check judges it.
     const odd = { action: "render.page", parameters: { html: "<p>a</p>", title: "Pick", awaitAnswer: "yes" } }
     expect(renderedPage("openchamber_render", running(odd))).toBeNull()
