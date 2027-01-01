@@ -10,6 +10,8 @@ priv const EXT_PARKED: str = "openchamber/parked"
 priv enum ExtThen {
     // A request of a browser. `frame` is the form of /service/transfer.
     Reply { conn: http.ConnId, ask: WebAsk, frame: bool },
+    // A request whose caller waits for it, see ExtWork.ask_all.
+    Page { conn: http.ConnId, request: u64 },
     Event { id: str, delivery: ocextevents.Delivery },
     Keep { id: str },
     Scheduled { id: str, entry: str },
@@ -66,6 +68,7 @@ priv fn ext_reply(frame: bool, said: Result<ocextauth.Got, (str, str)>) -> http.
 priv fn ext_turn_left(pages: std.sync.Shared<std.sync.Mutex<Pages>>, then: ExtThen) -> bool {
     match then {
         .Reply { conn, ask, frame } => frame && ext_call_left(pages, conn, ask.id),
+        .Page { conn, request } => ext_call_left(pages, conn, request),
         .Frame { work, .. } => !ext_surface_turn(pages, work),
         _ => false,
     }
@@ -88,6 +91,7 @@ priv fn ext_turn_look(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut turn: E
                 .Err((code, message)) => return .Some(.Err((code.clone(), message.clone()))),
             }
         }
+        if ext_turn_left(pages, turn.then) { return .Some(.Err(("CANCELLED", "The request was cancelled."))) }
         match ext_ask_send(pages, id, turn.seq, turn.open, turn.ask) {
             .Ok(fetch) => { turn.fetch = fetch },
             .Err((code, message)) => return .Some(.Err((code.clone(), message.clone()))),
@@ -145,7 +149,8 @@ priv fn ext_room_shut(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.
 priv layer ExtParking(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, parked: std.sync.Shared<std.sync.Mutex<Set<u64>>>): http.WorkerLane needs { http.WorkerLane } {
     fn is_active() -> bool { http.WorkerLane.is_active() }
     fn is_closed() -> bool { http.WorkerLane.is_closed() }
-    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    // A panel may take as many bytes at once as the old server gave it, after a short head.
+    fn max_response_bytes() -> u64 { std.num.max(http.WorkerLane.max_response_bytes(), EXT_BYTES_MAX + 4096) }
     fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool { http.WorkerLane.claim_reactor(id, move wake) }
     fn release_reactor(id: u64) { http.WorkerLane.release_reactor(id) }
     fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {

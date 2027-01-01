@@ -80,7 +80,7 @@ priv fn ext_request(req: http.Request, meta: http.RequestMeta, config: Access, p
             353 => ext_save_folders(config, pages, id, body),
             365 | 366 | 375 | 376 | 380 => ext_service_route(req, meta, config, pages, env, id, body),
             364 | 373 | 379 => ext_plugin_route(meta.route_id, config, pages, id, body),
-            359 | 361 | 368 | 369 | 370 | 371 | 377 | 383 | 384 => ext_work_route(req, meta.route_id, config, pages, queue, env, id, body),
+            359 | 361 | 368 | 369 | 370 | 371 | 377 | 383 | 384 => ext_work_route(req, meta, config, pages, queue, env, id, body),
             355 => turn.with { mut _held => ext_storage(req, config, pages, id) },
             _ => problem(404, "Not found"),
         }

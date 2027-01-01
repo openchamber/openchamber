@@ -411,7 +411,7 @@ priv fn ext_task(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
                 .Scheduled { id, entry } => ext_task_scheduled_said(pages, id, entry, said),
                 .Frame { work, after } => ext_surface_seen(config, pages, work, after, said),
                 .Job { work, job } => { ext_surface_answered(pages, work, job, said); ext_surface_drain(config, pages, work) },
-                .Reply { .. } => (),
+                .Reply { .. } | .Page { .. } => (),
             },
         }
     }

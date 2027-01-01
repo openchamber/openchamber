@@ -282,7 +282,7 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>) => {
   const bytes = Buffer.from(await answer.arrayBuffer());
   const type = answer.headers.get('content-type') ?? '';
   let rawText: string;
-  if (type.startsWith('application/octet-stream') || type.startsWith('image/png') || type.startsWith('image/jpeg')) rawText = `base64:${bytes.toString('base64')}`;
+  if (type.startsWith('application/octet-stream') || type.startsWith('image/png') || type.startsWith('image/jpeg')) rawText = bytes.length > 4_000_000 ? `base64:${bytes.length} bytes, sha256 ${createHash('sha256').update(bytes).digest('hex')}` : `base64:${bytes.toString('base64')}`;
   else rawText = bytes.toString('utf8');
   for (const [key, expression] of Object.entries(step.keep ?? {})) {
     const value = pickFrom(rawText, expression);
