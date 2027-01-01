@@ -7,6 +7,7 @@ import { brief, differences, type Diff } from '../compare.ts';
 import type { Json } from '../model.ts';
 import { hubIdentity, peerIdentity, startDoor, startRelay, startServer, stopAll } from './world.ts';
 import { moveScenes } from './moves.ts';
+import { domainScenes } from './domain.ts';
 import { scenes as allScenes } from './scenes.ts';
 import { Play, type Record } from './play.ts';
 
@@ -20,7 +21,10 @@ const accepted = take('--accepted');
 // Moves need a real OpenCode on both computers, so they are played apart.
 const moves = args.includes('--moves');
 if (moves) args.splice(args.indexOf('--moves'), 1);
-const scenes = moves ? moveScenes : allScenes;
+// A preview on a domain takes one fixed port of the computer, so those pairs follow each other.
+const alone = args.includes('--domain');
+if (alone) args.splice(args.indexOf('--domain'), 1);
+const scenes = moves ? moveScenes : alone ? domainScenes : allScenes;
 const [old = '', blood = '', wanted = 'old-old,blood-old,old-blood,blood-blood'] = args;
 if (!old || !blood) throw new Error('Usage: run.ts <old checkout> <blood binary> [pairs] [--only regexp] [--out file]');
 const pairs = replay ? ['blood-blood'] : ['old-old', ...wanted.split(',')];
@@ -31,7 +35,11 @@ const began = performance.now();
 const results = new Map<string, Map<string, Record[]>>();
 let failed = 0;
 try {
+  let turn: Promise<unknown> = Promise.resolve();
   await Promise.all(pairs.map(async (pair, i) => {
+    const before = turn;
+    let done = () => {};
+    if (alone) { turn = new Promise<void>((next) => { done = next; }); await before; }
     const [hubKind, peerKind] = pair.split('-') as [Kind, Kind];
     const found = new Map<string, Record[]>();
     results.set(`${i}:${pair}`, found);
@@ -49,6 +57,7 @@ try {
     }
     door.stop();
     relay.stop();
+    if (alone) { hub.child.kill('SIGTERM'); await hub.child.exited; done(); }
   }));
 } finally { await stopAll(); }
 

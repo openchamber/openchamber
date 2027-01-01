@@ -82,6 +82,7 @@ if [[ ! -s $kit/SHA256SUMS ]]; then
   (cd "$repo/packages/server-blood" && HOME=$work/home XDG_CACHE_HOME=$work/cache "$blood/blood" pkg fetch)
   mkdir "$part/blood/pkgs"
   (cd "$work/cache/blood/v1/pkgs" && cp -R .{git,tag,ws}-* [0-9a-f]* "$part/blood/pkgs/")
+  bash "$repo/packages/server-blood/distribution/awslc.sh" "$part/blood/pkgs" linux-x64
   get deb
   for file in "$work"/deb.*; do dpkg-deb -x "$file" "$part/sysroot"; done
   for name in espeak piper header sherpa transcribe; do get "$name"; done

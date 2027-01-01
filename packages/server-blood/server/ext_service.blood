@@ -95,9 +95,9 @@ priv fn ext_calls(s: ExtServices) -> bool {
     false
 }
 
-priv fn ExtServices.by_token(s: ExtServices, token: str) -> str {
+priv fn ExtServices.by_token(s: ExtServices, token: str) -> str needs { occrypt.Crypto } {
     for run in s.runs {
-        if s.current.lookup(run.id) == .Some(run.seq) && (run.life == .Starting || run.life == .Ready) && std.crypto.ct_eq(run.token, token) { return run.id.clone() }
+        if s.current.lookup(run.id) == .Some(run.seq) && (run.life == .Starting || run.life == .Ready) && occrypt.same(run.token, token) { return run.id.clone() }
     }
     ""
 }
@@ -612,7 +612,7 @@ priv fn ext_signal_name(number: u8) -> str {
 }
 
 priv fn ext_spawn(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, run: ExtRun, mut children: Vec<ExtChild>)
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
     let .Some(launch) = run.launch else { return }
     let cmd = std.sys.command(launch.program)
     for arg in launch.args { cmd.args.push(arg.clone()) }
@@ -666,7 +666,7 @@ priv fn ext_end_idle(mut s: ExtServices, now: u64) {
 }
 
 priv fn ext_supervise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    needs { occrypt.Crypto, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
     ext_sweep(config, pages)
     pages.with_mutex { mut p => p.extensions.services.swept = true }
     let children = Vec.new_linear<ExtChild>()
@@ -732,7 +732,7 @@ priv fn ext_ended(_pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) {}
 priv fn ext_records(config: Access) -> str { "${config.profile.path}/guest-services" }
 
 // So that the next start can stop the process when this server does not get to it.
-priv fn ext_record(config: Access, run: ExtRun, pid: u64, program: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process } {
+priv fn ext_record(config: Access, run: ExtRun, pid: u64, program: str) -> str needs { occrypt.Crypto, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process } {
     let dir = ext_records(config)
     std.sys.Fs.make_dir_all(dir) ?? return ""
     let launch = ocext.new_uuid() ?? return ""
@@ -740,7 +740,7 @@ priv fn ext_record(config: Access, run: ExtRun, pid: u64, program: str) -> str n
     body.push("pid", std.json.Value.from_u64(pid))
     body.push("ownerPid", std.json.Value.from_u64(std.sys.Process.pid().to_u64()))
     body.push("guestId", .Str(run.id.clone()))
-    body.push("tokenSha256", .Str(ocext.digest_text(run.token)))
+    body.push("tokenSha256", .Str(std.enc.hex_32(occrypt.sha256(run.token))))
     body.push("execPath", .Str(program.clone()))
     body.push("entry", .Str(run.entry.clone()))
     body.push("startedAt", std.json.Value.from_u64(machine_time()))
@@ -785,15 +785,15 @@ priv fn ext_process(pid: u64) -> Option<(u64, str)> needs { std.sys.Fs, std.sys.
 @derive(Copy, Eq)
 priv enum ExtOrphan { Gone, Owned, Orphaned, Unknown }
 
-priv fn ext_inspect(pid: u64, owner: u64, digest: str) -> ExtOrphan needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn ext_inspect(pid: u64, owner: u64, digest: str) -> ExtOrphan needs { occrypt.Crypto, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if !ext_pid_alive(pid) { return .Gone }
     let .Some((parent, token)) = ext_process(pid) else { return .Unknown }
-    if token.is_empty() || ocext.digest_text(token) != digest { return .Unknown }
+    if token.is_empty() || std.enc.hex_32(occrypt.sha256(token)) != digest { return .Unknown }
     if parent == owner { .Owned } else { .Orphaned }
 }
 
 // Ten seconds at most, as in the old server.
-priv fn ext_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn ext_sweep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { occrypt.Crypto, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let dir = ext_records(config)
     let end = std.sys.Clock.now() + 10000000000
     for item in std.sys.Fs.list(dir) ?? [] {

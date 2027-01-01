@@ -11,7 +11,7 @@ type Ask = { body?: Json; raw?: string; who?: 'owner' | 'none' | string; headers
 export type Answer = { status: number; headers: { [key: string]: string }; body: any; text: string };
 const quiet = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag']);
 // How a request travels is not behaviour: lengths and connection reuse belong to the HTTP client.
-const wire = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'sec-websocket-key', 'sec-websocket-extensions']);
+const wire = new Set(['accept', 'host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'sec-websocket-key', 'sec-websocket-extensions']);
 
 export class Play {
   records: Record[] = [];

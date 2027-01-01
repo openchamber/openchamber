@@ -537,7 +537,7 @@ priv fn goal_continue(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 
 priv fn goal_tick(launch: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>, ticket: ocgoals.Ticket)
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     let id = ticket.id.clone()
     let pausing = owner.with_mutex { mut o =>
         let pause = o.scheduler.pausing(ticket)
@@ -607,7 +607,7 @@ priv fn goal_recover(launch: Access, owner: std.sync.Shared<std.sync.Mutex<GoalO
 
 priv fn goal_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>, ready: std.sync.Channel<ocgoals.Ticket>, bells: std.sync.Shared<Bells>)
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     loop {
         let ticket = ready.recv() ?? break
         while !owner.with_mutex({ mut o => o.sessions.insert(ticket.id.clone()) }) {
@@ -624,7 +624,7 @@ priv fn goal_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 
 priv fn goal_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     bells: std.sync.Shared<Bells>)
-    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     if !goal_enabled(config) { return }
     let owner = std.sync.Shared.new_mutex(GoalOwner { scheduler: ocgoals.Scheduler.new() })
     defer owner.release_mutex()

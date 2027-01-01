@@ -3,7 +3,7 @@
 import { spawn, type Subprocess } from 'bun';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -42,6 +42,8 @@ export async function startDoor(target: () => number) {
   let mode: DoorMode = 'open';
   // From the n-th request with this path on, the line is dead.
   let broken = { part: '', left: 0 };
+  // What this computer says instead of the one behind the door, by path.
+  const answers = new Map<string, { status: number; type: string; body: string }>();
   // One request per connection and bytes as they come, so nothing here can hold an answer back.
   const server = net.createServer((socket) => {
     if (mode === 'closed') { socket.destroy(); return; }
@@ -70,6 +72,8 @@ export async function startDoor(target: () => number) {
         socket.end(`HTTP/1.1 ${status} Answer\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(text)}\r\nconnection: close\r\n\r\n${text}`);
       };
       const at = path.split('?')[0];
+      const own = answers.get(path.split('?')[0] ?? '');
+      if (own && !upgrade) { entry.status = own.status; socket.end(`HTTP/1.1 ${own.status} Answer\r\ncontent-type: ${own.type}\r\ncontent-length: ${Buffer.byteLength(own.body)}\r\nconnection: close\r\n\r\n${own.body}`); return; }
       if (broken.part && path.includes(broken.part) && broken.left > 0) broken.left -= 1;
       if (broken.part && broken.left === 0) { socket.destroy(); return; }
       if (mode === 'silent') return;
@@ -94,7 +98,7 @@ export async function startDoor(target: () => number) {
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as net.AddressInfo;
   return {
-    port, url: `http://127.0.0.1:${port}`, log,
+    port, url: `http://127.0.0.1:${port}`, log, answers,
     // A change of mode also cuts what is open, as a lost connection does.
     cut(part: string, left: number) { broken = { part, left }; },
     set(next: DoorMode) { mode = next; for (const socket of sockets) socket.destroy(); },
@@ -281,6 +285,8 @@ export const callsOf = (server: Server, program: string): { args: string[]; inpu
 export const allow = (server: Server, program: string, text: string) => { const file = path.join(server.dir, 'answers', program); writeFileSync(file, text); chmodSync(file, 0o755); };
 export async function stopAll() {
   for (const child of children) child.kill('SIGTERM');
+  // Logs and files of a run that went wrong.
+  if (process.env.PARITY_KEEP) cpSync(root, process.env.PARITY_KEEP, { recursive: true, filter: (from) => !lstatSync(from).isSocket() && !from.includes('/opencode/worktree') && !from.startsWith(`${root}/package`) });
   await Promise.race([Promise.all(children.map((child) => child.exited)), Bun.sleep(8000)]);
   for (const child of children) child.kill('SIGKILL');
   for (const stop of stops) stop();

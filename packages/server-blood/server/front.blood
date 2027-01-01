@@ -38,5 +38,5 @@ priv bundle Natives = {
     CoreChannel, GuestFiles, TunnelIO, BranchRead, IndexProcess, FileClone, std.os.Libc, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native,
     ocsearch.Native, ocusage.Native, ocprocess.Native, ocrepo.Native, ocorchestrator.Native, ocsquad.Files, ocskills.Names, ocisolation.Wire, ocruntimebinding.Wire,
     ocsessionmembership.Wire, ocunlockedsource.Wire, ocprincipal.Native, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ocgitrefs.Locks, ocsqueeze.Native,
-    ocpasskey.Native, ocuisecret.Native, octhemes.Transport, ocdiagnostics.Native
+    occrypt.Crypto, ocpasskey.Native, ocuisecret.Native, octhemes.Transport, ocdiagnostics.Native
 }

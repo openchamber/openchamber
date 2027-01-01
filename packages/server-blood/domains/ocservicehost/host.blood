@@ -170,7 +170,7 @@ priv fn health(mut item: Running, revision: u64) -> Option<Lease>
 }
 
 pub fn Host.lease(mut host: Host, profile: str, id: str, revision: u64, start: bool) -> Option<Lease>
-    needs { std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, tls.Tls } {
+    needs { occrypt.Crypto, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, tls.Tls } {
     if profile != host.profile { return .None }
     let .Some(inst) = authorized(mut host,id,revision) else {
         if host.authority.is_none() { host.revoke() }
@@ -203,7 +203,7 @@ pub fn Host.lease(mut host: Host, profile: str, id: str, revision: u64, start: b
     move answer
 }
 
-pub fn Host.shutdown(move host: Host) needs { std.sys.Process, std.os.Libc } {
+pub fn Host.shutdown(move host: Host) needs { tls.Tls, occrypt.Crypto, std.sys.Process, std.os.Libc } {
     let Host { profile: _, root: _, authority: _, revision: _, instance: _, children } = move host
     children.drain_with { move item => retire(move item) }
 }

@@ -399,8 +399,8 @@ priv fn node_wrap(v: std.json.Value) -> std.json.Value { squad_fields([("v", v.c
 priv fn move_ok() -> std.json.Value { squad_fields([("ok", .Bool(true))]) }
 
 priv fn move_take_part(work: MoveWork, owner: str, input: std.json.Value, hub: str) -> std.json.Value
-    needs { MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env,
-        std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { ProjectRefusal } {
+    needs { occrypt.Crypto, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env,
+        std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
     let action = field_text(input, "action")
     let session = field_text(input, "sessionId")
     if action == "projects" || action == "plan-target" {
@@ -438,8 +438,8 @@ priv fn move_phase(operation: str, session: str, owner: str, entry: std.json.Val
 }
 
 priv fn move_take_step(work: MoveWork, owner: str, input: std.json.Value, hub: str, action: str, session: str, operation: str) -> std.json.Value
-    needs { MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env,
-        std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { ProjectRefusal } {
+    needs { occrypt.Crypto, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env,
+        std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
     let state = MoveWriters.state() ?? fail move_lost()
     let entry = state.participants.get_cloned(operation) ?? .Null
     if !entry.is_null() && (field_text(entry, "owner") != owner || field_text(entry, "sessionId") != session) { fail move_conflict() }

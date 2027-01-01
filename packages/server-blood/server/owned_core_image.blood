@@ -2,7 +2,7 @@ namespace server
 
 priv fn core_step(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,
     gate:std.sync.Shared<std.sync.Mutex<HostAdmission>>) -> bool
-    needs { GuestWait, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+    needs { occrypt.Crypto, GuestWait, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
         ocprincipal.Native, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files } {
     let next = writer.with_mutex { mut _host => core_exchange(r#"{"kind":"Next"}"#) }

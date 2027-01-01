@@ -14,7 +14,7 @@ priv layer PairedAnswerFixture: PairedFlowPermit {
 }
 
 priv layer PairedAnswerClient(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { PairedFlowPermit,std.sys.Fs,std.sys.Clock,std.os.Libc,std.sys.Random,occapabilities.Idna,ocpairing.Native } {
+    needs { occrypt.Crypto, PairedFlowPermit,std.sys.Fs,std.sys.Clock,std.os.Libc,std.sys.Random,occapabilities.Idna,ocpairing.Native } {
     fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } { managed_local_routes(mut b)? }
     fn check_head(meta:http.RequestMeta,req:http.Request) -> http.ExchangeHeadVerdict {
         let verdict = admission(req,config,BrowserSession { blocked:true },true)

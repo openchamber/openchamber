@@ -58,7 +58,7 @@ priv fn account_read(rows: Vec<ocquota.Account>, index: u64, entries: std.json.V
 priv fn quota_accounts(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, offset: i64) -> http.Response
     needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net,
-        std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+        std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     let providers = quota_selection(req) ?? return json(400, r#"{"code":"INVALID_REQUEST"}"#)
     let refresh = false
     for (name, value) in parameters(req) ?? [] { if name == "refresh" && value == "1" { refresh = true } }
@@ -69,7 +69,7 @@ priv fn quota_accounts(req: http.Request, meta: http.RequestMeta, config: Access
     }
     let until = std.sys.Clock.now() + QUOTA_BUDGET
     let results: Vec<ocquota.AccountState> = []
-    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         while results.len() < rows.len() {
             let i = results.len()
             scope {

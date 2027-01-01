@@ -177,7 +177,7 @@ priv fn owner_read(home: str) -> Option<Owner> needs { std.sys.Fs, std.os.Libc }
 
 priv struct Seen { ours: Vec<u64>, strange: Vec<u64> }
 
-priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs { std.sys.Fs, std.os.Libc } {
+priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs { occrypt.Crypto, std.sys.Fs, std.os.Libc } {
     let seen = Seen { ours: [], strange: [] }
     let database = "$profile/data/opencode/opencode"
     let started = if owner is .Some(o) { o.pid } else { 0 }
@@ -189,7 +189,7 @@ priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs 
             let env = proc_env(pid)
             let secret = proc_value(env, "OPENCODE_PASSWORD")
             let proven = if owner is .Some(o) { secret.len() == 64 && secret == proc_value(env, "OPENCODE_SERVER_PASSWORD") &&
-                std.crypto.ct_eq(std.enc.hex_32(std.crypto.sha256(secret)), o.secret) } else { false }
+                occrypt.same(std.enc.hex_32(occrypt.sha256(secret)), o.secret) } else { false }
             if proven { seen.ours.push(pid) } else { seen.strange.push(pid) }
         } else if search {
             for link in proc_links(pid) { if link.starts_with(database) && link.contains(".db") { seen.strange.push(pid); break } }
@@ -202,7 +202,7 @@ priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs 
 /// process itself before it works with it, and ends it with `stop` otherwise. `home` says that the profile holds
 /// the history, so anybody who has it open counts. Linux only, elsewhere nothing is found.
 pub fn claim(profile: str, home: bool) -> Option<Child>
-    needs { Native, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error, Unowned } {
+    needs { occrypt.Crypto, Native, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error, Unowned } {
     if !(std.os.target() is .Linux) { return .None }
     // Nobody else can start or take one while this is held.
     let lock: Option<ocdirlock.Held> = .Some(open_profile(profile)?)
@@ -227,7 +227,7 @@ pub fn claim(profile: str, home: bool) -> Option<Child>
             left.leads = proc_group(pid)
             let secret = proc_value(left.env, "OPENCODE_PASSWORD")
             let .Some(o) = owner else { left_close(left); continue }
-            if !proc_ours(pid, profile, o.pid) || std.enc.hex_32(std.crypto.sha256(secret)) != o.secret || left_ended(left, 0) {
+            if !proc_ours(pid, profile, o.pid) || std.enc.hex_32(occrypt.sha256(secret)) != o.secret || left_ended(left, 0) {
                 left_close(left)
                 continue
             }

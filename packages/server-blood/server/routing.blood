@@ -93,7 +93,7 @@ priv fn routing_config(config: Access) -> Option<str> needs { std.sys.Fs, std.os
 // the choice, its key and the enterprise policy are read right before sending.
 // Routing stays locked for as long as this takes.
 priv fn routing_ask(config: Access, question: str) -> Option<str>
-    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } {
     let state = classification_load(config)?
     if !state.auto() { return .None }
     let target = state.target()?
@@ -159,7 +159,7 @@ priv fn auto_chat(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> boo
 
 // A message the server itself sends to a chat on Auto picks the model again, as a typed one does.
 priv fn auto_send(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, text: str) -> Option<http.Outcome>
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } {
     if !auto_chat(pages, id) { return .None }
     let router = ocrouting.Router.new()
     if !(router.note(id, AUTO_MODEL) ?? false) { return .None }
@@ -169,7 +169,7 @@ priv fn auto_send(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 
 priv fn select_auto(config: Access, mut router: ocrouting.Router, id: str, body: str, mut selected: Option<ocrouting.Model>,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>,live: () -> bool) -> Option<http.Outcome>
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } {
     let .Some(raw) = routing_config(config) else { return .Some(.Reply(problem(503, "Routing profile unavailable"))) }
     let attempt = match routing_begin(router, id, body, raw, ocrouting.Context { available: true }) {
         .Ok(value) => move value,
@@ -215,7 +215,7 @@ priv fn select_auto(config: Access, mut router: ocrouting.Router, id: str, body:
 // The routing mutex serializes selection and delivery through the final upstream
 // response. Interrupt stays on the live pipe and never queues behind a send.
 priv fn route_send(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut routing: Routing) -> http.Outcome
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } {
     if !config.fork_root.path.is_empty() {
         let owner = result_owner(config) ?? return .Reply(problem(503, "Dispatch unavailable"))
         defer release_results(move owner)
@@ -228,7 +228,7 @@ priv fn route_send(req: http.Request, meta: http.RequestMeta, config: Access, pa
 }
 
 priv fn route_unlocked(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut routing: Routing) -> http.Outcome
-    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random } {
     if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
     let id = req.param(0) ?? ""
     let path = std.text.from_utf8_slice(req.path()) ?? ""

@@ -6,7 +6,7 @@ priv const CREATE_NODE: str = "0123456789ab"
 // The real admission, forwarding, folder scope and parent check. A request that
 // passes on the receiving machine answers with the folder it would create in.
 priv layer CreateApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, ocrepo.Native, SpaceIO, ocuisecret.Native, AccountGate, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Post,"/api/session",22)? }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         key_verdict(req,project_access(req,config))
@@ -20,7 +20,7 @@ priv layer CreateApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
 
 // The gate a live server puts before every route.
 priv fn key_verdict(req: http.Request, scope: Access) -> http.ExchangeHeadVerdict
-    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let current = BrowserSession {}
     key_admission(req,scope,mut current,ScopeState {})
 }
@@ -97,7 +97,7 @@ test "the receiving machine creates only in its own project for a live hub, also
 // The reactor reads every folder as one of its own and refuses /nodes/ paths.
 test "session creation always reaches the worker that knows paired machines" {
     let config = Access { port: 4321, token: "owner", root: "", upstream: 0 }
-    provide { ocrepo.Native, tls.Unaudited, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
+    provide { ocrepo.Native, octls.Sys, octls.Live, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
         let reg = octerminal.init([])
         defer octerminal.release(move reg)
         let pages = std.sync.Shared.new_mutex(pages_new())
@@ -120,7 +120,7 @@ test "session creation always reaches the worker that knows paired machines" {
         defer bells_release(move bells)
         let skills = std.sync.Shared.new_mutex(new_skills())
         defer skills.release_mutex()
-        provide { http.SseHub.None, Routes(web_rules(config), "1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+        provide { MoveFree, http.SseHub.None, Routes(web_rules(config), "1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
             let plan = http.compile_exchange()?.policy(22) ?? fail std.NotFound {}
             assert plan.body_plan is .Worker { .. }
         }

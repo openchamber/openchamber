@@ -320,7 +320,7 @@ priv fn space_login_view(entry: std.json.Value) -> std.json.Value {
 }
 
 // The login as it stands, renewed when it ends within ten minutes.
-priv fn space_login_fresh(config: Access, hub: SpaceHub, provider: str, rows: Vec<std.json.Value>) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn space_login_fresh(config: Access, hub: SpaceHub, provider: str, rows: Vec<std.json.Value>) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.sys.Random, http.Client, std.sys.Clock, std.sys.Stdio } {
     let entry = space_login_entry(rows, provider) ?? return .Null
     let login = space_login_view(entry)
     let end = space_login_end(provider, login) ?? return login
@@ -388,7 +388,7 @@ priv fn space_start(config: Access, hub: SpaceHub) needs { SpaceSide, std.sys.Pr
 priv fn space_closed(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool { pages.with_mutex { mut p => p.dispatch_closed } }
 
 priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub: SpaceHub, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
+    needs { occrypt.Crypto, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
     defer SpaceIO.shutdown()
     let watch = std.sync.Mutex.new(SpaceWatch {})
     defer { let _ = watch.into_inner() }
@@ -401,14 +401,6 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         pages.with_mutex { mut p => p.spaces_on = space_on(hub) }
         scope {
             let lanes = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
-            for _ in 0..4 {
-                lanes.push_linear(fork { loop {
-                    let ask = asks.recv() ?? break
-                    if SpaceIO.pending(ask.serial) == 1 { SpaceIO.resolve(ask.serial, space_grant_wire(hub, ask.id)) }
-                } })
-            }
-            for _ in 0..8 { lanes.push_linear(fork { loop { let task = tasks.recv() ?? break; space_job(hub, task) } }) }
-            lanes.push_linear(fork { while !space_closed(pages) { if space_on(hub) { space_follow_turn(hub, watch) }; space_sleep(200) } })
             lanes.push_linear(fork {
                 let said: Map<str, str> = Map.new()
                 let next = std.sys.Clock.now() + SPACE_KEEP
@@ -420,6 +412,14 @@ priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                     next = std.sys.Clock.now() + SPACE_KEEP
                 }
             })
+            for _ in 0..4 {
+                lanes.push_linear(fork { loop {
+                    let ask = asks.recv() ?? break
+                    if SpaceIO.pending(ask.serial) == 1 { SpaceIO.resolve(ask.serial, space_grant_wire(hub, ask.id)) }
+                } })
+            }
+            for _ in 0..8 { lanes.push_linear(fork { loop { let task = tasks.recv() ?? break; space_job(hub, task) } }) }
+            lanes.push_linear(fork { while !space_closed(pages) { if space_on(hub) { space_follow_turn(hub, watch) }; space_sleep(200) } })
             let was = space_on(hub)
             let mode = ""
             let look: u64 = 0

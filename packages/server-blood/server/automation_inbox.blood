@@ -150,7 +150,7 @@ priv fn inbox_want(config: Access, pending: std.json.Value) -> Option<str> needs
 // the relay offer the same id again.
 priv fn inbox_collect(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     server: str, reply: str) -> Option<InboxBatch>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, InboxKey } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, InboxKey } {
     if server.is_empty() || !automation_live(config,pages,meta) || automation_blocked(config) { return .None }
     let events = inbox_events(reply)?
     let fd = std.os.open(config.profile.path,std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC,0) ?? return .None
@@ -177,7 +177,7 @@ priv fn inbox_collect(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 
 priv fn inbox_event(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     dir: std.os.DirFd, server: str, event: InboxEvent, mut channel: HookOwner) -> Option<str>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, InboxKey } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, InboxKey } {
     let raw = result_raw(dir,INBOX_HOOKS)?
     // A missing store proves nothing about the hook. Leave the event alone.
     if raw == "" { return .None }
@@ -185,7 +185,7 @@ priv fn inbox_event(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     let name = ""
     for i in 0..rows.len() {
         let .Some(row) = rows.at_view(i) else { return .None }
-        if !std.crypto.ct_eq(field_text(row,"id"),event.hook) { continue }
+        if !occrypt.same(field_text(row,"id"),event.hook) { continue }
         // Another project of this profile owns the event.
         if field_text(row,"directory") != config.root { return .None }
         name = field_text(row,"name")

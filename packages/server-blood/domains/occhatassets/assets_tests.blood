@@ -75,7 +75,7 @@ priv fn batch(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails
     assert(!check_raw(grants, "invalid", path, 56))
 }
 
-priv fn viewer(root: str) needs { std.os.Libc } {
+priv fn viewer(root: str) needs { occrypt.Crypto, std.os.Libc } {
     let call = occaller.Call { caller: .Cli("test"), action: "file.open", session: "s",
         directory: "$root/project", input: parse(r#"{"path":"../out.png","sessionId":"forged"}"#) }
     let reply = control(call, true, { raw =>
@@ -110,7 +110,7 @@ priv fn viewer(root: str) needs { std.os.Libc } {
     }
 }
 
-priv fn fixture() needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.os.Libc }
+priv fn fixture() needs { occrypt.Crypto, std.sys.Fs, std.sys.Env, std.sys.Random, std.os.Libc }
     fails { std.sys.IoError, std.os.Errno } {
     let temp = std.r#test.TempDir.with_prefix("chat-assets")?
     defer temp.close_quiet()
@@ -120,7 +120,7 @@ priv fn fixture() needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.os.Libc }
 }
 
 test "session preparation, raw capability expiry and file-open delivery" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let result: Option<()> = try fixture()
         assert(result.is_some())
     }

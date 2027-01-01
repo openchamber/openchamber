@@ -739,7 +739,7 @@ priv fn project_register(body: std.json.Value, config: Access, reader: std.sync.
 
 priv fn project_send(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { DesktopChannel, PushDisk, ModelCollation, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+    needs { occrypt.Crypto, DesktopChannel, PushDisk, ModelCollation, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     if machine_action_guard(req, config) is .Some(answer) { return answer }
     let body = if req.body_bytes().is_empty() { std.json.Value.Null } else { std.json.Value.parse_bytes(req.body_bytes()) ?? std.json.Value.Null }

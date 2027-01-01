@@ -34,8 +34,8 @@ priv fn move_sign(config: Access, to: str, context: str, body: str) -> str needs
 
 // One signed step on either computer.
 priv fn move_call(work: MoveWork, place: MovePlace, input: std.json.Value) -> std.json.Value
-    needs { DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
-        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { ProjectRefusal } {
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
     let server = move_peer_server(work.config, place.id)?
     if place.id.is_empty() { return move_take_part(work, "local", input, server)? }
     let body = move_stringify(input)
@@ -103,8 +103,8 @@ priv fn move_worktrees(work: MoveWork, target: MovePlace) -> bool needs { occapa
 }
 
 priv fn move_plan(work: MoveWork, source: MovePlace, target: MovePlace, session: str) -> std.json.Value
-    needs { DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
-        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { ProjectRefusal } {
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
     let details = move_call(work, source, move_step("plan", "", session))?
     let trees = move_worktrees(work, target)?
     let identity = details.get("identity") ?? .Null
@@ -251,8 +251,8 @@ priv fn move_job_place(job: std.json.Value, key: str) -> MovePlace { MovePlace {
 
 // Ends a job whichever way its phase allows: only a confirmed copy lets the source go.
 priv fn move_settle(work: MoveWork, operation: str, job: std.json.Value) -> std.json.Value
-    needs { DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
-        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { ProjectRefusal } {
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
     let source = move_job_place(job, "source")
     let target = move_job_place(job, "target")
     let session = field_text(job, "sessionId")
@@ -275,8 +275,8 @@ priv fn move_settle(work: MoveWork, operation: str, job: std.json.Value) -> std.
 
 // What a restart or an unreachable computer left unfinished.
 priv fn move_recover(work: MoveWork)
-    needs { DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
-        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio } {
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio } {
     let .Some(state) = MoveWriters.state() else { return }
     if state.jobs.is_empty() { return }
     let .Some(store) = node_store(work.config) else { return }
@@ -299,8 +299,8 @@ priv fn move_recover(work: MoveWork)
 priv const MOVE_RECOVERY_NS: u64 = 15000000000
 
 priv fn move_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
-        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio } {
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio } {
     let due = std.sys.Clock.now() + MOVE_RECOVERY_NS
     while !queue.with_mutex({ mut q => q.stopped }) {
         if std.sys.Clock.now() < due { bells_rest(bells, .Moves, true, 0); continue }
@@ -318,8 +318,8 @@ priv fn move_phased(base: Vec<(str, std.json.Value)>, name: str) -> std.json.Val
 }
 
 priv fn move_run(work: MoveWork, source: MovePlace, target: MovePlace, session: str, project: str, push: bool, worktree: bool) -> std.json.Value
-    needs { DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
-        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { ProjectRefusal } {
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
     if move_busy(MoveWriters.state() ?? fail move_lost(), source.id, session) { fail project_refusal("session_moving", "A move of this session is still being recovered") }
     let reviewed = move_plan(work, source, target, session)?
     let rows = reviewed.get("checkouts") ?? .Null
@@ -440,8 +440,8 @@ priv fn move_place_of(config: Access, id: str) -> MovePlace needs { occapabiliti
 }
 
 priv fn move_answer(req: http.Request, work: MoveWork) -> http.Response
-    needs { DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
-        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { ProjectRefusal } {
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } fails { ProjectRefusal } {
     let config = work.config.clone()
     if req.route_id == 1942 {
         let peer = hub(req, config) ?? fail project_refusal("hub_internal_only", "Only a connected hub can move sessions", 403)
@@ -479,8 +479,8 @@ priv fn move_answer(req: http.Request, work: MoveWork) -> http.Response
 
 priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
-        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, DesktopChannel, MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, ocpairing.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock,
+        std.sys.Fs, std.sys.Env, std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let access = call_access(req, config)
     if access.authority is .Denied || !call_live(pages, meta) { return problem(401, "Unauthorized") }
     if meta.route_id == 1943 { return move_redirect(config, req.param(0) ?? "") }

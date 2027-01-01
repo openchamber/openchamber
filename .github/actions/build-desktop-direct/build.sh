@@ -42,6 +42,7 @@ else
   test -x "$kit/bin/rust-lld"
   printf '%s\n' "$kit/bin/rust-lld" > "$kit/link/rust-lld.path"
   cp -R "$kit/blood/pkgs" "$BLOOD_CACHE_DIR/v1/"
+  bash packages/server-blood/distribution/awslc.sh "$BLOOD_CACHE_DIR/v1/pkgs" "windows-$arch"
   # The distribution stage accepts only standalone sources in its package tree.
   cp -R packages/server-blood "$work/packages/"
   bash "$win/prepare.sh" "$work/packages/server-blood" "$PWD" "$BLOOD_CACHE_DIR/v1/pkgs" \

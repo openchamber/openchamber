@@ -1,0 +1,34 @@
+namespace occrypt
+
+test "the digest, the keyed digest and the comparison agree with published vectors" {
+    provide { Crypto } {
+        assert(std.enc.hex_32(sha256("")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        assert(std.enc.hex_32(sha256("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        // RFC 4231, case 2.
+        assert(std.enc.hex_32(hmac_sha256("Jefe", "what do ya want for nothing?")) ==
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+        assert(hmac_sha256("", "") == hmac_sha256("\0", ""))
+        assert(same("", "") && same("token", "token"))
+        assert(!same("token", "tokem") && !same("token", "toke") && !same("", "a"))
+    }
+}
+
+priv fn hex(text: str) -> Vec<u8> { std.enc.hex_decode_vec(text) ?? [] }
+
+test "AES-256-GCM agrees with the published vector and refuses anything changed" {
+    provide { Crypto } {
+        // The GCM specification, test case 16.
+        let key = hex("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308")
+        let nonce = hex("cafebabefacedbaddecaf888")
+        let aad = hex("feedfacedeadbeeffeedfacedeadbeefabaddad2")
+        let text = hex("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39")
+        let sealed = aes_gcm_seal(key, nonce, aad, text) ?? []
+        assert(std.enc.hex_str(sealed) == "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b")
+        assert(aes_gcm_open(key, nonce, aad, sealed) == .Some(text.clone()))
+        assert(aes_gcm_open(key, nonce, [], sealed).is_none())
+        sealed[3] = sealed[3] ^ 1
+        assert(aes_gcm_open(key, nonce, aad, sealed).is_none())
+        assert(aes_gcm_open(key, nonce, aad, []).is_none())
+        assert(aes_gcm_seal(nonce, nonce, aad, text).is_none())
+    }
+}

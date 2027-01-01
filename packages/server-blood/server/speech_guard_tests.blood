@@ -47,7 +47,7 @@ test "the voice engine folder and the profile around it never become the launch 
 }
 
 test "a chat folder inside the profile does not open the voice engine folder" {
-    provide { tls.Unaudited, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+    provide { octls.Sys, octls.Live, FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
         let v = voice_case("fs-voice-chat")?
         defer cleanup_fixture(v.config.clone())
         v.config.managed = true

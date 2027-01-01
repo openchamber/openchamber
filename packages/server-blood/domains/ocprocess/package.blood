@@ -1,5 +1,5 @@
 Package {
     name: "ocprocess"
     ffi: Ffi { symbols: ["syscall"] }
-    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+    deps: [Dep { name: "occrypt", allow_ffi: true }, Dep { name: "ocdirlock", allow_ffi: true }]
 }

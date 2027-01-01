@@ -25,7 +25,7 @@ priv fn system_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 // Opening a folder confirms it for each of them. An extension and an agent
 // hold no credential that counts here.
 priv fn system_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404, "Not found"))
     }
@@ -43,7 +43,7 @@ priv fn system_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
 
 // A key in the address never counts here, only the credential itself.
 priv fn system_known(req: http.Request, config: Access, mut current: BrowserSession) -> bool
-    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let fields = request_headers(req) ?? return false
     if current.open && relayed(req, config) {
         return device_grant(fields, current, std.sys.Clock.now()).is_some() || hub(req, config).is_some()
@@ -60,7 +60,7 @@ priv fn system_known(req: http.Request, config: Access, mut current: BrowserSess
 }
 
 priv fn system_info(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut current: BrowserSession) -> http.Response
-    needs { AccountGate, PreviewIO, TunnelIO, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, AccountGate, PreviewIO, TunnelIO, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let out = std.json.object()
     out.push("openchamberVersion", .Str(config.version.clone()))
     out.push("runtime", .Str(config.runtime.clone()))
