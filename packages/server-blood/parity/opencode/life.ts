@@ -185,8 +185,8 @@ const silent = async (run: Run) => {
   const next = async (from: number) => { const had = streams().length; await run.until(() => streams().length > had, 80); return streams().length > had ? Math.round(((streams()[had] ?? 0) - from) / 5000) * 5 : 'never'; };
   await next(0);
   run.note('asked again after', await next(streams().at(-1) ?? 0));
-  // The second time the chats already work when something arrives, which gives the stream longer.
-  for (const _ of [1, 2]) {
+  // A look at all chats right after a connect may end them once. Then they work when something arrives, which gives the stream longer.
+  for (const _ of [1, 2, 3]) {
     run.file('say.json', JSON.stringify(['ses_one', 'ses_two'].map((sessionID) => ['session.execution.started', { sessionID }])));
     await run.until(() => run.seen('say.json') === '', 10);
     await Bun.sleep(2000);

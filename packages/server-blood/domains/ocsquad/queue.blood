@@ -128,7 +128,8 @@ priv fn definition() -> str {
     "key brief authority role dependsOn dependencyConditions title worker resources acceptance requireAcceptance phases verifies maxRework followUp"
 }
 
-priv fn assignment_fields(mut spec:std.json.Value, lead:bool, configure:bool) -> bool {
+// Empty when the assignment is complete, else what to send instead.
+priv fn assignment_fields(mut spec:std.json.Value, place:str, lead:bool, configure:bool) -> str {
     // A queued task patch inherits the omitted half of its assignment.
     if configure && !has(spec,"brief") {
         if has(spec,"outcome") {
@@ -136,39 +137,59 @@ priv fn assignment_fields(mut spec:std.json.Value, lead:bool, configure:bool) ->
             put(mut spec,"brief",outcome)
             spec = omit(spec,"outcome")
         }
-        return true
+        return ""
     }
-    if !lead && !has(spec,"outcome") && !has(spec,"authority") { return true }
-    if has(spec,"brief") || has(spec,"prompt") || !valid_text(text(spec,"outcome"),8000) ||
-        !valid_text(text(spec,"authority"),8000) { return false }
+    if !lead && !has(spec,"outcome") && !has(spec,"authority") { return "" }
+    if has(spec,"brief") || has(spec,"prompt") || trimmed(text(spec,"outcome")).is_empty() || trimmed(text(spec,"authority")).is_empty() {
+        return "$place: give outcome (what must be true and why) and authority (what the worker decides independently) in place of brief."
+    }
     put(mut spec,"brief",trimmed(text(spec,"outcome")))
+    put(mut spec,"authority",trimmed(text(spec,"authority")))
     spec = omit(spec,"outcome")
-    true
+    ""
 }
 
 // Normalize only owner input. Planned tasks in reports already use brief.
-pub fn handoff(input:std.json.Value, lead:bool, configure:bool) -> Option<std.json.Value> {
+pub fn handoff(input:std.json.Value, lead:bool, configure:bool) -> Result<std.json.Value,str> {
     let doc = input.clone()
     let raw = get(doc,"squad")
-    if !raw.is_object() { return .Some(move doc) }
-    if has(raw,"outcome") && !configure {
-        if has(raw,"goal") || !valid_text(text(raw,"outcome"),8000) || !valid_text(text(raw,"authority"),8000) { return .None }
-        put(mut raw,"goal",trimmed(text(raw,"outcome")))
-        raw = omit(raw,"outcome")
-    }
+    if !raw.is_object() { return .Ok(move doc) }
     if get(raw,"tasks").is_array() {
         let tasks = items(raw,"tasks")
-        for t in mut tasks { if !assignment_fields(mut t,lead,configure) { return .None } }
+        let n: u64 = 0
+        for t in mut tasks {
+            if t.is_object() {
+                let reason = assignment_fields(mut t,"squad.tasks[$n]",lead,configure)
+                if !reason.is_empty() { return .Err(reason) }
+            }
+            n += 1
+        }
         put(mut raw,"tasks",tasks)
     }
-    if has(raw,"helper") {
+    if get(raw,"helper").is_object() {
         let helper = get(raw,"helper")
-        if !assignment_fields(mut helper,lead,configure) { return .None }
+        let reason = assignment_fields(mut helper,"squad.helper",lead,configure)
+        if !reason.is_empty() { return .Err(reason) }
         put(mut raw,"helper",helper)
     }
     put(mut doc,"squad",raw)
-    .Some(move doc)
+    .Ok(move doc)
 }
+
+// A coordinated squad is asked for an outcome, which is kept as its goal.
+pub fn outcome_goal(input:std.json.Value) -> Result<std.json.Value,str> {
+    let doc = input.clone()
+    let raw = get(doc,"squad")
+    if !raw.is_object() || !has(raw,"outcome") { return .Ok(move doc) }
+    if has(raw,"goal") { return .Err("Give only one goal. For manual tasks keep squad.goal and omit the top-level outcome and authority.") }
+    if !has(raw,"authority") || text(raw,"authority") == "" && get(raw,"authority").is_str() { return .Err("Give outcome and authority together.") }
+    let goal = get(raw,"outcome")
+    put(mut raw,"goal",goal)
+    raw = omit(raw,"outcome")
+    put(mut doc,"squad",raw)
+    .Ok(move doc)
+}
+
 // A repeated call is compared as text. Main ignores the order of object fields,
 // and a linked follow-up or a row main wrote may keep another order.
 priv fn comparable(t: std.json.Value) -> std.json.Value {
@@ -205,7 +226,7 @@ priv fn enqueue(mut p: std.json.Value, raw: std.json.Value, now: u64, replace: b
         seen.push(key.clone())
         if has(p,"requests") && (key == "coordinator" || text(t,"role") == "coordinator" ||
             text(t,"worker") == "coordinator" || text(t,"verifies") == "coordinator" || strings(t,"dependsOn").contains("coordinator")) {
-            return "The coordinator cannot be assigned member work"
+            return "The coordinator has its own session and cannot be assigned member work."
         }
         let prior = task(p,key)
         let patch = replace && !has(t,"brief")
@@ -255,6 +276,7 @@ priv fn enqueue(mut p: std.json.Value, raw: std.json.Value, now: u64, replace: b
         if deps.len() > 200 { return "Invalid dependency count" }
         put(mut t,"dependsOn",deps)
         if replace {
+            if key == "coordinator" && has(p,"requests") { return "Set outcome and authority on the squad." }
             if text(prior,"state") != "queued" && text(prior,"state") != "blocked" { return "Only queued or blocked tasks can change: $key" }
             if num(prior,"attempts") > 0 && text(prior,"verifies") != text(t,"verifies") { return "Keep the original verification target" }
             let remove = if patch { definition() } else { "${definition()} phaseIndex linkedFinding" }
@@ -277,7 +299,7 @@ priv fn enqueue(mut p: std.json.Value, raw: std.json.Value, now: u64, replace: b
             if has(t,"verifies") {
                 for existing in items(p,"tasks") {
                     if strings(existing,"dependsOn").contains(text(t,"verifies")) && !"queued cancelled".split(" ").contains(text(existing,"state")) {
-                        return "Add verification before dependent work begins"
+                        return "\"${text(existing,"title")}\" (${text(existing,"key")}) already started after ${text(t,"verifies")}. Repeat ${if has(p,"requests") { "openchamber_report" } else { "squad.enqueue" }} with dependsOn:[\"${text(existing,"key")}\"] and no verifies on \"${text(t,"title")}\" ($key)."
                     }
                 }
             }
@@ -301,10 +323,30 @@ priv fn enqueue(mut p: std.json.Value, raw: std.json.Value, now: u64, replace: b
     if issue == "" && changed && has(p,"requests") { manager_progress(mut p) }
     issue
 }
+// Names the way from a task back to itself among those nothing could start.
+priv fn circle(p: std.json.Value, tasks: Vec<std.json.Value>, sorted: Vec<str>) -> str {
+    let path: Vec<str> = []
+    let at = ""
+    for t in tasks { if at == "" && !sorted.contains(text(t,"key")) { at = text(t,"key") } }
+    while !path.contains(at) {
+        path.push(at.clone())
+        let next = ""
+        for dep in dependencies(p,task(p,at)) { if next == "" && !sorted.contains(dep) { next = dep.clone() } }
+        if next == "" { return "Circular dependency" }
+        at = next
+    }
+    let loop_path: Vec<str> = []
+    for key in path { if key == at || !loop_path.is_empty() { loop_path.push(key.clone()) } }
+    loop_path.push(at.clone())
+    "Circular dependency: ${std.text.join(loop_path," -> ")}. Remove the backward dependsOn edge. To insert a step before an unstarted check, send the step with dependsOn:[\"author\"] and re-send the check under its original key with verifies:\"author\", dependsOn:[\"step\"]. The step must not depend on the check."
+}
+
 priv fn validate(p: std.json.Value) -> str {
     let tasks = items(p,"tasks")
     let roles = items(p,"roles")
-    if member_tasks(p).len() > 200 || roles.len() > 32 { return "A squad holds 200 tasks and 32 roles" }
+    if member_tasks(p).len() > 200 || roles.len() > 32 {
+        return "A squad holds 200 tasks in all, finished ones included, and 32 roles; this would make ${member_tasks(p).len()} and ${roles.len()}. Put new work in a new squad with squad.create."
+    }
     let approved = strings(p,"approvedModels")
     if approved.is_empty() || approved.len() > 32 { return "Approve a model before starting a squad" }
     for model in approved {
@@ -333,14 +375,18 @@ priv fn validate(p: std.json.Value) -> str {
     let verified: Vec<str> = []
     for t in tasks {
         let role = text(t,"role")
-        if find(roles,"name",role).is_null() { return "Unknown role: $role" }
+        if find(roles,"name",role).is_null() {
+            let known: Vec<str> = []
+            for r in roles { known.push(text(r,"name")) }
+            return "Unknown role: $role. Roles here: ${std.text.join(known,", ")}. Add one with squad.configure roles:[{name,model}]."
+        }
         let target = text(t,"verifies")
         if target != "" {
             if has(task(p,target),"verifies") { return "Verify the original work directly" }
             if text(t,"state") == "cancelled" { continue }
             if verified.contains(target) {
                 let first = verifier_of(p,target)
-                return "Use one verifier for $target. Both ${text(first,"key")} and ${text(t,"key")} check it. Repeat openchamber_report with one check."
+                return "\"${text(task(p,target),"title")}\" ($target) has two checks: \"${text(first,"title")}\" (${text(first,"key")}) and \"${text(t,"title")}\" (${text(t,"key")}). Repeat ${if has(p,"requests") { "openchamber_report" } else { "squad.enqueue" }} with only one verifies entry for this task."
             }
             verified.push(target.clone())
         }
@@ -358,7 +404,7 @@ priv fn validate(p: std.json.Value) -> str {
             }
             if ready { sorted.push(text(t,"key")) }
         }
-        if before == sorted.len() { return "Circular dependency" }
+        if before == sorted.len() { return circle(p,tasks,sorted) }
     }
     ""
 }

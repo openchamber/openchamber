@@ -254,9 +254,15 @@ priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
     lead_ok(.Null)
 }
 
-priv layer LocalSquad(config:Access): LeadAux
+priv layer LocalSquad(config:Access, lead:bool, queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>): LeadAux
     needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native,ocrepo.Native } {
     fn request(req:oclead.Request) -> oclead.Reply {
+        if req.op == "changed" {
+            if lead { lead_changed(queue,config.watch_owner) }
+            // The owner hears about a finished or blocked squad in the next team pass.
+            queue.with_mutex { mut q => q.team_due = 0; q.hurry = true }
+            return lead_ok(.Null)
+        }
         if req.op == "mailFiles" { return lead_ok(.Bool(mail_files(config))) }
         if req.op == "peerSupport" { return squad_peer_support(config,req.session,field_text(req.data,"node")) }
         if req.op == "remote" || req.op == "placement" { return squad_machine_request(config,req) }

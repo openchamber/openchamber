@@ -182,7 +182,7 @@ priv fn dispatch_create(config: Access, scope: ocdispatch.Scope, args: std.json.
         meta.push("parentSessionID", .Str(scope.session.clone()))
         let note = std.json.object()
         note.push("metadata", meta.finish())
-        note.push("text", .Str(CHILD_NOTE.clone()))
+        note.push("text", .Str(oclead.child_note()))
         note.push("description", .Str("Part of another session's work"))
         note.push("resume", .Bool(false))
         if !dispatch_allowed(config) { return .None }

@@ -217,6 +217,7 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
             }
             pages.with_mutex { mut p =>
                 p.connected = false
+                p.lead_time.lose(machine_time())
                 p.page_work.touched = true
                 search_gap(mut p.indexing)
                 let _ = p.activity.reconnect()

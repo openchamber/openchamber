@@ -377,11 +377,10 @@ priv fn execute(db: ocorchestrator.Db, s: Scope, action: str, input: std.json.Va
             let .Text(key) = row[0] else { continue }
             let .Text(raw) = row[1] else { continue }
             if decode_pool(key,s.session,raw) is .Some(pool) {
-                if text(pool,"directory") != s.directory { return error(403,"Squad profile mismatch") }
                 list.push(projection(pool,true))
             } else if row[2] is .Text(saved) {
                 let summary = json(saved)
-                if text(summary,"poolId") != key || text(summary,"goal") == "" || text(json(raw),"directory") != s.directory { continue }
+                if text(summary,"poolId") != key || text(summary,"goal") == "" { continue }
                 let entry = pick(summary,"goal state revision closedAt outcome summary total accepted questions followUps done running blocked queued issues")
                 put(mut entry,"squadId",shown(key))
                 put(mut entry,"title",pool_name(summary))
@@ -411,6 +410,14 @@ priv fn execute(db: ocorchestrator.Db, s: Scope, action: str, input: std.json.Va
     let batch: u64 = 1
     for t in before { batch = std.num.max(batch,std.num.max(num(t,"batch"),1)+1) }
     if has(input,"wakeOnDone") && (!s.lead || !(action == "squad.resume" || action == "squad.create" || action == "squad.enqueue")) { return bad("wakeOnDone needs a lead assignment") }
+    if action == "squad.create" && raw.is_object() {
+        if !has(raw,"approvedModels") {
+            let rows = db.all("SELECT DISTINCT json_extract(body,'$.approvedModels') FROM pools WHERE owner=? LIMIT 2",[.Text(s.session.clone())])?
+            if rows.len() == 1 && rows[0][0] is .Text(models) { put(mut raw,"approvedModels",json(models)) }
+            if !has(raw,"approvedModels") { return bad("Include approvedModels: no single approved set is recorded for this lead.") }
+        }
+    }
+    if action == "squad.create" || action == "squad.configure" || action == "squad.enqueue" { raw = usable_titles(raw) }
     let reason = manage(mut p,s,action,raw)
     if reason != "" { return bad(reason) }
     if has(p,"requests") && current_request(p).is_null() && text(p,"state") == "running" {
