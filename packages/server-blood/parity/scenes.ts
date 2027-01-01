@@ -39,6 +39,8 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
   listen?: boolean;
   // A read that fails halfway: how many of the requests sent beside the failed one still go out is a race.
   loose?: boolean;
+  // Keeps what was asked before a step that gives the service other answers. Without it only what came after counts.
+  whole?: boolean;
   // The sessions of this scene. What a server still does about the sessions of the last one is not compared.
   mine?: string };
 type Seen = { answers: Json; asked: Json; core: Json; files: Json; heard?: Json };
@@ -240,9 +242,13 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   // The name of a voice key is a secret of each server too. `<key 0>` is the first one a scene saw.
   const names: string[] = [];
   const named = (text: string) => text.replace(/("(?:keyId|openaiCompatibleKeyId)":")([\w-]{43})"/g, (_, head: string, id: string) => { if (!names.includes(id)) names.push(id); return `${head}<key ${names.indexOf(id)}>"`; });
+  type Asked = { method: string; url: string; headers: Record<string, string>; body: string };
+  const outside = async () => await (await fetch(server.world ?? '')).json() as Asked[];
+  const earlier: Asked[] = [];
   const taken = new Map<string, string>();
   const filled = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_, name) => taken.get(name as string) ?? (name === 'agentToken' ? readFileSync(path.join(server.dir, 'agent-token'), 'utf8') : undefined) ?? `<no ${name as string}>`);
   const ask = async (step: Step): Promise<Json> => {
+    if (step.world && scene.whole) earlier.push(...await outside());
     if (step.core || step.world) await set(step.core, step.world);
     if (step.events) await fetch(`${server.stub}/events`, { method: 'POST', body: JSON.stringify(step.events) });
     if (!step.target) { await Bun.sleep(step.settle ?? 0); return null; }
@@ -275,7 +281,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const answers: Json[] = [];
   for (const step of scene.steps) answers.push(step.together ? await Promise.all(step.together.map(ask)) : await ask(step));
   end.abort();
-  const asked = await (await fetch(server.world ?? '')).json() as { method: string; url: string; headers: Record<string, string>; body: string }[];
+  const asked = [...earlier, ...await outside()];
   // Blood's client asks once more when the line is cut in the middle of a GET.
   const cut = JSON.stringify([scene.world, scene.steps]).includes('"drop":true');
   const core = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
