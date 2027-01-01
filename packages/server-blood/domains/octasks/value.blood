@@ -93,3 +93,13 @@ pub fn rows(v: std.json.Value) -> Vec<std.json.Value> {
 pub fn list(items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.clone().items } }
 
 pub fn time(at: Option<u64>) -> std.json.Value { if at is .Some(n) { .from_u64(n) } else { .Null } }
+
+// Keeps the key with an empty value, so a later `patch` removes the field.
+pub fn set_null(mut row: std.json.Value, key: str, value: std.json.Value) {
+    let out = std.json.object()
+    if row is .Object { keys, values } {
+        for i in 0..keys.len() { if keys[i] != key { out.push(keys[i], values[i]) } }
+    }
+    out.push(key, value)
+    row = out.finish()
+}

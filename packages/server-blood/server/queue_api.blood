@@ -46,6 +46,13 @@ priv struct QueueOwner {
     priv posting: Set<str>
     // Chats that moved while a message was being sent, with their new folder.
     priv moving: Map<str, str> = Map.new()
+    priv tasks: TaskBoard = TaskBoard {}
+    // Messages of scheduled tasks by their ID, why their last attempt failed
+    // and how they ended.
+    priv scheduled: Map<str, ocqueue.Task> = Map.new()
+    priv causes: Map<str, str> = Map.new()
+    priv outcomes: Map<str, (str, str)> = Map.new()
+    priv task_results: Vec<TaskResult> = []
 }
 
 // Stored inside the domain's opaque item payload. The ordinary client parser
@@ -96,6 +103,11 @@ priv fn queue_flag(v: std.json.Value, key: str) -> bool {
 
 priv fn queue_string(mut obj: std.json.ObjectBuilder, v: std.json.Value, key: str) {
     let s = field_text(v, key).trim()
+    if !s.is_empty() { obj.push(key, .Str(s)) }
+}
+
+priv fn queue_string_as(mut obj: std.json.ObjectBuilder, v: std.json.Value, from: str, key: str) {
+    let s = field_text(v, from).trim()
     if !s.is_empty() { obj.push(key, .Str(s)) }
 }
 
@@ -175,10 +187,19 @@ priv fn queue_wire_name(v: std.json.Value) -> str {
 
 priv enum QueueInput { Invalid(str) }
 
+// The scheduled task a stored message came from.
+priv fn queue_origin(raw: std.json.Value) -> Option<ocqueue.Task> {
+    let origin = queue_value(raw, "scheduledTask")
+    let project = field_text(origin, "projectId").trim()
+    let id = field_text(origin, "taskId").trim()
+    if project.is_empty() || id.is_empty() { return .None }
+    .Some(ocqueue.Task { project, id })
+}
+
 // Only copy client-owned fields. Stored send payloads and public queue rows
 // use the same normalized fields, with context and attachment bytes omitted
 // from projections.
-priv fn queue_item(raw: std.json.Value, id: str, created: u64, key: Option<str>, projected: bool, task: Option<ocqueue.Task> = .None)
+priv fn queue_item(raw: std.json.Value, id: str, created: u64, key: Option<str>, projected: bool, task: Option<ocqueue.Task> = .None, owned: bool = false)
     -> std.json.Value fails { QueueInput } {
     if !raw.is_object() { fail .Invalid("item is required") }
     let obj = std.json.object()
@@ -192,6 +213,17 @@ priv fn queue_item(raw: std.json.Value, id: str, created: u64, key: Option<str>,
         public_task.push("projectId", .Str(t.project.clone()))
         public_task.push("taskId", .Str(t.id.clone()))
         obj.push("scheduledTask", public_task.finish())
+    } else if owned {
+        let origin = queue_origin(raw)
+        if origin.is_none() { fail .Invalid("invalid scheduledTask provenance") }
+        let kept = std.json.object()
+        kept.push("projectId", .Str(field_text(provenance, "projectId").trim()))
+        kept.push("taskId", .Str(field_text(provenance, "taskId").trim()))
+        if !projected {
+            if queue_flag(provenance, "scheduled") { kept.push("scheduled", .Bool(true)) }
+            queue_string(mut kept, provenance, "taskName")
+        }
+        obj.push("scheduledTask", kept.finish())
     } else if !provenance.is_null() { fail .Invalid("scheduledTask is server-owned") }
     obj.push("id", .Str(id.clone()))
     obj.push("createdAt", std.json.Value.from_u64(created))
@@ -257,7 +289,7 @@ priv fn queue_item(raw: std.json.Value, id: str, created: u64, key: Option<str>,
         for name in ["keepSessionAgent", "keepSessionModel"] {
             if queue_flag(sc, name) { selection.push(name, .Bool(true)) }
         }
-    } else if task.is_some() { queue_string(mut selection, sc, "agent") }
+    } else if task.is_some() || owned { queue_string(mut selection, sc, "agent") }
     obj.push("sendConfig", selection.finish())
     let empty = files.is_empty() && parts.is_empty()
     if field_text(raw, "action") == "compact" {
@@ -269,7 +301,7 @@ priv fn queue_item(raw: std.json.Value, id: str, created: u64, key: Option<str>,
         }
     } else {
         if empty && text.trim().is_empty() { fail .Invalid("item needs text, attachments, or context") }
-        if !model && (task.is_none() || sc.len() != 0 && (sc.len() != 1 || field_text(sc, "agent").trim().is_empty())) {
+        if !model && !owned && (task.is_none() || sc.len() != 0 && (sc.len() != 1 || field_text(sc, "agent").trim().is_empty())) {
             fail .Invalid("item sendConfig with providerID and modelID is required")
         }
     }
@@ -306,7 +338,7 @@ priv fn queue_projection(item: ocqueue.Item) -> Option<std.json.Value> {
         return try queue_item(message, item.id, item.created_ms, .None, true, item.task)
     }
     let raw = std.json.Value.parse(item.payload) ?? return .None
-    try queue_item(raw, item.id, item.created_ms, item.client_key, true, item.task)
+    try queue_item(raw, item.id, item.created_ms, item.client_key, true, item.task, item.scheduled.is_some())
 }
 
 priv fn queue_path(config: Access) -> str { "${config.profile.path}/${project_state(config, queue_home(config), "message-queue.blood.json")}" }
@@ -473,6 +505,7 @@ priv fn queue_load(config: Access) -> QueueOwner needs { std.sys.Fs, std.os.Libc
     }
     if imported && !queue_store(config, restored) { return owner }
     owner.queue = move restored
+    queue_scheduled(mut owner)
     owner.visible_revision = owner.queue.revision()
     owner.ready = true
     owner
@@ -526,6 +559,7 @@ priv fn queue_level(mut q: QueueOwner) {
 }
 
 priv fn QueueOwner.prune(mut q: QueueOwner) {
+    queue_scheduled(mut q)
     let live: Set<str> = Set.new()
     for s in q.queue.sessions() {
         for key in q.queue.ids(s) { let _ = live.insert(key.clone()) }
@@ -1415,6 +1449,8 @@ priv fn QueueOwner.claim(mut q: QueueOwner, config: Access, p: ocqueue.Probe, ac
     let gate = ocqueue.Gate { now_ms: now, connected: true, held: false, activity }
     let outcome = q.queue.reserve(p, gate) ?? ocqueue.Decision.Wait(500)
     let .Save(t) = outcome else {
+        // Waiting for an earlier delay to end is no attempt.
+        if !(outcome is .Wait(_)) || activity is .Unknown { queue_outcome(mut q, p.id, outcome) }
         if q.queue.revision() != before {
             q.dirty = !queue_store(config, q.queue)
             q.prune()
@@ -1459,8 +1495,10 @@ priv enum QueueRefusal { SkillMissing }
 priv fn queue_attempt(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket,
     action: str, body: str) -> ocqueue.Completion needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } fails { QueueRefusal } {
     if !queue_can_send(config, owner, t) { return .Rejected }
-    let .Some(reply) = queue_fetch(config, "/api/session/${t.session}/$action?directory=${queue_scope(config)}", .Some(body.clone())) else { return .Ambiguous }
+    let .Some(reply) = queue_fetch(config, "/api/session/${t.session}/$action?directory=${queue_scope(config)}", .Some(body.clone())) else { queue_blame(config, owner, t, "fetch failed"); return .Ambiguous }
     if reply.status < 200 || reply.status >= 300 {
+        let detail = octasks.clip(std.text.from_utf8_lossy(reply.body), 200)
+        queue_blame(config, owner, t, "OpenCode POST /api/session/${t.session}/$action failed with ${reply.status}${if detail.is_empty() { "" } else { ": $detail" }}")
         if reply.status >= 500 || reply.status == 408 { return .Ambiguous }
         if action == "prompt" && reply.status == 400 {
             let error = std.json.Value.parse_bytes(reply.body) ?? return .Rejected
@@ -1594,7 +1632,7 @@ priv fn queue_select(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
         let selected: Option<ocrouting.Model> = .None
         let stop = select_auto(config, mut router, t.session, prompt, mut selected, pages,{ => queue_can_send(config, owner, t) })
         if stop.is_some() { return false }
-    } else if compact || !queue_flag(selection, "keepSessionModel") {
+    } else if compact || !queue_flag(selection, "keepSessionModel") && !field_text(selection, "providerID").is_empty() {
         if !(queue_post(config, owner, t, "model", payload) is .Accepted) { return false }
         auto_noted(pages, t.session, false)
     }
@@ -1611,6 +1649,12 @@ priv fn queue_submit(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
     item: ocqueue.Item) -> ocqueue.Completion needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     if item.task.is_some() { return .TargetRefused }
     let raw = std.json.Value.parse(item.payload) ?? return .Rejected
+    if item.scheduled.is_some() {
+        if (try task_before_send(config, t.session, t.directory, raw)) is .Err(stop) {
+            queue_blame(config, owner, t, task_message(stop))
+            return if stop.status == 404 || stop.status == 409 || stop.status == 422 { .TargetRefused } else { .Rejected }
+        }
+    }
     let goal = queue_value(raw, "goal")
     // Nothing would continue the goal here. Keep it editable and never send it as a normal prompt.
     if goal.is_object() && queue_goal_scope(config).is_none() { return .Rejected }
@@ -1624,6 +1668,13 @@ priv fn queue_submit(config: Access, owner: std.sync.Shared<std.sync.Mutex<Queue
     if command.is_empty() {
         body.push("id", .Str(t.message_id.clone()))
         body.push("text", .Str(text.clone()))
+        if item.scheduled.is_some() {
+            let origin = queue_value(raw, "scheduledTask")
+            let task = std.json.object()
+            task.push("id", .Str(field_text(origin, "taskId")))
+            queue_string_as(mut task, origin, "taskName", "name")
+            body.push("metadata", octasks.fields([("source", .Str("openchamber-schedule")), ("schedule", task.finish())]))
+        }
         let mention = field_text(raw, "agentMention")
         if !mention.is_empty() {
             let agent = std.json.object()
@@ -1719,6 +1770,7 @@ priv fn queue_dispatch(config: Access, owner: std.sync.Shared<std.sync.Mutex<Que
     }
     let _ = owner.with_mutex { mut root => queue_in(mut root, config) { mut q =>
         q.dirty = !queue_store(config, q.queue)
+        queue_outcome(mut q, t.id, decision)
         q.prune()
         q.changed(t.session)
         q.arm(t.session, decision, queue_now())
@@ -1729,6 +1781,7 @@ priv fn queue_probe(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueO
     needs { ProjectFiles, std.sys.Process, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     defer { let _ = owner.with_mutex { mut root => queue_in(mut root, config) { mut q => q.running = false } } }
     let activity = queue_idle(config, p.session)
+    if activity is .Unknown { if !queue_probe_scheduled(config, owner, p) { return } }
     let ticket = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
         let claimed: Option<ocqueue.Ticket> = if queue_authorized(config) {
             q.claim(config, p, activity, queue_now())
@@ -1764,4 +1817,46 @@ priv fn queue_tick(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOw
             }
         } else { queue_probe(scoped, owner, pages,b) }
     } else if primary is .Some(a) { queue_probe(config, owner, pages,a) }
+}
+
+priv fn queue_drop_schedule(mut q: QueueOwner, config: Access, task: ocqueue.Task, now: u64) needs { std.sys.Fs, std.os.Libc } {
+    if !q.ready || !q.queue.holds_schedule(task) { return }
+    let changed = q.queue.cancel_schedule(task)
+    q.dirty = !queue_store(config, q.queue)
+    q.prune()
+    for session in changed {
+        q.changed(session)
+        if q.queue.ids(session).is_empty() { let _ = q.due.remove(session) } else { q.due.insert(session.clone(), now + 500) }
+    }
+}
+
+// Notes what became of scheduled messages. Called after every change of the queue.
+priv fn queue_scheduled(mut q: QueueOwner) {
+    let live: Map<str, ocqueue.Task> = Map.new()
+    for (id, task) in q.queue.schedules() { live.insert(id.clone(), task.clone()) }
+    for (id, task) in q.scheduled.entries() {
+        if live.contains(id) { continue }
+        let (status, cause) = q.outcomes.lookup(id) ?? ("cancelled", "")
+        q.task_results.push(TaskResult { project: task.project.clone(), id: task.id.clone(), item: id.clone(), status, cause })
+        let _ = q.outcomes.remove(id)
+        let _ = q.causes.remove(id)
+    }
+    q.scheduled = live
+}
+
+priv fn queue_blame(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket, cause: str) {
+    let _ = owner.with_mutex { mut root => queue_in(mut root, config) { mut q => if q.scheduled.contains(t.id) { q.causes.insert(t.id.clone(), cause.clone()) } } }
+}
+
+// The outcome of one attempt, before the queue is pruned.
+priv fn queue_outcome(mut q: QueueOwner, id: str, decision: ocqueue.Decision) {
+    let task = q.scheduled.lookup(id) ?? return
+    let cause = q.causes.lookup(id) ?? ""
+    match decision {
+        .Delivered | .Recovered => q.outcomes.insert(id.clone(), ("sent", "")),
+        .Dropped => q.outcomes.insert(id.clone(), ("failed", cause)),
+        .Cancelled => q.outcomes.insert(id.clone(), ("failed", "Scheduled task was cancelled")),
+        .Wait(_) => q.task_results.push(TaskResult { project: task.project.clone(), id: task.id.clone(), item: id.clone(), status: "queued", cause }),
+        _ => {},
+    }
 }

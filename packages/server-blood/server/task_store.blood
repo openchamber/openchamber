@@ -1,0 +1,410 @@
+namespace server
+
+// Scheduled tasks in `projects/<id>.json`, as projects/project-config.ts kept
+// them. Every change reads the file again under its lock, and fields this
+// server does not know stay as they are. A stop with status 0 is a plain
+// error that the route answers in its own words.
+
+priv struct TaskFile {
+    raw: std.json.Value
+    tasks: Vec<std.json.Value>
+    // The stored form of each task, by its ID.
+    stored: Map<str, std.json.Value>
+}
+
+priv struct TaskSaved {
+    task: std.json.Value
+    created: bool = false
+}
+
+priv struct TaskWrite {
+    from_user: bool = false
+    consumed: bool = false
+}
+
+priv fn task_fault(message: str) -> ServiceStop { ServiceStop { status: 0, message: message.clone() } }
+
+priv fn task_chats(config: Access) -> str { ocknowledge.project_id(chats_root(config)) }
+
+priv fn task_devices(_config: Access) -> octasks.Devices { octasks.Devices {} }
+
+priv fn task_name_fits(id: str) -> bool {
+    for c in id.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 46 || c == 95 || c == 58 || c == 45) { return false }
+    }
+    !id.is_empty()
+}
+
+priv fn task_path(config: Access, project: str) -> str fails { ServiceStop } {
+    if !task_name_fits(project) { fail task_fault("projectId contains unsupported characters") }
+    let stem = if project.len() <= 200 { project.clone() } else { "path_sha256_${std.enc.hex_32(std.crypto.sha256(project))}" }
+    "${config.profile.path}/projects/$stem.json"
+}
+
+priv fn own_pid() -> u64 { provide { ocsquad.Files } { ocsquad.Files.pid().to_u64() } }
+
+priv fn task_alive(pid: u64) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("/proc/$pid") ?? true }
+
+// Keeps everybody else, here or in another server, from changing the file
+// until `task_unlock`.
+priv fn task_lock(file: str)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let lock = "$file.lock"
+    std.sys.Fs.make_dir_all(std.path.parent(file) ?? "/") ?? fail task_fault("Failed to write project configuration")
+    let own = own_pid()
+    let until = std.sys.Clock.now() + 10000000000
+    loop {
+        if std.sys.Clock.now() >= until {
+            let parts = file.split("/")
+            fail task_fault("timeout acquiring project config lock for ${parts[parts.len() - 1]}")
+        }
+        let opened = try std.os.open(lock, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o666)
+        if opened is .Ok(fd) {
+            let wrote = try std.os.write_all(fd, "{\"pid\":$own,\"at\":${machine_time()}}")
+            std.os.close_quiet(move fd)
+            if wrote.is_err() {
+                std.sys.Fs.remove(lock) ?? ()
+                fail task_fault("Failed to write project configuration")
+            }
+            break
+        }
+        if (std.sys.Fs.exists(lock) ?? false) {
+            let doc = std.json.Value.parse(std.sys.Fs.read_text(lock) ?? "") ?? .Null
+            if doc.is_null() {
+                // Somebody is writing it right now, or died while doing so.
+                if (try std.sys.Fs.lstat(lock)) is .Ok(st) && std.sys.Clock.wall().ns - st.mtime.ns > 60000000000 { std.sys.Fs.remove(lock) ?? () }
+            } else {
+                let pid = queue_value(doc, "pid").as_u64() ?? 0
+                let at = queue_value(doc, "at").as_u64() ?? machine_time()
+                if pid == 0 || !task_alive(pid) || at + 60000 < machine_time() {
+                    std.sys.Fs.remove(lock) ?? ()
+                    continue
+                }
+            }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+    }
+}
+
+priv fn task_unlock(file: str) needs { std.sys.Fs, std.os.Libc } {
+    let lock = "$file.lock"
+    let doc = std.json.Value.parse(std.sys.Fs.read_text(lock) ?? "") ?? .Null
+    if queue_value(doc, "pid").as_u64() == .Some(own_pid()) { std.sys.Fs.remove(lock) ?? () }
+}
+
+// The JSON object in a file, nothing when there is no file. Another value
+// counts as an empty object, as web took it.
+priv fn task_document(file: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { ServiceStop } {
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .None }
+            fail task_fault("Failed to read project configuration")
+        },
+        std.Malformed { .. } => "",
+    }
+    let doc = std.json.Value.parse(text) ?? fail task_fault(ocquota.json_fault(text))
+    .Some(if doc.is_object() { doc } else { std.json.object().finish() })
+}
+
+priv fn task_raw(config: Access, project: str) -> std.json.Value needs { std.sys.Fs } fails { ServiceStop } {
+    if task_document(task_path(config, project)?)? is .Some(doc) { return doc }
+    if project.len() > 200 && project.len() <= 250 {
+        if task_document("${config.profile.path}/projects/$project.json")? is .Some(doc) { return doc }
+    }
+    std.json.object().finish()
+}
+
+priv fn task_rules(id: str, touch: bool) -> octasks.Rules needs { std.sys.Fs, std.sys.Clock } {
+    octasks.Rules { zone: managed_clock_zone(), now: machine_time(), id: id.clone(), touch }
+}
+
+priv fn task_load(config: Access, project: str) -> TaskFile needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let out = TaskFile { raw: task_raw(config, project)?, tasks: [], stored: Map.new() }
+    for row in octasks.rows(queue_value(out.raw, "scheduledTasks")) {
+        let fresh = if octasks.text(row, "id").is_empty() { memory_uuid() } else { "" }
+        if (try octasks.normalize(row, .Null, task_rules(fresh, false))) is .Ok(task) {
+            out.stored.insert(octasks.text(task, "id"), row.clone())
+            out.tasks.push(task)
+        }
+    }
+    out
+}
+
+priv fn task_list(config: Access, project: str) -> Vec<std.json.Value> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    task_load(config, project)?.tasks
+}
+
+priv fn task_find(tasks: Vec<std.json.Value>, id: str) -> std.json.Value {
+    for task in tasks { if octasks.text(task, "id") == id { return task.clone() } }
+    .Null
+}
+
+priv fn task_write_raw(config: Access, project: str, doc: std.json.Value) needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    let text = std.json.format_pretty(doc.encode()) ?? fail task_fault("Failed to write project configuration")
+    if !occonfig.write_atomic(task_path(config, project)?, text, false) { fail task_fault("Failed to write project configuration") }
+    if project.len() > 200 { std.sys.Fs.remove("${config.profile.path}/projects/$project.json") ?? () }
+}
+
+// A task keeps its stored form unless it is one of `replaced`. `state` names
+// the task whose state alone is new.
+priv fn task_write(config: Access, project: str, file: TaskFile, tasks: Vec<std.json.Value>, replaced: Vec<str>, state: str = "", consumed: bool = false)
+    needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    let rows: Vec<std.json.Value> = []
+    for task in tasks {
+        let id = octasks.text(task, "id")
+        let old = file.stored.lookup(id) ?? std.json.Value.Null
+        if replaced.contains(id) || !old.is_object() { rows.push(task.clone()); continue }
+        if id == state {
+            if consumed {
+                octasks.set(mut old, "enabled", .Bool(false))
+                for key in ["runsOn", "syncEnabled", "takenOver"] { octasks.set(mut old, key, octasks.get(task, key)) }
+            }
+            octasks.set(mut old, "state", octasks.get(task, "state"))
+        }
+        rows.push(old)
+    }
+    let doc = task_raw(config, project)?
+    octasks.set(mut doc, "version", .from_u64(1))
+    octasks.set(mut doc, "scheduledTasks", octasks.list(rows))
+    task_write_raw(config, project, doc)?
+}
+
+// Deletions of tasks that an account may know about, for its next sync.
+
+priv fn task_gone_file(config: Access) -> str { "${config.profile.path}/projects/.account-sync/deleted-tasks.json" }
+
+priv fn task_gone_change(config: Access, change: std.json.Value -> std.json.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let file = task_gone_file(config)
+    let held = file
+    task_lock(held)?
+    defer { task_unlock(held) }
+    let old = task_document(file)? ?? octasks.fields([("version", .from_u64(1)), ("deleted", octasks.list([])), ("pending", octasks.list([])), ("checkedProjects", octasks.list([]))])
+    let next = change(old)
+    if next.is_null() { return () }
+    let text = std.json.format_pretty(next.encode()) ?? return ()
+    if !occonfig.write_atomic(file, text, false) { fail task_fault("Failed to write project configuration") }
+}
+
+// Drops the last two columns that match, which are the scope and the task.
+priv fn task_gone_without(rows: std.json.Value, scope: str, ids: Vec<str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for row in octasks.rows(rows) {
+        let n = row.len()
+        let own = n >= 2 && (row.at(n - 2) ?? .Null) == .Str(scope.clone()) && ids.contains((row.at(n - 1) ?? .Null).as_str() ?? "")
+        if !own { out.push(row.clone()) }
+    }
+    out
+}
+
+priv fn task_gone_row(cells: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for cell in cells { out.push(.Str(cell.clone())) }
+    octasks.list(out)
+}
+
+// Called before the tasks are saved, with `task_gone_end` afterwards.
+priv fn task_gone_begin(config: Access, project: str, ids: Vec<str>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    if ids.is_empty() { return }
+    task_gone_change(config, { doc =>
+        let next = doc.clone()
+        let pending = task_gone_without(octasks.get(doc, "pending"), project, ids)
+        for id in ids { pending.push(task_gone_row([project.clone(), project.clone(), id.clone()])) }
+        octasks.set(mut next, "deleted", octasks.list(task_gone_without(octasks.get(doc, "deleted"), project, ids)))
+        octasks.set(mut next, "pending", octasks.list(pending))
+        next
+    })?
+}
+
+priv fn task_gone_end(config: Access, project: str, ids: Vec<str>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if ids.is_empty() { return }
+    let _ = try task_gone_change(config, { doc =>
+        let next = doc.clone()
+        let deleted = task_gone_without(octasks.get(doc, "deleted"), project, ids)
+        for id in ids { deleted.push(task_gone_row([project.clone(), id.clone()])) }
+        octasks.set(mut next, "deleted", octasks.list(deleted))
+        octasks.set(mut next, "pending", octasks.list(task_gone_without(octasks.get(doc, "pending"), project, ids)))
+        next
+    })
+}
+
+// A task saved again is no longer deleted.
+priv fn task_forget_gone(config: Access, project: str, id: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !(std.sys.Fs.exists(task_gone_file(config)) ?? false) { return }
+    let _ = try task_gone_change(config, { doc =>
+        let deleted = task_gone_without(octasks.get(doc, "deleted"), project, [id.clone()])
+        let pending = task_gone_without(octasks.get(doc, "pending"), project, [id.clone()])
+        if deleted.len() == octasks.get(doc, "deleted").len() && pending.len() == octasks.get(doc, "pending").len() { return .Null }
+        let next = doc.clone()
+        octasks.set(mut next, "deleted", octasks.list(deleted))
+        octasks.set(mut next, "pending", octasks.list(pending))
+        next
+    })
+}
+
+priv fn task_invalid(reason: octasks.Invalid) -> ServiceStop { task_fault(reason.message) }
+
+/// Creates or replaces a task. `guard` sees the stored task, or null, right
+/// before the write and may refuse it.
+priv fn task_upsert(config: Access, project: str, given: std.json.Value, how: TaskWrite, guard: std.json.Value -> Option<ServiceStop>) -> TaskSaved
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let held = task_path(config, project)?
+    task_lock(held)?
+    defer { task_unlock(held) }
+    let file = task_load(config, project)?
+    let old = task_find(file.tasks, octasks.text(given, "id"))
+    if octasks.text(given, "id").is_empty() { old = .Null }
+    let input = given.clone()
+    octasks.set(mut input, "loopFile", octasks.get(old, "loopFile"))
+    octasks.within_limits(input) catch { octasks.Invalid { message } => fail task_fault(message) }
+    let task = octasks.normalize(input, old, task_rules(memory_uuid(), true)) catch { octasks.Invalid { message } => fail task_fault(message) }
+    if guard(old) is .Some(stop) { fail stop.clone() }
+    octasks.set(mut task, "state", octasks.keep_state(task, old, how.consumed))
+    let devices = task_devices(config)
+    devices.assign(mut task, old, false, how.consumed)
+    let id = octasks.text(task, "id")
+    let next: Vec<std.json.Value> = []
+    for row in file.tasks { next.push(if !old.is_null() && octasks.text(row, "id") == id { task.clone() } else { row.clone() }) }
+    if old.is_null() { next.push(task.clone()) }
+    task_write(config, project, file, next, [id.clone()])?
+    if octasks.text(task, "loopFile").is_empty() { task_forget_gone(config, project, id) }
+    TaskSaved { task, created: old.is_null() }
+}
+
+priv fn task_delete(config: Access, project: str, id: str, guard: std.json.Value -> Option<ServiceStop>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let held = task_path(config, project)?
+    task_lock(held)?
+    defer { task_unlock(held) }
+    let file = task_load(config, project)?
+    let old = task_find(file.tasks, id)
+    if guard(old) is .Some(stop) { fail stop.clone() }
+    if old.is_null() { return false }
+    let next: Vec<std.json.Value> = []
+    for row in file.tasks { if octasks.text(row, "id") != id { next.push(row.clone()) } }
+    let gone: Vec<str> = if octasks.text(old, "loopFile").is_empty() && task_devices(config).synced(old) { [id.clone()] } else { [] }
+    task_gone_begin(config, project, gone)?
+    task_write(config, project, file, next, [])?
+    task_gone_end(config, project, gone)
+    true
+}
+
+/// Changes the state of a task if `may` still holds. `patch` and `consume`
+/// see the stored task. The answer is the task after it, or null when it is
+/// gone, and whether anything was written.
+priv fn task_update(config: Access, project: str, id: str, may: std.json.Value -> bool, patch: std.json.Value -> std.json.Value,
+    consume: std.json.Value -> bool = { _task: std.json.Value => false }) -> (std.json.Value, bool)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let held = task_path(config, project)?
+    task_lock(held)?
+    defer { task_unlock(held) }
+    let file = task_load(config, project)?
+    let old = task_find(file.tasks, id)
+    if old.is_null() { return (std.json.Value.Null, false) }
+    if !may(old) { return (old, false) }
+    let used = octasks.yes(old, "enabled") && octasks.kind(old) == "once" && consume(old)
+    let state = octasks.patch(octasks.get(old, "state"), patch(old))
+    octasks.set(mut state, "updatedAt", .from_u64(machine_time()))
+    if used { octasks.set(mut state, "nextRunAt", .Null) }
+    let task = old.clone()
+    octasks.set(mut task, "state", octasks.state(state, octasks.get(old, "state"), machine_time()))
+    if used {
+        octasks.set(mut task, "enabled", .Bool(false))
+        task_devices(config).assign(mut task, old, true, false)
+    }
+    let next: Vec<std.json.Value> = []
+    for row in file.tasks { next.push(if octasks.text(row, "id") == id { task.clone() } else { row.clone() }) }
+    task_write(config, project, file, next, [], id, used)?
+    (task, true)
+}
+
+priv fn task_any(_task: std.json.Value) -> bool { true }
+
+/// Makes the tasks follow the loop files found for the project.
+priv fn task_reconcile(config: Access, project: str, loops: Vec<octasks.LoopEntry>) -> Vec<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let held = task_path(config, project)?
+    task_lock(held)?
+    defer { task_unlock(held) }
+    let file = task_load(config, project)?
+    let ids: Vec<str> = []
+    for _ in 0..loops.len() { ids.push(memory_uuid()) }
+    let devices = task_devices(config)
+    let result = octasks.adopt(file.tasks, loops, octasks.get(file.raw, "loopApprovals"), devices, managed_clock_zone(), machine_time(), ids)
+    let gone: Vec<str> = []
+    for task in file.tasks {
+        if !octasks.text(task, "loopFile").is_empty() || !devices.synced(task) { continue }
+        let now = task_find(result.tasks, octasks.text(task, "id"))
+        if now.is_null() || !octasks.text(now, "loopFile").is_empty() { gone.push(octasks.text(task, "id")) }
+    }
+    task_gone_begin(config, project, gone)?
+    task_write(config, project, file, result.tasks, result.replaced)?
+    task_gone_end(config, project, gone)
+    let out: Vec<std.json.Value> = []
+    for task in result.tasks {
+        let row = task.clone()
+        if result.held.lookup(octasks.text(task, "loopFile")) is .Some(why) { octasks.set(mut row, "loopApproval", .Str(why)) }
+        out.push(row)
+    }
+    out
+}
+
+priv fn task_approve_loop(config: Access, project: str, path: str, fingerprint: str)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let held = task_path(config, project)?
+    task_lock(held)?
+    defer { task_unlock(held) }
+    let doc = task_raw(config, project)?
+    let approvals = octasks.get(doc, "loopApprovals")
+    if !approvals.is_object() { approvals = std.json.object().finish() }
+    octasks.set(mut approvals, path, if fingerprint.is_empty() { .Null } else { .Str(fingerprint.clone()) })
+    octasks.set(mut doc, "version", .from_u64(1))
+    octasks.set(mut doc, "loopApprovals", approvals)
+    task_write_raw(config, project, doc)?
+}
+
+// Worktrees of finished runs that still have to be removed.
+
+priv fn task_cleanup_fits(row: std.json.Value) -> bool {
+    for key in ["projectDirectory", "worktreeDirectory"] { if !(octasks.get(row, key).as_str() ?? "").starts_with("/") { return false } }
+    for key in ["projectID", "directoryIdentity", "sessionID"] { if (octasks.get(row, key).as_str() ?? "").is_empty() { return false } }
+    let phase = octasks.get(row, "phase").as_str() ?? ""
+    task_name_fits(octasks.get(row, "projectID").as_str() ?? "") && (phase == "waiting" || phase == "removing") &&
+        row.get_view("branch").is_some() && octasks.get(row, "startedAt").as_f64().is_some() && octasks.get(row, "ownerPID").as_u64().is_some()
+}
+
+priv fn task_cleanups(config: Access) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    let out: Vec<std.json.Value> = []
+    let folder = "${config.profile.path}/projects"
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        if !entry.name.ends_with(".json") { continue }
+        let doc = (task_document("$folder/${entry.name}") catch { ServiceStop { .. } => .None }) ?? continue
+        for row in octasks.rows(octasks.get(doc, "scheduledWorktreeCleanups")) {
+            if !task_cleanup_fits(row) { continue }
+            let own = task_path(config, octasks.text(row, "projectID")) catch { ServiceStop { .. } => "" }
+            if own == "$folder/${entry.name}" { out.push(row.clone()) }
+        }
+    }
+    out
+}
+
+/// Replaces the record of one session. Null removes it. `decide` may also
+/// answer with a text, which leaves the file alone. True when it was written.
+priv fn task_cleanup_change(config: Access, project: str, session: str, decide: std.json.Value -> std.json.Value) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let held = task_path(config, project)?
+    task_lock(held)?
+    defer { task_unlock(held) }
+    let doc = task_raw(config, project)?
+    let rows: Vec<std.json.Value> = []
+    let old = std.json.Value.Null
+    for row in octasks.rows(octasks.get(doc, "scheduledWorktreeCleanups")) {
+        if octasks.get(row, "sessionID") == .Str(session.clone()) { old = row.clone() } else { rows.push(row.clone()) }
+    }
+    let next = decide(old)
+    if next.is_str() { return false }
+    if !next.is_null() { rows.push(next) }
+    octasks.set(mut doc, "scheduledWorktreeCleanups", if rows.is_empty() { .Null } else { octasks.list(rows) })
+    task_write_raw(config, project, doc)?
+    true
+}

@@ -52,11 +52,7 @@ priv fn queue_tidy(profile: str) needs { std.sys.Fs, std.sys.Clock } {
 priv fn queue_usable(row: std.json.Value) -> bool {
     let id = field_text(row, "id")
     if id.trim().is_empty() { return false }
-    let task: Option<ocqueue.Task> = .None
-    if row.get_view("scheduledTask") is .Some(origin) {
-        task = .Some(ocqueue.Task { project: field_text(origin, "projectId"), id: field_text(origin, "taskId") })
-    }
-    (try queue_item(row, id, durable_number(row, "createdAt"), queue_value(row, "clientKey").as_str(), false, task)).is_ok()
+    (try queue_item(row, id, durable_number(row, "createdAt"), queue_value(row, "clientKey").as_str(), false, .None, !queue_value(row, "scheduledTask").is_null())).is_ok()
 }
 
 priv fn queue_digest(doc: std.json.Value) -> str {
@@ -183,11 +179,8 @@ priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value) -
             let key = queue_value(row, "clientKey").as_str()
             let compact = field_text(row, "action") == "compact"
             if id.is_empty() || (!compact && row.get_view("action").is_some()) || row.get_view("promptId").is_some() { return .None }
-            let task: Option<ocqueue.Task> = .None
-            if row.get_view("scheduledTask") is .Some(origin) {
-                task = .Some(ocqueue.Task { project: field_text(origin, "projectId"), id: field_text(origin, "taskId") })
-            }
-            let payload = queue_item(row, id, created, key, false, task) ?? return .None
+            let scheduled = queue_origin(row)
+            let payload = queue_item(row, id, created, key, false, .None, scheduled.is_some()) ?? return .None
             // Only compact persists a Core ID before posting. Never use a
             // newly assigned identity as evidence about a web send.
             let action = field_text(row, "actionId")
@@ -195,10 +188,10 @@ priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value) -
             if row.get_view("actionId").is_some() && !reserved { return .None }
             let digest = std.enc.hex_32(std.crypto.sha256("${keys[i]}:$id"))
             queue.import_shared(keys[i], root, ocqueue.Item {
-                id, created_ms: created, client_key: key, manual: !compact && task.is_some(), compact, task,
+                id, created_ms: created, client_key: key, compact, scheduled,
                 command: !compact && field_text(payload, "text").starts_with("/"),
                 message_id: if reserved { action } else { "msg_$digest" },
-                payload: if task.is_some() || compact { std.json.encode(row) } else { std.json.encode(payload) }
+                payload: if compact { std.json.encode(row) } else { std.json.encode(payload) }
             }, reserved) ?? return .None
             changed = true
         }

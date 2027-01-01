@@ -25,6 +25,9 @@ pub struct Item {
     pub payload: str
     pub client_key: Option<str> = .None
     pub task: Option<Task> = .None
+    // The scheduled task an ordinary message came from. It is delivered like
+    // any other, but nobody can take it back into the composer.
+    pub scheduled: Option<Task> = .None
     pub compact: bool = false
     pub command: bool = false
     // Older senders recorded no upstream ID. A user can still take the
@@ -153,6 +156,11 @@ priv fn matches_task(item: Item, task: Task) -> bool {
     return t.project == task.project && t.id == task.id
 }
 
+priv fn from_schedule(item: Item, task: Task) -> bool {
+    let .Some(t) = item.scheduled else { return false }
+    return t.project == task.project && t.id == task.id
+}
+
 priv fn index(q: Queue, session: str) -> Option<u64> {
     for i in 0..q.state.sessions.len() {
         if q.state.sessions[i].id == session { return .Some(i) }
@@ -191,7 +199,7 @@ priv fn remove_row(mut rows: Vec<Row>, id: str) {
 
 priv fn keep_locked(mut rows: Vec<Row>, active: Option<str>, keep_actions: bool) {
     rows.retain { row =>
-        keep_actions && (row.item.compact || row.item.task.is_some()) || active == .Some(row.item.id.clone())
+        keep_actions && (row.item.compact || row.item.task.is_some() || row.item.scheduled.is_some()) || active == .Some(row.item.id.clone())
     }
 }
 
@@ -220,6 +228,7 @@ priv fn existing(q: Queue, session: str, item: Item) -> Option<str> fails { Erro
                 if item.client_key.is_some() && row.item.client_key == item.client_key { return .Some(row.item.id.clone()) }
                 if row.item.id == item.id || row.item.message_id == item.message_id { fail .Conflict }
             }
+            if item.scheduled is .Some(task) { if from_schedule(row.item, task) { fail .Conflict } }
             if item.task is .Some(task) {
                 // A rollback can enqueue another occurrence while the old
                 // one is private. Both are inert. Still refuse a live run.
@@ -301,7 +310,7 @@ pub fn Queue.enqueue(mut q: Queue, session: str, directory: str, move item: Item
     let at = index(q, session)
     if at is .Some(i) {
         if q.state.sessions[i].rows.len() == 20 {
-            if item.task.is_some() { fail .Conflict }
+            if item.task.is_some() || item.scheduled.is_some() { fail .Conflict }
             let first = q.state.sessions[i].rows[0].item.id.clone()
             let j: u64 = if locked(q, session, first) { 1 } else { 0 }
             if q.state.sessions[i].rows[j].item.manual || q.state.sessions[i].rows[j].uncertain { fail .Conflict }
@@ -311,7 +320,7 @@ pub fn Queue.enqueue(mut q: Queue, session: str, directory: str, move item: Item
         q.state.sessions[i].directory = directory.trim()
     } else {
         if q.state.sessions.len() == 50 {
-            if item.task.is_some() { fail .Conflict }
+            if item.task.is_some() || item.scheduled.is_some() { fail .Conflict }
             evict(mut q)?
         }
         q.state.sessions.push(Session { id: session.clone(), directory: directory.trim(), rows: [] })
@@ -377,6 +386,29 @@ pub fn Queue.cancel(mut q: Queue, session: str, key: str) fails { Error } {
     if q.cancelled.contains(handle) { return }
     if q.cancelled.len() == 500 { q.cancelled = q.cancelled.slice(1, 500) }
     q.cancelled.push(move handle)
+}
+
+/// Takes the messages of a scheduled task out. One that is being sent is only
+/// marked. The answer names the chats that changed.
+pub fn Queue.cancel_schedule(mut q: Queue, task: Task) -> Vec<str> {
+    let found: Vec<(str, str)> = []
+    for s in q.state.sessions { for row in s.rows { if from_schedule(row.item, task) { found.push((s.id.clone(), row.item.id.clone())) } } }
+    let out: Vec<str> = []
+    for (session, id) in found {
+        let i = index(q, session) ?? continue
+        let j = locate(q.state.sessions[i], id) ?? continue
+        if locked(q, session, id) {
+            q.state.sessions[i].rows[j].cancelled = true
+            q.state.revision += 1
+        } else { discard(mut q, i, j) }
+        out.push(session.clone())
+    }
+    out
+}
+
+pub fn Queue.holds_schedule(q: Queue, task: Task) -> bool {
+    for s in q.state.sessions { for row in s.rows { if from_schedule(row.item, task) { return true } } }
+    false
 }
 
 pub fn Queue.cancel_task(mut q: Queue, task: Task) {
@@ -487,7 +519,7 @@ pub fn Queue.take(mut q: Queue, session: str, id: str) -> Item fails { Error } {
     let .Some(i) = index(q, session) else { fail .Missing }
     let .Some(j) = locate(q.state.sessions[i], id) else { fail .Missing }
     if locked(q, session, id) || q.state.sessions[i].rows[j].item.compact
-        || q.state.sessions[i].rows[j].item.task.is_some() { fail .Conflict }
+        || q.state.sessions[i].rows[j].item.task.is_some() || q.state.sessions[i].rows[j].item.scheduled.is_some() { fail .Conflict }
     let item = q.state.sessions[i].rows[j].item.clone()
     discard(mut q, i, j)
     return item
@@ -498,7 +530,7 @@ pub fn Queue.take_all(mut q: Queue, session: str) -> Vec<Item> fails { Error } {
     let .Some(i) = index(q, session) else { return [] }
     let taken: Vec<Item> = []
     for row in q.state.sessions[i].rows {
-        if !row.item.compact && row.item.task.is_none() && !locked(q, session, row.item.id) {
+        if !row.item.compact && row.item.task.is_none() && row.item.scheduled.is_none() && !locked(q, session, row.item.id) {
             taken.push(row.item.clone())
         }
     }
@@ -532,4 +564,11 @@ pub fn Queue.delete_session(mut q: Queue, session: str) fails { Error } {
     let _ = q.flights.remove(session)
     let _ = q.aborts.remove(session)
     q.clear(session)?
+}
+
+/// Messages of scheduled tasks, by the message's ID.
+pub fn Queue.schedules(q: Queue) -> Vec<(str, Task)> {
+    let out: Vec<(str, Task)> = []
+    for s in q.state.sessions { for row in s.rows { if row.item.scheduled is .Some(task) { out.push((row.item.id.clone(), task.clone())) } } }
+    out
 }

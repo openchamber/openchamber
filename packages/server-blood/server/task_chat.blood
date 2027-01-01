@@ -1,0 +1,420 @@
+namespace server
+
+// Scheduled tasks that write into a chat that already exists, as
+// scheduled-tasks/existing-session.ts did. The prompt goes through the message
+// queue, and the queue tells what became of it.
+
+priv struct TaskTarget {
+    folder: str = ""
+    archived: bool = false
+    row: std.json.Value = .Null
+}
+
+// What a run puts on record when it claims the due moment of a one-time task.
+priv struct TaskClaim {
+    retry: std.json.Value = .Null
+    next: Option<u64> = .None
+}
+
+priv fn task_refused(status: u16, message: str) -> ServiceStop { ServiceStop { status, message: message.clone() } }
+
+priv fn task_under(root: str, folder: str) -> bool { folder == root || folder.starts_with("$root/") }
+
+/// Whether a folder belongs to the project: itself, a folder of it or one of its worktrees.
+priv fn task_owns(config: Access, project: str, path: str, folder: str) -> bool needs { std.sys.Fs } {
+    if folder.is_empty() { return false }
+    let plain = std.path.normalize(folder)
+    if project == task_chats(config) { return task_under(chats_root(config), plain) || task_under(tree_real(chats_root(config)), plain) }
+    if path.is_empty() { return false }
+    let home = std.path.normalize(path)
+    if plain == home { return true }
+    let common = tree_common(plain) ?? return false
+    let root = std.path.parent(common) ?? return false
+    root == home || root == tree_real(home)
+}
+
+priv fn task_target(config: Access, project: str, session: str, archived_too: bool) -> TaskTarget
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    if session.len() < 4 || session.len() > 128 || !safe_id(session) { fail task_refused(400, "targetSessionId is invalid") }
+    let held = archive_kept(config, session) is .Some(at) && !at.is_null()
+    if held && !archived_too { fail task_refused(409, "Scheduled target is archived") }
+    let row = service_session(config, session) catch {
+        ServiceStop { status, message, code, .. } => {
+            if code == "SessionNotFoundError" || code == "NotFoundError" { fail task_refused(404, "Scheduled target not found") }
+            fail ServiceStop { status: 0, message, code }
+        },
+    }
+    let id = field_text(row, "id")
+    if id.is_empty() { fail task_refused(404, "Scheduled target not found") }
+    if id != session { fail task_refused(409, "Scheduled target identity mismatch") }
+    let archived = held || (octasks.get(octasks.get(row, "time"), "archived").as_f64() ?? 0.0) > 0.0
+    if archived && !archived_too { fail task_refused(409, "Scheduled target is archived") }
+    let folder = field_text(queue_value(row, "location"), "directory")
+    if folder.is_empty() { fail task_refused(409, "Scheduled target has no directory") }
+    let path = ""
+    for (other, place) in saved_projects(config) {
+        if other == project { path = place.clone(); continue }
+        if std.path.normalize(place) == std.path.normalize(folder) { fail task_refused(409, "Scheduled target belongs to another project") }
+    }
+    if !task_owns(config, project, path, folder) { fail task_refused(409, "Scheduled target is outside the task project") }
+    if !task_trusts(config, folder) { fail task_refused(403, "Trust the scheduled session folder on this machine") }
+    TaskTarget { folder, archived, row }
+}
+
+/// The chats of this list that a task of the project may write into.
+priv fn task_eligible(config: Access, project: str, candidates: Vec<std.json.Value>) -> Vec<std.json.Value> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let scopes = saved_projects(config)
+    let path = ""
+    for (id, place) in scopes { if id == project { path = place.clone() } }
+    let known: Map<str, bool> = Map.new()
+    let out: Vec<std.json.Value> = []
+    for item in candidates {
+        let session = octasks.text(item, "sessionId")
+        let folder = octasks.text(item, "directory")
+        if session.is_empty() || folder.is_empty() { continue }
+        if archive_kept(config, session) is .Some(at) && !at.is_null() { continue }
+        let plain = std.path.normalize(folder)
+        if !known.contains(plain) {
+            let foreign = false
+            for (id, place) in scopes { if id != project && std.path.normalize(place) == plain { foreign = true } }
+            known.insert(plain.clone(), !foreign && task_owns(config, project, path, folder))
+        }
+        if known.lookup(plain) == .Some(true) { out.push(octasks.fields([("sessionId", .Str(session)), ("directory", .Str(folder))])) }
+    }
+    out
+}
+
+priv fn task_parent_active(config: Access, row: std.json.Value) needs { http.Client, std.sys.Fs, std.sys.Clock } fails { ServiceStop } {
+    let parent = shell_parent(row)
+    if parent.is_empty() { return }
+    let found = service_session(config, parent) catch { ServiceStop { .. } => .Null }
+    let held = archive_kept(config, parent) is .Some(at) && !at.is_null()
+    if field_text(found, "id") != parent { fail task_refused(409, "Parent session is missing or could not be read; child session remains archived") }
+    if held || (octasks.get(octasks.get(found, "time"), "archived").as_f64() ?? 0.0) > 0.0 {
+        fail task_refused(409, "Parent session is archived; child session remains archived")
+    }
+}
+
+// The message.
+
+priv fn task_enqueue(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str, folder: str, item: std.json.Value)
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let now = queue_now()
+    let nonce = "${std.sys.Clock.wall().ns}${std.sys.Clock.now()}"
+    let id = "queued-$now-$nonce"
+    let raw = queue_item(item, id, now, .None, false, .None, true) catch { QueueInput.Invalid(message) => fail task_fault(message) }
+    let origin = queue_origin(raw) ?? fail task_fault("invalid scheduledTask provenance")
+    let launch = queue_launch(config)
+    let answer: Option<http.Response> = queue.with_mutex { mut root =>
+        if root.stopped { return .None }
+        if root.queue.holds_schedule(origin) { return .Some(problem(409, "task is already queued")) }
+        for child in root.projects { if child.queue.holds_schedule(origin) { return .Some(problem(409, "task is already queued")) } }
+        let scoped = if folder == launch.root { queue_project(launch) } else { queue_scoped(launch, folder) }
+        if folder != launch.root && (!queue_authorized(scoped) || !queue_open(mut root, scoped)) { return .None }
+        if !queue_move(mut root, launch, session, folder) { return .Some(problem(409, "message is being sent")) }
+        let op = QueueAction.Add(ocqueue.Item { id: id.clone(), message_id: "msg_${nonce}z", created_ms: now, scheduled: .Some(origin.clone()),
+            command: field_text(raw, "text").starts_with("/"), payload: std.json.encode(raw) })
+        queue_in(mut root, scoped) { mut q => queue_change_apply(mut q, scoped, session, op, now) }
+    }
+    let reply = answer ?? fail task_refused(503, "Message queue unavailable")
+    if reply.status != 200 { fail task_refused(reply.status, field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "error")) }
+}
+
+/// Takes the waiting prompt of a task out of every queue and stops a run on its way there.
+priv fn task_cancel_queued(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, id: str)
+    needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let key = task_key(project, id)
+    let task = ocqueue.Task { project: project.clone(), id: id.clone() }
+    let launch = queue_launch(config)
+    let now = queue_now()
+    queue.with_mutex { mut root =>
+        if root.tasks.admissions.contains(key) { root.tasks.admissions.insert(key, true) }
+        queue_drop_schedule(mut root, queue_project(launch), task, now)
+        for child in mut root.projects { queue_drop_schedule(mut child, queue_scoped(launch, child.root), task, now) }
+    }
+}
+
+/// Writes down what the queue told about scheduled prompts.
+priv fn task_settle_results(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let results = queue.with_mutex { mut root =>
+        let out = std.mem.take(mut root.task_results)
+        let live: Set<str> = Set.new()
+        for (id, _) in root.scheduled.entries() { live.insert(id.clone()) }
+        for child in mut root.projects {
+            for result in std.mem.take(mut child.task_results) { out.push(result.clone()) }
+            for (id, _) in child.scheduled.entries() { live.insert(id.clone()) }
+        }
+        // A chat that moved to another folder took its messages along.
+        out.retain { result => result.status == "queued" || !live.contains(result.item) }
+        out
+    }
+    for result in results { task_settle(config, queue, result) }
+}
+
+priv fn task_settle(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, result: TaskResult)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let cause = if result.status == "queued" && !result.cause.is_empty() { octasks.retry_note(result.cause) } else { result.cause.clone() }
+    let pairs: Vec<(str, std.json.Value)> = [("lastStatus", .Str(result.status.clone())), ("lastError", task_nullable(cause))]
+    if result.status == "failed" || result.status == "cancelled" { pairs.push(("lastCheckDigest", .Null)) }
+    let patch = octasks.fields(pairs)
+    let (task, _) = task_update(config, result.project, result.id, { _old => true }, { _old => patch.clone() }) catch { ServiceStop { .. } => return }
+    task_event(queue, result.project, result.id, result.status, machine_time(), octasks.text(octasks.get(task, "state"), "lastSessionId"))
+    if !octasks.yes(task, "enabled") || octasks.kind(task) != "once" || result.status == "queued" { return }
+    let due = octasks.next_run(task, 0)
+    if due.is_some() && octasks.stated(task, "lastScheduledFor") == due { let _ = task_consume(config, queue, result.project, task) }
+}
+
+priv fn task_still_sends(config: Access, origin: ocqueue.Task, session: str, scheduled: bool)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let task = task_find(task_list(config, origin.project)?, origin.id)
+    if task.is_null() || octasks.text(task, "targetSessionId") != session { fail task_refused(409, "Scheduled task target changed or was removed") }
+    if scheduled && !octasks.yes(task, "enabled") { fail task_refused(409, "Scheduled task is paused") }
+}
+
+/// The task, its chat and its agent once more, right before the prompt goes out.
+priv fn task_before_send(config: Access, session: str, folder: str, raw: std.json.Value)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let origin = queue_origin(raw) ?? return
+    let scheduled = queue_flag(queue_value(raw, "scheduledTask"), "scheduled")
+    task_still_sends(config, origin, session, scheduled)?
+    if task_target(config, origin.project, session, false)?.folder != folder { fail task_refused(409, "Scheduled target moved") }
+    let choice = queue_value(raw, "sendConfig")
+    let auto = service_auto(ServiceModel { provider: field_text(choice, "providerID"), id: field_text(choice, "modelID") })
+    if !field_text(choice, "agent").is_empty() && !auto {
+        let checked = try task_agent_ready(service_scope(config, folder), field_text(choice, "agent"))
+        if task_target(config, origin.project, session, false)?.folder != folder { fail task_refused(409, "Scheduled target moved") }
+        if checked is .Err(stop) { fail stop.clone() }
+    }
+    task_still_sends(config, origin, session, scheduled)?
+}
+
+// Runs.
+
+priv fn task_record(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, id: str, status: str, cause: str, ran: u64, forget: bool) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let pairs: Vec<(str, std.json.Value)> = [("lastStatus", .Str(status.clone())), ("lastError", task_nullable(cause))]
+    if ran > 0 { pairs.push(("lastRunAt", .from_u64(ran))) }
+    if forget { pairs.push(("lastCheckDigest", .Null)) }
+    let patch = octasks.fields(pairs)
+    let (task, _) = task_update(config, project, id, { _old => true }, { _old => patch.clone() })?
+    task_event(queue, project, id, status, machine_time(), octasks.text(octasks.get(task, "state"), "lastSessionId"))
+    task
+}
+
+// The task a run began with. It goes on only while the task still fits.
+priv struct TaskWant {
+    project: str
+    id: str
+    session: str
+    manual: bool
+}
+
+priv fn task_cancelled(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, want: TaskWant) -> bool {
+    queue.with_mutex { mut q => q.tasks.admissions.lookup(task_key(want.project, want.id)) == .Some(true) }
+}
+
+priv fn task_fits(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, want: TaskWant, task: std.json.Value) -> bool {
+    !task.is_null() && !task_cancelled(queue, want) && octasks.text(task, "targetSessionId") == want.session && (want.manual || octasks.yes(task, "enabled"))
+}
+
+priv fn task_goes_on(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, want: TaskWant, may: () -> bool) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    may() && task_fits(queue, want, task_find(task_list(config, want.project)?, want.id))
+}
+
+// Puts the prompt of a task into the queue of its chat. Nothing when the
+// task changed or was cancelled on the way.
+priv fn task_admit_steps(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    project: str, given: std.json.Value, manual: bool, due: Option<u64>, claim: TaskClaim, triggered: u64, restore: bool, may: () -> bool, mut admitted: bool) -> Option<TaskRun>
+    needs { std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random }
+    fails { ServiceStop } {
+    let task = given.clone()
+    let id = octasks.text(task, "id")
+    let key = task_key(project, id)
+    let session = octasks.text(task, "targetSessionId")
+    let want = TaskWant { project: project.clone(), id: id.clone(), session: session.clone(), manual }
+    if !manual {
+        let attempts = octasks.moment(claim.retry, "attempts") ?? 0
+        let pairs: Vec<(str, std.json.Value)> = [("lastScheduledFor", octasks.time(due)), ("waitingForFolder", .Null), ("nextRunAt", octasks.time(claim.next))]
+        if !claim.retry.is_null() { pairs.push(("sendRetry", claim.retry.clone())) }
+        let patch = octasks.fields(pairs)
+        let (stored, written) = task_update(config, project, id, { old =>
+            if !task_fits(queue, want, old) || !octasks.same_schedule(old, task) { return false }
+            let last = octasks.stated(old, "lastScheduledFor")
+            if last.is_some() && (due.is_none() || task_near(last, due ?? 0)) { return false }
+            claim.retry.is_null() || attempts == octasks.retry_attempts(old, octasks.moment(claim.retry, "due") ?? 0) + 1
+        }, { _old => patch.clone() })?
+        if !written { return .Some(TaskRun { skipped: true, task: stored }) }
+        if !stored.is_null() { task = stored }
+    }
+    task_core_ready(config)?
+    if task_cancelled(queue, want) { return .None }
+    let target = task_target(config, project, session, restore)?
+    if !task_goes_on(config, queue, want, may)? { return .None }
+    let context = ""
+    let digest = ""
+    let execution = octasks.get(task, "execution")
+    if !octasks.text(execution, "check").is_empty() {
+        task_check_allowed(config, project, task)?
+        if task_cancelled(queue, want) { return .None }
+        let now = task.clone()
+        octasks.set(mut now, "state", octasks.get(task_find(task_list(config, project)?, id), "state"))
+        let found = check_command(now, target.folder, config.shell_env)
+        if !task_goes_on(config, queue, want, may)? { return .None }
+        if found.failed { fail task_refused(422, found.reason) }
+        if found.context.is_empty() {
+            let updated = task_record(config, queue, project, id, "skipped", found.reason, triggered, !found.unchanged)?
+            return .Some(TaskRun { status: "skipped", error: found.reason.clone(), task: updated })
+        }
+        context = found.context.clone()
+        digest = found.digest.clone()
+    }
+    if target.archived {
+        let again = task_target(config, project, session, true)?
+        if again.folder != target.folder { fail task_refused(409, "Scheduled target moved") }
+        if again.archived { task_parent_active(config, again.row)? }
+        if !task_goes_on(config, queue, want, may)? { return .None }
+        let back = archive_alone(config) { archive_apply(config, pages, session, false, machine_time()) }
+        if !back {
+            fail task_refused(409, "Scheduled target could not be restored from the archive")
+        }
+        if task_target(config, project, session, false)?.folder != target.folder { fail task_refused(409, "Scheduled target moved") }
+        if !task_goes_on(config, queue, want, may)? { return .None }
+    }
+    let name = octasks.text(task, "name")
+    let prompt = octasks.get(execution, "prompt").as_str() ?? ""
+    let text = service_expand(service_scope(config, target.folder), prompt)
+    let item = std.json.object()
+    item.push("content", .Str(prompt.clone()))
+    if text.trim().starts_with("/") {
+        item.push("text", .Str(text))
+        item.push("context", octasks.list([octasks.fields([("kind", .Str("instruction")), ("text", .Str("Scheduled task \"$name\": it sent the next message, the user did not type it."))])]))
+    } else { item.push("text", .Str("Scheduled task \"$name\":\n\n${task_with_context(text, context)}")) }
+    let choice = std.json.object()
+    if !octasks.yes(execution, "useDefaults") {
+        for field in ["providerID", "modelID", "agent", "variant"] { queue_string(mut choice, execution, field) }
+    }
+    item.push("sendConfig", choice.finish())
+    let origin = std.json.object()
+    origin.push("projectId", .Str(project.clone()))
+    origin.push("taskId", .Str(id.clone()))
+    origin.push("taskName", .Str(name))
+    if !manual { origin.push("scheduled", .Bool(true)) }
+    item.push("scheduledTask", origin.finish())
+    task_enqueue(config, queue, session, target.folder, item.finish())?
+    admitted = true
+    let (stored, written) = task_update(config, project, id, { old => task_fits(queue, want, old) }, { old =>
+        let pairs: Vec<(str, std.json.Value)> = [("lastRunAt", .from_u64(triggered)), ("lastStatus", .Str("queued")), ("lastError", .Null),
+            ("lastCheckDigest", task_nullable(digest)), ("lastSessionId", .Str(session.clone()))]
+        if octasks.same_schedule(old, task) {
+            pairs.push(("sendRetry", .Null))
+            if !claim.retry.is_null() { pairs.push(("lastScheduledFor", octasks.time(due))); pairs.push(("nextRunAt", .Null)) }
+        }
+        octasks.fields(pairs)
+    })?
+    if !written || task_cancelled(queue, want) {
+        task_cancel_queued(config, queue, project, id)
+        return .None
+    }
+    task_event(queue, project, id, "queued", machine_time(), session)
+    .Some(TaskRun { ok: true, task: stored, session, folder: target.folder })
+}
+
+priv fn task_admit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    project: str, task: std.json.Value, manual: bool, due: Option<u64>, claim: TaskClaim, restore: bool, may: () -> bool) -> TaskRun
+    needs { std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let id = octasks.text(task, "id")
+    let key = task_key(project, id)
+    let triggered = machine_time()
+    let entered = queue.with_mutex { mut q =>
+        if q.tasks.admissions.contains(key) { return false }
+        q.tasks.admissions.insert(key, false)
+        true
+    }
+    if !entered {
+        let _ = try task_record(config, queue, project, id, "skipped", "task is already queued", 0, false)
+        return TaskRun { queued: true, error: "task is already queued" }
+    }
+    defer { queue.with_mutex { mut q => let _ = q.tasks.admissions.remove(key) } }
+    let admitted = false
+    match try task_admit_steps(config, pages, queue, project, task, manual, due, claim, triggered, restore, may, mut admitted) {
+        .Ok(found) => {
+            let run = found ?? return TaskRun { skipped: true }
+            if !manual && !run.task.is_null() && (!octasks.yes(run.task, "enabled") || !octasks.same_schedule(run.task, task) ||
+                octasks.text(run.task, "targetSessionId") != octasks.text(task, "targetSessionId")) {
+                let now = machine_time()
+                queue.with_mutex { mut q => q.tasks.follow_edit(project, run.task, due, now) }
+            }
+            run
+        },
+        .Err(stop) => {
+            if admitted { task_cancel_queued(config, queue, project, id) }
+            if queue.with_mutex({ mut q => q.tasks.admissions.lookup(key) == .Some(true) }) { return TaskRun { skipped: true } }
+            let queued = stop.status == 409 && stop.message == "task is already queued"
+            let updated = task_record(config, queue, project, id, if queued { "skipped" } else { "failed" }, stop.message, triggered, false) catch { ServiceStop { .. } => task.clone() }
+            TaskRun { queued, error: stop.message.clone(), code: stop.status, task: updated }
+        },
+    }
+}
+
+/// One attempt of a one-time task, or a plain run of a recurring one.
+priv fn task_dispatch_chat(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    project: str, task: std.json.Value, manual: bool, due: Option<u64>, restore: bool, may: () -> bool) -> TaskRun
+    needs { std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let id = octasks.text(task, "id")
+    let key = task_key(project, id)
+    if !manual && octasks.kind(task) == "once" && due is .Some(moment) {
+        let attempts = octasks.retry_attempts(task, moment) + 1
+        queue.with_mutex { mut q => q.tasks.admitting.insert(key) }
+        let claim = TaskClaim { retry: octasks.fields([("due", .from_u64(moment)), ("attempts", .from_u64(attempts))]), next: .Some(machine_time() + TASK_LEASE) }
+        let run = task_admit(config, pages, queue, project, task, false, due, claim, restore, may)
+        queue.with_mutex { mut q => q.tasks.admitting.remove(key) }
+        if run.status == "skipped" && !run.task.is_null() { let _ = task_consume(config, queue, project, task) }
+        else if !run.ok && !run.skipped && !run.queued {
+            if !task_offline(config, queue, project).is_empty() { return task_wait_folder(config, queue, project, task, moment, true)? }
+            let settled = task_retry(config, queue, project, if run.task.is_null() { task.clone() } else { run.task.clone() }, moment, run.error)?
+            if !settled.is_null() { run.task = settled }
+        } else { task_remember(queue, project, run.task) }
+        return run
+    }
+    let next = octasks.next_run(task, std.num.max(machine_time(), (due ?? 0) + 1))
+    let run = task_admit(config, pages, queue, project, task, manual, due, TaskClaim { next }, restore, may)
+    if manual { return run }
+    if !run.task.is_null() && (!octasks.yes(run.task, "enabled") || !octasks.same_schedule(run.task, task) ||
+        octasks.text(run.task, "targetSessionId") != octasks.text(task, "targetSessionId")) { return run }
+    let now = machine_time()
+    if (next ?? 0) > now { queue.with_mutex { mut q => q.tasks.arm(project, id, next, task) }; return run }
+    // Delivery took longer than the schedule's step.
+    let later = octasks.next_run(task, now)
+    if later.is_none() { return run }
+    match try task_update(config, project, id, { _old => true }, { old =>
+        if octasks.yes(old, "enabled") && octasks.same_schedule(old, task) { octasks.fields([("nextRunAt", octasks.time(later))]) }
+        else { octasks.schedule_patch(old, false, machine_time()) }
+    }) {
+        .Ok(saved) => if !saved.0.is_null() { queue.with_mutex { mut q => q.tasks.remember(project, saved.0); q.tasks.follow(project, saved.0) } },
+        .Err(_) => queue.with_mutex { mut q => q.tasks.arm(project, id, later, task) },
+    }
+    run
+}
+
+/// OpenCode did not say whether the chat works. A scheduled message whose chat
+/// is gone leaves the queue; any other is tried again. False when it left.
+priv fn queue_probe_scheduled(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, p: ocqueue.Probe) -> bool
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let task = (owner.with_mutex { mut root => queue_in(mut root, config) { mut q => q.scheduled.lookup(p.id) } }) ?? return true
+    let origin = task ?? return true
+    let cause = "OpenCode did not report the session state"
+    let gone = false
+    if (try task_target(config, origin.project, p.session, false)) is .Err(stop) {
+        cause = task_message(stop)
+        gone = stop.status == 404 || stop.status == 409
+    }
+    let now = queue_now()
+    let _ = owner.with_mutex { mut root => queue_in(mut root, config) { mut q =>
+        if !gone { q.causes.insert(p.id.clone(), cause.clone()); return () }
+        q.outcomes.insert(p.id.clone(), ("failed", cause.clone()))
+        queue_drop_schedule(mut q, config, origin, now)
+    } }
+    !gone
+}

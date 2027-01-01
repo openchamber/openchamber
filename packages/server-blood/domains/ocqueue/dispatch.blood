@@ -117,7 +117,7 @@ priv fn retry(mut q: Queue, i: u64, j: u64, now: u64, uncertain_lookup: bool) ->
     if q.retries.remove(session) is .Some(old) {
         if old.id == id { count = std.num.min(old.count + 1, 10) }
     }
-    let limited = q.state.sessions[i].rows[j].item.task.is_some()
+    let limited = q.state.sessions[i].rows[j].item.task.is_some() || q.state.sessions[i].rows[j].item.scheduled.is_some()
         || uncertain_lookup && q.state.sessions[i].rows[j].item.compact
     if limited && count >= 10 {
         discard(mut q, i, j)
@@ -150,7 +150,7 @@ pub fn Queue.reserve(mut q: Queue, p: Probe, gate: Gate) -> Decision fails { Err
     match gate.activity {
         .Busy => return .Blocked,
         .Unknown => {
-            if q.state.sessions[i].rows[0].item.task.is_some() { return retry(mut q, i, 0, gate.now_ms, false) }
+            if q.state.sessions[i].rows[0].item.task.is_some() || q.state.sessions[i].rows[0].item.scheduled.is_some() { return retry(mut q, i, 0, gate.now_ms, false) }
             return .Wait(2000)
         },
         .Unfinished(created) => {
@@ -290,7 +290,7 @@ pub fn Queue.finish(mut q: Queue, t: Ticket, result: Completion, now: u64) -> De
         settle(mut q, t, pos)
         return .Delivered
     }
-    if result is .TargetRefused && q.state.sessions[pos.i].rows[pos.j].item.task.is_some()
+    if result is .TargetRefused && (q.state.sessions[pos.i].rows[pos.j].item.task.is_some() || q.state.sessions[pos.i].rows[pos.j].item.scheduled.is_some())
         && !q.state.sessions[pos.i].rows[pos.j].cancelled {
         let _ = q.flights.remove(t.session)
         discard(mut q, pos.i, pos.j)

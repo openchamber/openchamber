@@ -1,0 +1,228 @@
+namespace server
+
+// What the scheduler keeps in memory: the tasks it read, when each one is due
+// and what runs now. It lives inside QueueOwner and only changes under its
+// mutex, as scheduled-tasks/runtime.ts did on one thread.
+
+priv enum TaskWait {
+    // A run of the schedule, due on the wall clock.
+    Due,
+    // The folder of the project was away.
+    Folder,
+    // The prompt of a one-time task goes out again.
+    Retry,
+}
+
+priv struct TaskTimer {
+    project: str
+    id: str
+    wait: TaskWait
+    due: u64
+    // On the clock that never jumps, for the two waits that are not a schedule.
+    at: u64 = 0
+    task: std.json.Value
+}
+
+priv struct TaskJob {
+    project: str
+    id: str
+    wait: TaskWait
+    due: Option<u64>
+    armed: std.json.Value
+    // This job holds one of the places for runs.
+    slot: bool = false
+}
+
+priv struct TaskBoard {
+    priv started: bool = false
+    priv lists: Map<str, Vec<std.json.Value>> = Map.new()
+    priv paths: Map<str, str> = Map.new()
+    priv timers: Map<str, TaskTimer> = Map.new()
+    priv jobs: Vec<TaskJob> = []
+    priv queued: Set<str> = Set.new()
+    priv running: Set<str> = Set.new()
+    priv counts: Map<str, u64> = Map.new()
+    priv total: u64 = 0
+    // Runs on their way into an existing chat, and whether they were cancelled.
+    priv admissions: Map<str, bool> = Map.new()
+    priv admitting: Set<str> = Set.new()
+    priv cleanups: Vec<std.json.Value> = []
+    priv cleaning: Set<str> = Set.new()
+}
+
+priv const TASK_RUNS: u64 = 4
+priv const TASK_PROJECT_RUNS: u64 = 2
+priv const TASK_FOLDER_RECHECK: u64 = 15000
+priv const TASK_LEASE: u64 = 120000
+
+priv fn task_key(project: str, id: str) -> str { "$project:$id" }
+
+priv fn task_clock() -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1000000).to_u64() }
+
+pub fn TaskBoard.task(b: TaskBoard, project: str, id: str) -> std.json.Value {
+    for task in b.lists.lookup(project) ?? [] { if octasks.text(task, "id") == id { return task.clone() } }
+    .Null
+}
+
+pub fn TaskBoard.remember(mut b: TaskBoard, project: str, task: std.json.Value) {
+    if task.is_null() { return }
+    let .Some(tasks) = b.lists.lookup(project) else { return }
+    let id = octasks.text(task, "id")
+    let found = false
+    let next: Vec<std.json.Value> = []
+    for old in tasks {
+        if octasks.text(old, "id") == id { next.push(task.clone()); found = true } else { next.push(old.clone()) }
+    }
+    if !found { next.push(task.clone()) }
+    b.lists.insert(project.clone(), next)
+}
+
+pub fn TaskBoard.forget(mut b: TaskBoard, project: str, id: str) {
+    let _ = b.timers.remove(task_key(project, id))
+    let .Some(tasks) = b.lists.lookup(project) else { return }
+    let next: Vec<std.json.Value> = []
+    for old in tasks { if octasks.text(old, "id") != id { next.push(old.clone()) } }
+    b.lists.insert(project.clone(), next)
+}
+
+// Arms the next run, or nothing when there is none.
+pub fn TaskBoard.arm(mut b: TaskBoard, project: str, id: str, due: Option<u64>, given: std.json.Value = .Null) {
+    let key = task_key(project, id)
+    let _ = b.timers.remove(key)
+    let task = if given.is_null() { b.task(project, id) } else { given.clone() }
+    let at = due ?? 0
+    if !b.started || task.is_null() || at == 0 { return }
+    b.timers.insert(key, TaskTimer { project: project.clone(), id: id.clone(), wait: .Due, due: at, task })
+}
+
+pub fn TaskBoard.wait(mut b: TaskBoard, project: str, id: str, wait: TaskWait, due: u64, at: u64) {
+    if !b.started { return }
+    b.timers.insert(task_key(project, id), TaskTimer { project: project.clone(), id: id.clone(), wait, due, at, task: .Null })
+}
+
+pub fn TaskBoard.armed(b: TaskBoard, project: str, task: std.json.Value) -> bool {
+    let .Some(timer) = b.timers.lookup(task_key(project, octasks.text(task, "id"))) else { return false }
+    timer.wait is .Due && octasks.stated(task, "nextRunAt") == .Some(timer.due) && octasks.same_schedule(timer.task, task)
+}
+
+pub fn TaskBoard.replace(mut b: TaskBoard, project: str, tasks: Vec<std.json.Value>) {
+    for old in b.lists.lookup(project) ?? [] {
+        let key = task_key(project, octasks.text(old, "id"))
+        let _ = b.timers.remove(key)
+        b.queued.remove(key)
+    }
+    b.lists.insert(project.clone(), tasks.clone())
+}
+
+pub fn TaskBoard.drop(mut b: TaskBoard, project: str) {
+    b.replace(project, [])
+    let _ = b.lists.remove(project)
+}
+
+// After a write the timer follows the stored task, unless it waits for
+// something else than its schedule.
+pub fn TaskBoard.follow(mut b: TaskBoard, project: str, task: std.json.Value) {
+    let id = octasks.text(task, "id")
+    if octasks.retry_due(task).is_some() || octasks.folder_due(task).is_some() {
+        if b.timers.lookup(task_key(project, id)) is .Some(timer) && timer.wait is .Due { let _ = b.timers.remove(task_key(project, id)) }
+        return
+    }
+    b.arm(project, id, if octasks.yes(task, "enabled") { octasks.stated(task, "nextRunAt") } else { .None }, task)
+}
+
+// The task changed while a run of its old schedule was due.
+pub fn TaskBoard.follow_edit(mut b: TaskBoard, project: str, task: std.json.Value, due: Option<u64>, now: u64) {
+    b.remember(project, task)
+    if octasks.retry_due(task).is_some() || octasks.folder_due(task).is_some() { return }
+    let shared = due.is_some() && octasks.stated(task, "nextRunAt") == due
+    b.arm(project, octasks.text(task, "id"), octasks.moment(octasks.schedule_patch(task, shared, now), "nextRunAt"), task)
+}
+
+pub fn TaskBoard.rearm(mut b: TaskBoard, project: str, fallback: std.json.Value, from: u64) {
+    let id = octasks.text(fallback, "id")
+    let task = b.task(project, id)
+    if task.is_null() { task = fallback.clone() }
+    if !octasks.yes(task, "enabled") { return }
+    let due = octasks.stated(task, "nextRunAt")
+    if (due ?? 0) <= from { due = octasks.next_run(task, from) }
+    if (due ?? 0) > from { b.arm(project, id, due, task) }
+}
+
+pub fn TaskBoard.queue_run(mut b: TaskBoard, project: str, id: str, due: u64, armed: std.json.Value) {
+    let key = task_key(project, id)
+    if b.queued.contains(key) || b.running.contains(key) { return }
+    b.queued.insert(key)
+    b.jobs.push(TaskJob { project: project.clone(), id: id.clone(), wait: .Due, due: .Some(due), armed: armed.clone() })
+}
+
+pub fn TaskBoard.may_run(b: TaskBoard, project: str) -> bool {
+    b.total < TASK_RUNS && (b.counts.lookup(project) ?? 0) < TASK_PROJECT_RUNS
+}
+
+pub fn TaskBoard.take_slot(mut b: TaskBoard, project: str) {
+    b.total += 1
+    b.counts.insert(project.clone(), (b.counts.lookup(project) ?? 0) + 1)
+}
+
+pub fn TaskBoard.leave_slot(mut b: TaskBoard, project: str) {
+    b.total -= std.num.min(b.total, 1)
+    let left = b.counts.lookup(project) ?? 1
+    if left <= 1 { let _ = b.counts.remove(project) } else { b.counts.insert(project.clone(), left - 1) }
+}
+
+// Moves what is due to the jobs. True when a worker has something to do.
+pub fn TaskBoard.tick(mut b: TaskBoard, wall: u64, clock: u64) -> bool {
+    if !b.started { return false }
+    let due: Vec<TaskTimer> = []
+    for (_, timer) in b.timers.entries() {
+        if if timer.wait is .Due { wall >= timer.due } else { clock >= timer.at } { due.push(timer.clone()) }
+    }
+    for timer in due {
+        let _ = b.timers.remove(task_key(timer.project, timer.id))
+        let task = b.task(timer.project, timer.id)
+        match timer.wait {
+            .Due => if octasks.yes(task, "enabled") { b.queue_run(timer.project, timer.id, timer.due, timer.task) },
+            .Folder => if octasks.folder_due(task) == .Some(timer.due) {
+                b.jobs.push(TaskJob { project: timer.project.clone(), id: timer.id.clone(), wait: .Folder, due: .Some(timer.due), armed: .Null })
+            },
+            .Retry => {
+                if octasks.retry_due(task) != .Some(timer.due) { continue }
+                if octasks.stated(task, "lastScheduledFor") != .Some(timer.due) { b.queue_run(timer.project, timer.id, timer.due, .Null) }
+                else if b.admitting.contains(task_key(timer.project, timer.id)) { b.wait(timer.project, timer.id, .Retry, timer.due, clock + TASK_LEASE) }
+                else { b.jobs.push(TaskJob { project: timer.project.clone(), id: timer.id.clone(), wait: .Retry, due: .Some(timer.due), armed: .Null }) }
+            },
+        }
+    }
+    if !b.cleanups.is_empty() { return true }
+    for job in b.jobs { if !(job.wait is .Due) || b.may_run(job.project) { return true } }
+    false
+}
+
+/// The next job that may start now.
+pub fn TaskBoard.take(mut b: TaskBoard) -> Option<TaskJob> {
+    for i in 0..b.jobs.len() {
+        let job = b.jobs[i].clone()
+        if job.wait is .Due {
+            if !b.may_run(job.project) { continue }
+            b.queued.remove(task_key(job.project, job.id))
+            if octasks.text(b.task(job.project, job.id), "targetSessionId").is_empty() {
+                b.take_slot(job.project)
+                job.slot = true
+            }
+        }
+        let rest: Vec<TaskJob> = []
+        for j in 0..b.jobs.len() { if j != i { rest.push(b.jobs[j].clone()) } }
+        b.jobs = rest
+        return .Some(job)
+    }
+    .None
+}
+
+pub fn TaskBoard.status(b: TaskBoard) -> std.json.Value {
+    let enabled: u64 = 0
+    for (_, tasks) in b.lists.entries() { for task in tasks { if octasks.yes(task, "enabled") { enabled += 1 } } }
+    let running = b.running.len() + b.admissions.len()
+    octasks.fields([("hasEnabledScheduledTasks", .Bool(enabled > 0)), ("hasRunningScheduledTasks", .Bool(running > 0)),
+        ("enabledScheduledTasksCount", .from_u64(enabled)), ("runningScheduledTasksCount", .from_u64(running)),
+        ("queuedScheduledTasksCount", .from_u64(b.queued.len()))])
+}

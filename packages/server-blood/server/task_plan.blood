@@ -1,0 +1,365 @@
+namespace server
+
+// Keeps the board and `projects/<id>.json` in step: what is due next, one-time
+// tasks that try again, folders that are away and runs that a dead server
+// left behind. See scheduled-tasks/runtime.ts, once-delivery.ts,
+// folder-wait.ts and running-recovery.ts of the old server.
+
+priv struct TaskResult {
+    project: str
+    id: str
+    // The message in the queue this is about.
+    item: str
+    status: str
+    cause: str = ""
+}
+
+priv enum TaskOwner { Gone, Alive(str), Unknown }
+
+/// Which process had this number: the boot and the moment it started.
+priv fn task_process(pid: u64) -> TaskOwner needs { std.sys.Fs } {
+    if pid == 0 || !(std.sys.Fs.exists("/proc/$pid") ?? true) { return .Gone }
+    let boot = std.text.ascii_lower_str((std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? "").trim())
+    let line = std.sys.Fs.read_text("/proc/$pid/stat") ?? return if std.sys.Fs.exists("/proc/$pid") ?? true { .Unknown } else { .Gone }
+    // The name of the program is in brackets and may hold spaces.
+    let end = line.len()
+    while end > 0 && line.byte(end - 1) != 41 { end -= 1 }
+    let parts: Vec<str> = []
+    for part in line[end..line.len()].trim().split(" ") { if !part.is_empty() { parts.push(part) } }
+    if boot.len() != 36 || parts.len() < 20 || std.num.parse_u64(parts[19]).is_err() { return .Unknown }
+    .Alive("linux:$boot:${parts[19]}")
+}
+
+priv fn task_own_process() -> std.json.Value needs { std.sys.Fs } {
+    let pid = own_pid()
+    let out = std.json.object()
+    out.push("pid", .from_u64(pid))
+    if task_process(pid) is .Alive(name) { out.push("instance", .Str(name)) }
+    out.finish()
+}
+
+// The folder's drive or share does not answer. A folder that is simply missing is not away.
+priv fn task_away(folder: str) -> bool needs { std.sys.Fs } {
+    if folder.is_empty() { return false }
+    let _ = std.sys.Fs.stat(folder) catch {
+        std.sys.IoError { kind, .. } => return !(kind is .NotFound || kind is .NotDir || kind is .PermissionDenied || kind is .InvalidInput),
+    }
+    false
+}
+
+priv fn task_scopes(config: Access) -> Vec<(str, str)> needs { std.sys.Fs, std.os.Libc } {
+    let out = saved_projects(config)
+    let chats = task_chats(config)
+    for (id, _) in out { if id == chats { return out } }
+    out.push((chats, chats_root(config)))
+    out
+}
+
+priv fn task_folder(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if queue.with_mutex({ mut q => q.tasks.paths.lookup(project) }) is .Some(path) { return path }
+    for (id, path) in task_scopes(config) {
+        if id != project { continue }
+        queue.with_mutex { mut q => q.tasks.paths.insert(id.clone(), path.clone()) }
+        return path.clone()
+    }
+    ""
+}
+
+priv fn task_offline(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if project == task_chats(config) { return "" }
+    let folder = task_folder(config, queue, project)
+    if task_away(folder) { folder } else { "" }
+}
+
+// Loop files.
+
+priv fn task_loop_held(file: str) -> (bool, bool) needs { std.sys.Fs } {
+    let parts = file.split("/")
+    let marker = "${std.path.parent(file) ?? "/"}/.account-sync/${parts[parts.len() - 1]}"
+    let info = std.sys.Fs.lstat(marker) catch {
+        std.sys.IoError { kind, .. } => return (false, !(kind is .NotFound)),
+    }
+    (true, info.kind != .File || (std.sys.Fs.read_text(marker) ?? "") != "approved")
+}
+
+priv fn task_loop_root(config: Access) -> str { "${config.options.home}/.agents/loops" }
+
+/// Loop files of a project with its parent folders up to the repository, and
+/// the personal ones. Nothing when a folder is away or cannot be read.
+priv fn task_loop_files(config: Access, project: str) -> Option<Vec<octasks.LoopFile>> needs { std.sys.Fs } {
+    if task_away(project) { return .None }
+    let top = project.clone()
+    let at = project.clone()
+    loop {
+        if std.sys.Fs.exists("$at/.git") ?? false { top = at.clone(); break }
+        let up = std.path.parent(at) ?? "/"
+        if up == at { break }
+        at = up
+    }
+    let personal = task_loop_root(config)
+    let roots: Vec<(str, bool)> = []
+    let seen: Vec<str> = []
+    at = project.clone()
+    loop {
+        let root = "$at/.agents/loops"
+        let real = tree_real(root)
+        if !seen.contains(real) { seen.push(real); roots.push((root, false)) }
+        if at == top { break }
+        let up = std.path.parent(at) ?? "/"
+        if up == at { break }
+        at = up
+    }
+    if !seen.contains(tree_real(personal)) { roots.insert(0, (personal.clone(), true)) }
+    let out: Vec<octasks.LoopFile> = []
+    for (root, own) in roots {
+        if task_away(root) { return .None }
+        let entries = std.sys.Fs.list(root) catch {
+            std.sys.IoError { kind, .. } => { if kind is .NotFound || kind is .NotDir { continue } else { return .None } },
+        }
+        let names: Vec<str> = []
+        for entry in entries { if entry.kind == .File && entry.name.ends_with(".md") { names.push(entry.name.clone()) } }
+        names.sort()
+        for name in names {
+            let file = "$root/$name"
+            // A project inside the home can hold the personal folder too.
+            let (imported, held) = if root == personal { task_loop_held(file) } else { (false, false) }
+            let text: Option<str> = if std.sys.Fs.read_text(file) is .Ok(raw) { .Some(raw) } else { .None }
+            out.push(octasks.LoopFile { path: file, personal: own, markdown: text, imported, held })
+        }
+    }
+    .Some(out)
+}
+
+priv fn task_loop_approved(config: Access, project: str, file: str, check: str) -> bool needs { std.sys.Fs } {
+    if file.starts_with("${task_loop_root(config)}/") {
+        let (_, held) = task_loop_held(file)
+        if held { return false }
+        if std.path.parent(file) == .Some(task_loop_root(config)) { return true }
+    }
+    let definition = octasks.loop_definition(std.sys.Fs.read_text(file) ?? return false)
+    if definition.is_null() || octasks.text(octasks.get(definition, "execution"), "check") != check { return false }
+    let raw = task_raw(config, project) catch { ServiceStop { .. } => return false }
+    octasks.get(octasks.get(raw, "loopApprovals"), file).as_str() == .Some(octasks.loop_fingerprint(definition))
+}
+
+// One-time tasks.
+
+priv fn task_event(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, id: str, status: str, at: u64, session: str = "")
+    needs { std.sys.Clock } {
+    let out = octasks.fields([("projectID", .Str(project.clone())), ("taskID", .Str(id.clone())), ("status", .Str(status.clone())),
+        ("ranAt", .from_u64(at)), ("sessionID", .Str(session.clone()))])
+    queue.with_mutex { mut q => schedule_publish_committed(mut q.schedule_notices, [out.encode()], std.sys.Clock.now()) }
+}
+
+priv fn task_remember(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value) {
+    queue.with_mutex { mut q => q.tasks.remember(project, task) }
+}
+
+priv fn task_without_state(task: std.json.Value) -> str {
+    let out = task.clone()
+    octasks.set(mut out, "state", .Null)
+    out.encode()
+}
+
+/// A one-time task that had its run is turned off.
+priv fn task_consume(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let id = octasks.text(task, "id")
+    for _ in 0..5 {
+        let current = task_find(task_list(config, project) catch { ServiceStop { .. } => return task.clone() }, id)
+        if current.is_null() { return task.clone() }
+        if !octasks.yes(current, "enabled") || !octasks.same_schedule(current, task) { return current }
+        let next = current.clone()
+        octasks.set(mut next, "enabled", .Bool(false))
+        let state = octasks.get(next, "state")
+        octasks.set(mut state, "nextRunAt", .Null)
+        octasks.set(mut next, "state", state)
+        let same = task_without_state(current)
+        let saved = task_upsert(config, project, next, TaskWrite { consumed: true }, { stored =>
+            if !stored.is_null() && task_without_state(stored) == same { .None }
+            else { .Some(ServiceStop { status: 0, message: "The task changed while its run was being recorded", code: "changed" }) }
+        }) catch {
+            ServiceStop { code, .. } => { if code == "changed" { continue } else { return task.clone() } },
+        }
+        task_remember(queue, project, saved.task)
+        return saved.task
+    }
+    task.clone()
+}
+
+priv fn task_arm_retry(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, id: str, due: u64, at: u64) needs { std.sys.Clock } {
+    let now = machine_time()
+    let clock = task_clock() + (if at > now { at - now } else { 0 })
+    queue.with_mutex { mut q => q.tasks.wait(project, id, .Retry, due, clock) }
+}
+
+/// Another attempt later, or a failure after the last one. Null when the
+/// task changed meanwhile.
+priv fn task_retry(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, due: u64,
+    reason: str, unfinished: bool = false) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let id = octasks.text(task, "id")
+    let attempts = std.num.max(octasks.retry_attempts(task, due), 1)
+    let exhausted = attempts >= octasks.MAX_SENDS
+    let now = machine_time()
+    let at = now + octasks.retry_delay(attempts)
+    let patch = if exhausted {
+        octasks.fields([("sendRetry", .Null), ("nextRunAt", .Null), ("lastStatus", .Str("failed")), ("lastError", if reason.is_empty() { .Null } else { .Str(reason.clone()) })])
+    } else {
+        let retry = octasks.fields([("due", .from_u64(due)), ("attempts", .from_u64(attempts))])
+        octasks.fields([("sendRetry", retry), ("nextRunAt", .from_u64(at)), ("lastStatus", .Str("queued")),
+            ("lastError", .Str(octasks.retry_note(reason))), ("lastScheduledFor", .Null)])
+    }
+    let (stored, written) = task_update(config, project, id, { old =>
+        octasks.waits(old, due) && (!unfinished || octasks.retry_attempts(old, due) == attempts &&
+            octasks.stated(old, "lastScheduledFor") == .Some(due) && (octasks.stated(old, "nextRunAt") ?? 0) <= machine_time())
+    }, { _old => patch.clone() })?
+    task_remember(queue, project, stored)
+    if !written {
+        if octasks.retry_due(stored) is .Some(other) { task_arm_retry(queue, project, id, other, octasks.stated(stored, "nextRunAt") ?? 0) }
+        return .Null
+    }
+    if exhausted { return task_consume(config, queue, project, stored) }
+    task_arm_retry(queue, project, id, due, at)
+    task_event(queue, project, id, "queued", machine_time())
+    stored
+}
+
+// Folders that are away.
+
+priv fn task_arm_folder(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, id: str, due: u64, wait: u64 = TASK_FOLDER_RECHECK) needs { std.sys.Clock } {
+    let at = task_clock() + wait
+    queue.with_mutex { mut q => q.tasks.wait(project, id, .Folder, due, at) }
+}
+
+/// The run waits until the folder of its project is back.
+priv fn task_wait_folder(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, due: u64, claimed: bool) -> TaskRun
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let id = octasks.text(task, "id")
+    let why = "The folder does not answer: ${task_folder(config, queue, project)}. Its drive or network share may be offline."
+    let pairs: Vec<(str, std.json.Value)> = [("waitingForFolder", .from_u64(due)), ("lastStatus", .Str("queued")), ("lastError", .Str(why.clone())), ("nextRunAt", .Null)]
+    if claimed { pairs.push(("lastScheduledFor", .Null)) }
+    let patch = octasks.fields(pairs)
+    let (stored, written) = task_update(config, project, id, { old =>
+        octasks.waits(old, due) && (claimed || octasks.stated(old, "lastScheduledFor") != .Some(due))
+    }, { _old => patch.clone() })?
+    if stored.is_null() || !written { return TaskRun { skipped: true } }
+    task_remember(queue, project, stored)
+    task_arm_folder(queue, project, id, due)
+    task_event(queue, project, id, "queued", machine_time())
+    TaskRun { error: octasks.get(octasks.get(stored, "state"), "lastError").as_str() ?? "", code: 503, task: stored }
+}
+
+// Runs that another process left unfinished.
+
+priv fn task_recover(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, now: u64) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let id = octasks.text(task, "id")
+    let owner = octasks.get(octasks.get(task, "state"), "runningOwner")
+    if octasks.status(task) != "running" || owner.is_null() && !octasks.text(task, "targetSessionId").is_empty() { return task.clone() }
+    if queue.with_mutex({ mut q => q.tasks.running.contains(task_key(project, id)) }) { return task.clone() }
+    let ran = octasks.stated(task, "lastRunAt")
+    let claimed = octasks.stated(task, "lastScheduledFor")
+    if !owner.is_null() {
+        match task_process(octasks.moment(owner, "pid") ?? 0) {
+            .Unknown => return task.clone(),
+            .Alive(name) => {
+                let known = octasks.text(owner, "instance")
+                if known.is_empty() || known == name { return task.clone() }
+            },
+            .Gone => {},
+        }
+    } else if ran.is_none() || now <= (ran ?? 0) + 1800000 { return task.clone() }
+    let patch = octasks.fields([("lastStatus", .Str("error")), ("lastError", .Str("Scheduled task run was interrupted before completion"))])
+    let (stored, _) = task_update(config, project, id, { old =>
+        (!owner.is_null() || octasks.text(old, "targetSessionId").is_empty()) && octasks.status(old) == "running" &&
+            octasks.stated(old, "lastRunAt") == ran && octasks.stated(old, "lastScheduledFor") == claimed &&
+            octasks.get(octasks.get(old, "state"), "runningOwner").encode() == owner.encode()
+    }, { _old => patch.clone() }, { old =>
+        let due = octasks.next_run(old, 0) ?? 0
+        let at = claimed ?? 0
+        due > 0 && at > 0 && (if at > due { at - due } else { due - at }) <= octasks.DUE_SLACK
+    })?
+    if stored.is_null() { return task.clone() }
+    task_remember(queue, project, stored)
+    stored
+}
+
+// Reading a project again.
+
+priv fn task_sync_one(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, task: std.json.Value, armed: bool, now: u64) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let id = octasks.text(task, "id")
+    let current = task_recover(config, queue, project, task, now)?
+    let patch = octasks.schedule_patch(current, armed, now)
+    let (stored, _) = task_update(config, project, id, { _old => true }, { old =>
+        if octasks.yes(old, "enabled") != octasks.yes(current, "enabled") || !octasks.same_schedule(old, current) {
+            return octasks.schedule_patch(old, false, machine_time())
+        }
+        for key in ["lastScheduledFor", "nextRunAt", "waitingForFolder"] {
+            if octasks.stated(old, key) != octasks.stated(current, key) || octasks.retry_due(old) != octasks.retry_due(current) {
+                return octasks.schedule_patch(old, armed && octasks.stated(old, "nextRunAt") == octasks.stated(current, "nextRunAt"), machine_time())
+            }
+        }
+        patch.clone()
+    })?
+    if stored.is_null() { return current }
+    task_remember(queue, project, stored)
+    if octasks.folder_due(stored) is .Some(due) { task_arm_folder(queue, project, id, due, 0) }
+    else if octasks.retry_due(stored) is .Some(due) { task_arm_retry(queue, project, id, due, octasks.stated(stored, "nextRunAt") ?? 0) }
+    else if octasks.yes(stored, "enabled") && octasks.stated(stored, "nextRunAt").is_some() {
+        queue.with_mutex { mut q => q.tasks.arm(project, id, octasks.stated(stored, "nextRunAt")) }
+    }
+    let why = octasks.get(task, "loopApproval")
+    if !why.is_null() { octasks.set(mut stored, "loopApproval", why) }
+    stored
+}
+
+/// Reads the tasks of a project again, follows its loop files and arms timers.
+priv fn task_sync(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str) -> Vec<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let folder = task_folder(config, queue, project)
+    let files: Option<Vec<octasks.LoopFile>> = if folder.is_empty() || project == task_chats(config) { .None } else { task_loop_files(config, folder) }
+    let tasks = if files is .Some(found) { task_reconcile(config, project, octasks.loops_of(found))? } else { task_list(config, project)? }
+    let now = machine_time()
+    let armed = queue.with_mutex { mut q =>
+        let ids: Vec<str> = []
+        for task in tasks { if q.tasks.armed(project, task) { ids.push(octasks.text(task, "id")) } }
+        q.tasks.replace(project, tasks)
+        ids
+    }
+    let out: Vec<std.json.Value> = []
+    for task in tasks { out.push(task_sync_one(config, queue, project, task, armed.contains(octasks.text(task, "id")), now)?) }
+    out
+}
+
+priv fn task_sync_all(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let scopes = task_scopes(config)
+    queue.with_mutex { mut q =>
+        q.tasks.paths = Map.new()
+        for (id, path) in scopes { q.tasks.paths.insert(id.clone(), path.clone()) }
+        let gone: Vec<str> = []
+        for (id, _) in q.tasks.lists.entries() { if !q.tasks.paths.contains(id) { gone.push(id.clone()) } }
+        for id in gone { q.tasks.drop(id) }
+    }
+    for (id, _) in scopes { let _ = try task_sync(config, queue, id) }
+}
+
+priv fn task_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let started = queue.with_mutex { mut q => std.mem.replace(mut q.tasks.started, true) }
+    if started { return }
+    let records = task_cleanups(config)
+    task_sync_all(config, queue)
+    let kept: Vec<std.json.Value> = []
+    for record in records {
+        let pid = octasks.moment(record, "ownerPID") ?? 0
+        let name = octasks.text(record, "ownerInstance")
+        // Another running server still looks after this worktree.
+        if pid > 0 && pid != own_pid() && !name.is_empty() {
+            match task_process(pid) { .Alive(now) => { if now == name { continue } }, .Unknown => continue, .Gone => {} }
+        }
+        kept.push(record)
+    }
+    queue.with_mutex { mut q => for record in kept { q.tasks.cleanups.push(record.clone()) } }
+}

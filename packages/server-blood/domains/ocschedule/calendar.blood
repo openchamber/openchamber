@@ -203,3 +203,10 @@ test "one-shot expiry and cron weekdays" {
     assert((next(t,1767225600000) ?? 1) == 0)
     assert((cron_next("*/15 * * * 1-5",1767225600000) ?? 0) == 1767226500000)
 }
+
+/// The date and minute on the clock of `zone`, such as "2026-03-09 18:05".
+pub fn stamp(zone: str, at: u64) -> str {
+    let shift: i64 = if calendar_changes(zone, at) is .Some(changes) { offset_at(changes, at.to_i64()) } else { 0 }
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: (at.to_i64() + shift) * 1000000 })
+    "${text[0..10]} ${text[11..16]}"
+}
