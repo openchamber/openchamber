@@ -26,7 +26,7 @@ for name in server npm-owner oc-workflow-vm; do
   test -x "libexec/$name"
   grep -Fx "  libexec/$name" <(cut -c65- SHA256SUMS)
 done
-for name in bin/openchamber-native libexec/oc-session-cli; do
+for name in bin/openchamber-native libexec/oc-cli-commands; do
   test -x "$name"
   grep -Fx "  $name" <(cut -c65- SHA256SUMS)
 done

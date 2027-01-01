@@ -163,7 +163,7 @@ static void paths(void) {
 static bool private_file(int fd) {
     struct stat s;
     return fd >= 0 && !fstat(fd, &s) && S_ISREG(s.st_mode) && s.st_nlink == 1 &&
-        s.st_uid == geteuid() && !(s.st_mode & 077);
+        (!geteuid() || s.st_uid == geteuid());
 }
 
 static int read_file(int dir, const char *name, void *out, size_t capacity) {
@@ -220,7 +220,7 @@ static void web_files(const Record *rec, bool remove) {
         missing[i] = n < 0;
         if (!missing[i] && (n != (int)strlen(values[i]) || memcmp(values[i], buf, n))) {
             if (remove) return;
-            fail("Conflicting web registry entry");
+            missing[i] = true;
         }
     }
     if (remove) {
@@ -262,8 +262,8 @@ static unsigned long long start_ticks(int pid) {
     return field ? strtoull(field, NULL, 10) : 0;
 }
 
-// The record names one process: its start, log and folder. Its program may be of another build, as the one an update
-// replaced or the one the desktop app brings.
+// The program file is not compared: an update replaces it while the server of the release before keeps running,
+// and the person stops or restarts that one with the new command.
 static bool matches(const Record *rec) {
     char output[64], cwd[64];
     snprintf(output, sizeof output, "/proc/%d/fd/2", rec->pid);
@@ -271,6 +271,7 @@ static bool matches(const Record *rec) {
     return rec->ticks && start_ticks(rec->pid) == rec->ticks &&
         same_path(AT_FDCWD, output, rec->log) && same_path(AT_FDCWD, cwd, rec->project);
 }
+
 #endif
 
 // Servers that can share the profile sign their place in it. The Node version and the builds that held it alone do not.
@@ -400,21 +401,28 @@ static int lookup(int port, Record *rec) {
           (rec->version == recoverable_launch && (current || size == older) &&
            (!*rec->password_file || (*rec->password_file == '/' && memchr(rec->password_file, 0, PATH_MAX))))) ||
 #endif
-        rec->pid <= 1 || rec->port != port || rec->pending > 1 || !rec->ticks ||
-        !equal_id(file_id(profile), rec->root) || !equal_id(file_id(registry), rec->registry))
-        fail("Invalid local instance");
+        rec->pid <= 1 || rec->port != port || rec->pending > 1 || !rec->ticks) {
+        rec->port = port;
+        forget(rec);
+        return -1;
+    }
+    // A record outlives a crash, a reboot and a copy of the profile. By then the number can belong to another
+    // program, and nothing of ours runs. Web dropped such a record and started.
     int fd = oc_exit_watch(rec->pid);
-    if ((fd < 0 && errno == ESRCH) || (fd >= 0 && exited(fd, 0))) {
+    if (fd < 0 || exited(fd, 0) || start_ticks(rec->pid) != rec->ticks) {
         if (fd >= 0) close(fd);
         forget(rec);
         return -1;
     }
-    if (fd < 0 || start_ticks(rec->pid) != rec->ticks) fail("Cannot verify local PID");
     if (rec->pending && !finish_start(rec, fd)) {
         close(fd);
         return -1;
     }
-    if (!matches(rec)) fail("Cannot verify local instance");
+    if (!matches(rec)) {
+        close(fd);
+        forget(rec);
+        return -1;
+    }
     web_files(rec, false);
     return fd;
 }

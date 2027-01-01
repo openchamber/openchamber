@@ -1,0 +1,305 @@
+namespace occli
+
+test "tunnel profile normalization, masking and suggested names" {
+    provide { std.sys.Host } {
+    assert normalize_profile_provider(.Some(" CloudFlare ")) == "cloudflare"
+    assert normalize_profile_provider(.None) == ""
+    assert normalize_profile_mode(.Some(" Managed-Remote ")) == "managed-remote"
+    assert normalize_profile_name(.Some("  prod main  ")) == "prod main"
+    assert normalize_profile_hostname(.Some(" app.example.com ")) == "app.example.com"
+    assert normalize_profile_token(.Some(" token ")) == "token"
+    assert mask_token("") == "***"
+    assert mask_token("abcd") == "****"
+    assert mask_token("abcde") == "****bcde"
+    assert mask_token("secret123456") == "********3456"
+    assert suggest_profile_name_from_hostname(.Some("App.Example.COM")) == "App"
+    assert suggest_profile_name_from_hostname(.Some("my app.example.com")) == "my-app"
+    assert suggest_profile_name_from_hostname(.Some("---.example.com")) == "prod-main"
+    assert suggest_profile_name_from_hostname(.None) == "prod-main"
+    assert format_profile_token_status("secret", false) == "token:present"
+    assert format_profile_token_status(" secret ", true) == "token:secret"
+    assert format_profile_token_status("  ", false) == "token:missing"
+    assert format_number(12.5) == "12.5"
+    assert format_number(900.0) == "900"
+    assert format_number(-1.5) == "-1.5"
+    let uuid = new_uuid()
+    assert uuid.len() == 36 && uuid.byte(8) == '-' && uuid.byte(13) == '-' && uuid.byte(18) == '-' && uuid.byte(23) == '-'
+    }
+}
+
+test "tunnel JSON pretty printing follows JSON.stringify layout" {
+    let value = std.json.Value.parse(r#"{"b":[1,true,null,"x\ny"],"a":{},"c":[]}"#) ?? .Null
+    let expected = "{\n  \"b\": [\n    1,\n    true,\n    null,\n    \"x\\ny\"\n  ],\n  \"a\": {},\n  \"c\": []\n}"
+    assert json_pretty(value, 0) == expected
+    let number = std.json.Value.parse("{\"n\":1.0,\"e\":1e3}") ?? .Null
+    assert json_pretty(number, 0) == "{\n  \"n\": 1,\n  \"e\": 1000\n}"
+    let quoted = std.json.Value.parse(r#"{"s":"a\"b\\c\u0001"}"#) ?? .Null
+    assert json_pretty(quoted, 0) == "{\n  \"s\": \"a\\\"b\\\\c\\u0001\"\n}"
+}
+
+test "tunnel duration parsing and TTL limits" {
+    assert parse_human_duration_ms("30m") == .Some(1800000)
+    assert parse_human_duration_ms("1d") == .Some(86400000)
+    assert parse_human_duration_ms("1h30m") == .Some(5400000)
+    assert parse_human_duration_ms(" 250ms ") == .Some(250)
+    assert parse_human_duration_ms("1000") == .Some(1000)
+    assert parse_human_duration_ms("0") == .Some(0)
+    assert parse_human_duration_ms("1h 30m") == .Some(5400000)
+    assert parse_human_duration_ms("1.5h").is_none()
+    assert parse_human_duration_ms("10x").is_none()
+    assert parse_human_duration_ms("").is_none()
+    assert parse_human_duration_ms("abc").is_none()
+    let ok: Result<u64, CliError> = try parse_ttl_ms_or_throw("45m", "--connect-ttl", 60000, 86400000)
+    assert ok.ok() == .Some(2700000)
+    let bad: Result<u64, CliError> = try parse_ttl_ms_or_throw("abc", "--connect-ttl", 60000, 86400000)
+    match bad {
+        .Err(error) => {
+            assert error.exit_code == 2
+            assert error.message == "Invalid value for --connect-ttl. Use a positive duration like 30m, 24h, 1d, or milliseconds."
+        }
+        .Ok(_) => assert false,
+    }
+    let small: Result<u64, CliError> = try parse_ttl_ms_or_throw("30s", "--connect-ttl", 60000, 86400000)
+    match small {
+        .Err(error) => {
+            assert error.exit_code == 2
+            assert error.message == "--connect-ttl must be between 60000ms and 86400000ms."
+        }
+        .Ok(_) => assert false,
+    }
+    let big: Result<u64, CliError> = try parse_ttl_ms_or_throw("40d", "--session-ttl", 300000, 2592000000)
+    match big {
+        .Err(error) => assert error.message == "--session-ttl must be between 300000ms and 2592000000ms.",
+        .Ok(_) => assert false,
+    }
+    assert is_unsafe_browser_port(25) && is_unsafe_browser_port(0) && is_unsafe_browser_port(6697)
+    assert !is_unsafe_browser_port(3000) && !is_unsafe_browser_port(47451)
+}
+
+test "tunnel shell quoting, replay commands and URI encoding" {
+    assert js_shell_quote("cloudflare") == "cloudflare"
+    assert js_shell_quote("http://a:1/x=y") == "http://a:1/x=y"
+    assert js_shell_quote("a b") == "'a b'"
+    assert js_shell_quote("it's") == "'it'\"'\"'s'"
+    assert js_shell_quote("") == "''"
+    let plain = build_tunnel_replay_command(
+        47451, "cloudflare", "quick", .None, false, .None, .None, .None, .None, .None,
+        false, false, false, false, false,
+    )
+    assert plain == "openchamber tunnel start --port 47451 --provider cloudflare --mode quick"
+    let full = build_tunnel_replay_command(
+        47451, "cloudflare", "managed-remote", .Some("my profile"), true, .Some("/tmp/my cfg.yml"),
+        .Some("app.example.com"), .Some("8443"), .Some(2700000), .Some(86400000),
+        true, false, true, false, true,
+    )
+    assert full == "openchamber tunnel start --port 47451 --profile 'my profile' --provider cloudflare --mode managed-remote --config '/tmp/my cfg.yml' --hostname app.example.com --https-port 8443 --connect-ttl 45m --session-ttl 1d --qr --token-file <redacted>"
+    let stdin_replay = build_tunnel_replay_command(
+        47452, "cloudflare", "managed-remote", .None, false, .None, .Some("h.example"),
+        .None, .None, .None, false, false, true, true, false,
+    )
+    assert stdin_replay == "openchamber tunnel start --port 47452 --provider cloudflare --mode managed-remote --hostname h.example --token-stdin"
+    assert build_tunnel_profile_add_command("cloudflare", "app.example.com") == "openchamber tunnel profile add --provider cloudflare --mode managed-remote --name <name> --hostname app.example.com --token <token>"
+    assert build_tunnel_profile_add_command("", "") == "openchamber tunnel profile add --provider cloudflare --mode managed-remote --name <name> --hostname '<hostname>' --token <token>"
+    assert js_encode_uri_component("a b/c?d=e&f") == "a%20b%2Fc%3Fd%3De%26f"
+    assert js_form_encode("a b/c?d=e&f") == "a+b%2Fc%3Fd%3De%26f"
+    assert field_mode_requires_display(std.json.Value.parse(r#"{"key":"managed-local"}"#) ?? .Null) == "config-path (or default cloudflared config)"
+    assert field_mode_requires_display(std.json.Value.parse(r#"{"key":"quick","requires":[]}"#) ?? .Null) == "none"
+    assert field_mode_requires_display(std.json.Value.parse(r#"{"key":"managed-remote","requires":["token","hostname"]}"#) ?? .Null) == "token, hostname"
+    assert default_mode_for_provider("cloudflare") == "quick"
+    assert default_mode_for_provider("tailscale") == "serve"
+    assert default_mode_for_provider("unknown") == ""
+}
+
+test "tunnel provider capabilities annotate display requirements" {
+    let providers = annotate_tunnel_providers(default_tunnel_provider_capabilities())
+    assert providers.is_array() && providers.len() == 3
+    let cloudflare = providers.at(0) catch { NotFound { .. } => .Null }
+    let modes = value_get(cloudflare, "modes") ?? .Null
+    assert modes.len() == 3
+    let managed_local = modes.at(2) catch { NotFound { .. } => .Null }
+    assert field_text_or(managed_local.clone(), "displayRequires", "") == "config-path (or default cloudflared config)"
+    let managed_remote = modes.at(1) catch { NotFound { .. } => .Null }
+    assert field_text_or(managed_remote, "displayRequires", "") == "token, hostname"
+    let quiet_requires = field_mode_requires_display(std.json.Value.parse(r#"{"key":"managed-remote","requires":["token","hostname"]}"#) ?? .Null)
+    assert std.text.join(quiet_requires.split(", "), ",") == "token,hostname"
+}
+
+test "tunnel profile JSON layout, lookup and masking" {
+    provide { std.sys.Host } {
+    let profile = TunnelProfile {
+        id: "id-one",
+        name: "Prod",
+        provider: "cloudflare",
+        mode: "managed-remote",
+        hostname: "app.example.com",
+        token: "secret123456",
+        created_at: 100.0,
+        updated_at: 200.5,
+    }
+    let profiles: Vec<TunnelProfile> = [profile.clone()]
+    let data = profiles_data_json(profiles.clone())
+    assert !data.ends_with("\n")
+    assert data == "{\n  \"version\": 1,\n  \"profiles\": [\n    {\n      \"id\": \"id-one\",\n      \"name\": \"Prod\",\n      \"provider\": \"cloudflare\",\n      \"mode\": \"managed-remote\",\n      \"hostname\": \"app.example.com\",\n      \"token\": \"secret123456\",\n      \"createdAt\": 100,\n      \"updatedAt\": 200.5\n    }\n  ]\n}"
+    assert profiles_json_payload(profiles.clone(), false).contains("\"token\": \"********3456\"")
+    assert profiles_json_payload(profiles, true).contains("\"token\": \"secret123456\"")
+    let ngrok = TunnelProfile {
+        id: "id-two",
+        name: "Other",
+        provider: "ngrok",
+        mode: "managed-remote",
+        hostname: "other.example.com",
+        token: "ngroktoken",
+        created_at: 1.0,
+        updated_at: 2.0,
+    }
+    let rows: Vec<TunnelProfile> = [profile.clone(), ngrok]
+    let legacy = legacy_pairs_json(rows)
+    assert !legacy.ends_with("\n")
+    assert legacy.contains("\"id\": \"id-one\"") && !legacy.contains("\"id\": \"id-two\"")
+    assert legacy.contains("\"updatedAt\": 200.5")
+    let empty_profiles: Vec<TunnelProfile> = []
+    assert profiles_data_json(empty_profiles.clone()) == "{\n  \"version\": 1,\n  \"profiles\": []\n}"
+    assert legacy_pairs_json(empty_profiles) == "{\n  \"version\": 1,\n  \"tunnels\": []\n}"
+    assert profile_json_inline(profile.clone(), false, "  ").starts_with("{\n    \"id\":")
+    match resolve_profile_by_name(rows, "prod", .None) {
+        .Ok(found) => assert found.id == "id-one",
+        .Err(_) => assert false,
+    }
+    let dup_rows: Vec<TunnelProfile> = [profile.clone(), TunnelProfile {
+        id: "id-three", name: "prod", provider: "ngrok",
+        mode: "managed-remote", hostname: "p.example.com", token: "tok",
+        created_at: 1.0, updated_at: 2.0,
+    }]
+    match resolve_profile_by_name(dup_rows.clone(), "PROD", .None) {
+        .Err(message) => assert message == "Profile name 'PROD' exists for multiple providers. Use --provider <id>.",
+        .Ok(_) => assert false,
+    }
+    match resolve_profile_by_name(dup_rows, "missing", .None) {
+        .Err(message) => assert message == "No tunnel profile found for name 'missing'. Run 'openchamber tunnel profile list'.",
+        .Ok(_) => assert false,
+    }
+    assert find_profile_index(rows, "cloudflare", "prod") == .Some(0)
+    assert find_profile_index(rows, "ngrok", "prod").is_none()
+    let payload = tunnel_qr_text("https://example.com/x")
+    assert payload.starts_with("\n📱 Scan this QR code to access the tunnel:\n\n")
+    assert payload.ends_with("\n\n")
+    assert payload.contains(qr_small_text("https://example.com/x"))
+    }
+}
+
+priv fn test_profile_env(dir: str) -> std.sys.EnvMap {
+    let vars = std.sys.EnvMap.empty()
+    let vars = vars.set("OPENCHAMBER_DATA_DIR", dir.clone()) ?? std.sys.EnvMap.empty()
+    vars.set("HOME", dir.clone()) ?? std.sys.EnvMap.empty()
+}
+
+test "tunnel profile files migrate legacy entries and stay private" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-tunnel")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        let env = test_profile_env(dir.clone())
+        provide { std.sys.Env.Fixed(move env) } {
+            std.sys.Fs.make_dir_all(dir.clone())?
+            let legacy_path = legacy_cloudflare_path()
+            let legacy_text = "{\"tunnels\":[{\"id\":\"old\",\"name\":\"old\",\"hostname\":\"old.example.com\",\"token\":\"oldtoken\",\"updatedAt\":12.5},{\"name\":\"old\",\"hostname\":\"two.example.com\",\"token\":\"tok2\",\"updatedAt\":13.5},{\"name\":\"invalid\",\"hostname\":\"h\",\"token\":false},null]}"
+            std.sys.write_text(legacy_path.clone(), legacy_text)?
+            let migrated = ensure_tunnel_profiles_migrated(false, false)
+            assert migrated.profiles.len() == 2
+            assert migrated.profiles[0].id == "old" && migrated.profiles[0].name == "old"
+            assert migrated.profiles[0].created_at == 12.5 && migrated.profiles[0].updated_at == 12.5
+            assert migrated.profiles[1].name == "old-2" && migrated.profiles[1].id.len() == 36
+            assert migrated.profiles[1].token == "tok2"
+            let profiles_path = tunnel_profiles_path()
+            let pairs_path = legacy_cloudflare_path()
+            let written = std.sys.Fs.read_text(profiles_path.clone())?
+            assert written == profiles_data_json(migrated.profiles.clone())
+            assert !written.ends_with("\n")
+            let pairs = std.sys.Fs.read_text(pairs_path.clone())?
+            assert pairs == legacy_pairs_json(migrated.profiles.clone())
+            assert !pairs.ends_with("\n")
+            let profile_stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(profiles_path.clone()))?
+            let pairs_stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(pairs_path.clone()))?
+            assert (profile_stat.mode.to_u32() & 0o777) == 0o600
+            assert (pairs_stat.mode.to_u32() & 0o777) == 0o600
+            let reread = ensure_tunnel_profiles_migrated(false, false)
+            assert reread.profiles.len() == 2 && reread.profiles[1].name == "old-2"
+            write_tunnel_profiles([])?
+            assert std.sys.Fs.read_text(profiles_path)? == "{\n  \"version\": 1,\n  \"profiles\": []\n}"
+            write_last_managed_local_config_path("/tmp/cloudflared.yml")?
+            let state = std.sys.Fs.read_text(tunnel_cli_state_path())?
+            assert state.contains("\"lastManagedLocalConfigPath\": \"/tmp/cloudflared.yml\"")
+            assert state.contains("\"updatedAt\": ")
+            assert !state.ends_with("\n")
+            assert read_last_managed_local_config_path() == "/tmp/cloudflared.yml"
+        }
+    }
+}
+
+test "tunnel profile dry-run migration writes nothing" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-tunnel")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        let env = test_profile_env(dir.clone())
+        provide { std.sys.Env.Fixed(move env) } {
+            std.sys.Fs.make_dir_all(dir.clone())?
+            let legacy_path = legacy_cloudflare_path()
+            let legacy_text = "{\"tunnels\":[{\"id\":\"old\",\"name\":\"old\",\"hostname\":\"old.example.com\",\"token\":\"oldtoken\",\"updatedAt\":12.5}]}"
+            std.sys.write_text(legacy_path.clone(), legacy_text.clone())?
+            let migrated = ensure_tunnel_profiles_migrated(false, true)
+            assert migrated.profiles.len() == 1
+            assert !std.sys.Fs.exists(tunnel_profiles_path())?
+            assert std.sys.Fs.read_text(legacy_path)? == legacy_text
+        }
+    }
+}
+
+test "tunnel token sources and file validation" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("occli-tunnel")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        let token_path = std.path.join(dir.clone(), "token.txt")
+        std.sys.write_text(token_path.clone(), "  file-token-123  \n")?
+        let by_flag = resolve_token(Options { token: .Some(" flag-token ") }) ?? Option.None
+        assert by_flag == .Some("flag-token")
+        let by_file = resolve_token(Options { token_file: .Some(token_path.clone()) }) ?? Option.None
+        assert by_file == .Some("file-token-123")
+        let missing_path = std.path.join(dir.clone(), "missing.txt")
+        let missing: Result<Option<str>, CliError> = try resolve_token(Options { token_file: .Some(missing_path.clone()) })
+        match missing {
+            .Err(error) => assert error.message == "Token file '${missing_path}' not found.",
+            .Ok(_) => assert false,
+        }
+        let multiple: Result<Option<str>, CliError> = try resolve_token(Options { token: .Some("a"), token_file: .Some(token_path.clone()) })
+        match multiple {
+            .Err(error) => {
+                assert error.message == "Multiple token sources specified (file, flag). Use only one of --token, --token-file, or --token-stdin."
+            }
+            .Ok(_) => assert false,
+        }
+        let empty_path = std.path.join(dir.clone(), "empty.txt")
+        std.sys.write_text(empty_path.clone(), "   \n")?
+        let empty: Result<Option<str>, CliError> = try resolve_token(Options { token_file: .Some(empty_path.clone()) })
+        match empty {
+            .Err(error) => assert error.message == "Token file '${empty_path}' is empty.",
+            .Ok(_) => assert false,
+        }
+        let binary_path = std.path.join(dir.clone(), "binary.txt")
+        std.sys.write_text(binary_path.clone(), "abc\u{0}def")?
+        let binary: Result<Option<str>, CliError> = try resolve_token(Options { token_file: .Some(binary_path.clone()) })
+        match binary {
+            .Err(error) => assert error.message == "Token file '${binary_path}' appears to be binary. Use a plain text token file.",
+            .Ok(_) => assert false,
+        }
+        let big_path = std.path.join(dir, "big.txt")
+        let big = "a".repeat(8193)
+        std.sys.write_text(big_path.clone(), big)?
+        let too_big: Result<Option<str>, CliError> = try resolve_token(Options { token_file: .Some(big_path.clone()) })
+        match too_big {
+            .Err(error) => assert error.message == "Token file '${big_path}' is too large (max 8192 bytes).",
+            .Ok(_) => assert false,
+        }
+    }
+}

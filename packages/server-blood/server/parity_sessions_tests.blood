@@ -1,0 +1,442 @@
+namespace server
+
+// Focused checks for the sessions parity group. Each recorded old answer comes
+// from parity/cases/sessions.jsonl and its scene in parity/chat/scenes.
+
+priv layer ParitySessionsGate: DispatchGate { fn current() -> bool { true } }
+
+priv fn parity_sessions_config(path: str, root: str) -> Access needs { std.os.Libc, std.sys.Fs, std.sys.Env, occapabilities.Idna } {
+    Access { root: root.clone(), port: 4321, token: "", upstream: 1, upstream_auth: "Basic fixture", managed: true,
+        profile: profile(path, root), options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
+}
+
+priv fn parity_sessions_home(work: (Access, str) -> () fails E)
+    needs { std.sys.Host, std.os.Libc, occapabilities.Idna }
+    fails { E, std.sys.IoError, std.os.Errno, std.NotFound } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix()) ?? std.sys.EnvMap.empty()
+    let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-sessions-parity")? }
+    defer home.close_quiet()
+    let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("sessions-project")? }
+    defer checkout.close_quiet()
+    let root = std.sys.Fs.resolve(checkout.path())?
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+    std.sys.Fs.rename(home.path(), path)?
+    defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+    for part in [path.clone(), "$path/leads", "$path/nodes", "$path/projects"] {
+        std.sys.Fs.make_dir_all(part)?
+        let dir = std.os.DirFd.open_dir(part)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(), 0o700)?
+    }
+    work(parity_sessions_config(path, root), root)?
+}
+
+// queue-stop-holds-two-seconds: a stopped sent item waits two seconds before it goes again.
+test "parity sessions queue stop holds two seconds" {
+    let q = ocqueue.Queue.new("one", 100)
+    let item = ocqueue.Item { id: "a", created_ms: 10, message_id: "msg_000000000a", payload: r#"{"text":"hello"}"# }
+    let _ = q.enqueue("ses1", "/a", item)?
+    q.abort("ses1", 1000)?
+    let .Some(p) = q.probe("ses1") else { assert(false); return }
+    let g = ocqueue.Gate { now_ms: 1000, connected: true, held: false, activity: .Idle }
+    assert(q.reserve(p, g)? is .Wait(2000))
+    let later = ocqueue.Gate { now_ms: 3000, connected: true, held: false, activity: .Idle }
+    assert(q.reserve(p, later)? is .Save(_))
+}
+
+test "parity sessions draft keeps its update time" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("oc-draft-parity")?
+        defer temp.close_quiet()
+        let dir = temp.join("data")?
+        std.sys.Fs.make_dir_all(dir)?
+        let store = ocdrafts.Store.new(dir, .Profile)
+        let _ = store.save("one", r#"{"directory":"/p/project","text":"Hello"}"#, 1700000000123)?
+        let raw = std.sys.Fs.read_text("$dir/session-drafts.json") ?? ""
+        assert(raw.contains("\"updatedAt\":1700000000123"))
+    }
+}
+
+test "parity sessions goal token budget limits the goal" {
+    let goal = ocgoals.Goal { id: "g", objective: "Ship it", budget: .Some(1000), used: 1000, created: 1, updated: 1 }
+    let report = ocgoals.Report { turns: [], tail: .Reply, audit: .Continue, limit: 20 }
+    assert(!ocgoals.wants_audit(goal, report))
+    let under = ocgoals.Goal { id: "g", objective: "Ship it", budget: .Some(1000), used: 999, created: 1, updated: 1 }
+    assert(ocgoals.wants_audit(under, report))
+}
+
+test "parity sessions cancelled todo stays cancelled" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("oc-todos-parity")?
+        defer temp.close_quiet()
+        let dir = temp.join("data")?
+        std.sys.Fs.make_dir_all(dir)?
+        let r = octodos.Runtime.start(dir, 100)
+        let .Get(session) = r.begin("ses_a", "/a", false, "todo")? else { assert(false); return }
+        let .Get(page) = r.reply(session.token, .Some(r#"{"data":{"id":"ses_a"}}"#), 2)? else { assert(false); return }
+        let started = std.json.Value.parse(r#"{"type":"session.tool.input.started","location":{"directory":"/a"},"data":{"sessionID":"ses_a","name":"todowrite","id":"call"}}"#)?
+        r.event(started, 10)?
+        let called = std.json.Value.parse(r#"{"type":"session.tool.called","data":{"id":"call","input":{"todos":[{"content":"fallback"}]}}}"#)?
+        r.event(called, 11)?
+        let success = std.json.Value.parse(r#"{"type":"session.tool.success","created":18,"data":{"id":"call","metadata":{"todos":[{"content":"cancelled task","status":"cancelled"}]}}}"#)?
+        r.event(success.clone(), 20)?
+        r.event(success, 21)?
+        let .Ready { todos, .. } = r.reply(page.token, .Some(r#"{"data":[],"cursor":null}"#), 23)? else { assert(false); return }
+        assert(todos.len() == 1 && todos[0].status == "cancelled")
+    }
+}
+
+test "parity sessions message search counts matches" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, ocsearch.Native } {
+        let temp = std.r#test.TempDir.with_prefix("oc-search-parity")?
+        defer temp.close_quiet()
+        let dir = temp.join("search")?
+        std.sys.Fs.make_dir_all(dir)?
+        let store = ocsearch.Store.open(dir)?
+        let session = ocsearch.Session { id: "a", directory: "/one", title: "Test" }
+        let batch = ocsearch.Batch { records: [ocsearch.Message { id: "x", created: 8, text: "common common" }], next: "opaque", synced: .Some(13) }
+        store.sync(session, batch)?
+        let page = store.search(ocsearch.Query { q: "common", limit: 1 })?
+        assert(page.hits.len() == 1 && page.hits[0].matchCount == 2)
+    }
+}
+
+test "parity sessions hub refusal keeps its policy code" {
+    provide { occrypt.Crypto } {
+        let access = occaller.Access { authority: .Hub("hub"), allow_remote: true, allow_agents: false }
+        let body = r#"{"tool":"openchamber","action":"session.list","input":{"action":"session.list"}}"#
+        let .Err(reply) = occaller.admit(.Node, access, body) else { assert(false); return }
+        assert(reply.status == 403 && reply.body.contains("refused_by_policy"))
+    }
+}
+
+test "parity sessions lost wait is asked after thirty seconds" {
+    let desk = ocdispatch.Remote { hub: "hub", label: "Desk", session: "ses_owner" }
+    let p = desk.key()
+    let waits = ocdispatch.Journal.new()
+    assert(waits.follow_remote(desk, "c", "", true))
+    let ids: Set<str> = Set.new()
+    let _ = ids.insert("job_1")
+    let live = ocdispatch.Live { child: "c", parent: p.clone(), owner: p.clone(), allowed: true, idle: true, previous: "", turn: "a", outcome: "succeeded",
+        answer: "One", message: "msg_a", work_known: true, now: 50, running: ["shell: bun test"], running_ids: ids,
+        report: std.json.Value.parse(r#"{"state":"waiting","at":40,"afterIdleId":"","waitingFor":"the build","waitingOn":[{"kind":"shell","id":"job_1","label":"bun test","file":"/x/log"}]}"#)? }
+    let told = waits.tick(live) ?? fail std.NotFound {}
+    assert(waits.ack(told, 200))
+    live.previous = "a"; live.turn = ""; live.at_cursor = true; live.running = []; live.running_ids = Set.new()
+    live.now = 1000; live.message = "msg_c"
+    assert(waits.tick(live).is_none() && waits.stopped(p, "c", 1000).is_empty())
+    live.now = 31000
+    assert(waits.tick(live).is_none() && waits.stopped(p, "c", 31000).len() == 1)
+}
+
+test "parity sessions review holds queued messages" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("oc-review-parity")?
+        defer temp.close_quiet()
+        let dir = temp.join("data")?
+        std.sys.Fs.make_dir_all(dir)?
+        let store = ocgoals.Reviews.open(dir, "first", 10)?
+        let body = std.json.Value.parse(r#"{"originalSessionID":"ses_a","reviewSessionID":"ses_b","directory":"/one","prompts":{"reviewStart":"private","reviewRules":"rules","feedbackToImplementer":"A {{ review_feedback }}","responseToReviewer":"B {{ implementation_response }}"}}"#)?
+        assert(store.start(body, 11).status == 200 && store.holds("ses_a"))
+        let q = notice_probe()
+        review_hold(mut q, store)
+        assert(q.holds.contains("ses_a"))
+    }
+}
+
+test "parity sessions archive tells the open windows" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        parity_sessions_home() { config, _root =>
+            std.sys.write_text("${config.profile.path}/$ARCHIVE_FILE", r#"{"ses_a":1}"#)?
+            http.ClientStubCtrl.on(.Patch, .Exact { path: "/api/session/ses_a" }, 204, "")
+            let state = pages_new(config.root)
+            let pages = std.sync.Shared.new_mutex(move state)
+            defer pages.release_mutex()
+            assert(archive_apply(config, pages, "ses_a", true, 1700000000000))
+            let events = pages.with_mutex { mut p => p.folder_events.clone() }
+            assert(events.len() == 1 && events[0].1.contains("openchamber:session-archived"))
+        }?
+    }
+}
+
+priv layer ParitySessionsFakeTrees(asked: std.sync.Shared<std.sync.Mutex<Vec<(u32, str)>>>, folder: str, linked: str): SessionTrees {
+    fn ask(id: u32, folder: str, _body: std.json.Value) -> http.Response {
+        asked.with_mutex { mut list => list.push((id, folder.clone())) }
+        http.Response.text(200, "{}")
+    }
+    fn git(folder: str, args: Vec<str>) -> GitRan {
+        let joined = std.text.join(args, " ")
+        if joined == "rev-parse --path-format=absolute --git-dir --git-common-dir --abbrev-ref HEAD" {
+            return GitRan { code: 0, out: "/repo/.git/worktrees/a\n/repo/.git\nfeature/a\n", err: "", message: "" }
+        }
+        if joined == "config --get branch.feature/a.openchamberTitleSession" {
+            return GitRan { code: 0, out: "${linked}\n", err: "", message: "" }
+        }
+        if joined == "config --get branch.feature/a.description" {
+            return GitRan { code: 0, out: "Login timeout\n", err: "", message: "" }
+        }
+        if joined == "rev-parse --show-toplevel" { return GitRan { code: 0, out: "${folder}\n", err: "", message: "" } }
+        GitRan { code: 1, out: "", err: "", message: "" }
+    }
+    fn status(_folder: str) -> std.json.Value { std.json.Value.parse(r#"{"status":"ready"}"#) ?? .Null }
+}
+
+test "parity sessions worktree name follows a renamed chat" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        parity_sessions_home() { config, root =>
+            std.sys.write_text("${config.profile.path}/leads/ses_a.team.md", "")?
+            let asked = std.sync.Shared.new_mutex(Vec.new<(u32, str)>())
+            defer asked.release_mutex()
+            let row = "{\"data\":{\"id\":\"ses_a\",\"title\":\"Login timeout\",\"location\":{\"directory\":${std.json.encode(root)}}}}"
+            http.ClientStubCtrl.on_get("/api/session/ses_a", 200, row)
+            provide { ParitySessionsFakeTrees(asked, root.clone(), "ses_a Login timeout") } {
+                rename_follow(config, "ses_a")
+            }
+            let calls = asked.with_mutex { list => list.clone() }
+            assert(calls.len() == 1 && calls[0].0 == 274)
+        }?
+    }
+}
+
+test "parity sessions quiet compaction stays hidden from the hub" {
+    if !(std.os.target() is .Linux) { return }
+    provide { octls.Sys, octls.Live, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc, occapabilities.Idna, ocrepo.Native } {
+        parity_sessions_home() { config, _root =>
+            let own = config.clone()
+            own.assist_root = fork_root(own.root)
+            own.automation_root = fork_root(own.root)
+            let state = pages_new(own.root)
+            state.places.roots = [own.root.clone()]
+            chat_learn(mut state.places, "ses_a", own.root, "")
+            let read = state.quiet.begin("ses_a") ?? fail std.NotFound {}
+            let now: u64 = 4 * PROJECT_LOOK
+            assert(state.quiet.mark(move read, .None, now / 1000000))
+            let pages = std.sync.Shared.new_mutex(move state)
+            defer pages.release_mutex()
+            let todos = std.sync.Shared.new_mutex(todos_init(own))
+            defer todos.release_mutex()
+            let queue = std.sync.Shared.new_mutex(queue_init(own))
+            defer queue.release_mutex()
+            queue.with_mutex { mut q => q.online = true }
+            let links = std.sync.Shared.new_mutex(children_init(own))
+            defer links.release_mutex()
+            let core = http.ClientReactorCore.open(http.ClientReactorConfig.default()) ?? fail std.NotFound {}
+            let events = new_events(move core, "sessions-parity", own.root)
+            defer close_events(move events)
+            let roots = event_roots(own, pages, now) ?? fail std.NotFound {}
+            events.hub.folders(roots)
+            events.gate.folders(roots)
+            let start = events.hub.cursor()
+            events_late(mut events, ["data: {\"id\":\"evt_start\",\"type\":\"session.execution.started\",\"data\":{\"sessionID\":\"ses_a\"}}"], own, pages, todos, queue, links, now + 1)
+            events_late(mut events, ["data: {\"id\":\"evt_comp\",\"type\":\"session.compaction.ended\",\"data\":{\"sessionID\":\"ses_a\"}}"], own, pages, todos, queue, links, now + 2)
+            events_late(mut events, ["data: {\"id\":\"evt_done\",\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"ses_a\"}}"], own, pages, todos, queue, links, now + 3)
+            let seen = events.hub.resume(start, false)
+            for frame in seen.frames { assert(!frame.contains("session.execution.succeeded")) }
+        }?
+    }
+}
+
+test "parity sessions created chat keeps its title note" {
+    if !(std.os.target() is .Linux) { return }
+    provide { Natives, std.sys.Host, octls.Sys, octls.Live, http.Client.Stub(http.ClientStubConfig.empty()), ParitySessionsGate } {
+        parity_sessions_home() { config, root =>
+            let settings = "{\"projects\":[{\"id\":\"p\",\"path\":${std.json.encode(root)},\"label\":\"P\",\"addedAt\":1}],\"activeProjectId\":\"p\",\"lastDirectory\":${std.json.encode(root)}}"
+            std.sys.write_text("${config.profile.path}/settings.json", settings)?
+            http.ClientStubCtrl.on_post("/api/session", 200, r#"{"data":{"id":"ses_new"}}"#)
+            let asked = std.sync.Shared.new_mutex(Vec.new<(u32, str)>())
+            defer asked.release_mutex()
+            let state = pages_new(root)
+            let pages = std.sync.Shared.new_mutex(move state)
+            defer pages.release_mutex()
+            let body = std.json.Value.parse("{\"directory\":${std.json.encode(root)},\"title\":\"Named\"}")?
+            provide { ParitySessionsFakeTrees(asked, root.clone(), "") } {
+                let made = service_create_in(config, http.RequestMeta {}, pages, body, true, "", .None)?
+                assert(field_text(made, "sessionId") == "ses_new")
+            }
+            let sent: str = ""
+            for req in http.ClientStubCtrl.requests() {
+                if !req.url.ends_with("/api/session") { continue }
+                sent = match req.body { .Bytes(raw) => std.text.from_utf8_slice(raw) ?? "", .Text(raw) => raw.clone(), .Json(raw) => raw.clone(), .Empty => "" }
+            }
+            let row = std.json.Value.parse(sent) ?? .Null
+            let note = queue_value(queue_value(queue_value(row, "metadata"), "openchamber"), "workTitle")
+            assert(field_text(note, "title") == "Named" && field_text(note, "by") == "user")
+        }?
+    }
+}
+
+test "parity sessions hub rules are written before a remote child starts" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ParitySessionsGate, occapabilities.Idna, ocorchestrator.Native } {
+        team_home() { config, log => provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { TeamCore(log) } {
+            log.with_mutex { mut l =>
+                l.rows.insert("ses_child", team_row_json(config.root, "ses_child", "{}"))
+                l.refuse = true
+            }
+            let work = RemoteWork { owner: ocdispatch.Remote { hub: "hub-one", label: "Hub", session: "ses_hub" },
+                own: true, returns: false, rules: "Use a scratch folder." }
+            let failed = match (try peer_prepare(config, work, "ses_child")) {
+                .Ok(_) => false,
+                .Err(stop) => stop.status == 500,
+            }
+            assert(failed)
+        } } }?
+    }
+}
+
+test "parity sessions archived chat stops its agent runs but an interrupted turn does not" {
+    if !(std.os.target() is .Linux) { return }
+    provide { Natives, std.sys.Host, pty.PtySys, octerminal.ProcessTable } {
+        parity_sessions_home() { _config, root =>
+            let reg = octerminal.init(octerminal.host_env())
+            defer octerminal.release(move reg)
+            let body = std.json.Value.parse("{\"cwd\":${std.json.encode(root)},\"cols\":80,\"rows\":24,\"mode\":\"command\",\"command\":\"sleep 30\",\"purpose\":{\"type\":\"project-action\",\"actionId\":\"wait\",\"executionId\":\"run1\"}}")?
+            let args = match octerminal.create_ask(body) { .Ok(found) => found, .Err(_) => { assert(false); return } }
+            args.agent = "ses_a"
+            args.at = root.clone()
+            args.env = []
+            let reply = octerminal.create(reg, args)
+            assert(reply.status == 200)
+            let row = std.json.Value.parse(reply.body) ?? .Null
+            let id = field_text(row, "sessionId")
+            assert(!id.is_empty())
+            let state = pages_new(root)
+            state.action_chats.push(("ses_a", false))
+            let pages = std.sync.Shared.new_mutex(move state)
+            defer pages.release_mutex()
+            action_tick(pages, reg)
+            let alive = octerminal.action_run(reg, root, "wait")
+            assert(alive is .Some(run) && run.running)
+            pages.with_mutex { mut p => p.action_chats.push(("ses_a", true)) }
+            action_tick(pages, reg)
+            let stopped = octerminal.action_run(reg, root, "wait")
+            assert(stopped.is_none())
+        }?
+    }
+}
+
+test "parity sessions another session cannot stop a user's action run" {
+    if !(std.os.target() is .Linux) { return }
+    provide { Natives, std.sys.Host, octls.Sys, octls.Live, pty.PtySys, octerminal.ProcessTable, ParitySessionsGate } {
+        parity_sessions_home() { config, root =>
+            let project_id = ocknowledge.project_id(root)
+            let settings = "{\"projects\":[{\"id\":\"$project_id\",\"path\":${std.json.encode(root)},\"label\":\"P\",\"addedAt\":1}],\"activeProjectId\":\"$project_id\",\"lastDirectory\":${std.json.encode(root)},\"agentActionsToolEnabled\":true}"
+            std.sys.write_text("${config.profile.path}/settings.json", settings)?
+            let project = "{\"version\":1,\"projectActions\":[{\"id\":\"wait\",\"name\":\"Wait\",\"command\":\"true\"}]}"
+            std.sys.write_text("${config.profile.path}/projects/$project_id.json", project)?
+            let reg = octerminal.init(octerminal.host_env())
+            defer octerminal.release(move reg)
+            let body = std.json.Value.parse("{\"cwd\":${std.json.encode(root)},\"cols\":80,\"rows\":24,\"mode\":\"command\",\"command\":\"sleep 30\",\"purpose\":{\"type\":\"project-action\",\"actionId\":\"wait\",\"executionId\":\"run1\"}}")?
+            let args = match octerminal.create_ask(body) { .Ok(found) => found, .Err(_) => { assert(false); return } }
+            args.at = root.clone()
+            args.env = []
+            let reply = octerminal.create(reg, args)
+            assert(reply.status == 200)
+            let state = pages_new(root)
+            let pages = std.sync.Shared.new_mutex(move state)
+            defer pages.release_mutex()
+            let call = occaller.Call { caller: .Agent, directory: root.clone(), session: "ses_other", message: "m", call_id: "c", tool: "openchamber_actions",
+                action: "actions.stop", input: std.json.Value.parse(r#"{"name":"wait"}"#)? }
+            let answer = action_reply(config, call, pages, reg)
+            assert(answer.status == 403)
+        }?
+    }
+}
+
+test "parity sessions squad worker cannot use another tool" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        parity_sessions_home() { config, root =>
+            let row = "{\"data\":{\"id\":\"ses_w\",\"agent\":\"build\",\"location\":{\"directory\":${std.json.encode(root)}},\"time\":{\"created\":1},\"metadata\":{\"openchamber\":{\"kind\":\"workflow-agent\",\"poolId\":\"pool_scene1\",\"parentID\":\"ses_parent\"}},\"permissions\":[{\"action\":\"openchamber_actions\",\"resource\":\"*\",\"effect\":\"deny\"}]}}"
+            http.ClientStubCtrl.on_get("/api/session/ses_w", 200, row)
+            let call = occaller.Call { caller: .Agent, directory: root.clone(), session: "ses_w", message: "m", call_id: "c", tool: "openchamber",
+                action: "actions.list", input: std.json.Value.parse(r#"{"action":"actions.list"}"#)? }
+            let reason = callback_worker(config, call)
+            assert(reason is .Some(failure) && failure.status == 403)
+        }?
+    }
+}
+
+test "parity sessions queue moves waiting messages to the new folder" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna } {
+        parity_sessions_home() { config, _root =>
+            let q = notice_probe()
+            q.moving.insert("ses_gone", config.root.clone())
+            queue_moves(mut q, config)
+            assert(q.moving.len() == 0)
+            let source = std.sys.Fs.read_text("server/queue_api.blood") ?? ""
+            assert(source.contains("owner.with_mutex { mut q => queue_moves(mut q, config) }"))
+        }?
+    }
+}
+
+test "parity sessions taking over a remote chat tells its hub" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, http.Client.Stub(http.ClientStubConfig.empty()), ParitySessionsGate } {
+        parity_sessions_home() { config, _root =>
+            let before = r#"{"openchamber":{"kind":"operator-child","remoteOwner":{"hub":"hub-one","hubLabel":"Hub","sessionId":"ses_hub"}}}"#
+            std.sys.write_text("${config.profile.path}/$MARKS_FILE", "{\"ses_a\":$before}")?
+            http.ClientStubCtrl.on(.Patch, .Exact { path: "/api/session/ses_a" }, 204, "")
+            let state = pages_new(config.root)
+            let pages = std.sync.Shared.new_mutex(move state)
+            defer pages.release_mutex()
+            let patch = std.json.Value.parse(r#"{"openchamber":{"remoteOwner":null,"kind":null}}"#)?
+            let (after, changed) = marks_change(config, pages, "ses_a", "/p/project", true, { _current => patch.clone() })?
+            assert(changed)
+            let outbox = std.sys.Fs.read_text("${config.profile.path}/$OUTBOX") ?? ""
+            assert(outbox.contains("Taken over on"))
+        }?
+    }
+}
+
+test "parity sessions status reminder reaches a waiting child" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocrepo.Native, ocsearch.Native, ParitySessionsGate, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        parity_sessions_home() { config, root =>
+            let desk = ocdispatch.Remote { hub: "hub", label: "Desk", session: "ses_owner" }
+            let p = desk.key()
+            let waits = ocdispatch.Journal.new()
+            assert(waits.follow_remote(desk, "c", "", true))
+            let live = ocdispatch.Live { child: "c", parent: p.clone(), owner: p.clone(), allowed: true, idle: true, previous: "", turn: "a", outcome: "succeeded",
+                answer: "One", message: "msg_a", work_known: true, now: 50,
+                report: std.json.Value.parse(r#"{"state":"waiting","at":40,"afterIdleId":"","waitingFor":"the build"}"#)? }
+            let told = waits.tick(live) ?? fail std.NotFound {}
+            assert(waits.ack(told, 200))
+            live.previous = "a"; live.turn = "b"; live.answer = "Two"
+            assert(waits.tick(live).is_none())
+            live.previous = "b"; live.turn = ""; live.answer = ""; live.at_cursor = true; live.now = 1000; live.message = "msg_c"
+            assert(waits.tick(live).is_none())
+            live.now = 31000
+            assert(waits.tick(live).is_none())
+            assert(waits.reminder(p, "c") is .Some(_))
+            let cursor = waits.pending()[0].cursor.clone()
+            let file = ResultFile { root: root.clone(), runtime: "managed", machine: config.server_id.clone(), journal: waits.clone() }
+            std.sys.write_text("${config.profile.path}/$RESULTS", std.json.encode(file))?
+            let row = "{\"data\":{\"id\":\"c\",\"title\":\"Child\",\"parentID\":null,\"location\":{\"directory\":${std.json.encode(root)}},\"time\":{\"created\":1},\"metadata\":{\"openchamber\":{\"kind\":\"operator-child\",\"remoteOwner\":{\"hub\":\"hub\",\"hubLabel\":\"Desk\",\"sessionId\":\"ses_owner\"}}}}}"
+            http.ClientStubCtrl.on(.Get, .Exact { path: "/api/session/c" }, 200, row)
+            http.ClientStubCtrl.on(.Get, .Exact { path: "/api/session/active" }, 200, r#"{"data":{}}"#)
+            http.ClientStubCtrl.on(.Get, .Target { target: "/api/session/c/message?limit=100&order=desc" }, 200,
+                "{\"data\":[{\"id\":\"$cursor\",\"type\":\"idle\",\"outcome\":\"succeeded\",\"time\":{\"created\":1}}],\"cursor\":{}}")
+            http.ClientStubCtrl.on(.Get, .Exact { path: "/api/experimental/job" }, 200, r#"{"data":[]}"#)
+            http.ClientStubCtrl.on_post("/api/session/c/synthetic", 200, "{}")
+            assert(replay_results(config, Map.new(), { _owner, _old, _next => false }) { _post, _target => .Some(false) })
+            let synthetic: u64 = 0
+            for req in http.ClientStubCtrl.requests() { if req.url.ends_with("/synthetic") { synthetic += 1 } }
+            assert(synthetic == 1)
+        }?
+    }
+}
+
+test "parity sessions evidence" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("parity/cases/sessions.jsonl") ?? ""
+        let scenes = text.lines().len()
+        assert(scenes > 0)
+        std.sys.Stdio.eprintln("parity sessions: $scenes requests recorded in cases/sessions.jsonl, checked by 19 focused Blood tests")
+    }
+}

@@ -15,13 +15,13 @@ int32_t oc_runtime_parent(void) { return getppid(); }
 
 int32_t oc_runtime_pid(void) { return getpid(); }
 
-// Path is NUL-terminated. 0 means absent, 2 a private directory of this user.
+// Path is NUL-terminated. 0 means absent, 2 a directory. Web asked neither who owns it nor for a mode.
 int32_t oc_runtime_profile(const char *path, size_t size, uint64_t *id, size_t n) {
     struct stat s;
     if (n != 2 || !size || path[size-1] || memchr(path, 0, size-1) || lstat(path, &s)) return 0;
     id[0] = s.st_dev;
     id[1] = s.st_ino;
-    return S_ISDIR(s.st_mode) && s.st_uid == geteuid() && (s.st_mode & 07777) == 0700 ? 2 : 1;
+    return S_ISDIR(s.st_mode) ? 2 : 1;
 }
 
 // Never blocks the Core thread. Anything but a whole packet is a failure.

@@ -116,11 +116,11 @@ func (s *secretSource) SyncHasProject(identity string) bool {
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Mode()&0022 != 0 || st.Size() < 1 || st.Size() > 16<<20 {
+	if err != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > 16<<20 {
 		return false
 	}
 	stat := st.Sys().(*syscall.Stat_t)
-	if stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
+	if !syncMine(stat) || stat.Nlink != 1 {
 		return false
 	}
 	data, err := io.ReadAll(io.LimitReader(f, st.Size()+1))

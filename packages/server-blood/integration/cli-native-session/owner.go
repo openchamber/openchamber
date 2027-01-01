@@ -74,22 +74,21 @@ func (c *command) connectAuto() {
 			password = environmentPassword()
 		}
 	}
-	c.port, c.client, c.password, c.token = target.Port, target.client(), password, ""
+	token := ""
+	if password == "" {
+		token = os.Getenv("OPENCHAMBER_LOCAL_TOKEN")
+		if token != "" && (len(token) < 32 || strings.ContainsAny(token, "\r\n")) {
+			c.fail(1, "Local authorization required.")
+		}
+	}
+	c.port, c.client, c.password, c.token = target.Port, target.client(), password, token
 }
 
 func (c *command) connectSchedule() {
-	if os.Getenv("OPENCHAMBER_LOCAL_TOKEN") != "" {
-		c.connect()
-		return
-	}
 	c.connectAuto()
 }
 
 func (c *command) connectProjects(explicit string) {
-	if explicit == "" && os.Getenv("OPENCHAMBER_LOCAL_TOKEN") != "" {
-		c.connect()
-		return
-	}
 	if _, configured := os.LookupEnv("OPENCHAMBER_UI_PASSWORD_FILE"); configured {
 		password, err := readPasswordFile(os.Getenv("OPENCHAMBER_UI_PASSWORD_FILE"))
 		if err != nil {

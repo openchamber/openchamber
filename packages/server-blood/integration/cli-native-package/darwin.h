@@ -1,4 +1,5 @@
 #define OC_CLI_CLIENT
+#include <sys/sysctl.h>
 #include "darwin-control.h"
 #include "darwin_code.h"
 
@@ -20,7 +21,7 @@ static bool current_directory(int pid, FileId id) {
         equal_id(id, (FileId){s->vst_dev, s->vst_ino});
 }
 
-// The record names one process: its start, log, folder and signed code. Its program may be of another build.
+// See registry.h: the program file can be a newer one by now, so the signed image the process runs is compared.
 static bool matches(const Record *rec) {
     struct vnode_fdinfo log;
     struct vinfo_stat *s = &log.pvi.vi_stat;

@@ -24,3 +24,4 @@ pub fn native_program_data(mut out: [u8]) -> i64 { std.os.ocdl_program_data(mut 
 
 pub fn native_variables(mut out: [u8]) -> i64 { std.os.ocdl_variables(mut out) }
 pub fn native_protect(path: [u8]) -> u32 { std.os.ocdl_protect(path) }
+pub fn native_look(key: [u8], keep: i32) -> i32 { std.os.ocdl_look(key, keep) }

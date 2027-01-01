@@ -1,0 +1,424 @@
+namespace occli
+
+// Port of bin/lib/cli-control.ts, commands-session.ts, commands-models.ts and commands-projects.ts.
+
+priv const WORKTREE_TIMEOUT_MS: u64 = 360000
+
+// The input of a control action as JSON fields. Empty values are left out, as JSON.stringify does with undefined.
+pub struct ControlFields {
+    pub items: Vec<(str, str)> = []
+}
+
+pub fn ControlFields.raw(mut fields: ControlFields, key: str, value: str) {
+    fields.items.push((key.clone(), value.clone()))
+}
+
+pub fn ControlFields.text(mut fields: ControlFields, key: str, value: Option<str>) {
+    if value is .Some(given) { fields.items.push((key.clone(), json_quote(given))) }
+}
+
+pub fn ControlFields.flag(mut fields: ControlFields, key: str, value: bool) {
+    fields.items.push((key.clone(), if value { "true" } else { "false" }))
+}
+
+priv fn ControlFields.find(fields: ControlFields, key: str) -> Option<str> {
+    for (name, value) in fields.items { if name == key { return .Some(value.clone()) } }
+    .None
+}
+
+priv fn ControlFields.json(fields: ControlFields) -> str {
+    let parts: Vec<str> = []
+    for (name, value) in fields.items { parts.push("${json_quote(name)}:$value") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+pub fn filled(value: Option<str>) -> Option<str> {
+    let text = (value ?? return .None).trim().clone()
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+// What a template string of the old command shows for a field.
+pub fn shown(value: std.json.Value, key: str) -> Option<str> {
+    let field = value.get_view(key) ?? return .None
+    if field.is_null() { return .None }
+    let text = field.as_str() ?? json_pretty(field.clone(), 0)
+    if text.is_empty() || text == "0" || text == "false" { .None } else { .Some(text.clone()) }
+}
+
+pub fn child(value: std.json.Value, key: str) -> std.json.Value {
+    let field = value.get_view(key) ?? return .Null
+    field.to_owned()
+}
+
+pub fn rows(value: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let list: Vec<std.json.Value> = []
+    if child(value, key) is .List { items } { for i in 0..items.len() { list.push(items.get(i).clone()) } }
+    list
+}
+
+// An object of the given fields as the old command printed it: its own state first, missing fields left out.
+pub fn print_fields(fields: [(str, std.json.Value)], nulls: bool = false) needs { std.sys.Stdio } {
+    let state = "\"ok\""
+    let parts: Vec<str> = []
+    for (key, value) in fields {
+        if value.is_null() && !nulls { continue }
+        if key == "status" { state = json_pretty(value, 0) } else { parts.push(",${json_quote(key)}:${json_pretty(value, 0)}") }
+    }
+    let text = "{\"status\":$state${std.text.join(parts, "")}}"
+    let whole = std.json.Value.parse_bytes(std.bytes.of_str(text)) catch { std.json.Bad { .. } => std.json.Value.Null }
+    write_out("${json_pretty(whole, 0)}\n")
+}
+
+pub fn print_result(result: std.json.Value) needs { std.sys.Stdio } {
+    let fields: Vec<(str, std.json.Value)> = []
+    if result.clone() is .Object { keys, values } {
+        for i in 0..keys.len() { fields.push((keys.get(i).clone(), values.get(i).clone())) }
+    }
+    print_fields(fields, true)
+}
+
+// The list under `key`, empty when there is none.
+pub fn list_value(value: std.json.Value, key: str) -> std.json.Value {
+    let found = child(value, key)
+    if found is .List { .. } { return found }
+    std.json.Value.parse_bytes(std.bytes.of_str("[]")) catch { std.json.Bad { .. } => std.json.Value.Null }
+}
+
+priv fn control_timeout(action: str, input: ControlFields) -> Option<u64> {
+    let checkout = action == "session.create" || input.find("worktree").is_some()
+    if input.find("wait") != .Some("true") { return if checkout { .Some(WORKTREE_TIMEOUT_MS) } else { .None } }
+    let seconds = std.num.parse_u64(input.find("timeout") ?? "") ?? 600
+    .Some(seconds * 1000 + 30000 + (if checkout { WORKTREE_TIMEOUT_MS } else { 0 }))
+}
+
+// What is left after a failure in the middle, and how to go on from there.
+priv fn control_partial(port: u64, input: ControlFields, body: std.json.Value) -> str {
+    if json_bool(body, "partial") != .Some(true) { return "" }
+    let step = json_str(body, "partialAction") ?? ""
+    let directory = filled(json_str(body, "directory"))
+    if step == "worktree-created" && directory is .Some(place) {
+        let retry = "openchamber session create --directory ${js_shell_quote(place)} --port $port"
+        for key in ["prompt", "title", "model", "agent", "variant", "timeout"] {
+            let raw = input.find(key) ?? continue
+            let plain = std.json.Value.parse_bytes(std.bytes.of_str(raw)) ?? continue
+            retry.push(" --$key ${js_shell_quote(plain.as_str() ?? raw)}")
+        }
+        for (key, flag) in [("goal", "--goal"), ("wait", "--wait"), ("lastAssistant", "--last-assistant")] {
+            if input.find(key) == .Some("true") { retry.push(" $flag") }
+        }
+        if input.find("goalTokenBudget") is .Some(budget) { retry.push(" --goal-token-budget $budget") }
+        return " A worktree remains at $place. Retry without --worktree: $retry"
+    }
+    let session = filled(json_str(body, "sessionId")) ?? return ""
+    let subject = if step == "goal-configured" { "Goal on session" } else { "Forked session" }
+    " $subject $session remains available${if directory is .Some(place) { " in $place" } else { "" }}."
+}
+
+pub fn control_action(port: u64, action: str, input: ControlFields, options: Options) -> std.json.Value
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let request = RequestOptions.from_cli(options)
+    request.method = .Some("POST")
+    request.body = .Some("{\"action\":${json_quote(action)},\"input\":${input.json()}}")
+    request.timeout_ms = control_timeout(action, input)
+    let answer = request_json(port, "/api/openchamber/control", request)?
+    if answer.status >= 200 && answer.status < 300 { return answer.body }
+    let reason = filled(json_str(answer.body, "error")) ?? "Failed to execute $action"
+    fail CliError {
+        message: "$reason${control_partial(port, input, answer.body)}",
+        exit_code: if answer.status == 400 || answer.status == 404 { 2 } else { 1 },
+    }
+}
+
+pub fn control_port(options: Options) -> u64 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    resolve_target_port(TargetOptions { port: options.port, explicit_port: options.explicit_port, host: options.host.clone() })?
+}
+
+pub fn goal_budget(options: Options) -> Option<u64> fails { CliError } {
+    let given = options.goal_token_budget ?? return .None
+    if !options.goal { fail usage_error("--goal-token-budget requires --goal.") }
+    let raw = given.trim()
+    for i in 0..raw.len() { if raw.byte(i) < '0' || raw.byte(i) > '9' { raw = "" ; break } }
+    let budget = std.num.parse_u64(raw) ?? 0u64
+    if budget < 1000 || budget > 100000000 { fail usage_error("--goal-token-budget must be an integer from 1000 to 100000000.") }
+    .Some(budget)
+}
+
+priv fn session_target(options: Options) -> (str, str) fails { CliError } {
+    let session = filled(options.session.clone()) ?? { fail usage_error("Missing required --session.") }
+    let directory = filled(options.directory.clone()) ?? { fail usage_error("Missing required --dir.") }
+    (session, directory)
+}
+
+priv fn prompt_model(options: Options) -> Option<str> fails { CliError } {
+    let model = filled(options.model.clone()) ?? return .None
+    let slash = find_byte(model, '/') ?? 0
+    if slash == 0 || slash == model.len() - 1 { fail usage_error("--model must be in provider/model format.") }
+    .Some(model)
+}
+
+// Number() of the old command takes signs, spaces and a zero fraction.
+priv fn wait_timeout(given: str) -> u64 fails { CliError } {
+    let seconds = std.num.parse_f64(given.trim()) ?? 0.0
+    let whole = if seconds >= 1.0 && seconds <= 86400.0 { seconds.to_u64() } else { 0u64 }
+    if whole == 0 || whole.to_f64() != seconds {
+        fail usage_error("--timeout must be a whole number of seconds from 1 to 86400.")
+    }
+    whole
+}
+
+priv fn check_wait(options: Options, action: str) fails { CliError } {
+    if options.timeout is .Some(given) {
+        if !options.wait { fail usage_error("--timeout requires --wait.") }
+        let _ = wait_timeout(given)?
+    }
+    if options.last_assistant && !options.wait && action != "messages" {
+        fail usage_error("--last-assistant requires --wait for session $action.")
+    }
+}
+
+priv fn add_wait(mut input: ControlFields, options: Options) fails { CliError } {
+    input.flag("wait", options.wait)
+    if options.timeout is .Some(given) { input.raw("timeout", "${wait_timeout(given)?}") }
+    input.flag("lastAssistant", options.last_assistant)
+}
+
+priv fn add_prompt(mut input: ControlFields, options: Options) fails { CliError } {
+    input.text("model", prompt_model(options)?)
+    input.text("agent", filled(options.agent.clone()))
+    input.text("variant", filled(options.variant.clone()))
+    if options.goal { input.flag("goal", true) }
+    if goal_budget(options)? is .Some(budget) { input.raw("goalTokenBudget", "$budget") }
+}
+
+pub fn session_create_input(options: Options) -> ControlFields fails { CliError } {
+    let directory = filled(options.directory.clone())
+    let project = filled(options.project.clone())
+    if directory.is_none() && project.is_none() { fail usage_error("Missing required --dir or --project.") }
+    if directory.is_some() && project.is_some() { fail usage_error("Provide only one of --dir or --project.") }
+    let prompt = filled(options.prompt.clone())
+    let input = ControlFields {}
+    input.text("directory", directory)
+    input.text("projectId", project)
+    let title = filled(options.title.clone())
+    input.text("title", if title.is_some() { title } else { filled(options.name.clone()) })
+    input.text("prompt", prompt.clone())
+    let _ = prompt_model(options)?
+    let _ = goal_budget(options)?
+    if options.goal && prompt.is_none() { fail usage_error("--goal requires --prompt.") }
+    add_prompt(mut input, options)?
+    if filled(options.worktree.clone()) is .Some(name) {
+        input.text("worktree", .Some(name))
+        input.text("branch", filled(options.branch.clone()))
+        input.text("startRef", filled(options.start_ref.clone()))
+    }
+    if options.set_upstream is .Some(upstream) { input.flag("setUpstream", upstream) }
+    check_wait(options, "create")?
+    add_wait(mut input, options)?
+    input
+}
+
+pub fn session_prompt_input(options: Options, action: str) -> ControlFields fails { CliError } {
+    let (session, directory) = session_target(options)?
+    let prompt = filled(options.prompt.clone()) ?? { fail usage_error("Missing required --prompt.") }
+    let input = ControlFields {}
+    input.text("directory", .Some(directory))
+    input.text("prompt", .Some(prompt))
+    let _ = prompt_model(options)?
+    if filled(options.message.clone()) is .Some(message) {
+        if action != "fork" { fail usage_error("--message is only valid for session fork.") }
+        input.text("messageId", .Some(message))
+    }
+    add_prompt(mut input, options)?
+    input.text("sessionId", .Some(session))
+    check_wait(options, action)?
+    add_wait(mut input, options)?
+    input
+}
+
+priv fn messages_input(options: Options) -> ControlFields fails { CliError } {
+    let (session, directory) = session_target(options)?
+    check_wait(options, "messages")?
+    let role = (options.role ?? "").clone()
+    if options.last_assistant && !role.is_empty() && role != "assistant" {
+        fail usage_error("--last-assistant cannot be combined with a non-assistant --role.")
+    }
+    role = if options.last_assistant { "assistant" } else { filled(.Some(role.clone())) ?? "all" }
+    if !contains_text(["all", "user", "assistant"], role) { fail usage_error("--role must be one of: all, user, assistant.") }
+    let last = options.last || options.last_assistant
+    if options.all && (last || options.limit.is_some()) { fail usage_error("--all cannot be combined with --last or --limit.") }
+    if last && options.limit.is_some() { fail usage_error("--last cannot be combined with --limit.") }
+    let input = ControlFields {}
+    input.text("sessionId", .Some(session))
+    input.text("directory", .Some(directory))
+    input.text("role", .Some(role.clone()))
+    input.flag("all", options.all)
+    input.flag("last", last)
+    if !options.all && !last { input.raw("limit", "${options.limit ?? 10}") }
+    add_wait(mut input, options)?
+    input
+}
+
+pub fn message_text(message: std.json.Value) -> str {
+    let who = if json_str(message, "role") == .Some("user") { "User" } else { "Assistant" }
+    let details = ""
+    if child(message, "createdAt").as_f64() is .Some(at) && at != 0.0 { details = oc_iso_ms(at.to_i64()) }
+    else if filled(json_str(message, "createdAt")) is .Some(at) { details = oc_normalize_timestamp(.Some(at.clone())) ?? at }
+    if shown(message, "model") is .Some(model) { details = if details.is_empty() { model } else { "$details $model" } }
+    "**$who**${if details.is_empty() { "" } else { "\n\n*$details*" }}\n\n${json_str(message, "text") ?? ""}"
+}
+
+priv fn first_filled(value: std.json.Value, keys: [str]) -> Option<str> {
+    for key in keys { if filled(json_str(value, key)) is .Some(text) { return .Some(text) } }
+    .None
+}
+
+pub fn session_line(session: std.json.Value) -> str {
+    let title = first_filled(session, ["title", "slug", "id"]) ?? "untitled"
+    let model = child(session, "model")
+    let name = "unknown-model"
+    if first_filled(model, ["providerID", "providerId"]) is .Some(provider) &&
+        first_filled(model, ["id", "modelID", "modelId"]) is .Some(id) { name = "$provider/$id" }
+    let line = "- `$title` — `$name`, `${first_filled(session, ["agent"]) ?? "unknown-agent"}`"
+    if first_filled(model, ["variant"]) is .Some(variant) && variant != "default" { line.push(", `$variant`") }
+    if first_filled(child(session, "status"), ["type"]) is .Some(status) { line.push(" — status:$status") }
+    line.push(" — `${first_filled(session, ["directory"]) ?? "unknown-directory"}`")
+    line
+}
+
+// The result is printed all the same, only the exit code tells that the session is not done.
+priv fn waiting_code(options: Options, result: std.json.Value) -> u8 needs { std.sys.Stdio } {
+    if !options.wait || json_str(child(result, "sessionStatus"), "type") != .Some("waiting") { return 0 }
+    if !options.json { write_err_line("Session is waiting for the user and has not finished.") }
+    1
+}
+
+priv fn report_prompt(options: Options, out: Output, result: std.json.Value, action: str) -> u8 needs { std.sys.Stdio } {
+    let code = waiting_code(options, result)
+    let session = shown(result, "sessionId")
+    let last = child(result, "lastAssistantMessage")
+    if out.json {
+        print_result(result)
+        return code
+    }
+    if out.quiet {
+        write_out("${session ?? ""}\n")
+        if shown(last, "text") is .Some(text) { write_out("$text\n") }
+        return code
+    }
+    let create = action == "create"
+    intro(out, if create { "Session Created" } else if action == "fork" { "Session Forked" } else { "Session Prompt Sent" })
+    log_status(out, .Success, session ?? (if create { "session created" } else { "$action completed" }),
+        .Some("directory: ${shown(result, "directory") ?? "unknown"}"))
+    let worktree = child(result, "worktree")
+    if create && shown(worktree, "path") is .Some(path) {
+        log_status(out, .Info, "worktree: ${shown(worktree, "branch") ?? shown(worktree, "name") ?? "created"}", .Some(path))
+    }
+    if shown(result, "promptDispatched").is_some() {
+        let what = if shown(result, "dispatchedAsCommand").is_some() { "command" } else { "prompt" }
+        log_status(out, .Info, "${if create { "initial " } else { "" }}$what dispatched", .None)
+    }
+    if shown(result, "goalEnabled").is_some() {
+        let budget = shown(result, "goalTokenBudget")
+        log_status(out, .Info, "goal mode active", if budget is .Some(n) { .Some("budget: $n") } else { .None })
+    }
+    if json_str(child(result, "sessionStatus"), "type") is .Some(status) { log_status(out, .Info, "session status: $status", .None) }
+    outro(out, if create { "created" } else if action == "fork" { "forked" } else { "sent" })
+    if !last.is_null() { write_out("\n${message_text(last)}\n") }
+    code
+}
+
+pub fn session_command(options: Options, action: str, out: Output) -> u8
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    if action == "help" {
+        show_session_help()
+        return 0
+    }
+    if action == "list" {
+        let port = control_port(options)?
+        let input = ControlFields {}
+        input.text("directory", filled(options.directory.clone()))
+        input.raw("limit", "${options.limit ?? 10}")
+        input.flag("all", options.all)
+        input.flag("withStatus", options.with_status)
+        let body = control_action(port, "session.list", input, options)?
+        if out.json {
+            print_result(body)
+            return 0
+        }
+        let lines: Vec<str> = []
+        for session in rows(body, "sessions") { lines.push(session_line(session)) }
+        write_out(if lines.is_empty() { "No sessions found.\n" } else { "${std.text.join(lines, "\n")}\n" })
+        return 0
+    }
+    if action == "status" {
+        let (session, directory) = session_target(options)?
+        let port = control_port(options)?
+        let input = ControlFields {}
+        input.text("sessionId", .Some(session.clone()))
+        input.text("directory", .Some(directory.clone()))
+        let result = control_action(port, "session.status", input, options)?
+        let status = json_str(child(result, "sessionStatus"), "type") ?? "undefined"
+        if out.json { print_result(result) }
+        else { write_out(if out.quiet { "$status\n" } else { "$session status:$status directory:$directory\n" }) }
+        return 0
+    }
+    if action == "messages" {
+        let input = messages_input(options)?
+        let result = control_action(control_port(options)?, "session.messages", input, options)?
+        let code = waiting_code(options, result)
+        if out.json {
+            print_result(result)
+            return code
+        }
+        let texts: Vec<str> = []
+        for message in rows(result, "messages") {
+            texts.push(if out.quiet { json_str(message, "text") ?? "" } else { message_text(message) })
+        }
+        write_out(if texts.is_empty() { "No text messages found.\n" }
+            else { "${std.text.join(texts, if out.quiet { "\n\n" } else { "\n\n---\n\n" })}\n" })
+        return code
+    }
+    if action != "send" && action != "fork" && action != "create" { fail usage_error("Unknown session command '$action'.") }
+    let input = if action == "create" { session_create_input(options)? } else { session_prompt_input(options, action)? }
+    let result = control_action(control_port(options)?, "session.$action", input, options)?
+    report_prompt(options, out, result, action)
+}
+
+priv fn model_lines(settings: std.json.Value, key: str) -> str {
+    let text = ""
+    for entry in rows(settings, key) {
+        let provider = first_filled(entry, ["providerID", "providerId"]) ?? continue
+        let model = first_filled(entry, ["modelID", "modelId", "id"]) ?? continue
+        text.push("- `$provider/$model`\n")
+    }
+    if text.is_empty() { "- none\n" } else { text }
+}
+
+pub fn models_command(options: Options, out: Output) -> u8
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    let result = control_action(control_port(options)?, "models.list", ControlFields {}, options)?
+    if out.json {
+        print_result(result)
+        return 0
+    }
+    let variant = first_filled(result, ["defaultVariant"])
+    let model = "${first_filled(result, ["defaultModel"]) ?? "none"}${if variant is .Some(name) { " ($name)" } else { "" }}"
+    write_out("Default: `$model` / `${first_filled(result, ["defaultAgent"]) ?? "none"}`\n\nFavorites:\n${model_lines(result, "favoriteModels")}\nRecent:\n${model_lines(result, "recentModels")}")
+    0
+}
+
+pub fn projects_command(options: Options, out: Output) -> u8
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    let body = control_action(control_port(options)?, "projects.list", ControlFields {}, options)?
+    let projects = rows(body, "projects")
+    if out.json {
+        print_fields([("projects", list_value(body, "projects"))])
+        return 0
+    }
+    let lines: Vec<str> = []
+    for project in projects {
+        lines.push("- `${shown(project, "label") ?? "undefined"}` — `${shown(project, "id") ?? "undefined"}` — `${shown(project, "path") ?? "undefined"}`")
+    }
+    write_out(if lines.is_empty() { "No projects found.\n" } else { "${std.text.join(lines, "\n")}\n" })
+    0
+}

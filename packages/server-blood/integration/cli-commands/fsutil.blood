@@ -1,0 +1,104 @@
+namespace occli
+
+// Small file helpers with names of their own.
+
+pub fn oc_dirname(path: str) -> str {
+    let last: Option<u64> = .None
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { last = .Some(i) }
+    }
+    match last {
+        .Some(at) => if at == 0 { "/" } else { path[0..at].clone() },
+        .None => ".",
+    }
+}
+
+pub fn oc_ensure_dir(path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path.is_empty() || path == "/" { return }
+    std.sys.Fs.make_dir_all(path)?
+}
+
+pub fn oc_write_file(path: str, text: str, mode: u32) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = oc_dirname(path.clone())
+    if !parent.is_empty() && parent != "." { std.sys.Fs.make_dir_all(parent)? }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, mode)?
+    let written = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+    let closed = try std.sys.Fs.close(move fd)
+    written?
+    closed?
+}
+
+pub fn oc_read_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    .Some(text)
+}
+
+pub fn oc_iso_ms(ms: i64) -> str {
+    let full = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 })
+    let part = "${1000 + ms % 1000}"
+    "${full[0..19]}.${part[1..4]}Z"
+}
+
+pub fn oc_now_ms() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1_000_000
+}
+
+pub fn oc_normalize_timestamp(value: Option<str>) -> Option<str> {
+    let raw = match value {
+        .Some(text) => text.trim().clone(),
+        .None => return .None,
+    }
+    if raw.is_empty() { return .None }
+    let at = std.time.parse_rfc3339(raw) catch { std.Malformed { .. } => return .None }
+    .Some(oc_iso_ms(at.ns / 1_000_000))
+}
+
+pub fn oc_parse_time_ms(value: Option<str>) -> Option<i64> {
+    let raw = match value {
+        .Some(text) => text.trim().clone(),
+        .None => return .None,
+    }
+    if raw.is_empty() { return .None }
+    let at = std.time.parse_rfc3339(raw) catch { std.Malformed { .. } => return .None }
+    .Some(at.ns / 1_000_000)
+}
+
+pub fn oc_json_optional_str(value: Option<str>) -> str {
+    match value {
+        .Some(text) => json_quote(text),
+        .None => "null",
+    }
+}
+
+pub fn oc_json_str_array(items: [str]) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(", ") }
+        out.push(json_quote(items[i]))
+    }
+    out.push("]")
+    out
+}
+
+pub fn oc_unique_paths(paths: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in paths {
+        if !out.contains(path.clone()) { out.push(path.clone()) }
+    }
+    out
+}
+
+pub fn oc_resolve_path(path: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if path.starts_with("/") { return std.path.normalize(path) }
+    let cwd = std.path.resolve(".") catch { std.sys.IoError { .. } => "/" }
+    std.path.normalize(std.path.join(cwd, path))
+}
+
+pub fn oc_strip_trailing_slashes(text: str) -> str {
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == '/' { end -= 1 }
+    if end == 0 { "/" } else { text[0..end].clone() }
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "occli"
+    entry: "occli.main"
+    deps: [
+        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+    ffi: Ffi { symbols: [] }
+}

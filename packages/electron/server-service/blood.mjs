@@ -155,7 +155,7 @@ export async function restartOlderServers({ root, profile, env, platform = proce
   const ask = async (action, timeout, cwd = os.homedir()) => JSON.parse((await run(command, [action, '--json'],
     { cwd, env: { ...env, OPENCHAMBER_DATA_DIR: profile }, timeout, maxBuffer: 1 << 20 })).stdout);
   const older = async () => {
-    const { instances = [] } = await ask('status', 10_000);
+    const instances = ((await ask('status', 10_000)).instances ?? []).filter((one) => one.runtime === 'cli');
     return instances.every((one) => one.olderVersion && one.launchMode === 'daemon') ? instances : [];
   };
   try {

@@ -138,11 +138,11 @@ func sshRead(dir *os.File, name string, max int64) ([]byte, error) {
 	f := os.NewFile(uintptr(fd), name)
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Mode()&0077 != 0 || st.Size() < 1 || st.Size() > max {
+	if err != nil || !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > max {
 		return nil, sshUnavailable
 	}
 	stat := st.Sys().(*syscall.Stat_t)
-	if stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
+	if !syncMine(stat) || stat.Nlink != 1 {
 		return nil, sshUnavailable
 	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))

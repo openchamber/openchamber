@@ -213,7 +213,7 @@ if [[ -z $ready ]]; then
   # Another checkout keeps its programs here too. Keep the newest 12 and whatever may still run.
   ls -t "$kept/$group-"*.args 2>/dev/null | tail -n +13 | while read -r old; do
     [[ -z $(find "$old" -mmin +10) ]] || rm -f "$old" "${old%.args}" "${old%.args}.lock"
-  done
+  done || :
   flock -u 9
 fi
 if [[ $group == files ]]; then

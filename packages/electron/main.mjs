@@ -1356,7 +1356,9 @@ const spawnLocalServer = async () => {
   const serverStartedAt = performance.now();
   recordElectronStartupPerformance('electron.server.start');
   await inheritUserShellEnv();
-  if (!(await state.warmServiceProbe)) await localPreflight.afterStartupContent(state.earlyNavigation?.loaded, { afterLoadMs: 400, capMs: 1500 });
+  // The pause kept the heavy Node server away from the page that is loading. The Blood server starts on its own.
+  const light = Boolean(localServerPaths().bloodRoot);
+  if (!light && !(await state.warmServiceProbe)) await localPreflight.afterStartupContent(state.earlyNavigation?.loaded, { afterLoadMs: 400, capMs: 1500 });
   if (state.quitInProgress) throw new Error('quit before the local server started');
   const settings = readSettingsRoot();
   const config = resolveLocalServerConfig(settings, { isNetworkAccessBlocked });

@@ -140,12 +140,12 @@ echo "$OPENCHAMBER_DATA_DIR $*" >> '${calls}'
 case $1 in status) echo '${JSON.stringify({ instances })}';; *) echo '{"results":[{"ok":true,"toPort":4801}]}';; esac
 `, { mode: 0o755 });
   const start = () => restartOlderServers({ root, profile, env: { PATH: '/usr/bin:/bin' }, platform: 'linux', settleMs: 1 });
-  const old = { port: 4801, pid: 11, launchMode: 'daemon', olderVersion: true };
+  const old = { runtime: 'cli', port: 4801, pid: 11, launchMode: 'daemon', olderVersion: true };
   write(old);
   assert.deepEqual(await start(), []);
   assert.equal(fs.existsSync(calls), false);
   fs.writeFileSync(path.join(profile, 'run/openchamber-4801.pid'), '11');
-  for (const other of [{ ...old, launchMode: 'foreground' }, { port: 4802, pid: 12, launchMode: 'daemon' }]) {
+  for (const other of [{ ...old, launchMode: 'foreground' }, { runtime: 'cli', port: 4802, pid: 12, launchMode: 'daemon' }]) {
     write(old, other);
     assert.deepEqual(await start(), []);
   }

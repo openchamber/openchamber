@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -841,9 +842,24 @@ func (i installation) waitForeground(cmd *exec.Cmd, l locator) error {
 	return nil
 }
 
-func shutDownServer(s launch, host string, port int) bool {
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	base := "http://" + net.JoinHostPort(legacyDialHost(host), strconv.Itoa(port))
+func shutDownServer(target liveLocator, s launch) bool {
+	dialHost := legacyDialHost(target.Host)
+	port := target.Port
+	transport := &http.Transport{
+		Proxy:              nil,
+		DisableKeepAlives:  true,
+		DisableCompression: true,
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 1500 * time.Millisecond}).DialContext(ctx, "tcp",
+				net.JoinHostPort(dialHost, strconv.Itoa(port)))
+		},
+	}
+	client := &http.Client{
+		Timeout:       1500 * time.Millisecond,
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	base := "http://" + net.JoinHostPort(dialHost, strconv.Itoa(port))
 	post := func(cookie *http.Cookie) *http.Response {
 		req, err := http.NewRequest(http.MethodPost, base+"/api/system/shutdown", nil)
 		if err != nil {
@@ -908,7 +924,7 @@ func shutDownServer(s launch, host string, port int) bool {
 }
 
 func (i installation) stopEntry(target liveLocator, s launch) error {
-	requested := shutDownServer(s, target.Host, target.Port)
+	requested := shutDownServer(target, s)
 	if requested && i.waitExit(target.locator, target.handle, 30*time.Second) {
 		return nil
 	}
@@ -1142,12 +1158,22 @@ func (o *options) execute() error {
 	if err != nil {
 		return err
 	}
-	lockOpen := true
 	closeLock := func() {
-		if lockOpen {
+		if lock != nil {
 			lock.Close()
-			lockOpen = false
+			lock = nil
 		}
+	}
+	holdLock := func() error {
+		if lock != nil {
+			return nil
+		}
+		next, err := i.lock()
+		if err != nil {
+			return err
+		}
+		lock = next
+		return nil
 	}
 	defer closeLock()
 	live, err := i.loadLive(true)
@@ -1483,6 +1509,7 @@ func (o *options) execute() error {
 			humanIntro("OpenChamber Restart")
 		}
 		results := make([]restartResult, 0, len(plans))
+		var foregroundFailure error
 		for _, item := range plans {
 			mode := item.target.LaunchMode
 			if mode == "" {
@@ -1506,9 +1533,23 @@ func (o *options) execute() error {
 			}
 			if mode == "foreground" {
 				// A foreground server is restarted by its process manager, not by
-				// this command. Report success only if the server answers again.
-				if !waitRestarting(item.target.Host, item.target.Port, 5*time.Second) {
-					return fmt.Errorf("Foreground instance on port %d was stopped and did not restart", item.target.Port)
+				// this command. Release the state lock so the old foreground command
+				// can exit and its replacement can register, then report success
+				// only if the server answers again.
+				closeLock()
+				restarted := waitRestarting(item.target.Host, item.target.Port, 5*time.Second)
+				if err := holdLock(); err != nil {
+					return err
+				}
+				if fresh, err := i.readState(); err == nil {
+					entries = fresh
+				}
+				if !restarted {
+					foregroundFailure = fmt.Errorf("Foreground instance on port %d was stopped and did not restart", item.target.Port)
+					if human {
+						humanLog(f.failure, foregroundFailure.Error())
+					}
+					continue
 				}
 				results = append(results, restartResult{FromPort: item.target.Port, ToPort: item.target.Port, LaunchMode: mode, OK: true})
 				if human {
@@ -1529,6 +1570,9 @@ func (o *options) execute() error {
 			if human {
 				humanLog(f.success, fmt.Sprintf("port %d restarted\nmode: %s", next.Port, mode))
 			}
+		}
+		if foregroundFailure != nil {
+			return foregroundFailure
 		}
 		if o.json {
 			out := restartOutput{Status: "ok", RestartedCount: len(results), Results: results}

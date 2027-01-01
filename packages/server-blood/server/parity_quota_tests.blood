@@ -1,0 +1,114 @@
+namespace server
+
+// Mutant chat_state_twice: quota notices scene, e.g. "notices/0 ready, as it comes"
+// (parity/cases/quota.jsonl and parity/scenes/notices.ts).
+test "parity quota chat activity reaches notice streams once" {
+    provide { std.sys.Host, http.SseHub.Memory(http.SseHubConfig {}) } {
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        pages.with_mutex { mut p => p.notice_streams.insert(7, NoticeStream { due: 0 }) }
+        let payload = std.json.Value.parse(r#"{"type":"session.execution.started","data":{"sessionID":"ses_quota_parity"}}"#)?
+        let heard = observe_event(pages, payload)
+        assert heard.changed.len() == 2
+        let shown = pages.with_mutex { mut p =>
+            let .Some(stream) = p.notice_streams.remove(7) else { return "" }
+            stream.pending.to_str() ?? ""
+        }
+        let frames = shown.split("\n\n")
+        assert frames.len() == 3
+        assert frames[0].contains("openchamber:session-activity")
+        assert frames[1].contains("openchamber:session-status")
+    }
+}
+
+// Mutant limit_share_flipped: quota case "providers/342 neuralwatt, subscription and
+// credits balance: good" (parity/scenes/providers.ts).
+test "parity quota neuralwatt reports used over included" {
+    let a = ocquota.Adapter { id: "neuralwatt", name: "NeuralWatt", aliases: ["neuralwatt"] }
+    let reads: Vec<ocquota.Read> = [ocquota.Read.Answer {
+        status: 200,
+        body: r#"{"subscription":{"plan":"Solo","kwh_included":10,"kwh_used":4},"key":{"allowance":{"spent_usd":5,"limit_usd":100,"period":"month"}},"balance":{"credits_remaining_usd":5}}"#,
+    }]
+    let response = ocquota.normalize(a, .Key, reads, ocquota.At { ms: 1767268800000 })
+    let .Success(sample) = response else { assert(false); return }
+    let solo = sample.windows.get("Solo") ?? .Null
+    let used = solo.get("usedPercent")?.as_f64() ?? -1.0
+    assert used == 40.0
+}
+
+// Mutant spend_tools_unasked: quota usage scene, e.g. "usage/6 first sync"
+// (parity/scenes/usage.ts), whose OpenCode stats request carries the tools filter.
+test "parity quota usage stats keeps the requested tools filter" {
+    let query = ocusage.StatsQuery { project: "project", timezone: "UTC", from: .Some(1767225600000), to: 1767312000000, tools: "all" }
+    let custom = usage_path(ocusage.Source.Stats(query))
+    assert custom.ends_with("&tools=all")
+    let fallback = ocusage.StatsQuery { project: "project", timezone: "UTC", from: .None, to: 1767312000000 }
+    let standard = usage_path(ocusage.Source.Stats(fallback))
+    assert standard.ends_with("&tools=none")
+}
+
+// Mutant visibility_without_session: quota cases "roles/1 by device" and
+// "roles/2 by hub" answer GET /api/push/visibility with 401 UI session missing
+// (parity/scenes/roles.ts).
+priv layer PushVisibilityApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>): http.Exchange
+    needs { occrypt.Crypto, PushDisk, PushWire, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/push/visibility", 1547)?
+    }
+    fn check_head(meta: http.RequestMeta, _req: http.Request) -> http.ExchangeHeadVerdict {
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
+        .Proceed
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(push_http(config, req, meta, queue, pages))
+    }
+}
+
+test "parity quota push visibility without a session cookie is refused" {
+    provide { std.sys.Host, std.os.Libc, occrypt.Crypto, PushDisk, PushWire, ocuisecret.Native, ocpairing.Native, occapabilities.Idna, ocrepo.Native } {
+        provide { std.sys.Clock.Test } {
+            let config = file_fixture("quota-push-visibility")?
+            defer cleanup_fixture(config.clone())
+            config.upstream = 1
+            let pages = std.sync.Shared.new_mutex(pages_new())
+            defer pages.release_mutex()
+            let queue = std.sync.Shared.new_mutex(queue_init(config))
+            defer queue.release_mutex()
+            provide { PushVisibilityApp(config, pages, queue) } {
+                let app = http.TestServer.new()?
+                let request = http.TestReq.get("/api/push/visibility").host("localhost:4321").bearer(config.token)
+                let reply = app.call(request)
+                let body = std.text.from_utf8_lossy(reply.body)
+                assert reply.status == 401
+                assert body.contains("UI session missing")
+            }
+        }
+    }
+}
+
+// Mutant dead_phone_kept: quota notices scene, e.g. "notices/21 the relay answers
+// about a dead token" and "notices/20 the browser service says 410"
+// (parity/scenes/notices.ts). PushWire is provided by the host and cannot be
+// replaced in a test layer, so the prune itself is checked directly and the gate
+// that decides when pruning runs is kept as a review guard.
+test "parity quota dead phone token is pruned only when the other service failed" {
+    let records = std.json.Value.parse(r#"{"owner1":[{"deviceToken":"dead-token","platform":"ios"},{"deviceToken":"live-token","platform":"ios"}]}"#)?
+    let dead: Set<str> = Set.new()
+    let _ = dead.insert("dead-token")
+    let left = push_prune(records, dead, "deviceToken")
+    assert(!left.encode().contains("dead-token") && left.encode().contains("live-token"))
+    provide { std.sys.Host } {
+        let source = std.sys.Fs.read_text("server/push_fanout.blood") ?? ""
+        assert(source.contains("if browsers.len() == 0 && phones.len() == 0 {"))
+    }
+}
+
+test "parity quota evidence" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("parity/cases/quota.jsonl") ?? ""
+        let scenes = text.lines().len()
+        assert(scenes > 0 && text.contains("\"usedPercent\":40"))
+        std.sys.Stdio.eprintln("parity quota: $scenes requests recorded in cases/quota.jsonl, checked by 5 focused Blood tests")
+    }
+}

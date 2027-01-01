@@ -1,0 +1,167 @@
+namespace occli
+
+priv fn fixed_env(pairs: [(str, str)]) -> std.sys.EnvMap {
+    let m = std.sys.EnvMap.empty()
+    for (k, v) in pairs { m = m.set(k.clone(), v.clone()) ?? std.sys.EnvMap.empty() }
+    m
+}
+
+test "api url helpers follow configured bind host" {
+    provide { std.sys.Env.Fixed(fixed_env([("OPENCHAMBER_HOST", "0.0.0.0")])) } {
+        assert configured_bind_host(.None) == "0.0.0.0"
+        assert resolve_api_host(.None) == "127.0.0.1"
+        assert build_local_url(3000, "/health", .None) == "http://127.0.0.1:3000/health"
+        assert build_local_url(3000, "health", .Some("::")) == "http://[::1]:3000/health"
+        assert format_host_for_url(.Some("::1")) == "[::1]"
+    }
+    provide { std.sys.Env.Fixed(fixed_env([("OPENCHAMBER_INJECTED_ENV", "OPENCHAMBER_HOST"), ("OPENCHAMBER_HOST", "0.0.0.0")])) } {
+        assert configured_bind_host(.None) == "127.0.0.1"
+        assert resolve_api_host(.Some("[::1]")) == "::1"
+    }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+        assert configured_bind_host(.None) == "127.0.0.1"
+        assert build_local_url(47441, "/api/system/info", .Some("10.0.0.5")) == "http://10.0.0.5:47441/api/system/info"
+    }
+}
+
+test "api json readers keep values and missing fields" {
+    let body = std.json.Value.parse(r#"{"runtime":"web","pid":42,"ok":true,"name":"a"}"#) ?? .Null
+    assert json_str(body.clone(), "runtime") == .Some("web")
+    assert json_f64(body.clone(), "pid") == .Some(42.0)
+    assert json_bool(body.clone(), "ok") == .Some(true)
+    assert json_u64(body.clone(), "pid") == .Some(42)
+    assert json_str(body.clone(), "missing").is_none()
+    assert json_f64(body.clone(), "name").is_none()
+}
+
+test "instances parse native session owners" {
+    let text = r#"[
+        {"port":3000,"pid":42,"address":"127.0.0.1","identity":"1:2","protected":true},
+        {"port":47441,"pid":7,"address":"::1"}
+    ]"#
+    let rows = parse_session_owners(text)
+    assert rows.len() == 2
+    assert rows[0].port == 3000 && rows[0].pid == .Some(42) && rows[0].protected
+    assert rows[0].address == "127.0.0.1"
+    assert rows[1].port == 47441 && rows[1].address == "::1" && !rows[1].protected
+    assert parse_session_owners("not json").is_empty()
+    assert parse_session_owners("{}").is_empty()
+}
+
+test "policy pinned relay url validation" {
+    assert pinned_relay_url_of(.Some(" wss://relay.example/ws ")) == .Some("wss://relay.example/ws")
+    assert pinned_relay_url_of(.Some("ws://host/ws")) == .Some("ws://host/ws")
+    assert pinned_relay_url_of(.Some("https://host/ws")).is_none()
+    assert pinned_relay_url_of(.Some("wss://")).is_none()
+    assert pinned_relay_url_of(.Some("   ")).is_none()
+}
+
+test "time helpers format ISO milliseconds" {
+    assert oc_iso_ms(0) == "1970-01-01T00:00:00.000Z"
+    assert oc_iso_ms(1767300000123) == "2026-01-01T20:40:00.123Z"
+    assert oc_normalize_timestamp(.Some("2026-01-01T23:20:00Z")) == .Some("2026-01-01T23:20:00.000Z")
+    assert oc_normalize_timestamp(.Some("nope")).is_none()
+}
+
+test "qr output matches qrcode-terminal small mode" {
+    let want = r###"▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+█ ▄▄▄▄▄ █▀▄█▀▄█ ▄▄▄▄▄ █
+█ █   █ █▀▄█▀██ █   █ █
+█ █▄▄▄█ █▀▀ ▄ █ █▄▄▄█ █
+█▄▄▄▄▄▄▄█▄█ ▀ █▄▄▄▄▄▄▄█
+█ ▄ ▄▄▀▄▄▄▄▀█ ▄█ █▄█▄▀█
+█▀ ▀▀█ ▄ ██▄▄█▄█▀ ▄ ▄██
+█▄█▄█▄▄▄█▀▄▀ ▀ ▀█▄▀▄█ █
+█ ▄▄▄▄▄ █▄▀▀▀ ▀ ▄█▀█▄▀█
+█ █   █ █ ▀▄█ ██ ██ ███
+█ █▄▄▄█ █ ▀█▄█▄█▀ ▄ ███
+█▄▄▄▄▄▄▄█▄▄▄▄█▄██▄▄▄▄██
+"###
+    assert qr_small_text("hi") == want
+}
+
+
+priv fn invite_result(value: Option<str>) -> str {
+    let result = try invite_code_of(value)
+    match result {
+        .Ok(.Some(code)) => "OK:${code}",
+        .Ok(.None) => "OK:none",
+        .Err(error) => "ERR:${error.exit_code}:${error.message}",
+    }
+}
+
+test "connect server url normalization and host helpers" {
+    assert normalize_server_url_for_connection(" https://EXAMPLE.com:443/a/ ") == .Some("https://example.com/a")
+    assert normalize_server_url_for_connection("http://Example.COM:80/") == .Some("http://example.com")
+    assert normalize_server_url_for_connection("https://host/path?x=1#frag") == .Some("https://host/path?x=1")
+    assert normalize_server_url_for_connection("http://[::1]:47441") == .Some("http://[::1]:47441")
+    assert normalize_server_url_for_connection("http://[::1]:80/") == .Some("http://[::1]")
+    assert normalize_server_url_for_connection("ftp://example.test").is_none()
+    assert normalize_server_url_for_connection("example.test").is_none()
+    assert normalize_server_url_for_connection("https://").is_none()
+    assert normalize_server_url_for_connection("https://host:99999").is_none()
+    assert is_loopback_server_url("http://127.0.0.1:3000")
+    assert is_loopback_server_url("http://LOCALHOST:3000")
+    assert is_loopback_server_url("http://[::1]:3000")
+    assert !is_loopback_server_url("http://10.0.0.5:3000")
+    assert is_wildcard_bind_host("0.0.0.0") && is_wildcard_bind_host("::") && is_wildcard_bind_host("[::]")
+    assert !is_wildcard_bind_host("127.0.0.1")
+}
+
+test "host invite codes accept links and codes" {
+    assert invite_result(.Some("ABC123XYZ789")) == "OK:ABC123XYZ789"
+    assert invite_result(.Some("  ABC 123-xyz9  ")) == "OK:ABC 123-xyz9"
+    assert invite_result(.Some("openchamber://join-account?c=ABC123XYZ789")) == "OK:ABC123XYZ789"
+    assert invite_result(.Some("openchamber://join-account?x=1&c=ABC%20123456789")) == "OK:ABC 123456789"
+    assert invite_result(.Some("openchamber://join-account/?c=ABC123XYZ789")) == "OK:ABC123XYZ789"
+    assert invite_result(.Some("openchamber://join-account/a/b?c=ABC123XYZ789")) == "OK:ABC123XYZ789"
+    assert invite_result(.Some("openchamber://join-account?c=first&c=second")) == "OK:first"
+    assert invite_result(.Some("openchamber://join-account?c=ABC123XYZ789#frag?c=second")) == "OK:ABC123XYZ789"
+    assert invite_result(.Some("openchamber://join-account?c=")) == "ERR:2:Use a link from \"Add a device to this account\" on the Account page."
+    assert invite_result(.Some("openchamber://join-account?c=&c=ABC123XYZ789")) == "ERR:2:Use a link from \"Add a device to this account\" on the Account page."
+    assert invite_result(.Some("openchamber://join-account#frag?c=ABC123XYZ789")) == "ERR:2:Use a link from \"Add a device to this account\" on the Account page."
+    assert invite_result(.Some("short")) == "ERR:2:The invitation is 12 letters and digits, or the link shown with it."
+    assert invite_result(.Some("openchamber://other?c=ABC123XYZ789")) == "ERR:2:Use a link from \"Add a device to this account\" on the Account page."
+    assert invite_result(.Some("openchamber://join-account?x=1")) == "ERR:2:Use a link from \"Add a device to this account\" on the Account page."
+    assert invite_result(.Some("   ")) == "OK:none"
+    assert invite_result(.None) == "OK:none"
+}
+
+test "qr output matches qrcode-terminal for a URL" {
+    let want = r###"▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+█ ▄▄▄▄▄ █▄▄███▄ ▄▄▀ ▄▄█ ▄▄▄▄▄ █
+█ █   █ █ ▀█ ▄▄ █ ▀█▀▄█ █   █ █
+█ █▄▄▄█ █▄ ▄▄▀▄██▄▄▀  █ █▄▄▄█ █
+█▄▄▄▄▄▄▄█▄▀▄▀▄█ ▀ ▀ █▄█▄▄▄▄▄▄▄█
+█▄▄▄ ▀█▄█▄▀███▀█▀▀▄▄ ▀ ▀▀ ▄▄█ █
+█▄▄█▄▄▀▄█▄██▀▀▀▀█▄█▄▀ ▄▄█▀█▄▄▀█
+█▀▄▀▄▀█▄█  ▀ █ █▀▄▄█ █▄▀██▄ ▀▀█
+█ ▀▄█▄▄▄▄█  █ ▄▀▀▀██▄█ ▀  █▄ ▄█
+█▄▄▀▀█ ▄▀ █▀▄▀▄ ▀██▄█▀▄█ ▄ ▀ ██
+█▄███  ▄█▄▄ ▄ █▀▄▀  █▄▀█▄▀█ ███
+██▄▄▄▄▄▄█  ▄▄ █▀█ ▄ █ ▄▄▄   ▀▀█
+█ ▄▄▄▄▄ ██▀█▄▄ ▀▀▄▄ ▄ █▄█  █ ██
+█ █   █ █▀█ ▀ ▄█▀▀▄ ▀  ▄  ▀▄▄ █
+█ █▄▄▄█ █  █ ██▄██▄▄▄▀ ▀▄▀▀▄▀▄█
+█▄▄▄▄▄▄▄█▄▄████▄███▄▄▄███▄██▄██
+"###
+    assert qr_small_text("https://login.example/device?code=WXYZ-9876") == want
+}
+
+
+test "policy file validation checks modes and jev" {
+    let ok = std.json.Value.parse(r#"{"enterpriseMode":true,"permissionModes":["ask","auto"],"permissionDefaultMode":"auto","jev":{"url":"https://example.test"}}"#) ?? .Null
+    assert policy_file_valid(ok, "/etc/openchamber/policy.json")
+    let ask_ok = std.json.Value.parse(r#"{"permissionModes":["safety"],"permissionDefaultMode":"ask"}"#) ?? .Null
+    assert policy_file_valid(ask_ok, "/etc/openchamber/policy.json")
+    let absent_modes = std.json.Value.parse(r#"{"permissionDefaultMode":"auto"}"#) ?? .Null
+    assert policy_file_valid(absent_modes, "/etc/openchamber/policy.json")
+    let bad_default = std.json.Value.parse(r#"{"permissionModes":["ask"],"permissionDefaultMode":"auto"}"#) ?? .Null
+    assert !policy_file_valid(bad_default, "/etc/openchamber/policy.json")
+    let bad_mode = std.json.Value.parse(r#"{"permissionModes":["nope"]}"#) ?? .Null
+    assert !policy_file_valid(bad_mode, "/etc/openchamber/policy.json")
+    let bad_jev = std.json.Value.parse(r#"{"jev":{"model":"m"}}"#) ?? .Null
+    assert !policy_file_valid(bad_jev, "/etc/openchamber/policy.json")
+    let bad_field = std.json.Value.parse(r#"{"jev":{"url":5}}"#) ?? .Null
+    assert !policy_file_valid(bad_field, "/etc/openchamber/policy.json")
+}

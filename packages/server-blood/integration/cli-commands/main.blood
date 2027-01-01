@@ -1,0 +1,204 @@
+namespace occli
+
+priv fn has_plain_flag(args: [str]) -> bool {
+    for arg in args {
+        if arg == "--plain" { return true }
+    }
+    false
+}
+
+priv fn url_host_valid_for_http(hostname: str) -> bool {
+    if hostname == "localhost" || hostname == "127.0.0.1" || hostname == "[::1]" { return true }
+    hostname.ends_with(".localhost")
+}
+
+priv fn accounts_enabled() -> bool needs { std.sys.Env } {
+    let raw = std.sys.Env.var("OPENCHAMBER_ACCOUNT_API_URL") ?? ""
+    let override = raw.trim()
+    if override.is_empty() { return false }
+    let https = override.starts_with("https://")
+    let http = override.starts_with("http://")
+    if !https && !http { return false }
+    let prefix = if https { 8 } else { 7 }
+    let rest = override[prefix..override.len()]
+    let end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' { end = i; break }
+    }
+    let authority = rest[0..end]
+    if authority.is_empty() || authority.contains("@") { return false }
+    let hostname = if authority.starts_with("[") {
+        let close = find_byte(authority, ']')
+        match close {
+            .Some(at) => authority[0..at + 1].clone(),
+            .None => return false,
+        }
+    } else {
+        let colon = find_byte(authority, ':')
+        match colon {
+            .Some(at) => authority[0..at].clone(),
+            .None => authority.clone(),
+        }
+    }
+    if hostname.is_empty() { return false }
+    if https { return true }
+    url_host_valid_for_http(hostname)
+}
+
+priv fn print_removed_errors(out: Output, errors: [str]) needs { std.sys.Stdio } {
+    if out.json {
+        print_json_removed_errors(errors)
+    } else {
+        for error in errors {
+            write_err_line("Error: ${error}")
+        }
+    }
+}
+
+priv fn run_command(parsed: Parsed, out: Output) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, http.Client } fails { CliError } {
+    let command = parsed.command.clone()
+    if parsed.help_requested {
+        if command == "tunnel" {
+            show_tunnel_help()
+        } else if command == "startup" {
+            show_startup_help()
+        } else if command == "connect-url" {
+            show_connect_url_help()
+        } else if command == "host" && accounts_enabled() {
+            show_host_help()
+        } else if command == "schedule" {
+            show_schedule_help()
+        } else if command == "session" {
+            show_session_help()
+        } else if command == "models" {
+            show_models_help()
+        } else if command == "projects" {
+            show_projects_help()
+        } else if command == "control" {
+            show_control_help()
+        } else {
+            show_help(accounts_enabled())
+        }
+        return 0
+    }
+    if command == "tunnel" {
+        let subcommand = parsed.subcommand ?? "help"
+        if subcommand == "help" {
+            show_tunnel_help()
+            return 0
+        }
+        if subcommand == "completion" {
+            let shell = parsed.tunnel_action ?? "bash"
+            match completion_script(shell.clone()) {
+                .Some(script) => {
+                    write_out(script)
+                    return 0
+                }
+                .None => {
+                    return fail usage_error("Unsupported shell '${shell}'. Supported: bash, zsh, fish.")
+                }
+            }
+        }
+        let known = ["help", "providers", "ready", "doctor", "status", "start", "stop", "profile", "completion"]
+        if contains_text(known, subcommand) {
+            return tunnel_command(parsed.options, subcommand.clone(), parsed.tunnel_action, out)?
+        }
+        let suggestion = find_closest_match(subcommand.clone(), known, 3)
+        let hint = match suggestion {
+            .Some(value) => " Did you mean '${value}'?",
+            .None => "",
+        }
+        return fail usage_error("Unknown tunnel subcommand '${subcommand}'.${hint} Use 'openchamber tunnel help'.")
+    }
+    if command == "startup" {
+        let action = parsed.startup_action ?? "status"
+        return startup_command(parsed.options, action, out)?
+    }
+    if command == "connect-url" {
+        return connect_url_command(parsed.options, out)?
+    }
+    if command == "host" {
+        return host_command(parsed.options, out)?
+    }
+    if command == "update" {
+        return update_command(parsed.options, out)?
+    }
+    if command == "schedule" { return schedule_command(parsed.options, parsed.schedule_action ?? "help", out)? }
+    if command == "session" { return session_command(parsed.options, parsed.session_action ?? "help", out)? }
+    if command == "models" { return models_command(parsed.options, out)? }
+    if command == "projects" { return projects_command(parsed.options, out)? }
+    if command == "control" {
+        let action = parsed.control_action ?? "help"
+        if action != "help" {
+            return fail usage_error("Unknown control command '${action}'.")
+        }
+        show_control_help()
+        return 0
+    }
+    let known_commands = [
+        "serve", "connect-url", "host", "stop", "restart", "status", "schedule", "session",
+        "models", "projects", "logs", "startup", "update", "tunnel", "control",
+    ]
+    if !contains_text(known_commands, command) || command.is_empty() {
+        let candidates = [
+            "serve", "stop", "restart", "status", "schedule", "session", "models", "projects",
+            "control", "tunnel", "startup", "logs", "update",
+        ]
+        let suggestion = find_closest_match(command.clone(), candidates, 3)
+        let hint = match suggestion {
+            .Some(value) => " Did you mean '${value}'?",
+            .None => "",
+        }
+        let message = "Unknown command '${command}'.${hint}"
+        if out.json {
+            print_json_unknown_command(message)
+        } else {
+            write_err_line("Error: ${message}")
+            write_err_line("Use --help to see available commands")
+        }
+        return 2
+    }
+    if native_command(command) && hand_back(command, parsed.options) { return 0 }
+    return fail CliError {
+        message: "Command '${command}' is handled by the native CLI.",
+        exit_code: 1,
+    }
+}
+
+priv fn run_with_args(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, http.Client } {
+    let plain_flag = has_plain_flag(args)
+    let parsed = parse_args(args) catch {
+        CliError { message, exit_code } => {
+            let out = Output.init(false, false, plain_flag)
+            print_failure(out, exit_code, message)
+            return exit_code
+        }
+    }
+    let out = Output.init(parsed.options.json, parsed.options.quiet, plain_flag)
+    if parsed.version_requested {
+        if out.json {
+            print_json_version(version())
+        } else {
+            write_out("${version()}\n")
+        }
+        return 0
+    }
+    if !parsed.removed_errors.is_empty() {
+        print_removed_errors(out, parsed.removed_errors)
+        return 1
+    }
+    return run_command(parsed, out) catch {
+        CliError { message, exit_code } => {
+            print_failure(out, exit_code, message)
+            exit_code
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
+    let args = std.os.args()
+    provide { tls.Disabled, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        run_with_args(args)
+    }
+}
