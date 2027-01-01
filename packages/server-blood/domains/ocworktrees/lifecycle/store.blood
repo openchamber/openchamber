@@ -18,12 +18,12 @@ priv fn store_lock(folder: str) -> Option<std.os.Fd> needs { std.os.Libc } {
 // These files name repositories and accounts, so nobody else on the machine reads them. The caller holds the lock.
 priv fn store_private(file: str, text: str) -> bool needs { std.sys.Fs, std.os.Libc } {
     let temp = "$file.new"
-    let _ = try std.sys.Fs.remove_file(temp)
+    let _ = try std.sys.Fs.remove(temp)
     let fd = std.os.open(temp, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow(), 0o600) ?? return false
     let written = (try std.os.write_all(fd, text)).is_ok() && (try std.os.sync(fd)).is_ok()
     std.os.close_quiet(move fd)
     if written && (try std.sys.Fs.rename(temp, file)).is_ok() { return true }
-    let _ = try std.sys.Fs.remove_file(temp)
+    let _ = try std.sys.Fs.remove(temp)
     false
 }
 
