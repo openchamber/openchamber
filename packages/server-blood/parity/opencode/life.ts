@@ -67,6 +67,20 @@ const CALLS: [string, unknown][] = [
   ['openchamber_actions', { action: 'actions.list', parameters: {} }], ['openchamber_actions', { action: 'actions.status', parameters: { actionId: 'none' } }],
   ['openchamber_schedule', { action: 'schedule.list', parameters: {} }], ['openchamber_usage', { action: 'usage.read', parameters: {} }], ['openchamber_terminal', { action: 'terminal.list', parameters: {} }],
 ];
+// Calls that wait for the user, with what the chat or the user sends meanwhile.
+const page = (body: Record<string, unknown>) => ['/api/openchamber/render/answer', body] as const;
+const card = (body: Record<string, unknown>) => ['/api/openchamber/secret/answer', body] as const;
+const ASKED: [string, unknown, (readonly [string, Record<string, unknown>])[]][] = [
+  ['openchamber_render', { ui: 'root = Stack([a])\na = Text("Lab")' }, [page({ drawn: true }), page({ drawn: true })]],
+  ['openchamber_render', { ui: 'root = Oops' }, [page({ answered: false, reason: 'ui-not-drawn', errors: ['Oops is unknown'] })]],
+  ['openchamber_render', { html: '<p>Lab</p>', title: 'Ask', awaitAnswer: true }, [page({ summary: '' }), page({ summary: 'Blue', data: { color: 'blue' } }), page({ summary: 'Blue' })]],
+  ['openchamber_render', { html: '<p>Lab</p>', title: 'Ask', awaitAnswer: true }, [page({ declined: true })]],
+  ['openchamber_secret', { action: 'secret.request', parameters: { label: 'Key', reason: 'To test' } }, [card({ declined: true })]],
+  ['openchamber_secret', { action: 'secret.request', parameters: { label: 'Key', reason: 'To test' } }, [card({ value: '' }), card({ value: 'lab-value' }), card({ value: 'lab-value' })]],
+  ['openchamber_secret', { action: 'secret.run', parameters: { program: 'sh', args: ['-c', 'echo "got $LAB_KEY"; exit 3'], reason: 'To test', inputs: [{ env: 'LAB_KEY', label: 'Key' }] } }, [card({ values: { LAB_KEY: 'lab-value' }, remember: ['LAB_KEY'] })]],
+  ['openchamber_secret', { action: 'secret.run', parameters: { program: 'sh', args: ['-c', 'echo "again $LAB_KEY" >&2'], reason: 'To test', inputs: [{ env: 'LAB_KEY', label: 'Key' }] } }, []],
+  ['openchamber_secret', { action: 'secret.forget', parameters: {} }, []],
+];
 const loaded = async (run: Run) => {
   await run.until(run.up);
   await run.until(() => run.seen('loaded.json') !== '');
@@ -81,8 +95,9 @@ const loaded = async (run: Run) => {
   await run.until(() => run.started().length > begun);
   await run.until(run.up);
   await tools('all on');
-  for (const [at, [tool, input]] of CALLS.entries()) {
+  for (const [at, [tool, input, sent = []]] of [...CALLS, ...ASKED].entries()) {
     run.file('call.json', JSON.stringify({ id: at, tool, input }));
+    for (const [address, body] of sent) { await Bun.sleep(1500); run.note(`${at} ${address} ${JSON.stringify(body)}`, await run.post(address, { sessionId: 'ses_one', callId: `call_${at}`, ...body })); }
     await run.until(() => run.seen('answer.json').startsWith(`{"id":${at},`), 20);
     const { answer } = JSON.parse(run.seen('answer.json') || '{}') as { answer?: { content?: string } };
     // The order of the fields in the text is the one thing not compared.

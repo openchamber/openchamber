@@ -282,7 +282,13 @@ test "forwarded addresses require login, keep hubs off nodes and config, and let
             let req = forward_test_req("GET", target, "Authorization: Bearer $hub\r\n", "", FORWARD)?
             let fields = request_headers(req) ?? { assert false; return }
             let verdict = forward_admission(req, fields, config.clone(), BrowserSession {})
-            if status == 0 {
+            if text == "Forbidden" || text == "credential_list_refused" {
+                // Said after the folder was found trusted, by the forwarding itself.
+                assert verdict is .Proceed
+                let path = std.text.from_utf8_slice(req.path()) ?? ""
+                if text == "Forbidden" { assert forward_config_path(path) }
+                else { assert forward_enterprise(req, config, path) is .Some(answer) && std.text.from_utf8_lossy(answer.body.as_bytes()).contains(text) }
+            } else if status == 0 {
                 assert verdict is .Proceed
             } else {
                 let .Reply(answer) = verdict else { assert false; return }
