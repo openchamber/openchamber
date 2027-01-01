@@ -43,6 +43,11 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
   whole?: boolean;
   // The sessions of this scene. What a server still does about the sessions of the last one is not compared.
   mine?: string };
+// How often a server asked the sign-in broker meanwhile is chance, and so are the secrets in it.
+const polled = <T extends { url: string; body: string }>(list: T[]): T[] => {
+  const fixed = list.map((item) => item.url.includes('/v1/oauth/linear/') ? { ...item, body: item.body.replace(/"(state|claimSecret)":"[^"]*"/g, '"$1":"<random>"') } : item);
+  return fixed.filter((item, i) => !item.url.endsWith('/linear/poll') || fixed.findIndex((one) => one.url === item.url && one.body === item.body) === i);
+};
 type Seen = { answers: Json; asked: Json; core: Json; files: Json; heard?: Json };
 export type Difference = { scene: string; place: string; old: string; now: string };
 
@@ -281,7 +286,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const answers: Json[] = [];
   for (const step of scene.steps) answers.push(step.together ? await Promise.all(step.together.map(ask)) : await ask(step));
   end.abort();
-  const asked = [...earlier, ...await outside()];
+  const asked = polled([...earlier, ...await outside()]);
   // Blood's client asks once more when the line is cut in the middle of a GET.
   const cut = JSON.stringify([scene.world, scene.steps]).includes('"drop":true');
   const core = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];

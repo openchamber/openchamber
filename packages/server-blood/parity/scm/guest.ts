@@ -35,7 +35,7 @@ export type Guest = { id: string; name?: string; provides: string[]; contributes
 // The old server takes the service of an extension into use when its permission is given, not when a file says so.
 export const granted = (one: Guest) => ({ method: 'PUT', target: `/api/guests/${one.id}/capabilities`, body: { granted: one.grants ?? ['service'], urlSchemes: [] } });
 // Ends the service too, so the next scene starts one with its own answers.
-export const dropped = (one: Guest) => ({ method: 'PUT', target: `/api/guests/${one.id}/enabled`, body: { enabled: false } });
+export const dropped = (one: Guest) => ({ method: 'PUT', target: `/api/guests/${one.id}/enabled`, body: { enabled: false }, settle: 400 });
 export const installed = (...guests: Guest[]): NonNullable<Scene['files']> => {
   const store: Record<string, any> = { paths: [], installedIds: {}, sources: {}, capabilityGrants: {}, storageIds: {} };
   const out: NonNullable<Scene['files']> = {};

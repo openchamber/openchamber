@@ -15,6 +15,18 @@ priv fn store_lock(folder: str) -> Option<std.os.Fd> needs { std.os.Libc } {
     .None
 }
 
+// These files name repositories and accounts, so nobody else on the machine reads them. The caller holds the lock.
+priv fn store_private(file: str, text: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let temp = "$file.new"
+    let _ = try std.sys.Fs.remove_file(temp)
+    let fd = std.os.open(temp, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow(), 0o600) ?? return false
+    let written = (try std.os.write_all(fd, text)).is_ok() && (try std.os.sync(fd)).is_ok()
+    std.os.close_quiet(move fd)
+    if written && (try std.sys.Fs.rename(temp, file)).is_ok() { return true }
+    let _ = try std.sys.Fs.remove_file(temp)
+    false
+}
+
 priv fn store_number(row: std.json.Value, key: str) -> u64 { (row.get(key) ?? .Null).as_u64() ?? 0 }
 
 // How many records a file keeps, and which finished ones may go to make room.
@@ -72,5 +84,5 @@ pub fn store_put(file: str, key: str, next: Option<std.json.Value>, now: u64) ->
     let out = std.json.object()
     out.push("version", std.json.Value.from_u64(1))
     out.push("records", records.finish())
-    (try std.sys.Fs.write_atomic(file, out.finish().encode())).is_ok()
+    store_private(file, out.finish().encode())
 }
