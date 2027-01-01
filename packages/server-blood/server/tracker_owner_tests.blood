@@ -102,18 +102,17 @@ test "Linear resumes cards after a blocked receipt without repeating a post or r
         assert (stored.get("ses_one")?.get("completed") ?? .Null) == .Bool(true)
 
         let batch = octracked.Batch { provider: "linear", instance: "", account: "", identifiers: ["APP-1"] }
-        let job = CardJob { scope: std.enc.hex_32(std.crypto.sha256(auth)), input: std.json.encode(batch.identifiers), batch }
-        let ok = cards_read(mut owner,config,"",job) { req =>
+        let ok = cards_read(mut owner,config,"",batch) { req =>
             assert req.authorization == "Bearer fixture" && req.body.contains("APP-1")
             oclinear.Response { status: 200, body: r#"{"data":{"i0":{"identifier":"APP-1","state":{"type":"started"}}}}"# }
         }
         let .Ok(cards) = ok else { assert false; return }
         assert cards.items.len() == 1 && field_text(cards.items[0],"identifier") == "APP-1"
-        let stale = cards_read(mut owner,config,"",job) { _ =>
+        let stale = cards_read(mut owner,config,"",batch) { _ =>
             assert checkpoint(dir,config,"linear-auth.json",auth,r#"{"workspaces":[]}"#)
             oclinear.Response { status: 200, body: r#"{"data":{"i0":{"identifier":"APP-1","state":{"type":"completed"}}}}"# }
         }
         assert stale is .Unavailable(_)
-        assert cards_read(mut owner,config,"",job,{ _ => assert false; oclinear.Response { status: 500 } }) is .Disconnected
+        assert cards_read(mut owner,config,"",batch,{ _ => assert false; oclinear.Response { status: 500 } }) is .Disconnected
     }
 }

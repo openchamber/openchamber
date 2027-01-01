@@ -1,0 +1,27 @@
+namespace ocknowledge
+
+test "a repository has one key under every way to name it" {
+    for (url, key) in [
+        ("https://github.com/Example/Repo.git", "github.com/example/repo"), ("git@github.com:Example/Repo.git", "github.com/example/repo"),
+        ("ssh://git@ssh.github.com:443/Example/Repo", "github.com/example/repo"), ("https://user:pass@GitLab.com/a/b/", "gitlab.com/a/b"),
+        ("https://git.Example.com:8443/Team/Repo.GIT?x#y", "git.example.com/Team/Repo"), ("ssh://git@Host/a/../b%20c", "host/b c"),
+        ("git@ssh.dev.azure.com:v3/org/proj/repo", "dev.azure.com/org/proj/_git/repo"), ("https://dev.azure.com/org/proj/_git/repo", "dev.azure.com/org/proj/_git/repo"),
+        ("https://org.visualstudio.com/proj/_git/repo", "dev.azure.com/org/proj/_git/repo"), ("git@[::1]:a/b", "::1/a/b"), ("host:a\\b", "host/a/b"),
+    ] {
+        assert remote_key(url, "") == .Some(key.clone())
+    }
+    for url in ["", "/srv/repo.git", "../repo", "~/repo", "C:\\repo", "file:///srv/repo", "name", "https://github.com", "https://github.com/", "https://h:x/a/b"] {
+        assert remote_key(url, "").is_none()
+    }
+    assert remote_key("git@work:a/b", "github.com") == .Some("github.com/a/b")
+    assert remote_alias("git@work:a/b") == .Some("work")
+    assert remote_alias("git@github.com:a/b").is_none()
+    assert remote_alias("https://work/a/b").is_none()
+}
+
+test "remotes are read as git prints them" {
+    let rows = remote_rows("origin\thttps://a/b (fetch)\norigin\thttps://c/d (push)\nup\tx y (fetch)\n")
+    assert rows.len() == 2
+    assert rows[0] == ("origin", "https://a/b")
+    assert rows[1] == ("up", "x y")
+}

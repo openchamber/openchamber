@@ -133,18 +133,9 @@ priv fn plan_take(mut streams: Map<u64,ToolStream>, client: str, session: str, k
 priv fn plan_text(launch: Access, grant: PlanGrant) -> Option<str> needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
     let folder = knowledge_folder(launch,grant.project)?
     let config = project_scoped(launch,folder)
-    let scope = project_context_scope(config)
-    if scope.is_empty() { return .None }
-    let pin = std.os.lstat(config.root) ?? return .None
-    let input = std.json.encode(ProjectCall { route: 1259, profile: config.profile.path.clone(), root: config.root.clone(),
-        rootDev: std.sys.stat_dev(pin), rootInode: std.sys.stat_ino(pin), writable: false, checkout: ocknowledge.checkout_id(config.root),
-        verifiedSession: "", dev: config.profile.dev, inode: config.profile.inode, scope: scope.clone(), item: grant.plan.clone(), body: "" })
-    let size: u64 = 16777216
-    let out = std.bytes.Bytes.zeroed(size)
-    let result = ProjectFiles.apply(input,mut out.slice_mut(0,size))
-    let count = result % 100000000
-    if result % 1000000000000 / 100000000 != 200 || count == 0 || count > size || project_context_scope(config) != scope { return .None }
-    let doc = std.json.Value.parse_bytes(out.slice_mut(0,count)) ?? return .None
+    let answer = project_context(config, ProjectCall { route: 1259, profile: "", id: grant.project.clone(), item: grant.plan.clone() })
+    if answer.code != 200 { return .None }
+    let doc = std.json.Value.parse(answer.body) ?? return .None
     (doc.get("raw") ?? .Null).as_str()
 }
 

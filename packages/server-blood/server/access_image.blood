@@ -167,7 +167,7 @@ priv struct Access {
 }
 
 priv fn directory_scope(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<http.Response> needs { std.sys.Fs } {
-    if git_group_route(req.route_id) { return .None }
+    if git_group_route(req.route_id) || knowledge_group(req.route_id) { return .None }
     // Any folder may be named elsewhere, see folder_open. The answer to a wrong one waits for the sign-in.
     if !folder_fixed(config) { return .None }
     let marker = fields.get("x-opencode-directory-encoding")
@@ -587,7 +587,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     // A device key opens what a browser session opens. It never manages others.
     let device = (!in_tunnel || session.machine) && valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
-    if git_group_route(req.route_id) {
+    if git_group_route(req.route_id) || knowledge_group(req.route_id) {
         // Repository credentials authenticate themselves in their handler.
         if req.route_id == 404 || valid || device_request(req, config) || (hub(req, config).is_some() && !machine_transit(req)) { return .Proceed }
         if config.web_session && !config.ui_password.is_empty() {
@@ -658,19 +658,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         if !valid { return .Reply(problem(401, "Authentication required")) }
         if directory_scope(req, fields, config) is .Some(r) { return .Reply(r.clone()) }
-        return .Proceed
-    }
-    if req.route_id >= 871 && req.route_id <= 873 {
-        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
-        if fields.get("cookie").is_some() {
-            if req.route_id != 871 || !config.web_session || fields.get("authorization").is_some() || !valid {
-                return .Reply(problem(401,"Authentication required"))
-            }
-        } else if !device && !authorized(fields,config.token) { return .Reply(problem(401,"Authentication required")) }
-        if directory_scope(req,fields,config) is .Some(r) { return .Reply(r.clone()) }
-        if req.method() == http.Method.Post && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return .Reply(problem(415,"Expected application/json"))
-        }
         return .Proceed
     }
     if req.route_id >= 1200 && req.route_id <= 1223 {
@@ -924,15 +911,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         req.route_id == 14 || req.route_id == 48 || req.route_id == 149 || opencode_upgrade_route(req.route_id) {
         if !valid && carried_hub(req, fields, config).is_none() {
             return .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
-        }
-        return .Proceed
-    }
-    if project_context_route(req.route_id) {
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400,"Ambiguous credentials"))
-        }
-        if !authorized(fields,config.token) && (owned || (!device && (!config.web_session || fields.get("cookie").is_none() || !valid))) {
-            return .Reply(problem(401,"Local authorization required"))
         }
         return .Proceed
     }

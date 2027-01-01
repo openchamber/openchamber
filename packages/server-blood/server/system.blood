@@ -16,7 +16,8 @@ priv fn system_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(http.Method.Get, "/api/system/free-port", 2621)?
     b.add_with_plan(http.Method.Post, "/api/system/probe-url", 2622, .Worker { max_bytes: .Some(16384) })?
     b.add_with_plan(http.Method.Post, "/api/debug/heap-dump", 2623, .Buffer { max_bytes: .Some(1024) })?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/directory", 2624, .Worker { max_bytes: .Some(1048576) })?
+    b.add(http.Method.Post, "/api/openchamber/directory", 2624, large_body(WEB_WIRE))?
+    b.take_any_tail(2624)
     b.add_with_plan(http.Method.Post, "/api/system/shutdown", 2690, .Buffer { max_bytes: .Some(1048576) })?
 }
 
@@ -271,10 +272,11 @@ priv fn directory_open(req: http.Request, meta: http.RequestMeta, config: Access
     mut state: ocsettings.Reader) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return web_broken(400) }
         else { std.json.Value.Null }
-    let path = wire_path(file_path(field_text(body, "path"), config.options.home))
-    if path.is_empty() { return problem(400, "Path is required") }
-    if !path_rooted(path) || path.contains("\0") { return problem(400, "Directory not found") }
-    path = normalized_path(path)
+    // The old server read no body under this spelling of the address.
+    if (std.text.from_utf8_slice(req.path()) ?? "").ends_with("/") { return problem(400, "Path is required") }
+    if field_text(body, "path").trim().is_empty() { return problem(400, "Path is required") }
+    let path = named_path(config, field_text(body, "path"))
+    if path.contains("\0") { return problem(400, "Directory not found") }
     if path == "/nodes" || path.starts_with("/nodes/") {
         return problem(400, "A directory under /nodes/ belongs to another machine and is named in the query or the directory header of a request to it")
     }
@@ -283,7 +285,8 @@ priv fn directory_open(req: http.Request, meta: http.RequestMeta, config: Access
     }
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     let made: Vec<str> = []
-    let info = std.sys.Fs.stat(path) catch {
+    let place = resolved_path(path)
+    let info = std.sys.Fs.stat(if place.is_empty() { path } else { place }) catch {
         std.sys.IoError { kind: .NotFound, .. } => {
             if (body.get("create") ?? .Null) != .Bool(true) { return problem(400, "Directory not found") }
             // Nothing is made for a server that cannot open the folder afterwards.

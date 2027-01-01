@@ -1,0 +1,301 @@
+namespace server
+
+// Two checkouts of one repository share their notes, memory, setup and
+// environment. Same rules as web/server/lib/project-identity: every listed
+// project is looked up at the start and whenever the list changes, and what it
+// has saved moves to the folder of its identity part by part.
+
+priv const GIT_LOOK: u64 = 5000000000
+
+priv struct Identities {
+    // The project list the last pass was for, and whether a pass is running.
+    seen: str = "",
+    busy: bool = false,
+}
+
+priv struct ListedProject { id: str, path: str }
+
+priv enum Looked {
+    Found(str, str, Option<ocknowledge.GitStamp>)
+    Failed(str)
+}
+
+priv fn identity_warn(pages: std.sync.Shared<std.sync.Mutex<Pages>>, text: str) needs { std.sys.Clock } {
+    pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(), "[project-identity] $text", 0, "") }
+}
+
+priv fn listed_projects(rows: std.json.Value) -> Vec<ListedProject> needs { std.sys.Fs } {
+    let out: Vec<ListedProject> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let id = field_text(row, "id").trim()
+        let named = field_text(row, "path").trim()
+        if id.is_empty() || named.is_empty() { continue }
+        let path = std.path.normalize(named)
+        if (out.find_index { kept => kept.id == id || kept.path == path }) is .Some(_) { continue }
+        out.push(ListedProject { id, path })
+    }
+    out
+}
+
+priv fn git_stamp(path: str) -> Option<ocknowledge.GitStamp> needs { std.sys.Fs, std.os.Libc } {
+    let st = std.os.lstat(resolved_path(path)) ?? return .None
+    let time = std.sys.stat_mtime(st)
+    let at = time.sec.to_f64() * 1000.0 + time.nsec.to_f64() / 1000000.0
+    .Some(ocknowledge.GitStamp { path: path.clone(), at: std.json.encode(at), size: std.sys.stat_meta(st).len })
+}
+
+priv fn identity_command(config: Access, name: str, args: Vec<str>, cwd: str, limit: u64) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/env")
+    if std.os.target() is .Windows { cmd = std.sys.command(name) } else { cmd.args.push(name.clone()) }
+    for arg in args { cmd.args.push(arg.clone()) }
+    let env: Vec<str> = []
+    for item in config.shell_env { if item.name != "GIT_TERMINAL_PROMPT" { env.push("${item.name}=${item.value}") } }
+    env.push("GIT_TERMINAL_PROMPT=0")
+    cmd.env = .Some(env)
+    cmd.cwd = cwd.clone()
+    cmd.timeout_ns = limit
+    let output = std.sys.Process.run_status(cmd) ?? return .None
+    .Some(output)
+}
+
+// The host an alias of ~/.ssh/config stands for.
+priv fn ssh_host(config: Access, alias: str) -> str needs { std.sys.Process } {
+    if alias.starts_with("-") { return "" }
+    let output = identity_command(config, "ssh", ["-G", alias.clone()], "/", 3000000000) ?? return ""
+    if output.status != .Code(0) { return "" }
+    for line in output.stdout.split("\n") {
+        if line.lower().starts_with("hostname ") { return line[9..].trim() }
+    }
+    ""
+}
+
+priv fn remote_named(keys: Vec<(str, str)>, name: str) -> str {
+    for (known, key) in keys { if known == name { return key.clone() } }
+    ""
+}
+
+priv fn identity_look(config: Access, project: ListedProject) -> Looked needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    if directory(project.path).is_empty() { return .Failed("the folder cannot be reached") }
+    let own = ocknowledge.path_identity(project.id)
+    let place = identity_command(config, "git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], project.path, GIT_LOOK)
+        ?? return .Failed("git failed")
+    if place.status != .Code(0) {
+        let said = place.stderr.lower()
+        if place.status is .Code(_) && (said.contains("not a git repository") || said.contains("this operation must be run in a work tree")) {
+            return .Found(project.id.clone(), own, .None)
+        }
+        return .Failed(if place.stderr.trim().is_empty() { "git failed" } else { place.stderr.trim() })
+    }
+    let lines = place.stdout.split("\n")
+    let top = (lines.get_cloned(0) ?? "").trim()
+    let common = (lines.get_cloned(1) ?? "").trim()
+    if top.is_empty() || common.is_empty() { return .Failed("git did not report the repository root") }
+    let stamp = git_stamp(std.path.join(common, "config"))
+    let listed = identity_command(config, "git", ["remote", "-v"], project.path, GIT_LOOK) ?? return .Failed("git remote failed")
+    if listed.status != .Code(0) { return .Failed("git remote failed") }
+    let keys: Vec<(str, str)> = []
+    for (name, url) in ocknowledge.remote_rows(listed.stdout) {
+        let host = if ocknowledge.remote_alias(url) is .Some(alias) { ssh_host(config, alias) } else { "" }
+        if ocknowledge.remote_key(url, host) is .Some(key) { keys.push((name.clone(), key)) }
+    }
+    let names: Vec<str> = []
+    for (name, _) in keys { names.push(name.clone()) }
+    names.sort()
+    let name = if names.contains("origin") { "origin" } else if names.contains("upstream") { "upstream" } else { names.get_cloned(0) ?? "" }
+    if name.is_empty() { return .Found(project.id.clone(), own, stamp) }
+    let real_top = resolved_path(top)
+    let real = resolved_path(project.path)
+    if real_top.is_empty() { real_top = top.clone() }
+    if real.is_empty() { real = project.path.clone() }
+    let subpath = if real == real_top { "" }
+        else if real.starts_with("$real_top/") { real[real_top.len() + 1..].clone() }
+        else { return .Failed("project folder is outside its repository root") }
+    let url = remote_named(keys, name)
+    let upstream = if name == "origin" { remote_named(keys, "upstream") } else { "" }
+    .Found(ocknowledge.repository_id(url, subpath), ocknowledge.git_identity(name, url, subpath, upstream), stamp)
+}
+
+priv fn identities_save(config: Access, records: Vec<ocknowledge.IdentityRecord>) -> bool needs { std.sys.Fs } {
+    let text = ocknowledge.registry_text(records) ?? return false
+    std.sys.write_text("${config.profile.path}/project-identities.json", text) ?? return false
+    true
+}
+
+priv fn environment_adopt(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, source: str, target: str) -> str
+    needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return "environment.json is unreadable"
+    defer dir.close_quiet()
+    for _ in 0..8 {
+        let raw = result_raw(dir, ENVIRONMENT_FILE) ?? return "environment.json is unreadable"
+        let file = occapabilities.environment_file(raw) catch { _ => return "environment.json is unreadable" }
+        let moved = file.adopt(source, target) catch {
+            _ => return "The joined project variables exceed the limits; they stay under the old project until there is room",
+        }
+        if !moved { return "" }
+        if checkpoint(dir, config, ENVIRONMENT_FILE, raw, file.text() ?? return "environment.json cannot be saved") {
+            environment_forget(pages)
+            return ""
+        }
+    }
+    "environment.json cannot be saved"
+}
+
+// One part of what a project has saved. An empty answer means it moved.
+priv fn identity_part(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, record: ocknowledge.IdentityRecord) -> str
+    needs { ProjectFiles, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if record.step < 2 {
+        let answer = project_store(config, ProjectCall { route: record.step.to_u32() + 1, profile: "", id: record.project.clone(),
+            storage: record.id.clone(), item: record.from.clone() })
+        return if answer.code == 200 { "" } else { answer.body.clone() }
+    }
+    if record.step == 2 { return ocmemory.adopt(config.profile.path, record.from, record.id, machine_time()) }
+    environment_adopt(config, pages, record.from, record.id)
+}
+
+// The emptied folder is kept apart, unless the new one reads through it.
+priv fn identity_aside(config: Access, source: str, target: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let root = "${config.profile.path}/projects"
+    let name = ocknowledge.storage_stem(source)
+    let from = "$root/$name"
+    std.sys.Fs.stat(from) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return true,
+        std.sys.IoError { .. } => return false,
+    }
+    let real = "${resolved_path(root)}/$name"
+    let to = "$root/${ocknowledge.storage_stem(target)}"
+    for file in ["", "/context.json", "/memory.json", "/memory-dream.json"] {
+        let found = resolved_path("$to$file")
+        if found == real || found.starts_with("$real/") { return true }
+    }
+    std.sys.Fs.make_dir_all("$root/.identity-backup") ?? return false
+    std.sys.Fs.rename(from, "$root/.identity-backup/$name-${machine_time()}") ?? return false
+    true
+}
+
+priv fn identity_adopt(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut records: Vec<ocknowledge.IdentityRecord>, at: u64)
+    needs { ProjectFiles, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    while records[at].step < 4 {
+        let problem = identity_part(config, pages, records[at])
+        if problem.is_empty() {
+            records[at].step += 1
+            records[at].stepped = true
+            if identities_save(config, records) { continue }
+            problem = "the list of identities cannot be saved"
+        }
+        identity_warn(pages, "Moving ${records[at].project}'s data to its identity failed, will retry: $problem")
+        return
+    }
+    if !identity_aside(config, records[at].from, records[at].id) { return }
+    records[at].from = ""
+    records[at].step = 0
+    records[at].stepped = false
+}
+
+// The folder every project will use after this pass.
+priv fn identity_plan(listed: Vec<ListedProject>, looks: Vec<Option<Looked>>, records: Vec<ocknowledge.IdentityRecord>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..listed.len() {
+        let id = listed[i].id.clone()
+        let known = records.find_index { r => r.project == id }
+        let pending = if known is .Some(k) { !records[k].from.is_empty() } else { false }
+        if looks[i] is .Some(.Found(next, _, _)) { if !pending { out.push(next.clone()); continue } }
+        out.push(if known is .Some(k) { records[k].id.clone() } else { id })
+    }
+    out
+}
+
+priv fn identity_used(folders: Vec<str>, except: u64, folder: str) -> bool {
+    for i in 0..folders.len() { if i != except && folders[i] == folder { return true } }
+    false
+}
+
+priv fn identities_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, rows: std.json.Value)
+    needs { ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let file = "${config.profile.path}/project-identities.json"
+    let raw = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { kind: .NotFound, .. } => "",
+        std.Malformed { .. } => "{",
+        _ => return,
+    }
+    let records: Vec<ocknowledge.IdentityRecord> = []
+    if ocknowledge.registry_read(raw) is .Some(found) { records = found } else {
+        identity_warn(pages, "$file is unreadable; setting it aside and resolving every project again")
+        std.sys.Fs.rename(file, "$file.unreadable-${machine_time()}") ?? ()
+    }
+    let before = ocknowledge.registry_text(records) ?? ""
+    let listed = listed_projects(rows)
+    let kept: Vec<ocknowledge.IdentityRecord> = []
+    for record in records { if (listed.find_index { project => project.id == record.project }) is .Some(_) { kept.push(record.clone()) } }
+    records = kept
+    let looks: Vec<Option<Looked>> = []
+    for project in listed {
+        if (records.find_index { r => r.project == project.id }) is .Some(i) {
+            if records[i].git is .Some(stamp) && git_stamp(stamp.path) == .Some(stamp.clone()) { looks.push(.None); continue }
+        }
+        looks.push(.Some(identity_look(config, project)))
+    }
+    let first = identity_plan(listed, looks, records)
+    for i in 0..listed.len() {
+        let .Some(k) = records.find_index { r => r.project == listed[i].id } else { continue }
+        if records[k].from.is_empty() { continue }
+        if identity_used(first, i, records[k].from) {
+            records[k].from = ""
+            records[k].step = 0
+            records[k].stepped = false
+        } else { identity_adopt(config, pages, mut records, k) }
+    }
+    let planned = identity_plan(listed, looks, records)
+    for i in 0..listed.len() {
+        let id = listed[i].id
+        if looks[i] is .Some(.Failed(reason)) { identity_warn(pages, "Could not resolve ${listed[i].path}: $reason") }
+        let .Some(.Found(next, identity, stamp)) = looks[i] else { continue }
+        let known = records.find_index { r => r.project == id }
+        if known is .Some(k) { if !records[k].from.is_empty() { continue } }
+        let previous = if known is .Some(k) { records[k].id.clone() } else { id.clone() }
+        let record = ocknowledge.IdentityRecord { project: id.clone(), id: next.clone(), identity: identity.clone(), git: stamp.clone(),
+            at: "${machine_time()}", from: if next != previous && !identity_used(planned, i, previous) { previous.clone() } else { "" } }
+        let at = records.len()
+        if known is .Some(k) { records[k] = record; at = k } else { records.push(record) }
+        if !records[at].from.is_empty() { identity_adopt(config, pages, mut records, at) }
+    }
+    if (ocknowledge.registry_text(records) ?? "") != before { let _ = identities_save(config, records) }
+}
+
+// Runs a pass when the project list is not the one the last pass was for. The
+// caller's answer waits for it, as the next request may already ask for notes.
+priv fn identities_follow(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return }
+    while pages.with_mutex({ mut p => if p.identities.busy { true } else { p.identities.busy = true; false } }) {
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    defer pages.with_mutex { mut p => p.identities.busy = false }
+    let rows = limit_settings(config).get("projects") ?? .Null
+    let text = rows.encode()
+    if pages.with_mutex({ mut p => p.identities.seen == text }) { return }
+    identities_pass(config, pages, rows)
+    pages.with_mutex { mut p => p.identities.seen = text.clone() }
+}
+
+// A chat that added its folder does not start a pass, the next change of the list does.
+priv fn identities_skip(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Fs, std.os.Libc } {
+    let text = (limit_settings(config).get("projects") ?? .Null).encode()
+    pages.with_mutex { mut p => p.identities.seen = text.clone() }
+}
+
+// The scheduler has a file for every project from the first start on.
+priv fn identities_start(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return }
+    // Settings of an earlier version get what it did not know yet. A new profile is filled by its first save.
+    if std.sys.Fs.exists("${config.profile.path}/settings.json") ?? false {
+        let reader = ocsettings.Reader.new(config.profile.path)
+        let _ = reader.migrate_templates(config.profile.dev, config.profile.inode,
+            ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }, machine_time(), occomposer.profile_key)
+    }
+    identities_follow(config, pages)
+    for project in listed_projects(limit_settings(config).get("projects") ?? .Null) {
+        let _ = project_store(config, ProjectCall { route: 3, profile: "", id: project.id.clone() })
+    }
+}

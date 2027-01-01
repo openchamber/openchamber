@@ -457,7 +457,10 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         }
         if meta.route_id == 1745 { return writes.with { mut _guard => http.Outcome.Reply(environment_save(req, meta, config, pages)) } }
         if session_project_route(meta.route_id) {
-            return .Reply(session_project_request(req, meta, config, pages, writes, reader, metadata))
+            if meta.route_id == 1741 { identities_follow(config, pages) }
+            let reply = session_project_request(req, meta, config, pages, writes, reader, metadata)
+            if meta.route_id == 1741 { identities_skip(config, pages) }
+            return .Reply(move reply)
         }
         if project_context_route(meta.route_id) {
             return writes.with { mut _guard =>
@@ -492,7 +495,11 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         }
         if meta.route_id == 1835 { return .Reply(opencode_external(config, pages)) }
         if meta.route_id == 2624 {
-            return writes.with { mut _guard => reader.with { mut state => http.Outcome.Reply(directory_open(req, meta, config, pages, mut state)) } }
+            return writes.with { mut _guard =>
+                let reply = reader.with { mut state => directory_open(req, meta, config, pages, mut state) }
+                identities_follow(config,pages)
+                http.Outcome.Reply(move reply)
+            }
         }
         if meta.route_id == 2622 {
             provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
@@ -695,6 +702,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 let owner = (browser || owner_request(req,config)) && call_live(pages,meta)
                 let saved = checked_settings(req,meta,config,pages,reader,false,Selection {},owner,{ => false })
                 if saved.status == 200 { settings_applied(config, pages) }
+                identities_follow(config,pages)
                 http.Outcome.Reply(move saved)
             }
         }
