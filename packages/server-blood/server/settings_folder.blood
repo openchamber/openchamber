@@ -12,7 +12,7 @@ priv struct SettingsFolder {
 priv fn settings_folder_route(id: u32) -> bool {
     (agent_route(id) || composer_route(id) || mcp_route(id) || behavior_route(id) || plugin_config_route(id) ||
         skill_route(id) || skill_catalog_route(id) || skill_repository_route(id) ||
-        settings_view_route(id) || catalog_view_route(id) || trust_route(id) || id == 14 || id == 48 || id == 149) && id != 1773 && id != 1775
+        settings_view_route(id) || catalog_view_route(id) || trust_route(id) || classification_route(id) || routing_config_route(id) || id == 14 || id == 48 || id == 149) && id != 1773 && id != 1775
 }
 
 // Express with its simple parser: a repeated key is a list, a broken escape stays text.
@@ -226,6 +226,7 @@ priv fn settings_machine(req: http.Request, config: Access) -> Option<http.Respo
 // The address of the trust questions stands before the one that forbids a cache.
 priv fn settings_plain(move answer: http.Response, plain: bool) -> http.Response {
     let out = move answer
-    if plain { out.headers = "" }
+    // web_head takes the cache rule away.
+    if plain { out.headers = "X-Oc-Frame: 1\r\n" }
     move out
 }

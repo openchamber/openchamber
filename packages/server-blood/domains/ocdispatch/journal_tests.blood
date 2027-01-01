@@ -275,10 +275,10 @@ test "a turn without a status gets one reminder, and its answer goes out with th
     assert(journal.follow_remote(Remote { hub:"hub",label:"Desk",session:"ses_owner" },"c","",true))
     let parent = journal.pending()[0].parent.clone()
     let live = Live { child:"c",parent:parent.clone(),owner:parent.clone(),allowed:true,idle:true,previous:"",turn:"a",outcome:"succeeded",answer:"One",message:"msg_a",work_known:true,now:50 }
-    assert(journal.tick(live).is_none() && journal.reminder(parent,"c") == .Some("msg_a") && journal.pending()[0].held)
+    assert(journal.tick(live).is_none() && journal.asks(parent,"c") == "msg_a" && journal.pending()[0].held)
     live.message = "msg_b"
     let saved = Journal.decode(journal.encode()) ?? fail std.NotFound {}
-    assert(saved.tick(live).is_none() && saved.reminder(parent,"c") == .Some("msg_a"))
+    assert(saved.tick(live).is_none() && saved.asks(parent,"c") == "msg_a")
     saved.reminder_sent(parent,"c","msg_a")
     assert(saved.tick(live).is_none() && saved.reminder(parent,"c").is_none())
     live.turn = "b"
@@ -319,6 +319,55 @@ test "an unanswered reminder does not hold an answer for good, and a wait that s
     live.message = "msg_b"
     live.running = ["shell: build"]
     assert(waits.tick(live).is_none() && waits.reminder(p,"c").is_none())
-    live.running = []
-    assert(waits.tick(live).is_none() && waits.reminder(p,"c") == .Some("msg_b"))
+    assert(waits.pending()[0].cursor == "b")
+}
+
+fn Journal.asks(journal: Journal, parent: str, child: str) -> str {
+    if journal.reminder(parent,child) is .Some(ask) { ask.id.clone() } else { "" }
+}
+
+test "a wait whose work ended without waking it is asked about once" {
+    let desk = Remote { hub:"hub",label:"Desk",session:"ses_owner" }
+    let p = desk.key()
+    for bound in [true,false] {
+        let waits = Journal.new()
+        assert(waits.follow_remote(desk,"c","",true))
+        let on = if bound { r#","waitingOn":[{"kind":"shell","id":"job_1","label":"bun  test","file":"/x/log"},{"kind":"session","id":"ses_2","label":""}]"# } else { "" }
+        let live = Live { child:"c",parent:p.clone(),owner:p.clone(),allowed:true,idle:true,previous:"",turn:"a",outcome:"succeeded",answer:"One",message:"msg_a",work_known:true,now:50,
+            running:["shell: bun test"],running_ids:names(["job_1","ses_2"]),
+            report:std.json.Value.parse("{\"state\":\"waiting\",\"at\":40,\"afterIdleId\":\"\",\"waitingFor\":\"the build\"$on}")? }
+        let told = waits.tick(live) ?? fail std.NotFound {}
+        assert(waits.ack(told,200))
+        // Its own short turn meanwhile moves on and is kept for the next status.
+        live.previous = "a"; live.turn = "b"; live.answer = "Two"
+        assert(waits.tick(live).is_none() && waits.pending()[0].cursor == "b")
+        live.previous = "b"; live.turn = ""; live.answer = ""; live.at_cursor = true
+        live.running = if bound { ["session ses_2"] } else { [] }
+        live.running_ids = names(["ses_2"])
+        live.now = 1000; live.message = "msg_c"
+        assert(waits.tick(live).is_none() && waits.stopped(p,"c",1000).is_empty())
+        live.now = 31000
+        if bound {
+            let due = waits.stopped(p,"c",31000)
+            assert(due.len() == 1 && due[0].named() == "shell job_1 (bun test)")
+            waits.ask_ended(p,"c","msg_c",due,["shell job_1 (bun test) is gone."])
+        }
+        assert(waits.tick(live).is_none())
+        let ask = waits.reminder(p,"c") ?? fail std.NotFound {}
+        assert(ask.reason == (if bound { "ended" } else { "nothing-runs" }) && ask.text.contains("the build"))
+        assert(ask.text.contains("Still running: session ses_2.") == bound)
+        waits.reminder_sent(p,"c",ask.id)
+        live.now = 90000
+        assert(waits.tick(live).is_none() && waits.reminder(p,"c").is_none() && waits.stopped(p,"c",90000).is_empty())
+        live.at_cursor = false; live.turn = "d"; live.answer = "Three"; live.message = "msg_d"; live.running = []; live.running_ids = Set.new()
+        live.report = std.json.Value.parse(r#"{"state":"done","summary":"Built","at":80000,"afterIdleId":"b"}"#)?
+        let end = waits.tick(live) ?? fail std.NotFound {}
+        assert(end.json.contains("Built\\n\\nTwo\\n\\nThree"))
+    }
+}
+
+fn names(list: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for name in list { let _ = out.insert(name.clone()) }
+    out
 }

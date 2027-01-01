@@ -15,7 +15,7 @@ todo_cancelled_lost	sessions	domains/octodos/schema.blood	if status != "in_progr
 archive_event_lost	sessions	server/session_marks.blood	openchamber:session-archived	openchamber:session-stored
 create_title_lost	sessions	server/session_service.blood	if !title.is_empty() && by_user { notes.push("workTitle"	if title.is_empty() && by_user { notes.push("workTitle"
 hub_refusal_code_lost	sessions	domains/occaller/call.blood	"refused_by_policy"	"refused"
-status_reminder_lost	sessions	server/dispatch_live.blood	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(id) && dispatch_allowed(config) {	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(id) && !dispatch_allowed(config) {
+status_reminder_lost	sessions	server/dispatch_live.blood	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(ask) && dispatch_allowed(config) {	if owner.file.journal.reminder(entry.parent,entry.child) is .Some(ask) && !dispatch_allowed(config) {
 review_does_not_hold	sessions	server/review_api.blood	if !q.holds.contains(id) { queue_hold(mut q, id, true) }	if q.holds.contains(id) { queue_hold(mut q, id, true) }
 rename_not_followed	sessions	server/session_trees.blood	linked != "$id $current"	linked == "$id $current"
 revoked_key_taken	signin	domains/ocpairing/devices.blood	!issuer_valid(store, rows, row, at) || !absent(row, "revokedAt") ||	!issuer_valid(store, rows, row, at) ||
@@ -39,3 +39,5 @@ chat_list_tag	opencode	server/web_answer.blood	"W/\"${web_hex(body.len())}-	"\"$
 restart_pause	opencode	server/opencode_restart.blood	match step { 0 => 5000000000, 1 => 15000000000,	match step { 0 => 15000000000, 1 => 15000000000,
 program_path	opencode	server/opencode_program.blood	let folders: Vec<str> = [std.path.parent(binary) ?? ""]	let folders: Vec<str> = []
 workflow_answer_allowed	opencode	server/login_shell.blood	"openchamber_workflow_answer","resource":"*","effect":"deny"	"openchamber_workflow_answer","resource":"*","effect":"allow"
+lost_wait_not_asked	sessions	domains/ocdispatch/standing.blood	now >= at && now - at >= 30000	now >= at && now - at >= 3000000
+takeover_untold	sessions	server/session_marks.blood	if changed { remote_taken(	if !changed { remote_taken(

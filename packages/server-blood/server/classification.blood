@@ -6,8 +6,9 @@ namespace server
 priv fn classification_route(id: u32) -> bool { id >= 1680 && id <= 1699 }
 
 priv fn classification_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-    let short = http.BodyPlan.Worker { max_bytes: .Some(4096) }
-    let long = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+    // web_limit holds the limits, so that a body over them gets the page of the old server.
+    let short = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    let long = short
     b.add_with_plan(http.Method.Get, "/api/config/machine-classification", 1680, .Worker { max_bytes: .Some(0) })?
     b.add_with_plan(http.Method.Put, "/api/config/machine-classification/token", 1681, long)?
     b.add_with_plan(http.Method.Delete, "/api/config/machine-classification/token", 1682, short)?
@@ -29,8 +30,12 @@ priv fn classification_routes(mut b: http.RouterBuilder) fails { http.RouteConfl
     b.add_with_plan(http.Method.Post, "/api/routing/classifier/test", 1699, long)?
 }
 
-// These routes take provider keys, so a paired hub is refused here. Letting one
-// in needs its own decision about which routes carry secrets.
+// Writes that read their body the way express.json gave it.
+priv fn classification_body(id: u32) -> bool {
+    classification_route(id) && match id % 10 { 1 | 3 | 4 | 6 | 7 | 9 => true, _ => false }
+}
+
+// A paired machine sets up the classifier of this computer at the address made for it, and nowhere else.
 priv fn classification_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
@@ -40,7 +45,7 @@ priv fn classification_admit(req: http.Request, fields: http.ClientHeaders, conf
         return .Reply(problem(400, "Ambiguous credentials"))
     }
     if valid { return .Proceed }
-    if hub(req, config).is_some() { return .Reply(problem(403, "Owner access required")) }
+    if hub(req, config).is_some() { return if req.route_id < 1690 { .Proceed } else { .Reply(web_send_status(403)) } }
     .Reply(problem(401, "Authentication required"))
 }
 
@@ -55,7 +60,7 @@ priv fn classification_file(config: Access, slot: occlassify.Slot) -> Option<str
 
 /// The current classifier choice, or none without a private profile or policy.
 /// The result holds keys. Only its json and machine forms may leave.
-priv fn classification_load(config: Access) -> Option<occlassify.State>
+priv fn classification_load(config: Access, keys: bool = true) -> Option<occlassify.State>
     needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if !valid_profile(config) { return .None }
     let env = config.policy?
@@ -72,7 +77,7 @@ priv fn classification_load(config: Access) -> Option<occlassify.State>
     }
     // OpenCode's own keys, through the credential read the usage page has.
     // Without OpenCode the sources that need them are unusable.
-    let providers = occlassify.Providers.read(if config.upstream == 0 { .Null } else { quota_entries(config) })
+    let providers = occlassify.Providers.read(if config.upstream == 0 || !keys { .Null } else { quota_entries(config) })
     .Some(occlassify.State.load(files, providers, pin, policy.enterprise))
 }
 
@@ -111,8 +116,7 @@ priv layer ClassifierLookup(deadline: u64): http.HostLookup needs { occlassify.R
 }
 
 /// One classifier request. `limit_ms` covers all of it, the address lookup too.
-/// A redirect is an answer, never followed: it would carry the key to an address
-/// nobody chose.
+/// A redirect is followed the way fetch does it: another origin never sees the key.
 priv fn classification_ask(target: occlassify.Target, question: str, limit_ms: u64) -> occlassify.Outcome
     needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
     let deadline = std.sys.Clock.now() + limit_ms * 1000000
@@ -122,7 +126,8 @@ priv fn classification_ask(target: occlassify.Target, question: str, limit_ms: u
     if target.zen { req = req.with_header("x-opencode-client", "openchamber") ?? return .Network }
     req = (req.with_header("accept-encoding", "identity") ?? return .Network).with_header("user-agent", "node") ?? return .Network
     // A custom endpoint is often this computer or a plain address on its network.
-    let reply = provide { tls.Unaudited, ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    let reply = provide { tls.Unaudited, ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+        http.Client.Redirects(http.RedirectConfig { max_redirects: 20, allow_https_downgrade: true }) } {
         http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
             total_ms: limit_ms, connect_ms: limit_ms, headers_ms: limit_ms, idle_ms: limit_ms
         })) catch {
@@ -159,7 +164,9 @@ priv fn classification_request(req: http.Request, meta: http.RequestMeta, config
         if !answer_unique(body) { return problem(400, "Invalid JSON") }
     }
     if meta.route_id == 1689 || meta.route_id == 1699 {
-        let state = classification_load(config) ?? return problem(503, "Classifier settings unavailable")
+        // An endpoint named here needs no key of OpenCode.
+        let named = !(body.get("custom") ?? .Null).is_null() || (machine && (body.get("savedCustom") ?? .Null) == .Bool(true))
+        let state = classification_load(config, !named) ?? return problem(503, "Classifier settings unavailable")
         let target = state.probe(body, machine) catch { occlassify.Refused { status, message } => return problem(status, message) }
         let .Some(endpoint) = target else { return json(200, r#"{"ok":false,"reason":"unavailable"}"#) }
         let started = std.sys.Clock.now()
@@ -183,7 +190,7 @@ priv fn classification_request(req: http.Request, meta: http.RequestMeta, config
         _ => return problem(404, "Not found"),
     }
     writes.with { mut _guard =>
-        let before = classification_load(config) ?? return problem(503, "Classifier settings unavailable")
+        let before = classification_load(config, false) ?? return problem(503, "Classifier settings unavailable")
         let plan = before.plan(change, body) catch { occlassify.Refused { status, message } => return problem(status, message) }
         if !classification_save(config, meta, pages, plan) { return problem(500, "Classifier settings were not saved") }
         let state = classification_load(config) ?? return problem(503, "Classifier settings unavailable")

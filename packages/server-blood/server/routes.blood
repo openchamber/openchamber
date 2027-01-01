@@ -416,7 +416,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Put, "/api/projects/{project}/config", 1267, write)?
         b.add_with_plan(http.Method.Put, "/api/projects/{project}/config/shared", 1268, write)?
         b.add_with_plan(http.Method.Get, "/api/routing", 1600, read)?
-        b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(262144) })?
+        b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
         b.add_with_plan(http.Method.Get, "/api/agent-memory/all", 197, read)?
         b.add_with_plan(http.Method.Patch, "/api/agent-memory/{id}", 198, write)?
@@ -939,7 +939,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             // And it never let a machine name a third one, whatever the address does with the folder.
             let passes = if first is .Reply(answer) { (answer.status == 401 || answer.status == 403) && answer.header("x-oc-frame").is_none() } else { true }
             if passes && req.method() != .Options &&
-                key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && machine_transit(req) && hub(req, scope).is_some() { first = .Reply(transit()) }
+                key_read(req.route_id, std.text.from_utf8_slice(req.path()) ?? "") && machine_transit(req) && hub(req, scope).is_some() { first = .Reply(settings_plain(transit(), trust_route(req.route_id))) }
             let settled = account_settling(req, scope, move first)
             let answer = match move settled {
                 http.ExchangeHeadVerdict.Reply(response) => {

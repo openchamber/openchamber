@@ -63,6 +63,9 @@ const odd: Record<string, () => Response> = {
 };
 const world = Bun.serve({ hostname: '127.0.0.1', port: OUTSIDE, fetch(request) {
   const url = new URL(request.url); const [, kind = ''] = url.pathname.split('/');
+  // A classifier. `judge` names what it was asked by the status it answers with.
+  if (kind === 'decide') return Response.json({ answers: { probe: { choice: 'blue', confidence: 1 } } });
+  if (kind === 'judge') return request.text().then((text) => new Response('no', { status: 400 + Number(Bun.hash(JSON.stringify([JSON.parse(text), request.headers.get('authorization'), request.headers.get('content-type')])) % 90n) }));
   if (odd[kind]) return odd[kind]();
   if (kind === 'v1' || kind === 'v2') {
     if (request.headers.get('authorization') !== 'Bearer good') return Response.json({ error: 'key' }, { status: 401 });
@@ -76,6 +79,7 @@ const calmText = (text: string, server: Server) => text.replaceAll(server.url, '
   .replaceAll(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => (near(Date.parse(at)) ? '<now>' : at)).replaceAll(/\b1\d{12}(\.\d+)?\b/g, (at) => (near(Number(at)) ? '<now ms>' : at))
   .replaceAll(/(callback_port\\*": ?)(?!45871)\d+/g, '$1<free port>').replaceAll(/("assignments": \{\s*")(?!45871)\d+/g, '$1<free port>')
   .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, '<uuid>')
+  .replaceAll(/"ms":\d+/g, '"ms":<took>')
   // A download of skills runs git in the old server and a library in Blood, each with words of its own.
   .replaceAll(/"kind":"networkError","message":"(?:Cloning into [^"\\]*(?:\\.[^"\\]*)*|Failed to clone repository)"/g, '"kind":"networkError","message":"<clone failed>"');
 type Seen = { status: number; headers: Record<string, string>; text: string; files: Record<string, string>; sent: string[] };

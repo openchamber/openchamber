@@ -383,6 +383,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
     route == 851 || route == 1653 || route == 1673 || route == 1674 || route == 1677 || route == 151 || route == 1773 || route == 1775 || trust_route(route) ||
+        route == 1601 || classification_body(route) ||
         entity_route(route) || skill_write_route(route) || config_switch_route(route) || plugin_config_route(route) || provider_body_route(route) || agent_callback(route) || chat_json(route) ||
         (route >= 1541 && route <= 1546) || (route >= 1761 && route <= 1764) || route == 1298 || route == CREDENTIAL_SAVE || route == GIFT_USE ||
         route == 42 || route == 43 || route == 47 || route == 50 || (route >= 202 && route <= 205) || route == 207 || route == 1800 ||
@@ -501,7 +502,9 @@ priv fn web_form(req: http.Request) -> str {
 // How much express.json read for an address of the group.
 priv fn web_limit(route: u32) -> u64 {
     match route {
-        294 => 4096,
+        294 | 1683 | 1686 | 1693 | 1696 => 4096,
+        1681 | 1684 | 1687 | 1689 | 1691 | 1694 | 1697 | 1699 => 16384,
+        1601 => 262144,
         // These had their own limit.
         172 | 302 | 1298 | CREDENTIAL_SAVE | GIFT_USE => 16384,
         292 => 65536,

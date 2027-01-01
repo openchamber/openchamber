@@ -120,7 +120,8 @@ test "routing settings save, reload and refuse strangers" {
             std.sys.Fs.symlink("/tmp/elsewhere", "$dir/routing.json")?
             assert app.call(routing_put("{\"config\":${view.encode()}}")).status == 500
             assert !std.sys.Fs.exists("/tmp/elsewhere")?
-            assert std.sys.Fs.list(dir)?.len() == 4
+            // Two of them are the trusted folders, written down once with their lock.
+            assert std.sys.Fs.list(dir)?.len() == 6
         }
     }
 }
