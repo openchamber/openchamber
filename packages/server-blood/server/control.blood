@@ -12,6 +12,8 @@ priv struct CallTicket {
     priv endless: bool = false,
     // Admission found the connection fit for a typed secret.
     priv secret: bool = false,
+    // The client takes a compressed answer, see squeeze.blood.
+    priv gzip: bool = false,
 }
 
 priv fn call_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool needs { std.sys.Clock } {

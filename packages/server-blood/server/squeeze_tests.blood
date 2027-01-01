@@ -1,0 +1,35 @@
+namespace server
+
+test "pieces compressed one by one read as one gzip answer" {
+    let text = ""
+    for i in 0..9000 { text.push("{\"id\":\"msg_$i\",\"role\":\"assistant\",\"text\":\"Привіт, line ${i * 7919 % 1009}\"},") }
+    let plain: [u8] = text
+    for size in [1000u64, 65536, 400000] {
+        let state = squeeze_new()
+        let wire: Vec<u8> = []
+        let at: u64 = 0
+        while at < plain.len() {
+            let end = std.num.min(at + size, plain.len())
+            let piece = squeeze_push(mut state, plain[at..end], end == plain.len())
+            assert piece.len() > 0
+            wire.push_bytes(piece.view_of())
+            at = end
+        }
+        assert wire.len() * 3 < plain.len()
+        let back = std.compress.gzip.decompress(wire.view_of(), 16777216)?
+        assert back.len() == plain.len() && std.bytes.eq(back.view_of(), plain)
+    }
+}
+
+test "an empty answer and every byte value survive" {
+    let none = squeeze_new()
+    let empty = squeeze_push(mut none, [], true)
+    assert std.compress.gzip.decompress(empty.view_of(), 16777216)?.len() == 0
+    let raw: Vec<u8> = []
+    for i in 0..4096u64 { raw.push(((i * i + i / 7) & 255).to_u8()) }
+    let state = squeeze_new()
+    let wire = squeeze_push(mut state, raw.view_of(), false)
+    wire.push_bytes(squeeze_push(mut state, [], false).view_of())
+    wire.push_bytes(squeeze_push(mut state, [], true).view_of())
+    assert std.bytes.eq(std.compress.gzip.decompress(wire.view_of(), 16777216)?.view_of(), raw.view_of())
+}
