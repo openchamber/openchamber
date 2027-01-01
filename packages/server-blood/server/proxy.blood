@@ -1,14 +1,5 @@
 namespace server
 
-// A page further on, or a list for one folder, names no machines. `location[directory]` is a matter of OpenCode alone.
-priv fn chat_list_whole(req: http.Request, query: str) -> bool {
-    if directory_present(req) && !request_folder(req).is_empty() { return false }
-    for (name, value) in request_query(query) ?? [] {
-        if (name == "directory" || name == "cursor") && !value.is_empty() { return false }
-    }
-    true
-}
-
 priv fn shell_projection(value: str) -> bool {
     !value.is_empty() && value.split(",")[0].trim() == "v1"
 }
@@ -104,7 +95,7 @@ priv fn published_page(config: Access, owner: str, query: str, raw: str) -> Opti
 }
 
 priv fn projected_read(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64, home: str) -> http.Outcome
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64, home: str, plan: Option<NodeListPlan> = .None) -> http.Outcome
     needs { std.sys.Fs, std.os.Libc, ocorchestrator.Native, occapabilities.Idna, ocpairing.Native, std.sys.Clock,
         http.Client, ocrepo.Native } {
     let path = forward_path(req)
@@ -123,17 +114,15 @@ priv fn projected_read(req: http.Request, meta: http.RequestMeta, config: Access
     let plain = req.route_id == 20 && path != "/api/session/active" &&
         !ocproxy.archived_override(data_dir, req.param(0) ?? "")
     if plain && data_dir.is_empty() { return forward(req, meta, config, pages, home) }
-    let planned = forward(req, meta, config, pages, home)
+    let planned = node_list_short(forward(req, meta, config, pages, home), plan)
     if planned is .Pipe { .. } {
         let query = std.text.from_utf8_slice(req.query()) ?? ""
+        if plan is .Some(asked) && asked.here != asked.limit {
+            query = node_list_query(query,asked.here)
+        }
         let roots_only = req.header("x-openchamber-roots-only") == .Some("1")
         if !pages.with_mutex({ mut p => p.buffers.begin(id, ocproxy.Projection { path: path.clone(), query: query.clone(), shells: shells.clone(), data_dir: data_dir.clone(), roots_only }) }) {
             return .Reply(problem(503, "Too many pending reads"))
-        }
-        if req.route_id == 19 && chat_list_whole(req, query) {
-            if node_page_marks(req, config, pages) is .Some(marks) {
-                pages.with_mutex { mut p => p.node_marks.insert(id, marks.clone()) }
-            }
         }
         if replies { pages.with_mutex { mut p => p.published.insert(id,(owner.clone(),query.clone())) } }
         if path == "/api/session/active" { pages.with_mutex { mut p => p.active.insert(id, p.activity.begin()) } }
@@ -145,4 +134,20 @@ priv fn projected_read(req: http.Request, meta: http.RequestMeta, config: Access
         }
     }
     planned
+}
+
+// OpenCode here is asked for fewer sessions when other machines have some too.
+priv fn node_list_short(move planned: http.Outcome, plan: Option<NodeListPlan>) -> http.Outcome {
+    let .Some(asked) = plan else { return move planned }
+    if asked.here == asked.limit { return move planned }
+    match move planned {
+        .Pipe { upstream, flight } => {
+            let url = upstream.url.clone()
+            let at = url.find("?") ?? url.len()
+            let query = if at < url.len() { url[at + 1..url.len()].clone() } else { "" }
+            upstream.url = "${url[0..at]}?${node_list_query(query,asked.here)}"
+            .Pipe { upstream: move upstream, flight }
+        },
+        other => move other,
+    }
 }

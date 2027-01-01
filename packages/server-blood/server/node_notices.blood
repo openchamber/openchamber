@@ -86,9 +86,8 @@ priv fn node_guest_checked(mut rate: NodeGuestRate, node: str, payload: std.json
 }
 
 // Sees paired machines, by the same rule as the global OpenCode stream.
-priv fn node_viewer(req: http.Request, config: Access, browser: bool) -> bool {
-    node_event_host(config) && (owner_request(req,config) ||
-        (config.web_session && req.header("authorization").is_none() && browser))
+priv fn node_viewer(req: http.Request, config: Access, browser: bool) -> bool needs { std.sys.Fs, std.sys.Clock, occapabilities.Idna, std.os.Libc, ocpairing.Native } {
+    node_event_host(config) && (owner_request(req,config) || (browser && hub(req,config).is_none()))
 }
 
 priv fn node_status_own(req: http.Request) -> bool {
@@ -103,42 +102,20 @@ priv fn node_status_paired(req: http.Request, config: Access, pages: std.sync.Sh
     auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) && device_key(auth,config,false).is_none()
 }
 
-// Hides every session the machine's event stream would not carry. False while
-// a running or waiting one has no known folder: the hub asks again, because a
-// shorter list would read as a request that was answered.
-priv fn node_status_scope(mut p: Pages, root: str, mut hidden: Vec<str>) -> bool {
-    let complete = true
-    let now_hidden = p.buffers.hidden_ids()
-    for id in p.activity.session_ids() {
-        if p.places.known.get_view(id) is .Some(place) {
-            if place.directory != root || place.gone { hidden.push(id.clone()) }
-            continue
-        }
-        hidden.push(id.clone())
-        if now_hidden.contains(id) || p.places.absent.contains(id) { continue }
-        if !(p.activity.status(id) is .Idle) || p.activity.waiting(id) {
-            chat_want(mut p.places,id)
-            complete = false
-        }
-    }
-    complete
-}
-
 priv struct NodeRemote {
     // A new pairing never inherits what the old one said.
     binding: str,
     activity: ocsync.Directory,
 }
 
-priv fn node_remote(mut p: Pages, id: str, root: str, binding: str) -> NodeRemote {
-    let folder = if root.starts_with("/") { "/nodes/$id$root" } else { "/nodes/$id/$root" }
-    if p.node_events.remotes.remove(id) is .Some(held) && held.binding == binding && held.activity.stream().folder() == folder { return held }
-    NodeRemote { binding:binding.clone(),activity:ocsync.Directory.new("node:$id",folder,1) }
+priv fn node_remote(mut p: Pages, id: str, binding: str) -> NodeRemote {
+    if p.node_events.remotes.remove(id) is .Some(held) && held.binding == binding { return held }
+    NodeRemote { binding:binding.clone(),activity:ocsync.Directory.new("node:$id","/nodes/$id",1) }
 }
 
-priv fn node_remote_event(mut p: Pages, id: str, root: str, binding: str, keyed: std.json.Value, at: u64) {
+priv fn node_remote_event(mut p: Pages, id: str, binding: str, keyed: std.json.Value, at: u64) {
     for session in event_ids(keyed) { if node_session_foreign(p,id,session,Set.new()) { return } }
-    let remote = node_remote(mut p,id,root,binding)
+    let remote = node_remote(mut p,id,binding)
     let stream = remote.activity.stream()
     let _ = remote.activity.wire(stream,keyed,at)
     p.node_events.remotes.insert(id.clone(),move remote)
@@ -158,8 +135,6 @@ priv fn node_remotes_keep(mut p: Pages, kept: Set<str>, linked: Vec<str>) {
 priv struct NodeSeed {
     port: u16 = 0,
     token: str = "",
-    route: std.json.Value = .Null,
-    server: str = "",
     started: bool = false,
     tries: u64 = 0,
     due: u64 = 0,
@@ -175,8 +150,7 @@ priv enum NodeAnswer { Later, Failed, Refused, Doc(std.json.Value) }
 priv const NODE_SEED_TRIES: u64 = 6
 
 priv fn node_seed_new(peer: MachinePeer) -> NodeSeed {
-    NodeSeed { port:peer.port,token:peer.token.clone(),route:peer.relay.clone(),server:peer.server_id.clone(),
-        calls:Vec.new_linear<NodeConnection>() }
+    NodeSeed { port:peer.port,token:peer.token.clone(),calls:Vec.new_linear<NodeConnection>() }
 }
 
 priv fn node_seed_turn(mut read: NodeRead, config: Access, book: MachineBook, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64)
@@ -191,7 +165,7 @@ priv fn node_seed_turn(mut read: NodeRead, config: Access, book: MachineBook, pa
     else if read.seed.due != 0 && now >= read.seed.due {
         read.seed.due = 0
         read.seed.held = pages.with_mutex { mut p =>
-            let remote = node_remote(mut p,read.id,read.root,read.binding)
+            let remote = node_remote(mut p,read.id,read.binding)
             let held = remote.activity.begin_remote()
             p.node_events.remotes.insert(read.id.clone(),move remote)
             .Some(move held)
@@ -215,10 +189,6 @@ priv fn node_seed_turn(mut read: NodeRead, config: Access, book: MachineBook, pa
 priv fn node_seed_ask(mut seed: NodeSeed, config: Access, now: u64) -> NodeAnswer
     needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } {
     let path = "/api/sessions/status?origin=own"
-    if seed.port == 0 {
-        let reply = machine_request(config,0,seed.route,seed.server,seed.token,path,.None) ?? return .Failed
-        return node_seed_answer(reply.status,reply.data)
-    }
     let request = http.ClientRequest.get("http://127.0.0.1:${seed.port}$path")
     request = request.with_header("Authorization","Bearer ${seed.token}") ?? return .Failed
     request = request.with_header("accept","application/json") ?? return .Failed
@@ -281,7 +251,7 @@ priv fn node_seed_done(mut read: NodeRead, config: Access, book: MachineBook, pa
     if !machine_current(config,book) { return }
     pages.with_mutex { mut p =>
         node_doubt(mut p,read.id,here.unsure)
-        node_status_apply(mut p,read.id,read.root,read.binding,held,doc,ids,here.ids,machine_time())
+        node_status_apply(mut p,read.id,read.binding,held,doc,ids,here.ids,machine_time())
     }
 }
 
@@ -331,7 +301,7 @@ priv fn node_status_pending(node: str, doc: std.json.Value) -> Option<Map<str,oc
     .Some(move out)
 }
 
-priv fn node_status_apply(mut p: Pages, node: str, root: str, binding: str, held: ocsync.RemoteRead, doc: std.json.Value,
+priv fn node_status_apply(mut p: Pages, node: str, binding: str, held: ocsync.RemoteRead, doc: std.json.Value,
     asked: Vec<str>, here: Set<str>, now: u64) {
     let foreign: Set<str> = Set.new()
     let state = ocsync.RemoteState { sessions:[],pending:.None,complete:(doc.get("complete") ?? .Null) == .Bool(true) }
@@ -352,14 +322,14 @@ priv fn node_status_apply(mut p: Pages, node: str, root: str, binding: str, held
     }
     // A retrying session is running: its details come with the next event.
     for (id,row) in node_status_rows(doc,"sessions") { if field_text(row,"status") == "retry" { state.complete = false } }
-    let remote = node_remote(mut p,node,root,binding)
+    let remote = node_remote(mut p,node,binding)
     let change = remote.activity.finish_remote(held,state,now)
     p.node_events.remotes.insert(node.clone(),move remote)
     for row in change.statuses {
         if foreign.contains(row.id) { continue }
         let data = squad_fields([("sessionID",std.json.Value.Str(row.id.clone())),
             ("status",squad_fields([("type",.Str(if row.status is .Busy { "busy" } else { "idle" }))]))])
-        node_event_window(mut p,node_event_frame(node,root,squad_fields([("type",.Str("session.status")),("data",data)])))
+        node_event_window(mut p,"data: ${squad_fields([("type",.Str("session.status")),("data",data)]).encode()}\n\n")
     }
     if change.pending { node_window_notice(mut p,node_signal(node,"session-statuses-ready")) }
 }

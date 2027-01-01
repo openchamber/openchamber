@@ -108,7 +108,7 @@ test "a refused machine lets the script finish and its one report survives a res
             assert checkpoint(runs,config,"$id.pending","",workflow_binding(config,queued))
             let core:Vec<http.StubRoute> = [
                 http.StubRoute.text(.Get,.Exact { path:"/health" },200,r#"{"serverId":"server-peer-b"}"#),
-                http.StubRoute.text(.Get,.Exact { path:"/api/openchamber/node/status" },200,r#"{"v":1,"serverId":"server-peer-b","slots":{"total":1,"busy":0,"free":1}}"#),
+                http.StubRoute.text(.Get,.Exact { path:"/api/openchamber/node/status" },200,r#"{"v":1,"name":"B","version":"1.0.0","platform":"linux","capabilities":[],"serverId":"server-peer-b","slots":{"total":1,"busy":0,"free":1}}"#),
                 http.StubRoute.text(.Get,.Exact { path:"/api/client-auth/clients" },200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#),
                 http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner" },200,owner),
                 http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner/inbox" },200,r#"{"data":[]}"#),

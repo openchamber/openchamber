@@ -24,8 +24,7 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
     defer slow.release()
     let usage = git_pool(4)?
     defer usage.release()
-    // An agent that starts a dev server holds one for up to two minutes. Terminals must still open.
-    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 12, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer commands.release()
     let transfers = git_pool(8)?
     defer transfers.release()
@@ -185,6 +184,9 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 if config.place_enabled { space_loop(config,pages) }
             }
             let pushes = fork { provide { NativeOffers } { push_loop(config,queue,bells) } }
+            let carried = fork { via_loop(config,pages,queue,bells) }
+            let heard_env = so_cli_env()
+            let heard = fork { provide { std.sys.Env.Fixed(heard_env.clone()) } { via_hub_loop(config,pages,queue,bells) } }
             let assistance = fork { assist_loop(config, pages, queue, bells) }
             let turns = fork { turn_loop(config, pages, queue, bells) }
             let modes = fork { mode_loop(config, pages, queue, links, bells) }
@@ -404,6 +406,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move previews)
                 std.tasks.Task.join_ok<()>(move decoder)
                 std.tasks.Task.join_ok<()>(move pushes)
+                std.tasks.Task.join_ok<()>(move carried)
+                std.tasks.Task.join_ok<()>(move heard)
                 std.tasks.Task.join_ok<()>(move assistance)
                 std.tasks.Task.join_ok<()>(move turns)
                 std.tasks.Task.join_ok<()>(move modes)
@@ -596,6 +600,7 @@ priv fn launch(login_path: str = "") -> u8 needs { Front, Natives, std.sys.Host,
                 config.embedded_network = std.sys.Env.var("OPENCHAMBER_EMBEDDED_NETWORK") == .Some("1")
                 config.embedded_updates = std.sys.Env.var("OPENCHAMBER_EMBEDDED_UPDATES") == .Some("1")
                 config.embedded_forward = std.sys.Env.var("OPENCHAMBER_EMBEDDED_FORWARD") == .Some("1")
+                config.node_install = (std.sys.Env.var("OPENCHAMBER_NODE_INSTALL_SPEC") ?? "").trim()
                 config.embedded_guests = path_env("OPENCHAMBER_EMBEDDED_GUESTS") ?? ""
                 if !config.embedded_guests.is_empty() {
                     provide { ImageData } {
@@ -942,20 +947,29 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     defer checks.release()
     let refreshes = std.sync.Channel.new<u8>(1)
     defer refreshes.release()
-    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
+    let lists = std.sync.Channel.new<u8>(64)
+    defer lists.release()
+    provide { tls.Unaudited, WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
         scope {
             let chooser = fork { draft_loop(config,pages,drafts,checks) }
             let preferred = fork { draft_checks(config,pages,checks) }
             let fallback_check = fork { draft_checks(config,pages,checks) }
             let refresh_reports = fork { machine_refresh(config,pages,refreshes) }
+            let first_lists = fork { node_list_loop(config,pages,lists) }
+            let second_lists = fork { node_list_loop(config,pages,lists) }
+            let third_lists = fork { node_list_loop(config,pages,lists) }
             defer {
                 drafts.close()
                 checks.close()
                 refreshes.close()
+                lists.close()
                 std.tasks.Task.join_ok<()>(move chooser)
                 std.tasks.Task.join_ok<()>(move preferred)
                 std.tasks.Task.join_ok<()>(move fallback_check)
                 std.tasks.Task.join_ok<()>(move refresh_reports)
+                std.tasks.Task.join_ok<()>(move first_lists)
+                std.tasks.Task.join_ok<()>(move second_lists)
+                std.tasks.Task.join_ok<()>(move third_lists)
             }
             let account_stop = std.sync.Channel.new<u8>(1)
             defer account_stop.release()

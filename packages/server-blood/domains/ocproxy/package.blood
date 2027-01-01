@@ -1,1 +1,1 @@
-Package { name: "ocproxy", deps: [Dep { name: "ocdirlock", allow_ffi: true }] }
+Package { name: "ocproxy", deps: [Dep { name: "ocrouting" }, Dep { name: "ocdirlock", allow_ffi: true }] }

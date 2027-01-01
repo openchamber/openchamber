@@ -1,0 +1,106 @@
+namespace server
+
+// OpenChamber on a machine reached by ssh: found, installed and started.
+// The scripts are those of main's ssh/remote-openchamber.ts.
+
+priv const REMOTE_NVM: str = r#"${NVM_DIR:-$HOME/.nvm}/versions/node/v$(ls -1 "${NVM_DIR:-$HOME/.nvm}/versions/node" 2>/dev/null | sed "s/^v//" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)/bin"#
+
+priv fn remote_quote(text: str) -> str { "'${text.replace("'","'\\''")}'" }
+
+priv fn remote_run(config: Access, destination: str, script: str) -> Result<str,MachineFault> needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    enroll_run(config,destination,"sh -lc ${remote_quote(script)}",600000)
+}
+
+priv fn remote_said(config: Access, destination: str, script: str) -> str needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    if remote_run(config,destination,script) is .Ok(said) { said.clone() } else { "" }
+}
+
+priv fn remote_tool(config: Access, destination: str, name: str, candidates: str) -> str needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let head = "for candidate in $candidates \"\u{24}(command -v $name 2>/dev/null)\"; do"
+    let rest = r#"  [ -f "$candidate" ] && [ -x "$candidate" ] || continue;   printf '%s' "$candidate";   exit 0; done"#
+    remote_said(config,destination,"$head $rest").trim()
+}
+
+priv fn remote_list(config: Access, destination: str) -> Vec<(str,str)> needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let script = r#"for candidate in "$HOME/.openchamber/npm-global/bin/openchamber" "${BUN_INSTALL:-$HOME/.bun}/bin/openchamber" "${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/openchamber" "$(command -v openchamber 2>/dev/null)"; do   [ -n "$candidate" ] || continue;   [ -x "$candidate" ] || continue;   printf '%s@TAB@%s@LINE@' "$candidate" "$("$candidate" --version 2>/dev/null | head -n 1)"; done"#
+    let found: Vec<(str,str)> = []
+    let seen: Vec<str> = []
+    for line in remote_said(config,destination,script.replace("@TAB@","\t").replace("@LINE@","\n")).split("\n") {
+        let parts = line.replace("\r","").split("\t")
+        let path = parts[0].trim()
+        if path.is_empty() || seen.contains(path) { continue }
+        seen.push(path.clone())
+        found.push((path.clone(),remote_version(if parts.len() > 1 { parts[1].clone() } else { "" })))
+    }
+    found
+}
+
+priv fn remote_version(raw: str) -> str {
+    for token in raw.replace("\t"," ").split(" ") {
+        let word = token.trim()
+        if word.starts_with("v") { word = word[1..word.len()].clone() }
+        while word.ends_with(",") || word.ends_with(")") { word = word[0..word.len() - 1].clone() }
+        let parts = word.split("-")
+        let numbers = parts[0].split(".")
+        let good = numbers.len() > 1 && parts.len() <= 2
+        for number in numbers { if number.is_empty() { good = false }; for c in number.chars() { if c < '0' || c > '9' { good = false } } }
+        if parts.len() == 2 { if parts[1].is_empty() || !machine_word(parts[1]) || parts[1].contains("_") { good = false } }
+        if good { return word }
+    }
+    ""
+}
+
+priv fn remote_pick(found: Vec<(str,str)>, version: str) -> str {
+    for (path,has) in found { if has == version { return path.clone() } }
+    ""
+}
+
+priv fn remote_install(config: Access, destination: str, spec: str) -> Result<(),MachineFault> needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    for c in spec.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '@' || c == '/' || c == '.' || c == '_' || c == ':' || c == '+' || c == '=' || c == '~' || c == '-') {
+            return .Err(machine_fault("nodes_failed","The package to install has characters a shell would read"))
+        }
+    }
+    let bun = remote_tool(config,destination,"bun",r#""${BUN_INSTALL:-$HOME/.bun}/bin/bun" "${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/bun""#)
+    let npm = remote_tool(config,destination,"npm","\"$REMOTE_NVM/npm\"")
+    let commands: Vec<str> = []
+    if !bun.is_empty() { commands.push("${remote_quote(bun)} add -g $spec") }
+    if !npm.is_empty() {
+        let home = r#""$HOME/.openchamber/npm-global""#
+        commands.push("mkdir -p $home && PATH=\"\u{24}(dirname ${remote_quote(npm)}):\u{24}PATH\" ${remote_quote(npm)} install -g --prefix $home $spec")
+    }
+    let last = machine_fault("nodes_failed","Remote host has neither bun nor npm available")
+    for command in commands {
+        match remote_run(config,destination,command) { .Ok(_) => return .Ok(()), .Err(fault) => last = fault.clone() }
+    }
+    .Err(last)
+}
+
+// An install that carries its own OpenCode needs none on the machine.
+priv fn remote_bundled(config: Access, destination: str, path: str, prefix: str) -> bool needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let probe = r#"node -e 'const fs=require("node:fs"),path=require("node:path"); if(process.versions.bun)process.exit(1); const[maj,min]=(process.versions.node||"").split(".").map(Number); if(!(maj>=24||(maj===22&&min>=16)))process.exit(1); if(process.platform==="linux"&&!process.report?.getReport?.()?.header?.glibcVersionRuntime)process.exit(1); const real=fs.realpathSync(process.argv[1]); const dir=path.resolve(path.dirname(real),"..","opencode-server"); if(!fs.existsSync(path.join(dir,"serve.mjs"))||!fs.existsSync(path.join(dir,"assets","manifest.json")))process.exit(1); process.stdout.write("bundled\n");'"#
+    remote_said(config,destination,"$prefix $probe ${remote_quote(path)} 2>/dev/null || true").trim() == "bundled"
+}
+
+priv fn remote_ready(config: Access, destination: str, port: u64, spec: str) -> Result<str,MachineFault> needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let path = remote_pick(remote_list(config,destination),config.version)
+    if path.is_empty() {
+        match remote_install(config,destination,spec) { .Ok(_) => (), .Err(fault) => return .Err(fault) }
+        let found = remote_list(config,destination)
+        path = remote_pick(found,config.version)
+        if path.is_empty() && !found.is_empty() { path = found[0].0.clone() }
+    }
+    if path.is_empty() { return .Err(machine_fault("openchamber_missing","OpenChamber was installed on that machine but its command could not be found")) }
+    let up = if remote_run(config,destination,"curl -sf -o /dev/null --max-time 3 http://127.0.0.1:$port/health && echo up || echo down") is .Ok(said) { said.trim() } else { "down" }
+    if up == "up" { return .Ok(path) }
+    let prefix = "PATH=\"${r#"$HOME/.opencode/bin:${BUN_INSTALL:-$HOME/.bun}/bin:${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin:$HOME/.local/bin:$HOME/.openchamber/npm-global/bin:"#}$REMOTE_NVM:\u{24}PATH\""
+    let env = "$prefix OPENCHAMBER_RUNTIME=ssh-remote"
+    if !remote_bundled(config,destination,path,prefix) {
+        let core = remote_tool(config,destination,"opencode",
+            "${r#""${OPENCODE_BINARY:-}" "$HOME/.opencode/bin/opencode" "${BUN_INSTALL:-$HOME/.bun}/bin/opencode" "${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/opencode" "$HOME/.local/bin/opencode" "$HOME/.openchamber/npm-global/bin/opencode""#} \"$REMOTE_NVM/opencode\"")
+        if core.is_empty() { return .Err(machine_fault("nodes_failed","The opencode CLI is not installed on the remote machine. Install it there, then connect again")) }
+        env.push(" OPENCODE_BINARY=${remote_quote(core)}")
+    }
+    if !config.image.api.is_empty() { env.push(" OPENCHAMBER_ACCOUNT_API_URL=${remote_quote(config.image.api)}") }
+    match remote_run(config,destination,"$env ${remote_quote(path)} serve --hostname 127.0.0.1 --port $port") { .Ok(_) => .Ok(path), .Err(fault) => .Err(fault) }
+}

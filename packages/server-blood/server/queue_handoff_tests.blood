@@ -28,7 +28,8 @@ test "mixed queues reconcile compact by ID and keep scheduled provenance private
     assert ticket.message_id == "msg_00000000a"
     assert again.saved(ticket, 500)? is .Inbox
     assert again.observe(ticket, .Found("msg_00000000a"), 501)? is .Recovered
-    assert again.probe("ses_work").is_none()
+    // The prompt of a schedule goes out like any other message, but nobody takes it back.
+    assert again.probe("ses_work").is_some()
     assert (try again.take("ses_work", "task1")) is .Err(.Conflict)
     let sessions = queue_value(std.json.Value.parse(again.checkpoint())?, "sessions")
     let .Some(session) = sessions.at_view(0) else { assert false; return }
@@ -44,16 +45,10 @@ test "mixed queues reconcile compact by ID and keep scheduled provenance private
     let rollback = std.json.Value.parse(r#"{"version":1,"revision":45,"sessions":{"ses_work":{"directory":"/work","items":[{"id":"task2","text":"next occurrence","scheduledTask":{"projectId":"project","taskId":"task"},"sendConfig":{}}]}}}"#)?
     assert queue_import(mut again, "/work", rollback) == .Some(true)
     let returned = ocqueue.Queue.restore(again.checkpoint(), "three", 600)?
-    assert returned.ids("ses_work") == ["task1", "task2"]
-    assert returned.probe("ses_work").is_none()
-    assert queue_recover_imports(mut returned)
-    assert returned.ids("ses_work").is_empty()
-    let restored = ocqueue.Queue.restore(returned.checkpoint(), "four", 700)?
-    assert !queue_recover_imports(mut restored)
-    let open = restored.open_doubts(ocqueue.Task { project: "project", id: "task" })
-    assert open.len() == 2
-    let run: QueueRun = std.json.decode(open[0].payload)?
-    assert run.run_id.starts_with("web_") && run.session == "ses_work" && run.payload.contains("private name")
+    // One message per schedule waits in a chat, as in web.
+    assert returned.ids("ses_work") == ["task1"]
+    assert returned.probe("ses_work").is_some()
+    assert !queue_recover_imports(mut returned)
 }
 
 test "legacy queue survives a crash and a manual take with all attachment bytes" {

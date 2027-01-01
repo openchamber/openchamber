@@ -21,47 +21,66 @@ priv fn machine_chats(id: str, value: std.json.Value) -> Vec<str> {
     keys
 }
 
-// Keep the verified root as a display fallback for older peers. Only a
-// project report can supply an identity for automatic selection.
-priv fn machine_folders(config: Access, peer: MachinePeer, mut seen: ocnodes.Observation)
-    needs { PushDisk, std.sys.Fs, occapabilities.Idna, http.Client } {
-    let response = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,
-        "/api/openchamber/node/projects",.None,false,true) ?? return
-    if response.status != 200 || !answer_unique(response.data) { return }
-    let projects = response.data.get("projects") ?? return
-    if !projects.is_array() { return }
+// Reads what the machine says about its projects. A bad report changes
+// nothing, and a project it could not look into keeps the worktrees it had.
+priv fn machine_folders(peer: MachinePeer, mut seen: ocnodes.Observation) needs { http.Client } {
+    let reply = machine_request(peer,"/api/openchamber/node/projects",.None,false,false) ?? return
+    let list = queue_value(reply.data,"projects")
+    if reply.status != 200 || !list.is_array() { return }
     let rows: Vec<std.json.Value> = []
-    for i in 0..projects.len() {
-        let project = projects.at_view(i) ?? return
-        let path = node_local_path(peer.id,field_text(project,"directory").replace("\\","/")) ?? return
-        if !path.starts_with("/") && !(path.len() >= 3 && path.byte(1) == 58 && path.byte(2) == 47) { return }
-        let public = std.json.object()
-        public.push("directory",.Str(path.clone()))
-        public.push("path",.Str(path.clone()))
-        public.push("name",.Str(field_text(project,"name")))
-        public.push("identity",project.get("identity") ?? .Null)
-        public.push("defaultBranch",project.get("defaultBranch") ?? .Null)
-        let trees = project.get("worktrees") ?? .Null
-        let worktrees: Vec<std.json.Value> = []
-        if trees.is_array() {
-            for n in 0..trees.len() {
-                let tree = trees.at_view(n) ?? continue
-                let directory = field_text(tree,"directory")
-                if directory.is_empty() || node_local_path(peer.id,directory).is_none() { continue }
-                let entry = std.json.object()
-                entry.push("directory",.Str(directory))
-                entry.push("branch",tree.get("branch") ?? .Null)
-                worktrees.push(node_keyed(peer.id,entry.finish(),"directory"))
+    for i in 0..list.len() {
+        let row = machine_reported(list.at(i) ?? .Null) ?? return
+        if queue_value(row,"worktreesUnread") == .Bool(true) {
+            let trees = std.json.Value.List { items: Vec.new<std.json.Value>().items }
+            for old in seen.projects ?? [] {
+                if field_text(old,"directory") == field_text(row,"directory") && field_text(old,"projectId") == field_text(row,"projectId") { trees = queue_value(old,"worktrees") }
             }
+            row = service_keep(row,"worktrees",trees)
         }
-        public.push("worktrees",.List { items:worktrees.items })
-        rows.push(node_keyed(peer.id,public.finish(),"directory"))
+        rows.push(row)
     }
-    // A whole report replaces both lists, a bad one neither. An empty list is an
-    // answer too, unless the machine's status has just named its own folder.
-    seen.chats_roots = .Some(machine_chats(peer.id,response.data.get("chatsRoots") ?? .Null))
-    if !rows.is_empty() || seen.projects.is_none() { seen.projects = .Some(move rows) }
+    seen.projects = .Some(move rows)
+    let roots = queue_value(reply.data,"chatsRoots")
+    seen.chats_roots = .Some(machine_chats(peer.id,roots))
+    let sidebar = queue_value(reply.data,"sidebar")
+    seen.sidebar = .Null
+    if queue_value(sidebar,"sections").is_array() && (try std.json.decode<Vec<str>>(queue_value(sidebar,"hiddenSections").encode())).is_ok() {
+        seen.sidebar = squad_fields([("sections",queue_value(sidebar,"sections")),("hiddenSections",queue_value(sidebar,"hiddenSections"))])
+    }
 }
+
+// One project with the fields this computer knows, or None for a bad one.
+priv fn machine_reported(row: std.json.Value) -> Option<std.json.Value> {
+    let out = std.json.object()
+    for (key,kind) in [("projectId","text?"),("directory","text"),("name","text"),("icon","text?"),("color","text?"),("identity","null"),
+        ("identityUnread","bool?"),("prefix","text?"),("worktreesUnread","bool?"),("defaultBranch","null")] {
+        let value = row.get(key) ?? { if kind.ends_with("?") { continue }; return .None }
+        if value.is_null() { if kind != "null" { return .None } }
+        else if kind == "bool?" { if !value.is_bool() { return .None } }
+        else if value.as_str().is_none() { return .None }
+        out.push(key.clone(),value)
+    }
+    let list = queue_value(row,"worktrees")
+    if !list.is_array() { return .None }
+    let trees: Vec<std.json.Value> = []
+    for i in 0..list.len() {
+        let tree = list.at(i) ?? return .None
+        let item = std.json.object()
+        for (key,kind) in [("directory","text"),("branch","null"),("title","text?"),("pinnedAt","number?"),("pinList","text?")] {
+            let value = tree.get(key) ?? { if kind.ends_with("?") { continue }; return .None }
+            if value.is_null() { if kind != "null" { return .None } }
+            else if kind == "number?" { if value.as_f64().is_none() { return .None } }
+            else if value.as_str().is_none() { return .None }
+            item.push(key.clone(),value)
+        }
+        trees.push(item.finish())
+    }
+    out.push("worktrees",.List { items: trees.items })
+    .Some(out.finish())
+}
+
+// The folder of a reported project, as this computer names it.
+priv fn machine_folder(id: str, row: std.json.Value) -> str { field_text(node_keyed(id,row,"directory"),"directory") }
 
 priv fn machine_cached(_config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook) -> ocnodes.Live
     needs { std.sys.Clock } {
@@ -72,25 +91,54 @@ priv fn machine_cached(_config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             let .Some(sample) = p.machine_live.samples.get_view(key) else { return .None }
             .Some(sample.seen.clone())
         }
-        if seen is .Some(value) { live.observations.push(value.clone()) }
+        let fault = pages.with_mutex { mut p => p.machine_live.failures.lookup(field_text(row,"id")) }
+        if seen is .Some(value) {
+            let shown = value.clone()
+            if shown.reach is .Refused && fault is .Some(why) {
+                if why.code == "account_access_revoked" { shown.error = .Some(why.error.clone()); shown.error_code = .Some(why.code.clone()) }
+            }
+            live.observations.push(shown)
+        }
+    }
+    for row in book.rows {
+        if !field_text(row,"clientId").is_empty() && !field_text(row,"serverId").is_empty() { continue }
+        let id = field_text(row,"id")
+        let fault = pages.with_mutex({ mut p => p.machine_live.failures.lookup(id) }) ?? continue
+        let shown = machine_seen(id)
+        shown.server_id = field_text(row,"serverId")
+        shown.client_id = field_text(row,"clientId")
+        shown.checked_ms = machine_time()
+        shown.error = .Some(fault.error.clone())
+        shown.error_code = .Some(fault.code.clone())
+        live.observations.push(shown)
     }
     live.now_ms = machine_time()
     live
 }
 
+// 1 asks every machine, as for a new draft; 2 only those behind the relay,
+// which nobody asks while no one looks; 3 finishes machines just added.
 priv fn machine_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, refreshes: std.sync.Channel<u8>)
-    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { std.tasks.Tasks, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     loop {
-        let _ = refreshes.recv() ?? break
+        let kind = refreshes.recv() ?? break
+        machine_settle(config,pages)
+        if kind == 3 { continue }
         let book = machine_book(config) ?? continue
-        let views = machine_views(config,cold_nodes()) ?? continue
+        let views = machine_views(config,machine_cached(config,pages,book)) ?? continue
+        let ids: Vec<str> = []
         for view in views {
-            if pages.with_mutex({ mut p => p.admission.closed }) { return }
-            if (view.get("linked") ?? .Null) != .Bool(true) { continue }
-            let id = field_text(view,"id")
-            let key = machine_binding(book,id) ?? continue
-            let _ = machine_sample(config,pages,book,id,key,true,true,true)
+            if queue_value(view,"linked") != .Bool(true) || !queue_value(view,"removal").is_null() { continue }
+            if kind == 2 {
+                let routes = queue_value(view,"routes")
+                let relay = false
+                for i in 0..routes.len() { if field_text(routes.at(i) ?? .Null,"kind") == "relay" { relay = true } }
+                let now = field_text(view,"route")
+                if !relay || (!now.is_empty() && now != "relay") { continue }
+            }
+            ids.push(field_text(view,"id"))
         }
+        machine_spread(config,pages,book,ids,true)
     }
 }
 
@@ -134,7 +182,8 @@ priv fn machine_catalog_models(config: Access, pages: std.sync.Shared<std.sync.M
     // The old catalog reader waited for the location's plugins before asking
     // models. A stand-in without a plugin array fails the read and reports none.
     let plugins = call_page(config,"/api/plugin",mut bytes) ?? return .None
-    if !plugins.is_array() || plugins.len() == 0 { return .None }
+    let listed = plugins.get("data") ?? return .None
+    if !listed.is_array() || listed.len() == 0 { return .None }
     let doc = call_page(config,"/api/model",mut bytes)?
     let rows = doc.get("data") ?? return .None
     if !rows.is_array() { return .None }

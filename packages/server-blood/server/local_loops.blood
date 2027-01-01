@@ -5,6 +5,14 @@ namespace server
 // The prompt then goes through the shared queue like any scheduled message.
 priv const LOOP_CREATE_MS:u64 = 60000
 
+priv fn loop_refusal(exec:std.json.Value,noun:str = "loop") -> str {
+    if queue_flag(exec,"useDefaults") && !queue_flag(exec,"goalEnabled") && !queue_flag(exec,"permissionAutoAccept") &&
+        !field_text(exec,"prompt").starts_with("/") { return "" }
+    if field_text(exec,"providerID") == "openchamber" { return "Auto routing is not available on this server. Choose a model." }
+    if schedule_model(exec).is_none() { return "This server cannot run a $noun that uses a command, a goal, default settings or automatic approval." }
+    ""
+}
+
 // Reconciliation reorders fields. Compare definitions by key.
 priv fn loop_shape(v:std.json.Value,skip:Vec<str>) -> str {
     let .Object { keys,values } = v else { return v.encode() }

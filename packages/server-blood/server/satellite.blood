@@ -27,7 +27,7 @@ priv fn satellite_admit(req: http.Request, fields: http.ClientHeaders, config: A
     if fields.get("authorization").is_none() || fields.get("cookie").is_some() { return .Reply(problem(401, "Authentication required")) }
     if satellite_blocked(config) { return .Reply(policy_refusal()) }
     let peer = hub(req, config) ?? return .Reply(problem(401, "Authentication required"))
-    if req.query().len != 0 || directory_present(req) { return .Reply(transit()) }
+    if machine_transit(req) { return .Reply(transit()) }
     peer.guard("/api/openchamber/node/satellite/projects", [config.root.clone()]) ?? return .Reply(transit())
     .Proceed
 }
@@ -271,7 +271,7 @@ priv fn satellite_checkout(config: Access, pages: std.sync.Shared<std.sync.Mutex
     }
     if !satellite_open(config, pages, [top, place.clone()]) { return .Some("The project folder could not be opened") }
     if !entry.registered {
-        if !satellite_register(config, mut state, place, ocsatellite.label_of(identity)) { return .Some("The project could not be added to the settings") }
+        if satellite_register(config, mut state, place, ocsatellite.label_of(identity), false).is_none() { return .Some("The project could not be added to the settings") }
         entry.registered = true
     }
     .None
@@ -296,21 +296,31 @@ priv fn satellite_clone(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     .None
 }
 
-priv fn satellite_register(config: Access, mut state: ocsettings.Reader, path: str, label: str) -> bool
+priv fn satellite_register(config: Access, mut state: ocsettings.Reader, path: str, label: str, opened: bool) -> Option<std.json.Value>
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let settings = session_project_rows(config, mut state) ?? return false
+    let settings = session_project_rows(config, mut state) ?? return .None
     let rows = settings.get("projects") ?? .Null
-    for i in 0..rows.len() { if field_text(rows.at_view(i) ?? continue, "path") == path { return true } }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        if std.path.normalize(field_text(row, "path")) == path { return .Some(row) }
+    }
     let now = machine_time()
     let id = ocknowledge.project_id(path)
-    let row = squad_fields([("id", .Str(id.clone())), ("path", .Str(path.clone())), ("label", .Str(label.clone())),
-        ("addedAt", std.json.Value.from_u64(now))])
+    let stamp = std.json.Value.from_u64(now)
+    let fields: Vec<(str, std.json.Value)> = [("id", .Str(id.clone())), ("path", .Str(path.clone()))]
+    if opened { for key in ["addedAt", "lastOpenedAt"] { fields.push((key.clone(), stamp.clone())) } }
+    if !label.is_empty() { fields.push(("label", .Str(label.clone()))) }
+    if !opened { fields.push(("addedAt", stamp)) }
+    let row = squad_fields(fields)
     let revision = (settings.get("projectMembershipRevision") ?? .Null).as_u64() ?? 0
-    let update = std.json.Value.parse("{\"projects\":[${row.encode()}],\"projectAdditions\":{${std.json.encode(id)}:$revision}}") ?? return false
+    let update = std.json.Value.parse("{\"projects\":[${row.encode()}],\"projectAdditions\":{${std.json.encode(id)}:$revision}}") ?? return .None
     let options = ocsettings.Options { home: config.profile.path.clone(), cwd: path.clone() }
     if !valid_profile(config) || !state.save(config.profile.dev, config.profile.inode, update, options, now, occomposer.profile_key,
-        false, { => false }) { return false }
-    let saved = (session_project_rows(config, mut state) ?? return false).get("projects") ?? return false
-    for i in 0..saved.len() { if field_text(saved.at_view(i) ?? continue, "path") == path { return true } }
-    false
+        false, { => false }) { return .None }
+    let saved = (session_project_rows(config, mut state) ?? return .None).get("projects") ?? return .None
+    for i in 0..saved.len() {
+        let row = saved.at(i) ?? continue
+        if field_text(row, "path") == path { return .Some(row) }
+    }
+    .None
 }

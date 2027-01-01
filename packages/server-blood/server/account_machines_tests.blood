@@ -42,7 +42,7 @@ priv fn offer_state(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 
 test "account machines are offered, connected on request and never lost to a failed request" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } { provide { std.sys.Clock.Test } {
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } { { provide { std.sys.Clock.Test } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-offers")? }
@@ -56,12 +56,12 @@ test "account machines are offered, connected on request and never lost to a fai
         let folder = std.r#test.TempDir.with_prefix("offers-project")?
         defer folder.close_quiet()
         let root = std.sys.Fs.resolve(folder.path())?
-        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity",
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity", machine_stub:5001,
             image:Image { api:"http://127.0.0.1:28705",relay:"https://relay.test" },
             profile:profile(path,root),policy:.Some(occapabilities.PolicyEnv.capture()) }
         http.ClientStubCtrl.on_get("/health",200,"{\"serverId\":\"$OFFERED\"}")
         http.ClientStubCtrl.on_post("/api/client-auth/account-grant/redeem",200,"{\"client\":{\"id\":\"$OFFERED_CLIENT\",\"clientKind\":\"hub\"},\"clientToken\":\"$CREATE_TOKEN\"}")
-        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,"{\"v\":1,\"serverId\":\"$OFFERED\",\"name\":\"studio\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1}}")
+        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,"{\"v\":1,\"version\":\"1.0.0\",\"platform\":\"linux\",\"capabilities\":[],\"serverId\":\"$OFFERED\",\"name\":\"studio\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1}}")
         http.ClientStubCtrl.on_get("/api/client-auth/clients",200,"{\"clients\":[{\"id\":\"$OFFERED_CLIENT\",\"clientKind\":\"hub\"}]}")
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
@@ -118,10 +118,11 @@ test "account machines are offered, connected on request and never lost to a fai
             // Another computer answers at that address: no grant is asked.
             let before = log.with_mutex { mut l => l.grants }
             list.with_mutex { mut l => l = "[${offered("server-peer-e-identity")}]" }
-            assert offer_state(config,pages,"server-peer-e-identity").starts_with("failedNo route") && log.with_mutex({ mut l => l.grants }) == before
+            let bridged = Access { machine_stub:0, ..config.clone() }
+            assert offer_state(bridged,pages,"server-peer-e-identity").starts_with("failedNo route") && log.with_mutex({ mut l => l.grants }) == before
             }
         }
-    } }
+    } } }
 }
 
 priv fn network_sent(auth: str) -> http.ClientHeaders {

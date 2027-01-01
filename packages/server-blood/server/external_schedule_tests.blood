@@ -90,9 +90,9 @@ test "a connected external OpenCode keeps tasks and waits, and other callers sta
                 let (_,left) = timer_call(http.TestReq.get("/api/extension-waits"))?
                 assert queue_value(left,"waits").len() == 0
                 let app = http.TestServer.new() ?? fail std.NotFound {}
-                for url in [tasks.clone(),"/api/extension-waits"] {
+                for (url, status) in [(tasks.clone(),200u16),("/api/extension-waits",403u16)] {
                     assert app.call(http.TestReq.get(url).host("localhost:4321")).status == 401
-                    assert app.call(http.TestReq.get(url).host("localhost:4321").bearer("owner")).status == 403
+                    assert app.call(http.TestReq.get(url).host("localhost:4321").bearer("owner")).status == status
                 }
                 // Tool views come from the plugin of a managed OpenCode.
                 assert timer_call(http.TestReq.get("/api/openchamber/sessions/ses_one/tool-events"))?.0 == 404

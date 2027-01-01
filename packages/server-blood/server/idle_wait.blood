@@ -8,9 +8,9 @@ namespace server
 priv const BELL_NS: u64 = 1000000000
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Extensions }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions }
 
-priv const BELL_COUNT: u64 = 27
+priv const BELL_COUNT: u64 = 29
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -40,7 +40,9 @@ priv fn bell_index(at: Bell) -> u64 {
         .Pages => 23,
         .Trees => 24,
         .Renames => 25,
-        .Extensions => 26,
+        .Via => 26,
+        .ViaHub => 27,
+        .Extensions => 28,
     }
 }
 
@@ -238,6 +240,8 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
     queue.with_mutex { mut q =>
         if queue_calls(q,queue_now()) { bells_ring(bells,.Queue); rung = true }
         if !q.push_jobs.is_empty() { bells_ring(bells,.Push); rung = true }
+        if via_calls(q,now) { bells_ring(bells,.Via); rung = true }
+        if via_away(q) { bells_ring(bells,.ViaHub); rung = true }
         if notice_calls(q,now) { bells_ring(bells,.Notice); rung = true }
         if assist_calls(q,clock / 1000000) { bells_ring(bells,.Assist); rung = true }
         if context_calls(config,q) { bells_ring(bells,.Context); rung = true }
@@ -249,6 +253,8 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if p.opencode.wanted { bells_ring(bells,.Opencode); rung = true }
         if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { bells_ring(bells,.Apps); rung = true }
         if !p.shell_orders.is_empty() { bells_ring(bells,.Shells); rung = true }
+        if via_writes(p,now) { bells_ring(bells,.Via); rung = true }
+        if !p.via.ends.is_empty() { bells_ring(bells,.ViaHub); rung = true }
         if !p.goal_signals.is_empty() { bells_ring(bells,.Goals); rung = true }
         if !p.space_chats.is_empty() { bells_ring(bells,.Space); rung = true }
         if cards_calls(p) { bells_ring(bells,.Cards); rung = true }

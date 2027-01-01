@@ -43,9 +43,6 @@ priv fn denied(request: Request, registry: bool) -> Option<Reply>
             if own.is_none() {
                 return .Some(Reply { status: 400, body: r#"{"error":"A hub may reach this machine's own sessions only, not another machine or a space through it.","code":"no_transit"}"# })
             }
-            if registry {
-                return .Some(Reply { status: 403, body: r#"{"error":"This route exists on the hub only and is not forwarded to a machine.","code":"host_only_route"}"# })
-            }
         },
     }
     if registry && !request.store.hubs_allowed {

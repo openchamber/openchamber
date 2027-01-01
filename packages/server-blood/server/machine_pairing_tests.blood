@@ -1,24 +1,19 @@
 namespace server
 
-priv const PAIR_PEER: str = "server-peer-b-identity"
+priv const PAIR_PEER: str = "server-peer-b-identity-aaaaaaaaaaaaaaaaaaaa"
 priv const PAIR_CLIENT: str = "0123456789abcdef01234567"
 
-// One pairing with a second server. `early` answers the first `times` status
-// requests: a code, or an empty text for no answer at all.
+// One pairing with a second server. A `silent` one gives no status at all.
 priv struct PairCase {
     name: str,
     redeem: u16 = 200,
-    early: str = "",
-    times: u64 = 0,
+    silent: bool = false,
     status: u16 = 200,
-    server: str = "server-peer-b-identity",
+    server: str = "server-peer-b-identity-aaaaaaaaaaaaaaaaaaaa",
     version: u64 = 1,
-    owner: str = "0123456789abcdef01234567",
-    withdraw: u16 = 200,
-    code: u16 = 403,
+    code: u16 = 502,
     text: str = "pairing_refused",
     asked: u64 = 1,
-    deleted: u64 = 1,
 }
 
 @derive(Copy)
@@ -29,7 +24,7 @@ priv layer PairPeer(at: PairCase, log: std.sync.Shared<std.sync.Mutex<PairLog>>)
         let next = req.clone()
         if req.url.ends_with("/node/status") {
             let asked = log.with_mutex { mut l => l.asked += 1; l.asked }
-            if asked <= at.times { next.url.push("/early${at.early}") }
+            if at.silent && asked > 0 { next.url.push("/silent") }
         }
         http.Client.open(next)?
     }
@@ -47,7 +42,9 @@ priv layer PairApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Post,"/api/openchamber/nodes",1902)? }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:meta.request_id,until:0 }) }
-        .Reply(machine_link(req,meta,config,pages))
+        let refreshes = std.sync.Channel.new<u8>(1)
+        defer refreshes.release()
+        .Reply(machine_link(req,meta,config,pages,refreshes))
     }
 }
 
@@ -58,26 +55,23 @@ priv fn pair_link() -> str {
     "{\"method\":\"pairing\",\"link\":\"openchamber://connect?v=2&p=${std.enc.base64_str(std.bytes.of_str(doc),.UrlNoPad)}\"}"
 }
 
-test "pairing waits for a machine that just started and takes back access it does not keep" {
+test "pairing asks a machine once and keeps its key only after a whole status" {
     if !(std.os.target() is .Linux) { return }
     let cases: Vec<PairCase> = [
-        PairCase { name:"ready",code:201,text:"\"reach\":\"online\"",deleted:0 },
-        PairCase { name:"starting",early:"503",times:3,code:201,text:"\"reach\":\"online\"",asked:4,deleted:0 },
-        PairCase { name:"silent",early:"",times:3,code:201,text:"\"reach\":\"online\"",asked:4,deleted:0 },
-        PairCase { name:"old",status:404,code:201,text:"\"reach\":\"needs_update\"",deleted:0 },
-        PairCase { name:"never ready",early:"503",times:1000,asked:30 },
-        PairCase { name:"wrong, expired or used code",redeem:400,asked:0,deleted:0 },
-        PairCase { name:"no answer to the code",redeem:0,asked:0,deleted:0,text:"access_not_withdrawn" },
-        PairCase { name:"token refused",status:401 },
-        PairCase { name:"machine blocked",status:403 },
-        PairCase { name:"other server",server:"server-peer-c-identity" },
-        PairCase { name:"other access",owner:"ffffffffffffffffffffffff" },
-        PairCase { name:"other protocol",version:2,asked:30 },
-        PairCase { name:"kept there",status:403,withdraw:500,text:"access_not_withdrawn" },
+        PairCase { name:"ready",code:201,text:"\"reach\":\"online\"" },
+        PairCase { name:"old",status:404,code:201,text:"\"reach\":\"needs_update\"" },
+        PairCase { name:"starting",status:503,text:"status 503" },
+        PairCase { name:"silent",silent:true,code:503,text:"node_unreachable" },
+        PairCase { name:"wrong, expired or used code",redeem:400,asked:0,text:"pairing_refused",code:403 },
+        PairCase { name:"no answer to the code",redeem:0,asked:0,code:503,text:"node_unreachable" },
+        PairCase { name:"token refused",status:401,text:"node_refused" },
+        PairCase { name:"machine blocked",status:403,text:"node_refused" },
+        PairCase { name:"other server",server:"server-peer-c-identity",code:409,text:"server_mismatch" },
+        PairCase { name:"other protocol",version:2,text:"node_refused" },
     ]
     let wrong: Vec<str> = []
     for at in cases {
-        provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } { provide { std.sys.Clock.Test } {
+        provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } { { provide { std.sys.Clock.Test } {
             std.sys.Fs.make_dir_all(temporary_prefix())?
             let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
             let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-pairing")? }
@@ -91,17 +85,15 @@ test "pairing waits for a machine that just started and takes back access it doe
             let folder = std.r#test.TempDir.with_prefix("pairing-project")?
             defer folder.close_quiet()
             let root = std.sys.Fs.resolve(folder.path())?
-            let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity",
+            let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity", machine_stub:5001,
                 profile:profile(path,root),policy:.Some(occapabilities.PolicyEnv.capture()) }
             assert valid_profile(config)
             http.ClientStubCtrl.on_get("/health",200,"{\"serverId\":\"$PAIR_PEER\"}")
             if at.redeem != 0 {
                 http.ClientStubCtrl.on_post("/api/client-auth/pairing/redeem",at.redeem,"{\"client\":{\"id\":\"$PAIR_CLIENT\",\"clientKind\":\"hub\"},\"clientToken\":\"$CREATE_TOKEN\"}")
             }
-            http.ClientStubCtrl.on_get("/api/openchamber/node/status/early503",503,"{}")
-            http.ClientStubCtrl.on_get("/api/openchamber/node/status",at.status,"{\"v\":${at.version},\"serverId\":\"${at.server}\",\"name\":\"B\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1}}")
-            http.ClientStubCtrl.on_get("/api/client-auth/clients",200,"{\"clients\":[{\"id\":\"${at.owner}\",\"clientKind\":\"hub\"}]}")
-            http.ClientStubCtrl.on_delete("/api/client-auth/clients/$PAIR_CLIENT",at.withdraw,"{}")
+            http.ClientStubCtrl.on_get("/api/openchamber/node/status",at.status,"{\"v\":${at.version},\"version\":\"1.0.0\",\"platform\":\"linux\",\"capabilities\":[],\"serverId\":\"${at.server}\",\"name\":\"B\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1}}")
+            http.ClientStubCtrl.on_get("/api/client-auth/clients",200,"{\"clients\":[{\"id\":\"$PAIR_CLIENT\",\"clientKind\":\"hub\"}]}")
             let pages = std.sync.Shared.new_mutex(pages_new())
             defer pages.release_mutex()
             let log = std.sync.Shared.new_mutex(PairLog {})
@@ -111,25 +103,19 @@ test "pairing waits for a machine that just started and takes back access it doe
                 let reply = app.call(http.TestReq.post("/api/openchamber/nodes").host("localhost:4321").bearer("owner").body_json(pair_link()))
                 let body = std.text.from_utf8_slice(reply.body) ?? ""
                 let asked = log.with_mutex { mut l => l.asked }
-                let deleted: u64 = 0
-                for call in http.ClientStubCtrl.requests() {
-                    if call.method != .Delete { continue }
-                    deleted += 1
-                    assert call.headers.get("Authorization") == .Some("Bearer $CREATE_TOKEN")
-                }
                 let kept = (std.sys.Fs.read_text("$path/nodes/credentials.json") ?? "").contains(CREATE_TOKEN)
-                if reply.status != at.code || !body.contains(at.text) || asked != at.asked || deleted != at.deleted || kept != (at.code == 201) {
-                    wrong.push("${at.name}: ${reply.status} $body asked $asked deleted $deleted kept $kept")
+                if reply.status != at.code || !body.contains(at.text) || asked != at.asked || kept != (at.code == 201) {
+                    wrong.push("${at.name}: ${reply.status} $body asked $asked kept $kept")
                     continue
                 }
                 // Nothing uses a machine whose status is still unknown.
                 if at.name == "old" {
                     assert body.contains("\"name\":\"Studio\"")
                     let .Some(book) = machine_book(config) else { assert false; return }
-                    assert verified_machine(config,field_text(book.rows[0],"id")).is_none()
+                    assert verified_machine(config,pages,field_text(book.rows[0],"id")).is_none()
                 }
             } }
-        } }
+        } } }
     }
     if !wrong.is_empty() { std.test.fail_msg(std.text.join(wrong,"\n")) }
 }

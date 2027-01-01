@@ -1,0 +1,475 @@
+namespace server
+
+// A turn that another computer started is known to two computers, and each has
+// its own phones. The mark `openchamber.via` in the session's metadata says
+// which computer asked and who told the phones. That computer goes first: this
+// one waits 30 seconds for its mark and then tells its own phones.
+priv const VIA_MARKS: u64 = 20
+priv const VIA_GRACE_MS: u64 = 2000
+priv const VIA_ADMISSION_MS: u64 = 10000
+priv const VIA_MACHINE_MS: u64 = 30000
+priv const VIA_HUB_MS: u64 = 20000
+priv const VIA_KEPT: u64 = 500
+priv const TURN_END: str = "openchamber:node.turn-end"
+
+// A message another computer sent here.
+priv struct ViaCarry {
+    priv session: str,
+    priv hub: str,
+    // Empty when OpenCode chose the id.
+    priv message: str,
+    priv at: u64,
+    priv due: u64 = 0,
+}
+
+// A turn that ended on another machine, as that machine told it.
+priv struct ViaEnd {
+    priv node: str,
+    priv session: str,
+    priv message: str,
+    priv turn: str,
+    priv kind: str,
+    priv reply: str,
+    priv hub: str,
+    priv since: u64,
+}
+
+priv struct ViaWork {
+    // By connection, until its answer came.
+    priv carried: Map<u64,ViaCarry> = Map.new(),
+    // Accepted, until the mark is written.
+    priv marks: Vec<ViaCarry> = [],
+    priv ends: Vec<ViaEnd> = [],
+}
+
+// Who to mark after the phones were told. An empty node is this computer.
+priv struct PushGate {
+    priv node: str,
+    priv session: str,
+    priv message: str,
+    priv turn: str,
+    priv deadline: u64 = 0,
+}
+
+@derive(Copy)
+priv enum ViaState { Asked, Waiting, Open, Marked, Closed }
+
+priv struct ViaTurn {
+    priv event: NoticeEvent,
+    priv state: ViaState = .Asked,
+    priv due: u64 = 0,
+    priv job: Option<PushJob> = .None,
+}
+
+priv struct ViaTurns {
+    priv turns: Vec<ViaTurn> = [],
+    // What users' messages OpenCode took in, for a prompt without an id.
+    priv taken: Vec<(str,str,u64)> = [],
+    priv told: Vec<PushGate> = [],
+    // When a session was last opened here.
+    priv opened: Map<str,u64> = Map.new(),
+}
+
+priv struct ViaMark { priv hub: str, priv notified: str, priv turn: str }
+
+priv fn via_marks(metadata: std.json.Value) -> std.json.Value { push_get(push_get(metadata,"openchamber"),"via") }
+
+priv fn via_mark(row: std.json.Value) -> Option<ViaMark> {
+    let hub = push_text(row,"hub")
+    if hub.is_empty() { return .None }
+    let notified = push_text(row,"notified")
+    .Some(ViaMark { hub, notified: if notified == "hub" || notified == "machine" { notified } else { "" }, turn: push_text(row,"turn") })
+}
+
+priv fn via_of(metadata: std.json.Value, message: str) -> Option<ViaMark> { via_mark(push_get(via_marks(metadata),message)) }
+
+priv fn via_patch(move rows: std.json.Value) -> std.json.Value { squad_fields([("openchamber",squad_fields([("via",rows)]))]) }
+
+// The newest marks stay, so a long chat does not collect them for ever.
+priv fn via_admission(metadata: std.json.Value, message: str, hub: str, now: u64) -> std.json.Value {
+    let out = std.json.object()
+    let older: Vec<(str,f64)> = []
+    if via_marks(metadata) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == message { continue }
+            let at = if via_mark(values.get(i)).is_some() { push_get(values.get(i),"at").as_f64() ?? 0.0 } else { 0.0 }
+            let place = older.len()
+            while place > 0 && older[place-1].1 < at { place -= 1 }
+            older.insert(place,(keys.get(i).clone(),at)) ?? ()
+        }
+    }
+    for i in VIA_MARKS-1..std.num.max(older.len(),VIA_MARKS-1) { out.push(older[i].0.clone(),.Null) }
+    out.push(message.clone(),squad_fields([("hub",.Str(hub.clone())),("notified",.Null),("at",std.json.Value.from_u64(now))]))
+    via_patch(out.finish())
+}
+
+priv fn via_delivery(message: str, notified: str, turn: str) -> std.json.Value {
+    via_patch(squad_fields([(message.clone(),squad_fields([("notified",.Str(notified.clone())),("turn",.Str(turn.clone()))]))]))
+}
+
+priv fn via_prompt(req: http.Request) -> bool { req.method() == http.Method.Post && (req.route_id == 28 || req.route_id == 29) }
+
+// Before a message goes to OpenCode.
+priv fn via_open(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !via_prompt(req) || !push_enabled(config) { return }
+    let .Some(peer) = hub(req,config) else { return }
+    if peer.server_id.is_empty() { return }
+    let message = req.header("x-openchamber-via-message") ?? ""
+    if message.is_empty() {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+        message = push_text(body,"id")
+        if message.is_empty() { message = push_text(body,"messageID") }
+    }
+    let carry = ViaCarry { session: req.param(0) ?? "", hub: peer.server_id.clone(), message, at: machine_time() }
+    pages.with_mutex { mut p => p.via.carried.insert(meta.conn_id.raw(),carry) }
+}
+
+// Only a message OpenCode took gets a mark.
+priv fn via_answered(mut p: Pages, conn: u64, status: u64, now: u64) {
+    let carry = p.via.carried.remove(conn) ?? return
+    if status < 200 || status >= 300 || p.via.marks.len() >= VIA_KEPT { return }
+    carry.due = if carry.message.is_empty() { now + VIA_GRACE_MS } else { now }
+    p.via.marks.push(carry)
+}
+
+priv fn via_admitting(p: Pages, session: str) -> bool {
+    for carry in p.via.carried.values_view() { if carry.session == session { return true } }
+    for carry in p.via.marks { if carry.session == session { return true } }
+    false
+}
+
+priv fn via_taken(mut q: QueueOwner, id: str, data: std.json.Value, now: u64) {
+    let inbox = push_text(data,"inboxID")
+    if inbox.is_empty() || push_text(push_get(data,"item"),"type") != "user" { return }
+    q.agent.via.taken.push((id.clone(),inbox,now))
+    if q.agent.via.taken.len() > VIA_KEPT { q.agent.via.taken = q.agent.via.taken.slice(1,q.agent.via.taken.len()) }
+}
+
+// The phones wait for the decision, the windows do not.
+priv fn via_begin(mut q: QueueOwner, event: NoticeEvent) {
+    for turn in q.agent.via.turns { if turn.event.turn == event.turn { return } }
+    q.agent.via.turns.push(ViaTurn { event: event.clone() })
+    if q.agent.via.turns.len() > VIA_KEPT { q.agent.via.turns = q.agent.via.turns.slice(1,q.agent.via.turns.len()) }
+}
+
+priv fn via_hold(mut q: QueueOwner, event: NoticeEvent, job: PushJob) -> bool {
+    if event.turn.is_empty() { return false }
+    for i in 0..q.agent.via.turns.len() {
+        if q.agent.via.turns[i].event.turn != event.turn { continue }
+        q.agent.via.turns[i].job = .Some(job.clone())
+        return true
+    }
+    false
+}
+
+priv fn via_calls(q: QueueOwner, now: u64) -> bool {
+    if !q.agent.via.told.is_empty() { return true }
+    for turn in q.agent.via.turns {
+        match turn.state {
+            .Asked => return true,
+            .Waiting => { if now >= turn.due { return true } },
+            _ => { if turn.job.is_some() || now > turn.event.at + NOTICE_WORK_DELAY + 60000 { return true } },
+        }
+    }
+    false
+}
+
+priv fn via_writes(p: Pages, now: u64) -> bool {
+    for carry in p.via.marks { if now >= carry.due { return true } }
+    false
+}
+
+priv fn via_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !push_enabled(config) { return }
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        via_record(config,pages,queue)
+        via_settle(config,pages,queue)
+        via_turns(config,pages,queue)
+        let now = machine_time()
+        let quiet = !queue.with_mutex({ mut q => via_calls(q,now) }) && !pages.with_mutex({ mut p => via_writes(p,now) })
+        bells_rest(bells,.Via,quiet,50000000)
+    }
+}
+
+priv fn via_record(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = machine_time()
+    let due: Vec<ViaCarry> = pages.with_mutex({ mut p => p.via.marks.filter { carry => now >= carry.due } })
+    for carry in due {
+        let message = carry.message.clone()
+        if message.is_empty() {
+            // Two messages at once: nobody can say which of them was this one.
+            let seen: Vec<str> = []
+            for (session,inbox,at) in queue.with_mutex({ mut q => q.agent.via.taken.clone() }) {
+                if session == carry.session && at >= carry.at && !seen.contains(inbox) { seen.push(inbox.clone()) }
+            }
+            if seen.len() == 1 { message = seen[0].clone() }
+        }
+        if !message.is_empty() {
+            let _ = try marks_change(config,pages,carry.session,"",false) { current => via_admission(current,message,carry.hub,machine_time()) }
+        }
+        pages.with_mutex { mut p =>
+            let left: Vec<ViaCarry> = []
+            let gone = false
+            for other in p.via.marks {
+                if !gone && other.session == carry.session && other.at == carry.at && other.message == carry.message && other.hub == carry.hub { gone = true }
+                else { left.push(other.clone()) }
+            }
+            p.via.marks = left
+        }
+    }
+}
+
+// The phones here were told.
+priv fn via_settle(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let own: Vec<PushGate> = queue.with_mutex { mut q =>
+        let mine = q.agent.via.told.filter { gate => gate.node.is_empty() }
+        q.agent.via.told = q.agent.via.told.filter { gate => !gate.node.is_empty() }
+        mine
+    }
+    for gate in own {
+        let _ = try marks_change(config,pages,gate.session,"",false) { current =>
+            let mark = via_of(current,gate.message) ?? return std.json.Value.Null
+            if mark.turn == gate.turn { std.json.Value.Null } else { via_delivery(gate.message,"machine",gate.turn) }
+        }
+    }
+}
+
+priv fn via_here(config: Access, session: str, message: str) -> Option<ViaMark> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let answer = marks_read(config,session) catch { _ => return .None }
+    via_of(push_get(answer,"metadata"),message)
+}
+
+priv fn via_turns(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for turn in queue.with_mutex({ mut q => q.agent.via.turns.clone() }) {
+        let event = turn.event.clone()
+        let now = machine_time()
+        let state = turn.state
+        let due = turn.due
+        match turn.state {
+            .Asked => {
+                if now < event.at + VIA_ADMISSION_MS && pages.with_mutex({ mut p => via_admitting(p,event.session) }) { continue }
+                if via_here(config,event.session,event.message) is .Some(mark) {
+                    let at = machine_time()
+                    due = at + VIA_MACHINE_MS
+                    state = .Waiting
+                    let frame = node_notice(TURN_END,[("sessionID",.Str(event.session.clone())),("messageID",.Str(event.message.clone())),
+                        ("turnID",.Str(event.turn.clone())),("kind",.Str(event.kind.clone())),("hub",.Str(mark.hub.clone())),
+                        ("replyID",if event.step.id.is_empty() { .Null } else { .Str(event.step.id.clone()) }),("announcedAt",std.json.Value.from_u64(at))])
+                    pages.with_mutex { mut p =>
+                        node_control_queue(mut p,frame)
+                        node_window_notice(mut p,frame)
+                    }
+                } else { state = .Open }
+            },
+            .Waiting => {
+                if now < turn.due { continue }
+                let mark = via_here(config,event.session,event.message)
+                state = if mark is .Some(known) && known.notified == "hub" && known.turn == event.turn { .Closed } else { .Marked }
+            },
+            _ => {},
+        }
+        queue.with_mutex { mut q => via_decided(mut q,event,state,due,now) }
+    }
+}
+
+// Lets the phones know now, or never.
+priv fn via_decided(mut q: QueueOwner, event: NoticeEvent, state: ViaState, due: u64, now: u64) {
+    for i in 0..q.agent.via.turns.len() {
+        let turn = q.agent.via.turns[i].clone()
+        if turn.event.turn != event.turn { continue }
+        turn.state = state
+        turn.due = due
+        if state is .Asked || state is .Waiting { q.agent.via.turns[i] = turn; return }
+        let late = now > event.at + NOTICE_WORK_DELAY + 60000
+        let .Some(job) = turn.job.clone() else {
+            if late { let _ = try q.agent.via.turns.remove(i) } else { q.agent.via.turns[i] = turn }
+            return
+        }
+        if q.push_jobs.len() >= 128 && !late { q.agent.via.turns[i] = turn; return }
+        let _ = try q.agent.via.turns.remove(i)
+        if late || state is .Closed || q.stopped || notice_stale(q,event) { return }
+        if state is .Marked { job.gate = .Some(PushGate { node: "", session: event.session.clone(), message: event.message.clone(), turn: event.turn.clone() }) }
+        q.push_jobs.push(job)
+        return
+    }
+}
+
+// Turns that ended on other machines for messages sent from here.
+priv fn via_heard(mut p: Pages, node: str, data: std.json.Value, now: u64) {
+    let end = ViaEnd { node: node.clone(), session: field_text(data,"sessionID"), message: field_text(data,"messageID"), turn: field_text(data,"turnID"),
+        kind: field_text(data,"kind"), reply: field_text(data,"replyID"), hub: field_text(data,"hub"),
+        since: std.num.min(now,queue_value(data,"announcedAt").as_u64() ?? now) }
+    if end.session.is_empty() || end.message.is_empty() || end.turn.is_empty() || end.hub.is_empty() || (end.kind != "ready" && end.kind != "error") { return }
+    if p.via.ends.len() < VIA_KEPT { p.via.ends.push(end) }
+}
+
+priv fn via_hub_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { DesktopChannel, PushDisk, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, occapabilities.Idna, ocpairing.Native, ocrepo.Native, ocsatellite.Native } {
+    if !push_enabled(config) || config.server_id.is_empty() { return }
+    let reader = std.sync.Mutex.new(ocsettings.Reader.new(config.profile.path))
+    defer { let _ = reader.into_inner() }
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let told: Vec<PushGate> = queue.with_mutex { mut q =>
+            let away = q.agent.via.told.filter { gate => !gate.node.is_empty() }
+            q.agent.via.told = q.agent.via.told.filter { gate => gate.node.is_empty() }
+            away
+        }
+        for gate in told { via_tell(config,pages,gate) }
+        let ends = pages.with_mutex { mut p => std.mem.take(mut p.via.ends) }
+        for end in ends { if end.hub == config.server_id { via_remote(config,pages,queue,reader,end) } }
+        let quiet = pages.with_mutex({ mut p => p.via.ends.is_empty() }) && !queue.with_mutex({ mut q => via_away(q) })
+        bells_rest(bells,.ViaHub,quiet,50000000)
+    }
+}
+
+priv fn via_away(q: QueueOwner) -> bool {
+    for gate in q.agent.via.told { if !gate.node.is_empty() { return true } }
+    false
+}
+
+priv fn via_metadata(peer: MachinePeer, session: str) -> Option<std.json.Value> needs { http.Client } {
+    let answer = machine_request(peer,"/api/openchamber/sessions/${service_part(session)}/metadata",.None,false,true)?
+    if answer.status != 200 || !answer.data.is_object() { return .None }
+    .Some(push_get(answer.data,"metadata"))
+}
+
+priv fn via_wanted(config: Access, peer: MachinePeer, end: ViaEnd) -> bool needs { http.Client, std.sys.Clock } {
+    if machine_time() > end.since + VIA_HUB_MS { return false }
+    let .Some(mark) = via_of(via_metadata(peer,end.session) ?? .Null,end.message) else { return false }
+    mark.hub == config.server_id && mark.turn != end.turn && machine_time() <= end.since + VIA_HUB_MS
+}
+
+priv fn via_remote(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    reader: std.sync.Mutex<ocsettings.Reader>, end: ViaEnd)
+    needs { DesktopChannel, PushDisk, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, occapabilities.Idna, ocpairing.Native, ocrepo.Native, ocsatellite.Native } {
+    if machine_time() > end.since + VIA_HUB_MS { return }
+    let .Some(peer) = verified_machine(config,pages,end.node) else { return }
+    if !via_wanted(config,peer,end) { return }
+    let .Some(settings) = assist_settings(config) else { return }
+    if push_get(settings,if end.kind == "ready" { "notifyOnCompletion" } else { "notifyOnError" }) == .Bool(false) { return }
+    let event = queue.with_mutex { mut q =>
+        q.agent.seq += 1
+        NoticeEvent { kind: end.kind.clone(), event: "", session: end.session.clone(), directory: "", at: machine_time(), seq: q.agent.seq,
+            step: NoticeStep { id: end.reply.clone() }, header: if end.kind == "ready" { "completion" } else { "" } }
+    }
+    let path = "/api/session/${service_part(end.session)}"
+    let session = via_read(peer,path)
+    if !push_text(notice_link(session),"poolId").is_empty() { return }
+    let owner = notice_owner(session)
+    if end.kind == "ready" {
+        if !owner.is_empty() && push_get(settings,"notifyOnSubtasks") == .Bool(false) { return }
+        if push_text(push_get(notice_link(session),"goal"),"status") == "active" { return }
+    } else if !owner.is_empty() && !push_yes(settings,"notifyOnSubagentErrors") { return }
+    let about = NoticeAway { reply: notice_reply_of(via_read(peer,"$path/message?limit=5"),end.reply) }
+    if via_named(settings,"{machine_name}") {
+        if machine_book(config) is .Some(book) { if machine_named(book.rows,end.node) is .Some(row) { about.machine = field_text(row,"name") } }
+    }
+    if via_named(settings,"{project_name}") {
+        let folder = push_text(push_get(session,"location"),"directory").trim()
+        if !folder.is_empty() { about.project = via_project(config,pages,reader,end.node,folder) }
+    }
+    let notice = notice_compose(config,event,session,settings,owner,.Some(about))
+    if !via_wanted(config,peer,end) { return }
+    let gate = PushGate { node: end.node.clone(), session: end.session.clone(), message: end.message.clone(), turn: end.turn.clone(), deadline: end.since + VIA_HUB_MS }
+    queue.with_mutex { mut q =>
+        if q.stopped || notice_stale(q,event) || (q.agent.via.opened.lookup(end.session) ?? 0) >= end.since || q.push_jobs.len() >= 128 { return }
+        q.push_jobs.push(PushJob { event: "", session: end.session.clone(), kind: end.kind.clone(), notice: .Some(notice.clone()), gate: .Some(gate.clone()) })
+    }
+}
+
+priv fn via_named(settings: std.json.Value, name: str) -> bool { push_get(settings,"notificationTemplates").encode().contains(name) }
+
+priv fn via_read(peer: MachinePeer, path: str) -> std.json.Value needs { http.Client } {
+    let .Some(answer) = machine_request(peer,path,.None,false,true) else { return .Null }
+    if answer.status < 200 || answer.status >= 300 { return .Null }
+    if answer.data.get_view("data").is_some() { push_get(answer.data,"data") } else { answer.data }
+}
+
+// Tells the machine that its turn rang here, so it stays quiet.
+priv fn via_tell(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, gate: PushGate)
+    needs { DesktopChannel, PushDisk, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
+    let .Some(peer) = verified_machine(config,pages,gate.node) else { return }
+    for _ in 0..3 {
+        let .Some(current) = via_metadata(peer,gate.session) else { return }
+        let .Some(mark) = via_of(current,gate.message) else { return }
+        if mark.hub != config.server_id || mark.turn == gate.turn { return }
+        let body = squad_fields([("expected",current),("patch",via_delivery(gate.message,"hub",gate.turn))])
+        let .Some(answer) = machine_request(peer,"/api/openchamber/sessions/${service_part(gate.session)}/metadata/compare-and-set",.Some(body.encode()),false,true) else { return }
+        if answer.status != 200 || !push_yes(answer.data,"conflict") { return }
+    }
+}
+
+priv fn via_path(folder: str) -> str {
+    let text = folder.replace("\\","/")
+    if text.len() >= 2 && text.byte(1) == 58 && text.byte(0) >= 97 && text.byte(0) <= 122 { text = "${std.text.ascii_upper_str(text[0..1].clone())}${text[1..text.len()]}" }
+    while text.len() > 1 && text.ends_with("/") { text = text[0..text.len()-1].clone() }
+    text
+}
+
+// The deepest of these folders that holds this one, with the row it names.
+priv fn via_enclosing(roots: Vec<(str,u64)>, folder: str) -> Option<(str,u64)> {
+    let found: Option<(str,u64)> = .None
+    for (root,row) in roots {
+        if folder != root && !folder.starts_with("$root/") { continue }
+        if found is .Some((known,_)) { if root.len() < known.len() { continue } }
+        found = .Some((root.clone(),row))
+    }
+    found
+}
+
+priv fn via_project_row(rows: Vec<std.json.Value>, folder: str) -> Option<std.json.Value> {
+    let roots: Vec<(str,u64)> = []
+    let trees: Vec<(str,u64)> = []
+    for i in 0..rows.len() {
+        let own = via_path(push_text(rows[i],"directory"))
+        roots.push((own.clone(),i))
+        let list = push_get(rows[i],"worktrees")
+        for j in 0..list.len() {
+            let tree = via_path(push_text(list.at(j) ?? .Null,"directory"))
+            if !tree.is_empty() && tree != own { trees.push((tree,i)) }
+        }
+    }
+    if via_enclosing(roots,folder) is .Some((_,row)) { return .Some(rows[row].clone()) }
+    let (root,row) = via_enclosing(trees,folder)?
+    // A worktree two projects claim belongs to neither.
+    for (other,index) in trees { if other == root && index != row { return .None } }
+    .Some(rows[row].clone())
+}
+
+priv fn via_project_name(rows: Vec<std.json.Value>, own: Vec<std.json.Value>, folder: str) -> str {
+    let target = via_path(folder)
+    let .Some(project) = via_project_row(rows,target) else {
+        let name = notice_folder(target)
+        return if name.is_empty() { target } else { name }
+    }
+    let name = push_text(project,"name")
+    let identity = push_text(project,"identity")
+    if identity.is_empty() { return name }
+    let prefix = node_row_text(project,"prefix")
+    let same = ""
+    let level = ""
+    for row in own {
+        if push_text(row,"identity") != identity { continue }
+        let title = push_text(row,"name")
+        if same.is_empty() { same = title.clone() }
+        let other = node_row_text(row,"prefix")
+        if level.is_empty() && (prefix.is_none() || other.is_none() || prefix == other) { level = title }
+    }
+    if !level.is_empty() { level } else if !same.is_empty() { same } else { name }
+}
+
+priv fn via_project(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>, node: str, folder: str) -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, occapabilities.Idna, ocsatellite.Native } {
+    let rows: Vec<std.json.Value> = []
+    if machine_book(config) is .Some(book) {
+        if machine_binding(book,node) is .Some(key) {
+            rows = pages.with_mutex { mut p => if p.machine_live.samples.get_cloned(key) is .Some(sample) { sample.seen.projects ?? [] } else { [] } }
+        }
+    }
+    via_project_name(rows,node_hub_projects(config,pages,reader,std.sys.Clock.now()) ?? [],folder)
+}

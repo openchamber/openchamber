@@ -156,7 +156,7 @@ priv fn push_visibility(mut q: QueueOwner, now: u64, body: std.json.Value, updat
     visible
 }
 
-priv struct PushJob { priv event: str, priv session: str, priv kind: str, priv notice: Option<PushNotice> = .None }
+priv struct PushJob { priv event: str, priv session: str, priv kind: str, priv notice: Option<PushNotice> = .None, priv gate: Option<PushGate> = .None }
 
 priv fn push_enqueue(mut q: QueueOwner, payload: std.json.Value) {
     // Ready, error, question and permission go through notice_loop first.
