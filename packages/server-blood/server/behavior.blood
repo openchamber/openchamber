@@ -9,7 +9,11 @@ priv fn agents_md_path(config: Access) -> str {
     "$dir/AGENTS.md"
 }
 
+// The whole body counts here, before anything in it is read.
+priv fn behavior_large(req: http.Request) -> bool { req.body_bytes().len > 1048576 }
+
 priv fn agents_md(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if behavior_large(req) { return problem(413, "Content exceeds maximum size of 1048576 bytes") }
     if config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
     let path = agents_md_path(config)
     if req.method() != http.Method.Put {

@@ -12,7 +12,7 @@ priv struct SettingsFolder {
 priv fn settings_folder_route(id: u32) -> bool {
     (agent_route(id) || composer_route(id) || mcp_route(id) || behavior_route(id) || plugin_config_route(id) ||
         skill_route(id) || skill_catalog_route(id) || skill_repository_route(id) ||
-        settings_view_route(id) || catalog_view_route(id) || trust_route(id) || id == 14 || id == 48 || id == 149) && id != 168 && id != 1773 && id != 1775
+        settings_view_route(id) || catalog_view_route(id) || trust_route(id) || id == 14 || id == 48 || id == 149) && id != 1773 && id != 1775
 }
 
 // Express with its simple parser: a repeated key is a list, a broken escape stays text.
@@ -208,9 +208,20 @@ priv fn settings_machine(req: http.Request, config: Access) -> Option<http.Respo
     if req.route_id == 14 {
         return .Some(node_failure(403, "host_only_route", "This route exists on the hub only and is not forwarded to a machine."))
     }
+    let plain = trust_route(req.route_id)
+    if plain && std.text.ascii_lower_str(req.header("authorization") ?? "").starts_with("bearer oc_client_") {
+        return .Some(settings_plain(transit(), true))
+    }
     if id.is_empty() || own != named.len() {
-        return .Some(node_failure(400, "directory_outside_node", "A request to a machine may name directories of that machine only."))
+        return .Some(settings_plain(node_failure(400, "directory_outside_node", "A request to a machine may name directories of that machine only."), plain))
     }
     if machine_book(config) is .Some(book) && machine_named(book.rows, id).is_some() { return .None }
-    .Some(node_failure(404, "node_not_found", "There is no such machine."))
+    .Some(settings_plain(node_failure(404, "node_not_found", "There is no such machine."), plain))
+}
+
+// The address of the trust questions stands before the one that forbids a cache.
+priv fn settings_plain(move answer: http.Response, plain: bool) -> http.Response {
+    let out = move answer
+    if plain { out.headers = "" }
+    move out
 }

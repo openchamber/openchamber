@@ -116,9 +116,9 @@ priv fn skill_identity(config: Access, identity: std.json.Value, source: str) ->
     let .Some(repo) = parsed else { return SkillAccount { proxy: proxy.clone() } }
     if transport == "ssh" && !field_text(profile, "sshCredentialId").is_empty() {
         let reference = "ocgit:v1:ssh:${sb_encoded(field_text(profile, "sshCredentialId"))}"
-        let .Some(row) = sb_key(config.profile.path, reference, .Some(config.clone())) else { fail skill_denied(config, "Authentication failed for the selected Git identity") }
+        let .Some(row) = sb_key(config.profile.path, reference, .Some(config.clone())) else { fail skill_denied(config, "Authentication required to access this repository") }
         let credential = field_text(row, "passphraseCredentialId")
-        let phrase = if credential.is_empty() { "" } else { sb_phrase_read(config, credential) ?? fail skill_denied(config, "Authentication failed for the selected Git identity") }
+        let phrase = if credential.is_empty() { "" } else { sb_phrase_read(config, credential) ?? fail skill_denied(config, "Authentication required to access this repository") }
         return SkillAccount { user: field_text(row, "privateKeyPath"), token: phrase, system: false, ssh: true }
     }
     let account = profile.get("account") ?? .Null

@@ -88,6 +88,8 @@ exec sleep 3600
       LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DICTATION: 'native',
       OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project',
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist`,
+      // The OpenCode the old server carries beside itself.
+      OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: path.join(old, 'packages/web/build/opencode-server'),
     });
     if (!open) env.OPENCHAMBER_LOCAL_UI_PASSWORD = password;
     // Docker mode refuses an empty UI password; without it the server starts open, with no upstream.
