@@ -40,7 +40,7 @@ priv fn draft_remote(seen: ocnodes.Observation, name: str, origin: str, query: D
     for row in projects {
         if field_text(row,"identity") != origin { continue }
         if !folder.is_empty() { return .Err("has this project in several folders") }
-        folder = field_text(row,"directory")
+        folder = machine_folder(seen.id,row)
     }
     if folder.is_empty() { return .Err("does not have this project") }
     for report in seen.reports {
@@ -103,10 +103,10 @@ priv struct DraftReply { status: u16, body: str }
 priv fn draft_confirm(config: Access, book: MachineBook, candidate: ocnodes.Candidate, origin: str, query: DraftInput, until: u64, route: str) -> Result<ocnodes.Candidate,str>
     needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let seen = machine_seen(candidate.id)
-    let peer = machine_probe(config,book,candidate.id,mut seen,false,true,true,until,route) ?? return .Err("did not confirm availability in time")
+    let peer = machine_probe(config,book,candidate.id,mut seen,true,true,until,route) ?? return .Err("did not confirm availability in time")
     if std.sys.Clock.now() >= until || (seen.route ?? "") != candidate.route { return .Err("did not confirm availability in time") }
     seen.projects = .None
-    machine_folders(config,peer,mut seen)
+    machine_folders(peer,mut seen)
     if !machine_current(config,book) || seen.projects.is_none() { return .Err("did not confirm availability in time") }
     draft_remote(seen,candidate.name,origin,query,true)
 }
@@ -203,7 +203,7 @@ priv fn draft_choose(job: DraftJob, config: Access, pages: std.sync.Shared<std.s
         for row in live.observations {
             if row.projects is .Some(folders) {
                 for project in folders {
-                    if field_text(project,"directory") == query.directory { origin = field_text(project,"identity") }
+                    if machine_folder(row.id,project) == query.directory { origin = field_text(project,"identity") }
                 }
             }
         }

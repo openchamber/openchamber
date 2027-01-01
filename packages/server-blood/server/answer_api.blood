@@ -15,7 +15,7 @@ priv fn answer_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
     }
     if !valid {
         let .Some(identity) = hub(req, config) else { return .Reply(problem(401, "Authentication required")) }
-        if req.route_id != 290 && req.route_id != 292 {
+        if req.route_id != 290 && req.route_id != 292 && req.route_id != 298 {
             return .Reply(problem(403, "Open this card in the session machine’s own window."))
         }
         identity.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return .Reply(transit())

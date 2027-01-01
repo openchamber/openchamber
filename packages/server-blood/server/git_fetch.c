@@ -247,7 +247,6 @@ static int progress(const git_indexer_progress *p, void *arg) {
     return cancelled() ? -1 : 0;
 }
 
-#include "project_checkout.h"
 
 static int open_repo(git_repository **out, const char *root) {
     git_config *empty = NULL;

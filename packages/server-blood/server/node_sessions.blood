@@ -1,0 +1,617 @@
+namespace server
+
+// What this computer knows about the sessions of other machines: their last
+// lists, and which machine a session belongs to. A list is read again behind
+// the answer that shows it, so a slow machine never holds up the sidebar.
+priv const NODE_LIST_PAGE: u64 = 100
+priv const NODE_LIST_PAGES: u64 = 10
+priv const NODE_LIST_BYTES: u64 = 8388608
+priv const NODE_LIST_MS: u64 = 10000
+priv const NODE_MEMORY: u64 = 10000
+
+priv struct NodeList {
+    records: Vec<std.json.Value> = [],
+    state: str = "unknown",
+    conflicts: u64 = 0,
+    // When it was read, and until when a failed machine is left alone.
+    read: u64 = 0,
+    retry: u64 = 0,
+    running: bool = false,
+    // Somebody looks for a session, so all pages are read.
+    whole: bool = false,
+    // Sessions that changed while the list was on its way.
+    changed: Set<str> = Set.new(),
+    // Ended reads, and whether the last one had every session.
+    turns: u64 = 0,
+    full: bool = false,
+}
+
+priv struct NodeIndex {
+    lists: Map<str,NodeList> = Map.new(),
+    jobs: Vec<str> = [],
+    // Sessions OpenCode here says it does not have, and when it did not say.
+    absent: Set<str> = Set.new(),
+    unsure: Map<str,u64> = Map.new(),
+    // No machine has them either.
+    nowhere: Map<str,u64> = Map.new(),
+    checked: Map<str,u64> = Map.new(),
+    scanned: u64 = 0,
+    loaded: bool = false,
+    // When the owners go to disk, 0 when nothing changed.
+    save: u64 = 0,
+    projects: Vec<std.json.Value> = [],
+    projects_at: u64 = 0,
+}
+
+// The other machines' part of one session list.
+priv struct NodePage {
+    marks: Vec<std.json.Value>,
+    records: Vec<Vec<std.json.Value>>,
+    limit: u64,
+    machine: bool,
+}
+
+priv fn node_index_forget(mut p: Pages, known: Set<str>) needs { std.sys.Clock } {
+    let gone: Vec<str> = []
+    for id in p.node_events.index.lists.keys_view() { if !known.contains(id) { gone.push(id.clone()) } }
+    for id in gone { let _ = p.node_events.index.lists.remove(id) }
+    let free: Vec<str> = []
+    p.node_events.claims.for_each { session,node => if !known.contains(node) { free.push(session.clone()) } }
+    if free.is_empty() { return }
+    for session in free { let _ = p.node_events.claims.remove(session) }
+    p.node_events.index.save = std.sys.Clock.now()
+}
+
+priv fn node_release(mut p: Pages, node: str, session: str) needs { std.sys.Clock } {
+    if p.node_events.claims.lookup(session) != .Some(node.clone()) { return }
+    let _ = p.node_events.claims.remove(session)
+    p.node_events.index.save = std.sys.Clock.now()
+    node_list_without(mut p.node_events.index,node,session)
+}
+
+priv fn node_list_without(mut index: NodeIndex, node: str, session: str) {
+    let list = index.lists.remove(node) ?? return
+    list.records = list.records.filter { row => field_text(row,"id") != session }
+    index.lists.insert(node.clone(),move list)
+}
+
+// The session changed there, so its old row is not shown until it is read again.
+priv fn node_list_changed(mut index: NodeIndex, node: str, session: str) {
+    let list = index.lists.remove(node) ?? NodeList {}
+    list.read = 0
+    if !session.is_empty() {
+        list.state = "stale"
+        list.records = list.records.filter { row => field_text(row,"id") != session }
+        if list.running { let _ = list.changed.insert(session.clone()) }
+    }
+    index.lists.insert(node.clone(),move list)
+}
+
+priv fn node_list_event(kind: str) -> bool {
+    let kinds: Vec<str> = ["session.created","session.updated","session.deleted","session.renamed","session.moved","session.forked","session.archived","session.unarchived",
+        "session.metadata.updated","session.agent.selected","session.model.selected","session.permissions","session.viewed","session.execution.succeeded",
+        "session.execution.interrupted","session.execution.failed","session.usage.updated","session.revert.staged","session.revert.cleared",
+        "session.revert.committed"]
+    kinds.contains(kind)
+}
+
+priv fn node_list_want(mut index: NodeIndex, node: str, whole: bool, now: u64) {
+    let list = index.lists.remove(node) ?? NodeList {}
+    if whole { list.whole = true }
+    if !list.running && (whole || (now >= list.retry && (list.read == 0 || now - list.read >= 2000000000))) {
+        list.running = true
+        index.jobs.push(node.clone())
+    }
+    index.lists.insert(node.clone(),move list)
+}
+
+// Owners saved by an earlier run, for the machines still listed.
+priv fn node_claims_load(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, rows: Vec<std.json.Value>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if pages.with_mutex({ mut p => p.node_events.index.loaded }) { return }
+    let raw = ""
+    let folder: Option<std.os.DirFd> = try std.os.DirFd.open_dir_nofollow("${config.profile.path}/nodes")
+    if move folder is .Some(dir) {
+        raw = result_raw(dir,"claims.json") ?? ""
+        dir.close_quiet()
+    }
+    let doc = std.json.Value.parse(raw) ?? .Null
+    let known = Set.new<str>()
+    for row in rows { let _ = known.insert(field_text(row,"id")) }
+    pages.with_mutex { mut p =>
+        if p.node_events.index.loaded { return }
+        p.node_events.index.loaded = true
+        if queue_value(doc,"version").as_u64() != .Some(1) { return }
+        if queue_value(doc,"claims") is .Object { keys,values } {
+            for i in 0..keys.len() {
+                let node = values.get(i).as_str() ?? ""
+                if !known.contains(node) { p.node_events.index.save = std.sys.Clock.now(); continue }
+                if !p.node_events.claims.contains(keys.get(i)) && !host_session(p.places,keys.get(i)) { p.node_events.claims.insert(keys.get(i).clone(),node) }
+            }
+        }
+    }
+}
+
+priv fn node_claims_save(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, closing: bool = false) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let doc: Option<str> = pages.with_mutex { mut p =>
+        if p.node_events.index.save == 0 || !closing && now < p.node_events.index.save { return .None }
+        p.node_events.index.save = 0
+        let rows = std.json.object()
+        p.node_events.claims.for_each { session,node => rows.push(session.clone(),.Str(node.clone())) }
+        .Some(squad_fields([("version",std.json.Value.from_u64(1)),("claims",rows.finish())]).encode())
+    }
+    let .Some(text) = doc else { return }
+    let wire = std.json.format_pretty(text) ?? return
+    let dir = std.os.DirFd.open_dir_nofollow("${config.profile.path}/nodes") ?? return
+    defer dir.close_quiet()
+    if checkpoint(dir,config,"claims.json",result_raw(dir,"claims.json") ?? "",wire) { return }
+    pages.with_mutex { mut p => if p.node_events.index.save == 0 { p.node_events.index.save = now + 1000000000 } }
+}
+
+// Reads the lists that were asked for, several machines at a time.
+priv fn node_list_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, asked: std.sync.Channel<u8>)
+    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    loop {
+        let _ = asked.recv() ?? return
+        loop {
+            let next: Option<str> = pages.with_mutex { mut p =>
+                if p.node_events.index.jobs.is_empty() { return .None }
+                let id = p.node_events.index.jobs[0].clone()
+                p.node_events.index.jobs = p.node_events.index.jobs.slice(1,p.node_events.index.jobs.len())
+                .Some(id)
+            }
+            let .Some(id) = next else { break }
+            node_list_read(config,pages,id)
+        }
+    }
+}
+
+priv fn node_list_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str)
+    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let peer: Option<MachinePeer> = if machine_book(config) is .Some(book) { machine_known(pages,book,id) } else { .None }
+    let .Some(way) = peer else {
+        pages.with_mutex { mut p => node_list_end(mut p,id,.None,false,0) }
+        return
+    }
+    let until = std.sys.Clock.now() + NODE_LIST_MS * 1000000
+    let cursor = ""
+    let rows: Vec<std.json.Value> = []
+    let full = false
+    let failed = false
+    let turn: u64 = 0
+    loop {
+        let limit = pages.with_mutex({ mut p => if p.node_events.index.lists.get_view(id) is .Some(list) && list.whole { NODE_LIST_PAGES } else { 1 } })
+        if turn >= limit { break }
+        turn += 1
+        let now = std.sys.Clock.now()
+        if now >= until { failed = true; break }
+        let path = "/api/session?origin=own&limit=$NODE_LIST_PAGE"
+        if !cursor.is_empty() { path = "$path&cursor=${node_form_part(cursor)}" }
+        let request = http.ClientRequest.get("http://127.0.0.1:${way.port}$path")
+        let signed = request.with_header("Authorization","Bearer ${way.token}") ?? return
+        signed = signed.with_header("accept","application/json") ?? return
+        let reply: Option<http.ClientResponse> = try http.Client.execute(signed.with_max_response_bytes(NODE_LIST_BYTES)
+            .with_timeout(http.ClientTimeout { total_ms: (until - now) / 1000000 + 1 }))
+        let .Some(answer) = reply else { failed = true; break }
+        let doc = if answer.status == 200 { std.json.Value.parse_bytes(answer.body) ?? .Null } else { std.json.Value.Null }
+        let data = doc.get("data") ?? doc.clone()
+        if !data.is_array() { failed = true; break }
+        for i in 0..data.len() { rows.push(data.at(i) ?? .Null) }
+        cursor = field_text(queue_value(doc,"cursor"),"next")
+        if cursor.is_empty() || data.len() < NODE_LIST_PAGE { full = true; break }
+    }
+    let shown: Vec<std.json.Value> = []
+    if !failed { for row in rows { shown.push(return_view(config,id,node_record(id,row))) } }
+    let now = std.sys.Clock.now()
+    let missing: Vec<str> = pages.with_mutex { mut p =>
+        if failed { node_list_end(mut p,id,.None,false,now + 10000000000); return [] }
+        node_list_accept(mut p,id,rows,shown,full,now)
+        let listed = Set.new<str>()
+        for row in rows { let _ = listed.insert(field_text(row,"id")) }
+        let ask: Vec<str> = []
+        p.node_events.claims.for_each { session,node =>
+            if ask.len() >= 8 || node != id || listed.contains(session) { return }
+            if p.node_events.index.checked.lookup(session) is .Some(at) && now - at < 60000000000 { return }
+            ask.push(session.clone())
+        }
+        if p.node_events.index.checked.len() > NODE_MEMORY { p.node_events.index.checked = Map.new() }
+        for session in ask { p.node_events.index.checked.insert(session.clone(),now) }
+        ask
+    }
+    // A session that left the list may be archived there, or gone.
+    for session in missing {
+        let reply = machine_request(way,"/api/session/${service_part(session)}",.None,false,false,"",NODE_LIST_MS)
+        pages.with_mutex { mut p =>
+            if reply is .Some(answer) {
+                if answer.status == 404 { node_release(mut p,id,session); let _ = p.node_events.index.checked.remove(session) }
+            } else { let _ = p.node_events.index.checked.remove(session) }
+        }
+    }
+}
+
+priv fn node_list_end(mut p: Pages, id: str, rows: Option<Vec<std.json.Value>>, full: bool, retry: u64) {
+    let list = p.node_events.index.lists.remove(id) ?? return
+    let before = list.state.clone()
+    list.running = false
+    list.whole = false
+    list.turns += 1
+    list.full = full
+    list.changed = Set.new()
+    if rows is .Some(found) { list.records = found.clone(); list.retry = 0 }
+    else {
+        if list.state != "unknown" { list.state = "stale" }
+        list.read = 0
+        list.retry = retry
+    }
+    let changed = retry != 0 && before != list.state
+    p.node_events.index.lists.insert(id.clone(),move list)
+    if changed { node_stream_notice(mut p,id,"list") }
+}
+
+priv fn node_list_accept(mut p: Pages, id: str, rows: Vec<std.json.Value>, shown: Vec<std.json.Value>, whole: bool, now: u64) needs { std.sys.Clock } {
+    let list = p.node_events.index.lists.get_cloned(id) ?? return
+    let kept: Vec<std.json.Value> = []
+    let seen = Set.new<str>()
+    let conflicts: u64 = 0
+    for i in 0..rows.len() {
+        let session = field_text(rows[i],"id")
+        let folder = field_text(queue_value(rows[i],"location"),"directory").replace("\\","/")
+        if session.is_empty() || list.changed.contains(session) || !(folder.starts_with("/") || folder.len() > 2 && folder.byte(2) == '/' && node_drive(folder)) ||
+            node_rooted(folder) || folder == "/spaces" || folder.starts_with("/spaces/") || host_session(p.places,session) { continue }
+        if p.node_events.claims.lookup(session) is .Some(owner) && owner != id { conflicts += 1; continue }
+        if !seen.insert(session.clone()) { continue }
+        kept.push(ocproxy.session_summary(shown[i]))
+        node_claim(mut p,id,session)
+    }
+    let full = whole && list.changed.is_empty()
+    let state = if full { "complete" } else { "partial" }
+    let same = list.state == state && list.conflicts == conflicts && queue_list(list.records).encode() == queue_list(kept).encode()
+    let fresh = list.changed.is_empty()
+    node_list_end(mut p,id,.Some(kept),full,0)
+    let next = p.node_events.index.lists.remove(id) ?? return
+    next.state = state
+    next.conflicts = conflicts
+    if fresh { next.read = now }
+    p.node_events.index.lists.insert(id.clone(),move next)
+    if !same { node_stream_notice(mut p,id,"list") }
+}
+
+// Whether OpenCode here has this session. None when it did not say in time.
+priv fn node_hub_holds(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, session: str) -> Option<bool> needs { http.Client, std.sys.Clock } {
+    let status = node_session_status(config,session,1500)
+    let now = std.sys.Clock.now()
+    pages.with_mutex { mut p =>
+        if status == 200 {
+            host_session_seen(mut p.places,session)
+            if p.node_events.claims.lookup(session) is .Some(node) { node_release(mut p,node,session) }
+            return .Some(true)
+        }
+        if status == 404 {
+            if p.node_events.index.absent.len() > NODE_MEMORY { p.node_events.index.absent = Set.new() }
+            let _ = p.node_events.index.absent.insert(session.clone())
+            return .Some(false)
+        }
+        if p.node_events.index.unsure.len() > NODE_MEMORY { p.node_events.index.unsure = Map.new() }
+        p.node_events.index.unsure.insert(session.clone(),now + 30000000000)
+        .None
+    }
+}
+
+// The machine of a session, after asking OpenCode here once whether it is its
+// own. This host's answer always wins over what a machine says.
+priv fn node_session_confirm(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, session: str, holder: str) -> Option<str>
+    needs { http.Client, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let asked = pages.with_mutex { mut p =>
+        p.node_events.index.absent.contains(session) || now < (p.node_events.index.unsure.lookup(session) ?? 0)
+    }
+    if asked { return .Some(holder.clone()) }
+    if node_hub_holds(config,pages,session) == .Some(true) { .None } else { .Some(holder.clone()) }
+}
+
+// Looks for the machine of a session nobody has listed yet.
+priv fn node_session_find(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, session: str, asked: std.sync.Channel<u8>) -> Option<str>
+    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if pages.with_mutex({ mut p => std.sys.Clock.now() < (p.node_events.index.nowhere.lookup(session) ?? 0) }) { return .None }
+    let book = machine_book(config)?
+    if book.rows.is_empty() || !node_enterprise(config).0 { return .None }
+    if node_hub_holds(config,pages,session) != .Some(false) { return .None }
+    let now = std.sys.Clock.now()
+    let turns: Vec<(str,u64)> = []
+    pages.with_mutex { mut p =>
+        let fresh = p.node_events.index.scanned == 0 || now - p.node_events.index.scanned >= 1000000000
+        if fresh { p.node_events.index.scanned = now }
+        for row in book.rows {
+            let id = field_text(row,"id")
+            if fresh { node_list_want(mut p.node_events.index,id,true,now) }
+            if p.node_events.index.lists.get_view(id) is .Some(list) && list.running { turns.push((id.clone(),list.turns)) }
+        }
+    }
+    for _ in turns { let _ = asked.try_send(1) }
+    loop {
+        let state: (Option<str>,bool,bool) = pages.with_mutex { mut p =>
+            if p.node_events.claims.lookup(session) is .Some(holder) { return (.Some(holder),true,true) }
+            let all = true
+            let full = true
+            for (id,turn) in turns {
+                let .Some(list) = p.node_events.index.lists.get_view(id) else { continue }
+                if list.turns == turn { all = false } else if !list.full { full = false }
+            }
+            (.None,all,full)
+        }
+        let (holder,done,full) = state
+        if holder.is_some() { return holder }
+        if done {
+            if full && !turns.is_empty() {
+                pages.with_mutex { mut p =>
+                    if p.node_events.index.nowhere.len() > NODE_MEMORY { p.node_events.index.nowhere = Map.new() }
+                    p.node_events.index.nowhere.insert(session.clone(),std.sys.Clock.now() + 5000000000)
+                }
+            }
+            return .None
+        }
+        if std.sys.Clock.now() - now > 4000000000 { return .None }
+        std.sys.Clock.sleep(std.time.Duration { ns:10000000 })
+    }
+}
+
+// Which page of the list a window wants, and with which limit OpenCode here is
+// asked, so machines find room on it. None for a list of this computer alone.
+priv struct NodeListPlan { limit: u64, here: u64, machine: str }
+
+priv fn node_list_plan(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<NodeListPlan>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if req.route_id != 19 { return .None }
+    let limit: u64 = 100
+    let sized = false
+    let seen = Set.new<str>()
+    for (key,value) in forward_query(std.text.from_utf8_slice(req.query()) ?? "") {
+        if !seen.insert(key.clone()) { continue }
+        if (key == "cursor" || key == "directory") && !value.is_empty() || key == "origin" && value == "own" { return .None }
+        if key == "limit" && !sized {
+            sized = true
+            let asked = std.num.parse_u64(value.trim()) ?? 0
+            if asked > 0 && asked <= 9007199254740991 { limit = asked }
+        }
+    }
+    let fields = request_headers(req)?
+    if !(fields.get("x-opencode-directory") ?? "").is_empty() || hub(req,config).is_some() { return .None }
+    if !node_enterprise(config).0 { return .None }
+    let head = fields.get("x-openchamber-machine-head") ?? ""
+    if head.len() == 12 && ph_hex(head,12) && head == std.text.ascii_lower_str(head) { return .Some(NodeListPlan { limit, here:1, machine:head }) }
+    let taken = pages.with_mutex { mut p =>
+        let n: u64 = 0
+        for list in p.node_events.index.lists.values_view() { n += std.num.min(NODE_LIST_PAGE,list.records.len()) }
+        n
+    }
+    .Some(NodeListPlan { limit, here:limit - std.num.min(taken,limit / 2), machine:"" })
+}
+
+priv fn node_list_page(plan: NodeListPlan, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>,
+    asked: std.sync.Channel<u8>) -> NodePage
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, ocsatellite.Native } {
+    let out = NodePage { marks:[],records:[],limit:plan.limit,machine:!plan.machine.is_empty() }
+    let book = machine_book(config) ?? return out
+    node_claims_load(config,pages,book.rows)
+    let now = std.sys.Clock.now()
+    let known = Set.new<str>()
+    let rows: Vec<std.json.Value> = []
+    for row in book.rows {
+        if !queue_value(row,"removal").is_null() { continue }
+        let _ = known.insert(field_text(row,"id"))
+        if plan.machine.is_empty() || field_text(row,"id") == plan.machine { rows.push(row.clone()) }
+    }
+    pages.with_mutex { mut p => node_index_forget(mut p,known) }
+    if rows.is_empty() { return out }
+    let projects = node_hub_projects(config,pages,reader,now)
+    let waiting = false
+    pages.with_mutex { mut p =>
+        for row in rows {
+            let id = field_text(row,"id")
+            p.node_events.wanted.insert(id.clone(),now + 300000000000)
+            let seen: Option<ocnodes.Observation> = .None
+            if machine_binding(book,id) is .Some(key) {
+                if p.machine_live.samples.get_view(key) is .Some(sample) { seen = .Some(sample.seen.clone()) }
+            }
+            let online = false
+            if seen is .Some(value) { online = value.reach is .Online }
+            if online { node_list_want(mut p.node_events.index,id,false,now) }
+            else if p.node_events.index.lists.contains(id) {
+                let list = p.node_events.index.lists.remove(id) ?? NodeList {}
+                if list.state != "unknown" { list.state = "stale" }
+                list.read = 0
+                p.node_events.index.lists.insert(id.clone(),move list)
+            }
+            let list = p.node_events.index.lists.get_cloned(id) ?? NodeList {}
+            out.marks.push(node_list_mark(row,seen ?? machine_seen(id),list,projects))
+            out.records.push(list.records.clone())
+        }
+        waiting = !p.node_events.index.jobs.is_empty()
+    }
+    if waiting { for _ in rows { let _ = asked.try_send(1) } }
+    out
+}
+
+// The rows of every machine's sessions name this computer's projects, so its
+// own list of them changes those rows too. A rename or a colour does not.
+priv fn node_hub_moved(mut known: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let doc = std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/settings.json") ?? "{}") ?? return
+    let rows = queue_value(doc,"projects")
+    let paths: Vec<str> = []
+    for i in 0..(if rows.is_array() { rows.len() } else { 0 }) {
+        let path = field_text(rows.at(i) ?? .Null,"path")
+        if !path.is_empty() { paths.push(path) }
+    }
+    paths.sort()
+    let now = std.json.encode(paths)
+    if now == known { return }
+    known = now
+    let book = machine_book(config)
+    pages.with_mutex { mut p =>
+        p.node_events.index.projects_at = 0
+        if book is .Some(list) { for row in list.rows { node_stream_notice(mut p,field_text(row,"id"),"list") } }
+    }
+}
+
+// This computer's own projects, to match a machine's to them.
+priv fn node_hub_projects(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>, now: u64) -> Option<Vec<std.json.Value>>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, ocsatellite.Native } {
+    let held: Option<Vec<std.json.Value>> = pages.with_mutex { mut p =>
+        let at = p.node_events.index.projects_at
+        if at != 0 && now - at < 60000000000 { .Some(p.node_events.index.projects.clone()) } else { .None }
+    }
+    if held.is_some() { return held }
+    let answer = node_projects_local(config,reader)
+    if answer.status != 200 { return .None }
+    let .Text(text) = answer.body else { return .None }
+    let rows = queue_value(std.json.Value.parse(text) ?? .Null,"projects")
+    let out: Vec<std.json.Value> = []
+    for i in 0..rows.len() { out.push(rows.at(i) ?? .Null) }
+    pages.with_mutex { mut p => p.node_events.index.projects = out.clone(); p.node_events.index.projects_at = now }
+    .Some(out)
+}
+
+priv fn node_row_text(row: std.json.Value, key: str) -> Option<str> { (row.get(key) ?? return .None).as_str() }
+
+priv fn node_unread(row: std.json.Value) -> bool {
+    (row.get("identityUnread") ?? .Null).as_bool() ?? field_text(row,"identity").is_empty()
+}
+
+priv fn node_list_mark(row: std.json.Value, seen: ocnodes.Observation, list: NodeList, hub: Option<Vec<std.json.Value>>) -> std.json.Value needs { std.sys.Fs } {
+    let id = field_text(row,"id")
+    let own = hub ?? []
+    let out = std.json.object()
+    for key in ["id","name","serverId"] { out.push(key.clone(),queue_value(row,key)) }
+    let icon = match seen.icon { .Some(name) => name.clone(), .None => field_text(queue_value(row,"last"),"icon") }
+    if !icon.is_empty() { out.push("icon",.Str(icon)) }
+    out.push("state",.Str(list.state.clone()))
+    out.push("conflicts",std.json.Value.from_u64(list.conflicts))
+    out.push("reach",.Str(if seen.checked_ms == 0 { "checking" } else { machine_reach(seen) }))
+    let route = if seen.reach is .Online { seen.route } else { Option<str>.None }
+    out.push("route",match route { .Some(kind) => .Str(if kind == "forward" { "ssh" } else { kind.clone() }), .None => .Null })
+    out.push("slots",match seen.slots { .Some(slots) => std.json.Value.parse(std.json.encode(slots)) ?? .Null, .None => .Null })
+    if seen.projects.is_none() { out.push("projectsKnown",.Bool(false)) }
+    let theirs = seen.projects ?? []
+    let unread = seen.projects.is_none()
+    for project in theirs { if node_unread(project) { unread = true } }
+    if hub.is_some() && unread {
+        let names: Vec<str> = []
+        for project in own { let name = field_text(project,"identity"); if !name.is_empty() && !names.contains(name) { names.push(name) } }
+        let groups = std.json.object()
+        let prefixes = std.json.object()
+        for name in names {
+            let folders: Vec<std.json.Value> = []
+            for project in own { if field_text(project,"identity") == name { folders.push(queue_value(project,"directory")) } }
+            groups.push(name.clone(),queue_list(folders))
+        }
+        for project in own {
+            if field_text(project,"identity").is_empty() { continue }
+            if project.get_view("prefix") is .Some(prefix) { prefixes.push(field_text(project,"directory"),prefix) }
+        }
+        out.push("hubProjects",groups.finish())
+        out.push("hubProjectPrefixes",prefixes.finish())
+    }
+    let blind: Vec<std.json.Value> = []
+    for project in own { if (project.get("identityUnread") ?? .Null) == .Bool(true) { blind.push(queue_value(project,"directory")) } }
+    if hub.is_none() { out.push("hubProjectsUnread",.Bool(true)) } else if !blind.is_empty() { out.push("hubProjectsUnread",queue_list(blind)) }
+    if !seen.sidebar.is_null() { out.push("sidebar",seen.sidebar.clone()) }
+    if seen.chats_roots is .Some(roots) { out.push("chatsRoots",std.json.Value.parse(std.json.encode(roots)) ?? .Null) }
+    let label = server_label()
+    if std.text.ascii_lower_str(label).ends_with(".local") { label = label[0..label.len() - 6].clone() }
+    out.push("hubName",.Str(label))
+    let kept = Set.new<str>()
+    for report in seen.reports { if report.directory is .Some(folder) { let _ = kept.insert(folder.clone()) } }
+    let rows: Vec<std.json.Value> = []
+    for project in theirs { if node_project_mark(id,project,own,kept) is .Some(mark) { rows.push(mark) } }
+    out.push("projects",queue_list(rows))
+    out.finish()
+}
+
+priv fn node_project_mark(id: str, project: std.json.Value, own: Vec<std.json.Value>, kept: Set<str>) -> Option<std.json.Value> {
+    let path = field_text(project,"directory")
+    let key = node_shown_path(id,path)
+    if !node_rooted(key) { return .None }
+    let identity = field_text(project,"identity")
+    let same: Vec<std.json.Value> = []
+    let level: Vec<std.json.Value> = []
+    let prefix = node_row_text(project,"prefix")
+    for row in own {
+        if identity.is_empty() || field_text(row,"identity") != identity { continue }
+        same.push(queue_value(row,"directory"))
+        let other = node_row_text(row,"prefix")
+        if prefix.is_none() || other.is_none() || prefix == other { level.push(queue_value(row,"directory")) }
+    }
+    if level.is_empty() { level = same }
+    let out = std.json.object()
+    out.push("directory",.Str(key))
+    if !field_text(project,"projectId").is_empty() { out.push("projectId",queue_value(project,"projectId")) }
+    out.push("path",.Str(path.clone()))
+    for name in ["name","icon","color"] { if project.get_view(name) is .Some(value) { out.push(name.clone(),value) } }
+    out.push("identity",queue_value(project,"identity"))
+    if node_unread(project) { out.push("identityUnread",.Bool(true)) }
+    if project.get_view("prefix") is .Some(value) { out.push("prefix",value) }
+    out.push("hubProjectDirectory",if level.is_empty() { .Null } else { level[0].clone() })
+    out.push("hubProjectDirectories",queue_list(level))
+    if kept.contains(path) { out.push("startsInWorktree",.Bool(true)) }
+    let trees = queue_value(project,"worktrees")
+    let details: Vec<std.json.Value> = []
+    let folders: Vec<std.json.Value> = []
+    for i in 0..trees.len() {
+        let tree = trees.at(i) ?? continue
+        let folder = node_shown_path(id,field_text(tree,"directory"))
+        if !node_rooted(folder) { continue }
+        details.push(service_keep(tree,"directory",.Str(folder.clone())))
+        folders.push(.Str(folder))
+    }
+    out.push("worktreeDetails",queue_list(details))
+    out.push("worktrees",queue_list(folders))
+    .Some(out.finish())
+}
+
+// Puts the machines' sessions under this computer's own in a finished list.
+priv fn node_page_merge(page: NodePage, raw: str, mut own: Vec<str>) -> Option<str> {
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let rows = doc.get("data") ?? doc.clone()
+    if !rows.is_array() { return .Some(raw.clone()) }
+    let data: Vec<std.json.Value> = []
+    let here = Set.new<str>()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let id = field_text(row,"id")
+        if !id.is_empty() && here.insert(id.clone()) { own.push(id) }
+        if !page.machine { data.push(row) }
+    }
+    let room = if page.limit > data.len() { page.limit - data.len() } else { 0 }
+    let picks: Vec<(u64,u64,f64)> = []
+    for m in 0..page.records.len() {
+        for i in 0..std.num.min(page.records[m].len(),NODE_LIST_PAGE) {
+            let row = page.records[m][i]
+            if here.contains(field_text(row,"id")) { continue }
+            picks.push((m,i,queue_value(queue_value(row,"time"),"updated").as_f64() ?? 0.0))
+        }
+    }
+    picks.sort_by { a,b => if a.2 > b.2 { .Less } else if a.2 < b.2 { .Greater } else { .Equal } }
+    let taken: Vec<u64> = []
+    let used: u64 = 0
+    for _ in 0..page.records.len() { taken.push(0) }
+    for (m,i,_) in picks {
+        if used >= room { break }
+        used += 1
+        data.push(page.records[m][i].clone())
+        taken[m] += 1
+    }
+    let marks: Vec<std.json.Value> = []
+    for m in 0..page.marks.len() {
+        let mark = page.marks[m].clone()
+        let all = page.records[m].len()
+        if field_text(mark,"state") == "complete" && taken[m] < all { mark = service_keep(mark,"state",.Str("partial")) }
+        if !page.machine && taken[m] < std.num.min(all,NODE_LIST_PAGE) { mark = service_keep(mark,"clipped",.Bool(true)) }
+        marks.push(mark)
+    }
+    if doc.is_array() { return .Some(queue_list(data).encode()) }
+    let out = service_keep(doc,"data",queue_list(data))
+    if page.machine { out = service_keep(out,"cursor",std.json.object().finish()) }
+    .Some(service_keep(out,"nodes",queue_list(marks)).encode())
+}

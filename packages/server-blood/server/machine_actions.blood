@@ -1,7 +1,6 @@
 namespace server
 
-// These routes are local to the launcher. A hub can answer a transfer,
-// never initiate one or act as a second hop.
+// The machines of this server, and what another machine asks of it.
 priv fn machine_action(id: u32) -> bool {
     match id {
         1905 | 1906 | 1907 | 1908 | 1910 | 2650 | 2651 => true,
@@ -11,9 +10,9 @@ priv fn machine_action(id: u32) -> bool {
     }
 }
 
-priv fn machine_receiver(id: u32) -> bool { id == 1908 || id == 1921 || id == 1922 || id == 1926 || id == 1927 || id == 2671 || id == 2672 || (id >= 1929 && id <= 1931) || id == 1942 }
+priv fn machine_receiver(id: u32) -> bool { id == 1908 || id == 1921 || id == 1922 || id == 2671 || id == 2672 || (id >= 1929 && id <= 1931) || id == 1942 }
 priv fn hub_only_route(id: u32) -> bool { machine_receiver(id) || id == 1910 }
-priv fn machine_project(id: u32) -> bool { (id >= 1920 && id <= 1927) || id == 2671 || id == 2672 }
+priv fn machine_project(id: u32) -> bool { (id >= 1920 && id <= 1926) || id == 2671 || id == 2672 }
 
 // Check again after the body has arrived: the policy and the paired
 // computer's registration may have changed while the worker was queued.
@@ -27,13 +26,12 @@ priv fn machine_action_guard(req: http.Request, config: Access) -> Option<http.R
     if policy.policyError.is_some() || !policy.remoteMachines || policy.devicesBlocked {
         return .Some(policy_refusal())
     }
-    if machine_project(id) && id != 1923 && !policy.remoteMachineFiles {
+    if (id == 1922 || id == 2671 || id == 2672) && !policy.remoteMachineFiles {
         return .Some(json(403, r#"{"code":"enterprise_mode","error":"The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on."}"#))
     }
     if machine_receiver(id) || id == 1910 {
         let .Some(peer) = hub(req, config) else { return .Some(problem(401, "Authentication required")) }
-        // The outbox reads its page cursor from the query and checks it there.
-        if (req.query().len != 0 && id != OUTBOX_LIST) || directory_present(req) { return .Some(transit()) }
+        if machine_transit(req) { return .Some(transit()) }
         peer.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return .Some(transit())
     }
     .None
@@ -62,16 +60,17 @@ priv fn machine_action_admit(req: http.Request, config: Access, fields: http.Cli
                 return .Reply(problem(401, "Authentication required"))
             }
         } else if !valid { return .Reply(problem(401, "Authentication required")) }
-    } else if restricted && !account_machine_route(req.route_id) && !hub_only_route(req.route_id) {
-        return .Reply(problem(403, "Owner access required"))
     } else if hub_only_route(req.route_id) {
         if valid || restricted { return .Reply(json(403,r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#)) }
         if fields.get("authorization").is_none() { return .Reply(problem(401, "Authentication required")) }
     } else if !valid {
         if carried_hub(req, fields, config).is_some() {
-            return .Reply(json(403, r#"{"code":"no_transit","error":"Owner access required"}"#))
+            return .Reply(problem(403, "Owner access required"))
         }
         return .Reply(problem(401, "Authentication required"))
+    }
+    if (req.route_id == 1940 || req.route_id == 1941) && carried_hub(req, fields, config).is_some() {
+        return .Reply(json(403, r#"{"error":"Start a move from the window that sees both computers","code":"no_transit"}"#))
     }
     if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
     if (req.route_id == 1907 || req.route_id == 1908 || req.route_id == 1910) && !web_json_request(req.route_id, req.header("content-type") ?? "") { return .Reply(problem(415,"Expected application/json")) }

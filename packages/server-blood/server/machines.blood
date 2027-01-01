@@ -164,10 +164,8 @@ priv fn node_read(req: http.Request, meta: http.RequestMeta, config: Access, pag
         let reported = pairs.contains(("reported","1"))
         if request.caller is .Owner && !device_request(req, config) {
             if machine_book(config) is .Some(book) {
-                let views = machine_views(config, live) ?? return problem(500, "Machine registry unavailable")
-                live = if reported { machine_cached(config,pages,book) } else { machine_observations(config, meta, pages, book, views, "") }
-                if !machine_current(config, book) { return problem(409, "Machine registry changed") }
-                if reported && !views.is_empty() { let _ = refreshes.try_send(1) }
+                live = machine_cached(config,pages,book)
+                if !book.rows.is_empty() { let _ = refreshes.try_send(if reported { 1 } else { 2 }) }
             }
         }
         live.reported = reported
@@ -219,7 +217,6 @@ priv fn node_read(req: http.Request, meta: http.RequestMeta, config: Access, pag
         if reply.status == 200 {
             let doc = std.json.Value.parse(reply.body) ?? return problem(503, "Machine status unavailable")
             let _ = machine_notice(pages,doc)
-            if request.caller is .Paired(_, _) { return json(200, push_change(doc, "projectRoot", .Str(config.root.clone())).encode()) }
         }
         json(reply.status, move reply.body)
     }

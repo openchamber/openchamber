@@ -448,7 +448,7 @@ priv fn owned_run(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmis
             let workers = fork { pool.run() }
             let timer = fork { owned_timer(pages,book,config, gate, writer, line, server, sends) }
             let senders = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
-            for _ in 0..PUSH_SENDERS { senders.push_linear(fork { provide { NativeOffers } { push_sender(config,sends) } }) }
+            for _ in 0..PUSH_SENDERS { senders.push_linear(fork { provide { NativeOffers } { push_sender(config,sends) { _gate => () } } }) }
             defer {
                 gate.with_mutex { mut g =>
                     if !g.closed {

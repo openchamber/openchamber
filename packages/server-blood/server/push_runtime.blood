@@ -301,7 +301,7 @@ priv fn push_http(config: Access, req: http.Request, meta: http.RequestMeta,
     let tell: Vec<PushMessage> = []
     let response = push_register(config,dir,route,body,identity,req.header("user-agent") ?? "",queue,mut tell)
     PushDisk.unlock(dir)
-    push_told(config,tell)
+    let _ = push_told(config,tell)
     response
 }
 
@@ -342,6 +342,7 @@ priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queu
     let tag = if !notice.tag.is_empty() { notice.tag.clone() } else { "${job.kind}-${job.session}" }
     if queue.with_mutex({ mut q => push_passed(q,notice.session) }) { return }
     let now = machine_time()
+    if job.gate is .Some(gate) { if gate.deadline != 0 && now > gate.deadline { return } }
     let owner = std.json.object()
     owner.push("enterprise",.Bool(env.policy().enterpriseMode))
     owner.push("currentClaim",.Bool(true))
@@ -388,13 +389,13 @@ priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queu
     if !native || !account_phones(config,dir) {
         let messages = push_messages(config,dir,updated,about,content,current)
         PushDisk.unlock(dir)
-        push_send(config,PushSend { messages },queue)
+        push_send(config,PushSend { messages, gate: job.gate.clone() },queue)
         return
     }
     // The browsers do not wait for the account.
     let browsers = push_messages(config,dir,updated,push_change(about,"part",.Str("browsers")),content,current)
     PushDisk.unlock(dir)
-    push_send(config,PushSend { messages: browsers, about, content },queue)
+    push_send(config,PushSend { messages: browsers, about, content, gate: job.gate.clone() },queue)
 }
 
 priv fn push_badge(mut q: QueueOwner, tag: str) -> u64 {
@@ -434,7 +435,7 @@ priv fn push_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
         // Its own task: a slow push service must not delay the open windows.
         let notices = fork { notice_loop(config,queue,bells) }
         let senders = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
-        for _ in 0..PUSH_SENDERS { senders.push_linear(fork { push_sender(config,line) }) }
+        for _ in 0..PUSH_SENDERS { senders.push_linear(fork { push_sender(config,line) { gate => push_marked(queue,gate) } }) }
         let checked = machine_time()
         while !queue.with_mutex({ mut q => q.stopped }) {
             let next = queue.with_mutex { mut q =>

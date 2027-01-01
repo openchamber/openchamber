@@ -1,6 +1,6 @@
 # sessions: old server at ee5b826bb2 against `blood`
 
-The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 287 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
+The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 292 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
 
 | Address | Requests | Scenes | Callers | Differences | Accepted |
 |---|---:|---:|---|---:|---:|
@@ -20,17 +20,17 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/message-queue/sessions/{}/items/{}/take` | 8 | 6 | owner | 0 | 0 |
 | `PUT /api/message-queue/sessions/{}/order` | 13 | 4 | device, foreign origin, hub, no origin, none, owner, revoked, wrong cookie | 0 | 0 |
 | `POST /api/message-queue/sessions/{}/take` | 14 | 6 | device, foreign origin, hub, no origin, none, owner, revoked, wrong cookie | 0 | 0 |
-| `POST /api/openchamber/agent-tool` | 54 | 6 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/agent-tool` | 146 | 26 | device, foreign origin, hub, no origin, none, owner | 0 | 2 |
 | `POST /api/openchamber/agent-tool/lead-compaction` | 9 | 2 | none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/lead-review` | 10 | 3 | hub, none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/subagent-context` | 11 | 3 | device, none, owner | 0 | 0 |
-| `POST /api/openchamber/control` | 225 | 38 | device, foreign origin, hub, no origin, none, owner | 3 | 0 |
+| `POST /api/openchamber/control` | 226 | 39 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `GET /api/openchamber/message-search` | 33 | 9 | foreign origin, no origin, none, owner | 0 | 0 |
 | `DELETE /api/openchamber/message-search/index` | 6 | 4 | foreign origin, owner | 0 | 0 |
 | `GET /api/openchamber/message-search/sessions` | 27 | 6 | owner | 0 | 0 |
 | `GET /api/openchamber/message-search/status` | 14 | 6 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/node/agent-action` | 7 | 2 | hub, owner | 0 | 0 |
-| `POST /api/openchamber/permission-evaluate` | 36 | 9 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/permission-evaluate` | 42 | 12 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/render/answer` | 18 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `GET /api/openchamber/render/later` | 14 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/secret/answer` | 15 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
@@ -39,13 +39,13 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/openchamber/secret/forget-saved` | 4 | 2 | hub, owner | 0 | 0 |
 | `GET /api/openchamber/session-index/children` | 34 | 9 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/sessions` | 57 | 20 | hub, owner | 0 | 0 |
-| `POST /api/openchamber/sessions/archive` | 22 | 4 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/sessions/archive` | 23 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/sessions/unarchive` | 10 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/delete-if-archived` | 16 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/fork` | 7 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/links` | 15 | 2 | owner | 0 | 0 |
 | `GET /api/openchamber/sessions/{}/metadata` | 26 | 11 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
-| `POST /api/openchamber/sessions/{}/metadata` | 23 | 12 | owner | 0 | 0 |
+| `POST /api/openchamber/sessions/{}/metadata` | 26 | 15 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/metadata/compare-and-set` | 14 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/send` | 14 | 2 | owner | 0 | 0 |
 | `GET /api/permission-auto-accept` | 11 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
@@ -91,8 +91,8 @@ Results of child sessions that an old server still held when it stopped stay in 
 |---|---|
 | A new session from a pull request answers 501. It needs the connected accounts of the code hosting group | `session.create` with `pullRequest` |
 | The lead panel does not open to another computer, `lead.overview` answers 403 | Group of leads and squads |
-| The built-in OpenCode is not given the tools `web`, `memory`, `knowledge`, `notify`, `image` and `actions`. An OpenCode the person installed gets all of them, and the server answers all of them | The launch of OpenCode, `server/managed_config.blood` and `server/local_plugin.blood` |
-| Actions over the agent address: claims of render, secret, workflow and squad, and a lead review | They go through the private channel of the built-in OpenCode |
+| Private reviews of a lead's work never start. `/api/openchamber/agent-tool/lead-review` therefore always answers 403, as the old server does without an active review; a review in progress was not compared | Nothing creates sessions of the kind `lead-review`. The old code is `session-lead/review-session.ts`. Group of leads and squads |
+| Render, secret, workflow and squad over the agent address | The group of the OpenCode launch has them ready and pushes them with its own part |
 | A method other than POST to `/api/openchamber/node/agent-action` is forwarded even when the owner turned agents off | The old server answers 403, no client sends it |
 
 ## Not compared

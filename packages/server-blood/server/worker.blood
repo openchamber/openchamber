@@ -75,7 +75,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
 
 priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, review_wake: std.sync.Channel<u8>,
-    drafts: std.sync.Channel<DraftJob>, checks: std.sync.Channel<DraftCheck>, refreshes: std.sync.Channel<u8>,
+    drafts: std.sync.Channel<DraftJob>, checks: std.sync.Channel<DraftCheck>, refreshes: std.sync.Channel<u8>, lists: std.sync.Channel<u8>,
     account_turn: std.sync.Mutex<u64>,
     config: Access, home: str, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>,
@@ -110,6 +110,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.cancelled { return .Abort }
         if image_guard(req, config, pages, writes, reader) is .Some(answer) { return answer }
+        if node_dispatch(req, meta, config, pages, lists) is .Some(answer) { return move answer }
         if forward_route(meta.route_id) {
             if published_read(req, config) is .Some(answer) { return move answer }
             return forward(req, meta, config, pages, home)
@@ -141,10 +142,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if fence < 0 { return .Reply(move_writer_denied(fence)) }
         defer move_writer_leave(fence)
         if node_session_write(req) {
-            if request_folder(req).starts_with("/nodes/") { return queue_answer(output, meta, node_session_send(req, config)) }
             if node_session_ended(req, config, pages) { return .Reply(problem(401, "Authentication required")) }
         }
-        if node_view(req) { return node_view_send(req,meta,config,pages) }
         if meta.route_id == NODE_VERSION { return .Reply(problem(404,"Not found")) }
         if view_route(meta.route_id) && meta.route_id != 290 { return view_here(req,meta,config,pages) }
         // These were asked about the trust of a folder before they did anything.
@@ -157,25 +156,26 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id == 828 { return .Reply(limit_activate(req,meta,config,pages)) }
         // The global index checks named folders against the original grant list.
         if meta.route_id == 100 { return children_api(req, config, links) }
-        if (node_provider_route(meta.route_id) || node_project_read(req) || node_save(req) || node_create(req)) && request_folder(req).starts_with("/nodes/") {
-            return node_oauth(req, config, pages)
-        }
-        if node_wait(req) { return .Reply(node_wait_request(req,config,pages)) }
         // A followed project keeps its own checkout. Each session gets a new one.
         let followed = provide { std.sys.Env.Fixed(scm_env.clone()) } { satellite_create(req,meta,config,pages) }
         if move followed is .Some(answer) { return move answer }
         let paired_read = false
-        if (node_project_read(req) || node_background(meta.route_id)) && !file_here(req, config) {
+        if node_project_read(req) && !file_here(req, config) {
             let auth = req.header("authorization") ?? ""
             if auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) &&
                 device_key(auth,config,relayed(req,config)).is_none() {
                 if hub(req,config).is_none() { return .Reply(problem(401,"Authentication required")) }
-                if node_background(meta.route_id) && !git_group_route(meta.route_id) && !node_background_allowed(req,config) { return .Reply(transit()) }
                 paired_read = true
             }
         }
         if projection_route(meta.route_id) {
-            return projected_read(req, meta, config, pages, meta.conn_id.raw(), home)
+            let plan = node_list_plan(req, config, pages)
+            let outcome = projected_read(req, meta, config, pages, meta.conn_id.raw(), home, plan)
+            if plan is .Some(asked) && outcome is .Pipe { .. } {
+                let page = provide { std.sys.Env.Fixed(scm_env.clone()) } { node_list_page(asked, config, pages, reader, lists) }
+                pages.with_mutex { mut p => p.node_marks.insert(meta.conn_id.raw(), move page) }
+            }
+            return move outcome
         }
         let provider: Option<Access> = if node_provider_route(meta.route_id) && req.header("x-openchamber-settings-global").is_some() {
             let dirs = config.options.global_dirs
@@ -194,6 +194,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 // A chosen model ends automatic selection.
                 routing.with { mut router => let _ = router.router.note(req.param(0) ?? "", std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? false }
             }
+            via_open(req, meta, config, pages)
             if !auto { return forward(req, meta, config, pages, home) }
         }
         if meta.route_id == 31 {
@@ -220,7 +221,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id == 2213 { return provider_disabled(config) }
         if provider_account_route(meta.route_id) { return provider_account_request(req, meta, config, pages, renewals) }
         // A hub that copies a project names a registered one, which the scope below checks.
-        if file_free_route(meta.route_id) && file_here(req, config) && !(meta.route_id == 1709 && file_object(req).get_view("projectTransfer").is_some()) {
+        if file_free_route(meta.route_id) && file_here(req, config) {
             return file_answer(req, meta, config, pages, names, file_owner, opener, scm_env)
         }
         // From here on the folder of the request, which a chat can decide too.
@@ -237,15 +238,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             if parent_refused(req, launch, config.root, pages) is .Some(answer) { return .Reply(answer) }
         }
         desktop_refresh(mut config,pages)
-        if node_watch(meta.route_id) { return node_file_watch(req,config,paired_read) }
-        if paired_read && node_batch(meta.route_id) {
-            // Validate every row on the receiving machine as well. A hub's
-            // selected project cannot lend authority to another directory.
-            let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400,"Invalid JSON"))
-            if node_batch_body(meta.route_id,config.root,"",body).is_none() {
-                return .Reply(problem(403,"Directory not authorized"))
-            }
-        }
+        if node_watch(meta.route_id) { return node_file_watch(req,config) }
         if meta.route_id == 1598 {
             let reply = desktop_idle(config,meta,pages,queue,reviews)
             desktop_refresh(mut config,pages)
@@ -283,7 +276,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         }
         if meta.route_id == 413 { return .Reply(local_manual(req,meta,config,pages,queue)) }
         if meta.route_id == NODE_PREVIEW { return .Reply(node_preview_request(req,meta,config,pages)) }
-        if node_preview_away(req) { return .Reply(node_preview_servers(req,config)) }
+        if node_preview_away(req) { return .Reply(node_preview_servers(req,config,pages)) }
         if meta.route_id == 831 { return .Reply(preview_http(pages,config,meta)) }
         if local_timer_route(meta.route_id) { return .Reply(local_timer_http(req,meta,config,pages,queue)) }
         if voice_download_route(meta.route_id) { return .Reply(voice_download_http(req, meta, config, pages)) }
@@ -349,7 +342,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 // A gh binding verifies the selected login against the forge, not the local Core.
                 provide { tls.Unaudited, std.sys.Env.Fixed(scm_env.clone()), http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
                     repo.with { mut _state =>
-                        if paired_read && !git_group_route(meta.route_id) && !node_background_allowed(req,current) { return http.Outcome.Reply(transit()) }
                         http.Outcome.Reply(sb_http(req, meta, current, pages, mut owner.config_pin, paired_read))
                     }
                 }
@@ -504,7 +496,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if file_free_route(meta.route_id) { return file_answer(req, meta, config, pages, names, file_owner, opener, scm_env) }
         if machine_action(meta.route_id) && meta.route_id != 1901 {
             if machine_project(meta.route_id) {
-                return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { project_send(req, meta, config, pages, file_owner, reader) })
+                return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { project_send(req, meta, config, pages, reader) })
             }
             if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
             if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
@@ -512,8 +504,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             if meta.route_id == 1907 { return .Reply(machine_patch(req,meta,config,pages)) }
             if meta.route_id == 1910 { return .Reply(legacy_slots(req,meta,config,pages)) }
             if meta.route_id == 1908 { return .Reply(machine_icon_write(req,config,reader)) }
-            if meta.route_id == 1903 || meta.route_id == 1904 { return .Reply(node_satellite_reply(config, pages, machine_manage(req, meta, config, pages))) }
-            if meta.route_id == 1900 || meta.route_id == 1902 { return .Reply(machine_link(req, meta, config, pages)) }
+            if meta.route_id == 1903 || meta.route_id == 1904 { return .Reply(node_satellite_reply(config, pages, machine_manage(req, meta, config, pages, refreshes))) }
+            if meta.route_id == 1900 || meta.route_id == 1902 { return .Reply(machine_link(req, meta, config, pages, refreshes)) }
             if account_machine_route(meta.route_id) { return .Reply(account_machines_request(req, meta, config, pages)) }
             if meta.route_id == 1929 { return .Reply(workflow_machine_host(req,meta,config,pages)) }
             if outbox_route(meta.route_id) { return .Reply(outbox_request(req,meta,config)) }
@@ -676,7 +668,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id >= 27 && meta.route_id <= 30 {
             return routing.with { mut router =>
                 if trust_guard(req, config) is .Some(answer) { return http.Outcome.Reply(answer) }
-                route_send(req, meta, config, pages, mut router)
+                let sent = route_send(req, meta, config, pages, mut router)
+                if sent is .Reply(answer) { pages.with_mutex { mut p => via_answered(mut p, meta.conn_id.raw(), answer.status.to_u64(), machine_time()) } }
+                move sent
             }
         }
         if space_route(meta.route_id) {
@@ -734,7 +728,7 @@ priv layer GuestWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
         std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let services: std.sync.Mutex<ServiceOwner> = std.sync.Mutex.new(ServiceOwner {})
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
-        if !guest_route(meta.route_id) && !service_route(meta.route_id) {
+        if node_dispatched(req) || (!guest_route(meta.route_id) && !service_route(meta.route_id)) {
             return http.WorkerHandler.handle(meta,mut req,body)
         }
         if meta.cancelled { return .Abort }
