@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { startStub } from './stub.ts';
+import { PASSWORD, seedFiles, SERVER_ID } from './fixtures.ts';
 
 process.umask(0o077);
 const [statePath, checkout, ...rest] = process.argv.slice(2);
@@ -18,6 +19,9 @@ const old = realpathSync(checkout);
 // Memory, not disk: both servers sync every settings write.
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
 const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
+// No name resolves inside a stand: both servers look up public services on their own.
+const offline = { 'resolv.conf': '', 'nsswitch.conf': 'passwd: files\ngroup: files\nhosts: files\n' };
+for (const [name, text] of Object.entries(offline)) writeFileSync(path.join(root, name), text, { mode: 0o644 });
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => {
     const address = probe.address();
@@ -27,6 +31,8 @@ const freePort = () => new Promise<number>((done) => {
 export type Server = { name: string; url: string; cookie: string; dir: string; hook: string; stub: string };
 const children: Subprocess[] = [];
 const stubs: ReturnType<typeof startStub>[] = [];
+// One invented password for every server and every stand, so seeded state means the same thing to each.
+const password = PASSWORD;
 
 async function start(name: string, binary: string): Promise<Server> {
   const dir = path.join(root, name);
@@ -34,9 +40,9 @@ async function start(name: string, binary: string): Promise<Server> {
   writeFileSync(path.join(dir, 'project/opencode.json'), '{}');
   const project = `path_${Buffer.from('/p/project').toString('base64url')}`;
   writeFileSync(path.join(dir, 'data/settings.json'), JSON.stringify({ projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project' }));
+  for (const [name, text] of Object.entries(seedFiles(password))) writeFileSync(path.join(dir, 'data', name), text, { mode: 0o600 });
   const stub = startStub();
   stubs.push(stub);
-  const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const hookPort = await freePort();
   // Never inherit the environment: a developer's shell holds real keys.
@@ -59,7 +65,7 @@ async function start(name: string, binary: string): Promise<Server> {
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, {
       LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
-      OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server-blood', OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password,
+      OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password,
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist`,
     });
   } else {
@@ -69,6 +75,7 @@ async function start(name: string, binary: string): Promise<Server> {
       PARITY_ZOD: realpathSync(path.join(old, 'packages/web/node_modules/zod')) + '/index.js' });
   }
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
+    ...Object.keys(offline).flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', old, old, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
     '--bind', root, root, '--bind', dir, '/p', '--chdir', '/p/project', '--clearenv',
@@ -91,9 +98,12 @@ async function start(name: string, binary: string): Promise<Server> {
 
 // What each server asked OpenCode, for the comparison process.
 const names: string[] = [];
-const control = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+const control = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
   const stub = stubs[names.indexOf(new URL(request.url).pathname.slice(1))];
-  return stub ? Response.json(stub.log.splice(0)) : new Response(null, { status: 404 });
+  if (!stub) return new Response(null, { status: 404 });
+  // A scene can change what OpenCode answers: { "GET /api/skill": { status, body } }.
+  if (request.method === 'POST') { stub.scene(await request.json()); return new Response(null, { status: 204 }); }
+  return Response.json(stub.log.splice(0));
 } });
 const stop = async () => {
   for (const child of children) child.kill('SIGTERM');

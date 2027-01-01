@@ -52,6 +52,7 @@ export type Sent = {
 
 export function startStub() {
   const log: Sent[] = [];
+  let scene: Record<string, { status?: number; body: unknown }> = {};
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0, idleTimeout: 0,
     async fetch(request) {
@@ -65,6 +66,9 @@ export function startStub() {
       const headers = Object.fromEntries(request.headers.entries());
       const digest = sha256Of(bytes);
       log.push({ at: Date.now(), method: request.method, path: raw, query: rawQuery, body, headers, sha256: digest, length: bytes.length });
+
+      const special = scene[`${request.method} ${rawPath}`];
+      if (special) return json(special.body, special.status ?? 200);
 
       let completed = false;
       let cancelLogged = false;
@@ -170,5 +174,5 @@ export function startStub() {
       return finish(json({ error: 'The stand-in takes no writes' }, 404));
     },
   });
-  return { port: server.port, log, stop: () => server.stop(true) };
+  return { port: server.port, log, scene: (next: typeof scene) => { scene = next; }, stop: () => server.stop(true) };
 }

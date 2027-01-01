@@ -1,0 +1,152 @@
+// Plays the scenes of the OpenCode configuration group to every server of one stand and compares
+// the answer, the files below /p and the requests that reached OpenCode.
+//   bun opencode/run.ts <state.json> <old|server name> <out.json> [--only <regexp>] [--record <cases.jsonl>]
+// `old` compares the old server with its second copy and must find nothing.
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { quietHeaders } from '../compare.ts';
+import { tokens } from '../fixtures.ts';
+import type { Json } from '../model.ts';
+import type { Server } from '../stand.ts';
+import { scenes, type Scene, type Step } from './scenes.ts';
+
+const [statePath = '', target = '', out = '', ...rest] = process.argv.slice(2);
+if (!out) throw new Error('Usage: run.ts <state.json> <old|name> <out.json> [--only <regexp>] [--record <cases.jsonl>]');
+const option = (name: string) => { const at = rest.indexOf(name); return at < 0 ? undefined : rest[at + 1]; };
+const only = new RegExp(option('--only') ?? '.');
+const { servers } = await Bun.file(statePath).json() as { servers: Server[] };
+const old = servers[0] as Server;
+const other = servers.find((server) => server.name === (target === 'old' ? 'b' : target));
+if (!other) throw new Error(`No server ${target}`);
+
+// Files of the running process and of other groups.
+const quiet = [/^data\/(logs|run|bin|plugins|backups|chats|worktrees)\//, /^data\/(runtime-bridge|projects|session-|sessions|message-|queue|notif|push|update|usage|models|skills-catalog-cache|dispatch|relay|jwt|ui-|remote|client|cloudflare|satellites)/,
+  /\.sqlite(-shm|-wal)?$|\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp\b/, /^home\/\.(cache|npm|local\/state)\//, /^tmp\//];
+type Entry = { mode: number; text?: string; link?: string };
+const look = (root: string, at = '', into = new Map<string, Entry>()) => {
+  for (const entry of readdirSync(path.join(root, at), { withFileTypes: true })) {
+    const name = at ? `${at}/${entry.name}` : entry.name;
+    if (quiet.some((rule) => rule.test(entry.isDirectory() ? `${name}/` : name)) || /^(log|err)\.txt$/.test(name)) continue;
+    const full = path.join(root, name);
+    try {
+      const mode = lstatSync(full).mode & 0o777;
+      if (entry.isSymbolicLink()) into.set(name, { mode: 0, link: readlinkSync(full) });
+      else if (entry.isDirectory()) { into.set(`${name}/`, { mode }); look(root, name, into); }
+      else if (entry.isFile()) into.set(name, { mode, text: readFileSync(full, 'latin1') });
+    } catch { /* gone meanwhile */ }
+  }
+  return into;
+};
+const same = (a?: Entry, b?: Entry) => a?.mode === b?.mode && a?.text === b?.text && a?.link === b?.link;
+const restore = (root: string, want: Map<string, Entry>) => {
+  const now = look(root);
+  for (const name of [...now.keys()].reverse()) if (!want.has(name)) rmSync(path.join(root, name), { recursive: true, force: true });
+  for (const [name, entry] of want) {
+    if (same(now.get(name), entry)) continue;
+    const full = path.join(root, name);
+    if (name.endsWith('/')) { mkdirSync(full, { recursive: true }); chmodSync(full, entry.mode); continue; }
+    rmSync(full, { recursive: true, force: true });
+    mkdirSync(path.dirname(full), { recursive: true });
+    if (entry.link !== undefined) symlinkSync(entry.link, full);
+    else { writeFileSync(full, entry.text as string, 'latin1'); chmodSync(full, entry.mode); }
+  }
+};
+const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
+const calmText = (text: string, server: Server) => text.replaceAll(server.url, '<server>').replaceAll(new URL(server.url).port, '<port>')
+  .replaceAll(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => (near(Date.parse(at)) ? '<now>' : at)).replaceAll(/\b1\d{12}(\.\d+)?\b/g, (at) => (near(Number(at)) ? '<now ms>' : at))
+  .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, '<uuid>');
+type Seen = { status: number; headers: Record<string, string>; text: string; files: Record<string, string>; sent: string[] };
+const auth = (server: Server, who: Step['who'] = 'owner'): Record<string, string> => {
+  const own = { origin: server.url, 'sec-fetch-site': 'same-origin' };
+  if (who === 'owner') return { ...own, cookie: server.cookie };
+  if (who === 'none') return own;
+  return { authorization: `Bearer ${who === 'hub' ? tokens.hub : tokens.paired}` };
+};
+const describe = (entry?: Entry) => (!entry ? '<removed>' : entry.link !== undefined ? `-> ${entry.link}` : `${entry.mode.toString(8)} ${entry.text ?? 'folder'}`);
+const ask = async (server: Server, step: Step, before: Map<string, Entry>): Promise<Seen> => {
+  const headers: Record<string, string> = { 'accept-encoding': 'identity', ...auth(server, step.who), ...step.headers };
+  const init: RequestInit = { method: step.method, headers, redirect: 'manual', signal: AbortSignal.timeout(20_000) };
+  if (step.raw !== undefined || step.body !== undefined) {
+    init.body = step.raw ?? JSON.stringify(step.body);
+    headers['content-type'] ??= 'application/json';
+  }
+  const answer = await fetch(server.url + step.target, init);
+  const text = calmText(await answer.text(), server);
+  const seen: Seen = { status: answer.status, headers: {}, text, files: {}, sent: [] };
+  for (const [name, value] of answer.headers) if (!(name in quietHeaders)) seen.headers[name] = name === 'etag' ? '<etag>' : calmText(value, server);
+  if (step.method !== 'GET') await Bun.sleep(step.settle ?? 15);
+  const after = look(server.dir);
+  for (const [name, entry] of after) if (!same(before.get(name), entry)) seen.files[name] = calmText(describe(entry), server);
+  for (const name of before.keys()) if (!after.has(name)) seen.files[name] = '<removed>';
+  before.clear();
+  for (const [name, entry] of after) before.set(name, entry);
+  const log = await (await fetch(server.stub)).json() as { method: string; path: string; body: string; headers: Record<string, string> }[];
+  // Both servers look after OpenCode on their own, at moments of their own.
+  seen.sent = log.filter((item) => !/^\/api\/(info|health|event|location|plugin|project|session|session\/active|experimental\/automation)(\?|$)/.test(item.path) || item.method !== 'GET')
+    // The skill list is refreshed in the background too.
+    .filter((item) => step.target.includes('skill') || !item.path.startsWith('/api/skill'))
+    .map((item) => `${item.method} ${item.path}${item.headers['x-opencode-directory'] ? ` in ${item.headers['x-opencode-directory']}` : ''}${item.body ? ` ${item.body}` : ''}`).sort();
+  return seen;
+};
+type Diff = { scene: string; step: number; request: string; what: string; old: string; now: string };
+const parse = (text: string): Json | undefined => { try { return JSON.parse(text); } catch { return undefined; } };
+const inside = (a: Json | undefined, b: Json | undefined, at: string, add: (what: string, a: unknown, b: unknown) => void): void => {
+  if (Bun.deepEquals(a, b, true)) return;
+  if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b) && (!Array.isArray(a) || a.length === (b as Json[]).length)) {
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) inside((a as Record<string, Json>)[key], (b as Record<string, Json>)[key], `${at}.${key}`, add);
+    return;
+  }
+  add(at, a, b);
+};
+const compare = (a: Seen, b: Seen, add: (what: string, old: unknown, now: unknown) => void) => {
+  if (a.status !== b.status) { add('status', `${a.status} ${a.text.slice(0, 300)}`, `${b.status} ${b.text.slice(0, 300)}`); return; }
+  const [x, y] = [parse(a.text), parse(b.text)];
+  if (x !== undefined && y !== undefined) inside(x, y, 'answer', add);
+  else if (a.text !== b.text && !(a.text.startsWith('<!DOCTYPE') && b.text.startsWith('<!DOCTYPE'))) add('answer', a.text.slice(0, 300), b.text.slice(0, 300));
+  for (const name of new Set([...Object.keys(a.headers), ...Object.keys(b.headers)])) if (a.headers[name] !== b.headers[name]) add(`header ${name}`, a.headers[name], b.headers[name]);
+  for (const name of new Set([...Object.keys(a.files), ...Object.keys(b.files)])) if (a.files[name] !== b.files[name]) add(`file ${name}`, a.files[name], b.files[name]);
+  if (a.sent.join('\n') !== b.sent.join('\n')) add('asked OpenCode', a.sent.join(' | '), b.sent.join(' | '));
+};
+const pair = [old, other];
+await Bun.sleep(300);
+const clean = new Map(pair.map((server) => [server.name, look(server.dir)]));
+const settle = async () => { for (let turn = 0; turn < 20; turn += 1) { for (const server of pair) restore(server.dir, clean.get(server.name) as Map<string, Entry>); await Bun.sleep(5); if (pair.every((server) => { const now = look(server.dir); const want = clean.get(server.name) as Map<string, Entry>; return now.size === want.size && [...want].every(([name, entry]) => same(now.get(name), entry)); })) return; } };
+const diffs: Diff[] = [];
+const recorded: unknown[] = [];
+let asked = 0;
+const began = performance.now();
+for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
+  await settle();
+  const before = await Promise.all(pair.map(async (server) => {
+    for (const [name, text] of Object.entries(scene.files ?? {})) {
+      const full = path.join(server.dir, name);
+      if (text === null) { rmSync(full, { recursive: true, force: true }); continue; }
+      if (name.endsWith('/')) { mkdirSync(full, { recursive: true }); continue; }
+      mkdirSync(path.dirname(full), { recursive: true });
+      if (text.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(text.slice(3), full); } else writeFileSync(full, text);
+    }
+    await fetch(server.stub, { method: 'POST', body: JSON.stringify(scene.opencode ?? {}) });
+    if (scene.wait) await Bun.sleep(scene.wait);
+    await fetch(server.stub);
+    return look(server.dir);
+  }));
+  const play: unknown[] = [];
+  for (const [i, step] of scene.steps.entries()) {
+    const request = `${step.who && step.who !== 'owner' ? `[${step.who}] ` : ''}${step.method} ${step.target}${step.headers ? ` ${JSON.stringify(step.headers)}` : ''}${step.raw !== undefined ? ` raw ${step.raw}` : step.body !== undefined ? ` ${JSON.stringify(step.body)}` : ''}`;
+    asked += 1;
+    try {
+      const seen = await Promise.all(pair.map((server, n) => ask(server, step, before[n] as Map<string, Entry>)));
+      const [a, b] = seen as [Seen, Seen];
+      compare(a, b, (what, x, y) => diffs.push({ scene: scene.id, step: i, request: request.slice(0, 400), what, old: typeof x === 'string' ? x.slice(0, 600) : JSON.stringify(x)?.slice(0, 600) ?? 'nothing', now: typeof y === 'string' ? y.slice(0, 600) : JSON.stringify(y)?.slice(0, 600) ?? 'nothing' }));
+      play.push({ ...step, seen: a });
+    } catch (error) { diffs.push({ scene: scene.id, step: i, request, what: 'no answer', old: '', now: String(error) }); }
+  }
+  recorded.push({ id: scene.id, files: scene.files ?? {}, steps: play });
+}
+await settle();
+writeFileSync(out, JSON.stringify(diffs, null, 1));
+const record = option('--record');
+if (record) writeFileSync(record, recorded.map((item) => JSON.stringify(item)).join('\n') + '\n');
+const wrong = new Set(diffs.map((diff) => diff.scene));
+console.log(`${asked} requests in ${scenes.filter((item) => only.test(item.id)).length} scenes, ${diffs.length} differences in ${wrong.size} scenes, ${Math.round(performance.now() - began)} ms`);
+process.exit(asked === 0 ? 2 : diffs.length > 0 ? 1 : 0);
