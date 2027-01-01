@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
-#   daily.sh [--accept] settings
-#   daily.sh sessions [options of chat/run.ts]
+#   daily.sh [--accept] settings|files
+#   daily.sh sessions|knowledge [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -9,7 +9,7 @@ accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
-if [[ $group == sessions ]]; then shift; exec ./chat.sh check "$@"; fi
+if [[ $group == sessions || $group == knowledge ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 if [[ $group == quota ]]; then
   # This group is about what the server asks others, so it needs real connections: one Blood server, a
@@ -56,9 +56,9 @@ if [[ $group == opencode ]]; then
   exit "$rc"
 fi
 log=$(mktemp)
-gitroot=
+own=
 gitwrap=
-trap 'rm -f "$log"; [[ -z ${gitroot:-} ]] || rm -rf "$gitroot"; [[ -z ${gitwrap:-} ]] || rm -rf "$gitwrap"' EXIT
+trap 'rm -f "$log"; [[ -z $own ]] || rm -rf "$own"; [[ -z $gitwrap ]] || rm -rf "$gitwrap"' EXIT
 rc=0
 # The test leaves a copy of its program, and it runs again as long as no source
 # changed. The requests are data and are read each time. Runs on the same code
@@ -67,16 +67,22 @@ cache=${XDG_CACHE_HOME:-$HOME/.cache}
 kept=$cache/openchamber-parity
 mkdir -p "$kept"; chmod 700 "$kept"
 target=server/parity_tests.blood
-run=()
-if [[ $group == git ]]; then
+run=() at=
+if [[ $group == files ]]; then
+  # Names, links and modes on disk are compared too, so the server runs where /p is its own folder.
+  target=server/parity_files_tests.blood
+  own=$(mktemp -d "$kept/.files.XXXXXX"); at=$(cd .. && pwd -P)
+  run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib
+    --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp/opencode --bind "$HOME" "$HOME" --bind "$own" /p --setenv PARITY_ROOT /p)
+elif [[ $group == git ]]; then
   target=server/parity_git_tests.blood
-  gitroot=$(mktemp -d "$kept/.git-root.XXXXXX"); gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX"); server=$(cd .. && pwd -P)
+  own=$(mktemp -d "$kept/.git-root.XXXXXX"); gitwrap=$(mktemp -d "$kept/.git-wrap.XXXXXX"); server=$(cd .. && pwd -P)
   printf '%s\n' '#!/bin/sh' '[ -n "${GIT_AUTHOR_DATE:-}" ] || export GIT_AUTHOR_DATE=2026-01-02T03:04:05Z' \
     '[ -n "${GIT_COMMITTER_DATE:-}" ] || export GIT_COMMITTER_DATE=2026-01-02T03:04:05Z' 'exec /usr/lib/git-core/git "$@"' > "$gitwrap/git"
   chmod 755 "$gitwrap/git"
   run=(bwrap --die-with-parent --tmpfs / --ro-bind /usr /usr --ro-bind "$gitwrap/git" /usr/bin/git --ro-bind /etc /etc
     --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --dir /tmp
-    --bind "$HOME" "$HOME" --bind "$gitroot" /p --chdir "$server" --setenv PARITY_GIT_ROOT /p)
+    --bind "$HOME" "$HOME" --bind "$own" /p --chdir "$server" --setenv PARITY_GIT_ROOT /p)
 fi
 source ../nosync.sh
 code() { (cd .. && find server domains integration distribution dev.sh package.lock workspace.blood -type f ! -path '*/.blood/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16); }
@@ -88,9 +94,11 @@ while :; do
   exec 9>"$program.lock"
   if [[ -s $program.args ]] || flock -w 1 9; then break; fi
 done
-if [[ ! -s $program.args ]]; then
+ready=
+if [[ -s $program.args ]]; then ready=1; fi
+if [[ -z $ready ]]; then
   new=$program.$$
-  (cd .. && "${run[@]}" env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
+  (cd .. && "${run[@]}" ${at:+--chdir "$at"} env OC_PARITY_KEEP="$new" bash dev.sh test --show-output "$target" -k "parity $group") > "$log" 2>&1 9>&- || rc=$?
   # Someone else may have edited a source meanwhile. Then this program belongs to neither version.
   if [[ -s $new.args && $(code) == "$code" ]]; then mv -f "$new" "$program"; mv -f "$new.args" "$program.args"; fi
   rm -f "$new" "$new.args"
@@ -99,7 +107,16 @@ if [[ ! -s $program.args ]]; then
     [[ -z $(find "$old" -mmin +10) ]] || rm -f "$old" "${old%.args}" "${old%.args}.lock"
   done
   flock -u 9
-else
+fi
+if [[ $group == files ]]; then
+  # It was only built so far: a relative path of a request starts in the folder the server was started in.
+  # New names get the modes of a server started with the usual mask.
+  umask 022
+  mkdir -p "$own/project"
+  run+=(--chdir /p/project --setenv PARITY_CASES "$PWD/cases")
+fi
+if [[ -n $ready || $group == files ]]; then
+  [[ -s $program.args ]] || { grep -v '^ok: ' "$log" | tail -40; exit 2; }
   mapfile -d '' -t args < "$program.args"
   chmod 700 "$program"
   touch "$program.args"

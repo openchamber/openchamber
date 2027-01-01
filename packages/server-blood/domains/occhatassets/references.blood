@@ -19,9 +19,41 @@ priv fn digits(s: str) -> bool {
     !s.is_empty()
 }
 
+// "Saved video: /a.mp4." or "Saved 2 videos: /a.mp4, /b.mp4." at the end of a line.
+priv fn saved_videos(message: str, mut refs: References) {
+    for line in message.replace("\r", "\n").split("\n") {
+        let i: u64 = 0
+        while i < line.len() {
+            let start = line.find_from("Saved ", i) ?? break
+            i = start + 6
+            let colon = line.find_from(": ", i) ?? break
+            let kind = line[i..colon].clone()
+            let count: u64 = 1
+            let several = kind != "video"
+            if several {
+                if !kind.ends_with(" videos") || !digits(kind[0..kind.len() - 7]) { continue }
+                count = std.num.parse_u64(kind[0..kind.len() - 7]) ?? return
+            }
+            if !line.ends_with(".") || line.len() < colon + 4 { continue }
+            let named = line[colon + 2..line.len() - 1].clone()
+            let files: Vec<str> = [named.clone()]
+            if several { files = named.split(", ") }
+            if files.len() != count { return }
+            for path in files { if !path.starts_with("/") && !drive(path) { return } }
+            for path in files { let _ = refs.saved.insert(path.clone()) }
+            refs.valid = true
+            return
+        }
+    }
+}
+
 priv fn saved_paths(message: std.json.Value, mut refs: References) {
     let meta = field(message, "metadata")
     let source = text(meta, "source")
+    if source == "generate_video" {
+        if text(meta, "state") == "completed" { saved_videos(text(message, "text"), mut refs) }
+        return
+    }
     if text(meta, "state") != "completed" || (source != "generate_image" && source != "experimental_image_generate") { return }
     for line in text(message, "text").replace("\r", "\n").split("\n") {
         let i: u64 = 0

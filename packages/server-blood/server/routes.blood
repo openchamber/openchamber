@@ -125,11 +125,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Patch, "/api/passkeys/{id}", 207, options)?
         b.add(http.Method.Delete, "/api/passkeys/{id}", 208)?
         b.add_with_plan(http.Method.Get, "/api/git/status", 4, .Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(http.Method.Get, "/api/terminal/sessions", 5, .Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/create", 6, .Worker { max_bytes: .Some(524288) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/{id}/resize", 7, .Buffer { max_bytes: .Some(8192) })?
-        b.add(http.Method.Delete, "/api/terminal/{id}", 8)?
-        b.add(http.Method.Get, "/api/terminal/ws", 9)?
+        terminal_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/dev-servers", 831, .Worker { max_bytes: .Some(0) })?
         b.add(http.Method.Get, "/api/dev-tunnel", 832)?
         b.add(http.Method.Post, "/api/dictation/models/parakeet-uk-v3-int8/download", 444)?
@@ -141,11 +137,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         voice_read_routes(mut b)?
         voice_speech_routes(mut b)?
         b.add_with_plan(http.Method.Post, "/api/dictation/tts/speak", 443, .Worker { max_bytes: .Some(1048576) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/{id}/restart", 11, .Worker { max_bytes: .Some(8192) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/{id}/appearance", 12, .Buffer { max_bytes: .Some(8192) })?
-        b.add(http.Method.Get, "/api/terminal/shells", 840)?
-        b.add_with_plan(http.Method.Post, "/api/terminal/touch", 841, .Buffer { max_bytes: .Some(65536) })?
-        b.add_with_plan(http.Method.Post, "/api/terminal/force-kill", 842, .Buffer { max_bytes: .Some(65536) })?
         let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
         b.add_with_plan(http.Method.Get, "/api/diagnostics/local-files", 811, read)?
         b.add_with_plan(http.Method.Get, "/api/diagnostics/opencode-load", 812, read)?
@@ -217,8 +208,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         discovery_routes(mut b)?
         file_open_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/fs/directory-stat", 1706, read)?
-        b.add_with_plan(http.Method.Post, "/api/fs/directory-stats", 1707, .Worker { max_bytes: .Some(1048576) })?
-        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/markdown-image-grants", 655, .Worker { max_bytes: .Some(262144) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/markdown-image-grants", 655, .Worker { max_bytes: .Some(2097152) })?
         let change = http.RoutePolicy { max_body: .Some(FILE_BODY), body_plan: .Worker { max_bytes: .Some(FILE_BODY) } }
         b.add(http.Method.Post, "/api/fs/write", 1700, change)?
         b.add(http.Method.Post, "/api/fs/create", 1701, change)?
@@ -226,7 +216,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Post, "/api/fs/rename", 1703, change)?
         b.add(http.Method.Post, "/api/fs/delete", 1704, change)?
         b.add(http.Method.Post, "/api/fs/clone", 1709, change)?
-        b.add_with_plan(http.Method.Post, "/api/fs/exec", 1960, .Worker { max_bytes: .Some(1048576) })?
+        b.add(http.Method.Post, "/api/fs/exec", 1960, change)?
+        b.add(http.Method.Post, "/api/fs/directory-stats", 1707, change)?
         b.add_with_plan(http.Method.Get, "/api/fs/exec/{jobId}", 1961, read)?
         b.add_with_plan(http.Method.Post, "/api/fs/upload", 1705, read)?
         b.add_with_plan(http.Method.Post, "/api/experimental/fs/write", 1708, read)?
@@ -300,10 +291,13 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/git/integrate/continue", 268, write)?
         agent_callback_routes(mut b)?
         owned_routes(mut b)?
-        b.add_with_plan(http.Method.Post, "/api/tracked-items/interest", 871, .Buffer { max_bytes: .Some(131072) })?
-        b.add_with_plan(http.Method.Post, "/api/tracked-items/presence", 872, .Buffer { max_bytes: .Some(131072) })?
-        b.add_with_plan(http.Method.Post, "/api/tracked-items/refresh", 873, .Buffer { max_bytes: .Some(131072) })?
-        b.add_with_plan(http.Method.Post, "/api/browser-control/active", 650, .Buffer { max_bytes: .Some(4096) })?
+        b.add(http.Method.Post, "/api/tracked-items/interest", 871, http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Buffer { max_bytes: .Some(WEB_WIRE) } })?
+        b.take_any_tail(871)
+        b.add(http.Method.Post, "/api/tracked-items/presence", 872, http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Buffer { max_bytes: .Some(WEB_WIRE) } })?
+        b.take_any_tail(872)
+        b.add(http.Method.Post, "/api/tracked-items/refresh", 873, http.RoutePolicy { max_body: .Some(WEB_WIRE), body_plan: .Buffer { max_bytes: .Some(WEB_WIRE) } })?
+        b.take_any_tail(873)
+        b.add_with_plan(http.Method.Post, "/api/browser-control/active", 650, .Buffer { max_bytes: .Some(1048576) })?
         view_routes(mut b)?
         standalone_routes(mut b)?
         b.add(http.Method.Post, "/api/openchamber/node/agent-action", 183, large_body(WEB_WIRE))?
@@ -396,25 +390,26 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/notifications/channels", 194, read)?
         b.add_with_plan(http.Method.Get, "/api/usage-history", 195, read)?
         b.add_with_plan(http.Method.Post, "/api/usage-history/sync", 1299, write)?
-        b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}", 1250, read)?
-        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, .Worker { max_bytes: .Some(4194304) })?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, write)?
-        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, write)?
-        b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, read)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, write)?
-        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, write)?
-        b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, read)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, write)?
-        b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, read)?
-        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, .Worker { max_bytes: .Some(4194304) })?
-        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, write)?
-        b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, read)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, write)?
-        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, write)?
-        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, write)?
-        b.add_with_plan(http.Method.Get, "/api/projects/{project}/config", 1266, read)?
-        b.add_with_plan(http.Method.Put, "/api/projects/{project}/config", 1267, write)?
-        b.add_with_plan(http.Method.Put, "/api/projects/{project}/config/shared", 1268, write)?
+        b.add(http.Method.Get, "/api/project-context/{projectId}", 1250, named_read(read))?
+        b.add(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, named_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, named_body(WEB_WIRE))?
+        b.add(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, named_body(WEB_WIRE))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, named_read(read))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, named_body(WEB_WIRE))?
+        b.add(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, named_body(WEB_WIRE))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, named_read(read))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, named_body(WEB_WIRE))?
+        b.add(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, named_read(read))?
+        b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, named_body(WEB_WIRE))?
+        b.add(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, named_body(WEB_WIRE))?
+        b.add(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, named_read(read))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, named_body(WEB_WIRE))?
+        b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, named_body(WEB_WIRE))?
+        b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, named_body(WEB_WIRE))?
+        b.add(http.Method.Get, "/api/projects/{project}/config", 1266, named_read(read))?
+        b.add(http.Method.Put, "/api/projects/{project}/config", 1267, named_body(WEB_WIRE))?
+        b.add(http.Method.Put, "/api/projects/{project}/config/shared", 1268, named_body(WEB_WIRE))?
+        for id in 1250u32..1269 { b.take_any_tail(id) }
         b.add_with_plan(http.Method.Get, "/api/routing", 1600, read)?
         b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
@@ -960,7 +955,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if verdict is .Proceed {
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
             if settings_machine(req,config) is .Some(refusal) { return .Reply(refusal) }
-            if !folder_away(request_folder(req)) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
+            if !folder_away(request_folder(req)) && !file_here(req, config) && project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
             let surplus = session.with { mut current =>
                 current.stale = stale
@@ -977,14 +972,14 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                     grant = session.with { mut current => .Some(remember_visit(scope_state.tunnel_digest.clone(), scope_state.tunnel_until, mut current)) }
                 }
             }
-            if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || _meta.route_id == 831 || _meta.route_id == 832) && grant.is_none() && key.is_none() && !scope_state.tunnel_session && !authorized(fields, scope.token) &&
+            if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || ((_meta.route_id == 831 || _meta.route_id == 832) && !file_here(req, scope))) && grant.is_none() && key.is_none() && !scope_state.tunnel_session && !authorized(fields, scope.token) &&
                 hub(req, scope).is_none() && !node_preview_paired(req, scope) {
                 return .Reply(problem(401, "Authentication required"))
             }
             let owner = key ?? UrlPass {}
             let until = if grant is .Some(g) { g.until } else if scope_state.tunnel_session { scope_state.tunnel_until } else { owner.until }
             let browser = if grant is .Some(g) { g.id } else { owner.browser }
-            if (_meta.route_id == 407 || _meta.route_id == 871 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() && !scope_state.tunnel_session {
+            if (_meta.route_id == 407 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() && !scope_state.tunnel_session {
                 return .Reply(problem(401, "Authentication required"))
             }
             let writing = req.method() != http.Method.Get
@@ -1080,15 +1075,15 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if forward_proxy(_meta.route_id) && (name == "location" || name.starts_with("access-control-")) { continue }
             if name != "location" || !static_route(_meta.route_id) { head.headers.remove(name) }
         }
-        if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416))) && head.headers.get("content-security-policy").is_some() {
+        if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416 || (head.headers.get("content-security-policy") ?? "").contains("sandbox")))) && head.headers.get("content-security-policy").is_some() {
             head.headers.set("access-control-allow-origin", "null") ?? ()
         }
         if machine_action(_meta.route_id) {
             // A refusal before the hub helper keeps its plain response.
             if status != 401 { head.headers.set("cache-control", "no-store") ?? () }
         }
-        if node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
-            _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {
+        if !file_free_route(_meta.route_id) && (node_satellite_route(_meta.route_id) || _meta.route_id == 13 || extension_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
+            _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50) {
             head.headers.set("cache-control", if _meta.route_id == 100 && status == 200 { "no-cache" } else { "no-store" }) ?? ()
         }
         if quota_kept(_meta.route_id, status) { head.headers.remove("cache-control") }
@@ -1125,7 +1120,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             return .Reply(session.with { mut current => url_issue(req, scope, mut current) })
         }
         let found = chat_scope(req, config, pages)
-        if found.refused is .Some(answer) { return .Reply(answer) }
+        if found.refused is .Some(answer) && !file_here(req, config) { return .Reply(answer) }
         let .Some(parent) = chat_parent(req, config, pages) else { return .Reply(problem(400, "Invalid parentID")) }
         let waiting = if parent.is_empty() { found.waiting.clone() } else { parent }
         // The pipe holds the answer of a read, or the change itself, until the folder is known.
@@ -1278,7 +1273,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             return .Reply(problem(503, "Git worker unavailable"))
         }
         if octerminal.owns(path) {
-            return terminal(req, reg, config.root, browser)
+            if meta.route_id == 9 && req.head.is_upgrade() { return upgrade(req, browser + 1) }
+            return proxy(req, config, path)
         }
         if proxy_route(req, path) {
             let outcome = proxy(req, config, path)
@@ -1293,6 +1289,13 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
 
 // A plan alone never exceeds the HTTP default of 1 MiB. The policy must name
 // the size too.
+// The same with names in the address that may hold any character.
+priv fn named_body(limit: u64) -> http.RoutePolicy {
+    http.RoutePolicy { max_body: .Some(limit), body_plan: .Worker { max_bytes: .Some(limit) }, encoding: .Encoded }
+}
+
+priv fn named_read(plan: http.BodyPlan) -> http.RoutePolicy { http.RoutePolicy { body_plan: plan, encoding: .Encoded } }
+
 priv fn large_body(limit: u64) -> http.RoutePolicy {
     http.RoutePolicy { max_body: .Some(limit), body_plan: .Worker { max_bytes: .Some(limit) } }
 }

@@ -125,6 +125,7 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.post("/api/openchamber/received-pages/page_one/answer").body_json("{}"),            http.TestReq.post("/api/git/worktrees/validate?directory=$root").body_json(r#"{"ensureRemoteName":"other"}"#),
             http.TestReq.post("/api/git/managed-ssh-credentials").body_json("{}"),
             http.TestReq.post("/api/git/push?directory=$root").body_json("{}"),
+            http.TestReq.post("/api/browser-control/claim").body_json("{}"),
         ]
         let closed: Vec<http.TestReq> = [
             http.TestReq.get("/api/source-control/github/auth/accounts"),
@@ -134,7 +135,6 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.get("/api/openchamber/share-pages/sent"),
             http.TestReq.post("/api/openchamber/share-pages/walkthrough").body_json("{}"),
             http.TestReq.get("/api/openchamber/relay/status"),
-            http.TestReq.post("/api/browser-control/claim").body_json("{}"),
         ]
         provide { PairedApp(config, path, pages) } {
             let app = http.TestServer.new()?
@@ -172,10 +172,10 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                 for (who, status) in answers {
                     // A paired hub may update this computer.
                     if who == "hub" && i == open.len() + 2 { continue }
-                    // Its windows answer the browser requests of this computer's sessions, see node_view.blood.
-                    if who == "hub" && i == open.len() + 7 { continue }
                     // A hub may read release notes; a request without version gets the handler's 400.
                     if who == "hub" && i == 8 { continue }
+                    // Notes and tracked items are open to a paired hub as to any other device.
+                    if who == "hub" && i < 5 { continue }
                     // The old server opens its Git addresses to a paired hub as to any other device.
                     if who == "hub" && ((i >= 10 && i <= 13) || (i >= 16 && i < open.len())) { continue }
                     if status == 401 || status == 403 { continue }
@@ -190,9 +190,10 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                 let answer = app.call(control_as(asked, auth))
                 if answer.status < 400 || std.text.from_utf8_lossy(answer.body).contains("password") { std.test.fail_msg("credential ${answer.status}") }
             }
+            // A project is named by its ID alone. One that is not in the list has empty notes, as in the old server.
             let foreign = "/api/project-context/"
             std.enc.push_percent(mut foreign, ocknowledge.project_id("/another"), .Component)
-            told(app.call(control_as(http.TestReq.get(foreign), phone)), 403, "Project not authorized")
+            told(app.call(control_as(http.TestReq.get(foreign), phone)), 200, "\"notes\":[]")
             assert store.revoke(store.device(phone, false, false)?.client_id)?
             for call in open { assert app.call(control_as(call, phone)).status == 401 }
         }

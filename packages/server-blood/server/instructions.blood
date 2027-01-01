@@ -78,19 +78,9 @@ priv fn project_setup(config: Access, folder: str) -> std.json.Value needs { Pro
     only.push("directory", .Str(folder.clone()))
     let place = service_place(config, only.finish()) catch { ServiceStop { .. } => return .Null }
     if place.path.is_empty() { return .Null }
-    let scoped = project_scoped(config, place.path)
-    let scope = project_context_scope(scoped)
-    let pin = std.os.lstat(place.path) ?? return .Null
-    if scope.is_empty() { return .Null }
-    let input = std.json.encode(ProjectCall { route: 1266, profile: config.profile.path.clone(), root: place.path.clone(),
-        rootDev: std.sys.stat_dev(pin), rootInode: std.sys.stat_ino(pin), writable: false, verifiedSession: "",
-        checkout: ocknowledge.checkout_id(place.path), dev: config.profile.dev, inode: config.profile.inode, scope, item: "", body: "" })
-    let size: u64 = 16777216
-    let out = std.bytes.Bytes.zeroed(size)
-    let result = ProjectFiles.apply(input, mut out.slice_mut(0, size))
-    let count = result % 100000000
-    if count == 0 || count > size || result % 1000000000000 / 100000000 != 200 { return .Null }
-    std.json.Value.parse_bytes(out.view_of()[0..count]) ?? .Null
+    let answer = project_context(config, ProjectCall { route: 1266, profile: "", id: ocknowledge.project_id(place.path) })
+    if answer.code != 200 { return .Null }
+    std.json.Value.parse(answer.body) ?? .Null
 }
 
 priv fn instructions_actions(config: Access, folder: str) -> bool needs { ProjectFiles, std.sys.Fs, std.os.Libc } {

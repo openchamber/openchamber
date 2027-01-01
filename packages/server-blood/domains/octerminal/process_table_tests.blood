@@ -12,7 +12,7 @@ test "macOS process records keep names with spaces and reject missing processes"
     assert(is_shell("bash", "sh") == std.os.macos())
 }
 
-test "restart reaps a stubborn job, and macOS does so on every ending" {
+test "a job outlives its shell until the shutdown, also on macOS" {
     if !tracks_processes() { return }
     let actions: Vec<str> = ["restart"]
     if std.os.macos() { actions = ["restart", "close", "shutdown", "exit"] }
@@ -24,7 +24,7 @@ test "restart reaps a stubborn job, and macOS does so on every ending" {
             let reg = test_registry()
             defer { release(move reg) }
             let c = connect(reg)
-            assert(create(reg, "x", 80, 24).status == 200)
+            assert(plain(reg, "x", 80, 24).status == 200)
             send(reg, c, "{\"v\":3,\"t\":\"attach\",\"s\":\"x\"}")
             let cmd = "mkfifo $held; (trap '' HUP TERM; exec sleep 15 >$held) & sleep 0.05; printf '\\npid%s %s.\\n' \"$$$$\" \"$!\"\r"
             send(reg, c, "{\"v\":3,\"t\":\"write\",\"s\":\"x\",\"d\":${std.json.encode(cmd)}}")
@@ -51,7 +51,7 @@ test "restart reaps a stubborn job, and macOS does so on every ending" {
             assert(job_start(job, shell.to_u32()).is_some())
             let pipe = std.sys.Fs.open(held, .Read) catch { std.sys.IoError { .. } => { assert(false); return } }
             if action == "restart" {
-                assert(restart(reg, "x", []).status == 200)
+                assert(remade(reg, "x", "{}").status == 200)
                 assert(sessions(reg).body.contains("\"running\""))
             } else if action == "close" {
                 assert(close(reg, "x").status == 200)
@@ -64,6 +64,10 @@ test "restart reaps a stubborn job, and macOS does so on every ending" {
                     assert(!frame.is_empty())
                     if frame.contains("\"t\":\"exit\"") { break }
                 }
+            }
+            if action != "shutdown" {
+                assert(job_start(job, shell.to_u32()).is_some())
+                std.sys.Process.kill(job, 9) ?? ()
             }
             assert(job_ended(move pipe))
             assert(process(shell).is_none())

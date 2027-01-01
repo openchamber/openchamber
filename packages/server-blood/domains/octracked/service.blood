@@ -7,6 +7,8 @@ priv struct Entry {
     checked: u64 = 0,
     requested: u64 = 0,
     force: bool = false,
+    // The place in the list, in the order items were first asked for.
+    seq: u64 = 0,
 }
 
 priv struct Connection {
@@ -15,7 +17,7 @@ priv struct Connection {
 }
 
 @derive(Copy)
-priv struct Retry { until: u64, delay: u64 }
+priv struct Retry { until: u64, failures: u64 }
 
 pub struct Service {
     entries: Map<str,Entry> = Map.new(),
@@ -24,6 +26,13 @@ pub struct Service {
     retries: Map<str,Retry> = Map.new(),
     turn: u64 = 0,
     persist: u64 = 0,
+    seq: u64 = 0,
+}
+
+priv fn add(mut s: Service, move e: Entry) {
+    s.seq += 1
+    e.seq = s.seq
+    s.entries.insert(e.item.key.clone(),move e)
 }
 
 pub struct Event { pub connection: str, pub data: str }
@@ -73,19 +82,6 @@ priv fn trim(mut s: Service) {
 
 pub fn Service.disconnect(mut s: Service, id: str) { let _ = s.clients.remove(id) }
 
-// Keep interests across account switches but discard every previous receipt.
-pub fn Service.invalidate(mut s: Service) {
-    s.retries = Map.new()
-    s.persist = 0
-    let keys = watched(s,true)
-    for key in keys.items_view() {
-        let .Some(e) = s.entries.remove(key) else { continue }
-        s.entries.insert(key.clone(),Entry { item: e.item.clone() })
-    }
-    let stale: Vec<str> = []
-    for key in s.entries.keys_view() { if !keys.contains(key) { stale.push(key.clone()) } }
-    for key in stale { let _ = s.entries.remove(key) }
-}
 pub fn Service.connections(s: Service) -> Vec<str> {
     let ids: Vec<str> = []
     for id in s.clients.keys_view() { ids.push(id.clone()) }
@@ -139,7 +135,7 @@ pub fn Service.post(mut s: Service, path: str, body: std.json.Value, opened: boo
         keys.push(key.clone())
         if s.entries.get_view(key) is .Some(e) {
             if e.fetched > 0 { known.push(public_state(e)) }
-        } else if items.lookup(key) is .Some(item) { s.entries.insert(key.clone(),Entry { item }) }
+        } else if items.lookup(key) is .Some(item) { add(mut s,Entry { item }) }
     }
     if !interest { return move ok }
     s.clients.insert(id.clone(),Connection { visible: visible != .Bool(false), keys })
@@ -147,30 +143,36 @@ pub fn Service.post(mut s: Service, path: str, body: std.json.Value, opened: boo
     ocdispatch.Reply { status: 200, json: "{\"states\":[${std.text.join(known,",")}]}" }
 }
 
-pub fn Service.restore(mut s: Service, raw: str, now: u64, work_only: bool = false) {
+pub fn Service.restore(mut s: Service, raw: str, now: u64) {
     let doc = std.json.Value.parse(raw) ?? return
     if number(doc,"version") != 1 { return }
     let .List(rows) = doc.get("items") ?? .Null else { return }
     for i in 0..rows.len() {
         let fetched = number(rows[i],"fetchedAt")
-        if fetched == 0 || fetched > now || now - fetched >= 43200000 { continue }
+        if fetched == 0 || (now > fetched && now - fetched >= 43200000) { continue }
         let .Some(item) = parse(rows[i].get("item") ?? .Null) else { continue }
-        if (work_only && item.kind != "work-item") || s.entries.contains(item.key) { continue }
+        if s.entries.contains(item.key) { continue }
         let state = rows[i].get("state") ?? .Null
         if !state.is_object() { state = .Null }
-        s.entries.insert(item.key.clone(),Entry { item, fetched, state })
+        add(mut s,Entry { item, fetched, state })
     }
     trim(mut s)
 }
 
-pub fn Service.snapshot(s: Service, now: u64, work_only: bool = false) -> Option<str> {
+pub fn Service.snapshot(s: Service, now: u64) -> Option<str> {
     if s.persist == 0 || now < s.persist { return .None }
-    let rows: Vec<str> = []
+    let rows: Vec<(u64,str)> = []
     s.entries.for_each { _, e =>
-        if (!work_only || e.item.kind == "work-item") && e.fetched > 0 && e.fetched <= now && now - e.fetched < 43200000 { rows.push(public_state(e)) }
+        if e.fetched > 0 && (e.fetched >= now || now - e.fetched < 43200000) { rows.push((e.seq,public_state(e))) }
     }
-    .Some("{\"version\":1,\"items\":[${std.text.join(rows,",")}]}")
+    rows.sort_by { a,b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    let out: Vec<str> = []
+    for (_,row) in rows { out.push(row.clone()) }
+    .Some("{\"version\":1,\"items\":[${std.text.join(out,",")}]}")
 }
 
-pub fn Service.saved(mut s: Service, now: u64, success: bool) { s.persist = if success { 0 } else { now + 2000 } }
+pub fn Service.saved(mut s: Service) { s.persist = 0 }
+
+// Something waits for its time, so the caller should look often.
+pub fn Service.waiting(s: Service) -> bool { s.persist != 0 || s.turn != 0 }
 pub fn Service.turn_finished(mut s: Service, now: u64) { if s.turn == 0 { s.turn = now + 3000 } }

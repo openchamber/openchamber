@@ -33,6 +33,8 @@ priv fn request_notices(req: http.Request, config: Access, pages: std.sync.Share
         return
     }
     if reply.status != 200 { return }
+    // A save of this server itself is no change from outside.
+    if id == 1741 || id == 2624 { pages.with_mutex { mut p => p.shared_events.settings_told += 1 } }
     match id {
         55 => if local_draft_notice(reply.body.as_bytes()) is .Some(frame) {
             pages.with_mutex { mut p => p.routing_events.push(frame.clone()) }

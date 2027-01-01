@@ -18,24 +18,25 @@ priv fn managed_local_routes(mut b: http.RouterBuilder) fails { http.RouteConfli
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/answer", 325, .Worker { max_bytes: .Some(32768) })?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/{action}", 324, small_flow)?
     b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}", 1250, read)?
-    b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, .Worker { max_bytes: .Some(4194304) })?
-    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, write)?
-    b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, write)?
+    b.add(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, large_body(WEB_WIRE))?
+    b.add(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, read)?
-    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, write)?
-    b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, write)?
+    b.add(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, large_body(WEB_WIRE))?
+    b.add(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, read)?
-    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, write)?
+    b.add(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, read)?
-    b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, .Worker { max_bytes: .Some(4194304) })?
-    b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, write)?
+    b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, large_body(WEB_WIRE))?
+    b.add(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, read)?
-    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, write)?
-    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, write)?
-    b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, write)?
+    b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, large_body(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Get, "/api/projects/{project}/config", 1266, read)?
-    b.add_with_plan(http.Method.Put, "/api/projects/{project}/config", 1267, write)?
-    b.add_with_plan(http.Method.Put, "/api/projects/{project}/config/shared", 1268, write)?
+    b.add(http.Method.Put, "/api/projects/{project}/config", 1267, large_body(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/projects/{project}/config/shared", 1268, large_body(WEB_WIRE))?
+    for id in 1250u32..1269 { b.take_any_tail(id) }
     b.add_with_plan(http.Method.Get, "/api/config/skills", 168, read)?
     b.add_with_plan(http.Method.Get, "/api/config/skills/{name}", 169, read)?
     b.add_with_plan(http.Method.Get, "/api/config/skills/{name}/files/*file", 170, read)?
@@ -110,23 +111,12 @@ priv fn managed_local_current(config:Access, local:Profile, id:u32) -> bool need
         private_directory(config.options.global_dirs[0]) == local
 }
 
-priv fn managed_plan_session(req:http.Request, config:Access) -> str needs { ocruntimebinding.Wire, ocsessionmembership.Wire } {
-    if req.route_id != 1265 { return "" }
-    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return ""
-    let id = field_text(doc,"sessionId").trim()
-    if !safe_id(id) || !id.starts_with("ses_") { return "" }
-    let m = ocruntimebinding.membership() ?? return ""
-    if !ocsessionmembership.active(m,ocknowledge.project_id(config.root),config.root,id) ||
-        ocruntimebinding.membership() != .Some(m) { return "" }
-    move id
-}
-
 priv fn managed_local_request(req:http.Request, meta:http.RequestMeta, config:Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>, mut host:OwnedHost, changed:std.sync.Shared<std.sync.Mutex<bool>>)
     -> http.Response needs { ProjectFiles, ocskills.Names, ocruntimebinding.Wire, ocsessionmembership.Wire, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     match req.route_id {
         1250 | 1251 | 1252 | 1253 | 1254 | 1255 | 1256 | 1257 | 1258 | 1259 | 1260 | 1261 | 1262 | 1263 | 1264 | 1265 | 1266 | 1267 | 1268 =>
-            project_context_request(req,meta,config,pages,.Some(managed_plan_session(req,config))),
+            project_context_request(req,meta,config,pages),
         1270 | 1271 | 1272 | 1273 | 1274 | 1275 | 1276 | 1277 | 1278 => managed_plugins(req,meta,config,pages,mut host),
         168 | 169 | 170 | 173 | 660 | 661 | 662 | 663 | 664 => {
             if req.route_id == 170 || req.route_id == 173 || directory_present(req) {

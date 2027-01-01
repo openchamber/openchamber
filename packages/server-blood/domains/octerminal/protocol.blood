@@ -35,7 +35,7 @@ priv fn encode_frame(mut c: Client, json: str, gzip: bool) {
 
 priv fn report(mut c: Client, id: str, code: str, message: str, fatal: bool) {
     let scope = if id.is_empty() { "" } else { ",\"s\":${std.json.encode(id)}" }
-    enqueue(mut c, "{\"v\":3,\"t\":\"error\",\"code\":\"$code\",\"message\":\"$message\",\"fatal\":$fatal$scope}")
+    enqueue(mut c, "{\"t\":\"error\",\"v\":3$scope,\"code\":\"$code\",\"message\":\"$message\",\"fatal\":$fatal}")
 }
 
 pub fn connect(reg: Registry) -> u64 {
@@ -43,7 +43,7 @@ pub fn connect(reg: Registry) -> u64 {
         if state.stopped { return 0 }
         state.serial += 1
         let client = Client { key: state.serial, ids: Set.new(), queue: std.VecDeque.new() }
-        enqueue(mut client, "{\"v\":3,\"t\":\"hello\"}")
+        enqueue(mut client, "{\"t\":\"hello\",\"v\":3}")
         state.clients.push(move client)
         state.serial
     }
@@ -61,33 +61,29 @@ priv fn identity(t: Terminal) -> str {
     "\"v\":3,\"s\":${std.json.encode(t.id)},\"q\":${t.sequence}"
 }
 
+// A shell ended by a signal has the code 0, and any other ending the signal 0. Until then both are null.
 priv fn outcome(t: Terminal) -> str {
-    "\"exitCode\":${std.json.encode(t.code)},\"signal\":${std.json.encode(t.signal)}"
+    if !t.exited { return "\"exitCode\":null,\"signal\":null" }
+    "\"exitCode\":${t.code ?? 0},\"signal\":${t.signal ?? 0}"
 }
 
-priv fn dispatch(mut terminals: Vec<Terminal>, mut c: Client, frame: [u8]) needs { std.sys.Clock } fails { std.json.Bad } {
-    if frame.len() < 2 || frame.len() > 65536 || frame[0] != 1 {
-        report(mut c, "", "BAD_FRAME", "Binary control frame required", false)
-        return
-    }
-    let doc = std.json.Cursor.new(frame[1..frame.len()])
-    doc.skip_value()?
-    if !doc.at_end() {
+priv fn dispatch(mut terminals: Vec<Terminal>, mut c: Client, frame: [u8]) needs { std.sys.Clock } {
+    let msg: std.json.Value = if frame.len() < 2 || frame[0] != 1 { .Null }
+        else { std.json.Value.parse_bytes(std.bytes.of_str(std.text.from_utf8_lossy(frame[1..frame.len()]))) ?? .Null }
+    let .Some(kind) = (named(msg, "t") ?? .Null).as_str() else {
         report(mut c, "", "BAD_FRAME", "Invalid terminal frame", false)
         return
     }
-    let msg = std.json.Cursor.new(frame[1..frame.len()])
-    if msg.field("v")?.as_u64()? != 3 {
+    if (named(msg, "v") ?? .Null).as_f64() != .Some(3.0) {
         report(mut c, "", "BAD_FRAME", "Invalid terminal frame", false)
         return
     }
-    let kind = msg.field("t")?.as_str()?
-    if kind == "hello" { return }
     if kind == "ping" {
-        enqueue(mut c, "{\"v\":3,\"t\":\"pong\"}")
+        enqueue(mut c, "{\"t\":\"pong\",\"v\":3}")
         return
     }
-    let id = msg.field("s")?.as_str()?
+    if kind == "hello" { return }
+    let id = (named(msg, "s") ?? .Null).as_str() ?? ""
     if id.is_empty() {
         report(mut c, "", "BAD_FRAME", "Session id required", false)
         return
@@ -102,19 +98,19 @@ priv fn dispatch(mut terminals: Vec<Terminal>, mut c: Client, frame: [u8]) needs
     }
     if kind == "attach" {
         let _ = c.ids.insert(id.clone())
-        terminals[i].active = std.sys.Clock.now()
-        let fields = "${identity(terminals[i])},${describe(terminals[i])},${outcome(terminals[i])}"
-        let gzip = (msg.u64_or("z", 0) ?? 0) == 1
-        // The v3 runtime enum only names Node and Bun. Report the backend alone.
-        encode_frame(mut c, "{\"t\":\"snapshot\",$fields,\"history\":${std.json.encode(terminals[i].history)},\"ptyBackend\":\"pty\"}", gzip)
+        let gzip = (named(msg, "z") ?? .Null).as_f64() == .Some(1.0)
+        let size = "\"cols\":${terminals[i].cols},\"rows\":${terminals[i].rows}"
+        let state = "${status(terminals[i])},${outcome(terminals[i])},${listing(terminals[i])}"
+        // Clients know the two runtimes and PTY libraries the server had before, so it names the usual ones.
+        encode_frame(mut c, "{\"t\":\"snapshot\",${identity(terminals[i])},\"history\":${std.json.encode(terminals[i].history)},$size,$state,\"runtime\":\"node\",\"ptyBackend\":\"node-pty\"}", gzip)
     } else if kind == "write" {
-        let data = msg.str_or("d", "") ?? ""
-        if data.is_empty() || data.len() > 65536 {
+        let data = (named(msg, "d") ?? .Null).as_str() ?? ""
+        if data.is_empty() || units(data) > 65536 {
             report(mut c, id, "BAD_INPUT", "Invalid terminal input", false)
         } else if terminals[i].exited {
             report(mut c, id, "NOT_RUNNING", "Terminal is not running", false)
         } else if terminals[i].input.len() + data.len() > 4194304 {
-            report(mut c, id, "WRITE_FAILED", "Terminal input queue is full", false)
+            report(mut c, id, "WRITE_FAILED", "Failed to write to terminal", false)
         } else {
             terminals[i].input.push_str(data)
             terminals[i].active = std.sys.Clock.now()
@@ -122,13 +118,18 @@ priv fn dispatch(mut terminals: Vec<Terminal>, mut c: Client, frame: [u8]) needs
     }
 }
 
+/// A text frame, which no client of this protocol sends.
+pub fn refuse_text(reg: Registry, client: u64) {
+    reg.inner.with_mutex { mut state =>
+        let .Some(i) = state.clients.find_index { c => c.key == client } else { return }
+        report(mut state.clients[i], "", "BAD_FRAME", "Binary control frame required", false)
+    }
+}
+
 pub fn receive(reg: Registry, client: u64, frame: [u8]) needs { std.sys.Clock } {
     reg.inner.with_mutex { mut state =>
         let .Some(i) = state.clients.find_index { c => c.key == client } else { return }
-        if state.clients[i].overflow { return }
-        dispatch(mut state.terminals, mut state.clients[i], frame) catch {
-            std.json.Bad { .. } => report(mut state.clients[i], "", "BAD_FRAME", "Invalid terminal frame", false),
-        }
+        if !state.clients[i].overflow { dispatch(mut state.terminals, mut state.clients[i], frame) }
     }
 }
 

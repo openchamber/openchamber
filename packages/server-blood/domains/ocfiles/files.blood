@@ -90,6 +90,8 @@ priv fn walk(root: str, full: str, mut dir: std.os.DirFd) -> Target
         let name = pending.pop() ?? ""
         if name.is_empty() || name == "." { continue }
         if name == ".." {
+            // The folder above / is / itself.
+            if current == root && root == "/" { continue }
             if current == root { fail .OutsideRoot }
             current = std.path.parent(current) ?? "/"
             std.os.DirFd.close_quiet(std.mem.replace(mut dir, directory(current)?))

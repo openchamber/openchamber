@@ -7,7 +7,8 @@ priv const PREVIEW_IDLE_MS: u64 = 600000
 priv const PREVIEW_GRANTS: u64 = 256
 priv const PREVIEW_BYTES: u64 = 104857600
 // The same frames the web server allows.
-priv const PREVIEW_POLICY: str = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self' openchamber-ui://app capacitor://localhost https://localhost"
+priv const FILE_FRAMES: str = "frame-ancestors 'self' openchamber-ui://app capacitor://localhost https://localhost"
+priv const PREVIEW_POLICY: str = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; $FILE_FRAMES"
 
 // `base` limits the name in the address, `read_root` the file it leads to.
 priv struct FileGrant { base: str, read_root: str, until: u64 }
@@ -31,11 +32,11 @@ priv fn file_open_route(id: u32) -> bool { id >= 1782 && id <= 1785 }
 
 priv fn file_open_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
-    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
-    b.add_with_plan(http.Method.Post, "/api/fs/preview", 1782, write)?
+    let write = http.RoutePolicy { max_body: .Some(FILE_BODY), body_plan: .Worker { max_bytes: .Some(FILE_BODY) } }
+    b.add(http.Method.Post, "/api/fs/preview", 1782, write)?
     b.add_with_plan(http.Method.Get, "/api/fs/preview/{grant}/*path", 1783, read)?
     b.add_with_plan(http.Method.Get, "/api/fs/reveal", 1784, read)?
-    b.add_with_plan(http.Method.Post, "/api/fs/reveal", 1785, write)?
+    b.add(http.Method.Post, "/api/fs/reveal", 1785, write)?
 }
 
 // Runs before the folder checks: a page's own address can contain anything.
@@ -57,14 +58,11 @@ priv fn file_open_request(req: http.Request, meta: http.RequestMeta, config: Acc
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, opener: std.sync.Mutex<FileOpener>) -> http.Outcome
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     opener.with { mut state => reveal_collect(mut state.launched) }
-    if req.route_id == 1783 {
-        let answer = file_preview_read(req, meta, config, pages, opener)
-        return match move answer { .Reply(reply) => .Reply(preview_refusal(move reply)), other => move other }
-    }
+    if req.route_id == 1783 { return file_preview_read(req, meta, config, pages, opener) }
     if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
     .Reply(match req.route_id {
-        1782 => file_preview_mint(req, config, pages, opener),
-        1784 => json(200, "{\"fileManager\":${std.json.encode(reveal_manager(config))}}"),
+        1782 => file_preview_mint(req, config, opener),
+        1784 => file_said(200, "{\"fileManager\":${std.json.encode(reveal_manager(config))}}"),
         _ => reveal_open(req, config, opener),
     })
 }
@@ -106,84 +104,30 @@ priv fn path_here(path: str) -> str needs { std.sys.Fs } {
     normalized_path(std.path.join(wire_path(std.sys.Fs.resolve(".") ?? "/"), path))
 }
 
-// The folder that lets a page be opened: the project, then the OpenChamber
-// folder and its chats, then another worktree of the project.
-priv fn preview_base(config: Access, path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
-    if path_under(path, config.root) { return .Some(config.root.clone()) }
-    if preview_managed(config, path) is .Some(root) { return .Some(root) }
-    let home = worktree_primary(config.root)
-    if home.is_empty() { home = config.root.clone() }
-    let dir = std.path.parent(path) ?? return .None
-    while dir.len() > path_top(path).len() {
-        if dir == home || worktree_primary(dir) == home { return .Some(dir) }
-        dir = std.path.parent(dir) ?? return .None
-    }
-    .None
-}
-
-priv fn preview_managed(config: Access, path: str) -> Option<str> needs { std.os.Libc } {
-    if config.profile.path.is_empty() { return .None }
-    for root in [config.profile.path.clone(), chats_root(config)] {
-        if path_under(path, root) { return .Some(root.clone()) }
-        let real = settled_path(root) ?? continue
-        if path_under(path, real) { return .Some(real.clone()) }
-    }
-    .None
-}
-
-priv fn preview_problem(error: ocfiles.Error, failed: str) -> http.Response {
-    match error {
-        .Missing => problem(404, "File not found"),
-        .NotFile => problem(400, "Specified path is not a file"),
-        .Permission => json(403, r#"{"error":"Access to file denied","reason":"os-permission"}"#),
-        _ => problem(500, failed),
-    }
-}
-
 // main reads a body only when it is declared as JSON.
-priv fn open_body(req: http.Request) -> Option<std.json.Value> {
-    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") { return .Some(.Null) }
-    if req.body_bytes().is_empty() { return .Some(.Null) }
-    try std.json.Value.parse_bytes(req.body_bytes())
-}
-
-priv fn file_preview_mint(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    opener: std.sync.Mutex<FileOpener>) -> http.Response
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let pairs = parameters(req) ?? return problem(400, "Invalid query")
-    let outside = false
-    for (name, value) in pairs {
-        if name == "directory" && value != config.root { return problem(403, "Directory not authorized") }
-        if name == "allowOutsideWorkspace" { outside = value == "true" }
-    }
-    let body = open_body(req) ?? return problem(400, "Invalid JSON")
-    let named = read_path(field_text(body, "path"), config.options.home)
-    if named.is_empty() { return problem(400, "Path is required") }
+priv fn file_preview_mint(req: http.Request, config: Access, opener: std.sync.Mutex<FileOpener>) -> http.Response
+    needs { std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let failed = "Failed to grant file preview"
-    let path = path_here(named)
-    let base = ""
-    if outside && (path_under(path, config.root) || leaves_project(req, config, pages, path)) {
-        base = std.path.parent(path) ?? return problem(400, "Specified path is not a file")
-        if base.len() < path_top(path).len() { base = path_top(path) }
-    } else { base = preview_base(config, path) ?? return problem(400, "Path is outside of active workspace") }
-    let page = ocfiles.canonical_file(path) catch { error => return preview_problem(error, failed) }
-    // A page kept beside OpenChamber's own secrets reads its own folder alone.
-    let managed = !config.profile.path.is_empty() && (base == config.profile.path || base == chats_root(config) ||
-        base == (settled_path(config.profile.path) ?? "") || base == (settled_path(chats_root(config)) ?? ""))
-    let read_root = if managed { std.path.parent(page) ?? return problem(500, failed) }
-        else { ocfiles.canonical_directory(path_top(base), base) catch { error => return preview_problem(error, failed) } }
-    let id = (std.Uuid.v4() ?? return problem(500, failed)).text()
-    let until = opener.with { mut state => grant_mint(mut state.grants, id, base, read_root, machine_time()) }
-    json(200, "{\"grant\":\"$id\",\"expiresAt\":$until}")
+    try {
+        let place = read_place(req, config, field_text(file_object(req), "path"))?
+        let (page, info) = read_real(req, config, place)?
+        if !(std.sys.stat_meta(info).kind is .File) { return problem(400, "Specified path is not a file") }
+        // A page kept beside OpenChamber's own secrets reads its own folder alone.
+        let managed = false
+        for root in kept_roots(config) { if place.base == root || place.base == base_canonical(root) { managed = true } }
+        let read_root = if managed { file_above(page) } else { node_realpath(place.base)? }
+        let id = (std.Uuid.v4() ?? return problem(500, failed)).text()
+        let until = opener.with { mut state => grant_mint(mut state.grants, id, place.base, read_root, machine_time()) }
+        file_said(200, "{\"grant\":\"$id\",\"expiresAt\":$until}")
+    } catch { fault => {
+        if fault.status == 0 { fault.text = "" }
+        file_failed(fault, .Some((404, r#"{"error":"File not found"}"#)), "Access to file denied", failed)
+    } }
 }
 
-// The web server knows no .xhtml here and takes ".html" for a name without a type.
+// A page shows its files with the types of the web server, which knows no .xhtml here.
 priv fn preview_kind(path: str) -> str {
-    let name = std.path.file_name(path) ?? ""
-    let dot: u64 = 0
-    for i in 0..name.len() { if name.byte(i) == 46 { dot = i } }
-    if dot == 0 { return "application/octet-stream" }
-    let kind = mime(name)
+    let kind = mime(path)
     if kind == "application/xhtml+xml" { "application/octet-stream" } else { kind }
 }
 
@@ -191,12 +135,8 @@ priv fn preview_headers() -> str {
     "Cache-Control: no-store\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nAccess-Control-Allow-Origin: null\r\nContent-Security-Policy: $PREVIEW_POLICY\r\n"
 }
 
-// A refusal stays sandboxed too, but no page may read it: it names no origin.
-priv fn preview_refusal(move answer: http.Response) -> http.Response {
-    if !answer.headers.contains("Content-Security-Policy: ") {
-        answer.headers.push("X-Content-Type-Options: nosniff\r\nContent-Security-Policy: $PREVIEW_POLICY\r\n")
-    }
-    answer
+priv fn preview_failed(fault: FileFault) -> http.Response {
+    file_failed(fault, .Some((404, r#"{"error":"File not found"}"#)), "Access to file denied", "Failed to serve file")
 }
 
 priv fn file_preview_read(req: http.Request, meta: http.RequestMeta, config: Access,
@@ -210,19 +150,18 @@ priv fn file_preview_read(req: http.Request, meta: http.RequestMeta, config: Acc
     }
     let outside = problem(403, "File is outside preview read root")
     let rooted = if path_rooted(raw) { raw } else { "/$raw" }
-    let path = normalized_path(file_path(normalized_path(wire_path(rooted)), config.options.home))
+    let path = normalized_path(file_spelled(normalized_path(wire_path(rooted)), config.options.home))
     if !path_under(path, grant.base) { return .Reply(outside) }
     let failed = "Failed to serve file"
-    let real = ocfiles.canonical_file(path) catch { error => {
-        // A link to a folder elsewhere must not tell that the folder exists.
-        if error == ocfiles.Error.NotFile {
-            let folder = ocfiles.canonical_directory(path_top(path), path) ?? return .Reply(outside)
-            if !path_under(folder, grant.read_root) { return .Reply(outside) }
-        }
-        return .Reply(preview_problem(error, failed))
-    } }
+    let real = node_realpath(path) catch { fault => return .Reply(preview_failed(fault)) }
+    // Also before the kind: a link to a folder elsewhere must not tell that the folder exists.
     if !path_under(real, grant.read_root) { return .Reply(outside) }
-    let fd = ocfiles.open_canonical(real) catch { error => return .Reply(preview_problem(error, failed)) }
+    let info = node_stat(real) catch { fault => return .Reply(preview_failed(fault)) }
+    if !(std.sys.stat_meta(info).kind is .File) { return .Reply(problem(400, "Specified path is not a file")) }
+    let fd = ocfiles.open_canonical(real) catch { error => {
+        let kind = preview_kind(real)
+        return .Reply(file_unopened(error, real, kind, if kind == "text/html" { preview_headers() } else { "${preview_headers()}Accept-Ranges: bytes\r\n" }, failed))
+    } }
     let size = std.sys.stat_meta(fd.fstat() ?? { std.os.close_quiet(move fd); return .Reply(problem(500, failed)) }).len
     if size > PREVIEW_BYTES {
         std.os.close_quiet(move fd)
@@ -233,19 +172,12 @@ priv fn file_preview_read(req: http.Request, meta: http.RequestMeta, config: Acc
         defer std.os.close_quiet(move fd)
         let bytes = ocfiles.read_descriptor(fd, PREVIEW_BYTES) catch {
             std.os.Errno { .. } => return .Reply(problem(500, failed)),
-            error => return .Reply(preview_problem(error, failed)),
+            _ => return .Reply(problem(500, failed)),
         }
         return .Reply(http.Response { status: 200, content_type: content_type(kind), headers: preview_headers(), body: .Bytes(file_preview_page(bytes)) })
     }
-    let headers = "${preview_headers()}Accept-Ranges: bytes\r\n"
-    match file_send(move fd, content_type(kind), headers, size, (req.header("range") ?? "").trim(), meta, pages) {
-        .Reply(answer) => {
-            // A refused span still answers under the page's sandbox.
-            if answer.status == 416 { answer.headers.push(headers) }
-            http.Outcome.Reply(move answer)
-        }
-        other => move other,
-    }
+    let headers = "X-Oc-No-Etag: 1\r\n${preview_headers()}Accept-Ranges: bytes\r\n"
+    file_send(move fd, content_type(kind), headers, size, (req.header("range") ?? "").trim(), req.method() == http.Method.Head, meta, pages)
 }
 
 // Where `<name ...>` ends. The name must end there too: `<header>` is no `<head>`.

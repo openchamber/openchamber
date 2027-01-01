@@ -1,0 +1,39 @@
+namespace ocext
+
+priv fn json(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+test "what an extension asks for and what still covers it" {
+    let guest = json(r#"{"id":"a","capabilities":["files","prompt"],"actions":[{"payload":["messages"]}],"origins":["https://b.io","https://a.io"],
+        "service":{"runtime":"host","entry":"s.mjs","provides":["opencode"],"permissions":{"exec":["git"]}},"integration":{"token":{"apiOrigin":"https://x.io"}}}"#)
+    assert requested(guest) == ["prompt", "files", "conversation", "service", "network", "origins", "opencode"]
+    let scope = grant_scope(guest)
+    assert scope.encode() == r#"{"origins":["https://a.io","https://b.io"],"apiOrigin":"https://x.io","service":{"exec":["git"],"sockets":[]}}"#
+    assert effective_grants(requested(guest), scope, scope) == requested(guest)
+    let wider = grant_scope(assign(guest, "origins", string_list(["https://a.io", "https://b.io", "https://c.io"])))
+    assert !effective_grants(["origins"], scope, wider).contains("origins")
+    assert effective_grants(["service", "network", "prompt"], .Null, scope) == ["prompt"]
+    let armed = assign(guest, "service", json(r#"{"permissions":{"exec":["git","sh"]}}"#))
+    assert effective_grants(["service"], scope, grant_scope(armed)).is_empty()
+}
+
+test "public row hides the package folder and the storage of an unapproved extension" {
+    let guest = json(r#"{"id":"a","name":"A","icon":"puzzle","packageRoot":"/secret","source":"path","path":"/p","enabled":true,"capabilities":["prompt"],"capabilityGrants":[],"storageId":"x"}"#)
+    assert public_guest(guest).encode() == r#"{"id":"a","name":"A","icon":"puzzle","source":"path","path":"/p","enabled":true,"capabilities":{"requested":["prompt"],"granted":[]}}"#
+    assert has(public_guest(assign(guest, "capabilityGrants", string_list(["prompt"]))), "storageId")
+}
+
+test "addresses inside a page" {
+    let html = r#"<script type="module" src="./a.js?x=1"></script><LINK rel=x href='b.css'><img src="https://x.io/a.png"><scripts src="no.js"></scripts>"#
+    assert script_hrefs(html) == ["./a.js?x=1"]
+    assert asset_hrefs(html) == ["./a.js?x=1", "b.css"]
+    assert with_tokens(html, "a b").contains("./a.js?x=1&oc_url_token=a%20b\"") && with_tokens(html, "t").contains("'b.css?oc_url_token=t'")
+    assert page_file("ui/index.html", "../lib/./a.js?v#h") == .Some("lib/a.js")
+    assert page_file("index.html", "../a.js").is_none()
+}
+
+test "link patterns" {
+    let path = text(url_pattern("/a.b/{segments+}/-/{id}", "number") ?? .Null, "path")
+    assert path == r"^/a\.b/[^/]{1,256}(?:/[^/]{1,256}){0,19}/-/(\d{1,16})(?:/|$)"
+    assert url_pattern("/?id={id}", "short-code").is_some()
+    assert url_pattern("/a/{id}/{id}", "number").is_none() && url_pattern("/a", "number").is_none() && url_pattern("/{id}?x={id}", "number").is_none()
+}

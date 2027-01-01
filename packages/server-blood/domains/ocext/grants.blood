@@ -1,0 +1,198 @@
+namespace ocext
+
+pub fn provides(guest: std.json.Value, role: str) -> bool { strings(field(field(guest, "service"), "provides")).contains(role) }
+
+priv fn filled_list(guest: std.json.Value, key: str) -> bool { field(guest, key).is_array() && field(guest, key).len() > 0 }
+
+priv fn declared(guest: std.json.Value, key: str) -> bool { occonfig.truthy(field(guest, key)) }
+
+// What the extension asks the user for, in the fixed order of the capabilities.
+pub fn requested(guest: std.json.Value) -> Vec<str> {
+    let asked = strings(field(guest, "capabilities"))
+    for action in items(field(guest, "actions")) { if strings(field(action, "payload")).contains("messages") { asked.push("conversation") } }
+    if declared(guest, "service") { asked.push("service") }
+    if provides(guest, "opencode") { asked.push("opencode") }
+    if declared(guest, "integration") { asked.push("network") }
+    for key in ["filesystem", "origins", "urlSchemes", "inlineWidgets"] { if filled_list(guest, key) { asked.push(key.clone()) } }
+    if filled_list(guest, "waits") { asked.push("wake") }
+    let control = field(guest, "sessionControl")
+    if is_true(field(guest, "sessionEvents"), "content") || is_true(control, "content") { asked.push("transcript") }
+    if control.is_object() { asked.push("sessionControl") }
+    if occonfig.truthy(field(control, "answers")) { asked.push("sessionAnswers") }
+    for key in ["instructions", "skills", "opencodePlugin", "links", "marks", "providerAccounts"] { if declared(guest, key) { asked.push(key.clone()) } }
+    let out: Vec<str> = []
+    for name in CAPABILITIES.split(" ") { if asked.contains(name) { out.push(name.clone()) } }
+    out
+}
+
+pub fn granted(guest: std.json.Value) -> Vec<str> { strings(field(guest, "capabilityGrants")) }
+
+pub fn approved(guest: std.json.Value) -> bool {
+    let have = granted(guest)
+    for name in requested(guest) { if !have.contains(name) { return false } }
+    true
+}
+
+pub fn enabled(guest: std.json.Value) -> bool { field(guest, "enabled").as_bool() != .Some(false) }
+
+pub struct Api { pub origin: str, pub account: std.json.Value = .Null, pub authorization: str }
+
+pub fn integration_api(integration: std.json.Value) -> Option<Api> {
+    let oauth = field(integration, "oauth")
+    if oauth.is_object() { return .Some(Api { origin: text(oauth, "apiOrigin"), account: field(oauth, "account"), authorization: "bearer" }) }
+    let token = field(integration, "token")
+    if token.is_object() {
+        let scheme = text(token, "scheme")
+        return .Some(Api { origin: text(token, "apiOrigin"), account: field(token, "account"),
+            authorization: if scheme == "bearer" || scheme == "basic" { scheme } else { "header" } })
+    }
+    if text(field(integration, "host"), "provider") == "linear" { return .Some(Api { origin: "https://api.linear.app", authorization: "bearer" }) }
+    .None
+}
+
+priv fn instances_scope(v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("kind", .Str(if text(v, "kind") == "fixed" { "fixed" } else { "user" }))
+    if text(v, "kind") == "fixed" { out.push("origin", field(v, "origin")) }
+    out.finish()
+}
+
+priv fn oauth_scope(v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push("authorizeUrl", field(v, "authorizeUrl"))
+    out.push("tokenUrl", field(v, "tokenUrl"))
+    out.finish()
+}
+
+priv fn sorted(v: std.json.Value) -> std.json.Value { string_list(sorted_unique(strings(v))) }
+
+pub fn one(key: str, value: std.json.Value) -> std.json.Value { assign(empty(), key, value) }
+
+// What exactly the user approves. A later version that asks for something else is asked about again.
+pub fn grant_scope(guest: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for key in ["filesystem", "origins", "urlSchemes"] { if filled_list(guest, key) { out.push(key, sorted(field(guest, key))) } }
+    let integration = field(guest, "integration")
+    if integration.is_object() {
+        if integration_api(integration) is .Some(api) { if !api.origin.is_empty() { out.push("apiOrigin", .Str(api.origin.clone())) } }
+        if field(integration, "oauth").is_object() { out.push("oauth", oauth_scope(field(integration, "oauth"))) }
+    }
+    if field(guest, "service").is_object() { out.push("service", service_grant(guest)) }
+    let links = field(guest, "links")
+    if links.is_object() {
+        let urls = field(links, "urls")
+        let row = std.json.object()
+        row.push("action", field(links, "action"))
+        row.push("keys", sorted(field(field(links, "identifier"), "keys")))
+        row.push("origin", field(urls, "origin"))
+        row.push("identifier", field(urls, "identifier"))
+        row.push("urls", sorted(field(urls, "item")))
+        out.push("links", row.finish())
+    }
+    if filled_list(guest, "inlineWidgets") {
+        let rows: Vec<std.json.Value> = []
+        for widget in items(field(guest, "inlineWidgets")) {
+            let urls = field(field(widget, "triggers"), "urls")
+            let row = std.json.object()
+            row.push("name", field(widget, "name"))
+            row.push("args", field(widget, "args"))
+            row.push("origin", field(urls, "origin"))
+            row.push("identifier", field(urls, "identifier"))
+            row.push("urls", sorted(field(urls, "item")))
+            row.push("content", .Bool(has(widget, "content")))
+            rows.push(row.finish())
+        }
+        rows.sort_by() { a, b => if js_before(text(a, "name"), text(b, "name")) { std.Ordering.Less } else { std.Ordering.Greater } }
+        out.push("inlineWidgets", list(rows))
+    }
+    if filled_list(guest, "waits") {
+        let ids: Vec<str> = []
+        for wait in items(field(guest, "waits")) { ids.push(text(wait, "id")) }
+        out.push("wake", string_list(sorted_unique(ids)))
+    }
+    out.finish()
+}
+
+priv fn service_grant(guest: std.json.Value) -> std.json.Value {
+    let service = field(guest, "service")
+    let permissions = field(service, "permissions")
+    let part = std.json.object()
+    part.push("exec", sorted(field(permissions, "exec")))
+    let sockets: Vec<str> = []
+    for binding in items(field(permissions, "sockets")) { sockets.push(text(binding, "id")) }
+    part.push("sockets", string_list(sorted_unique(sockets)))
+    let forge = field(guest, "sourceControl")
+    if provides(guest, "source-control") && forge.is_object() {
+        let row = std.json.object()
+        row.push("defaultInstances", sorted(field(field(forge, "instances"), "defaultInstances")))
+        row.push("custom", field(field(forge, "instances"), "custom"))
+        part.push("sourceControl", row.finish())
+    }
+    let events = field(guest, "sessionEvents")
+    if events.is_object() {
+        let row = std.json.object()
+        row.push("events", sorted(field(events, "events")))
+        row.push("content", .Bool(is_true(events, "content")))
+        part.push("sessionEvents", row.finish())
+    }
+    let notices = field(guest, "notifications")
+    if provides(guest, "notifications") && notices.is_object() { part.push("notifications", instances_scope(field(notices, "instances"))) }
+    let tracker = field(guest, "tracker")
+    if provides(guest, "tracker") && tracker.is_object() {
+        let row = std.json.object()
+        row.push("instances", instances_scope(field(tracker, "instances")))
+        let oauth = field(field(tracker, "auth"), "oauth")
+        row.push("oauth", if oauth.is_object() { oauth_scope(oauth) } else { .Null })
+        row.push("urls", sorted(field(field(tracker, "urls"), "item")))
+        part.push("tracker", row.finish())
+    }
+    let quota = field(guest, "quota")
+    if provides(guest, "quota") && quota.is_object() { part.push("quota", one("providers", sorted(field(quota, "providers")))) }
+    if occonfig.truthy(field(service, "keepRunning")) { part.push("keepRunning", .Bool(true)) }
+    if field(service, "schedule").is_array() {
+        let rows: Vec<str> = []
+        for entry in items(field(service, "schedule")) { rows.push(occonfig.js_trim("${text(entry, "id")} ${text(entry, "cron")} ${text(entry, "timezone")}")) }
+        part.push("schedule", string_list(sorted_unique(rows)))
+    }
+    if declared(guest, "mentions") { part.push("mentions", .Bool(true)) }
+    if field(guest, "sessionControl").is_object() { part.push("sessionControl", one("content", .Bool(is_true(field(guest, "sessionControl"), "content")))) }
+    part.finish()
+}
+
+priv fn same_part(a: std.json.Value, b: std.json.Value, key: str) -> bool { occonfig.same(field(a, key), field(b, key)) }
+
+pub fn same_credential_target(stored: std.json.Value, current: std.json.Value) -> bool {
+    !text(stored, "apiOrigin").is_empty() && text(stored, "apiOrigin") == text(current, "apiOrigin") && same_part(stored, current, "oauth")
+}
+
+// The grants that still cover what this version asks for.
+pub fn effective_grants(given: Vec<str>, stored: std.json.Value, current: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in given { if covers(name, stored, current) { out.push(name.clone()) } }
+    out
+}
+
+priv fn covers(name: str, stored: std.json.Value, current: std.json.Value) -> bool {
+    let a = field(stored, "service")
+    let b = field(current, "service")
+    match name {
+        "transcript" => (is_true(field(a, "sessionEvents"), "content") || is_true(field(a, "sessionControl"), "content")) &&
+            same_part(a, b, "sessionEvents") && same_part(a, b, "sessionControl"),
+        "sessionControl" => field(a, "sessionControl").is_object() && same_part(a, b, "sessionControl"),
+        "links" => field(stored, "links").is_object() && field(current, "links").is_object() && same_part(stored, current, "links"),
+        "inlineWidgets" | "filesystem" | "origins" | "urlSchemes" | "wake" => {
+            let now = field(current, name)
+            field(stored, name).is_array() && occonfig.same(field(stored, name), if now.is_array() { now } else { list([]) })
+        },
+        "network" => same_credential_target(stored, current),
+        "service" => same_service(a, b),
+        _ => true,
+    }
+}
+
+priv fn same_service(a: std.json.Value, b: std.json.Value) -> bool {
+    if !a.is_object() { return false }
+    for key in ["exec", "sockets", "schedule"] { if strings(field(a, key)) != strings(field(b, key)) { return false } }
+    for key in ["sourceControl", "sessionEvents", "notifications", "tracker", "quota", "sessionControl"] { if !same_part(a, b, key) { return false } }
+    is_true(a, "keepRunning") == is_true(b, "keepRunning") && is_true(a, "mentions") == is_true(b, "mentions")
+}
