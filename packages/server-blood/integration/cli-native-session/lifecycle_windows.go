@@ -1002,8 +1002,14 @@ func startDirectory() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if strings.EqualFold(dir, os.Getenv("USERPROFILE")) {
-			dir = filepath.Join(dir, ".local", "share", "openchamber", "chats")
+		home := os.Getenv("USERPROFILE")
+		root := filepath.VolumeName(dir) + string(os.PathSeparator)
+		if strings.EqualFold(dir, home) || strings.EqualFold(dir, root) {
+			base := home
+			if base == "" {
+				base = dir
+			}
+			dir = filepath.Join(base, ".local", "share", "openchamber", "chats")
 			if err = os.MkdirAll(dir, 0700); err != nil {
 				return "", err
 			}

@@ -32,7 +32,7 @@ test "a cut, altered or refused voice download leaves nothing behind" {
         // Another folder reached through a link is never written.
         std.sys.Fs.make_dir_all("$base/other/elsewhere")?
         std.os.symlink("$base/other", "$base/linked")?
-        assert voice_install("$base/linked", voice_test_tree(), { _done, _total => {} }) == "The models folder is not available"
+        assert voice_install("$base/linked", voice_test_tree(), { _done, _total => {} }).starts_with("The models folder is not available: open of linked failed (")
         assert !voice_clear("$base/linked", "elsewhere")
         assert std.sys.Fs.exists("$base/other/elsewhere")?
     }
