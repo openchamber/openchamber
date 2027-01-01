@@ -50,6 +50,16 @@ OpenCode uses the modification times of `package.json` and `index.js` to
 detect local plugin changes. Rewriting either file can reload the plugin
 and every plugin after it. The running plugin watches `runtime-bridge.json`
 for the new connection, so only changed or missing plugin files need a write.
+The managed plugins follow the same rule on a refresh, for example after an
+extension update: `plugin-files.ts` writes only the files whose content changed.
+When the package or a saved secret of an extension with an active plugin changed,
+the last managed plugin's `index.js` is touched as well. A replaced secret leaves
+the same marker in the config, so nothing else would tell OpenCode. An update from Git puts a new folder at the
+same path, OpenCode watches each plugin file once and does not see later updates
+there, and it checks every plugin again only after an event on a file it still
+watches. Writing or touching `opencode.managed.json` without a change does not.
+A secret that could not be read when its plugin was set up, for example from a
+locked keychain, is therefore not read again by an unrelated refresh.
 
 ### Why the external plugin's bridge file is written before the skills are collected
 
@@ -396,7 +406,7 @@ OpenCode 2 loads the user config, then `OPENCODE_CONFIG`, then project `opencode
 - `packages/web/server/lib/opencode/upgrade-capability.js`: authoritative upgrade ownership policy for the active OpenCode runtime. Bundled, external, and unresolved runtimes fail closed; only managed non-bundled runtimes delegate upgrades to OpenCode.
 - `packages/web/server/lib/agent-tool/runtime.js`: managed OpenCode custom-tool materialization, environment injection, same-machine authentication (loopback, or the bound address for a concrete bind), and fixed CLI action dispatch.
 - `packages/web/server/lib/opencode/managed-plugin-config.js`: the `OPENCODE_CONFIG_CONTENT` merge used only on the fallback path, when the user's own environment owns `OPENCODE_CONFIG`; it appends managed plugin directories, plugin-switch policies and permission rules.
-- `packages/web/server/lib/opencode/managed-config-file.js`: the managed OpenCode config layer — materializes the enabled OpenChamber plugins (agent tools, the limit failover reporter from `../limit-failover/` while a fallback model or an account switch is set, the permission hook from `../permission-auto-accept/hook.ts`, always, and the session title prompt, always), writes the plugin-switch denials into `policies`, and publishes them in a file OpenCode watches. When the user's own environment sets `OPENCODE_CONFIG` there is no such file and the lists travel in `OPENCODE_CONFIG_CONTENT`, fixed until OpenCode restarts; a refresh still rewrites the plugins, because OpenCode watches a local plugin's own files and reloads it, so a tool switch applies without a restart there too.
+- `packages/web/server/lib/opencode/managed-config-file.js`: the managed OpenCode config layer — materializes the enabled OpenChamber plugins (agent tools, the limit failover reporter from `../limit-failover/` while a fallback model or an account switch is set, the permission hook from `../permission-auto-accept/hook.ts`, always, and the session title prompt, always), writes the plugin-switch denials into `policies`, and publishes them in a file OpenCode watches. When the user's own environment sets `OPENCODE_CONFIG` there is no such file and the lists travel in `OPENCODE_CONFIG_CONTENT`, fixed until OpenCode restarts; a refresh still writes the plugin files whose content changed, because OpenCode watches a local plugin's own files and reloads it, so a tool switch applies without a restart there too.
 - `packages/web/server/lib/opencode/plugin-switches.js`: OpenChamber's own record of the plugins switched off in its UI, stored under `<data-dir>/plugin-switches.json` and applied only to the managed OpenCode child.
 - `packages/web/server/lib/opencode/session-title-plugin.ts`: the plugin that gives OpenCode's hidden `title` agent OpenChamber's title style and names a session started with attached context alone from that context. See "Session title prompt" below.
 - `packages/web/server/lib/opencode/directory-canonicalization.ts`: the session-directory canonicalizer for the write paths (proxy create/move bodies, control-tool creates, worktree moves, workflow agent starts), active only while OpenCode shares this filesystem, and the proxy's `directory=` read rewrite. See "Why session-directory writes resolve and reads keep their spelling" above.
@@ -1930,7 +1940,7 @@ under a running child.
   extensions' plugin folders among them, into `OPENCODE_CONFIG_CONTENT`
   instead, which is fixed until OpenCode restarts: an extension change needs an
   OpenCode restart to take effect there. A managed-tool toggle does not, since
-  a refresh still rewrites the plugin files OpenCode watches, one write at a
+  a refresh still writes the changed plugin files OpenCode watches, one write at a
   time with the start's own. The extension
   card then says so and offers "Add to global config" (`guests/DOCUMENTATION.md`),
   which writes the folder into the user's global `opencode.json(c)` through

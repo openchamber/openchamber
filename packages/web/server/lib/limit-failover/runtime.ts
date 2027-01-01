@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { classifyLimitFailure, LIMIT_ERROR_TYPES, reportSchema, parseModelSetting } from './policy.js';
 import type { FailoverModel, LimitReport } from './policy.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
+import { writeChangedPluginFiles } from '../opencode/plugin-files.js';
 
 export type LimitFailoverAnnouncement = {
   kind: 'account';
@@ -361,10 +362,7 @@ export const createLimitFailoverRuntime = ({
 
   const materializePlugin = async (targetDir = instanceDir) => {
     const directory = path.join(targetDir, 'limit-failover', PLUGIN_ID);
-    await fsPromises.mkdir(directory, { recursive: true });
-    await fsPromises.writeFile(path.join(directory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-    await fsPromises.writeFile(path.join(directory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
-    return directory;
+    return writeChangedPluginFiles(fsPromises, directory, { 'package.json': PLUGIN_PACKAGE_JSON, 'index.js': PLUGIN_SOURCE });
   };
 
   const isExhausted = (credentialID: string, at: number) => {

@@ -58,6 +58,7 @@ import { keepResponseAlive } from './keep-alive.js';
 import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-tool.js';
 import { ACTIONS_PARAMETER_PROPERTIES, ACTIONS_TOOL_DESCRIPTION } from './actions-tool.js';
 import { MEMORY_ONLY_PARAMETER_NAMES, MEMORY_PARAMETER_NAMES, MEMORY_PARAMETER_OVERRIDES } from './memory-parameters.js';
+import { writeChangedPluginFiles } from '../opencode/plugin-files.js';
 import { acceptInput } from './accepted-input.js';
 import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError, type ParameterSchema } from './action-parameters.js';
 import { POOL_CALL_NAMES_HELPER, POOL_CALL_NAMES_HOOK, readAgentCall } from './pool-call-names.js';
@@ -105,7 +106,7 @@ export interface PluginOptions {
 
 export interface AgentToolDependencies {
   crypto: Pick<typeof import('node:crypto'), 'randomBytes' | 'timingSafeEqual'>;
-  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'writeFile'>;
+  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'readFile' | 'writeFile'>;
   path: Pick<typeof import('node:path'), 'join'>;
   instanceDir: string;
   env?: NodeJS.ProcessEnv;
@@ -713,10 +714,8 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
       throw new Error('At least one OpenChamber managed tool must be enabled to inject the plugin');
     }
     const directory = path.join(targetDir, 'agent-tool', PLUGIN_ID);
-    await fsPromises.mkdir(directory, { recursive: true });
-    await fsPromises.writeFile(path.join(directory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-    await fsPromises.writeFile(path.join(directory, 'index.js'), createPluginSource({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare: includeRender && includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow }), { mode: 0o600 });
-    return directory;
+    const source = createPluginSource({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare: includeRender && includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow });
+    return writeChangedPluginFiles(fsPromises, directory, { 'package.json': PLUGIN_PACKAGE_JSON, 'index.js': source });
   };
 
   const createChildEnv = () => {

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createManagedConfigRuntime, MANAGED_CONFIG_FILE_NAME } from './managed-config-file.js';
 import { createThemeRuntime } from '../appearance/theme-runtime.js';
+import { createGuestAgentContext } from '../guests/agent-context.js';
 
 const temporaryDirectories = [];
 
@@ -146,6 +147,95 @@ describe('managed OpenCode config file', () => {
     await fs.writeFile(target, 'stale');
     await runtime.refreshManagedConfigFile();
     expect(await fs.readFile(target, 'utf8')).toBe(skill);
+  });
+
+  it('rewrites no generated plugin file on a refresh that changes nothing, and repairs one that was edited or deleted', async () => {
+    const { dataDir, runtime } = await createHarness({ settings: {} });
+    await runtime.buildManagedChildEnv();
+    const generated = (await fs.readdir(dataDir, { recursive: true, withFileTypes: true }))
+      .filter((entry) => entry.isFile() && ['package.json', 'index.js'].includes(entry.name))
+      .map((entry) => path.join(entry.parentPath, entry.name));
+    for (const name of ['permission-hook', 'session-title', 'agent-shell-env', 'shell-description']) {
+      expect(generated.some((file) => path.relative(dataDir, file).startsWith(name))).toBe(true);
+    }
+    const configFile = path.join(dataDir, MANAGED_CONFIG_FILE_NAME);
+    for (const file of [...generated, configFile]) await fs.utimes(file, 1, 1);
+
+    await runtime.refreshManagedConfigFile();
+    for (const file of generated) expect([file, (await fs.stat(file)).mtimeMs]).toEqual([file, 1000]);
+    expect((await fs.stat(configFile)).mtimeMs).toBeGreaterThan(1000);
+
+    for (const file of generated) {
+      const content = await fs.readFile(file, 'utf8');
+      await fs.writeFile(file, 'stale');
+      await runtime.refreshManagedConfigFile();
+      expect(await fs.readFile(file, 'utf8')).toBe(content);
+      await fs.rm(file);
+      await runtime.refreshManagedConfigFile();
+      expect(await fs.readFile(file, 'utf8')).toBe(content);
+    }
+  });
+
+  it('touches only the last managed plugin after the package of a loaded extension changed', async () => {
+    const installed = new Map([['desk', 1]]);
+    const { dataDir, runtime } = await createHarness({
+      listExtensionPlugins: async (revisions) => {
+        for (const [id, revision] of installed) revisions.set(id, revision);
+        return [...installed.keys()].map((id) => `/pkg/${id}/plugin`);
+      },
+    });
+    await runtime.buildManagedChildEnv();
+    const touchedByRefresh = async () => {
+      const entries = (await fs.readdir(dataDir, { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry.isFile() && ['package.json', 'index.js'].includes(entry.name))
+        .map((entry) => path.join(entry.parentPath, entry.name));
+      for (const file of entries) await fs.utimes(file, 1, 1);
+      await runtime.refreshManagedConfigFile();
+      const times = await Promise.all(entries.map(async (file) => [path.relative(dataDir, file), (await fs.stat(file)).mtimeMs]));
+      return times.filter(([, time]) => time !== 1000).map(([file]) => file);
+    };
+
+    expect(await touchedByRefresh()).toEqual([]);
+    installed.set('desk', 2);
+    expect(await touchedByRefresh()).toEqual([path.join('shell-description', 'openchamber-shell-description', 'index.js')]);
+    expect(await touchedByRefresh()).toEqual([]);
+    installed.set('other', 7);
+    expect(await touchedByRefresh()).toEqual([]);
+  });
+
+  it.each([
+    ['a pause', {}],
+    ['a failed listing', {}],
+    ['a pause with a user-owned config', { OPENCODE_CONFIG: '/user.json' }],
+    ['a failed listing with a user-owned config', { OPENCODE_CONFIG: '/user.json' }],
+  ])('still touches the last managed plugin for an extension updated during %s', async (reason, env) => {
+    const packageRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-desk-'));
+    temporaryDirectories.push(packageRoot);
+    await fs.mkdir(path.join(packageRoot, 'plugin'));
+    await fs.writeFile(path.join(packageRoot, 'plugin', 'index.js'), 'export default {}');
+    const guest = { id: 'desk', packageRoot, opencodePlugin: 'plugin', capabilityGrants: ['opencodePlugin'], revision: 0 };
+    let failed = false;
+    const context = createGuestAgentContext({
+      listGuests: async () => {
+        if (failed) throw new Error('catalog unavailable');
+        return [guest];
+      },
+    });
+    const { runtime, descriptionDirectory } = await createHarness({ env, listExtensionPlugins: context.pluginEntries });
+    await runtime.buildManagedChildEnv();
+    const watched = path.join(descriptionDirectory, 'index.js');
+    await fs.utimes(watched, 1, 1);
+
+    if (reason.startsWith('a pause')) guest.enabled = false;
+    else failed = true;
+    await runtime.refreshManagedConfigFile();
+    expect((await fs.stat(watched)).mtimeMs).toBe(1000);
+
+    guest.revision++;
+    guest.enabled = true;
+    failed = false;
+    await runtime.refreshManagedConfigFile();
+    expect((await fs.stat(watched)).mtimeMs).toBeGreaterThan(1000);
   });
 
   it.each([

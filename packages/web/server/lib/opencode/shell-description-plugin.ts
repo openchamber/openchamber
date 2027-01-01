@@ -1,5 +1,6 @@
 import { MODEL_REQUEST_HOOKS } from './model-request-hooks.js';
 import { FREE_ZEN_MODEL_HELPER } from './session-title-plugin.js';
+import { writeChangedPluginFiles } from './plugin-files.js';
 
 const PLUGIN_ID = 'openchamber-shell-description';
 
@@ -65,14 +66,10 @@ export const SHELL_DESCRIPTION_PLUGIN = {
 } as const;
 
 export const materializeShellDescriptionPlugin = async ({ fsPromises, path, instanceDir }: {
-  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'writeFile'>;
+  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'readFile' | 'writeFile'>;
   path: Pick<typeof import('node:path'), 'join'>;
   instanceDir: string;
 }) => {
   const pluginDirectory = path.join(instanceDir, ...SHELL_DESCRIPTION_PLUGIN.directory);
-  await fsPromises.mkdir(pluginDirectory, { recursive: true });
-  for (const [name, content] of Object.entries(SHELL_DESCRIPTION_PLUGIN.files)) {
-    await fsPromises.writeFile(path.join(pluginDirectory, name), content, { mode: 0o600 });
-  }
-  return pluginDirectory;
+  return writeChangedPluginFiles(fsPromises, pluginDirectory, SHELL_DESCRIPTION_PLUGIN.files);
 };

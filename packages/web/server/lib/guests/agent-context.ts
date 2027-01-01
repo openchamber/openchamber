@@ -116,7 +116,7 @@ export const createGuestAgentContext = ({ listGuests, persistPath, instructions,
     return directories;
   });
 
-  const pluginEntries = () => readContributions<ManagedPluginEntry>(async (guests) => {
+  const pluginEntries = (revisions?: Map<string, string>) => readContributions<ManagedPluginEntry>(async (guests) => {
     const dataDir = optionsPath ? path.dirname(optionsPath) : null;
     const writeBindings = async (bindings: PluginSecretBinding[]): Promise<boolean> => {
       if (!dataDir) return bindings.length === 0;
@@ -159,6 +159,7 @@ export const createGuestAgentContext = ({ listGuests, persistPath, instructions,
           { markers: {}, binding: null },
         );
       rememberGuestPluginSecretKeys(directory, Object.keys(secretOptions.markers));
+      revisions?.set(guest.id, JSON.stringify([guest.revision ?? 0, secretOptions.binding?.fields]));
       if (secretOptions.binding) bindings.push(secretOptions.binding);
       pendingEntries.push({
         directory,

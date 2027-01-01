@@ -947,6 +947,36 @@ describe('OpenCode plugin options persistence, managed config hot-reload, and ro
     expect(entry.options).toEqual({ endpoint: 'https://default.example.com', maxRetries: 3, verbose: false, tone: 'concise' });
   });
 
+  it('reports a new revision only when a stored secret is replaced, though its config entry stays the same', async () => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'oc-plugin-opts-revision-')));
+    roots.push(root);
+    const vault = createFakeVault();
+    const packageRoot = path.join(root, 'teapot');
+    await writePluginPackage(packageRoot);
+    const app = express();
+    registerGuestRoutes(app, { openchamberDataDir: root, resolveGitBinaryForSpawn: () => 'git', pluginSecretVault: vault });
+    await request(app).post('/api/guests').send({ path: packageRoot }).expect(201);
+    await request(app).put('/api/guests/teapot/capabilities').send({ granted: ['opencodePlugin'] }).expect(200);
+    const save = (apiKey) => request(app).put('/api/guests/teapot/opencode-plugin/options').send({ options: { apiKey } }).expect(200);
+    const agentContext = createGuestAgentContext({
+      persistPath: extensionsPersistPath(root),
+      instructions: { forDirectory: async () => [] },
+      pluginSecretVault: vault,
+    });
+    const list = async () => {
+      const revisions = new Map();
+      const entries = await agentContext.pluginEntries(revisions);
+      return { entries, revision: revisions.get('teapot') };
+    };
+    await save('secret-one');
+    const first = await list();
+    expect(await list()).toEqual(first);
+    await save('secret-two');
+    const second = await list();
+    expect(second.entries).toEqual(first.entries);
+    expect(second.revision).not.toBe(first.revision);
+  });
+
   it('answers a service with non-secret projection, maps vault failures, detaches unset, and keeps secrets on replace', async () => {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'oc-plugin-opts-service-')));
     roots.push(root);
