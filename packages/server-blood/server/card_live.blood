@@ -5,7 +5,11 @@ namespace server
 priv struct CardAccount { auth: str, oauth: bool = false }
 
 // Until when a GitHub host asked to be left alone, in milliseconds.
-priv struct CardPauses { hosts: Map<str,u64> = Map.new() }
+priv struct CardPauses {
+    hosts: Map<str,u64> = Map.new()
+    // What the service said to the last read it refused, for whoever asked for just that one.
+    refused: Option<ServiceStop> = .None
+}
 
 priv fn card_account(config: Access, batch: octracked.Batch) -> Option<CardAccount>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
@@ -38,9 +42,11 @@ priv fn card_live(config: Access, batch: octracked.Batch, mut pauses: CardPauses
 priv const CARD_PULL: str = "\n  number\n  title\n  state\n  isDraft\n  mergeable\n  mergeStateStatus\n  isInMergeQueue\n  mergeQueueEntry { state position }\n  autoMergeRequest { enabledAt mergeMethod }\n  headRefOid\n  headRefName\n  headRepository { nameWithOwner }\n  baseRefName\n  comments { totalCount }\n  reviews { totalCount }\n  commits(last: 1) {\n    nodes {\n      commit {\n        statusCheckRollup {\n          contexts(first: 100) {\n            nodes {\n              __typename\n              ... on CheckRun {\n                databaseId\n                name\n                status\n                conclusion\n                startedAt\n                checkSuite { app { databaseId } }\n              }\n              ... on StatusContext {\n                context\n                state\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n"
 priv const CARD_REMOVAL: str = "\n  timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {\n    nodes { ... on RemovedFromMergeQueueEvent { id createdAt reason } }\n  }\n"
 
+priv const CARD_ACTIVITY: str = "\n  recentComments: comments(last: 10) { nodes { createdAt author { __typename login } } }\n  recentReviews: reviews(last: 10) { nodes { submittedAt author { __typename login } } }\n"
+
 priv struct CardAsked { kind: str, item: octracked.Thread }
 
-priv fn card_question(part: Vec<CardAsked>, removals: bool) -> str {
+priv fn card_question(part: Vec<CardAsked>, removals: bool, details: bool) -> str {
     let declared: Vec<str> = []
     let chosen: Vec<str> = []
     let values = std.json.object()
@@ -62,7 +68,7 @@ priv fn card_question(part: Vec<CardAsked>, removals: bool) -> str {
         chosen.push("a$i: repository(owner: $$o$i, name: $$n$i) { $field }")
     }
     let parts: Vec<str> = []
-    if kinds.contains("pull") { parts.push("fragment PrSummary on PullRequest {$CARD_PULL}") }
+    if kinds.contains("pull") { parts.push("fragment PrSummary on PullRequest {$CARD_PULL${if details { CARD_ACTIVITY } else { "" }}}") }
     if kinds.contains("issue") { parts.push("fragment IssueSummary on Issue {\n  number\n  title\n  state\n  stateReason\n}") }
     if kinds.contains("discussion") { parts.push("fragment DiscussionSummary on Discussion {\n  number\n  title\n  closed\n  stateReason\n  isAnswered\n}") }
     let query = "query(${std.text.join(declared,", ")}) {\n${std.text.join(chosen,"\n")}\n}\n${std.text.join(parts,"\n")}"
@@ -81,16 +87,22 @@ priv fn card_pause(mut pauses: CardPauses, host: str, res: http.ClientResponse) 
     if until > (pauses.hosts.lookup(host) ?? 0) { pauses.hosts.insert(host.clone(),until) }
 }
 
-priv fn card_told(host: str, account: CardAccount, part: Vec<CardAsked>, removals: bool, mut pauses: CardPauses) -> CardAnswer
+priv fn card_told(host: str, account: CardAccount, part: Vec<CardAsked>, removals: bool, details: bool, mut pauses: CardPauses) -> CardAnswer
     needs { std.sys.Clock, http.Client } {
     let url = if host == "github.com" || !ocforge.hub_cloud(host).is_empty() { "https://api.$host/graphql" } else { "https://$host/api/graphql" }
-    let question = card_question(part,removals)
+    let question = card_question(part,removals,details)
     let ask = http.ClientRequest.post(url).with_bytes_body(std.bytes.of_str(question))
     ask = ask.with_header("Content-Type","application/json; charset=utf-8") ?? return .Away
     ask = ask.with_header("Authorization",account.auth) ?? return .Away
     ask = ask.with_header("User-Agent",ocforge.HUB_AGENT) ?? return .Away
     ask = ask.with_header("Accept","application/vnd.github.v3+json") ?? return .Away
-    let res = card_ask(move ask) ?? return .Away
+    let res = http.Client.execute(ask.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout { total_ms: 30000, connect_ms: 10000, headers_ms: 30000 })) catch {
+        http.ClientError.Request { kind, .. } => {
+            if (try std.url.parse(url)) is .Ok(at) { pauses.refused = .Some(ServiceStop { status: 500, message: discover_reason(kind,at) }) }
+            return .Away
+        },
+        http.ClientError.Response { .. } => { pauses.refused = .Some(ServiceStop { status: 500, message: "other side closed" }); return .Away },
+    }
     if res.status == 401 { return .Gone }
     let doc = std.json.Value.parse_bytes(res.body) ?? .Null
     let limited = res.status == 429 || (res.status == 403 && (res.header("x-ratelimit-remaining") == .Some("0") ||
@@ -108,7 +120,10 @@ priv fn card_told(host: str, account: CardAccount, part: Vec<CardAsked>, removal
     if res.status == 200 && data.is_object() { return .Data { doc: data, errors } }
     let asks = false
     for row in part { if row.item.queue_removal { asks = true } }
-    if removals && asks && (rejected || res.status == 502 || res.status == 504) { return card_told(host,account,part,false,mut pauses) }
+    if removals && asks && (rejected || res.status == 502 || res.status == 504) { return card_told(host,account,part,false,details,mut pauses) }
+    if res.status < 200 || res.status >= 300 {
+        pauses.refused = .Some(ServiceStop { status: res.status, message: ocforge.hub_answer_says(std.text.from_utf8_lossy(res.body),res.header("content-type") ?? "") })
+    }
     .Away
 }
 
@@ -125,7 +140,7 @@ priv fn card_hub(batch: octracked.Batch, account: CardAccount, mut pauses: CardP
     while at < asked.len() {
         let part = asked.slice(at,std.num.min(at + 25,asked.len()))
         at += 25
-        match card_told(host,account,part,true,mut pauses) {
+        match card_told(host,account,part,true,batch.details,mut pauses) {
             .Gone => return .Disconnected,
             .Away => return .Unavailable(.None),
             .Data { doc, errors } => {
@@ -135,7 +150,9 @@ priv fn card_hub(batch: octracked.Batch, account: CardAccount, mut pauses: CardP
                     match part[i].kind {
                         "issue" => if card_hub_issue(t,repo.get("issue") ?? .Null) is .Some(row) { out.issues.push(row) },
                         "discussion" => if card_hub_discussion(t,repo.get("discussion") ?? .Null) is .Some(row) { out.discussions.push(row) },
-                        _ => if card_hub_pull(t,repo.get("pullRequest") ?? .Null,repo.get("queueRemoval") ?? .Null,"a$i",errors) is .Some(row) { out.pulls.push(row) },
+                        _ => if card_hub_pull(t,repo.get("pullRequest") ?? .Null,repo.get("queueRemoval") ?? .Null,"a$i",errors) is .Some(row) {
+                            out.pulls.push(if batch.details { card_hub_details(repo.get("pullRequest") ?? .Null,row) } else { row })
+                        },
                     }
                 }
             },
@@ -181,9 +198,28 @@ priv fn card_hub_discussion(t: octracked.Thread, raw: std.json.Value) -> Option<
     .Some(out.finish())
 }
 
+priv fn card_more(summary: std.json.Value, failed: Vec<std.json.Value>, activity: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if summary is .Object { keys, values } { for i in 0..keys.len() { out.push(keys.get(i).clone(),values.get(i).clone()) } }
+    out.push("failedChecks",octasks.list(failed))
+    out.push("recentActivity",activity)
+    out.finish()
+}
+
+priv fn card_hub_details(raw: std.json.Value, summary: std.json.Value) -> std.json.Value {
+    let failed: Vec<std.json.Value> = []
+    if field_text(summary,"state") == "open" {
+        let commits = (raw.get("commits") ?? .Null).get("nodes") ?? .Null
+        let rollup = ((commits.at(0) ?? .Null).get("commit") ?? .Null).get("statusCheckRollup") ?? .Null
+        let _ = card_hub_checks((rollup.get("contexts") ?? .Null).get("nodes") ?? .Null,mut failed)
+    }
+    card_more(summary,failed,card_github_activity(raw))
+}
+
 // None for a run or status GitHub would never send.
-priv fn card_hub_checks(nodes: std.json.Value) -> Option<std.json.Value> {
+priv fn card_hub_checks(nodes: std.json.Value, mut names: Vec<std.json.Value>) -> Option<std.json.Value> {
     let c = CardCounts {}
+    let statuses: Vec<std.json.Value> = []
     let runs = Map.new<str,std.json.Value>()
     for i in 0..nodes.len() {
         let row = nodes.at(i) ?? return .None
@@ -191,7 +227,7 @@ priv fn card_hub_checks(nodes: std.json.Value) -> Option<std.json.Value> {
             if !(row.get("context") ?? .Null).is_str() || !(row.get("state") ?? .Null).is_str() { return .None }
             match field_text(row,"state") {
                 "SUCCESS" => { c.passed += 1 },
-                "ERROR" | "FAILURE" => { c.failed += 1 },
+                "ERROR" | "FAILURE" => { c.failed += 1; statuses.push(row.get("context") ?? .Null) },
                 "PENDING" => { c.pending += 1; c.running += 1 },
                 _ => {},
             }
@@ -221,9 +257,14 @@ priv fn card_hub_checks(nodes: std.json.Value) -> Option<std.json.Value> {
             _ if status == "QUEUED" => { c.pending += 1; c.queued += 1 },
             "" => { c.pending += 1 },
             "SUCCESS" | "NEUTRAL" | "SKIPPED" => { c.passed += 1 },
-            _ => { c.failed += 1 },
+            _ => {
+                c.failed += 1
+                let name = row.get("name") ?? .Null
+                if !names.contains(name) { names.push(name) }
+            },
         }
     }
+    for name in statuses { if !names.contains(name) { names.push(name.clone()) } }
     .Some(card_counts(c,true))
 }
 
@@ -242,7 +283,8 @@ priv fn card_hub_pull(t: octracked.Thread, raw: std.json.Value, removal: std.jso
         if !found.is_array() { return .None }
         found
     }
-    let checks = card_hub_checks(nodes)?
+    let unused: Vec<std.json.Value> = []
+    let checks = card_hub_checks(nodes,mut unused)?
     out.push("state",.Str(state.clone()))
     out.push("draft",draft)
     out.push("title",raw.get("title") ?? .Null)
@@ -359,13 +401,38 @@ priv fn card_forge(batch: octracked.Batch, account: CardAccount) -> octracked.Re
                 }
             }
             out.pulls.push(match batch.provider {
-                "gitlab" => card_lab_pull(t,raw,field_text(extra,"path_with_namespace")),
+                "gitlab" => {
+                    let row = card_lab_pull(t,raw,field_text(extra,"path_with_namespace"))
+                    if batch.details { card_lab_details(batch,account,full,t.number,raw,row) } else { row }
+                },
                 "gerrit" => card_gerrit_pull(t,raw),
                 _ => card_tea_pull(t,raw,extra),
             })
         }
     }
     .Ok(move out)
+}
+
+// A denied read of jobs or notes leaves the rest of the answer standing.
+priv fn card_lab_details(batch: octracked.Batch, account: CardAccount, full: str, number: u64, raw: std.json.Value, summary: std.json.Value) -> std.json.Value needs { http.Client } {
+    let failed: Vec<std.json.Value> = []
+    let pipeline = raw.get("head_pipeline") ?? .Null
+    if field_text(raw,"state") == "opened" && field_text(pipeline,"status") == "failed" && card_number(pipeline,"id") is .Some(id) {
+        let target = if card_number(pipeline,"project_id") is .Some(pid) { "$pid" } else { card_part(full) }
+        if card_forge_get(batch,account,"/api/v4/projects/$target/pipelines/$id/jobs?scope=failed&per_page=100") is .Ok(jobs) {
+            for job in octasks.rows(jobs) { if !field_text(job,"name").is_empty() { failed.push(.Str(field_text(job,"name"))) } }
+        }
+    }
+    let activity: Vec<std.json.Value> = []
+    if card_forge_get(batch,account,"/api/v4/projects/${card_part(full)}/merge_requests/$number/notes?sort=desc&order_by=created_at&per_page=30") is .Ok(notes) {
+        for note in octasks.rows(notes) {
+            let author = field_text(note.get("author") ?? .Null,"username")
+            let at = field_text(note,"created_at")
+            if (note.get("system") ?? .Null) == .Bool(true) || author.is_empty() || at.is_empty() { continue }
+            if activity.len() < 10 { activity.push(card_activity(author,at)) }
+        }
+    }
+    card_more(summary,failed,octasks.list(activity))
 }
 
 priv fn card_forge_start(t: octracked.Thread, number: u64, title: str) -> std.json.ObjectBuilder {

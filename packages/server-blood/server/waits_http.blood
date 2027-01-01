@@ -151,44 +151,28 @@ priv fn waits_plan(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 
 priv fn waits_source(row: std.json.Value) -> str { field_text(row, "source") }
 
-// Waits on pull requests, which their own watcher keeps.
-priv fn waits_pulls(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, strict: bool = false)
-    -> Vec<std.json.Value>
-    needs { PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative } fails { ServiceStop } {
-    if project.is_empty() { return [] }
-    let list = call.clone()
-    list.action = "wait.list"
-    list.input = octasks.fields([])
-    let reply = local_agent_wait(config, project, list, pages, queue)
-    let doc = std.json.Value.parse(reply.json) ?? .Null
-    // Nobody is told that everything stopped while waits nobody could read go on.
-    if reply.status != 200 { if strict { fail waits_refused(reply.status, field_text(doc, "error")) }; return [] }
-    let waiting: Vec<std.json.Value> = []
-    for row in octasks.rows(queue_value(doc, "waiting")) { if waits_source(row) == "pr" { waiting.push(row.clone()) } }
-    waiting
-}
-
-priv fn waits_pull(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, action: str, input: std.json.Value) -> std.json.Value
-    needs { PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative } fails { ServiceStop } {
-    if project.is_empty() { fail waits_refused(503, "Waiting on a pull request is not available on this server") }
-    let next = call.clone()
-    next.action = action.clone()
-    next.input = input.clone()
-    let reply = local_agent_wait(config, project, next, pages, queue)
-    let doc = std.json.Value.parse(reply.json) ?? .Null
-    if reply.status != 200 { fail waits_refused(reply.status, field_text(doc, "error")) }
-    doc
+// The address in an order to wait on a pull request.
+priv fn waits_pull_url(input: std.json.Value) -> std.json.Value fails { ServiceStop } {
+    let args = queue_value(input, "args")
+    if args is .Str(text) { args = std.json.Value.parse(text) ?? .Null }
+    if args is .Object { keys, .. } {
+        for i in 0..keys.len() { if keys[i] != "url" { fail waits_refused(400, "Unknown argument ${std.json.encode(keys[i])}; a pull request wait takes url") } }
+        if !queue_value(args, "url").is_null() { return queue_value(args, "url") }
+    }
+    queue_value(input, "url")
 }
 
 priv fn waits_ids(rows: Vec<std.json.Value>) -> Vec<str> { let out: Vec<str> = []; for row in rows { out.push(field_text(row, "waitId")) }; out }
 
-priv fn waits_end(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str, input: std.json.Value) -> std.json.Value
-    needs { std.sys.Stdio, PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative } fails { ServiceStop } {
+priv fn waits_end(config: Access, call: occaller.Call, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, input: std.json.Value) -> std.json.Value
+    needs { std.sys.Stdio, PullReader, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } fails { ServiceStop } {
     let id = octasks.text(input, "waitId")
     if id.is_empty() { id = octasks.text(input, "url") }
     waits_need(call.session, "wait.stop")?
     waits_load(config, queue)?
-    let pulls = waits_pulls(config, call, pages, queue, project, id.is_empty())?
+    let here = !space_here(config)
+    if here { pulls_load(config, queue)? }
+    let pulls = if here { pulls_waiting(queue, call.session) } else { [] }
     if id.is_empty() && !octasks.yes(input, "all") {
         let ids = waits_ids(waits_of(queue, call.session))
         for other in waits_ids(pulls) { ids.push(other.clone()) }
@@ -196,10 +180,9 @@ priv fn waits_end(config: Access, call: occaller.Call, pages: std.sync.Shared<st
         if ids.is_empty() { return octasks.fields([("waiting", octasks.list([])), ("stopped", .from_u64(0))]) }
         id = ids[0].clone()
     }
-    if !id.is_empty() && !id.starts_with("wait_") {
-        let done = waits_pull(config, call, pages, queue, project, "wait.stop", octasks.fields([("waitId", .Str(id))]))?
-        let left: Vec<std.json.Value> = []
-        for row in octasks.rows(queue_value(done, "waiting")) { if waits_source(row) == "pr" { left.push(row.clone()) } }
+    if here && !id.is_empty() && !id.starts_with("wait_") {
+        if !pulls_stop(config, queue, call.session, .Some(id.clone()))? { fail waits_refused(404, "This session has no wait $id; wait.list names its waits") }
+        let left = pulls_waiting(queue, call.session)
         for row in waits_of(queue, call.session) { left.push(row.clone()) }
         return octasks.fields([("waiting", octasks.list(left)), ("stopped", .from_u64(1))])
     }
@@ -208,21 +191,22 @@ priv fn waits_end(config: Access, call: occaller.Call, pages: std.sync.Shared<st
         for row in left { pulls.push(row.clone()) }
         return octasks.fields([("waiting", octasks.list(pulls)), ("stopped", .from_u64(stopped))])
     }
-    if !pulls.is_empty() {
-        let _ = waits_pull(config, call, pages, queue, project, "wait.stop", octasks.fields([("all", .Bool(true))])) catch {
+    if here {
+        let _ = pulls_stop(config, queue, call.session, .None) catch {
             ServiceStop { message, .. } => fail waits_refused(500, "Stopped $stopped timer and extension waits, but the pull request waits go on: $message")
         }
     }
     octasks.fields([("waiting", octasks.list(left)), ("stopped", .from_u64(pulls.len() + stopped))])
 }
 
-priv fn waits_act(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str) -> std.json.Value
-    needs { std.sys.Net, std.sys.Process, std.sys.Stdio, PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative, occrypt.Crypto } fails { ServiceStop } {
+priv fn waits_act(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { std.sys.Net, std.sys.Process, std.sys.Stdio, PullReader, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, FetchNative, occrypt.Crypto } fails { ServiceStop } {
     if call.session.is_empty() { fail waits_refused(400, "${call.action} must be called from a session") }
     if call.action == "wait.list" {
         waits_need(call.session, "wait.list")?
         waits_load(config, queue)?
-        let waiting = waits_pulls(config, call, pages, queue, project)?
+        if !space_here(config) { pulls_load(config, queue)? }
+        let waiting = if space_here(config) { [] } else { pulls_waiting(queue, call.session) }
         let sources: Vec<std.json.Value> = []
         if !space_here(config) { sources = ocwait.own_sources(waits_version(config, queue)) }
         let guests = provide { ExtHost(config, pages, config.extensions.env) } { waits_guests(config, pages) }
@@ -230,17 +214,15 @@ priv fn waits_act(config: Access, call: occaller.Call, pages: std.sync.Shared<st
         for row in waits_of(queue, call.session) { waiting.push(row.clone()) }
         return octasks.fields([("sources", octasks.list(sources)), ("waiting", octasks.list(waiting))])
     }
-    if call.action == "wait.stop" { return waits_end(config, call, pages, queue, project, call.input)? }
+    if call.action == "wait.stop" { return waits_end(config, call, queue, call.input)? }
     let folder = field_text(queue_value(service_session(config, call.session)?, "location"), "directory")
     if folder.is_empty() { folder = config.root.clone() }
     let input = call.input.clone()
     let replaced = octasks.text(input, "waitId")
     let source = queue_value(input, "source")
     let args = queue_value(input, "args")
-    let started = if octasks.trim(source.as_str() ?? "") == "pr" {
-        let plain: Vec<(str, std.json.Value)> = []
-        if input is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != "waitId" { plain.push((keys[i].clone(), values[i].clone())) } } }
-        waits_pull(config, call, pages, queue, project, "wait.start", octasks.fields(plain))?
+    let started = if octasks.trim(source.as_str() ?? "") == "pr" && !space_here(config) {
+        pulls_start(config, queue, call.session, folder, waits_pull_url(input)?)?
     } else if args.is_object() && args.get_view("when").is_some() && (source.is_null() || source == .Str("alarm")) {
         waits_start(config, pages, queue, call.session, folder, "alarm", ocwait.alarm_described(args))?
     } else { waits_start(config, pages, queue, call.session, folder, source.as_str() ?? "", args)? }
@@ -248,15 +230,15 @@ priv fn waits_act(config: Access, call: occaller.Call, pages: std.sync.Shared<st
     let created = field_text(queue_value(started, "waiting"), "waitId")
     if created.is_empty() { created = field_text(queue_value(started, "watching"), "url") }
     if !created.is_empty() && (replaced == created || replaced.starts_with("$created/")) { return started }
-    let _ = waits_end(config, call, pages, queue, project, octasks.fields([("waitId", .Str(replaced))])) catch {
+    let _ = waits_end(config, call, queue, octasks.fields([("waitId", .Str(replaced))])) catch {
         ServiceStop { status, message, .. } => { if status != 404 { fail waits_refused(status, message) }; .Null }
     }
     started
 }
 
-priv fn waits_tool(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str) -> ocdispatch.Reply
-    needs { occrypt.Crypto, std.sys.Net, std.sys.Process, std.sys.Stdio, PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative } {
-    let done = try waits_act(config, call, pages, queue, project)
+priv fn waits_tool(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> ocdispatch.Reply
+    needs { occrypt.Crypto, std.sys.Net, std.sys.Process, std.sys.Stdio, PullReader, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, FetchNative } {
+    let done = try waits_act(config, call, pages, queue)
     match done {
         .Ok(body) => ocdispatch.Reply { status: 200, json: body.encode() },
         .Err(why) => dispatch_failure(why.status, why.message),

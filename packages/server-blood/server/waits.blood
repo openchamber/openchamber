@@ -514,7 +514,7 @@ priv fn waits_tick(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 }
 
 priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { occapabilities.Idna, std.sys.Process, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occrypt.Crypto, FetchNative, std.sys.Net } {
+    needs { PullReader, ocrepo.Native, occapabilities.Idna, std.sys.Process, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occrypt.Crypto, FetchNative, std.sys.Net } {
     loop {
         let _ = ready.recv() ?? break
         loop {
@@ -524,7 +524,7 @@ priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
             // Others may take what is left meanwhile.
             if !(turn is .Nothing) { let _ = ready.try_send(1) }
             match turn {
-                .Nothing => break,
+                .Nothing => { if !pulls_step(config, pages, queue, ready) { break } },
                 .Load => { let _ = try waits_load(config, queue) },
                 .Check(due) => provide { TimerGate(config, pages), ExtHost(config, pages, config.extensions.env) } { waits_check(config, pages, queue, due) },
                 .Wake(session) => {
@@ -549,7 +549,7 @@ priv fn waits_lane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 priv fn waits_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { std.sys.Net, occrypt.Crypto, FetchNative, occapabilities.Idna, std.sys.Process, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, std.tasks.Tasks } {
+    needs { PullReader, ocrepo.Native, std.sys.Net, occrypt.Crypto, FetchNative, occapabilities.Idna, std.sys.Process, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, std.tasks.Tasks } {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..WAITS_LANES { tasks.push_linear(fork { waits_lane(config, pages, queue, ready) }) }

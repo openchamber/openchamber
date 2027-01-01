@@ -54,19 +54,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
         if meta.route_id != 404 && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
         let remote_wait = node_wait(req) && request_folder(req).starts_with("/nodes/")
         if node_wait(req) && !remote_wait && paired_wait_ended(req,config,pages) { return .Reply(problem(401,"Authentication required")) }
-        let result = if pull_watch_route(meta.route_id) && !remote_wait {
-            if meta.cancelled { return .Abort }
-            let fence = move_writer_enter(config,req)
-            if move_writer_denied(fence) is .Some(answer) { return .Reply(answer) }
-            defer move_writer_leave(fence)
-            let scoped = match chat_scope_now(req,config,pages) {
-                .Ok(value) => value,
-                // Watches live in this server, so they end while OpenCode is silent too.
-                .Err(answer) => if pull_watch_route(meta.route_id) && answer.status == 503 { config.clone() } else { return .Reply(answer) },
-            }
-            desktop_refresh(mut scoped,pages)
-            http.Outcome.Reply(pull_watch_http(req,meta,config,pages))
-        } else { http.WorkerHandler.handle(meta, mut req, body) }
+        let result = http.WorkerHandler.handle(meta, mut req, body)
         // The change stands even when the client left before its answer.
         if result is .Reply(reply) { request_notices(req, config, pages, reply) }
         if meta.route_id != 404 && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
@@ -277,6 +265,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         if hook_route(meta.route_id) {
             provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(hooks_http(mut req, config, home, pages, queue, scm_env)) }
         }
+        if pull_watch_route(meta.route_id) { return .Reply(pulls_request(req, config, queue)) }
         if task_route(meta.route_id) {
             provide { LiveTrees(config, home, scm_env.clone(), meta, pages, repo) } { return .Reply(task_request(req, meta, config, pages, queue)) }
         }

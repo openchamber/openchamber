@@ -105,7 +105,7 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
             scoped.lead_private = true
             scoped.watch_owner = call.session.clone()
             scoped.session_work_root = config.automation_root.clone()
-            return provide { LivePullForge } { call_reply(dispatch_finish(call, waits_tool(scoped, call, pages, queue, timer_project(scoped) ?? ""))) }
+            return provide { LivePullReader } { call_reply(dispatch_finish(call, waits_tool(scoped, call, pages, queue))) }
         }
         let fence = field_text(body, "poolFence")
         call_reply(if call.action.starts_with("workflow.") { dispatch_finish(call, runs_tool(scoped, call, queue)) }

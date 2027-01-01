@@ -22,8 +22,6 @@ priv struct TriggerEvent {
     args: std.json.Value
     error: str = ""
     folder: str = ""
-    // A pull request whose watch should begin.
-    listen: bool = false
     // When its wait is started again, on the clock that never jumps.
     at: u64 = 0
 }
@@ -270,7 +268,7 @@ priv fn trigger_arm(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 
 // The wait behind an event trigger.
 priv fn trigger_listen(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, owner: str)
-    needs { occrypt.Crypto, std.sys.Net, FetchNative, std.sys.Process, occapabilities.Idna, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
+    needs { PullReader, occrypt.Crypto, std.sys.Net, FetchNative, std.sys.Process, occapabilities.Idna, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
     let found: Option<TriggerEvent> = queue.with_mutex { mut q =>
         let i = q.triggers.place(key) ?? return .None
         for event in q.triggers.armed[i].events { if event.owner == owner { return .Some(event.clone()) } }
@@ -279,7 +277,8 @@ priv fn trigger_listen(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
     let .Some(event) = found else { return }
     if !triggers_can(queue) { return }
     if event.source == "pr" {
-        queue.with_mutex { mut q => if q.triggers.place(key) is .Some(i) { for e in mut q.triggers.armed[i].events { if e.owner == owner { e.listen = true } } } }
+        let began = try { if !pulls_owners(config, queue)?.contains(owner) { let _ = pulls_start(config, queue, owner, event.folder, octasks.get(event.args, "url"))? } }
+        trigger_heard(queue, key, owner, if began is .Err(stop) { stop.message.clone() } else { "" })
         return
     }
     let entry = (trigger_get(config, key) catch { ServiceStop { .. } => .None }) ?? return
@@ -291,6 +290,19 @@ priv fn trigger_listen(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
     }
     let why = if started is .Err(stop) { stop.message.clone() } else { "" }
     trigger_heard(queue, key, owner, why)
+}
+
+// What the panel shows, and when a watch that could not start is tried again.
+priv fn trigger_heard(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, owner: str, why: str) needs { std.sys.Clock } {
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        let i = q.triggers.place(key) ?? return
+        for n in 0..q.triggers.armed[i].events.len() {
+            if q.triggers.armed[i].events[n].owner != owner { continue }
+            q.triggers.armed[i].events[n].error = why.clone()
+            if !why.is_empty() { q.triggers.armed[i].events[n].at = clock + TRIGGERS_RETRY }
+        }
+    }
 }
 
 /// The wait of a trigger ended without an event: another one follows.
@@ -642,7 +654,7 @@ priv fn triggers_due(mut q: QueueOwner, wall: u64, clock: u64) -> u64 {
 }
 
 priv fn triggers_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, turn: TriggerTurn)
-    needs { std.sys.Net, occrypt.Crypto, FetchNative, PushDisk, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna, ocorchestrator.Native } {
+    needs { PullReader, std.sys.Net, occrypt.Crypto, FetchNative, PushDisk, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna, ocorchestrator.Native } {
     match turn {
         .Start => {
             let entries = triggers_list(config) catch { ServiceStop { .. } => [] }
@@ -667,6 +679,10 @@ priv fn triggers_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         .Arm(key, resume) => if (trigger_get(config, key) catch { ServiceStop { .. } => .None }) is .Some(entry) { trigger_arm(config, queue, entry, resume); trigger_drain(config, queue, key) },
         .Poll => hooks_poll(config, queue),
         .Event(key, owner) => trigger_listen(config, pages, queue, key, owner),
-        .Stop(owner, _) => if (try waits_stop(config, queue, owner, "", true)) is .Err(stop) { if stop.status != 404 { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } },
+        .Stop(owner, source) => {
+            if source == "pr" || source.is_empty() { if (try pulls_stop(config, queue, owner, .None)) is .Err(stop) { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } }
+            if source == "pr" { return }
+            if (try waits_stop(config, queue, owner, "", true)) is .Err(stop) { if stop.status != 404 { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } }
+        },
     }
 }
