@@ -144,6 +144,35 @@ export const resolveRecordedBaseRef = (recorded: string, options: {
 };
 
 export type BranchComparisonBaseSource = 'chosen' | 'pull-request' | 'created-from' | 'default';
+export type BranchComparisonChainSource = BranchComparisonBaseSource | 'recorded-parent' | 'restacked-parent' | 'nearer-stack-layer';
+
+export interface BranchComparisonChainCandidate {
+  ref: string;
+  source: BranchComparisonChainSource;
+}
+
+const qualifyComparisonCandidate = (candidate: string | null, source: BranchComparisonChainSource, options: Parameters<typeof qualifyBaseRef>[1] & { headBranch: string; allowChosenHeadRemoteCopy?: boolean }): string | null => {
+  const ref = qualifyBaseRef(candidate, options);
+  if (!ref || ref === `refs/heads/${options.headBranch}`) return null;
+  const headRemoteRef = options.primaryRemote ? `${options.primaryRemote}/${options.headBranch}` : null;
+  if (ref === headRemoteRef && (source !== 'chosen' || options.allowChosenHeadRemoteCopy === false)) return null;
+  return ref;
+};
+
+const BRANCH_BASE_CHAIN_ORDER: readonly BranchComparisonChainSource[] = [
+  'chosen',
+  'pull-request',
+  'restacked-parent',
+  'nearer-stack-layer',
+  'recorded-parent',
+  'created-from',
+  'default',
+];
+
+export const branchBaseChainRank = (source: BranchComparisonChainSource): number => {
+  const index = BRANCH_BASE_CHAIN_ORDER.indexOf(source);
+  return index === -1 ? BRANCH_BASE_CHAIN_ORDER.length : index;
+};
 
 export const resolveBranchComparisonBase = (candidates: {
   chosen: string | null;
@@ -157,14 +186,28 @@ export const resolveBranchComparisonBase = (candidates: {
     ['created-from', candidates.createdFrom],
     ['default', candidates.defaultBranch],
   ];
-  const headRef = `refs/heads/${options.headBranch}`;
-  const headRemoteRef = options.primaryRemote ? `${options.primaryRemote}/${options.headBranch}` : null;
-  const allowChosenHeadRemoteCopy = options.allowChosenHeadRemoteCopy !== false;
   for (const [source, candidate] of order) {
-    const ref = qualifyBaseRef(candidate, options);
-    if (!ref || ref === headRef) continue;
-    if (ref === headRemoteRef && (source !== 'chosen' || !allowChosenHeadRemoteCopy)) continue;
-    return { ref, source };
+    const ref = qualifyComparisonCandidate(candidate, source, options);
+    if (ref) return { ref, source };
   }
   return null;
+};
+
+export const resolveBranchComparisonChain = (candidates: {
+  chosen: string | null;
+  pullRequest: string | null;
+  detected: ReadonlyArray<{ base: string; source: 'recorded-parent' | 'restacked-parent' | 'nearer-stack-layer' | 'created-from' }>;
+  defaultBranch: string | null;
+}, options: Parameters<typeof qualifyBaseRef>[1] & { headBranch: string; allowChosenHeadRemoteCopy?: boolean }): BranchComparisonChainCandidate[] => {
+  const chain: BranchComparisonChainCandidate[] = [];
+  const add = (candidate: string | null, source: BranchComparisonChainSource) => {
+    const ref = qualifyComparisonCandidate(candidate, source, options);
+    if (!ref || chain.some((entry) => entry.ref === ref)) return;
+    chain.push({ ref, source });
+  };
+  add(candidates.chosen, 'chosen');
+  add(candidates.pullRequest, 'pull-request');
+  for (const candidate of candidates.detected) add(candidate.base, candidate.source);
+  add(candidates.defaultBranch, 'default');
+  return chain.sort((left, right) => branchBaseChainRank(left.source) - branchBaseChainRank(right.source));
 };

@@ -159,7 +159,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     turnFileCount, turnDiffLoaded, turnDiffSettled, turnDiffError, retryTurnDiff, lastTurnDiffData, lastTurnDiffs,
     stagedFileCount, currentBranch, prComparison, pullRequestContext, selectedPr,
     prChangeRequestTerm, commitComparison, selectedCommitHash, chooseCommit, branches, setBaseOverride, clearBaseOverride,
-    qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, shownBaseMissing, showBranchOption, setComparisonRetryRevision,
+    qualifiedBranchBase, branchBaseSource, branchBaseChain, requestBranchBaseChain, isBranchBaseResolved, shownBaseMissing, showBranchOption, setComparisonRetryRevision,
     commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
     branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, readComparisonPatch, comparisonDiffData, comparisonRangeKey, branchFileCount,
     comparisonPathRevisions, changedFiles, commentScope,
@@ -709,6 +709,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
               currentBranch={currentBranch}
               base={qualifiedBranchBase}
               automatic={branchBaseSource !== 'chosen'}
+              {...{ chain: branchBaseChain, onOpenChain: requestBranchBaseChain, providerId: pullRequestContext?.provider, changeRequestTerm: prChangeRequestTerm }}
               onSelect={(base) => {
                 commentJump.leave();
                 if (effectiveDirectory && currentBranch) setBaseOverride(effectiveDirectory, currentBranch, base);

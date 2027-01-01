@@ -1,4 +1,5 @@
 import * as gitApiHttp from '@openchamber/ui/lib/gitApiHttp';
+import { getBranchBase } from '@openchamber/ui/lib/gitBranchBase';
 import { configureWebAuxiliaryBinding, configureWebTransportBinding, removeWebTransportBinding } from './source-control';
 import { managedSshCredentials } from './managed-ssh';
 import type {
@@ -20,7 +21,7 @@ export const createWebGitAPI = (): GitAPI => ({
   getGitFileDiff: gitApiHttp.getGitFileDiff,
   getGitRangeDiff: gitApiHttp.getGitRangeDiff,
   getGitRangeFiles: gitApiHttp.getGitRangeFiles,
-  getBranchBase: gitApiHttp.getBranchBase,
+  getBranchBase,
   revertGitFile: gitApiHttp.revertGitFile,
   stageGitFile: gitApiHttp.stageGitFile,
   stageGitFiles: gitApiHttp.stageGitFiles,

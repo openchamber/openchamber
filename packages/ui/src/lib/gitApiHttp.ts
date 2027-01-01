@@ -1173,25 +1173,6 @@ export async function getGitRangeFiles(
   return gitRangeFilesSchema.parse(await response.json()).files;
 }
 
-export async function getBranchBase(
-  directory: string,
-  branch: string
-): Promise<import('./api/types').GitBranchBaseResponse> {
-  if (!branch) {
-    throw new Error('branch is required to get branch base');
-  }
-
-  const response = await runtimeFetch(
-    buildUrl(`${API_BASE}/branch-base`, directory, { branch })
-  );
-
-  if (!response.ok) {
-    throw new Error(`Failed to get branch base: ${response.statusText}`);
-  }
-
-  return response.json();
-}
-
 export async function getGitFileDiff(directory: string, options: GetGitFileDiffOptions): Promise<GitFileDiffResponse> {
   const { path, staged, previousPath } = options;
   if (!path) {

@@ -53,7 +53,9 @@ import {
 import { createIntegration, normalizeIntegrateBranch } from './integrate.js';
 import { createIntegrateCheckouts, flagIntegrateCheckouts } from './integrate-checkouts.js';
 import { createIntegratePublisher } from './integrate-publish.js';
-import { BRANCH_CREATION_SOURCE_RE, findRestackedParent, isOwnRemoteCopy } from './branch-restack.js';
+import { isOwnRemoteCopy } from './branch-restack.js';
+import { branchParentKey, createBranchBaseReader, readBranchCreation } from './branch-base.js';
+export type { BranchBaseChainCandidate, BranchBaseChainSource } from './branch-base.js';
 import { createRemoteProvisioning } from './remote-provisioning.js';
 import { contributorProvenanceResult, createWorktreeResume } from './worktree-resume.js';
 import { assertValidBranchName, cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
@@ -3099,26 +3101,6 @@ export function parseBranchCreationSource(reflogText: string) {
   return rebased ? null : source;
 }
 
-function readBranchCreation(reflogText: string) {
-  const lines = String(reflogText || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const rebased = lines.some((line) => /^rebase(?:\s|\()/.test(line));
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const match = lines[index]?.match(BRANCH_CREATION_SOURCE_RE);
-    if (!match) continue;
-    const source = (match[1] ?? '').trim();
-    if (!source || /^HEAD(@|$)/.test(source) || /^[0-9a-f]{7,64}$/i.test(source)) {
-      return { source: null, rebased };
-    }
-    return { source, rebased };
-  }
-  return { source: null, rebased };
-}
-
-const branchParentKey = (branch: string) => `branch.${branch}.gh-merge-base`;
-
 async function localBranchNameOf(directory: string, ref: string) {
   const result = await runGitCommand(directory, ['rev-parse', '--symbolic-full-name', ref]);
   const fullName = String(result.stdout || '').trim();
@@ -3130,112 +3112,16 @@ async function recordBranchParent(directory: string, branch: string, parent: str
   await runGitCommand(directory, ['config', branchParentKey(branch), parent]);
 }
 
-async function findNearerStackLayer(git: SimpleGit, repoRoot: string, branchName: string, lowerRef: string) {
-  const lowerCommit = await git
-    .raw(['rev-parse', '--verify', '--quiet', `${lowerRef}^{commit}`])
-    .then((value) => String(value || '').trim())
-    .catch(() => '');
-  if (!lowerCommit) return null;
-  const listed = await git
-    .raw(['for-each-ref', '--format=%(refname)%00%(objectname)', '--merged', `refs/heads/${branchName}`, '--contains', lowerCommit, 'refs/heads/'])
-    .catch(() => '');
-  const candidates = String(listed || '').split('\n').filter(Boolean)
-    .map((line) => {
-      const [ref = '', commit] = line.split('\0');
-      return { name: ref.slice('refs/heads/'.length), commit };
-    })
-    .filter(({ name, commit }) => name !== branchName && commit !== lowerCommit);
-  if (candidates.length === 0) return null;
+const readBranchBase = createBranchBaseReader((cwd, args) => runGitCommand(cwd, args));
 
-  const line = String(await git
-    .raw(['rev-list', '--first-parent', `${lowerCommit}..refs/heads/${branchName}`])
-    .catch(() => '')).split('\n').map((value) => value.trim()).filter(Boolean);
-  let lowerTips: Set<string> | null = null;
-  const isOnLowerParent = async (commit: string) => {
-    lowerTips ??= new Set(String(await git.raw(['reflog', 'show', '--format=%H', lowerRef]).catch(() => ''))
-      .split('\n').map((value) => value.trim()).filter(Boolean));
-    return lowerTips.has(commit) || (await runGitCommand(repoRoot, ['merge-base', '--is-ancestor', commit, lowerCommit])).success;
-  };
-  const isLowerLayer = async (name: string) => {
-    const recorded = await git.raw(['config', '--get', branchParentKey(name)]).then((value) => String(value || '').trim()).catch(() => '');
-    if (recorded) return recorded !== branchName;
-    const entries = String(await git.raw(['reflog', 'show', '--format=%H%x00%gs', name]).catch(() => ''))
-      .split('\n').filter(Boolean).map((entry) => entry.split('\0'));
-    const { source } = readBranchCreation(entries.map(([, subject]) => subject).join('\n'));
-    const fullName = source
-      ? await git.raw(['rev-parse', '--symbolic-full-name', source]).then((value) => String(value || '').trim()).catch(() => '')
-      : '';
-    if (fullName.startsWith('refs/heads/')) return fullName !== `refs/heads/${branchName}`;
-    if (fullName.startsWith('refs/remotes/')) return !(await isOwnRemoteCopy(git, fullName, branchName));
-    const created = entries.at(-1);
-    if (!created || !BRANCH_CREATION_SOURCE_RE.test(created[1] ?? '')) return false;
-    return isOnLowerParent(created[0] ?? '');
-  };
-  for (const commit of line) {
-    const named = candidates.filter((candidate) => candidate.commit === commit);
-    if (named.length === 0) continue;
-    const layers = [];
-    for (const { name } of named) {
-      if (await isLowerLayer(name)) layers.push(name);
-    }
-    if (layers.length > 0) return layers.length === 1 ? layers[0] : null;
-  }
-  return null;
-}
-
-export async function getBranchBase(directory: string, branch: string) {
+export async function getBranchBase(directory: string, branch: string, options: { includeCandidates?: boolean } = {}) {
   const branchName = String(branch || '').trim();
   if (!branchName) {
     throw new Error('branch is required');
   }
 
   const { git, repoRoot } = await createRepositoryGitContext(directory);
-  return readBranchBase(git, repoRoot, branchName);
-}
-
-async function readBranchBase(git: SimpleGit, repoRoot: string, branchName: string) {
-  const recordedParent = await git
-    .raw(['config', '--get', branchParentKey(branchName)])
-    .then((value) => String(value || '').trim())
-    .catch(() => '');
-  if (recordedParent && recordedParent !== branchName) {
-    const remotes = await git.raw(['remote']).then((value) => String(value || '').split('\n').map((name) => name.trim()).filter(Boolean)).catch(() => []);
-    const recordedRefs = [];
-    for (const ref of [`refs/heads/${recordedParent}`, ...remotes.map((remote) => `refs/remotes/${remote}/${recordedParent}`)]) {
-      const resolves = await git
-        .raw(['rev-parse', '--verify', '--quiet', ref])
-        .then((value) => Boolean(String(value || '').trim()))
-        .catch(() => false);
-      if (resolves) recordedRefs.push(ref);
-    }
-    const [recordedRef] = recordedRefs;
-    if (recordedRef) {
-      const restacked = await findRestackedParent(git, branchName, recordedRefs);
-      if (restacked) return { base: restacked };
-      return { base: (await findNearerStackLayer(git, repoRoot, branchName, recordedRef)) ?? recordedParent };
-    }
-  }
-
-  let reflog = '';
-  try {
-    reflog = await git.raw(['reflog', 'show', '--format=%gs', branchName]);
-  } catch {
-    return { base: null };
-  }
-
-  const { source: createdFrom, rebased } = readBranchCreation(reflog);
-  const resolves = createdFrom && createdFrom !== branchName && /^refs\/(heads|remotes)\//.test(await git
-    .raw(['rev-parse', '--symbolic-full-name', createdFrom])
-    .then((value) => String(value || '').trim())
-    .catch(() => ''));
-  const source = resolves && !(await isOwnRemoteCopy(git, createdFrom, branchName)) ? createdFrom : null;
-
-  const restacked = rebased ? await findRestackedParent(git, branchName, source ? [source] : []) : undefined;
-  if (restacked) return { base: restacked };
-  if (!source) return { base: null };
-  const nearer = await findNearerStackLayer(git, repoRoot, branchName, source);
-  if (nearer) return { base: nearer };
-  return { base: restacked === null ? null : source };
+  return readBranchBase(git, repoRoot, branchName, options.includeCandidates === true);
 }
 
 export async function getRangeFiles(directory: string, { base, head, includeWorkingTree = false }: RangeOptions = {}) {

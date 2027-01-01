@@ -8648,6 +8648,34 @@ describe.runIf(canRunGit())('getRangeDiff', () => {
     expect(await getBranchBase(repository, 'loose')).toEqual({ base: 'origin/react' });
   });
 
+  it('returns the full detection chain only when asked and leaves the short reading unchanged', async () => {
+    const { repository } = createRepositoryWithRemote();
+    runGit(repository, ['checkout', '-b', 'layer-one', 'origin/react']);
+    runGit(repository, ['checkout', '-b', 'layer-two', 'layer-one']);
+    runGit(repository, ['config', 'branch.layer-two.gh-merge-base', 'layer-one']);
+    expect(await getBranchBase(repository, 'layer-two')).toEqual({ base: 'layer-one' });
+    expect(await getBranchBase(repository, 'layer-two', { includeCandidates: true })).toEqual({
+      base: 'layer-one',
+      candidates: [{ base: 'layer-one', source: 'recorded-parent' }],
+    });
+
+    const routes = new Map();
+    registerGitRoutes({
+      get: (url, handler) => routes.set(url, handler), post() {}, put() {}, delete() {},
+    });
+    let response;
+    await routes.get('/api/git/branch-base')(
+      { query: { directory: repository, branch: 'layer-two', includeCandidates: 'true' } },
+      { json: (body) => { response = body; }, status: (code) => { throw new Error(`Unexpected status ${code}`); } },
+    );
+    expect(response.candidates.map((candidate) => candidate.base)).toContain('layer-one');
+    await routes.get('/api/git/branch-base')(
+      { query: { directory: repository, branch: 'layer-two' } },
+      { json: (body) => { response = body; }, status: (code) => { throw new Error(`Unexpected status ${code}`); } },
+    );
+    expect(response).toEqual({ base: 'layer-one' });
+  });
+
   it('keeps a recorded parent through a rebase, where the reflog loses it', async () => {
     const { repository } = createRepositoryWithRemote();
     runGit(repository, ['checkout', '-b', 'layer-one', 'origin/react']);

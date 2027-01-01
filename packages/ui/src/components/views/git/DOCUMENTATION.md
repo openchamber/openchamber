@@ -23,6 +23,12 @@ operation contracts belong to the runtime APIs and source-control modules.
 - The repository default read from `remote/HEAD` has authority over conventional
   branch-name guesses. It stays separate from the root worktree's current
   branch hint because those inputs answer different questions.
+- The comparison base picker opens with an inferred chain group holding the
+  resolved base candidates in priority order (explicit choice, pull request
+  target, Git-detected parent layers, default branch), each labelled by where
+  it came from, above the ordinary branch list. The chain is fetched on demand
+  when the picker opens; ordinary status refreshes keep the short-circuiting
+  `getBranchBase` result and pay no extra Git cost.
 - Cross-repository pull request generation starts from the upstream default's
   SHA. A bare name can resolve to the local branch and produce an empty range
   such as `main..main`.

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { deriveBaseBranch, hasResolvableBaseBranch, qualifyBaseRef, resolveBranchComparisonBase, resolveRecordedBaseRef } from './baseBranch';
+import { branchBaseChainRank, deriveBaseBranch, hasResolvableBaseBranch, qualifyBaseRef, resolveBranchComparisonBase, resolveBranchComparisonChain, resolveRecordedBaseRef } from './baseBranch';
 
 describe('deriveBaseBranch', () => {
   test('prefers the repository default branch over conventional fallbacks', () => {
@@ -210,6 +210,87 @@ describe('resolveBranchComparisonBase', () => {
       .toEqual({ ref: 'origin/main', source: 'default' });
     expect(resolveBranchComparisonBase({ ...none, createdFrom: 'origin/feature' }, repository)).toBeNull();
     expect(resolveBranchComparisonBase({ ...none, defaultBranch: 'feature' }, repository)).toBeNull();
+  });
+});
+
+describe('resolveBranchComparisonChain', () => {
+  const repository = {
+    localBranches: ['feature', 'parent', 'middle', 'main'],
+    remoteBranches: ['origin/main', 'origin/parent', 'origin/middle', 'origin/feature'],
+    remoteNames: new Set(['origin']),
+    primaryRemote: 'origin',
+    headBranch: 'feature',
+  };
+
+  test('lists every layer in priority order and labels each by its source', () => {
+    expect(resolveBranchComparisonChain({
+      chosen: 'refs/heads/parent',
+      pullRequest: 'middle',
+      detected: [
+        { base: 'origin/parent', source: 'created-from' },
+        { base: 'middle', source: 'restacked-parent' },
+        { base: 'parent', source: 'recorded-parent' },
+      ],
+      defaultBranch: 'main',
+    }, repository)).toEqual([
+      { ref: 'refs/heads/parent', source: 'chosen' },
+      { ref: 'origin/middle', source: 'pull-request' },
+      { ref: 'origin/parent', source: 'created-from' },
+      { ref: 'origin/main', source: 'default' },
+    ]);
+  });
+
+  test('orders layers by priority, keeps a recorded parent above a nearer stack layer', () => {
+    expect(resolveBranchComparisonChain({
+      chosen: null,
+      pullRequest: null,
+      detected: [
+        { base: 'parent', source: 'recorded-parent' },
+        { base: 'middle', source: 'nearer-stack-layer' },
+      ],
+      defaultBranch: 'main',
+    }, repository)).toEqual([
+      { ref: 'origin/middle', source: 'nearer-stack-layer' },
+      { ref: 'origin/parent', source: 'recorded-parent' },
+      { ref: 'origin/main', source: 'default' },
+    ]);
+  });
+
+  test('omits the current branch and its own remote copy, and deduplicates the same ref', () => {
+    expect(resolveBranchComparisonChain({
+      chosen: null,
+      pullRequest: 'feature',
+      detected: [
+        { base: 'origin/parent', source: 'restacked-parent' },
+        { base: 'parent', source: 'recorded-parent' },
+        { base: 'created-from-unknown', source: 'created-from' },
+      ],
+      defaultBranch: 'main',
+    }, repository)).toEqual([
+      { ref: 'origin/parent', source: 'restacked-parent' },
+      { ref: 'origin/main', source: 'default' },
+    ]);
+  });
+
+  test('ranks recorded parent above created-from and default last', () => {
+    expect(resolveBranchComparisonChain({
+      chosen: null,
+      pullRequest: null,
+      detected: [
+        { base: 'main', source: 'created-from' },
+        { base: 'parent', source: 'recorded-parent' },
+      ],
+      defaultBranch: 'main',
+    }, repository)).toEqual([
+      { ref: 'origin/parent', source: 'recorded-parent' },
+      { ref: 'origin/main', source: 'created-from' },
+    ]);
+    expect(branchBaseChainRank('chosen')).toBeLessThan(branchBaseChainRank('pull-request'));
+    expect(branchBaseChainRank('pull-request')).toBeLessThan(branchBaseChainRank('restacked-parent'));
+    expect(branchBaseChainRank('restacked-parent')).toBeLessThan(branchBaseChainRank('nearer-stack-layer'));
+    expect(branchBaseChainRank('nearer-stack-layer')).toBeLessThan(branchBaseChainRank('recorded-parent'));
+    expect(branchBaseChainRank('recorded-parent')).toBeLessThan(branchBaseChainRank('created-from'));
+    expect(branchBaseChainRank('created-from')).toBeLessThan(branchBaseChainRank('default'));
   });
 });
 

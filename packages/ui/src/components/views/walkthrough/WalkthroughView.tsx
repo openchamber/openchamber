@@ -192,7 +192,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
     () => new Set(binding.read?.repository.remotes.map((remote) => remote.name) ?? []),
     [binding.read],
   );
-  const { base: comparisonBase, source: comparisonBaseSource, resolved: comparisonBaseResolved, revision: branchRevision } =
+  const { base: comparisonBase, source: comparisonBaseSource, chain: branchBaseChain, requestChain: requestBranchBaseChain, resolved: comparisonBaseResolved, revision: branchRevision } =
     useBranchComparisonBase(directory || null, currentBranch, visible, {
       branches, remoteNames, primaryRemote: binding.contexts[0]?.primaryRemote, readContext: binding.contexts[0] ?? null,
     });
@@ -438,6 +438,10 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
               currentBranch={currentBranch}
               base={comparisonBase}
               automatic={comparisonBaseSource !== 'chosen'}
+              chain={branchBaseChain}
+              onOpenChain={requestBranchBaseChain}
+              providerId={readContext?.provider}
+              changeRequestTerm={changeRequestTerm}
               onSelect={(base) => {
                 if (directory && currentBranch) setBaseOverride(directory, currentBranch, base);
               }}
