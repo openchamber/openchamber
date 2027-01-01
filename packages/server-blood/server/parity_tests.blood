@@ -72,7 +72,6 @@ priv fn parity_mark(want: str, got: std.json.Value) -> bool needs { std.sys.Cloc
     let .Some(text) = got.as_str() else { return false }
     if want == "<now iso>" { return text.len() > 19 && text.byte(4) == '-' && text.ends_with("Z") }
     if want == "<secret>" { return text.len() >= 32 }
-    if want == "<host>" { return text == ((provide { std.sys.Host } { std.sys.Env.hostname() }) ?? "") }
     if want == "<server>" { return text.starts_with("http://") || text.starts_with("https://") }
     if want == "<challenge>" || want == "<signature>" || want == "<passkey user>" { return text.len() >= 16 }
     if want == "<requestId>" || want == "<id>" { return text.len() >= 8 }
@@ -393,9 +392,11 @@ test "parity signin" {
             std.sys.Fs.write("$keep.args",std.sys.Fs.read("/proc/self/cmdline")?)?
         }
         let play = ParityPlay {}
+        // The old answers name the machine they came from, and ours name this one.
+        let machine = std.sys.Env.hostname() ?? ""
         for line in std.sys.Fs.read_text("parity/cases/signin.jsonl")?.lines() {
             if line.is_empty() { continue }
-            let value = std.json.Value.parse(line)?
+            let value = std.json.Value.parse(line.replace("\"<host>\"","\"$machine\""))?
             if value.is_array() { play.cases.push(value); continue }
             play.base = parity_field(value,"base")
             if parity_field(value,"version").as_str() is .Some(found) { play.version = found.clone() }
