@@ -130,7 +130,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         terminal_routes(mut b)?
         b.add_with_plan(http.Method.Get, "/api/dev-servers", 831, .Worker { max_bytes: .Some(0) })?
         b.add(http.Method.Get, "/api/dev-tunnel", 832)?
-        if ext_open(config) { b.add(http.Method.Get, "/api/guests/{id}/surface/ws", EXT_SURFACE)? }
+        if ext_open(config) { b.add(http.Method.Get, "/api/guests/{id}/surface/ws", 2698)? }
         b.add(http.Method.Post, "/api/dictation/models/parakeet-uk-v3-int8/download", 444)?
         b.add(http.Method.Delete, "/api/dictation/models/parakeet-uk-v3-int8", 446)?
         b.add_with_plan(http.Method.Post, "/api/dictation/models/{id}/download", 2600, .Worker { max_bytes: .Some(1024) })?
