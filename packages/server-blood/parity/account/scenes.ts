@@ -192,10 +192,10 @@ const signin: Chain = {
     await settle();
     await play.drained(play.a);
     play.service.remove(first);
-    await play.until('noticed', play.a, '/status', (body) => body.accounts?.length === 1 && body.machine?.instanceId, 20);
+    await play.until('noticed', play.a, '/status', (body) => body.accounts?.length === 1 && body.machine?.relay === 'claimed', 20);
     await settle();
     await play.ask('keys', play.a, 'GET', '/keys');
-    await play.told('after', play.a);
+    await play.told('after', play.a, /^openchamber:account/, true);
     store(play, 'after', play.a);
     play.passed('after');
   },
@@ -333,6 +333,7 @@ const keys: Chain = {
     play.service.remove(wrong.id);
   },
   'an invitation': async (play) => {
+    await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length === 0, 20);
     await play.ask('open', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
     await play.drained(play.a);
     await play.ask('open again', play.a, 'POST', `${ACCOUNT}/keys/invitation`);
@@ -405,6 +406,35 @@ const keys: Chain = {
     play.files('signed out', play.b, 'account-sync');
     await play.told('after', play.b, /account-keys/);
   },
+  'another computer asks to join': async (play) => {
+    await play.signIn(play.b);
+    await play.keysAre(play.b, 'needs-enrolment');
+    const waits = async () => {
+      const shown = await play.until('', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 20);
+      return mine(shown.body)?.pendingEnrolments[0]?.id as string;
+    };
+    await play.ask('numbers seen before it asks', play.b, 'POST', `${ACCOUNT}/keys/enrol/match-seen`);
+    await play.ask('a bad kind', play.b, 'POST', `${ACCOUNT}/keys/enrol`, { body: { code: 5 } });
+    const first = await play.ask('asks', play.b, 'POST', `${ACCOUNT}/keys/enrol`, { body: {} });
+    play.note('a code', typeof first.body?.code);
+    await play.ask('keys while it waits', play.b, 'GET', '/keys');
+    await waits();
+    await play.ask('takes it back', play.b, 'DELETE', `${ACCOUNT}/keys/enrol`);
+    await play.ask('takes it back twice', play.b, 'DELETE', `${ACCOUNT}/keys/enrol`);
+    await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments.length === 0, 20);
+    await play.ask('asks again', play.b, 'POST', `${ACCOUNT}/keys/enrol`, { body: {} });
+    const id = await waits();
+    await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match`);
+    const number = mine((await play.until('the number there', play.b, '/keys', (body) => Boolean(mine(body)?.enrolment?.match), 20)).body)?.enrolment?.match;
+    await play.ask('numbers seen', play.b, 'POST', `${ACCOUNT}/keys/enrol/match-seen`);
+    await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments[0]?.match?.state === 'choose', 20);
+    await play.ask('the number', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match/confirm`, { body: { code: number ?? '000000' } });
+    await play.keysAre(play.b, 'ready');
+    await play.ask('numbers seen afterwards', play.b, 'POST', `${ACCOUNT}/keys/enrol/match-seen`);
+    store(play, 'after', play.b);
+    await play.send(play.b, 'POST', `${ACCOUNT}/sign-out`);
+    await settle();
+  },
   'the account storage was reset': async (play) => {
     const before = play.service.keysOf('acc_first');
     Object.assign(before, { incarnation: '', generation: 0, heads: [], keyring: '', wraps: new Map(), recovery: { box: '', wrap: '', hash: '' }, revocations: new Set(), enrolments: [], spaces: new Map(), blobs: new Map() });
@@ -415,6 +445,7 @@ const keys: Chain = {
     await play.setUp(play.a);
     await settle();
     await play.ask('a new storage', play.a, 'GET', '/keys');
+    await synced(play, play.a);
     await play.ask('sync', play.a, 'GET', '/sync/status');
     store(play, 'after', play.a);
     await play.told('after', play.a, /account-keys/);
@@ -424,7 +455,11 @@ const keys: Chain = {
 const snippets = (at: Machine) => path.join(at.server.dir, 'home/.config/opencode/snippet');
 const seed = (at: Machine, files: { [name: string]: string }) => { for (const [name, text] of Object.entries(files)) { const file = path.join(at.server.dir, 'home/.config/opencode', name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); } };
 const synced = (play: Play, at: Machine, seconds = 30) => play.until('', at, '/sync/status', (body) => body.configured && body.status.state === 'idle' && Object.values(body.status.namespaces).every((item: any) => item.lastSyncedAt !== null || ['disabled', 'retired', 'needs-choice', 'blocked-by-policy'].includes(item.state)), seconds);
-const board = (play: Play, step: string, at: Machine) => play.ask(step, at, 'GET', '/sync/status');
+// A pass that happens to run at this moment is chance, so the look waits for its end.
+const board = async (play: Play, step: string, at: Machine) => {
+  await play.until('', at, '/sync/status', (body) => !body.configured || body.status.state !== 'syncing' && Object.values(body.status.namespaces).every((item: any) => item.state !== 'syncing'), 20);
+  return play.ask(step, at, 'GET', '/sync/status');
+};
 const held = async (play: Play, step: string, phone: Phone, named = true) => {
   const out: { [name: string]: any } = {};
   for (const name of [...play.service.keysOf('acc_first').spaces.keys()].sort()) out[name] = (await play.core.items(play.service, phone, name)).map((item: any) =>
@@ -665,6 +700,16 @@ const machines: Chain = {
     await play.ask('grant', play.a, 'POST', `${ACCOUNT}/connect-grant`, { body });
     const phone = await client(play, play.a, { label: 'Phone' });
     await play.ask('grant for a phone', play.a, 'POST', `${ACCOUNT}/connect-grant`, { body, who: phone });
+    // A page that signed in with the account, which the stand signs with the key of the server itself.
+    const epoch = play.service.keysOf('acc_first').epoch;
+    for (const [name, claims] of [['the page of the account', {}], ['a page of another account', { accountId: 'acc_second' }], ['an old page', { accessEpoch: epoch - 1 }], ['a removed browser', { browserDeviceId: 'device-invented-9999' }]] as const) {
+      const cookie = play.session(play.a, { accountId: 'acc_first', accessEpoch: epoch, browserDeviceId: other?.deviceId ?? 'x', ...claims });
+      // Blood asks about an unknown browser while it says that it is still looking; the old server kept the page waiting.
+      for (let n = 0; n < 50 && (await play.send(play.a, 'GET', '/status', { who: 'none', headers: { cookie } })).status === 503; n += 1) await Bun.sleep(100);
+      const granted = await play.ask(`grant for ${name}`, play.a, 'POST', `${ACCOUNT}/connect-grant`, { body, who: 'none', headers: { cookie } });
+      if (!Object.keys(claims).length) play.note('what came with it', Object.keys(granted.body ?? {}).sort());
+      if (!Object.keys(claims).length) for (const [what, target] of [['unknown computer', { ...body, instanceId: 'inst_9999' }], ['unknown device', { ...body, machineDeviceId: 'device-invented-9999' }]] as const) await play.ask(`grant to an ${what}`, play.a, 'POST', `${ACCOUNT}/connect-grant`, { body: target, who: 'none', headers: { cookie } });
+    }
     for (const wrong of [{}, { instanceId: 'a b', machineDeviceId: 'x' }, { ...body, machineDeviceId: 'device-invented-9999' }, { ...body, instanceId: 'inst_9999' }]) await play.ask(`grant ${JSON.stringify(Object.keys(wrong))} ${(wrong as any).instanceId === body.instanceId}`, play.a, 'POST', `${ACCOUNT}/connect-grant`, { body: wrong });
     play.passed('grant', (item) => /grant/.test(item.path));
   },
@@ -766,6 +811,42 @@ const kinds: Chain = {
     await play.ask('the plan goes', play.a, 'DELETE', `${CONTEXT}/plans/${plan.body.plan?.id}`);
     for (const name of ['notes', 'plans']) await now(play, name, play.a, play.b);
     await play.ask('after the end', play.b, 'GET', CONTEXT);
+  },
+  'a plan changed on both sides': async (play) => {
+    const made = (await play.send(play.a, 'POST', `${CONTEXT}/plans`, { body: { title: 'Shared', body: 'Top\n\nMiddle\n\nEnd' } })).body.plan?.id as string;
+    const write = (at: Machine, text: string) => play.send(at, 'PUT', `${CONTEXT}/plans/${made}`, { body: { raw: `# Shared\n\n${text}` } });
+    const pause = (on: boolean) => play.send(play.b, 'PUT', '/sync/kinds', { body: { plans: on } });
+    const apart = async (here: string, there: string) => {
+      await pause(false);
+      await write(play.a, here); await write(play.b, there);
+      await now(play, 'plans', play.a);
+      await pause(true);
+      const body = (await play.send(play.b, 'POST', '/sync/now', { body: { namespace: 'plans' } })).body;
+      return body?.status?.namespaces?.plans?.conflicts?.[0]?.key as string ?? 'nothing';
+    };
+    await now(play, 'plans', play.a, play.b);
+    await comes(play, '', play.b, CONTEXT, 'Shared');
+    await apart('Top here\n\nMiddle\n\nEnd', 'Top\n\nMiddle\n\nEnd there');
+    await now(play, 'plans', play.a);
+    for (const at of [play.a, play.b]) await comes(play, `different places: ${at.server.name}`, at, `${CONTEXT}/plans/${made}`, 'End there');
+    const key = encodeURIComponent(await apart('Top here\n\nMiddle of one\n\nEnd there', 'Top here\n\nMiddle of two\n\nEnd there'));
+    await play.until('the same place', play.b, '/sync/status', (body) => body.status.namespaces.plans.state === 'conflict' && Object.values(body.status.namespaces).every((item: any) => item.state !== 'syncing'), 20);
+    const shown = await play.ask('conflict', play.b, 'GET', `/sync/conflict?namespace=plans&key=${key}`);
+    const plan = await play.ask('pieces', play.b, 'GET', `/sync/plan-conflict?key=${key}`);
+    const answer = { key: decodeURIComponent(key), token: plan.body?.token ?? '', local: plan.body?.local ?? '', text: '# Shared\n\nTop here\n\nMiddle of both\n\nEnd there' };
+    await play.ask('with another token', play.b, 'POST', '/sync/plan-resolve', { body: { ...answer, token: 'other' } });
+    await play.ask('with another text before', play.b, 'POST', '/sync/plan-resolve', { body: { ...answer, local: 'other' } });
+    await play.ask('resolved', play.b, 'POST', '/sync/plan-resolve', { body: answer });
+    await play.ask('resolved twice', play.b, 'POST', '/sync/plan-resolve', { body: answer });
+    await now(play, 'plans', play.b, play.a);
+    for (const at of [play.a, play.b]) await comes(play, `one text: ${at.server.name}`, at, `${CONTEXT}/plans/${made}`, 'Middle of both');
+    const again = encodeURIComponent(await apart('One', 'Two'));
+    const token = (await play.ask('apart again', play.b, 'GET', `/sync/conflict?namespace=plans&key=${again}`)).body?.token ?? '';
+    play.note('another token', token !== shown.body?.token);
+    await play.ask('this one stays', play.b, 'POST', '/sync/resolve', { body: { namespace: 'plans', key: decodeURIComponent(again), token } });
+    await play.ask('stays twice', play.b, 'POST', '/sync/resolve', { body: { namespace: 'plans', key: decodeURIComponent(again), token } });
+    await now(play, 'plans', play.b, play.a);
+    for (const at of [play.a, play.b]) await comes(play, `this one: ${at.server.name}`, at, `${CONTEXT}/plans/${made}`, 'Two');
   },
   'memory': async (play) => {
     put(data(play.a, 'memory.json'), JSON.stringify({ version: 1, entries: [{ id: 'm1', title: 'A fact', body: 'It is so', type: 'fact', createdAt: 1, updatedAt: 1 }] }, null, 2));

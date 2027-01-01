@@ -350,6 +350,11 @@ func browserState(account, device string, epoch uint64) C.int {
 		go l.check(device)
 	}
 	if !fresh && (!asked || !waiting) {
+		// The accounts read the devices on their own and hear of every removal. A
+		// device they hold stays in while it is asked about, so nobody waits.
+		if h.settled[account].live[device] && (!asked || verdict.live) {
+			return browserCurrent
+		}
 		return browserPending
 	}
 	if verdict.live {
