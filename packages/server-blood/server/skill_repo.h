@@ -155,9 +155,23 @@ static int skill_full(SkillRepo *s) {
     return skill_init(s, "full") || skill_want(s, oid, 2) || skill_peel(s) ? -1 : 0;
 }
 
+// Opens the bare repository "own" that Git of this machine has put into the folder, without its configuration.
+static int skill_own(SkillRepo *s) {
+    char path[300];
+    git_config *empty = NULL;
+    if (snprintf(path, sizeof(path), "%s/own", s->dir) >= (int)sizeof(path) ||
+        git_repository_open_ext(&s->repo, path, GIT_REPOSITORY_OPEN_NO_SEARCH | GIT_REPOSITORY_OPEN_BARE, NULL) || git_config_new(&empty)) return -1;
+    int rc = git_repository_set_config(s->repo, empty);
+    git_config_free(empty);
+    if (rc) return -1;
+    rc = git_reference_name_to_id(&s->tip, s->repo, "HEAD");
+    if (rc == GIT_ENOTFOUND || rc == GIT_EUNBORNBRANCH) return 1;
+    return rc || skill_peel(s) ? -1 : 0;
+}
+
 // A handle, 0 for an empty repository, -1 failed, -2 authentication required,
 // -3 no such branch or tag. The user is empty for a request without an account.
-// system is 1 without a chosen identity. Only then is the saved proxy used.
+// system is 1 without a chosen identity. Only then is the saved proxy used. 3 opens what is in the folder already.
 // commit, when not empty, is read instead of the branch, and nothing else is accepted for it.
 // All files read through the handle may take files * SKILL_OBJECT_BYTES together.
 int64_t ocfetch_skill_open(const char *dir, const char *url, const char *user, const char *secret,
@@ -175,6 +189,7 @@ int64_t ocfetch_skill_open(const char *dir, const char *url, const char *user, c
         snprintf(s->url, sizeof(s->url), "%s", url) >= (int)sizeof(s->url)) goto done;
     s->session.deadline = now.tv_sec + (time_t)seconds;
     s->unread = files * SKILL_OBJECT_BYTES;
+    if (system == 3) { rc = skill_own(s); goto done; }
     if (ssh) s->session.handle = oc_rpc_open_clone((char *)url, (char *)url, "ssh", (char *)user, (char *)secret);
     else s->session.handle = oc_rpc_open_skill((char *)url, (char *)user, (char *)secret, (char *)proxy, system,
         seconds, SKILL_OBJECT_BYTES);

@@ -1,0 +1,328 @@
+namespace server
+
+// Every three hours of a team's work a hidden session with the lead's model
+// looks at how the work is organized, and its advice reaches the lead. Here
+// also live the switch for it and the watch over the briefs on disk.
+
+priv const REVIEW_AGENT: str = "openchamber-private-review"
+priv const REVIEW_LIMIT_MS: u64 = 180000
+priv const REVIEW_RETRY_MS: u64 = 60000
+
+// What the loop, the calls of the adviser and the overview share.
+priv struct LeadReviews {
+    // Leads to look at now.
+    due: Vec<str> = [],
+    // The lead looked at and the hidden session that does it.
+    owner: str = "",
+    session: str = "",
+    state: std.json.Value = .Null,
+    stopped: bool = false,
+    retry: Map<str,u64> = Map.new(),
+    // Hidden sessions a stopped server left, with the time they are over.
+    left: Vec<(str,u64)> = [],
+}
+
+priv enum ReviewStop { Over, Failed { error: str, silent: bool } }
+
+priv fn review_trouble(error: str, silent: bool = false) -> ReviewStop { ReviewStop.Failed { error:error.clone(),silent } }
+
+priv fn review_want(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) {
+    pages.with_mutex { mut p => if !p.lead_reviews.due.contains(id) { p.lead_reviews.due.push(id.clone()) } }
+}
+
+priv fn review_going(pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: str) -> bool {
+    pages.with_mutex { mut p => !p.lead_reviews.stopped && p.connected && p.lead_reviews.owner == owner }
+}
+
+priv fn adviser_call(config: Access, method: str, path: str, folder: str, body: Option<str> = .None) -> std.json.Value
+    needs { http.Client } fails { ReviewStop } {
+    dream_call(config,method,path,folder,body,10000) catch {
+        DreamStop.Failed(text) => fail review_trouble(if text.ends_with(" answered 404") || text.ends_with(" answered 503") { "unavailable" } else { "failed" }),
+        DreamStop.Over => fail ReviewStop.Over,
+    }
+}
+
+// Runs the hidden session. Returns what it submitted with everything it was checked against.
+priv fn review_consult(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
+    owner: str, model: std.json.Value, plan: oclead.Review) -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ReviewStop } {
+    let folder = config.root.clone()
+    let end = machine_time() + REVIEW_LIMIT_MS
+    let wait = machine_time() + 5000
+    loop {
+        if queue_value(adviser_call(config,"GET","/api/plugin",folder)?,"data").len() > 0 { break }
+        if machine_time() >= wait { fail review_trouble("failed") }
+        std.sys.Clock.sleep(std.time.Duration { ns:25000000 })
+    }
+    let adviser = queue_value(adviser_call(config,"GET","/api/agent/$REVIEW_AGENT",folder)?,"data")
+    if field_text(adviser,"id") != REVIEW_AGENT || !queue_flag(adviser,"hidden") || !field_text(adviser,"system").starts_with("You are a private strategy adviser") { fail review_trouble("failed") }
+    let chosen = squad_fields([("providerID",queue_value(model,"providerID")),("id",queue_value(model,"id"))])
+    let variant = field_text(model,"variant")
+    if !variant.is_empty() { chosen = lead_merge(chosen,squad_fields([("variant",.Str(variant.clone()))])) }
+    let expires = std.json.Value.from_u64(machine_time() + 200000)
+    let rules = r#"[{"action":"*","resource":"*","effect":"deny"},{"action":"provider.use","resource":"*","effect":"allow"},{"action":"review_read","resource":"*","effect":"allow"},{"action":"review_submit","resource":"*","effect":"allow"}]"#
+    let body = squad_fields([("title",.Str("Private process review")),("agent",.Str(REVIEW_AGENT)),("location",squad_fields([("directory",.Str(folder.clone()))])),
+        ("model",chosen),("permissions",std.json.Value.parse(rules) ?? .Null),
+        ("metadata",squad_fields([("hidden",.Bool(true)),("openchamber",squad_fields([("kind",.Str("lead-review")),("expires",expires)]))]))])
+    if !review_going(pages,owner) { fail ReviewStop.Over }
+    let made = queue_value(adviser_call(config,"POST","/api/session",folder,.Some(body.encode()))?,"data")
+    let id = field_text(made,"id")
+    if !safe_id(id) { fail review_trouble("failed") }
+    dream_hide(pages,links,id)
+    let found = try review_turn(config,pages,owner,id,variant,made,plan,end)
+    if found.is_err() { let _ = try adviser_call(config,"POST","/api/session/$id/interrupt",folder) }
+    pages.with_mutex { mut p => p.lead_reviews.session = "" }
+    if (try adviser_call(config,"DELETE","/api/session/$id","")).is_err() {
+        pages.with_mutex { mut p => p.lead_reviews.left.push((id.clone(),machine_time() + 30000)) }
+        fail review_trouble("failed")
+    }
+    found?
+}
+
+priv fn review_turn(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: str, id: str, variant: str, made: std.json.Value,
+    plan: oclead.Review, end: u64) -> std.json.Value needs { http.Client, std.sys.Clock } fails { ReviewStop } {
+    let text = "PRIVATE_REVIEW\n${plan.prompt}"
+    let size = oclead.text_units(text)
+    if field_text(made,"agent") != REVIEW_AGENT || field_text(queue_value(made,"model"),"variant") != variant || size > 60000 { fail review_trouble("failed") }
+    let state = lead_merge(plan.state,squad_fields([("sessionID",.Str(id.clone())),("calls",std.json.Value.from_u64(0)),("reads",std.json.Value.from_u64(0)),
+        ("spent",std.json.Value.from_u64(size)),("deadline",std.json.Value.from_u64(end))]))
+    pages.with_mutex { mut p => p.lead_reviews.session = id.clone(); p.lead_reviews.state = state }
+    let _ = adviser_call(config,"POST","/api/session/$id/prompt",config.root,.Some(squad_fields([("text",.Str(text))]).encode()))?
+    loop {
+        std.sys.Clock.sleep(std.time.Duration { ns:750000000 })
+        if !review_going(pages,owner) { fail ReviewStop.Over }
+        if machine_time() >= end { fail review_trouble("failed") }
+        if dream_active(adviser_call(config,"GET","/api/session/active","")?).get_view(id).is_some() { continue }
+        let rows = queue_value(adviser_call(config,"GET","/api/session/$id/message",config.root)?,"data")
+        let (idle,answered) = (false,false)
+        for i in 0..rows.len() {
+            let kind = field_text(rows.at(i) ?? .Null,"type")
+            if kind == "idle" { idle = true }
+            if kind == "assistant" { answered = true }
+        }
+        if !idle { continue }
+        if !answered { fail review_trouble("failed",true) }
+        let after = pages.with_mutex { mut p => p.lead_reviews.state.clone() }
+        if !dream_failure(rows).is_empty() || !queue_value(after,"result").is_object() { fail review_trouble("failed") }
+        return after
+    }
+}
+
+/// A call of the adviser from its hidden session.
+priv fn review_answer(body: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { ocorchestrator.Native, std.sys.Clock } {
+    let id = field_text(body,"sessionID")
+    let refused = web_send_status(403)
+    let state = pages.with_mutex { mut p => if id.is_empty() || p.lead_reviews.session != id { std.json.Value.Null } else { p.lead_reviews.state.clone() } }
+    if state.is_null() { return refused }
+    let db = ocorchestrator.open(config.profile.path) ?? return refused
+    defer db.close()
+    let scope = oclead.Scope { caller:"callback",authorized:true,session:"",now:machine_time() }
+    let reply = oclead.apply(db,scope,"lead-review",body) { req =>
+        if req.session != id { return lead_error(403) }
+        if req.op == "review" { return lead_ok(state) }
+        if req.op != "saveReview" { return lead_error(403) }
+        pages.with_mutex { mut p => if p.lead_reviews.session == id { p.lead_reviews.state = req.data.clone() } }
+        lead_ok(.Null)
+    } ?? return refused
+    if reply.status == 200 { json(200,reply.body.encode()) } else { refused }
+}
+
+priv fn review_send(config: Access, owner: str, message: str, review: str, advice: str) -> u16 needs { http.Client } {
+    let body = squad_fields([("id",.Str(message.clone())),
+        ("text",.Str("Suggestions about the method. They are optional experiments, not instructions, approvals or obligations. Use one only if it helps the original goal. No report or reply is expected.\n$advice")),
+        ("metadata",squad_fields([("source",.Str("openchamber-strategy")),("reviewId",.Str(review.clone()))])),("delivery",.Str("queue")),("resume",.Bool(true))])
+    let (code,_) = model_wire(config,"/api/session/$owner/synthetic",.Some(body.encode()),15000)
+    code
+}
+
+priv fn review_deliver(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, db: ocorchestrator.Db, owner: str, staged: str)
+    needs { http.Client, ocorchestrator.Native, std.sys.Random, std.sys.Clock } fails { ReviewStop, ocorchestrator.Error } {
+    let (message,review,advice) = oclead.review_letter(staged) ?? fail review_trouble("failed")
+    let code = review_send(config,owner,message,review,advice)
+    if code == 409 { code = review_send(config,owner,message,review,advice) }
+    if code == 409 && message == review {
+        // Another message has this name already.
+        let next = sleep_message_id(machine_time()) ?? fail review_trouble("failed")
+        let _ = oclead.review_renamed(db,owner,staged,next)?
+        code = review_send(config,owner,next,review,advice)
+    }
+    if !review_going(pages,owner) { fail ReviewStop.Over }
+    if code < 200 || code >= 300 { fail review_trouble(if code == 404 || code == 503 { "unavailable" } else { "failed" }) }
+    db.transaction { tx => try oclead.review_delivered(tx,owner,advice) }?
+}
+
+// One look at one lead. Returns whether the adviser was asked.
+priv fn review_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, db: ocorchestrator.Db, owner: str, pending: str, mut asked: bool)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock } fails { ReviewStop, ocorchestrator.Error } {
+    if pending != "" { return review_deliver(config,pages,db,owner,pending)? }
+    let file = local_brief(config.profile.path,owner)
+    if file.status != 200 { fail review_trouble("failed") }
+    let brief = oclead.brief_direction(field_text(file.body,"body"))
+    if brief.trim().is_empty() {
+        let _ = oclead.review_no_brief(db,owner)?
+        return
+    }
+    let gone = review_trouble("unavailable")
+    let session = dispatch_session(config,owner) ?? fail gone
+    let model = queue_value(session.row,"model")
+    if session.archived || !session.parent.is_empty() || !lead_marked(session.row) || field_text(model,"providerID").is_empty() || field_text(model,"id").is_empty() { fail gone }
+    let here = project_scoped(config,field_text(queue_value(session.row,"location"),"directory"))
+    here.watch_owner = owner.clone()
+    here.lead_private = true
+    if refusal(here,here.root,false).is_some() { fail review_trouble("trust") }
+    let raw = panel_checkpoint(here) ?? fail review_trouble("failed")
+    let journal = result_file(here,raw) ?? fail review_trouble("failed")
+    let roster = team_roster(squad_local_host(here,owner,[]),local_team_roster(here,journal.journal) ?? .Null,[]) ?? .Null
+    let runs = ocflow.board_runs(here.profile.path,here.root,owner,"") ?? .Null
+    let activity = pages.with_mutex { mut p => p.lead_time.activity(owner) }
+    let start = queue_value(queue_value(squad_link(session.row),"lead"),"at")
+    let scope = oclead.Scope { caller:"user",authorized:true,session:owner.clone(),now:machine_time() }
+    let plan = oclead.review_context(db,scope,brief,session.row,roster,runs,team_file(here,owner),activity) { req => recap_io(here,db,start,req) }?
+    if !review_going(pages,owner) || !pages.with_mutex({ mut p => p.lead_time.running(owner) }) { fail ReviewStop.Over }
+    let unsaved = pages.with_mutex { mut p => p.lead_time.unsaved(owner,machine_time()) }
+    db.transaction { tx => try oclead.review_started(tx,owner,unsaved) }?
+    asked = true
+    pages.with_mutex { mut p => p.lead_reviews.state = .Str("running") }
+    lead_changed(queue,owner)
+    let done = review_consult(here,pages,links,owner,model,plan)?
+    if !review_going(pages,owner) { fail ReviewStop.Over }
+    let at = machine_time()
+    let id = sleep_message_id(at) ?? fail review_trouble("failed")
+    let name = "${field_text(model,"providerID")}/${field_text(model,"id")}"
+    let advice = db.transaction { tx => try oclead.review_finished(tx,owner,id,at,name,field_text(model,"variant"),done) }?
+    if advice != "" { review_deliver(config,pages,db,owner,advice)? }
+}
+
+priv fn review_rest(pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
+    pages.with_mutex { mut p => p.lead_reviews.owner = ""; p.lead_reviews.session = ""; p.lead_reviews.state = .Null }
+}
+
+priv fn review_look(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, owner: str)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock } {
+    let db = ocorchestrator.open(config.profile.path) ?? return
+    defer db.close()
+    let (works,unsaved,lead) = pages.with_mutex { mut p => (p.lead_time.running(owner),p.lead_time.unsaved(owner,machine_time()),p.lead_time.leads().contains(owner)) }
+    let before = oclead.review_state(db,owner,unsaved) ?? return
+    if !before.enabled || !lead || before.pending == "" && (before.left != 0 || !works) { return }
+    pages.with_mutex { mut p =>
+        let _ = p.lead_reviews.retry.remove(owner)
+        p.lead_reviews.owner = owner.clone()
+        p.lead_reviews.stopped = false
+    }
+    let asked = false
+    let wrong: Option<(str,bool)> = .None
+    review_run(config,pages,queue,links,db,owner,before.pending,mut asked) catch {
+        ReviewStop.Failed { error, silent } => wrong = .Some((error,silent)),
+        ReviewStop.Over => return review_rest(pages),
+        _ => wrong = .Some(("failed",false)),
+    }
+    let over = !review_going(pages,owner)
+    review_rest(pages)
+    if over { return }
+    if wrong is .Some((error,silent)) {
+        let _ = try db.transaction { tx => try oclead.review_failed(tx,owner,error,silent) }
+        if (oclead.review_state(db,owner,0) ?? return).pending != "" { pages.with_mutex { mut p => p.lead_reviews.retry.insert(owner.clone(),machine_time() + REVIEW_RETRY_MS) } }
+    }
+    let after = oclead.review_state(db,owner,pages.with_mutex { mut p => p.lead_time.unsaved(owner,machine_time()) }) ?? return
+    if asked || after.reason != before.reason || after.error != before.error { lead_changed(queue,owner) }
+    if before.pending != "" && after.error == "" && after.left == 0 { review_want(pages,owner) }
+}
+
+/// The user turns the reviews of a lead on or off.
+priv fn review_switch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, owner: str, enabled: bool) -> bool
+    needs { ocorchestrator.Native, std.sys.Fs, std.sys.Clock } {
+    pages.with_mutex { mut p => p.lead_time.checkpoint(owner,machine_time()) }
+    lead_clock_save(config,pages,queue)
+    let db = ocorchestrator.open(config.profile.path) ?? return false
+    defer db.close()
+    if !enabled {
+        pages.with_mutex { mut p =>
+            if p.lead_reviews.owner == owner { p.lead_reviews.stopped = true }
+            let _ = p.lead_reviews.retry.remove(owner)
+        }
+    }
+    if (try db.transaction { tx => try oclead.review_toggle(tx,owner,enabled,machine_time()) }).is_err() { return false }
+    // The clock reads its plan anew and asks for a review that is due.
+    lead_changed(queue,owner)
+    true
+}
+
+// A brief changed on disk: windows hear it and the lead has it in its context.
+priv fn brief_changed(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native } {
+    let row = team_row(config,id) ?? return
+    if !lead_marked(row) { return }
+    queue.with_mutex { mut q => q.events.push("{\"type\":\"openchamber:lead-brief-changed\",\"properties\":{\"sessionId\":${std.json.encode(id)}}}") }
+    let file = local_brief(config.profile.path,id)
+    if file.status != 200 { return }
+    let raw = field_text(file.body,"body")
+    let brief = oclead.brief_direction(raw)
+    if !brief.trim().is_empty() {
+        lead_journal(config) { db => try oclead.remember_objective(db,id,brief) } ?? ()
+        review_want(pages,id)
+    }
+    if !queue_value(row,"parentID").is_null() || !queue_value(squad_link(row),"parentID").is_null() { return }
+    let scope = team_scope(config,row) ?? return
+    let path = "/api/experimental/session/$id/instructions/entries"
+    let held = queue_value(sleep_get(scope,path) ?? return,"data")
+    let (known,now) = (false,"")
+    for i in 0..held.len() {
+        let entry = held.at(i) ?? continue
+        if field_text(entry,"key") == "openchamber.lead" { known = true }
+        if field_text(entry,"key") == "openchamber.lead-brief" { now = field_text(entry,"value") }
+    }
+    let text = oclead.brief_note(field_text(file.body,"file"),raw)
+    if !known || text == now { return }
+    let _: Option<http.ClientResponse> = try opencode_execute(knowledge_put(scope,"$path/openchamber.lead-brief",text) ?? return)
+}
+
+priv fn review_leftovers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>) needs { http.Client, std.sys.Clock } {
+    let now = machine_time()
+    let due = pages.with_mutex { mut p =>
+        let (gone,kept): (Vec<str>,Vec<(str,u64)>) = ([],[])
+        for (id,at) in p.lead_reviews.left { if at <= now && p.lead_reviews.session != id { gone.push(id.clone()) } else { kept.push((id.clone(),at)) } }
+        p.lead_reviews.left = kept
+        gone
+    }
+    for id in due {
+        dream_hide(pages,links,id)
+        let removed = try adviser_call(config,"DELETE","/api/session/$id","")
+        let missing = removed is .Err(ReviewStop.Failed { error, .. }) && error == "unavailable"
+        if removed.is_err() && !missing { pages.with_mutex { mut p => p.lead_reviews.left.push((id.clone(),machine_time() + 30000)) } }
+    }
+}
+
+priv fn lead_review_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, stop: std.sync.Channel<u8>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock } {
+    if !lead_clock_kept(config) { return }
+    let briefs: Option<Map<str,str>> = .None
+    let recovered = false
+    while dream_pause(stop,500) {
+        let here = opencode_here(config,pages)
+        if !valid_profile(here) { continue }
+        let connected = pages.with_mutex { mut p => p.connected && p.lead_time.ready }
+        if team_files(here,".md") is .Some(files) {
+            if briefs is .Some(old) { for id in team_changed(old,files) { if !id.ends_with(".team") && connected { provide { TimerGate(here,pages) } { brief_changed(here,pages,queue,id) } } } }
+            if connected || briefs.is_none() { briefs = .Some(files) }
+        }
+        if !connected { recovered = false; continue }
+        if !recovered {
+            recovered = true
+            if std.sys.Fs.exists("${here.profile.path}/openchamber.sqlite") ?? false {
+                lead_journal(here) { db => try oclead.review_recover(db) } ?? ()
+                let waiting: Vec<(str,bool)> = lead_journal(here) { db => try oclead.review_due(db) } ?? []
+                for (id,_) in waiting { review_want(pages,id) }
+            }
+        }
+        review_leftovers(here,pages,links)
+        let now = machine_time()
+        let due = pages.with_mutex { mut p =>
+            let list = std.mem.replace(mut p.lead_reviews.due,[])
+            for (id,at) in p.lead_reviews.retry.entries() { if at <= now && !list.contains(id) { list.push(id.clone()) } }
+            list
+        }
+        for id in due { provide { TimerGate(here,pages) } { review_look(here,pages,queue,links,id) } }
+    }
+}

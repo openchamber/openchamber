@@ -43,6 +43,14 @@ priv fn first_ending(t: std.json.Value, limit:u64 = 500) -> std.json.Value {
     ending
 }
 
+priv fn remember_ending(mut t: std.json.Value) -> bool {
+    if num(t,"batch") == 0 || has(t,"firstEnding") { return false }
+    let ending = first_ending(t)
+    if ending.is_null() { return false }
+    put(mut t,"firstEnding",ending)
+    true
+}
+
 pub fn task_ending(pool:std.json.Value,t:std.json.Value) -> str {
     if has(pool,"requests") && text(t,"key") == "coordinator" && text(pool,"state") != "stopped" {
         let result = get(pool,"result")
@@ -100,11 +108,7 @@ priv fn batch_wakes(db: ocorchestrator.Db, mut p: std.json.Value, rev: u64)
     for t in mut list {
         if num(t,"batch") == 0 { continue }
         let _ = batches.insert(num(t,"batch"))
-        if has(t,"firstEnding") { continue }
-        let ending = first_ending(t)
-        if ending.is_null() { continue }
-        put(mut t,"firstEnding",ending)
-        changed = true
+        if remember_ending(mut t) { changed = true }
     }
     if changed { put(mut p,"tasks",list) }
     let enabled = ocwatch.enabled_wakes(db,owner)?

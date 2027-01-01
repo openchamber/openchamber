@@ -1,0 +1,142 @@
+namespace ocforge
+
+// One action on a tracker an extension brings, and what deactivating that
+// extension does, as routes.ts and extension-trackers.ts answer.
+
+fn etk_action_word(action: str) -> str {
+    match action {
+        "auth.status" => "read auth status",
+        "auth.start" => "start authorization",
+        "auth.cancel" => "cancel the sign-in",
+        "auth.connectToken" => "connect a token",
+        "auth.setOAuthClient" => "save the OAuth client",
+        "auth.completeAuthorization" => "finish the sign-in",
+        "auth.activate" => "switch account",
+        "auth.disconnect" => "disconnect",
+        "list" => "list items",
+        "get" => "load item",
+        "updateState" => "update item",
+        "comments.create" => "post comment",
+        "states" => "load workflow states",
+        "filters" => "load saved filters",
+        "mapping.get" => "load project mapping",
+        "mapping.set" => "save project mapping",
+        "preferences.get" => "load preferences",
+        "preferences.set" => "save preferences",
+        "sessionStatus.post" => "post session status",
+        "liveSummaries" => "load live summaries",
+        _ => "handle tracker request",
+    }
+}
+
+fn etk_route_failure(action: str, why: Fail) -> Fail {
+    if why.kind == "internal" {
+        let message = if why.message.is_empty() { "Failed to ${etk_action_word(action)}".clone() } else { why.message.clone() }
+        return Fail { message, code: "", status: 500, kind: "" }
+    }
+    if why.status >= 400 && why.status <= 599 { return why.clone() }
+    let message = if why.message.is_empty() { "Failed to ${etk_action_word(action)}".clone() } else { why.message.clone() }
+    Fail { message, code: "", status: 500, kind: "" }
+}
+
+fn etk_find_guest(provider_id: str) -> std.json.Value needs { Host } fails { Fail } {
+    let guests = match try Host.guests() {
+        .Ok(rows) => rows,
+        .Err(_) => fail err("Unknown tracker", "UNKNOWN_TRACKER", 404),
+    }
+    for guest in guests {
+        if !is_text(g(guest, "id")) { continue }
+        let guest_id = text(g(guest, "id"))
+        if etk_provider_id(guest_id.clone()) == .Some(provider_id.clone()) { return guest.clone() }
+    }
+    fail err("Unknown tracker", "UNKNOWN_TRACKER", 404)
+}
+
+fn etk_do_action(ctx: EtkContext, action: str, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    match action {
+        "auth.status" => etk_status_now(ctx, g(input, "origin"))?,
+        "auth.start" => etk_auth_start(ctx, input)?,
+        "auth.cancel" => etk_auth_cancel(ctx, input)?,
+        "auth.connectToken" => etk_auth_connect_token(ctx, input)?,
+        "auth.setOAuthClient" => etk_auth_set_oauth_client(ctx, input)?,
+        "auth.completeAuthorization" => etk_auth_complete(ctx, input)?,
+        "auth.activate" => etk_auth_activate(ctx, input)?,
+        "auth.disconnect" => etk_auth_disconnect(ctx)?,
+        "list" => etk_list(ctx, input)?,
+        "get" => etk_get(ctx, input)?,
+        "updateState" => etk_update_state(ctx, input)?,
+        "comments.create" => etk_comments_create(ctx, input)?,
+        "states" => etk_states(ctx, input)?,
+        "filters" => etk_filters(ctx, input)?,
+        "mapping.get" => etk_mapping_get(ctx)?,
+        "mapping.set" => etk_mapping_set(ctx, input)?,
+        "preferences.get" => etk_preferences_get(ctx)?,
+        "preferences.set" => etk_preferences_set(ctx, input)?,
+        "sessionStatus.post" => etk_session_status_post(ctx, input)?,
+        "liveSummaries" => etk_live_summaries(ctx, input)?,
+        _ => fail err("Not found", "NOT_FOUND", 404),
+    }
+}
+
+pub fn ext_tracker_call(id: str, action: str, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    match try etk_call_steps(id, action, input) {
+        .Ok(value) => value,
+        .Err(why) => fail etk_route_failure(action, why),
+    }
+}
+
+fn etk_call_steps(id: str, action: str, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let guest = etk_find_guest(id.clone())?
+    if etk_is_tracker_guest(guest.clone()) {
+        Host.keep(etk_gone_key(t(guest, "id")), .None)
+    }
+    let ctx = match etk_context_for(guest.clone()) {
+        .Ok(value) => value,
+        .Err(why) => fail why,
+    }
+    etk_require_live(ctx.clone())?
+    etk_do_action(ctx, action, input)?
+}
+
+pub fn ext_tracker_gone(guest_id: str, removed: bool) needs { Host } {
+    let id = etk_provider_id(guest_id.clone())
+    if id is .Some(tracker_id) {
+        etk_oauth_drop_provider(tracker_id.clone())
+        let _ = etk_connect_cancel(tracker_id)
+    }
+    let eligible = false
+    let known = false
+    match try Host.guests() {
+        .Ok(guests) => {
+            known = true
+            for guest in guests {
+                if is_text(g(guest, "id")) && text(g(guest, "id")) == guest_id.clone() {
+                    if etk_is_tracker_guest(guest) { eligible = true }
+                    break
+                }
+            }
+        },
+        .Err(why) => {
+            Host.log("[trackers] the extension catalog could not be read: ${why.message}")
+        },
+    }
+    if known && !eligible {
+        if id is .Some(tracker_id) {
+            etk_oauth_drop_provider(tracker_id.clone())
+            let _ = etk_connect_cancel(tracker_id)
+            Host.ungrant_guest(guest_id.clone())
+            Host.keep(etk_gone_key(guest_id.clone()), .Some("1".clone()))
+            etk_trackers_changed()
+        }
+    } else if known {
+        Host.keep(etk_gone_key(guest_id.clone()), .None)
+    }
+    if removed {
+        if id is .Some(tracker_id) {
+            match try etk_accounts_remove(tracker_id) {
+                .Ok(_) => (),
+                .Err(why) => Host.log("[trackers] $guest_id: ${why.message}"),
+            }
+        }
+    }
+}

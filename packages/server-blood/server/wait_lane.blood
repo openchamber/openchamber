@@ -36,7 +36,6 @@ priv const WAIT_REPOSITORY: u64 = 2
 // Cancels of the running Git operation, then cancels of any other one.
 priv const WAIT_INTERRUPT: u64 = 3
 priv const WAIT_CANCEL: u64 = 4
-priv const WAIT_GITHUB: u64 = 5
 priv const WAIT_SPEECH: u64 = 6
 // Reads of provider usage, see quota_reads.blood.
 priv const WAIT_USAGE: u64 = 7
@@ -75,7 +74,6 @@ priv fn wait_line() -> std.sync.Shared<std.sync.Mutex<WaitLine>> {
 priv fn wait_group(line: WaitLine, meta: http.RequestMeta, req: http.Request) -> u64 {
     let .Some(part) = git_part(meta.route_id) else { return WAIT_ORDINARY }
     match part {
-        .GitHub => WAIT_GITHUB,
         .Speech => WAIT_SPEECH,
         .Usage => WAIT_USAGE,
         .Forward => WAIT_FORWARD,

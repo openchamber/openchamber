@@ -212,7 +212,7 @@ priv fn control_flags(action: str, input: std.json.Value, session: str = "") fai
 priv fn control_payload(input: std.json.Value, folder: str) -> std.json.Value {
     let out = std.json.object()
     if !folder.is_empty() { out.push("directory", .Str(folder.clone())) }
-    for key in ["projectId", "title", "prompt", "model", "agent", "variant", "messageId"] {
+    for key in ["projectId", "title", "prompt", "model", "agent", "variant", "messageId", "startedByExtension"] {
         let value = service_text(input, key)
         if !value.is_empty() { out.push(key, .Str(value)) }
     }

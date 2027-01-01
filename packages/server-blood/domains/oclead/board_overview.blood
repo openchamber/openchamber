@@ -52,38 +52,70 @@ priv fn record_pool(db: ocorchestrator.Db, owner: str, pool: std.json.Value, now
     }
 }
 
-pub fn board_overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json.Value) -> Reply
-    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
-    overview(db,s,directory,input,.Null,.Null,.Null,false) { _ => error(503,"Unavailable") }?
+priv struct Inputs {
+    pools: Vec<std.json.Value> = []
+    facts: Vec<std.json.Value> = []
+    closed: u64 = 0
+    through: u64 = 0
+    updated: u64 = 0
+    stale: bool = false
 }
 
+// Squads, limits and the 40 newest reports of a lead.
+priv fn inputs(db: ocorchestrator.Db, owner: str, now: u64) -> Inputs needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let out = Inputs {}
+    for row in db.all("SELECT id,body FROM pools WHERE owner=? ORDER BY rowid DESC",[.Text(owner.clone())])? {
+        let id = string_cell(row,0)?
+        let .Text(raw) = row[1] else { out.stale = true; continue }
+        let .Some(pool) = ocsquad.decode_pool(id,owner,raw) else { out.stale = true; continue }
+        let projection = ocsquad.projection(pool,false)
+        if has(pool,"closedAt") && text(pool,"state") == "done" && text(projection,"outcome") != "fail" && text(projection,"outcome") != "partial" { out.closed += 1 }
+        out.pools.push(pool_row(projection))
+    }
+    for i in 0..out.pools.len() {
+        let pool = out.pools[out.pools.len()-1-i].clone()
+        db.transaction { conn => try record_pool(conn,owner,pool,now) }?
+    }
+    if (try db.transaction { conn => try sync_quota(conn,owner) }).is_err() { out.stale = true }
+    for row in db.all("SELECT body,max(sequence) OVER () FROM lead_facts WHERE owner=? ORDER BY json_extract(body,'$.at') DESC,sequence DESC LIMIT 40",[.Text(owner.clone())])? {
+        let item = std.json.Value.parse(string_cell(row,0)?) ?? fail .Invalid
+        let .Integer(seq) = row[1] else { fail .Invalid }
+        out.through = seq.to_u64()
+        out.updated = std.num.max(out.updated,count(item,"at"))
+        out.facts.push(put(item,"text",.Str(report_text(item))))
+    }
+    out
+}
+
+pub fn board_overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json.Value) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    overview(db,s,directory,input,.Null,.Null,.Null,.Null,false) { _ => error(503,"Unavailable") }?
+}
+
+/// `sight` is what the server sees now: who works, the chats under the lead
+/// with their usage and the time that is not saved yet.
 pub fn overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json.Value, session: std.json.Value,
-    roster: std.json.Value, runs: std.json.Value, refresh: bool, io: Request -> Reply) -> Reply
+    roster: std.json.Value, runs: std.json.Value, sight: std.json.Value, refresh: bool, io: Request -> Reply) -> Reply
     needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
     if !s.authorized || s.caller != "user" || s.session == "" || text(input,"sessionId") != s.session {
         return error(403,"Owner required")
     }
     let before = if has(input,"before") { count(input,"before") } else { 9007199254740991 }
     let history = parsed(page(db,s.session,before,false,"")?)
-    if has(input,"before") { return ok(history) }
+    if has(input,"before") && flag(input,"compact") { return ok(history) }
     recap_schema(db)?
     let snap = Snapshot {}
     if language_name(text(input,"locale")) != "" { snap.language = text(input,"locale") }
     capture(mut snap,session)
-    let pools: Vec<std.json.Value> = []
-    for row in db.all("SELECT id,body FROM pools WHERE owner=? ORDER BY rowid DESC",[.Text(s.session.clone())])? {
-        let id = string_cell(row,0)?
-        let .Text(raw) = row[1] else { snap.stale = true; continue }
-        let .Some(pool) = ocsquad.decode_pool(id,s.session,raw) else { snap.stale = true; continue }
-        let projection = ocsquad.projection(pool,false)
-        if has(pool,"closedAt") && text(pool,"state") == "done" && text(projection,"outcome") != "fail" && text(projection,"outcome") != "partial" { snap.closed += 1 }
-        pools.push(pool_row(projection))
+    let seen = inputs(db,s.session,s.now)?
+    let track = text(input,"directionId")
+    if track != "" {
+        let (found,_) = direction_view(db,s.session,digest_of(session),parsed(std.json.encode(seen.pools)),sight,0,false,track,s.now)?
+        return ok(put(.Null,"direction",if found.is_empty() { .Null } else { found[0].clone() }))
     }
-    for i in 0..pools.len() {
-        let pool = pools[pools.len()-1-i]
-        db.transaction { conn => try record_pool(conn,s.session,pool,s.now) }?
-    }
-    if (try db.transaction { conn => try sync_quota(conn,s.session) }).is_err() { snap.stale = true }
+    let pools = seen.pools
+    if seen.stale { snap.stale = true }
+    snap.closed = seen.closed
     let from = gather(db,s,roster,runs,false,"")?
     let whole = project(db,s,from,true)?
     if !whole.complete || !whole.unread.is_empty() { snap.stale = true }
@@ -97,17 +129,12 @@ pub fn overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json
         }
         snap.work.push(work_fact(w,s.now,source,result))
     }
-    let facts: Vec<std.json.Value> = []
+    let facts = seen.facts
     let latest = field(history,"decisions").at(0) ?? .Null
-    snap.sequence = count(latest,"sequence")
-    let updated = count(latest,"at")
-    for row in db.all("SELECT body,max(sequence) OVER () FROM lead_facts WHERE owner=? ORDER BY json_extract(body,'$.at') DESC,sequence DESC LIMIT 40",[.Text(s.session.clone())])? {
-        let item = std.json.Value.parse(string_cell(row,0)?) ?? fail .Invalid
-        let .Integer(seq) = row[1] else { fail .Invalid }
-        snap.through = seq.to_u64()
-        updated = std.num.max(updated,count(item,"at"))
-        facts.push(put(item,"text",.Str(report_text(item))))
-    }
+    let newest = db.all("SELECT MAX(sequence) FROM lead_decisions WHERE owner=?",[.Text(s.session.clone())])?
+    snap.sequence = cell_count(newest[0],0)
+    snap.through = seen.through
+    let updated = std.num.max(count(latest,"at"),seen.updated)
     let summary = saved_recap(db,s.session)?
     // A reappointed Lead starts a new generation even if the previous
     // session cleanup did not reach the journal.
@@ -137,10 +164,16 @@ pub fn overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json
     let repair = needs_repair(f,summary)
     let busy = running(summary,s.now)
     let pending = needed(snap,summary,key,repair)
-    let options = db.all("SELECT json_object('enabled',enabled,'error',error,'lastReviewAt',lastReview) FROM lead_strategy WHERE owner=?",[.Text(s.session.clone())])?
-    let strategy = if options.is_empty() { std.json.Value.Null } else { parsed(string_cell(options[0],0)?) }
+    let compact = flag(input,"compact")
+    let unsaved = count(sight,"unsaved")
+    let elapsed = unsaved
+    for row in db.all("SELECT elapsed FROM lead_clocks WHERE owner=?",[.Text(s.session.clone())])? { elapsed += cell_count(row,0) }
+    let plan = review_state(db,s.session,unsaved)?
+    let (tracks,stats) = direction_view(db,s.session,digest_of(session),parsed(std.json.encode(pools)),sight,elapsed,compact,"",s.now)?
     let out = std.json.object()
     out.push("sessionId",.Str(s.session.clone()))
+    out.push("active",.Bool(flag(sight,"active")))
+    out.push("activeMs",number(elapsed))
     out.push("pools",parsed(std.json.encode(pools)))
     out.push("evidence",if flag(input,"compact") { parsed("[]") } else { parsed(std.json.encode(facts)) })
     out.push("decisions",field(history,"decisions"))
@@ -153,6 +186,10 @@ pub fn overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json
     let status = parsed("{\"running\":$busy,\"needed\":$pending,\"nextAllowedAt\":${field(summary,"nextAllowedAt").encode()},\"error\":${field(summary,"error").encode()}}")
     if !field(summary,"reason").is_null() { status = put(status,"reason",field(summary,"reason")) }
     out.push("refresh",status)
-    out.push("strategy",parsed("{\"enabled\":${count(strategy,"enabled") == 1},\"running\":false,\"error\":${field(strategy,"error").encode()},\"lastReviewAt\":${field(strategy,"lastReviewAt").encode()}}"))
+    out.push("strategy",course_shown(plan,flag(sight,"reviewing")))
+    out.push("directions",parsed(std.json.encode(tracks)))
+    out.push("stats",stats)
     ok(out.finish())
 }
+
+priv fn digest_of(session: std.json.Value) -> std.json.Value { field(lead_of(session),"digest") }

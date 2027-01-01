@@ -69,9 +69,9 @@ priv fn assignment_result(p: std.json.Value, batch: u64) -> Response {
 }
 
 priv fn unit_status(p: std.json.Value, overview: std.json.Value, full: bool) -> Response {
-    let out = pick(overview,"squadId title goal state revision running blocked limit tokens cost spendMissing")
+    let out = pick(overview,"squadId title goal state revision running queued blocked limit tokens cost spendMissing")
     if !has(out,"squadId") {
-        out = merge(pick(p,"title goal state revision limit"),pick(projection(p,true),"squadId running blocked"))
+        out = merge(pick(p,"title goal state revision limit"),pick(projection(p,true),"squadId running queued blocked"))
     }
     let result = unit_result(p)
     let reasons: Vec<str> = []
@@ -103,8 +103,8 @@ priv fn unit_status(p: std.json.Value, overview: std.json.Value, full: bool) -> 
         if state == "done" || state == "cancelled" || state == "blocked" && !flag(t,"continueAfterQuestion") { ended += 1 }
         if member_working(get(t,"attempt")) { working += 1 }
         let waiting_peer = parked(get(t,"attempt"))
-        if state == "queued" || state == "blocked" || waiting_peer { waiting += 1 }
-        if state == "queued" || waiting_peer {
+        if state == "queued" || waiting_peer { waiting += 1 }
+        if (state == "queued" || waiting_peer) && !has(t,"replyTo") {
             let row = pick(t,"key title")
             let detail = find(details,"key",text(t,"key"))
             let why = if waiting_peer { text(detail,"parked") } else { text(detail,"why") }

@@ -329,7 +329,8 @@ priv fn auth_answer(hit: Hit) -> Answer needs { Host } {
             let kind = kind_of(why)
             if auth_problem(why) is .Some(x) { x }
             else if hit.route == "/auth/status" {
-                if one_of(why.kind, ["unreachable", "temporarily-unavailable"]) {
+                if flag(why.extra, "authUnknown") { reply(kind_status(kind), obj([("error", s(why.message))])) }
+                else if one_of(why.kind, ["unreachable", "temporarily-unavailable"]) {
                     match try instance_in(hit) {
                         .Ok(instance) => ok(obj([("provider", s(hit.provider)), ("instance", s(instance)), ("status", s(why.kind)), ("connected", b(false)), ("message", s(why.message))])),
                         .Err(_) => bad("Invalid $name instance URL"),
@@ -622,7 +623,7 @@ priv fn alias_answer(body: std.json.Value) -> Answer needs { Host } {
     for id in PROVIDERS { for x in listed_of(id, obj([])) ?? [] { listed.push(x.clone()) } }
     let there = false
     for x in listed { if t(x, "provider") == provider && t(x, "instance") == instance { there = true } }
-    if !there || default_instance(provider) == instance { return said(404, "Source control instance is unknown", "SOURCE_CONTROL_INSTANCE_UNKNOWN") }
+    if !there || defaults_of(provider).contains(instance) { return said(404, "Source control instance is unknown", "SOURCE_CONTROL_INSTANCE_UNKNOWN") }
     match try alias_save(provider, instance, aliases, listed) {
         .Ok(_) => ok(obj([("aliases", texts(aliases))])),
         .Err(why) => {

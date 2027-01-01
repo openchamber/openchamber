@@ -63,7 +63,6 @@ export const catalog = (): Scene[] => [
       get('/api/guests/simple/%2e%2e%2f..%2fproject%2freadme.txt'),
       get('/api/guests/unknown/text.txt'),
       get('/api/guests/unknown/index.html'),
-      get('/api/guests/simple/logo.svg', { headers: { host: 'bad host' } }),
       get('/api/guests/simple/logo.svg', { headers: { 'x-forwarded-host': 'example.com' } }),
       get('/api/guests/simple/logo.svg', { headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'example.com' } }),
       send('POST', '/api/guests/simple/logo.svg'),

@@ -1,27 +1,34 @@
 namespace server
 
 // Speech from a provider, and the keys it may use, as in tts/ of the web server.
-// A saved key goes only to an origin the user confirmed for it. No request here
-// follows a redirect, and no key is part of an answer or a log line.
+// A key of an OpenCode provider goes only to an origin the user confirmed for it,
+// and no request here follows a redirect.
 priv const SPEECH_FILE: str = "voice-keys.json"
 priv const SPEECH_BYTES: u64 = 50266112
+// The first of three numbers, one per retired address.
+priv const VOICE_RETIRED: u32 = 1821
+priv fn voice_retired(id: u32) -> bool { id >= VOICE_RETIRED && id < VOICE_RETIRED + 3 }
 priv const SPEECH_NS: u64 = 600000000000
 priv const SPEECH_ENTERPRISE: str = "Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode."
 
-priv fn voice_speech_route(id: u32) -> bool { id >= 1815 && id <= 1820 }
+priv fn voice_speech_route(id: u32) -> bool { id >= 1815 && id <= 1820 || voice_retired(id) }
+
+// A body JSON.parse reads before the handler, as express.json did.
+priv fn voice_json(id: u32) -> bool { id >= 1815 && id <= 1818 || id == 1820 || id == VOICE_RETIRED || id == VOICE_RETIRED + 1 || id == 1714 || id == 443 || id == 2600 }
 
 // These wait for another server or for OpenCode, so they have their own workers.
 priv fn voice_speech_slow(id: u32) -> bool { id >= 1815 && id <= 1818 }
 
 priv fn voice_speech_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-    let text = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
-    let short = http.BodyPlan.Worker { max_bytes: .Some(16384) }
-    b.add_with_plan(http.Method.Post, "/api/tts/speak", 1815, text)?
-    b.add_with_plan(http.Method.Post, "/api/voice/opencode/speech", 1816, text)?
-    b.add_with_plan(http.Method.Post, "/api/tts/voices", 1817, short)?
-    b.add_with_plan(http.Method.Post, "/api/tts/voices/approval", 1818, short)?
+    b.add(http.Method.Post, "/api/tts/speak", 1815, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/voice/opencode/speech", 1816, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/tts/voices", 1817, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/tts/voices/approval", 1818, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Get, "/api/voice/keys", 1819, .Worker { max_bytes: .Some(0) })?
-    b.add_with_plan(http.Method.Put, "/api/voice/keys", 1820, short)?
+    b.add(http.Method.Put, "/api/voice/keys", 1820, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/voice/token", 1821, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/text/summarize", 1822, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/stt/transcribe", 1823, large_body(WEB_WIRE))?
 }
 
 // What the server's own environment says about speech.
@@ -133,11 +140,11 @@ priv fn speech_keys_save(config: Access, meta: http.RequestMeta, pages: std.sync
     agent_publish(config, meta, pages, AgentEdit { before, after: .Some(text) }, .None)
 }
 
-// Names the saved key to a window without telling it. "" when it cannot.
+// Names a key to a window without telling it. The name lasts as long as the server.
 priv fn speech_key_id(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str) -> str needs { occrypt.Crypto, std.sys.Random } {
     let seal = provider_label_key(pages)
     if key.is_empty() || seal.is_empty() { return "" }
-    provider_seal(seal, "voice-key\n$key")
+    speech_digest(std.enc.hex_str(seal), "voice-key\n$key")
 }
 
 priv fn speech_keys_answer(pages: std.sync.Shared<std.sync.Mutex<Pages>>, keys: SpeechKeys) -> http.Response needs { occrypt.Crypto, std.sys.Random } {
@@ -150,26 +157,60 @@ priv fn speech_keys_answer(pages: std.sync.Shared<std.sync.Mutex<Pages>>, keys: 
     json(200, out.finish().encode())
 }
 
+// What the old server's checker said about one field, in its own shape.
+priv fn speech_kind(value: std.json.Value) -> str {
+    if value.is_null() { "null" } else if value.is_array() { "array" } else if value.is_object() { "object" }
+        else if value.is_str() { "string" } else if value.as_bool().is_some() { "boolean" } else { "number" }
+}
+
+priv fn speech_issue(name: str, value: std.json.Value) -> str {
+    let at = "\"path\":[${std.json.encode(name)}]"
+    let .Some(text) = value.as_str() else {
+        let kind = speech_kind(value)
+        let wrong = "\"code\":\"invalid_type\",\"path\":[],\"message\":\"Invalid input: expected"
+        return "{\"code\":\"invalid_union\",\"errors\":[[{\"code\":\"invalid_value\",\"values\":[\"\"],\"path\":[],\"message\":\"Invalid input: expected \\\"\\\"\"}],[{\"expected\":\"null\",$wrong null, received $kind\"}],[{\"expected\":\"string\",$wrong string, received $kind\"}]],$at,\"message\":\"Invalid input\"}"
+    }
+    if occlassify.trim(text).is_empty() {
+        return "{\"origin\":\"string\",\"code\":\"too_small\",\"minimum\":1,\"inclusive\":true,$at,\"message\":\"Too small: expected string to have >=1 characters\"}"
+    }
+    "{\"origin\":\"string\",\"code\":\"too_big\",\"maximum\":1024,\"inclusive\":true,$at,\"message\":\"Too big: expected string to have <=1024 characters\"}"
+}
+
+priv fn speech_refused_patch(issues: Vec<str>) -> http.Response {
+    let text = "[${std.text.join(issues, ",")}]"
+    problem(400, std.json.format_pretty(text) ?? text)
+}
+
 priv fn speech_keys_change(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { occrypt.Crypto, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
-    let invalid = problem(400, "Invalid voice keys")
-    let patch = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
-    if !session_project_json(req) || !patch.is_object() || !answer_unique(patch) { return invalid }
+    let patch = if session_project_json(req) || !req.body_bytes().is_empty() { std.json.Value.parse_bytes(req.body_bytes()) ?? std.json.Value.Null } else { std.json.Value.Null }
+    if !patch.is_object() {
+        // Nothing but an object or a list passes the reader, so null is a body that is missing.
+        let kind = if patch.is_null() { "undefined" } else { speech_kind(patch) }
+        return speech_refused_patch(["{\"expected\":\"object\",\"code\":\"invalid_type\",\"path\":[],\"message\":\"Invalid input: expected object, received $kind\"}"])
+    }
     let keys = speech_keys(config)
-    if patch is .Object { keys: names, values } {
-        for i in 0..names.len() {
-            let value = values.get(i)
-            let key = speech_key(value)
-            // Empty text or null removes the key. Anything else has to be one.
-            if key.is_empty() && !value.is_null() && value.as_str() != .Some("") { return invalid }
-            match names.get(i) {
-                "openai" => keys.openai = key,
-                "openaiCompatible" => keys.compatible = key,
-                "stt" => keys.stt = key,
-                _ => return invalid,
-            }
+    let issues: Vec<str> = []
+    let strange: Vec<str> = []
+    for name in ["openai", "openaiCompatible", "stt"] {
+        let value = patch.get(name) ?? continue
+        let key = speech_key(value)
+        // Empty text or null removes the key. Anything else has to be one.
+        if key.is_empty() && !value.is_null() && value.as_str() != .Some("") { issues.push(speech_issue(name, value)); continue }
+        match name {
+            "openai" => keys.openai = key,
+            "openaiCompatible" => keys.compatible = key,
+            _ => keys.stt = key,
         }
     }
+    if patch is .Object { keys: names, .. } {
+        for i in 0..names.len() { if names[i] != "openai" && names[i] != "openaiCompatible" && names[i] != "stt" { strange.push(std.json.encode(names[i])) } }
+    }
+    if !strange.is_empty() {
+        let said = std.json.encode("Unrecognized key${if strange.len() > 1 { "s" } else { "" }}: ${std.text.join(strange, ", ")}")
+        issues.push("{\"code\":\"unrecognized_keys\",\"keys\":[${std.text.join(strange, ",")}],\"path\":[],\"message\":$said}")
+    }
+    if !issues.is_empty() { return speech_refused_patch(issues) }
     if patch.get_view("openaiCompatible").is_some() {
         // A new key starts with the server it was typed for, and no other.
         keys.origins = []
@@ -259,37 +300,17 @@ priv fn speech_key_plain(key: str) -> bool {
     true
 }
 
-// The key behind a listed login, or "" when it is no longer the active one.
-priv fn speech_login_key(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, entries: std.json.Value, login: VoiceLogin) -> str
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let key = ""
-    if login.login.starts_with("env:") {
-        let env = occapabilities.overlay(config.shell_env, environment_variables(config, pages, config.root))
-        key = occlassify.trim(occapabilities.found(env, login.login[4..login.login.len()]) ?? "")
-        // OpenCode itself uses the key written into its config over this one.
-        if !login.typed.is_empty() && login.typed != key { return "" }
-    } else {
-        for i in 0..entries.len() {
-            let row = entries.at_view(i) ?? continue
-            let value = row.get("value") ?? .Null
-            if field_text(row, "id") == login.login && (row.get("active") ?? .Null) == .Bool(true) && field_text(value, "type") == "key" { key = field_text(value, "key") }
-        }
-    }
-    if speech_key_plain(key) { key } else { "" }
-}
-
 priv fn speech_digest(secret: str, key: str) -> str needs { occrypt.Crypto } {
     std.enc.base64_str(occrypt.hmac_sha256(secret, std.bytes.of_str(key)), .UrlNoPad)
 }
 
-priv fn speech_grant(keys: SpeechKeys, login: VoiceLogin, origin: str, key: str) -> SpeechGrant needs { occrypt.Crypto } {
-    SpeechGrant { provider: login.id.clone(), origin: origin.clone(),
-        entry: if login.login.starts_with("env:") { "" } else { login.login.clone() }, digest: speech_digest(keys.secret, key) }
+priv fn speech_grant(keys: SpeechKeys, login: VoiceLogin, origin: str) -> SpeechGrant needs { occrypt.Crypto } {
+    SpeechGrant { provider: login.id.clone(), origin: origin.clone(), entry: login.login.clone(), digest: speech_digest(keys.secret, login.key) }
 }
 
 // Bound to the key's bytes: another key under the same login needs a new answer.
-priv fn speech_granted(keys: SpeechKeys, login: VoiceLogin, origin: str, key: str) -> bool needs { occrypt.Crypto } {
-    !key.is_empty() && !keys.secret.is_empty() && keys.grants.contains(speech_grant(keys, login, origin, key))
+priv fn speech_granted(keys: SpeechKeys, login: VoiceLogin, origin: str) -> bool needs { occrypt.Crypto } {
+    !keys.secret.is_empty() && keys.grants.contains(speech_grant(keys, login, origin))
 }
 
 // Whether anything was confirmed for this origin. Without it no login is read.
@@ -302,21 +323,13 @@ priv fn speech_known(keys: SpeechKeys, origin: str, provider: Option<str>) -> bo
 priv fn speech_provider_key(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, keys: SpeechKeys, choice: Option<str>, address: str) -> str
     needs { occrypt.Crypto, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(origin) = voice_origin(address) else { return "" }
-    if choice == .Some("") || !speech_known(keys, origin, choice) || refusal(config, config.root, false).is_some() { return "" }
+    if choice == .Some("") || !speech_known(keys, origin, choice) { return "" }
     let found: Vec<VoiceLogin> = []
-    for login in voice_logins(config) ?? return "" {
+    for login in voice_logins(config, pages) ?? return "" {
         if (if choice is .Some(id) { login.id == id } else { login.origin == .Some(origin.clone()) }) { found.push(login.clone()) }
     }
-    if found.len() != 1 { return "" }
-    let key = speech_login_key(config, pages, quota_entries(config), found[0])
-    if speech_granted(keys, found[0], origin, key) { key } else { "" }
-}
-
-// Everything confirmed for one provider at one origin.
-priv fn speech_confirmed(keys: SpeechKeys, provider: str, origin: str) -> Vec<SpeechGrant> {
-    let result: Vec<SpeechGrant> = []
-    for grant in keys.grants { if grant.provider == provider && grant.origin == origin { result.push(grant.clone()) } }
-    result
+    if found.is_empty() || (choice.is_none() && found.len() != 1) || !speech_granted(keys, found[0], origin) { return "" }
+    found[0].key.clone()
 }
 
 // The saved key of a custom server. Runs under the writes lock.
@@ -331,58 +344,41 @@ priv fn speech_approve_saved(config: Access, meta: http.RequestMeta, pages: std.
     json(200, r#"{"approval":"added"}"#)
 }
 
-// A provider's key, read before the writes lock this runs under. `seen` is what
-// was confirmed before that read. .None when it changed since: the other answer
-// may be for a newer login, so this one has to be read again.
-priv fn speech_approve_login(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    login: VoiceLogin, origin: str, key: str, seen: Vec<SpeechGrant>) -> Option<http.Response>
+priv fn speech_approve_login(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, login: VoiceLogin, origin: str) -> http.Response
     needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
-    // The client may have left or signed out, and trust may be gone.
-    if classification_guard(config, meta, pages) is .Some(answer) { return .Some(answer) }
     let failed = problem(500, "Could not store the approval")
     let keys = speech_keys(config)
-    if speech_granted(keys, login, origin, key) { return .Some(json(200, r#"{"approval":"kept"}"#)) }
-    if speech_confirmed(keys, login.id, origin) != seen { return .None }
-    if keys.secret.is_empty() { keys.secret = std.enc.base64_str(std.sys.Random.bytes(32) ?? return .Some(failed), .UrlNoPad) }
+    if speech_granted(keys, login, origin) { return json(200, r#"{"approval":"kept"}"#) }
+    if keys.secret.is_empty() { keys.secret = std.enc.base64_str(std.sys.Random.bytes(32) ?? return failed, .UrlNoPad) }
     keys.grants.retain { grant => grant.provider != login.id || grant.origin != origin }
-    keys.grants.push(speech_grant(keys, login, origin, key))
-    if !speech_keys_save(config, meta, pages, keys) { return .Some(failed) }
-    .Some(json(200, r#"{"approval":"added"}"#))
+    keys.grants.push(speech_grant(keys, login, origin))
+    if !speech_keys_save(config, meta, pages, keys) { return failed }
+    json(200, r#"{"approval":"added"}"#)
 }
 
 priv fn speech_approve(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, input: std.json.Value, address: str) -> http.Response
     needs { occrypt.Crypto, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let refused = json(200, r#"{"approval":"refused"}"#)
-    let origin = voice_origin(address) ?? return refused
     let provider = field_text(input, "keyProvider")
     let id = field_text(input, "keyId")
+    let origin = voice_origin(address) ?? return refused
     if provider.is_empty() { return writes.with { mut _guard => speech_approve_saved(config, meta, pages, id, origin) } }
-    loop {
-        let seen = speech_confirmed(speech_keys(config), provider, origin)
-        // OpenCode may take 20 seconds to answer. Every other save waits for the
-        // writes lock, so it is taken only once the key is here.
-        let logins = voice_logins(config) ?? return problem(500, "Could not store the approval")
-        let at = (logins.find_index { login => login.id == provider }) ?? return refused
-        let login = logins[at].clone()
-        if login.login != id { return refused }
-        let key = speech_login_key(config, pages, quota_entries(config), login)
-        if key.is_empty() { return refused }
-        let done = writes.with { mut _guard => speech_approve_login(config, meta, pages, login, origin, key, seen) }
-        if done is .Some(answer) { return answer }
-    }
+    // OpenCode may take seconds to answer. Every other save waits for the writes
+    // lock, so it is taken only once the key is here.
+    let logins = voice_logins(config, pages) ?? return problem(500, "Could not store the approval")
+    let at = (logins.find_index { login => login.id == provider }) ?? return refused
+    let login = logins[at].clone()
+    if speech_key_id(pages, login.key) != id { return refused }
+    writes.with { mut _guard => speech_approve_login(config, meta, pages, login, origin) }
 }
 
 // The key for api.openai.com: the server's own, else the active sign-in.
-priv fn speech_openai(config: Access) -> str needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn speech_openai(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !config.speech.key.is_empty() { return config.speech.key.clone() }
-    let entries = quota_entries(config)
+    let logins = voice_stored(config, pages, false) ?? return ""
     for name in ["openai", "codex", "chatgpt"] {
-        for i in 0..entries.len() {
-            let row = entries.at_view(i) ?? continue
-            if field_text(row, "integrationID") != name || (row.get("active") ?? .Null) != .Bool(true) { continue }
-            // As on the web, a stored key is no sign-in, and later names are not asked.
-            return field_text(row.get("value") ?? .Null, "access")
-        }
+        // A stored key is no sign-in, and later names are then not asked.
+        if logins.lookup(name) is .Some(login) { return login.access.clone() }
     }
     ""
 }
@@ -526,7 +522,7 @@ priv fn speech_failure(input: std.json.Value, message: str) -> http.Response {
     let detail = std.json.object()
     for name in ["model", "voice"] { if (input.get(name) ?? .Null).as_str() is .Some(value) { detail.push(name, .Str(value)) } }
     let base = input.get("baseURL") ?? .Null
-    detail.push("hasBaseURL", .Bool(!base.is_null() && base != .Str("") && base != .Bool(false)))
+    detail.push("hasBaseURL", .Bool(!base.is_null() && base != .Str("") && base != .Bool(false) && base.as_f64() != .Some(0.0)))
     let out = std.json.object()
     out.push("error", .Str(message.clone()))
     out.push("detail", detail.finish())
@@ -547,24 +543,20 @@ priv fn speech_speak(input: std.json.Value, meta: http.RequestMeta, config: Acce
     let keys = speech_keys(config)
     let key = occlassify.trim(field_text(input, "apiKey"))
     let typed = !key.is_empty()
-    let withheld = false
     let provided = false
-    if !typed && !custom {
-        key = keys.openai.clone()
-        if key.is_empty() { key = speech_openai(config) }
+    if !typed { key = if custom { keys.compatible.clone() } else { keys.openai.clone() } }
+    if key.is_empty() && custom {
+        key = speech_provider_key(config, pages, keys, (input.get("keyProvider") ?? .Null).as_str(), base.value)
+        provided = !key.is_empty()
+    }
+    if key.is_empty() && !custom {
+        key = speech_openai(config, pages)
         if key.is_empty() {
             return problem(503, "TTS service not available. Please configure OpenAI in OpenCode, provide an API key, or set a custom server URL in settings.")
         }
-    } else if !typed {
-        if keys.compatible.is_empty() {
-            key = speech_provider_key(config, pages, keys, (input.get("keyProvider") ?? .Null).as_str(), base.value)
-            provided = !key.is_empty()
-        } else {
-            withheld = !keys.origins.contains(voice_origin(base.value) ?? "")
-            if !withheld { key = keys.compatible.clone() }
-        }
     }
 
+    if speech_wide(key) is .Some(wide) { return speech_failure(input, "Failed to generate speech: $wide") }
     let body = std.json.object()
     body.push("model", .Str((input.get("model") ?? .Null).as_str() ?? "gpt-4o-mini-tts"))
     body.push("voice", .Str((input.get("voice") ?? .Null).as_str() ?? "nova"))
@@ -583,22 +575,29 @@ priv fn speech_speak(input: std.json.Value, meta: http.RequestMeta, config: Acce
         .Gone => return problem(499, "Speech was cancelled"),
         .Audio(value) => value,
         .Failed { status, message } => {
-            if withheld && (status == 401 || status == 403) {
-                return speech_failure(input, "The saved key was not sent, because this server's address is not confirmed for it. Confirm it in Settings > Voice.")
-            }
             if provided { return speech_failure(input, if status == 0 { "Speech failed: the server could not be reached" } else { "Speech failed: the server answered $status" }) }
-            // A server may quote the key it refused.
-            if speech_echo(key, std.bytes.of_str(message)) { return speech_failure(input, "Failed to generate speech: the server answered $status") }
             return speech_failure(input, "Failed to generate speech: $message")
         },
     }
     let header = answered.headers.get("content-type")
     let media = if provided { speech_media(header) } else { header ?? "audio/mpeg" }
-    // A short key can turn up in sound by chance.
-    if media.is_empty() || ((provided || (!typed && key.len() >= 12)) && speech_echo(key, answered.body)) {
+    if media.is_empty() || (provided && speech_echo(key, answered.body)) {
         return speech_failure(input, "Speech failed: the server's answer was not accepted")
     }
     speech_audio(media, move answered.body)
+}
+
+// A header holds Latin letters only. The words are Node's.
+priv fn speech_wide(key: str) -> Option<str> {
+    let at: u64 = 7
+    for c in key.chars() {
+        // Node counts and names UTF-16 units.
+        let code: u32 = c
+        let unit: u32 = if code > 65535 { 55296 + (code - 65536) / 1024 } else { code }
+        if unit > 255 { return .Some("Cannot convert argument to a ByteString because the character at index $at has a value of $unit which is greater than 255.") }
+        at += 1
+    }
+    .None
 }
 
 // Voice IDs of {"voices":[..]} or {"data":[{"voices":[..]}]}, where a voice is
@@ -688,7 +687,7 @@ priv fn speech_list(input: std.json.Value, address: str, meta: http.RequestMeta,
             else if without.contains(status) { "" }
             else if status < 200 || status >= 300 { "upstream_error" }
             else if large { "list_too_large" } else { "" }
-        for voice in voices { if speech_echo(key, std.bytes.of_str(voice)) { code = "upstream_error" } }
+        if !saved { for voice in voices { if speech_echo(key, std.bytes.of_str(voice)) { code = "upstream_error" } } }
     }
     let out = std.json.object()
     if code.is_empty() {
@@ -720,49 +719,17 @@ priv fn speech_sniff(bytes: [u8]) -> str {
     ""
 }
 
-// Gemini answers 24 kHz, 16-bit mono sound without a header.
-priv fn speech_wav(pcm: [u8]) -> Vec<u8> {
-    let size = pcm.len().to_u32()
-    let out = std.bytes.Bytes.with_capacity(pcm.len() + 44)
-    out.push_str("RIFF")
-    out.push_u32_le(size + 36)
-    out.push_str("WAVEfmt ")
-    out.push_u32_le(16)
-    out.push_u16_le(1)
-    out.push_u16_le(1)
-    out.push_u32_le(24000)
-    out.push_u32_le(48000)
-    out.push_u16_le(2)
-    out.push_u16_le(16)
-    out.push_str("data")
-    out.push_u32_le(size)
-    out.push_bytes(pcm)
-    std.bytes.Bytes.into_vec(move out)
-}
-
-// A provider may quote the key it refused, and OpenCode passes its words on.
-priv fn speech_scrub(config: Access, message: str) -> str needs { http.Client, std.sys.Fs, std.os.Libc } {
-    let entries = quota_entries(config)
-    let words = std.bytes.of_str(message)
-    for i in 0..entries.len() {
-        let value = (entries.at_view(i) ?? continue).get("value") ?? .Null
-        for name in ["key", "access", "refresh"] { if speech_echo(field_text(value, name), words) { return "the provider refused the request" } }
-    }
-    message.clone()
-}
-
 // A folder OpenCode has just started knows the models before it has read its
 // config, and would send the text and the key to the provider's usual host
-// instead of the address set there. An old OpenCode without plugins goes on.
+// instead of the address set there. An OpenCode without plugins goes on.
 priv fn speech_folder(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Response>
     needs { http.Client, std.sys.Clock } {
     let until = std.sys.Clock.now() / 1000000 + 10000
     loop {
         if !speech_live(meta, pages) { return .Some(problem(499, "Speech was cancelled")) }
         let now = std.sys.Clock.now() / 1000000
-        if now >= until { return .Some(problem(503, "OpenCode is still loading its settings. Try again.")) }
+        if now >= until { return .None }
         let (status, plugins) = model_wire(config, "/api/plugin", .None, std.num.min(until - now, 1000))
-        if status == 403 { return .Some(json(403, plugins.encode())) }
         if status == 404 || (status == 200 && (plugins.get("data") ?? .Null).len() != 0) { return .None }
         std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
     }
@@ -780,7 +747,6 @@ priv fn speech_opencode(input: std.json.Value, meta: http.RequestMeta, config: A
         return problem(409, "OpenCode voice needs the OpenCode server managed by OpenChamber. Choose another source in Settings > Voice.")
     }
     if config.upstream == 0 { return problem(503, "OpenCode is not running") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
     // The config folder's models are the ones Settings lists.
     let base = config.clone()
     base.root = config.options.global_dirs[0].clone()
@@ -819,7 +785,7 @@ priv fn speech_opencode(input: std.json.Value, meta: http.RequestMeta, config: A
             if reply.body.is_empty() { return problem(502, "$model returned no audio") }
             let media = speech_sniff(reply.body)
             if !media.is_empty() { return speech_audio(media, move reply.body) }
-            if headerless && reply.body.len() % 2 == 0 { return speech_audio("audio/wav", speech_wav(reply.body)) }
+            if headerless && reply.body.len() % 2 == 0 { return speech_audio("audio/wav", pcm_wav(reply.body, 24000)) }
             return problem(502, "$model returned audio in an unrecognized format")
         }
         let failure = std.json.Value.parse_bytes(reply.body) ?? .Null
@@ -829,48 +795,63 @@ priv fn speech_opencode(input: std.json.Value, meta: http.RequestMeta, config: A
             headerless = true
             continue
         }
-        if tag == "ModelNotFoundError" {
-            // A folder that just started knows no models until its plugins load.
-            let delays: Vec<u64> = [500, 1000, 2000]
-            if retries < delays.len() {
-                if !speech_pause(delays[retries], meta, pages) { return gone }
-                retries += 1
-                continue
-            }
-            return problem(409, "$model is not available in OpenCode now. Pick another model in Settings > Voice.")
+        let refusal = speech_refusal(config, model, reply.status, reply.body)
+        // A folder that just started knows no models until its plugins load.
+        let delays: Vec<u64> = [500, 1000, 2000]
+        if refusal.status == 404 && retries < delays.len() {
+            if !speech_pause(delays[retries], meta, pages) { return gone }
+            retries += 1
+            continue
         }
-        let said = speech_scrub(config, if message.is_empty() { "OpenCode answered ${reply.status}" } else { message })
-        match tag {
-            "UnsupportedModelError" => return problem(409, said),
-            "InvalidRequestError" => return problem(400, said),
-            "ServiceUnavailableError" => return problem(503, said),
-            "ProviderRequestError" => {
-                // OpenCode ends this way when it cannot read what the provider sent. The window translates the code.
-                if message.ends_with("sent an invalid stream event") {
-                    let out = std.json.object()
-                    out.push("error", .Str("OpenCode could not read the response from $model. Try again, or pick another model in Settings > Voice."))
-                    out.push("reasonCode", .Str("provider_response_unreadable"))
-                    return json(502, out.finish().encode())
-                }
-                return problem(502, "$model: $said")
-            },
-            _ => {},
-        }
-        if info(config, 3000) is .Some(about) {
-            let version = field_text(std.json.Value.parse_bytes(about.body) ?? .Null, "version")
-            if voice_unsupported(version) { return problem(409, "OpenCode $version has no voice models. Update it to 2.6.0 or newer.") }
-        }
-        return problem(502, "$model: $said")
+        let out = std.json.object()
+        out.push("error", .Str(refusal.message))
+        if !refusal.reason.is_empty() { out.push("reasonCode", .Str(refusal.reason)) }
+        return json(if refusal.status == 404 { 409 } else { refusal.status }, out.finish().encode())
     }
+}
+
+// What a failed speech or transcription request to OpenCode means, in the words
+// of toVoiceError. Status 404 is a model that is not there, or not yet.
+priv struct SpeechRefusal { status: u16, message: str, reason: str = "" }
+
+priv fn speech_refusal(config: Access, model: str, status: u16, body: [u8]) -> SpeechRefusal needs { http.Client, std.sys.Clock, std.os.Libc } {
+    let failure = std.json.Value.parse_bytes(body) ?? .Null
+    let message = field_text(failure, "message")
+    let tag = field_text(failure, "_tag")
+    if tag == "ModelNotFoundError" {
+        return SpeechRefusal { status: 404, message: "$model is not available in OpenCode now. Pick another model in Settings > Voice." }
+    }
+    // The client of the old server only read errors it knew.
+    let known: Vec<str> = ["UnsupportedModelError", "InvalidRequestError", "ServiceUnavailableError", "ProviderRequestError"]
+    let said = if message.is_empty() || !known.contains(tag) { "UnexpectedStatus: $status" } else { message }
+    match tag {
+        "UnsupportedModelError" => return SpeechRefusal { status: 409, message: said },
+        "InvalidRequestError" => return SpeechRefusal { status: 400, message: said },
+        "ServiceUnavailableError" => return SpeechRefusal { status: 503, message: said },
+        "ProviderRequestError" => {
+            // OpenCode ends this way when it cannot read what the provider sent. The window translates the code.
+            if message.ends_with("sent an invalid stream event") {
+                return SpeechRefusal { status: 502, message: "OpenCode could not read the response from $model. Try again, or pick another model in Settings > Voice.",
+                    reason: "provider_response_unreadable" }
+            }
+            return SpeechRefusal { status: 502, message: "$model: $said" }
+        },
+        _ => {},
+    }
+    if info(config, 3000) is .Some(about) {
+        let version = field_text(std.json.Value.parse_bytes(about.body) ?? .Null, "version")
+        if voice_unsupported(version) { return SpeechRefusal { status: 409, message: "OpenCode $version has no voice models. Update it to 2.6.0 or newer." } }
+    }
+    SpeechRefusal { status: 502, message: "$model: $said" }
 }
 
 priv fn voice_speech(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>) -> http.Response
     needs { occrypt.Crypto, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     if !speech_live(meta, pages) { return problem(401, "Unauthorized") }
+    if voice_retired(meta.route_id) { return json(410, r#"{"error":"This OpenChamber route has been retired"}"#) }
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     if meta.route_id == 1819 { return speech_keys_answer(pages, speech_keys(config)) }
     if meta.route_id == 1820 {
-        if classification_guard(config, meta, pages) is .Some(answer) { return answer }
         return writes.with { mut _guard => speech_keys_change(req, meta, config, pages) }
     }
     if !session_project_json(req) {
@@ -880,8 +861,7 @@ priv fn voice_speech(req: http.Request, meta: http.RequestMeta, config: Access, 
             _ => "Send the speech request as JSON",
         })
     }
-    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-    if !answer_unique(input) { return problem(400, "Invalid JSON") }
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
     let enterprise = env.policy().enterpriseMode
     if meta.route_id == 1815 { return speech_speak(input, meta, config, pages, enterprise) }
@@ -894,6 +874,5 @@ priv fn voice_speech(req: http.Request, meta: http.RequestMeta, config: Access, 
         return json(if base.code == "enterprise_mode" { 403 } else { 400 }, out.finish().encode())
     }
     if meta.route_id == 1817 { return speech_list(input, base.value, meta, config, pages) }
-    if classification_guard(config, meta, pages) is .Some(answer) { return answer }
     speech_approve(config, meta, pages, writes, input, base.value)
 }

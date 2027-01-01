@@ -19,11 +19,6 @@ priv layer PairedApp(config: Access, home: str, pages: std.sync.Shared<std.sync.
         b.add(http.Method.Post, "/api/tracked-items/interest", 871)?
         b.add(http.Method.Post, "/api/tracked-items/presence", 872)?
         b.add(http.Method.Post, "/api/tracked-items/refresh", 873)?
-        b.add(http.Method.Get, "/api/source-control/providers", 680)?
-        b.add(http.Method.Get, "/api/source-control/instances", 681)?
-        b.add(http.Method.Get, "/api/source-control/{provider}/auth/accounts", 684)?
-        b.add(http.Method.Get, "/api/source-control/{provider}/auth/status", 685)?
-        b.add(http.Method.Delete, "/api/source-control/{provider}/auth", 687)?
         b.add(http.Method.Get, "/api/openchamber/release-notes", 802)?
         b.add(http.Method.Post, "/api/openchamber/update-install", 803)?
         b.add(http.Method.Get, "/api/opencode/upgrade-status", 807)?
@@ -55,7 +50,6 @@ priv layer PairedApp(config: Access, home: str, pages: std.sync.Shared<std.sync.
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let id = meta.route_id
         if project_context_route(id) { return .Reply(project_context_request(req, meta, config, pages)) }
-        if id >= 680 && id <= 687 { return .Reply(sa_http(req, meta, config, pages)) }
         if id == 270 { return .Reply(git_write(req, meta, config, home, pages, repo)) }
         if git_net_route(id) {
             return provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
@@ -112,9 +106,6 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.post("/api/tracked-items/interest").body_json("{}"),
             http.TestReq.post("/api/tracked-items/presence").body_json("{}"),
             http.TestReq.post("/api/tracked-items/refresh").body_json("{}"),
-            http.TestReq.get("/api/source-control/providers"),
-            http.TestReq.get("/api/source-control/instances"),
-            http.TestReq.get("/api/source-control/github/auth/status"),
             http.TestReq.get("/api/openchamber/release-notes"),
             http.TestReq.get("/api/opencode/upgrade-status"),
             // Stops at the client's own fork data, which is past the caller check.
@@ -133,8 +124,6 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
             http.TestReq.get("/api/openchamber/relay/status"),
         ]
         let closed: Vec<http.TestReq> = [
-            http.TestReq.get("/api/source-control/github/auth/accounts"),
-            http.TestReq.delete("/api/source-control/github/auth"),
             http.TestReq.post("/api/openchamber/update-install").body_json("{}"),
             http.TestReq.post("/api/opencode/upgrade").body_json("{}"),
             http.TestReq.post("/api/git/repository-credential").body_json("{}"),
@@ -164,7 +153,7 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                 let answers: Vec<(str, u16)> = []
                 for (who, auth) in [("nobody", ""), ("unknown", CREATE_TOKEN), ("hub", peer.clone())] {
                     // Another machine may use Git here, as on the old server.
-                    if who == "hub" && (i == 10 || i == 11 || i == 12 || i == 13 || i == 15 || i == 16 || i == 17) { continue }
+                    if who == "hub" && (i == 7 || i == 8 || i == 9 || i == 10 || i == 12 || i == 13 || i == 14) { continue }
                     answers.push((who.clone(), app.call(control_as(all[i], auth)).status))
                 }
                 // A cookie beside a device key is either refused or settled to the key, as the old gate did.
@@ -176,15 +165,15 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                 }
                 for (who, status) in answers {
                     // A paired hub may update this computer.
-                    if who == "hub" && i == open.len() + 2 { continue }
+                    if who == "hub" && i == open.len() { continue }
                     // Its windows answer the browser requests of this computer's sessions, see node_view.blood.
                     if who == "hub" && i == open.len() + 7 { continue }
                     // A hub may read release notes and ask for the version of OpenCode.
-                    if who == "hub" && (i == 8 || i == 9) { continue }
+                    if who == "hub" && (i == 5 || i == 6) { continue }
                     // Notes and tracked items are open to a paired hub as to any other device.
                     if who == "hub" && i < 5 { continue }
                     // The old server opens its Git and shared page addresses to a paired hub as to any other device.
-                    if who == "hub" && i >= 10 && i < open.len() { continue }
+                    if who == "hub" && i >= 7 && i < open.len() { continue }
                     if status == 401 || status == 403 { continue }
                     leaks += 1
                     std.sys.Stdio.eprintln("refusal $i $who answered $status")

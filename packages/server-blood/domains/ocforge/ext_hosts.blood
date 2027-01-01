@@ -17,3 +17,18 @@ pub fn ext_forge_of(provider: str) -> std.json.Value needs { Host } {
     Host.keep(key, .Some(dump(obj([("at", n(Host.now())), ("row", found.clone())]))))
     found
 }
+
+// The Git hosts and the trackers that extensions serve, each list as one text to compare.
+pub fn guests_served(guests: Vec<std.json.Value>) -> (str, str) {
+    let (hosts, trackers) = ("", "")
+    for guest in guests {
+        let row = list([g(guest, "id"), g(guest, "name"), g(guest, "version"), g(guest, "packageRoot"), g(guest, "service"), g(guest, "capabilityGrants")])
+        if (xf_eligible(guest) && ((try xf_descriptor_build(guest)).is_ok())) { hosts = "$hosts${dump(row)}${dump(g(guest, "sourceControl"))}\n" }
+        if etk_is_tracker_guest(guest) { trackers = "$trackers${dump(row)}${dump(g(guest, "tracker"))}\n" }
+    }
+    (hosts, trackers)
+}
+// Sign-ins for the Git host of an extension go when the extension is removed, not when it is switched off.
+pub fn ext_forge_gone(guest: str, removed: bool) needs { Host } {
+    if removed { auth_drop("ext-$guest") catch { Fail { message, .. } => Host.log("Failed to withdraw an extension Git host: $message") } }
+}

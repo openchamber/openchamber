@@ -5,7 +5,7 @@ test "OpenCode is told to keep agent tools out of speech-models" {
         let config = file_fixture("speech-write")?
         defer cleanup_fixture(config.clone())
         let home = config.profile.path.clone()
-        let file = switch_install(config) ?? ""
+        let file = switch_install(config, ExtShare {}) ?? ""
         assert file == "$home/opencode.managed.json"
         for _ in 0..2 {
             let text = std.sys.Fs.read_text(file)?

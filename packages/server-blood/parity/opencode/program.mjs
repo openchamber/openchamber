@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, request as askHttp } from 'node:http';
 const read = () => { try { return JSON.parse(readFileSync('/p/program.json', 'utf8')); } catch { return {}; } };
 const plan = read();
 const args = process.argv.slice(2);
@@ -33,7 +33,7 @@ const server = createServer((request, response) => {
   if (request.headers.authorization !== wait) return send(401, { error: 'Unauthorized' });
   if (path === '/api/experimental/migration/v1') return send(200, { status: plan.stop ? 'error' : 'completed' });
   if (path === '/api/info') return read().sick ? send(500, { error: 'sick' }) : send(200, { version, pid: process.pid });
-  if (path === '/api/event') { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(`data: ${JSON.stringify({ id: 'evt_connected', type: 'server.connected', data: {} })}\n\n`); appendFileSync('/p/streams.log', `${Date.now()}\n`); const beat = setInterval(() => { if (!read().hush) response.write(': still here\n\n'); }, 10000); response.on('close', () => clearInterval(beat)); readers.add(response); response.on('close', () => readers.delete(response)); return undefined; }
+  if (path === '/api/event' && !plan.forward) { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(`data: ${JSON.stringify({ id: 'evt_connected', type: 'server.connected', data: {} })}\n\n`); appendFileSync('/p/streams.log', `${Date.now()}\n`); const beat = setInterval(() => { if (!read().hush) response.write(': still here\n\n'); }, 10000); response.on('close', () => clearInterval(beat)); readers.add(response); response.on('close', () => readers.delete(response)); return undefined; }
   if (path === '/api/experimental/generate/image') return undefined;
   const chat = /^\/api\/session\/(ses_\w+)$/.exec(path)?.[1];
   if (chat && read().chatty) return send(200, { data: { id: chat, title: 'Lab', projectID: 'project', location: { directory: '/p/project' }, time: { created: 1700000000000, updated: 1700000000000 }, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } });
@@ -47,6 +47,15 @@ const server = createServer((request, response) => {
   if (path === '/api/experimental/persistent-pty/handoff') {
     appendFileSync('/p/handoff.log', `${request.method}\n`);
     return send(200, { handoff: { directory: '/p/tmp', instanceID: 'one', ticket: 'two', expiresAt: Date.now() + 30000 } });
+  }
+  if (plan.forward) {
+    const headers = { ...request.headers };
+    delete headers.authorization;
+    const ask = askHttp({ host: '127.0.0.1', port: plan.forward, method: request.method, path: request.url, headers }, (answer) => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); });
+    ask.on('error', () => response.destroy());
+    response.on('close', () => ask.destroy());
+    request.pipe(ask);
+    return undefined;
   }
   const session = { id: 'ses_one', title: 'Lab', projectID: 'project', location: { directory: '/p/project' }, time: { created: 1700000000000, updated: 1700000000000 }, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
   if (plan.load && path === '/api/session') return send(200, { data: [session], cursor: {} });

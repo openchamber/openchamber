@@ -95,7 +95,6 @@ priv struct Pages {
     priv diagnostic_routes: Map<u64,(str,str)> = Map.new(),
     priv chat_grants: occhatassets.Grants = occhatassets.Grants.new(),
     priv chat_streams: Map<u64, ChatStream> = Map.new(),
-    priv speech: SpeechLease = SpeechLease {},
     priv voice_files: VoiceFiles = VoiceFiles {},
     priv node_events: NodeEvents = NodeEvents {},
     priv node_previews: NodePreviews = NodePreviews {},
@@ -141,6 +140,7 @@ priv struct Pages {
     priv indexing: SearchInbox = SearchInbox {},
     priv warming: Warming = Warming {},
     priv lead_time: oclead.Team = oclead.new_team(),
+    priv lead_reviews: LeadReviews = LeadReviews {},
     priv lead_sleep: LeadSleep = LeadSleep {},
     priv calls: Map<u32, CallTicket> = Map.new(),
     // Archive requests by connection. Unlike `calls` these outlive the
@@ -175,6 +175,8 @@ priv struct Pages {
     pub compacting: Map<u64, str>,
     pub active: Map<u64, ocsync.Read>,
     pub activity: ocsync.Directory,
+    priv chat_cleanup: ChatCleanup = ChatCleanup {},
+    pub session_recovery: SessionRecovery = SessionRecovery {},
     pub connected: bool = false,
     pub streams: Map<u64, BrowserPipe>,
     pub revoked: Map<u64, http.ConnId>,
@@ -223,9 +225,8 @@ priv fn compact_unmark(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.M
     }
 }
 
-priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancellation } {
+priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO } {
     if browser != 0 { SpaceIO.revoke(browser) }
-    if p.speech.browser == browser { speech_cancel(mut p) }
     let slots: Vec<u32> = []
     p.calls.for_each { slot, ticket => if ticket.browser == browser { slots.push(slot) } }
     for slot in slots {

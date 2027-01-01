@@ -1,0 +1,224 @@
+namespace ocforge
+
+// ---- Stored tracker accounts files ----
+
+fn etk_target(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["authorizeUrl", "tokenUrl"], []) { return .None }
+    let auth = etk_text(value, "authorizeUrl", 1, 2048, false) ?? return .None
+    let token = etk_text(value, "tokenUrl", 1, 2048, false) ?? return .None
+    .Some(obj([("authorizeUrl", s(auth)), ("tokenUrl", s(token))]))
+}
+
+fn etk_credential(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let kind = g(value, "kind")
+    if !is_text(kind) { return .None }
+    if text(kind) == "token" {
+        if !etk_only(value, ["kind", "token", "login"], []) { return .None }
+        let token = etk_text(value, "token", 1, 4096, false) ?? return .None
+        let login = etk_req_nullable_text(value, "login", 1, 256, false) ?? return .None
+        return .Some(obj([("kind", s("token")), ("token", s(token)), ("login", login)]))
+    }
+    if text(kind) == "oauth" {
+        if !etk_only(value, ["kind", "accessToken", "refreshToken", "expiresAt", "target"], []) { return .None }
+        let access = etk_text(value, "accessToken", 1, 8192, false) ?? return .None
+        let refresh = etk_req_nullable_text(value, "refreshToken", 1, 8192, false) ?? return .None
+        let expires_raw = g(value, "expiresAt")
+        let expires: std.json.Value = if expires_raw.is_null() { .Null } else {
+            let x = int(expires_raw) ?? return .None
+            if x <= 0 { return .None }
+            expires_raw
+        }
+        let target = etk_target(g(value, "target")) ?? return .None
+        return .Some(obj([("kind", s("oauth")), ("accessToken", s(access)), ("refreshToken", refresh), ("expiresAt", expires), ("target", target)]))
+    }
+    .None
+}
+
+fn etk_uuid_ok(value: std.json.Value) -> bool {
+    if !is_text(value) { return false }
+    let x = text(value)
+    if x.len() != 36 { return false }
+    for i in 0..36 {
+        let c = x.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') { return false }
+    }
+    true
+}
+
+fn etk_mapping(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["defaultProjectPath", "containerProjectPaths"], []) { return .None }
+    let def = etk_req_nullable_text(value, "defaultProjectPath", 1, 4096, false) ?? return .None
+    let raw = g(value, "containerProjectPaths")
+    if !raw.is_object() { return .None }
+    let paths: Vec<(str, std.json.Value)> = []
+    for key in names(raw) {
+        if !etk_len_ok(key, 1, 256) { return .None }
+        let val = g(raw, key)
+        if !is_text(val) || !etk_len_ok(text(val), 1, 4096) { return .None }
+        paths.push((key.clone(), val.clone()))
+    }
+    .Some(obj([("defaultProjectPath", def), ("containerProjectPaths", obj(paths))]))
+}
+
+fn etk_preferences(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["sessionComments"], []) { return .None }
+    let flag_value = etk_bool(value, "sessionComments") ?? return .None
+    .Some(obj([("sessionComments", flag_value)]))
+}
+
+fn etk_session_record(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["identifier", "sessionOrigin", "started", "completed", "failure"], ["instance"]) { return .None }
+    let identifier = etk_text(value, "identifier", 1, 128, false) ?? return .None
+    let instance = etk_opt_value(value, "instance", 1, 2048, false, false) ?? return .None
+    let origin = etk_req_nullable_text(value, "sessionOrigin", 1, 2048, false) ?? return .None
+    let started = etk_bool(value, "started") ?? return .None
+    let completed = etk_bool(value, "completed") ?? return .None
+    let failure = etk_bool(value, "failure") ?? return .None
+    .Some(obj([("identifier", s(identifier)), ("instance", instance), ("sessionOrigin", origin), ("started", started), ("completed", completed), ("failure", failure)]))
+}
+
+fn etk_sessions(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let rows: Vec<(str, std.json.Value)> = []
+    for key in names(value) {
+        if !etk_len_ok(key, 1, 256) { return .None }
+        rows.push((key.clone(), etk_session_record(g(value, key)) ?? return .None))
+    }
+    .Some(obj(rows))
+}
+
+fn etk_client(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["id", "target"], ["secret"]) { return .None }
+    let id = etk_text(value, "id", 1, 512, false) ?? return .None
+    let secret = etk_opt_value(value, "secret", 1, 4096, false, false) ?? return .None
+    let target = etk_target(g(value, "target")) ?? return .None
+    .Some(obj([("id", s(id)), ("secret", secret), ("target", target)]))
+}
+
+fn etk_oauth_client(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["id", "target", "instance"], ["secret"]) { return .None }
+    let id = etk_text(value, "id", 1, 512, false) ?? return .None
+    let secret = etk_opt_value(value, "secret", 1, 4096, false, false) ?? return .None
+    let target = etk_target(g(value, "target")) ?? return .None
+    let instance = etk_text(value, "instance", 1, 2048, false) ?? return .None
+    .Some(obj([("id", s(id)), ("secret", secret), ("target", target), ("instance", s(instance))]))
+}
+
+fn etk_account(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["key", "providerId", "login", "instance", "revision", "connectedAt", "status", "credential"], ["name", "avatarUrl", "invalidReason"]) { return .None }
+    let key = etk_text(value, "key", 1, 2305, false) ?? return .None
+    let provider = etk_text(value, "providerId", 1, 256, false) ?? return .None
+    let login = etk_req_nullable_text(value, "login", 1, 256, false) ?? return .None
+    let instance = etk_text(value, "instance", 1, 2048, false) ?? return .None
+    let name = etk_opt_value(value, "name", 1, 256, false, false) ?? return .None
+    let avatar = etk_opt_value(value, "avatarUrl", 0, 2048, false, false) ?? return .None
+    let revision = g(value, "revision")
+    if !etk_uuid_ok(revision) { return .None }
+    let connected = etk_int_field(value, "connectedAt", 0, 9007199254740991) ?? return .None
+    let status = etk_enum(g(value, "status"), ["valid", "invalid"]) ?? return .None
+    let invalid = etk_opt_value(value, "invalidReason", 1, 256, false, false) ?? return .None
+    let credential = etk_credential(g(value, "credential")) ?? return .None
+    .Some(obj([("key", s(key)), ("providerId", s(provider)), ("login", login), ("instance", s(instance)), ("name", name), ("avatarUrl", avatar),
+        ("revision", revision), ("connectedAt", connected), ("status", s(status)), ("invalidReason", invalid), ("credential", credential)]))
+}
+
+fn etk_legacy_account(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["id", "login", "revision", "connectedAt", "status", "credential"], ["name", "avatarUrl", "invalidReason"]) { return .None }
+    let id = etk_text(value, "id", 1, 256, false) ?? return .None
+    let login = etk_req_nullable_text(value, "login", 1, 256, false) ?? return .None
+    let name = etk_opt_value(value, "name", 1, 256, false, false) ?? return .None
+    let avatar = etk_opt_value(value, "avatarUrl", 0, 2048, false, false) ?? return .None
+    let revision = g(value, "revision")
+    if !etk_uuid_ok(revision) { return .None }
+    let connected = etk_int_field(value, "connectedAt", 0, 9007199254740991) ?? return .None
+    let status = etk_enum(g(value, "status"), ["valid", "invalid"]) ?? return .None
+    let invalid = etk_opt_value(value, "invalidReason", 1, 256, false, false) ?? return .None
+    let credential = etk_credential(g(value, "credential")) ?? return .None
+    .Some(obj([("id", s(id)), ("login", login), ("name", name), ("avatarUrl", avatar), ("revision", revision), ("connectedAt", connected),
+        ("status", s(status)), ("invalidReason", invalid), ("credential", credential)]))
+}
+
+fn etk_tracker_v2(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["accounts", "activeAccountId"], ["client", "pinnedInstance", "mapping", "preferences", "sessions"]) { return .None }
+    let client = if has(value, "client") { etk_oauth_client(g(value, "client")) ?? return .None } else { undef() }
+    let raw_accounts = g(value, "accounts")
+    if !raw_accounts.is_array() || raw_accounts.len() > 32 { return .None }
+    let accounts: Vec<std.json.Value> = []
+    for row in arr(raw_accounts) { accounts.push(etk_account(row) ?? return .None) }
+    let active = etk_req_nullable_text(value, "activeAccountId", 1, 2305, false) ?? return .None
+    let pinned = etk_opt_value(value, "pinnedInstance", 1, 2048, false, false) ?? return .None
+    let mapping = if has(value, "mapping") { etk_mapping(g(value, "mapping")) ?? return .None } else { undef() }
+    let prefs = if has(value, "preferences") { etk_preferences(g(value, "preferences")) ?? return .None } else { undef() }
+    let sessions = if has(value, "sessions") { etk_sessions(g(value, "sessions")) ?? return .None } else { undef() }
+    .Some(obj([("client", client), ("accounts", list(accounts)), ("activeAccountId", active), ("pinnedInstance", pinned),
+        ("mapping", mapping), ("preferences", prefs), ("sessions", sessions)]))
+}
+
+fn etk_tracker_v1(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["instance", "accounts", "activeAccountId"], ["client", "mapping", "preferences", "sessions"]) { return .None }
+    let instance = etk_req_nullable_text(value, "instance", 1, 2048, false) ?? return .None
+    let client = if has(value, "client") { etk_client(g(value, "client")) ?? return .None } else { undef() }
+    let raw_accounts = g(value, "accounts")
+    if !raw_accounts.is_array() || raw_accounts.len() > 32 { return .None }
+    let accounts: Vec<std.json.Value> = []
+    for row in arr(raw_accounts) { accounts.push(etk_legacy_account(row) ?? return .None) }
+    let active = etk_req_nullable_text(value, "activeAccountId", 1, 256, false) ?? return .None
+    let mapping = if has(value, "mapping") { etk_mapping(g(value, "mapping")) ?? return .None } else { undef() }
+    let prefs = if has(value, "preferences") { etk_preferences(g(value, "preferences")) ?? return .None } else { undef() }
+    let sessions = if has(value, "sessions") { etk_sessions(g(value, "sessions")) ?? return .None } else { undef() }
+    .Some(obj([("instance", instance), ("client", client), ("accounts", list(accounts)), ("activeAccountId", active),
+        ("mapping", mapping), ("preferences", prefs), ("sessions", sessions)]))
+}
+
+fn etk_record_trackers(value: std.json.Value, key_max: u64, legacy: bool) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let rows: Vec<(str, std.json.Value)> = []
+    for key in names(value) {
+        if !etk_len_ok(key, 1, key_max) { return .None }
+        let parsed = if legacy { etk_tracker_v1(g(value, key)) } else { etk_tracker_v2(g(value, key)) }
+        rows.push((key.clone(), parsed ?? return .None))
+    }
+    .Some(obj(rows))
+}
+
+pub fn etk_store_v2(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["version", "trackers"], []) { return .None }
+    if int(g(value, "version")) != .Some(2) { return .None }
+    let trackers = etk_record_trackers(g(value, "trackers"), 64, false) ?? return .None
+    .Some(obj([("version", n(2)), ("trackers", trackers)]))
+}
+
+pub fn etk_store_v1(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["version", "trackers"], []) { return .None }
+    if int(g(value, "version")) != .Some(1) { return .None }
+    let trackers = etk_record_trackers(g(value, "trackers"), 64, true) ?? return .None
+    .Some(obj([("version", n(1)), ("trackers", trackers)]))
+}
+
+pub fn etk_health_store(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["version", "trackers"], []) { return .None }
+    if int(g(value, "version")) != .Some(1) { return .None }
+    let raw = g(value, "trackers")
+    if !raw.is_object() { return .None }
+    let trackers: Vec<(str, std.json.Value)> = []
+    for provider in names(raw) {
+        if !etk_len_ok(provider, 1, 64) { return .None }
+        let accounts_raw = g(raw, provider)
+        if !accounts_raw.is_object() { return .None }
+        let accounts: Vec<(str, std.json.Value)> = []
+        for key in names(accounts_raw) {
+            if !etk_len_ok(key, 1, 2305) { return .None }
+            let row = g(accounts_raw, key)
+            if !etk_only(row, ["state", "reason", "checkedAt"], []) { return .None }
+            if !is_text(g(row, "state")) || text(g(row, "state")) != "needs-attention" { return .None }
+            let reason = etk_text(row, "reason", 1, 256, false) ?? return .None
+            let checked = etk_int_field(row, "checkedAt", 0, 9007199254740991) ?? return .None
+            accounts.push((key.clone(), obj([("state", s("needs-attention")), ("reason", s(reason)), ("checkedAt", checked)])))
+        }
+        trackers.push((provider.clone(), obj(accounts)))
+    }
+    .Some(obj([("version", n(1)), ("trackers", obj(trackers))]))
+}
