@@ -11,7 +11,7 @@ The session, assistant message and call ID identify a single execution within a 
 
 ## Trust boundary
 
-The private channel authenticates the process, not individual plugins inside it. Only enable it for a trusted execution host that prevents unrelated plugins or descendants from writing to the channel. Keep ordinary HTTP callbacks denied.
+The private channel authenticates the process, not individual plugins inside it. The person's own OpenCode plugins run in that process with the person's rights and could call any tool in the name of any chat. The old server gave them the same through the token in the environment, so their presence turns nothing off. Keep ordinary HTTP callbacks denied.
 
 The standalone Linux and macOS launchers start the packaged Node Core with a
 preload. Before spawn the launcher binds a fresh Unix address: abstract on
@@ -36,8 +36,6 @@ name (`duplex_resume`). The preload tries again on each call and otherwise every
 - A call that was written when the server died fails with "its result is unknown"
   and is never sent again. A call that was not written yet fails at once, or after
   3 seconds when a server accepts and does not answer.
-- Retiring for foreign code deletes the file before that code is evaluated. A later
-  server then does not listen, so its tools stay off until Core is replaced.
 - The key does not protect from other programs of the same user. They can read the
   profile and the environment of Core anyway.
 - One server never listens twice for the same Core. After a protocol error the

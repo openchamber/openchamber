@@ -16,6 +16,9 @@ typedef struct {
 #ifdef __APPLE__
     unsigned char cdhash[20];
 #endif
+    // Older journals end before this field and mean 127.0.0.1.
+    char host[host_bytes];
+    int api_only;
 } Record;
 
 // Version 3 has the v2 layout and requires a UI password on restart.
@@ -37,6 +40,9 @@ typedef struct {
     Record record;
     int fd;
     Password password;
+    // A server of the older Node version, see web.h.
+    bool web, foreground, web_env;
+    char *web_password;
 } Running;
 
 static int profile, registry, logs;
@@ -59,64 +65,46 @@ static bool same_path(int dir, const char *path, FileId id) {
     return !fstatat(dir, path, &s, 0) && equal_id(id, (FileId){s.st_dev, s.st_ino});
 }
 
-static _Noreturn void shared_directory(const char *path, size_t length, bool installed) {
-    char name[PATH_MAX], message[PATH_MAX + 200];
-    if (length >= sizeof name) fail("Directory path too long");
-    for (size_t i = 0; i < length; i++)
-        name[i] = (unsigned char)path[i] < 32 || path[i] == 127 ? '?' : path[i];
-    name[length] = 0;
-    snprintf(message, sizeof message, "Group or other users can write to %s. %s", name,
-        installed ? "Reinstall in a private directory with umask 022 or 077."
-                  : "Remove group and other write access if this directory is yours, or use a private path.");
-    fail(message);
-}
-
-static int directory(int parent, const char *path, bool create, bool private) {
+// Web never asked who else may write next to the profile: a home kept with
+// umask 002, a ~/.config behind a link and a container volume are all normal.
+static int directory(int parent, const char *path, bool create) {
     if (create && mkdirat(parent, path, 0700) && errno != EEXIST) fail("Cannot create CLI directory");
-    int fd = openat(parent, path, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    struct stat s;
-    if (fd < 0 || fstat(fd, &s) || s.st_uid != geteuid())
-        fail("Expected an owned CLI directory");
-    if (s.st_mode & 022) shared_directory(path, strlen(path), false);
-    if (private && (s.st_mode & 077)) fail("Only you may access the CLI directory. Check its owner and use mode 0700.");
+    int fd = openat(parent, path, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if (fd < 0) fail("Cannot open CLI directory");
     return fd;
 }
 
-// Match durable_walk: never create profile entries through links or in
-// directories another user can replace. The leaf profile remains private.
-static void check_tree(const char *path, bool create, bool installed, const char *error) {
-#ifdef __APPLE__
-    const int search = O_RDONLY;
-#else
-    const int search = O_PATH;
-#endif
+static bool make_folders(const char *path) {
     char copy[PATH_MAX];
-    if (*path != '/' || strlen(path) >= sizeof copy) fail(error);
+    struct stat s;
+    if (*path != '/' || strlen(path) >= sizeof copy) return false;
     strcpy(copy, path);
-    bool sticky_store = false;
-    int parent = open("/", O_DIRECTORY|O_CLOEXEC|search);
-    char *ctx = NULL;
-    for (char *part = strtok_r(copy, "/", &ctx); part; part = strtok_r(NULL, "/", &ctx)) {
-        if (!strcmp(part, ".") || !strcmp(part, "..")) fail(error);
-        if (create && mkdirat(parent, part, 0700) && errno != EEXIST) fail(error);
-        int fd = openat(parent, part, O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC|search);
-        struct stat s;
-        if (fd < 0 || fstat(fd, &s)) fail(error);
-        // Multi-user Nix uses root:nixbld 1775. Sticky protects the
-        // root-owned output below it. Never grant this to profile paths.
-        bool store = installed && !create && !strncmp(path, "/nix/store/", 11) &&
-            part == copy + 5 && !s.st_uid && (s.st_mode & 07777) == 01775;
-        if (s.st_uid && (sticky_store || s.st_uid != geteuid())) fail(error);
-        if ((s.st_mode & 022) && !store) shared_directory(path, (part - copy) + strlen(part), installed);
-        if (store) sticky_store = true;
-        close(parent);
-        parent = fd;
+    for (char *sep = strchr(copy + 1, '/'); sep; sep = strchr(sep + 1, '/')) {
+        *sep = 0;
+        mkdir(copy, 0700);
+        *sep = '/';
     }
-    close(parent);
+    mkdir(copy, 0700);
+    return !stat(copy, &s) && S_ISDIR(s.st_mode);
 }
 
-static void owned_tree(const char *path, bool create, const char *error) {
-    check_tree(path, create, false, error);
+static void make_tree(const char *path, const char *error) {
+    if (!make_folders(path)) fail(error);
+}
+
+// The profile holds secrets, so one that is ours gets the mode of a new one.
+static void own_profile(void) {
+    char real[PATH_MAX];
+    struct stat s;
+    make_tree(data_dir, "Cannot create the data directory");
+    if (!realpath(data_dir, real)) fail("Cannot resolve the data directory");
+    strcpy(data_dir, real);
+    // A data folder around the home is more than a profile.
+    const char *home = getenv("HOME");
+    char own[PATH_MAX];
+    size_t n = strlen(data_dir);
+    if (home && realpath(home, own) && !strncmp(own, data_dir, n) && (!own[n] || own[n] == '/')) return;
+    if (!stat(data_dir, &s) && s.st_uid == geteuid() && (s.st_mode & 07777) != 0700) chmod(data_dir, 0700);
 }
 
 static char *cli_path(void) {
@@ -153,19 +141,17 @@ static void paths(void) {
         if (!home || *home != '/' || snprintf(config, sizeof config, "%s/.config", home) >= PATH_MAX ||
             snprintf(data_dir, sizeof data_dir, "%s/openchamber", config) >= PATH_MAX)
             fail("Invalid home directory");
-        if (persistent) owned_tree(home, false, "Expected an owned home directory");
-        close(directory(AT_FDCWD, config, true, false));
     } else if (*data != '/' || snprintf(data_dir, sizeof data_dir, "%s", data) >= PATH_MAX) {
         fail("Expected an absolute data directory");
     }
     if (persistent && path && *path && strcmp(path, data_dir))
         fail("The local profile must match the persistent data directory");
-    if (persistent) owned_tree(data_dir, true, "Expected an owned persistent data directory");
-    profile = directory(AT_FDCWD, persistent ? data_dir : path, false, true);
-    if (data && *data && !persistent) create_data_parents(data_dir);
-    int base = directory(AT_FDCWD, data_dir, true, false);
-    registry = directory(base, "run", true, true);
-    logs = directory(base, "logs", true, false);
+    if (persistent) own_profile();
+    else make_tree(data_dir, "Cannot create the data directory");
+    profile = directory(AT_FDCWD, persistent ? data_dir : path, false);
+    int base = directory(AT_FDCWD, data_dir, false);
+    registry = directory(base, "run", true);
+    logs = directory(base, "logs", true);
     close(base);
     // Order locks by inode so overlapping directory layouts cannot deadlock.
     FileId p = file_id(profile), r = file_id(registry);
@@ -201,16 +187,12 @@ static void save(int dir, const char *name, const void *buf, size_t size) {
 static void journal(Record *rec) {
     char name[64];
     snprintf(name, sizeof name, ".cli-%d.state", rec->port);
-    size_t size = rec->version == 1 ? offsetof(Record, env) :
-        rec->version < recoverable_launch ? offsetof(Record, password_file) : sizeof *rec;
-#ifdef __APPLE__
-    size = sizeof *rec;
-#endif
-    save(profile, name, rec, size);
+    // The first layout stays as it was written.
+    save(profile, name, rec, rec->version == 1 ? offsetof(Record, env) : sizeof *rec);
 }
 
 static void web_files(const Record *rec, bool remove) {
-    char pid[64], options[1024 + 6 * (sizeof rec->env.values + PATH_MAX)], names[2][64], buf[sizeof options];
+    char pid[64], options[1024 + 6 * host_bytes + 6 * (sizeof rec->env.values + PATH_MAX)], names[2][64], buf[sizeof options];
     int port = rec->port;
     snprintf(names[0], sizeof names[0], "openchamber-%d.json", port);
     snprintf(names[1], sizeof names[1], "openchamber-%d.pid", port);
@@ -218,9 +200,11 @@ static void web_files(const Record *rec, bool remove) {
     FILE *out = fmemopen(options, sizeof options, "w");
     if (!out) fail("Cannot prepare launch settings");
     fprintf(out,
-        "{\"port\":%d,\"host\":\"127.0.0.1\",\"launchMode\":\"daemon\",\"hasUiPassword\":%s,"
-        "\"apiOnly\":false,\"startedAt\":%lld,\"launchEnv\":{", port,
-        rec->version >= protected_launch ? "true" : "false", rec->started);
+        "{\"port\":%d,\"host\":", port);
+    oc_quote_to(out, rec->host, strlen(rec->host));
+    fprintf(out, ",\"launchMode\":\"daemon\",\"hasUiPassword\":%s,"
+        "\"apiOnly\":%s,\"startedAt\":%lld,\"launchEnv\":{",
+        rec->version >= protected_launch ? "true" : "false", rec->api_only ? "true" : "false", rec->started);
     if (rec->version >= 2) write_local(out, &rec->env);
     if (*rec->password_file) {
         if (rec->env.present) fputc(',', out);
@@ -320,8 +304,7 @@ static int log_file(int port, bool create) {
     snprintf(name, sizeof name, "openchamber-%d.log", port);
     struct stat s;
     if (create && !fstatat(logs, name, &s, AT_SYMLINK_NOFOLLOW) && s.st_size >= 10 * 1024 * 1024) {
-        if (!S_ISREG(s.st_mode) || s.st_nlink != 1 || s.st_uid != geteuid() || (s.st_mode & 077))
-            fail("Invalid log file");
+        if (!S_ISREG(s.st_mode)) fail("Invalid log file");
         for (int i = 5; i >= 1; --i) {
             char src[96], dst[96];
             snprintf(src, sizeof src, "%s.%d", name, i - 1);
@@ -331,8 +314,21 @@ static int log_file(int port, bool create) {
     }
     int fd = openat(logs, name, O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK|
                     (create ? O_CREAT|O_APPEND|O_RDWR : O_RDONLY), 0600);
-    if (!private_file(fd)) fail("Invalid log file");
+    // Web left its logs with the mode of the shell it was started from.
+    if (fd < 0 || fstat(fd, &s) || !S_ISREG(s.st_mode)) fail("Invalid log file");
+    if (create && s.st_uid == geteuid() && (s.st_mode & 077)) fchmod(fd, 0600);
     return fd;
+}
+
+// The line names the address of the launch, whatever form it has.
+static bool listening(const char *text, int port) {
+    const char start[] = "Listening on http://";
+    char end[16];
+    int tail = snprintf(end, sizeof end, ":%d", port);
+    for (const char *line = text, *next; (next = strchr(line, '\n')); line = next + 1)
+        if (next - line > (ptrdiff_t)sizeof start - 1 + tail && !strncmp(line, start, sizeof start - 1) &&
+            !strncmp(next - tail, end, tail)) return true;
+    return false;
 }
 
 // Both normal launch and the first call after an interrupted launch take
@@ -340,8 +336,7 @@ static int log_file(int port, bool create) {
 static bool finish_start(Record *rec, int pidfd) {
     int log = log_file(rec->port, false);
     if (!equal_id(file_id(log), rec->log)) fail("Local log changed during launch");
-    char expected[96], buf[8192];
-    snprintf(expected, sizeof expected, "Listening on http://127.0.0.1:%d\n", rec->port);
+    char buf[8192];
     for (int i = 0; i < 1500; ++i) {
         oc_tick();
         if (exited(pidfd, 20)) {
@@ -352,7 +347,7 @@ static bool finish_start(Record *rec, int pidfd) {
         ssize_t n = pread(log, buf, sizeof buf - 1, rec->offset);
         if (n <= 0) continue;
         buf[n] = 0;
-        if (strstr(buf, expected) && matches(rec)) {
+        if (listening(buf, rec->port) && matches(rec)) {
             close(log);
             web_files(rec, false);
             rec->pending = 0;
@@ -368,14 +363,19 @@ static int lookup(int port, Record *rec) {
     snprintf(name, sizeof name, ".cli-%d.state", port);
     *rec = (Record){0};
     int size = read_file(profile, name, rec, sizeof *rec);
+    // Without the later fields the record still ended on a multiple of 8.
+    const int older = (offsetof(Record, host) + 7) & ~7;
+    bool current = size == (int)sizeof *rec && memchr(rec->host, 0, sizeof rec->host);
+    if (!current) memset(rec->host, 0, sizeof rec->host);
+    if (!*rec->host) strcpy(rec->host, "127.0.0.1");
 #ifdef __APPLE__
-    if (size != (int)sizeof *rec ||
+    if ((!current && size != older) ||
         (rec->version != 2 && rec->version != recoverable_launch) ||
         (*rec->password_file && (*rec->password_file != '/' || !memchr(rec->password_file, 0, PATH_MAX))) ||
 #else
     if (!((rec->version == 1 && size == (int)offsetof(Record, env)) ||
-          ((rec->version == 2 || rec->version == protected_launch) && size == (int)offsetof(Record, password_file)) ||
-          (rec->version == recoverable_launch && size == (int)sizeof *rec &&
+          ((rec->version == 2 || rec->version == protected_launch) && (current || size == (int)offsetof(Record, password_file))) ||
+          (rec->version == recoverable_launch && (current || size == older) &&
            (!*rec->password_file || (*rec->password_file == '/' && memchr(rec->password_file, 0, PATH_MAX))))) ||
 #endif
         rec->pid <= 1 || rec->port != port || rec->pending > 1 || !rec->ticks ||

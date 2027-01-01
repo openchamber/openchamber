@@ -1,6 +1,6 @@
 // Windows only. One child per kernel job for the C adapters of this package.
 //
-// * The program is an absolute path. PATH is never searched here.
+// * The program is an absolute path. Only win_child_find searches, in the folders it is given.
 // * The child receives its 3 standard handles and nothing else.
 // * It is born inside a kill-on-close job, so neither it nor a descendant can
 //   outlive the server, and none can start before the job holds it.
@@ -73,6 +73,14 @@ static inline int win_child_system(char *out, int cap) {
         WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, root, -1, out, cap, NULL, NULL) > 0;
 }
 
+// The first `name` in the folders of `path`, which the caller has checked.
+static inline int win_child_find(const char *path, const wchar_t *name, char *out, int cap) {
+    wchar_t found[MAX_PATH], *folders = win_child_wide(path);
+    DWORD n = folders && *folders ? SearchPathW(folders, name, NULL, MAX_PATH, found, NULL) : 0;
+    free(folders);
+    return n && n < MAX_PATH && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, found, -1, out, cap, NULL, NULL) > 0;
+}
+
 // The host's own variable, without a value when it is absent or too long.
 static inline int win_child_env(const wchar_t *name, char *out, int cap) {
     wchar_t *value = malloc(32768 * sizeof *value);
@@ -100,11 +108,17 @@ static inline wchar_t *win_child_block(char *const env[]) {
     snprintf(fixed[2], sizeof fixed[2], "SystemDrive=%.2s", root);
     snprintf(fixed[3], sizeof fixed[3], "ComSpec=%s\\System32\\cmd.exe", root);
     snprintf(fixed[4], sizeof fixed[4], "PATHEXT=.COM;.EXE;.BAT;.CMD");
-    wchar_t *items[48] = {0}, *block = NULL;
+    wchar_t *items[1100] = {0}, *block = NULL;
     size_t count = 0, units = 1;
-    for (; count < 5; ++count) if (!(items[count] = win_child_wide(fixed[count]))) goto done;
+    // The caller's own spelling of these wins.
+    for (size_t i = 0; i < 5; ++i) {
+        size_t name = strcspn(fixed[i], "=") + 1;
+        int given = 0;
+        for (char *const *at = env; *at; ++at) given |= !_strnicmp(*at, fixed[i], name);
+        if (!given && !(items[count++] = win_child_wide(fixed[i]))) goto done;
+    }
     for (; *env; ++env, ++count)
-        if (count == 48 || !(items[count] = win_child_wide(*env)) || !wcschr(items[count], L'=')) goto done;
+        if (count == 1100 || !(items[count] = win_child_wide(*env)) || !wcschr(items[count], L'=')) goto done;
     qsort(items, count, sizeof *items, win_child_order);
     for (size_t i = 0; i < count; ++i) {
         if (i && !win_child_order(&items[i-1], &items[i])) goto done;
@@ -119,7 +133,7 @@ static inline wchar_t *win_child_block(char *const env[]) {
     }
     *at = 0;
 done:
-    for (size_t i = 0; i < 48; ++i) if (items[i]) {
+    for (size_t i = 0; i < 1100; ++i) if (items[i]) {
         SecureZeroMemory(items[i], wcslen(items[i]) * sizeof(wchar_t));
         free(items[i]);
     }
@@ -223,16 +237,20 @@ static inline int win_child_start(win_child *c, const char *path, char *const ar
     int ok = 0, live = 0;
     HANDLE given[3] = {0};
     size_t size = 0, used = 0;
+    const char *step = "paths or variables";
+    SetLastError(0);
     LPPROC_THREAD_ATTRIBUTE_LIST list = NULL;
     char *line = malloc(131072);
     wchar_t *app = win_child_native(path), *dir = win_child_native(cwd), *block = win_child_block(env), *command = NULL;
     *c = (win_child){0};
     if (!line || !app || !dir || !block || !app[0] || app[1] != L':' || app[2] != L'\\') goto done;
+    step = "command line";
     for (; *argv; ++argv) if (!(used = win_child_quote(line, used, 131071, *argv))) goto done;
     line[used] = 0;
     command = win_child_wide(line);
     if (!command || wcslen(command) >= 32767) goto done;
 
+    step = "job";
     c->job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit = {0};
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
@@ -245,6 +263,7 @@ static inline int win_child_start(win_child *c, const char *path, char *const ar
     }
     if (!c->job || !SetInformationJobObject(c->job, JobObjectExtendedLimitInformation, &limit, sizeof limit)) goto done;
 
+    step = "standard handles";
     // Inheritable copies live only for this call. Every other launch in the
     // server names its handles too, so none of them can pick these up.
     for (int i = 0; i < 3; ++i) {
@@ -263,6 +282,7 @@ static inline int win_child_start(win_child *c, const char *path, char *const ar
     live = 1;
     if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, given, sizeof given, NULL, NULL) ||
         !UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &c->job, sizeof c->job, NULL, NULL)) goto done;
+    step = "CreateProcess";
     STARTUPINFOEXW start = {0};
     start.StartupInfo.cb = sizeof start;
     start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -278,6 +298,8 @@ static inline int win_child_start(win_child *c, const char *path, char *const ar
     c->process = made.hProcess;
     ok = 1;
 done:
+    // Callers answer only that nothing started, so the cause goes to the server's log.
+    if (!ok) fprintf(stderr, "Could not start %s in %s: %s, system error %lu\n", path, cwd, step, GetLastError());
     if (live) DeleteProcThreadAttributeList(list);
     for (int i = 0; i < 3; ++i) if (given[i]) CloseHandle(given[i]);
     if (!ok && c->job) { CloseHandle(c->job); c->job = NULL; }

@@ -74,7 +74,7 @@ priv fn satellite_start(config: Access, meta: http.RequestMeta, pages: std.sync.
 // The same journal and marker as an ordinary worktree, so the rest of the
 // server recognizes the checkout.
 priv fn satellite_tree(source: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, commit: str) -> Option<str>
-    needs { occrypt.Crypto, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
     let origin = repo_bind(source.root)?
     if origin.git_dir != origin.common_dir { return .None }
     let deadline = std.sys.Clock.now() + 60000000000
@@ -111,7 +111,7 @@ priv fn satellite_tree(source: Access, meta: http.RequestMeta, pages: std.sync.S
 }
 
 priv fn satellite_tree_command(run: TreeRun, source: Access, cmd: octree.Command) -> Option<octree.Output>
-    needs { occrypt.Crypto, DispatchGate, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, DispatchGate, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
     let tree = run.scope
     let co = tree_owned(tree, cmd.root)?
     if cmd.kind == "setup" {

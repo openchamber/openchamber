@@ -1,7 +1,7 @@
 Package {
     name: "occlassify"
     ffi: Ffi {
-        symbols: ["occlassify_resolve_*"]
+        symbols: ["occlassify_resolve_*", "occlassify_peer"]
         common: Link { c_sources: ["resolve.c"] }
         windows: Link { libs: ["ws2_32"] }
     }

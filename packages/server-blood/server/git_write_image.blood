@@ -27,7 +27,7 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
     config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
     creating: bool = false, pull: octree.Pull = octree.Pull {}) -> http.Response
     needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, occapabilities.Idna } {
     let ticket = q.enqueue()
     let pending = true
     defer { if pending { let _ = q.cancel(ticket) } }
@@ -136,7 +136,7 @@ priv fn write_git_capture(target: str, args: Vec<str>) -> (str, str)
     cmd.args = all
     let options = std.sys.SpawnOptions.piped()
     options.stdin = .Null
-    let child = std.sys.spawn_io(cmd, options) ?? return ("", "")
+    let child = std.sys.spawn_io(host_ready(cmd), options) ?? return ("", "")
     defer std.sys.IoChild.abort(move child)
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
@@ -416,7 +416,7 @@ priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Ac
 priv fn tree_queued(mut state: RepoOwner, bound: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, scope: TreeScope, config: Access, home: str,
     meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, pull: octree.Pull) -> http.Response
     needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, occapabilities.Idna } {
     repo_select(mut state, bound.root)
     if state.checkout.is_none() {
         state.checkout = .Some(bound.clone())

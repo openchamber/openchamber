@@ -26,7 +26,10 @@ static _Noreturn void fail(const char *message) {
 }
 
 #include "config.h"
+#include "address.h"
 #include "registry.h"
+static const char *host_text(const char *value);
+#include "web.h"
 #include "password.h"
 
 static bool protected_ui(void) {
@@ -44,6 +47,11 @@ static void random_text(char *out, size_t count) {
     out[count] = 0;
 }
 
+static bool within(const char *path, const char *folder) {
+    size_t n = strlen(folder);
+    return !strncmp(path, folder, n) && (!path[n] || path[n] == '/');
+}
+
 static void launch_settings(void) {
     bool persistent = getenv("OPENCHAMBER_LOCAL_PERSISTENT") != NULL;
     if (persistent && (!owner || global_npm)) {
@@ -52,13 +60,21 @@ static void launch_settings(void) {
         char cwd[PATH_MAX], installed[PATH_MAX], dist[PATH_MAX], token[49];
         if (!getenv("OPENCHAMBER_LOCAL_DIRECTORY")) {
             if (!getcwd(cwd, sizeof cwd)) fail("Cannot resolve project directory");
-            // A login shell starts in HOME. Never grant the entire home or
-            // the private profile as a workspace.
+            // A login shell starts in HOME and a service can start in /. Never
+            // grant the entire home or the private profile as a workspace.
             const char *home = getenv("HOME");
-            if (home && !strcmp(home, cwd)) {
-                if (snprintf(cwd, sizeof cwd, "%s/.local/share/openchamber/chats", home) >= PATH_MAX)
-                    fail("Home directory path too long");
-                owned_tree(cwd, true, "Cannot create a private chats directory");
+            char real[PATH_MAX];
+            if (!strcmp(cwd, "/") || (home && realpath(home, real) && !strcmp(real, cwd)) ||
+                within(data_dir, cwd) || within(cwd, data_dir)) {
+                // A service account can have a home that does not exist or is not writable.
+                struct stat s;
+                if (!home || snprintf(cwd, sizeof cwd, "%s/.local/share/openchamber/chats", home) >= PATH_MAX ||
+                    !make_folders(cwd) || stat(cwd, &s) || !S_ISDIR(s.st_mode) || access(cwd, W_OK|X_OK)) {
+                    if (snprintf(cwd, sizeof cwd, "%s/chats", data_dir) >= PATH_MAX) fail("Data directory path too long");
+                    make_tree(cwd, "Cannot create the chats directory");
+                }
+                if (!realpath(cwd, real)) fail("Cannot resolve the chats directory");
+                strcpy(cwd, real);
             }
             if (setenv("OPENCHAMBER_LOCAL_DIRECTORY", cwd, 1)) fail("Cannot resolve project directory");
         }
@@ -101,9 +117,8 @@ static Password prepare_password(const char *file, const char *arg, const char *
     } else if (value) {
         const char *check = value;
         if (!password_text(&check)) {
-            if (!arg) fail("OPENCHAMBER_UI_PASSWORD is blank. Set a password or unset the variable.");
-            if (!*generated) random_text(generated, 16);
-            value = generated;
+            if (arg && !*generated) random_text(generated, 16);
+            value = arg ? generated : NULL;
         }
     } else if (previous && previous->version == protected_launch) {
         fail("Restart of an older instance requires --ui-password or OPENCHAMBER_UI_PASSWORD");
@@ -135,13 +150,28 @@ static void validate_dist(void) {
         if (snprintf(installed, sizeof installed, "%s/../dist", bindir) >= PATH_MAX ||
             lstat(installed, &st) || !S_ISDIR(st.st_mode) || !realpath(installed, canonical) || strcmp(dist, canonical))
             fail("Use the web distribution installed with this server");
-        check_tree(dist, false, true, "UI unavailable: install outside shared writable directories such as /tmp");
         if (snprintf(installed, sizeof installed, "%s/index.html", dist) >= PATH_MAX ||
             lstat(installed, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || access(installed, R_OK))
             fail("UI unavailable: missing or unreadable dist/index.html");
     } else if (strncmp(dist, temporary, sizeof temporary - 1)) {
         fail("Disposable profiles require a web distribution under /tmp/opencode/");
     }
+}
+
+// The server refuses the same by itself. This one keeps web's words and exit code.
+static void check_exposure(const char *host, const Password *password, const char *fallback) {
+    if (loopback_host(host) || password->value || password->file) return;
+    if (fallback && *fallback) {
+        const char *check = fallback;
+        if (!password_text(&check))
+            oc_error(4, "OPENCHAMBER_UI_PASSWORD is blank. Set a password or unset the variable.");
+    }
+    if (accepted_risk()) return;
+    char message[host_bytes + 320];
+    snprintf(message, sizeof message, "OpenChamber refuses to bind to %s without UI authentication. "
+        "Set --ui-password or OPENCHAMBER_UI_PASSWORD before exposing it over LAN, "
+        "or set OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true to accept the risk.", host);
+    oc_error(4, message);
 }
 
 static void validate_launch(int port, int previous) {
@@ -162,9 +192,8 @@ static void validate_launch(int port, int previous) {
     }
     const char *dir = getenv("OPENCHAMBER_LOCAL_DIRECTORY");
     const char *token = getenv("OPENCHAMBER_LOCAL_TOKEN");
-    const char *host = getenv("OPENCHAMBER_HOST");
     if (!dir || *dir != '/' || !token || strlen(token) < 32 || access(launcher, X_OK) ||
-        access(server, X_OK) || (host && strcmp(host, "127.0.0.1")) ||
+        access(server, X_OK) ||
         getenv("OPENCHAMBER_UI_PASSWORD") || getenv("OPENCHAMBER_UI_PASSWORD_FILE") ||
         getenv("OPENCHAMBER_HANDOFF") || getenv("OPENCHAMBER_UPDATE_OWNER"))
         fail("Expected local loopback configuration");
@@ -173,25 +202,12 @@ static void validate_launch(int port, int previous) {
         if (owner && !global_npm) fail("The npm update owner does not support local UI passwords");
         if (!*getenv("OPENCHAMBER_LOCAL_UI_PASSWORD") ||
             (!getenv("OPENCHAMBER_LOCAL_PERSISTENT") && strlen(getenv("OPENCHAMBER_LOCAL_UI_PASSWORD")) < 32) ||
-            getenv("OPENCHAMBER_LOCAL_BROWSER_SESSION") || getenv("OPENCODE_JWT_SECRET"))
+            getenv("OPENCHAMBER_LOCAL_BROWSER_SESSION"))
             fail("Expected a local UI password of at least 32 bytes without session overrides");
         if (!getenv("OPENCHAMBER_LOCAL_PERSISTENT")) validate_dist();
     }
     if (chdir(dir)) fail("Cannot enter project directory");
     if (previous > 0 && !original_directory(previous)) fail("Restart requires the original project directory");
-}
-
-static int available_port(int port) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0), reuse = 1;
-    struct sockaddr_in addr = {.sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK), .sin_port=htons(port)};
-    socklen_t len = sizeof addr;
-    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse))
-        fail("Cannot check local port");
-    int rc = bind(fd, (struct sockaddr *)&addr, len);
-    if (rc && errno != EADDRINUSE) fail("Cannot bind local port");
-    if (!rc && getsockname(fd, (struct sockaddr *)&addr, &len)) fail("Cannot resolve local port");
-    close(fd);
-    return rc ? 0 : ntohs(addr.sin_port);
 }
 
 static void ensure_empty(int port) {
@@ -205,8 +221,14 @@ static void ensure_empty(int port) {
     }
 }
 
-static int launch(int port, const LocalEnv *env, const Password *password) {
+// Read before any launch: a restart of several servers must not pass the mode of one to the next.
+static const char *own_api_only;
+
+static int launch(int port, const char *host, bool api_only, const LocalEnv *env, const Password *password) {
     ensure_empty(port);
+    if (api_only ? setenv("OPENCHAMBER_API_ONLY", "true", 1) : own_api_only ? setenv("OPENCHAMBER_API_ONLY", own_api_only, 1)
+        : unsetenv("OPENCHAMBER_API_ONLY")) fail("Cannot configure API-only mode");
+    if (setenv("OPENCHAMBER_FOREGROUND_BIND", host, 1)) fail("Cannot set the address to listen on");
     int output = log_file(port, true), gate[2];
     int project = open(".", O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     struct timespec now;
@@ -218,6 +240,8 @@ static int launch(int port, const LocalEnv *env, const Password *password) {
         .started=(long long)now.tv_sec * 1000 + now.tv_nsec / 1000000
     };
     rec.env = *env;
+    rec.api_only = api_only;
+    snprintf(rec.host, sizeof rec.host, "%s", host);
     if (password->file) strcpy(rec.password_file, password->file);
     else memcpy(rec.key, password->key, sizeof rec.key);
     close(project);
@@ -281,6 +305,7 @@ static int launch(int port, const LocalEnv *env, const Password *password) {
 }
 
 static bool stop(Running *item) {
+    if (item->web) return web_stop(item);
 #ifdef __APPLE__
     int fd = control_request(&item->record, 'S');
     if (fd < 0) return false;
@@ -311,10 +336,9 @@ static int compare_started(const void *a, const void *b) {
     return x->record.started < y->record.started ? -1 : 1;
 }
 
-static size_t discover(Running **items, int target) {
-    DIR *dir = fdopendir(dup(profile));
+static size_t add_ports(Running **items, size_t count, int folder, bool web, int target) {
+    DIR *dir = fdopendir(openat(folder, ".", O_RDONLY|O_DIRECTORY|O_CLOEXEC));
     if (!dir) fail("Cannot scan local instances");
-    size_t count = 0;
     struct dirent *entry;
     for (;;) {
         errno = 0;
@@ -325,20 +349,37 @@ static size_t discover(Running **items, int target) {
         }
         int port;
         char name[64];
-        if (sscanf(entry->d_name, ".cli-%5d", &port) != 1 || port < 1 || port > 65535 ||
+        if (sscanf(entry->d_name, web ? "openchamber-%5d" : ".cli-%5d", &port) != 1 || port < 1 || port > 65535 ||
             (target >= 0 && target != port)) continue;
-        snprintf(name, sizeof name, ".cli-%d.state", port);
-        if (strcmp(entry->d_name, name)) continue;
+        bool known = false;
+        for (size_t i = 0; i < count; ++i) known |= (*items)[i].record.port == port;
+        // One without a number of a process was being written when it broke.
+        snprintf(name, sizeof name, web ? "openchamber-%d.pid" : ".cli-%d.state", port);
+        if (web && !known && faccessat(registry, name, F_OK, AT_SYMLINK_NOFOLLOW))
+            snprintf(name, sizeof name, "openchamber-%d.json", port);
+        if (known || strcmp(entry->d_name, name)) continue;
         if (count >= SIZE_MAX / sizeof **items) fail("Too many local instances");
         Running *next = realloc(*items, (count + 1) * sizeof **items);
         if (!next) fail("Too many local instances");
         *items = next;
+        next[count] = (Running){.web = web};
         next[count++].record.port = port;
     }
     closedir(dir);
+    return count;
+}
+
+static size_t discover(Running **items, int target) {
+    size_t count = add_ports(items, 0, profile, false, target);
+    count = add_ports(items, count, registry, true, target);
     size_t alive = 0;
     for (size_t i = 0; i < count; ++i) {
         Record record;
+        Running web;
+        if ((*items)[i].web) {
+            if (web_lookup((*items)[i].record.port, &web) >= 0) (*items)[alive++] = web;
+            continue;
+        }
         int fd = lookup((*items)[i].record.port, &record);
         if (fd >= 0) (*items)[alive++] = (Running){.record=record, .fd=fd};
     }
@@ -371,6 +412,17 @@ static int parse_lines(const char *s) {
     return n > 0 && n <= INT_MAX ? (int)n : 200;
 }
 
+// Trimmed, or NULL for a blank value, which web treats as absent.
+static const char *host_text(const char *value) {
+    if (!value) return NULL;
+    size_t n = trimmed(&value);
+    if (!n) return NULL;
+    if (n >= host_bytes) oc_error(2, "The address to listen on is too long");
+    char *copy = strndup(value, n);
+    if (!copy) fail("Out of memory");
+    return copy;
+}
+
 int main(int argc, char **argv) {
     umask(077);
 #ifdef __APPLE__
@@ -378,8 +430,9 @@ int main(int argc, char **argv) {
     if (argc == 5 && !strcmp(argv[1], "--session-accepted"))
         return accepted(atoi(argv[2]), atoi(argv[3]), atoi(argv[4])) ? 0 : 1;
 #endif
-    bool json = false, quiet = false, all = false, follow = true, foreground = false, daemon = false;
-    const char *bind_host = "127.0.0.1";
+    bool json = false, quiet = false, all = false, follow = true, foreground = false, api_only = false;
+    const char *bind_host = NULL, *hostname = NULL;
+    bool lan = false;
     int target = -1, lines = 200;
     const char *cmd = NULL, *password = NULL;
     char generated[17] = "";
@@ -406,6 +459,7 @@ int main(int argc, char **argv) {
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "--session-owners")) {
         int port = argc == 3 ? parse_port(argv[2]) : -1;
         resolve_data_dir();
+        home_folder();
         paths();
         Running *live = NULL;
         size_t count = discover(&live, port);
@@ -413,8 +467,10 @@ int main(int argc, char **argv) {
         putchar('[');
         for (size_t i = 0; i < count; ++i) {
             const Record *r = &live[i].record;
-            printf("%s{\"port\":%d,\"pid\":%d,\"identity\":\"%llu:%llu:%llu:%llu:%llu\"%s}",
-                   i ? "," : "", r->port, r->pid, r->ticks,
+            char address[INET6_ADDRSTRLEN];
+            dial_address(r->host, address);
+            printf("%s{\"port\":%d,\"pid\":%d,\"address\":\"%s\",\"identity\":\"%llu:%llu:%llu:%llu:%llu\"%s}",
+                   i ? "," : "", r->port, r->pid, address, r->ticks,
                    (unsigned long long)r->root.dev, (unsigned long long)r->root.ino,
                    (unsigned long long)r->registry.dev, (unsigned long long)r->registry.ino,
                    r->version >= protected_launch ? ",\"protected\":true" : "");
@@ -424,8 +480,10 @@ int main(int argc, char **argv) {
     }
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
-        if (!strcmp(arg, "--foreground")) { foreground = true; continue; }
-        if (!strcmp(arg, "--daemon")) { daemon = true; continue; }
+        if (!strcmp(arg, "--foreground") || !strcmp(arg, "--no-daemon")) { foreground = true; continue; }
+        // The background is the default, so web takes these without effect.
+        if (!strcmp(arg, "--daemon") || !strcmp(arg, "-d")) continue;
+        if (!strcmp(arg, "--api-only")) { api_only = true; continue; }
         if (!strcmp(arg, "--json") || !strcmp(arg, "--quiet") || !strcmp(arg, "-q")) continue;
         if (!strcmp(arg, "--version") || !strcmp(arg, "-v")) {
             puts(json ? "{\"version\":\"" OC_VERSION "\"}" : OC_VERSION);
@@ -436,7 +494,8 @@ int main(int argc, char **argv) {
                 "Commands: start, serve, status, restart, stop, logs, session, schedule, models, projects\n\n"
                 "  -p, --port <port>       Local port (default: 3000)\n"
                 "  --foreground           Run serve under a process supervisor\n"
-                "  --host <IPv4>           Foreground address (default: 127.0.0.1). Network access requires a UI password.\n"
+                "  --host <address>        Address to listen on (default: 127.0.0.1). Network access requires a UI password.\n"
+                "  --lan                   Listen on 0.0.0.0\n"
                 "  --ui-password [value]   Protect browser access. Omit the value to generate a password.\n"
                 "  --json                  Print JSON\n  -q, --quiet              Print only the result\n"
                 "  -v, --version           Show version\n  -h, --help              Show help\n\n"
@@ -451,13 +510,17 @@ int main(int argc, char **argv) {
         }
         if (!strncmp(arg, "--ui-password=", 14)) { password = arg + 14; continue; }
         if (!strcmp(arg, "--host") || !strncmp(arg, "--host=", 7)) {
-            bind_host = arg[6] ? arg + 7 : argv[++i];
-            struct in_addr address;
-            if (bind_host && !strcmp(bind_host, "localhost")) bind_host = "127.0.0.1";
-            if (!bind_host || inet_pton(AF_INET, bind_host, &address) != 1)
-                oc_error(2, "Expected an IPv4 address for --host");
+            const char *value = arg[6] && arg[7] ? arg + 7 : i+1 < argc && argv[i+1][0] != '-' ? argv[++i] : "";
+            bind_host = host_text(value);
+            if (!bind_host) oc_error(2, "Missing value for --host.");
             continue;
         }
+        if (!strcmp(arg, "--hostname") || !strncmp(arg, "--hostname=", 11)) {
+            const char *value = arg[10] && arg[11] ? arg + 11 : i+1 < argc && argv[i+1][0] != '-' ? argv[++i] : NULL;
+            if (value) hostname = value;
+            continue;
+        }
+        if (!strcmp(arg, "--lan")) { lan = true; continue; }
         if (!strcmp(arg, "--port") || !strcmp(arg, "-p")) target = parse_port(argv[++i]);
         else if (!strncmp(arg, "--port=", 7)) target = parse_port(arg + 7);
         else if (!strcmp(arg, "--plain")) oc_plain();
@@ -481,17 +544,20 @@ int main(int argc, char **argv) {
         else oc_error(2, "Unsupported local option");
     }
     bool start = !cmd || !strcmp(cmd, "start") || !strcmp(cmd, "serve");
-    if (foreground && (daemon || !cmd || strcmp(cmd, "serve")))
-        oc_error(2, "Use --foreground with serve and without --daemon");
-    bool custom_host = strcmp(bind_host, "127.0.0.1") != 0;
-    if (custom_host && !foreground) oc_error(2, "Use --host with serve --foreground");
+    if (!bind_host && lan) bind_host = "0.0.0.0";
+    if (!bind_host) bind_host = host_text(hostname);
+    if (!bind_host) bind_host = host_text(getenv("OPENCHAMBER_HOST"));
+    if (!bind_host) bind_host = "127.0.0.1";
     if (unsetenv("OPENCHAMBER_FOREGROUND_BIND")) fail("Cannot clear foreground address");
+    const char *mode = getenv("OPENCHAMBER_API_ONLY");
+    if (mode && !(own_api_only = strdup(mode))) fail("Out of memory");
     bool restart = cmd && !strcmp(cmd, "restart");
     bool show_logs = cmd && !strcmp(cmd, "logs");
     if (!start && !restart && !show_logs && strcmp(cmd, "stop") && strcmp(cmd, "status"))
         oc_unknown(cmd, NULL);
     if (!show_logs && (all || !follow || lines != 200)) oc_error(2, "Expected logs command");
     resolve_data_dir();
+    home_folder();
     paths();
     const char *fallback = getenv("OPENCHAMBER_UI_PASSWORD");
     if (!fallback) fallback = getenv("OPENCHAMBER_LOCAL_UI_PASSWORD");
@@ -521,9 +587,7 @@ int main(int argc, char **argv) {
         int existing = 0;
         for (size_t i = 0; i < n; ++i)
             if (instances[i].record.port == port) existing = instances[i].record.pid;
-        // The server checks network policy before binding the exact interface.
-        // A loopback port probe cannot determine availability on that interface.
-        if (!custom_host && port && (existing || !available_port(port))) {
+        if (existing || (target >= 0 ? !available_port(bind_host, port) : !default_port_free(bind_host, port))) {
             if (target >= 0) {
                 char error[128];
                 if (existing) snprintf(error, sizeof error, "OpenChamber is already running on port %d (PID: %d)", port, existing);
@@ -533,15 +597,20 @@ int main(int argc, char **argv) {
             oc_reassigned(existing);
             port = 0;
         }
-        oc_starting(port, protected_ui());
-        if (!custom_host && !port) {
-            port = available_port(0);
+        check_exposure(bind_host, &selected, fallback);
+        oc_starting(port, protected_ui() || !loopback_host(bind_host));
+        if (!port) {
+            port = available_port(bind_host, 0);
             if (!port) fail("No local port available");
         }
         if (foreground) {
-            if (*generated) fail("Set an explicit UI password for foreground mode");
-            if (custom_host && !protected_ui()) fail("Network access requires a UI password");
-            if (setenv("OPENCHAMBER_FOREGROUND_BIND", bind_host, 1)) fail("Cannot set foreground address");
+            if (*generated) {
+                if (oc.quiet) printf("%d pass:%s\n", port, generated);
+                else if (oc.human) printf("Generated UI password: %s\nSave this password — it is not shown again.\n", generated);
+                fflush(stdout);
+            }
+            if (setenv("OPENCHAMBER_FOREGROUND_BIND", bind_host, 1) ||
+                (api_only && setenv("OPENCHAMBER_API_ONLY", "true", 1))) fail("Cannot configure the foreground server");
             // The supervisor owns this PID, its logs and restart policy. The
             // profile locks and password recovery descriptor close on exec.
             char number[16];
@@ -551,23 +620,26 @@ int main(int argc, char **argv) {
         }
         LocalEnv env = {0};
         capture_local(&env);
-        int pid = launch(port, &env, &selected);
+        int pid = launch(port, bind_host, api_only, &env, &selected);
         if (!pid) fail("Local server failed to start. Check the server log.");
-        oc_started(port, pid, protected_ui(), *generated ? generated : NULL);
+        oc_started(port, pid, protected_ui(), loopback_host(bind_host) ? NULL : bind_host, *generated ? generated : NULL);
         return 0;
     }
     OcInstance *items = calloc(n ? n : 1, sizeof *items);
     if (!items) fail("Cannot prepare local instance list");
     for (size_t i = 0; i < n; ++i) {
         Record *rec = &instances[i].record;
-        items[i] = (OcInstance){.port=rec->port, .pid=rec->pid, .to_port=rec->port,
+        items[i] = (OcInstance){.port=rec->port, .pid=rec->pid, .to_port=rec->port, .host=rec->host,
                                 .password=rec->version >= protected_launch};
-        if (restart) {
+        // Its service manager starts a foreground server again, as it did for web.
+        if (restart && !instances[i].foreground) {
+            const char *known = instances[i].web_password ? instances[i].web_password : fallback;
             instances[i].password = prepare_password(*rec->password_file ? rec->password_file : file,
-                                                     password, fallback, rec, generated);
+                                                     password, known, instances[i].web ? NULL : rec, generated);
             items[i].password = protected_ui();
-            validate_launch(rec->port, rec->pid);
-            if (rec->version == 1) capture_local(&rec->env);
+            check_exposure(rec->host, &instances[i].password, known);
+            validate_launch(rec->port, instances[i].web ? 0 : rec->pid);
+            if (rec->version == 1 || (instances[i].web && !instances[i].web_env)) capture_local(&rec->env);
         }
     }
     if (show_logs) {
@@ -579,9 +651,9 @@ int main(int argc, char **argv) {
         oc_begin(restart);
         for (size_t i = 0; i < n; ++i) {
             oc_progress(restart, items[i].port, items[i].pid);
-            if (restart) select_password(instances[i].password.value);
+            if (restart && !instances[i].foreground) select_password(instances[i].password.value);
             if (!stop(&instances[i])) items[i].error = "Could not stop local server";
-            else if (restart && !launch(items[i].port, &instances[i].record.env, &instances[i].password))
+            else if (restart && !instances[i].foreground && !launch(items[i].port, instances[i].record.host, instances[i].record.api_only, &instances[i].record.env, &instances[i].password))
                 items[i].error = "Could not restart local server";
             oc_result(restart, items[i]);
         }

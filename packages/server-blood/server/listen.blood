@@ -1,0 +1,74 @@
+namespace server
+
+// The address a person asked the server to listen on, as the old server read it.
+
+priv const NETWORK_BLOCKED: str = "Enterprise mode keeps OpenChamber on this machine: it does not listen on a network address. An administrator can allow it with \"allowNetworkAccess\": true in the policy file, or OPENCHAMBER_ALLOW_NETWORK_ACCESS=1 where the environment turns enterprise mode on."
+
+priv fn bind_bare(host: str) -> str {
+    let name = std.text.ascii_lower_str(host.trim())
+    if name.len() > 2 && name.starts_with("[") && name.ends_with("]") { name[1..name.len()-1].clone() } else { name.clone() }
+}
+
+// Only an address proven to stay on this computer needs no password. A name other than localhost is not proof.
+priv fn bind_loopback(host: str) -> bool {
+    let name = bind_bare(host)
+    if name.starts_with("::ffff:") && name.contains(".") { name = name[7..name.len()].clone() }
+    if name == "localhost" { return true }
+    match http.parse_ip(name) {
+        .Some(.V4 { addr }) => addr >> 24 == 127,
+        .Some(.V6 { hi, lo }) => hi == 0 && lo == 1,
+        .None => false,
+    }
+}
+
+// Names take the first address of the system, as Node does: localhost can be ::1.
+priv fn bind_address(host: str) -> str needs { occlassify.Resolver, std.sys.Clock } {
+    let bare = bind_bare(host)
+    match occlassify.resolve(bare, std.sys.Clock.now() + 10000000000) {
+        .Found(list) => if list.is_empty() { "" } else {
+            // The resolver also gives every address its usual spelling. An IPv4 one inside IPv6 is the IPv4 one.
+            let first = list[0].clone()
+            if first.starts_with("::ffff:") && first.contains(".") { first[7..first.len()].clone() } else { first }
+        },
+        _ => "",
+    }
+}
+
+priv fn url_host(address: str) -> str { if address.contains(":") { "[$address]" } else { address.clone() } }
+
+// Whether anybody outside this computer can reach the address of a launch.
+priv fn network_bound(config: Access) -> bool {
+    !config.foreground_host.is_empty() && !bind_loopback(config.foreground_host)
+}
+
+// Where this server reaches itself. One that listens on a single address has no other.
+priv fn own_url(config: Access) -> str { "http://${url_host(helper_host(config))}:${config.port}" }
+
+priv fn bind_refusal(host: str, password: str, policy: occapabilities.Policy, accepted: str) -> str {
+    if bind_loopback(host) { return "" }
+    if password.trim().is_empty() && accepted != "true" {
+        return "OpenChamber refuses to bind to $host without UI authentication. Set --ui-password or OPENCHAMBER_UI_PASSWORD before exposing it over LAN, or set OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true to accept the risk."
+    }
+    if policy.networkAccessBlocked || policy.policyError.is_some() { return NETWORK_BLOCKED }
+    ""
+}
+
+priv fn bind_socket(address: str, port: u16) -> (std.os.Fd, u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let addr = match http.parse_ip(address) {
+        .Some(.V4 { addr }) => std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(addr), port),
+        .Some(.V6 { hi, lo }) => std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi, lo }, port),
+        .None => fail std.sys.IoError { kind: .Invalid, path: address.clone() },
+    }
+    let options = std.sys.ListenOptions { backlog: 1024 }
+    // All addresses means IPv4 too, whatever the default of the system.
+    if address == "::" { options.v6_only = .Some(false) }
+    let fd = std.sys.Net.listen(addr, options)?
+    let ready: Result<u16, std.sys.IoError> = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        std.sys.Net.local_port(fd)?
+    }
+    match ready {
+        .Ok(bound) => (move fd, bound),
+        .Err(reason) => { std.sys.Net.close_quiet(move fd); fail reason },
+    }
+}

@@ -1,0 +1,55 @@
+namespace server
+
+test "a listening address counts as this computer exactly where the old server said so" {
+    for host in ["localhost", " LOCALHOST ", "127.0.0.1", "127.25.1.2", "::1", "[::1]", "::ffff:127.0.0.1"] {
+        assert bind_loopback(host)
+    }
+    for host in ["0.0.0.0", "0", "0x0", "::", "[::]", "192.168.1.10", "10.0.0.5", "::ffff:192.168.1.10", "fe80::1", "fc00::1", "openchamber.local", "localhost.example", "127.0.0.1.example", ""] {
+        assert !bind_loopback(host)
+    }
+}
+
+test "a network address needs a password or the accepted risk, and policy has the last word" {
+    let open = occapabilities.Policy { workflows: occapabilities.Workflows { enabled: true } }
+    let closed = occapabilities.Policy { enterpriseMode: true, networkAccessBlocked: true, workflows: occapabilities.Workflows { enabled: true } }
+    assert bind_refusal("127.0.0.1", "", closed, "") == ""
+    assert bind_refusal("::1", "", open, "") == ""
+    for host in ["0.0.0.0", "::", "192.168.1.5", "box.local"] {
+        assert bind_refusal(host, "", open, "").starts_with("OpenChamber refuses to bind to $host without UI authentication.")
+        assert bind_refusal(host, "   ", open, "1").starts_with("OpenChamber refuses to bind")
+        assert bind_refusal(host, "", open, "true") == ""
+        assert bind_refusal(host, "secret", open, "") == ""
+        assert bind_refusal(host, "secret", closed, "") == NETWORK_BLOCKED
+        assert bind_refusal(host, "", closed, "true") == NETWORK_BLOCKED
+    }
+}
+
+test "the server reaches itself at the address it listens on" {
+    let config = Access { port: 4321, token: "", root: "/a", upstream: 0 }
+    for (bound, url, network) in [("", "http://127.0.0.1:4321", false), ("0.0.0.0", "http://127.0.0.1:4321", true), ("::", "http://127.0.0.1:4321", true),
+        ("::1", "http://[::1]:4321", false), ("192.168.1.5", "http://192.168.1.5:4321", true), ("fd00::5", "http://[fd00::5]:4321", true)] {
+        config.foreground_host = bound.clone()
+        assert own_url(config) == url && network_bound(config) == network
+    }
+}
+
+test "the own key works from this computer alone on a server open to the network" {
+    let config = Access { port: 4321, token: "0123456789abcdef0123456789abcdef", root: "/a", upstream: 0, foreground_host: "0.0.0.0", ui_password: "synthetic" }
+    provide { occrypt.Crypto, std.sys.MemFs } {
+        let fields = http.ClientHeaders.new()
+        fields.set("host", "192.168.1.5:4321")?
+        fields.set("authorization", "Bearer ${config.token}")?
+        assert !local(fields, config, 235, "/api/x")
+        assert local(fields, config, 235, "/api/x", true)
+        config.foreground_host = "::1"
+        assert local(fields, config, 235, "/api/x")
+    }
+}
+
+test "an address is bound in the spelling its visitors are seen with" {
+    provide { occlassify.Resolver, std.sys.Host } {
+        for (typed, bound) in [("FD00:0:0::5", "fd00::5"), ("::ffff:192.168.1.5", "192.168.1.5"), ("[::1]", "::1"), ("0.0.0.0", "0.0.0.0")] {
+            assert bind_address(typed) == bound
+        }
+    }
+}

@@ -11,6 +11,8 @@ priv shareable extern service OcdlNative {
     fn windows_directory(mut units: [u16]) -> u32 = "GetSystemWindowsDirectoryW";
     fn installed(path: [u8], mut out: [u8]) -> i64 = "ocdl_installed";
     fn program_data(mut out: [u8]) -> i64 = "ocdl_program_data";
+    fn protect(path: [u8]) -> u32 = "ocdl_protect";
+    fn variables(mut out: [u8]) -> i64 = "ocdl_variables";
 }
 /// Fixed symbol from ocdirlock. Windows only.
 pub fn std.os.ocdl_trusted(handle: u64, exclusive: i32) -> i32 {
@@ -51,4 +53,11 @@ pub fn std.os.ocdl_installed(path: [u8], mut out: [u8]) -> i64 {
 /// Fixed symbol from ocdirlock. Windows only.
 pub fn std.os.ocdl_program_data(mut out: [u8]) -> i64 {
     provide { OcdlNative } { OcdlNative.program_data(mut out) }
+}
+pub fn std.os.ocdl_variables(mut out: [u8]) -> i64 {
+    provide { OcdlNative } { OcdlNative.variables(mut out) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_protect(path: [u8]) -> u32 {
+    provide { OcdlNative } { OcdlNative.protect(path) }
 }

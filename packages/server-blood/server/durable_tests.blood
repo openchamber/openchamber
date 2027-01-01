@@ -11,8 +11,66 @@ test "OpenCode gets the user's own settings and none of the server's" {
         ("OPENCODE_CONFIG_DIR", "d"), ("OPENCODE_DB", "b")]
 }
 
+test "OpenCode gets every folder of the person as written" {
+    let windows = std.os.target() is .Windows
+    let path = if windows { "C:\\Program Files\\nodejs\\;C:\\a\\..\\b;\"C:\\My;Tools\";\\\\server\\share\\bin;D:\\x" } else { "/opt/node/:/a/../b:relative:/usr/bin" }
+    assert durable_variables("/home/me", [("PATH", path.clone())]).contains(("PATH", path))
+    provide { std.sys.Host } { assert path_program(if windows { "relative;C:\\Windows\\System32\\" } else { "relative:/none:/usr/bin/" }, if windows { "cmd" } else { "env" }).starts_with(if windows { "C:\\Windows\\System32\\" } else { "/usr/bin/" }) }
+    let data = if windows { "\\\\server\\share\\data\\" } else { "/data/" }
+    assert durable_variables("/home/me", [("XDG_DATA_HOME", data.clone())]).contains(("XDG_DATA_HOME", data))
+    assert durable_variables("/home/me", [("XDG_DATA_HOME", "data"), ("PATH", "")]).len() == 2
+    for (path, full) in [("C:\\x\\", windows), ("\\\\server\\share", windows), ("/x/", true), ("x/", false), ("C:x", false), ("", false)] { assert full_path(path) == full }
+    if !windows { assert durable_plain(durable_spelled("/data/../other/")) && !durable_plain(durable_spelled("data/")) }
+}
+
 test "OpenCode gets the library path of the person and not the one of the server" {
     let given: Vec<(str, str)> = [("LD_LIBRARY_PATH", "/app/lib"), ("OPENCHAMBER_LOCAL_LIBRARY_PATH", "/opt/cuda/lib")]
     let out = durable_variables("/home/me", given)
     assert out == [("HOME", "/home/me"), ("OPENCODE_CLIENT", "openchamber"), ("LD_LIBRARY_PATH", "/opt/cuda/lib")]
+}
+
+test "the app's own OpenCode and a Node one send requests through the proxy of the person" {
+    let person: Vec<(str, str)> = [("HTTPS_PROXY", "http://127.0.0.1:9"), ("NO_PROXY", "internal")]
+    let app = Access { root: "/root", port: 1, upstream: 0, token: "owner", opencode_binary: "/opt/app/resources/opencode-server/launch", opencode_env: person.clone() }
+    let lines = launch_proxy(app, ocprocess.RetryPlugin {})
+    assert lines.contains("NODE_USE_ENV_PROXY=1")
+    assert lines.contains("HTTPS_PROXY=http://127.0.0.1:9")
+    assert lines.contains("NO_PROXY=internal,localhost,127.0.0.1,::1")
+    let windows = Access { root: "/root", port: 1, upstream: 0, token: "owner", opencode_binary: "C:\\app\\opencode-server\\launch.exe", opencode_env: person.clone() }
+    assert launch_proxy(windows, ocprocess.RetryPlugin {}).contains("NODE_USE_ENV_PROXY=1")
+    let standalone = Access { root: "/root", port: 1, upstream: 0, token: "owner", opencode_binary: "/home/me/.opencode/bin/opencode", opencode_env: person }
+    assert !launch_proxy(standalone, ocprocess.RetryPlugin {}).contains("NODE_USE_ENV_PROXY=1")
+    assert launch_proxy(Access { root: "/root", port: 1, upstream: 0, token: "owner", opencode_binary: "/opt/app/resources/opencode-server/launch" }, ocprocess.RetryPlugin {}).is_empty()
+}
+
+test "an address of an OpenCode may carry a login, and a broken one is ignored" {
+    for (raw, origin) in [("http://me:pw@127.0.0.1:4096", "http://127.0.0.1:4096"), (" https://box:443/ ", "https://box:443"),
+        ("http://bo x:4096", ""), ("http://[::1:4096", ""), ("http://ho|st:4096", ""), ("http://[::1]:4096", "http://[::1]:4096"), ("http://box", ""), ("box:4096", ""), ("http://box:4096/path", "")] {
+        provide { std.sys.Host } { provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set("OPENCODE_HOST", raw)?) } { assert external_origin() == origin } }
+    }
+}
+
+test "a profile opens in folders the old server opened" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-profile-parents")?
+        defer tmp.close_quiet()
+        let base = std.sys.Fs.resolve(tmp.path())?
+        // A home kept with umask 002, and a ~/.config that lives elsewhere.
+        std.sys.Fs.create_dir_mode("$base/dotfiles", 0o777)?
+        let shared = std.os.DirFd.open_dir("$base/dotfiles")?
+        defer shared.close_quiet()
+        std.os.fchmod(shared.raw_fd(), 0o775)?
+        std.os.symlink("dotfiles", "$base/config")?
+        let real = durable_real("$base/config/openchamber", true)
+        assert real == "$base/dotfiles/openchamber"
+        let dir = std.os.DirFd.open_dir(real)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(), 0o755)?
+        let pin = durable_pin(real, true)
+        assert pin.path == real
+        assert (std.sys.stat_mode(dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)?) & 0o7777) == 0o700
+        assert durable_pin(real) == pin
+        assert durable_real("$base/missing", false) == ""
+    }
 }

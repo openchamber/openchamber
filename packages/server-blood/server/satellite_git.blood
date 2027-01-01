@@ -2,9 +2,7 @@ namespace server
 
 priv const SATELLITE_GIT_NS: u64 = 60000000000
 
-priv fn satellite_program() -> str {
-    if std.os.target() is .Windows { "git" } else { "/usr/bin/git" }
-}
+priv fn satellite_program() -> str { "/usr/bin/git" }
 
 // This machine's own Git, configuration and sign-in, without any question. The
 // server's own settings and tokens stay out of it.
@@ -59,7 +57,7 @@ priv fn satellite_host(address: str) -> str {
 }
 
 priv fn satellite_credentials(config: Access, url: str) -> Option<CloneCredentials>
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client, FetchNative, occapabilities.Idna } {
     let row = satellite_identity(config, url)?
     let ask = std.json.object()
     ask.push("transportMode", .Str("managed"))
@@ -78,7 +76,7 @@ priv fn satellite_credentials(config: Access, url: str) -> Option<CloneCredentia
 }
 
 priv fn satellite_git(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64, ask: ocsatellite.Git) -> ocsatellite.Ran
-    needs { occrypt.Crypto, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna } {
     let env = satellite_env(config)
     let args: Vec<str> = []
     let secret = ""
@@ -103,7 +101,7 @@ priv fn satellite_git(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     ran
 }
 
-priv fn satellite_sign(auth: CloneCredentials, url: str, mut env: Map<str, str>, mut args: Vec<str>) needs { std.sys.Fs } {
+priv fn satellite_sign(auth: CloneCredentials, url: str, mut env: Map<str, str>, mut args: Vec<str>) needs { std.sys.Fs, std.os.Libc } {
     if auth.mode == "https" {
         for arg in ["-c", "credential.helper=", "-c", "credential.useHttpPath=true", "-c", "http.followRedirects=false", "-c", lfs_helper()] { args.push(arg.clone()) }
         env.insert("GIT_ALLOW_PROTOCOL", "https")
@@ -116,7 +114,7 @@ priv fn satellite_sign(auth: CloneCredentials, url: str, mut env: Map<str, str>,
         let batch = if auth.secret.is_empty() { " -oBatchMode=yes" } else { "" }
         env.insert("GIT_SSH_COMMAND", "ssh -i $key -oIdentitiesOnly=yes -oIdentityAgent=none -oNumberOfPasswordPrompts=1 -oConnectTimeout=15$batch")
         if !auth.secret.is_empty() {
-            let exe = std.sys.Fs.resolve("/proc/self/exe") ?? return
+            let exe = builtin_exe() ?? return
             env.insert("SSH_ASKPASS", exe)
             env.insert("SSH_ASKPASS_REQUIRE", "force")
             env.insert("DISPLAY", ":0")
@@ -139,7 +137,7 @@ priv fn satellite_run(cwd: str, args: Vec<str>, env: Map<str, str>, limit: u64, 
     let options = std.sys.SpawnOptions.piped()
     options.stdin = .Null
     options.own_group = true
-    let child = std.sys.spawn_io(cmd, options) ?? return failed
+    let child = std.sys.spawn_io(host_ready(cmd), options) ?? return failed
     defer std.sys.IoChild.abort(move child)
     let started = std.sys.Clock.now()
     let out = std.bytes.Bytes.new()

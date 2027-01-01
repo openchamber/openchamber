@@ -80,6 +80,10 @@ priv fn forge_guests_gone(config: Access, home: str, pages: std.sync.Shared<std.
     provide { ForgeHost(config, home, pages, turn, whole) } {
         if !started { ocforge.repair_bindings() }
         for (id, removed) in gone {
+            pages.with_mutex { mut p =>
+                let handles = [key.clone() for (key, row) in p.forge.grants.entries() if row.guest == id]
+                for key in handles { let _ = p.forge.grants.remove(key) }
+            }
             ocforge.ext_forge_gone(id, removed)
             ocforge.ext_tracker_gone(id, removed)
         }
@@ -108,6 +112,11 @@ priv fn forge_heard(row: std.json.Value) -> ocforge.Heard {
     ocforge.Heard { status: ((row.get("status") ?? .Null).as_u64() ?? 0).to_u16(), headers, body, error: field_text(row, "error"), why: field_text(row, "why"), url: field_text(row, "url") }
 }
 
+// Git services know the proxy of the launch environment only, never the one of the settings.
+priv fn forge_proxy(config: Access, url: str) -> str needs { occapabilities.Idna } {
+    match outbound_proxy_decide(config.proxy_env, "", url, false) { .Direct => "", .Proxy(raw) => raw }
+}
+
 priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocforge.Heard>
     needs { FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
     let rows: Vec<std.json.Value> = []
@@ -118,7 +127,7 @@ priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocfo
             let left = if end > now { end - now } else { 1 }
             if ms == 0 || left < ms { ms = left }
         }
-        rows.push(forge_ask(ask, ms, outbound_proxy_raw(config, ask.url)))
+        rows.push(forge_ask(ask, ms, forge_proxy(config, ask.url)))
     }
     let failed: Vec<ocforge.Heard> = [ocforge.Heard { error: "network" } for _ask in asks]
     let id = FetchNative.forge(std.bytes.of_str(ocforge.list(rows).encode()))
@@ -137,14 +146,31 @@ priv fn forge_send(config: Access, asks: Vec<ocforge.Ask>, end: u64) -> Vec<ocfo
     if out.len() == asks.len() { out } else { failed }
 }
 
+// The first program of this name on a PATH. Windows starts only .exe and .com without a shell.
+priv fn path_program(path: str, name: str) -> str needs { std.sys.Fs } {
+    let windows = std.os.target() is .Windows
+    let names: Vec<str> = if windows { ["$name.com", "$name.exe"] } else { [name.clone()] }
+    for entry in path.split(if windows { ";" } else { ":" }) {
+        let folder = if windows { entry.replace("\"", "") } else { entry.clone() }
+        if !full_path(folder) { continue }
+        for file in names { if std.sys.Fs.exists("$folder/$file") ?? false { return "$folder/$file" } }
+    }
+    ""
+}
+
+// Without these a Windows program reaches neither the network nor its own settings.
+priv fn windows_env(mut env: Vec<str>) needs { std.sys.Env } {
+    if !(std.os.target() is .Windows) { return }
+    for key in ["SystemRoot","USERPROFILE","APPDATA","LOCALAPPDATA","PROGRAMDATA","TEMP","TMP"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+}
+
 // Runs a program of this machine without a shell. The code is -1 when it did not end by itself.
 priv fn forge_run(name: str, args: Vec<str>, extra: Vec<(str, str)>, ms: u64) -> ocforge.Ran
     needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let missing = ocforge.Ran { code: -1, err: "spawn $name ENOENT" }
-    let program = ""
-    for folder in (std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":") {
-        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/$name") ?? false) { program = "$folder/$name"; break }
-    }
+    let program = path_program(std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin", name)
     if program.is_empty() { return missing }
     let cmd = std.sys.command(program)
     let env: Vec<str> = []
@@ -236,7 +262,7 @@ priv fn forge_transport(config: Access, folder: str, read: std.json.Value)
     }
     let command = ""
     if https || ssh {
-        let exe = sb_shell_path(std.sys.Fs.resolve("/proc/self/exe") ?? "") ?? fail ocforge.err("The server program cannot be named in Git configuration")
+        let exe = sb_shell_path(ocdirlock.program()) ?? fail ocforge.err("The server program cannot be named in Git configuration")
         let profile = sb_shell_path(config.profile.path) ?? fail ocforge.err("The data folder cannot be named in Git configuration")
         command = "$exe git-credential-openchamber $profile"
     }
@@ -359,7 +385,8 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
     fn lock(name: str) fails { ocforge.Fail } {
         let dir = std.os.DirFd.open_dir(config.profile.path) catch { _ => fail forge_lock_fault(false) }
         defer dir.close_quiet()
-        let pin = source_lock_take(dir, "$name.lock") ?? fail forge_lock_fault(!repo_missing("${config.profile.path}/$name.lock"))
+        // A renewal asks the service, so the next one waits for it longer.
+        let pin = source_lock_take(dir, "$name.lock", if name.ends_with(".renew") { 15000 } else { SOURCE_LOCK_WAIT_MS }) ?? fail forge_lock_fault(!repo_missing("${config.profile.path}/$name.lock"))
         turn.with_mutex { mut t => t.locks.insert(name.clone(), pin.clone()) }
     }
     fn unlock(name: str) {

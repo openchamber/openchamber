@@ -221,10 +221,14 @@ priv fn canonical(context: Context, r: std.ffi.MutPtr<u8>, repo: bool) -> Reply 
     ok(out.finish().encode())
 }
 
+priv fn wire_path(path: str) -> str {
+    if std.os.target() is .Windows { path.replace("\\", "/") } else { path }
+}
+
 priv fn canonical_path(path: str) -> str needs { std.sys.Fs } {
     let resolved: Option<str> = try std.sys.Fs.resolve(path)
-    let value = if resolved is .Some(real) { real } else {
-        std.path.resolve(path) catch { std.sys.IoError { .. } => return path.clone() }
+    let value = if resolved is .Some(real) { wire_path(real) } else {
+        wire_path(std.path.resolve(path) catch { std.sys.IoError { .. } => return path.clone() })
     }
     if std.os.target() is .Windows { return std.text.ascii_lower_str(value) }
     value

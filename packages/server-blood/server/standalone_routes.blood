@@ -7,7 +7,7 @@ priv fn extension_route(id: u32) -> bool {
     guest_route(id) || service_route(id) || flow_route(id) || hook_route(id)
 }
 
-priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+priv fn standalone_routes(mut b: http.RouterBuilder, upload: u64) fails { http.RouteConflict } {
     local_page_routes(mut b)?
     native_account_routes(mut b)?
     forge_routes(mut b)?
@@ -54,7 +54,8 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add(http.Method.Post, "/api/guests/{id}/sync-removal/keep", 347, ext_plan(WEB_WIRE))?
     b.add(http.Method.Post, "/api/guests/{id}/update", 348, ext_plan(WEB_WIRE))?
     b.add(http.Method.Post, "/api/guests/updates/check", 349, ext_plan(WEB_WIRE))?
-    b.add(http.Method.Post, "/api/guests/upload", 350, ext_plan(WEB_WIRE))?
+    // ext_upload_refused answers an announced size over the limit, which the transport would do in its own words.
+    b.add(http.Method.Post, "/api/guests/upload", 350, ext_plan(upload + 268435456))?
     b.add(http.Method.Put, "/api/guests/{id}/capabilities", 351, ext_plan(WEB_WIRE))?
     b.add(http.Method.Put, "/api/guests/{id}/enabled", 352, ext_plan(WEB_WIRE))?
     b.add(http.Method.Put, "/api/guests/{id}/folders", 353, ext_plan(WEB_WIRE))?

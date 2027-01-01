@@ -9,7 +9,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { startStub } from '../stub.ts';
-import { IDENTITY, PASSWORD, seedFiles } from '../fixtures.ts';
+import { IDENTITY, ordinaryFolders, PASSWORD, seedFiles } from '../fixtures.ts';
 
 process.umask(0o077);
 const here = path.dirname(import.meta.dir);
@@ -262,6 +262,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
     command = ['/usr/bin/node', path.join(checkout, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
     env.OPENCHAMBER_UI_PASSWORD = password;
   }
+  ordinaryFolders(dir);
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', checkout, checkout, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),

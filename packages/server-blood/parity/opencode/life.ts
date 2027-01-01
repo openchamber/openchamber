@@ -8,7 +8,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { PASSWORD, seedFiles } from '../fixtures.ts';
+import { ordinaryFolders, PASSWORD, seedFiles } from '../fixtures.ts';
 import { pluginKeyFile, seedFiles as extensionFiles, withFiles } from '../extensions/fixtures.ts';
 
 const [checkout = '', binary = '', out = '', ...rest] = process.argv.slice(2);
@@ -112,6 +112,10 @@ const given = async (run: Run) => {
   await Bun.sleep(1500);
   look('removed');
 };
+// A plugin of the person beside ours. It loads code of its own and a package, and takes no tool away from agents.
+const mine = { env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: ['/p/home/mine'] }) }, files: {
+  'home/mine/index.js': "import { word } from './word.js'\nimport pack from 'pack'\nexport default { id: word + pack, async setup() {} }\n", 'home/mine/word.js': "export const word = 'mine'\n", 'home/mine/package.json': '{"type":"module"}',
+  'home/mine/node_modules/pack/package.json': '{"name":"pack","type":"module","main":"main.js"}', 'home/mine/node_modules/pack/main.js': "export default '-packed'\n" } };
 const loaded = async (run: Run) => {
   await run.until(run.up);
   await run.until(() => run.seen('loaded.json') !== '');
@@ -415,9 +419,9 @@ const lives: Life[] = [
   { name: 'server stops with a deaf program', keeper: true, plan: { helper: true, deaf: true }, steps: ends('TERM') },
   { name: 'server dies', keeper: true, plan: { helper: true }, steps: ends('KILL') },
   { name: 'server dies with a deaf program', keeper: true, plan: { helper: true, deaf: true }, steps: ends('KILL') },
-  { name: 'plugins of a chosen program', plan: { load: true }, steps: loaded },
-  { name: 'plugins of the bundled program', plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: loaded },
-  { name: 'plugins wait for minutes', plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: patient },
+  { name: 'plugins of a chosen program', ...mine, plan: { load: true }, steps: loaded },
+  { name: 'plugins of the bundled program', ...mine, plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: loaded },
+  { name: 'plugins wait for minutes', ...mine, plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: patient },
   { name: 'events fall silent', plan: { chatty: true, hush: true }, steps: silent },
   { name: 'restart cuts chats short', plan: { chatty: true }, steps: cut },
   { name: 'extension gives a plugin to the bundled program', ...giving, env: { ...giving.env, OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: '/p/opencode-server' }, steps: given },
@@ -516,6 +520,7 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
   // Runs the server again and again inside one space of processes, so that what it left can be seen.
   if (life.keeper) command = ['/bin/sh', '-c', 'while :; do "$@" & s=$!; until [ -s /p/signal ]; do sleep 0.1; done; kill -$(cat /p/signal) $s; wait $s; rm /p/signal; until [ -e /p/again ]; do sleep 0.1; done; rm /p/again; done', 'sh', ...command];
   // The space of processes ends with the scene, also when somebody kills the scene halfway.
+  ordinaryFolders(dir);
   const child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['resolv.conf', 'nsswitch.conf'].flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old,

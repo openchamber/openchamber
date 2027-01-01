@@ -4,7 +4,7 @@ namespace server
 // The domain reads it and the passkey store under the same directory lock.
 priv fn passkey_status(req: http.Request, config: Access) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocpasskey.Native, ocuisecret.Native } {
-    if config.password_configured && (config.ui_password.is_empty() || config.jwt_override || !valid_profile(config)) {
+    if config.password_configured && (config.ui_password.is_empty() || !valid_profile(config)) {
         return problem(503, "Passkey storage is unavailable")
     }
     let host = req.header("host") ?? return problem(400, "Invalid host")
@@ -49,6 +49,8 @@ priv struct BrowserGrant {
     priv until: u64,
     exp: u64 = 0,
     generation: str = "",
+    // When the profile and its secret last confirmed the cookie.
+    checked: u64 = 0,
     // Set for a device key instead of the cookie: its client and the digest of
     // its header. The id then closes the device's streams like a browser's.
     client: str = "",
@@ -184,7 +186,7 @@ priv fn visitor_cookie(mut req: http.Request, config: Access) needs { occrypt.Cr
     let block = std.bytes.Bytes.new()
     block.push_bytes(req.rx.view_range(start, start + req.head.headers.len.to_u64()))
     if block.len() > 0 && block.byte(block.len() - 1) != '\n' { block.push_str("\r\n") }
-    block.push_str("cookie: oc_ui_session=visitor\r\n")
+    block.push_str("cookie: oc_ui_session=$VISITOR\r\n")
     let at = req.rx.len()
     req.rx.push_bytes(block.view_of())
     req.head.headers = std.bytes.Span { off: at.to_u32(), len: block.len().to_u32() }

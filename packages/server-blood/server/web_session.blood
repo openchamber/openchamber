@@ -9,16 +9,21 @@ priv fn session_ttl(name: str, unit: u64, fallback: u64) -> u64 needs { std.sys.
 }
 
 priv fn web_available(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    config.supervised.is_none() && !config.jwt_override && !config.ui_password.is_empty() && !config.dist.is_empty() && valid_profile(config)
+    config.supervised.is_none() && !config.ui_password.is_empty() && !config.dist.is_empty() && valid_profile(config)
 }
 
 priv fn remember_browser(mut current: BrowserSession, cookie: str, value: ocuisecret.Session, wall: u64, now: u64) {
     current.sequence += 1
     current.active.push(BrowserGrant {
         id: current.sequence, cookie: cookie.clone(), generation: value.generation.clone(),
-        exp: value.exp, until: now + (value.exp * 1000 - wall) * 1000000, claim: value.claim.clone(),
+        exp: value.exp, until: now + (value.exp * 1000 - wall) * 1000000, claim: value.claim.clone(), checked: now,
     })
 }
+
+// A page sends many requests at once, and on Windows each look at the profile takes long. One look a second
+// confirms every session, so a request looks itself only when that one is late. A sign-out here forgets the
+// grant at once. Only what another program changes waits for the next look.
+priv const SESSION_CHECK_NS: u64 = 1000000000
 
 // Persist only the fingerprint. A restart can restore other signed cookies.
 priv fn forget_browser(config: Access, current: BrowserSession, id: u64) -> bool
@@ -58,6 +63,9 @@ priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current:
     let now = std.sys.Clock.now()
     expire_browsers(mut current, now)
     let old = browser_grant(fields, current, websocket, now)
+    if old is .Some(grant) && grant.checked != 0 && now >= grant.checked && now - grant.checked < 2 * SESSION_CHECK_NS && grant.claim.is_none() {
+        return true
+    }
     let wall = machine_time()
     let value: Option<ocuisecret.Session> = if !current.blocked && web_available(config) {
         try ocuisecret.verifySession(config.profile.path, config.ui_password, cookie[name.len()..cookie.len()].clone(), wall / 1000)
@@ -70,7 +78,11 @@ priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current:
                 return true
             }
         }
-        if old is .Some(grant) { return grant.generation == verified.generation }
+        if old is .Some(grant) {
+            if grant.generation != verified.generation { return false }
+            for i in 0..current.active.len() { if current.active[i].id == grant.id { current.active[i].checked = now } }
+            return true
+        }
         for grant in current.active { if grant.cookie == cookie { return true } }
         if browser_count(current) >= 128 { return false }
         remember_browser(mut current, cookie, verified, wall, now)
@@ -84,7 +96,7 @@ priv fn check_generation(config: Access, mut current: BrowserSession)
     needs { AccountGate, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native } {
     let now = std.sys.Clock.now()
     if config.open_ui || current.active.is_empty() || now < current.next_check { return }
-    current.next_check = now + 250000000
+    current.next_check = now + SESSION_CHECK_NS
     let generation = if web_available(config) {
         ocuisecret.readBinding(config.profile.path, config.ui_password) ?? ""
     } else { "" }
@@ -96,6 +108,7 @@ priv fn check_generation(config: Access, mut current: BrowserSession)
         let state = if grant.claim is .Some(claim) { account_state(config, claim) } else { 1 }
         if grant.generation != generation || wall >= grant.exp || state == 0 || state == 3 { dead.push(grant.id) }
     }
+    for i in 0..current.active.len() { if current.active[i].client.is_empty() { current.active[i].checked = now } }
     for id in dead { expire_browsers(mut current, now, id) }
 }
 

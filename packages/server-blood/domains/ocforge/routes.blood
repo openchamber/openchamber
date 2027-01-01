@@ -207,7 +207,9 @@ pub fn change_source(input: std.json.Value) -> std.json.Value needs { Host } fai
     match try read_source(session, context, loose_number(g(input, "number")), g(input, "project"), t(input, "expectedHeadSha"), t(input, "requestedRemoteName")) {
         .Ok(x) => x.clone(),
         .Err(why) => {
-            let _ = drop_refused(.Some(session.clone()), why)?
+            if drop_refused(.Some(session.clone()), why)? is .Some(busy) {
+                fail Fail { message: t(busy.body, "error"), code: t(busy.body, "code"), status: busy.status }
+            }
             fail Fail { ..why }
         },
     }
@@ -215,7 +217,7 @@ pub fn change_source(input: std.json.Value) -> std.json.Value needs { Host } fai
 // A walkthrough of a change request. First whether this account may read it here, and what its provider keeps.
 pub fn change_context(input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
     let asked = g(input, "bindingRevision")
-    let context = read_context(with(input, "bindingRevision", if is_text(asked) { revision_number(asked) } else if asked.is_null() { n(0) } else { asked }))?
+    let context = read_context(with(without(input, "linked"), "bindingRevision", if is_text(asked) { revision_number(asked) } else if asked.is_null() { n(0) } else { asked }))?
     let one = describe(context.provider)
     let noun = match t(g(one, "terminology"), "changeRequest") { "pullRequest" => "Pull request", "mergeRequest" => "Merge request", _ => "Change request" }
     let prefix = g(g(one, "referencePrefix"), "changeRequest")

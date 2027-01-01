@@ -10,7 +10,7 @@
 typedef struct {
     int port, pid, to_port;
     bool password;
-    const char *error;
+    const char *host, *error;
 } OcInstance;
 
 static struct {
@@ -199,16 +199,39 @@ static inline void oc_starting(int port, bool password) {
     }
 }
 
-static inline void oc_started(int port, int pid, bool password, const char *generated) {
+// Web builds the link from OPENCHAMBER_HOST and 127.0.0.1, never from --host.
+static void oc_url(char out[300], int port) {
+    const char *host = getenv("OPENCHAMBER_HOST");
+    size_t n = host ? strlen(host += strspn(host, " \t\r\n")) : 0;
+    while (n && strchr(" \t\r\n", host[n-1])) --n;
+    if (!n || n > 255 || (n == 7 && !strncmp(host, "0.0.0.0", 7))) { host = "127.0.0.1"; n = 9; }
+    if ((n == 2 && !strncmp(host, "::", 2)) || (n == 4 && !strncmp(host, "[::]", 4))) { host = "::1"; n = 3; }
+    if (n > 2 && *host == '[' && host[n-1] == ']') { ++host; n -= 2; }
+    bool wide = memchr(host, ':', n) != NULL;
+    snprintf(out, 300, "http://%s%.*s%s:%d/", wide ? "[" : "", (int)n, host, wide ? "]" : "", port);
+}
+
+// `exposed` names a network address. It is NULL for a launch that stays on this computer.
+static inline void oc_started(int port, int pid, bool password, const char *exposed, const char *generated) {
     oc_end_spinner(NULL, false);
+    char detail[512] = OC_PASSWORD_DETAIL, url[300];
+    oc_url(url, port);
+    if (exposed) snprintf(detail, sizeof detail, "server is bound to %s and reachable on your network with no UI auth. "
+        "Set --ui-password or OPENCHAMBER_UI_PASSWORD before exposing it over LAN.", exposed);
+    if (oc.human && !password && exposed) oc_log(33, OC_PASSWORD_LINE, detail);
     if (oc.json) {
         printf("{\n  \"status\": \"%s\",\n  \"port\": %d,\n  \"pid\": %d,\n"
-               "  \"url\": \"http://127.0.0.1:%d/\",\n  \"logs\": \"openchamber logs -p %d\",\n"
-               "  \"launchMode\": \"daemon\",\n  \"messages\": [\n", !password || oc.notice ? "warning" : "ok", port, pid, port, port);
+               "  \"url\": \"%s\",\n  \"logs\": \"openchamber logs -p %d\",\n"
+               "  \"launchMode\": \"daemon\",\n  \"messages\": [\n", !password || oc.notice ? "warning" : "ok", port, pid, url, port);
         if (oc.notice) printf("    {\n      \"level\": \"warning\",\n      \"code\": \"PORT_REASSIGNED\",\n"
                               "      \"message\": \"%s\"\n    }%s\n", oc.notice, password ? "" : ",");
-        if (!password) puts("    {\n      \"level\": \"warning\",\n      \"code\": \"UI_PASSWORD_MISSING\",\n"
-             "      \"message\": \"" OC_PASSWORD_LINE "; " OC_PASSWORD_DETAIL "\"\n    }");
+        if (!password) {
+            char message[600];
+            snprintf(message, sizeof message, "%s; %s", OC_PASSWORD_LINE, detail);
+            fputs("    {\n      \"level\": \"warning\",\n      \"code\": \"UI_PASSWORD_MISSING\",\n      \"message\": ", stdout);
+            oc_quote(message, strlen(message));
+            puts("\n    }");
+        }
         if (generated) printf("  ],\n  \"password\": \"%s\"\n}\n", generated);
         else puts("  ]\n}");
     } else if (oc.quiet && generated) printf("%d pass:%s\n", port, generated);
@@ -219,8 +242,9 @@ static inline void oc_started(int port, int pid, bool password, const char *gene
         snprintf(text, sizeof text, "port %d (PID: %d)", port, pid);
         oc_log(32, text, NULL);
         if (generated) oc_log(32, "UI password", generated);
-        snprintf(text, sizeof text, "visit: http://127.0.0.1:%d/", port);
-        oc_log(34, text, NULL);
+        char visit[320];
+        snprintf(visit, sizeof visit, "visit: %s", url);
+        oc_log(34, visit, NULL);
         snprintf(text, sizeof text, "logs: openchamber logs -p %d", port);
         oc_log(34, text, NULL);
         oc_outro("daemon running");
@@ -234,9 +258,13 @@ static inline void oc_status(const OcInstance *items, size_t count) {
     else if (oc.human) oc_intro("OpenChamber Status");
     for (size_t i = 0; i < count; ++i) {
         int port = items[i].port, pid = items[i].pid;
-        if (oc.json) printf("%s\n    {\n      \"runtime\": \"cli\",\n      \"port\": %d,\n      \"pid\": %d,\n"
+        if (oc.json) {
+            printf("%s\n    {\n      \"runtime\": \"cli\",\n      \"port\": %d,\n      \"pid\": %d,\n"
                             "      \"launchMode\": \"daemon\",\n      \"passwordProtected\": %s,\n"
-                            "      \"bindHost\": \"127.0.0.1\"\n    }", i ? "," : "", port, pid, items[i].password ? "true" : "false");
+                            "      \"bindHost\": ", i ? "," : "", port, pid, items[i].password ? "true" : "false");
+            oc_quote(items[i].host, strlen(items[i].host));
+            fputs("\n    }", stdout);
+        }
         else if (oc.quiet) printf("port %d mode:daemon pass:%s\n", port, items[i].password ? "yes" : "no");
         else {
             snprintf(text, sizeof text, "port %d (PID: %d)", port, pid);

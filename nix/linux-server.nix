@@ -39,7 +39,6 @@ in stdenv.mkDerivation {
   buildInputs = libraries;
   OC_BLOOD_PACKAGES = inputs.packages;
   OC_VOICE_SDK = inputs.voice;
-  OC_TRANSCRIBE_SDK = lib.optionalString stdenv.hostPlatform.isx86_64 "${inputs.transcribe}";
   OC_OPENSSL_INCLUDE = "${lib.getDev openssl}/include";
   NIX_LDFLAGS = "-rpath ${lib.getLib openssl}/lib";
   BLOOD_THREADS = "3";
@@ -64,10 +63,6 @@ in stdenv.mkDerivation {
     grep '  include/' distribution/voice.sha256 > headers
     export OC_NIX_VOICE_MANIFEST="$TMPDIR/voice.sha256"
     cat headers voice-libs > "$OC_NIX_VOICE_MANIFEST"
-    ${lib.optionalString stdenv.hostPlatform.isx86_64 ''
-      export OC_NIX_TRANSCRIBE_MANIFEST="$TMPDIR/transcribe.sha256"
-      (cd "$OC_TRANSCRIBE_SDK" && sha256sum lib/libtranscribe.so lib/glibc-hwcaps/x86-64-v3/libtranscribe.so) > "$OC_NIX_TRANSCRIBE_MANIFEST"
-    ''}
     export OC_VOICE_ARM64_SHA256=$(sha256sum < voice-libs | cut -d' ' -f1)
     cd ../..
   '';

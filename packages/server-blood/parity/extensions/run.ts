@@ -2,7 +2,7 @@
 // requests to the outside world and to OpenCode.
 //   bun extensions/run.ts <state.json> <old|server name> <out.json> [--only <regexp>] [--record <cases.jsonl>] [--replay <cases.jsonl>]
 // `old` compares the old server with its second copy and must find nothing.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
@@ -228,8 +228,33 @@ const worldRequests = async (server: Server) => {
     .replaceAll(server.url, '<server>').replaceAll(port, '<port>')
     .replace(/(code_verifier=)[^&\s"]+/g, '$1<random>'));
 };
+const aged = (file: string, hours?: number) => {
+  if (!hours) return;
+  const at = Date.now() / 1000 - hours * 3600;
+  for (const item of [file, path.dirname(file)]) utimesSync(item, at, at);
+};
+const crowds: { end: () => void }[] = [];
 const ask = async (server: Server, step: Step, before: Map<string, Entry>) => {
   const vars = variablesOf(server);
+  if (step.crowd) {
+    const { times, step: open } = step.crowd;
+    for (let n = 1; n <= times; n += 1) {
+      const target = substitute(open.target, { ...vars, n: String(n) });
+      if (open.method === 'WS') {
+        const at = new URL(server.url);
+        const socket = net.connect(Number(at.port), at.hostname);
+        const headers = { host: at.host, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', ...auth(server, open.who) };
+        socket.on('error', () => {});
+        socket.write(`GET ${target} HTTP/1.1\r\n${Object.entries(headers).map(([key, value]) => `${key}: ${value}\r\n`).join('')}\r\n`);
+        crowds.push({ end: () => socket.destroy() });
+        continue;
+      }
+      const stop = new AbortController();
+      fetch(server.url + target, { method: open.method, headers: { 'content-type': open.bytes === undefined ? 'application/json' : 'application/octet-stream', ...auth(server, open.who) }, body: open.bytes === undefined ? JSON.stringify(open.body) : Buffer.from(open.bytes, 'base64'), signal: stop.signal }).then((answer) => answer.arrayBuffer()).catch(() => {});
+      crowds.push({ end: () => stop.abort() });
+    }
+    await Bun.sleep(2500);
+  }
   if (step.method === 'WS') return rawRequest(server, step, vars, before);
   const headers: Record<string, string> = { 'accept-encoding': 'identity', ...auth(server, step.who) };
   for (const [key, value] of Object.entries(step.headers ?? {})) headers[key] = substitute(value, vars);
@@ -269,6 +294,7 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>) => {
   seen.text = rawText.startsWith('base64:') ? rawText : calmText(rawText, server, step.exact);
   for (const [name, entry] of after) if (!same(before.get(name), entry)) seen.files[name] = calmText(describe(entry), server);
   for (const name of before.keys()) if (!after.has(name)) seen.files[name] = '<removed>';
+  for (const folder of step.left ?? []) seen.files[`${folder} holds`] = readdirSync(path.join(server.dir, folder)).filter((name) => /^(openchamber-update-check-|tmp_)|\.keep$/.test(name)).sort().join(' ');
   before.clear(); for (const [name, entry] of after) before.set(name, entry);
   seen.sent = await stubRequests(server, step.target);
   seen.world = await worldRequests(server);
@@ -331,9 +357,10 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       const text = typeof value === 'string' ? value : value.text;
       const mode = typeof value === 'string' ? (name.startsWith('data/') ? 0o600 : undefined) : value.mode;
       mkdirSync(path.dirname(full), { recursive: true });
-      const resolved = substitute(text, { gitport: String(gitWorld.port) });
+      const resolved = substitute(text, { gitport: String(gitWorld.port), sshport: String(gitWorld.ssh.port), sshkey: gitWorld.ssh.key });
       if (resolved.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(resolved.slice(3), full); }
       else writeFileSync(full, resolved, mode === undefined ? {} : { mode });
+      if (typeof value !== 'string') aged(full, value.hours);
     }
     await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, 'POST /api/experimental/generate/text': { body: { location: { directory: '/p/project' }, data: { text: ' Said ' } } }, ...scene.opencode }) });
     await putWorld(server.world as string, { ...defaultWorldAnswers(zipFixture), ...scene.world });
@@ -350,7 +377,10 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
     asked += 1;
     try {
       if (step.write || step.events) await Promise.all(pair.map(async (server) => {
-        for (const [name, value] of Object.entries(step.write ?? {})) writeFileSync(path.join(server.dir, name), typeof value === 'string' ? value : value.text);
+        for (const [name, value] of Object.entries(step.write ?? {})) {
+          writeFileSync(path.join(server.dir, name), typeof value === 'string' ? value : value.text);
+          if (typeof value !== 'string') aged(path.join(server.dir, name), value.hours);
+        }
         if (step.events) await fetch(`${server.stub}/events`, { method: 'POST', body: JSON.stringify(step.events) });
         await Bun.sleep(step.write ? 1500 : 50);
       }));
@@ -366,6 +396,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       play.push({ mark: mark(step), seen: short(replay ? seen[0] : (results[0] as { seen: Seen }).seen) });
     } catch (error) { diffs.push({ scene: scene.id, step: i, request, what: 'no answer', old: '', now: String(error) }); }
   }
+  for (const open of crowds.splice(0)) open.end();
   recorded.push({ id: scene.id, steps: play });
 }
 await settle();

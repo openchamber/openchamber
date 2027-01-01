@@ -12,7 +12,7 @@ priv struct CardPauses {
 }
 
 priv fn card_account(config: Access, batch: octracked.Batch) -> Option<CardAccount>
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, occapabilities.Idna } {
     let b = ScmBinding { provider: batch.provider.clone(), instance: batch.instance.clone(), accountId: batch.account.clone(),
         repositoryId: "", primaryRemote: "", bindingRevision: 0, directory: config.root.clone(), owner: "", repo: "" }
     let grant = card_stored(config,b)?
@@ -30,7 +30,7 @@ priv fn card_ask(move request: http.ClientRequest) -> Option<http.ClientResponse
 }
 
 priv fn card_live(config: Access, batch: octracked.Batch, mut pauses: CardPauses) -> octracked.Response
-    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client, occapabilities.Idna } {
     let account = card_account(config,batch) ?? return .Disconnected
     match batch.provider {
         "github" => card_hub(batch,account,mut pauses),
@@ -80,8 +80,8 @@ priv enum CardAnswer { Data { doc: std.json.Value, errors: std.json.Value }, Gon
 priv fn card_pause(mut pauses: CardPauses, host: str, res: http.ClientResponse) needs { std.sys.Clock } {
     let now = machine_time()
     let wait: u64 = 60000
-    let after = std.num.parse_u64(res.header("retry-after") ?? "") ?? 0
-    let reset = (std.num.parse_u64(res.header("x-ratelimit-reset") ?? "") ?? 0) * 1000
+    let after = std.num.min(std.num.parse_u64(res.header("retry-after") ?? "") ?? 0,900)
+    let reset = std.num.min(std.num.parse_u64(res.header("x-ratelimit-reset") ?? "") ?? 0,1000000000000) * 1000
     if after > 0 { wait = after * 1000 } else if reset > now { wait = reset - now }
     let until = now + std.num.min(wait,900000)
     if until > (pauses.hosts.lookup(host) ?? 0) { pauses.hosts.insert(host.clone(),until) }

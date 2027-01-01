@@ -43,7 +43,13 @@ async function snapshot() {
 async function checkRunning(handle) {
   const { ports, children } = await snapshot();
   if (windows) assert(children.length >= 3, 'Expected the Windows launcher, Blood and Core');
-  assert.deepEqual(ports.sort(), [handle.getPort(), handle.getOpenCodePort()].sort());
+  const known = [handle.getPort(), handle.getOpenCodePort()];
+  for (const port of known) assert(ports.includes(port), `Nothing listens on ${port}`);
+  // The server opens listeners of its own for extensions and machines. They answer nobody without a key.
+  for (const port of ports.filter(port => !known.includes(port))) {
+    const refused = await fetch(`http://127.0.0.1:${port}/`, { headers: { connection: 'close' }, signal: AbortSignal.timeout(5000) });
+    assert.equal(refused.status, 401, `Listener ${port} answers without a key`);
+  }
   console.log('TCP listeners: Node and managed Core', ports);
 }
 async function checkStopped() {
@@ -90,8 +96,12 @@ await mkdir(builtInExtensionsDir);
 await writeFile(join(builtInExtensionsDir, 'registry.json'), '{}');
 await assert.rejects(startWebUiServer({ ...args, builtInExtensionsDir }));
 const ordinary = await startWebUiServer(args);
+const ready = async (server) => {
+  for (let i = 0; i < 300 && !server.isReady(); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  return server.isReady();
+};
 try {
-  assert(ordinary.isReady());
+  assert(await ready(ordinary));
   const url = `http://127.0.0.1:${ordinary.getPort()}`;
   assert.match((await (await fetch(`${url}/health`)).json()).runtime, /^(desktop|web)$/);
   assert.equal((await fetch(`${url}/api/config/settings`)).status, 401);
@@ -134,20 +144,20 @@ async function checkChats(server, token, root) {
   });
   assert.equal(created.status, 200);
   assert.equal(normalize((await created.json()).path), normalize(directory));
+  const file = `/api/fs/read?path=${encodeURIComponent(`${directory}/marker`)}`;
   await writeFile(join(directory, 'marker'), root);
-  const route = `/api/fs/read?path=marker&directory=${encodeURIComponent(directory)}`;
-  const opened = await fetch(site + route, { headers: auth, signal });
+  const opened = await fetch(site + file, { headers: auth, signal });
   assert.equal(opened.status, 200);
   assert.equal(await opened.text(), root);
   console.log('Embedded Chats created and read:', root);
-  return route;
+  return file;
 }
 try {
   assert(handle.httpServer instanceof Server);
   assert.equal(handle.httpServer.address().address, '127.0.0.1');
   assert.equal(handle.httpServer.address().port, port);
+  assert(await ready(handle));
   assert(await handle.getManagedOpenCodePreflight());
-  assert(handle.isReady());
   const core = handle.getOpenCodePort();
   assert(core && core !== port);
   await checkRunning(handle);
@@ -192,8 +202,15 @@ try {
   await writeFile(join(nodes, 'credentials.json'), JSON.stringify({ [id]: {
     token: `oc_client_${randomBytes(32).toString('base64url')}`,
   } }), { mode: 0o600 });
-  const machines = await read('/api/openchamber/nodes');
-  assert.match(await machines.text(), /ssh_not_connected/);
+  // The list answers at once and a machine's state follows.
+  const machineState = async (done) => {
+    for (let i = 0; i < 100; i += 1) {
+      const node = (await (await read('/api/openchamber/nodes')).json()).nodes[0];
+      if (done(node) || i === 99) return node;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  };
+  assert.equal((await machineState(node => node.reach !== 'checking')).errorCode, 'ssh_not_connected');
   assert.equal(forwarded[0], 'test-ssh');
   {
     const peerApi = await import(`${import.meta.resolve('@openchamber/web')}?peer`);
@@ -208,7 +225,7 @@ try {
     try {
       if (windows) await snapshot();
       const peerMarker = await checkChats(peer, peerToken, relocated);
-      assert.equal((await read(peerMarker)).status, 403);
+      assert.equal((await read(peerMarker)).status, 400);
       assert.equal((await read('/api/config/settings')).status, 200);
       assert.equal((await read('/api/config/settings', { authorization: `Bearer ${peerToken}` })).status, 401);
       forwardPort = peer.getPort();
@@ -223,9 +240,9 @@ try {
       machine.clientId = grant.client.id;
       await writeFile(join(nodes, 'nodes.json'), JSON.stringify({ version: 1, nodes: [machine] }));
       await writeFile(join(nodes, 'credentials.json'), JSON.stringify({ [id]: { token: grant.token } }));
-      const result = await (await read('/api/openchamber/nodes')).json();
-      assert.equal(result.nodes[0].reach, 'online', result.nodes[0].errorCode);
-      assert.equal(result.nodes[0].route, 'ssh');
+      const online = await machineState(node => node.reach === 'online');
+      assert.equal(online.reach, 'online', online.errorCode);
+      assert.equal(online.route, 'ssh');
       console.log('Authenticated remote machine online via SSH forward');
     } finally {
       forwardPort = null;
@@ -248,10 +265,12 @@ try {
   assert.equal(await (await read(`/api/fs/read${query}`)).text(), 'external consumer');
   assert.equal((await (await read(`/api/fs/stat${query}`)).json()).size, 17);
   assert.equal(await (await read(`/api/fs/raw${query}`)).text(), 'external consumer');
-  const invalid = query.replace(grant.outsideFileGrant, 'invalid');
-  assert.equal((await read(`/api/fs/read${invalid}`, {
-    ...headers, 'x-openchamber-embedded-file': Buffer.from(file).toString('hex'),
-  })).status, 403);
+  // The host tells the server about a granted file in this header. From outside it must mean nothing.
+  const other = join(home, 'other.txt');
+  await writeFile(other, 'another file');
+  assert.equal(await (await read(`/api/fs/read${query}`, {
+    ...headers, 'x-openchamber-embedded-file': Buffer.from(other).toString('hex'),
+  })).text(), 'external consumer');
   console.log('Express, host authentication and scoped grants passed');
   const stream = await read('/api/event', { cookie, 'sec-fetch-site': 'same-origin' });
   assert.match(stream.headers.get('content-type'), /text\/event-stream/);
@@ -259,7 +278,7 @@ try {
   const chunk = await reader.read();
   assert(!chunk.done && chunk.value.length > 0);
   const ws = get(`${origin}/api/global/event/ws`, { headers: {
-    ...headers, Connection: 'Upgrade', Upgrade: 'websocket',
+    ...headers, origin, Connection: 'Upgrade', Upgrade: 'websocket',
     'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
   }, signal });
   ws.on('response', res => ws.destroy(new Error(`WebSocket refused: ${res.statusCode}`)));

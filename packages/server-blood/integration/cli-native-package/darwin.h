@@ -90,11 +90,13 @@ static bool accepted(int pid, int server_port, int client_port) {
         struct socket_fdinfo info;
         if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET ||
             proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof info) != sizeof info ||
-            info.psi.soi_kind != SOCKINFO_TCP || info.psi.soi_family != AF_INET) continue;
+            info.psi.soi_kind != SOCKINFO_TCP || (info.psi.soi_family != AF_INET && info.psi.soi_family != AF_INET6)) continue;
         struct in_sockinfo *ip = &info.psi.soi_proto.pri_tcp.tcpsi_ini;
-        found = ip->insi_lport == htons(server_port) && ip->insi_fport == htons(client_port) &&
-            ip->insi_laddr.ina_46.i46a_addr4.s_addr == htonl(INADDR_LOOPBACK) &&
-            ip->insi_faddr.ina_46.i46a_addr4.s_addr == htonl(INADDR_LOOPBACK);
+        // A connection to an own address of this computer starts from the same one.
+        bool same = (ip->insi_vflag & INI_IPV4) ?
+            ip->insi_laddr.ina_46.i46a_addr4.s_addr == ip->insi_faddr.ina_46.i46a_addr4.s_addr :
+            IN6_ARE_ADDR_EQUAL(&ip->insi_laddr.ina_6, &ip->insi_faddr.ina_6);
+        found = same && ip->insi_lport == htons(server_port) && ip->insi_fport == htons(client_port);
     }
     free(fds);
     return found;

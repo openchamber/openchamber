@@ -125,7 +125,7 @@ priv fn checkout_child(cmd: std.sys.Command, lease: str) -> str needs { std.sys.
     options.stdout = .Null
     options.stderr = .Null
     let start = std.sys.Clock.now()
-    let child = std.sys.spawn_io(cmd,options) ?? return "TRANSPORT_FAILED"
+    let child = std.sys.spawn_io(host_ready(cmd),options) ?? return "TRANSPORT_FAILED"
     defer std.sys.IoChild.abort(move child)
     while std.sys.Clock.now()-start < 300000000000 {
         if checkout_stopped(lease) { return "CANCELLED" }

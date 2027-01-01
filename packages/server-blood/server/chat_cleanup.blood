@@ -166,7 +166,7 @@ priv fn cl_canonical_directory(directory: str) -> str needs { std.sys.Fs } {
     let ancestor = std.path.normalize(directory)
     let missing: Vec<str> = []
     loop {
-        let resolved = std.sys.Fs.resolve(ancestor) catch { std.sys.IoError { .. } => {
+        let found = std.sys.Fs.resolve(ancestor) catch { std.sys.IoError { .. } => {
             let parent = cl_parent(ancestor)
             if parent == ancestor { return directory.clone() }
             let at = ancestor.rfind("/") ?? 0
@@ -174,6 +174,7 @@ priv fn cl_canonical_directory(directory: str) -> str needs { std.sys.Fs } {
             ancestor = parent
             continue
         } }
+        let resolved = ocdirlock.wire(found)
         if !resolved.is_empty() {
             let out = resolved.clone()
             for i in 0..missing.len() {
@@ -194,10 +195,11 @@ priv fn cl_canonical_directory(directory: str) -> str needs { std.sys.Fs } {
 priv fn cl_capture(directory: str, roots: Vec<str>) -> Option<ChatCapture> needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
     let canonical_dir = cl_canonical_directory(directory)
     for root in roots {
-        let canonical_root = std.sys.Fs.resolve(root) catch { std.sys.IoError { kind, .. } => {
+        let found_root = std.sys.Fs.resolve(root) catch { std.sys.IoError { kind, .. } => {
             if !(kind is .NotFound) && !(kind is .NotDir) { std.sys.Stdio.eprintln("[chat-directories] could not inspect a deleted chat folder") }
             continue
         } }
+        let canonical_root = ocdirlock.wire(found_root)
         if canonical_root.is_empty() { continue }
         let rel = cl_relative_chat(root, directory)
         if rel.is_empty() { rel = cl_relative_chat(canonical_root, directory) }

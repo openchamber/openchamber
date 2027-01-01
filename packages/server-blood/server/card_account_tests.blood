@@ -64,7 +64,7 @@ priv fn pull_account_config(home: str) -> Access needs { std.sys.Fs, std.os.Libc
 
 test "a wait without a binding reads with the account that is current on the PR's host, and no other token" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, occapabilities.Idna } {
         let home = identity_profile("open-account")?
         defer { let _ = try std.sys.Fs.remove_tree(home) }
         let config = pull_account_config(home)?
@@ -112,7 +112,7 @@ test "a wait without a binding reads with the account that is current on the PR'
 
 test "a bound project reads only with its account, and a broken binding never falls back to the current one" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, occapabilities.Idna } {
         let home = identity_profile("bound-account")?
         defer { let _ = try std.sys.Fs.remove_tree(home) }
         let config = pull_account_config(home)?
@@ -166,7 +166,7 @@ test "a bound project reads only with its account, and a broken binding never fa
 // Lets the 30 minutes pass for every saved wait.
 test "a CLI account is read only while it is the current one, and web's fallback stays on the same host" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, occapabilities.Idna } {
         let home = identity_profile("cli-account")?
         defer { let _ = try std.sys.Fs.remove_tree(home) }
         let config = pull_account_config(home)?

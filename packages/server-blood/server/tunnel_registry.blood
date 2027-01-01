@@ -145,7 +145,7 @@ priv fn tunnel_network(config: Access, provider: str) -> TunnelNetwork needs { h
     let url = if provider == "ngrok" { "https://api.ngrok.com/" } else { "https://api.trycloudflare.com/" }
     let answer = outside_fetch(config, OutsideAsk { url, ms: 5000, saved: false })
     if answer.status != 0 { return TunnelNetwork { reachable: true, status: answer.status } }
-    TunnelNetwork { reachable: false, error: if answer.code == "TimeoutError" { "The operation was aborted." } else { "fetch failed" } }
+    TunnelNetwork { reachable: false, error: if answer.code == "TimeoutError" { "The operation was aborted due to timeout" } else { "fetch failed" } }
 }
 
 priv fn tunnel_doctor(config: Access, dep: TunnelDependency, input: TunnelInput, fallback: bool) -> http.Response

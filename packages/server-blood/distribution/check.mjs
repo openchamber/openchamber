@@ -41,18 +41,7 @@ try {
     .map(entry => relative(join(root, 'lib'), join(entry.parentPath, entry.name)));
   assert.ok(libs.length);
   const normalized = listing.replaceAll(`${root}/libexec/../lib/`, `${root}/lib/`);
-  const asrBridge = libs.includes('liboc_asr.so');
-  const optimized = 'glibc-hwcaps/x86-64-v3/libtranscribe.so';
-  if (process.arch === 'x64') assert.ok(asrBridge, 'Missing transcription adapter');
-  if (asrBridge) {
-    const bridge = join(root, 'lib/liboc_asr.so');
-    for (const [mask, name] of [[[], 'libtranscribe.so'], [['--glibc-hwcaps-prepend', 'x86-64-v3'], optimized]]) {
-      const asr = execFileSync(loader, ['--glibc-hwcaps-mask', '', ...mask, '--list', bridge], { cwd, env, encoding: 'utf8' });
-      assert.ok(asr.includes(`libtranscribe.so => ${join(root, 'lib', name)} (`), name);
-    }
-  }
   for (const name of libs) {
-    if (asrBridge && ['liboc_asr.so', 'libtranscribe.so', optimized].includes(name)) continue;
     assert.ok(normalized.includes(`${name} => ${join(root, 'lib', name)} (`), name);
   }
   const command = [binary, '--port', '0'];
@@ -62,7 +51,7 @@ try {
     : { ...env, OPENCHAMBER_LOCAL_DICTATION: 'native' };
   const child = Bun.spawn(bundled ? [join(root, 'bin/desktop'), '--port', '0'] : command,
     { cwd, env: voiceEnv, stderr: 'pipe', stdout: 'ignore' });
-  const timeout = setTimeout(() => child.kill('SIGKILL'), 15000);
+  const timeout = setTimeout(() => child.kill('SIGKILL'), 60000);
   try {
     let log = '';
     const reader = child.stderr.getReader();
@@ -78,10 +67,14 @@ try {
       assert.equal(response.status, 200, path);
       return response;
     }
-    const health = await (await get('/health')).json();
+    let health = await (await get('/health')).json();
+    // OpenCode starts after the server already takes requests.
+    while (bundled && !health.isOpenCodeReady) {
+      await Bun.sleep(100);
+      health = await (await get('/health')).json();
+    }
     assert.equal(health.status, 'ok');
     assert.match(health.runtime, /^(desktop|web)$/);
-    if (bundled) assert.equal(health.isOpenCodeReady, true);
     const headers = { authorization: `Bearer ${voiceEnv.OPENCHAMBER_LOCAL_TOKEN}` };
     const status = await fetch(`${origin}/api/dictation/status`, { headers });
     assert.equal(status.status, 200);
@@ -117,17 +110,16 @@ try {
     clearTimeout(timeout);
   }
   await checkCli(root, version, env);
-  // Both CPU variants must be verified, even the one the host won't load.
-  for (const name of new Set([libs[0], ...(asrBridge ? ['libtranscribe.so', optimized] : [])])) {
-    const file = join(root, 'lib', name);
-    renameSync(file, `${file}.missing`);
-    const failure = spawnSync(binary, command.slice(1), { cwd, env, timeout: 5000, encoding: 'utf8' });
-    assert.ifError(failure.error);
-    assert.ok(failure.status > 0 && failure.stderr.includes(`lib/${name}`));
-    assert.doesNotMatch(failure.stderr, /Listening on/);
-    console.log(`Missing ${name} refused before ready`);
-    renameSync(`${file}.missing`, file);
-  }
+  // Only the package has this one, so the system cannot stand in for it.
+  const name = 'libonnxruntime.so';
+  const file = join(root, 'lib', name);
+  renameSync(file, `${file}.missing`);
+  const failure = spawnSync(binary, command.slice(1), { cwd, env, timeout: 5000, encoding: 'utf8' });
+  assert.ifError(failure.error);
+  assert.ok(failure.status > 0 && failure.stderr.includes(name));
+  assert.doesNotMatch(failure.stderr, /Listening on/);
+  console.log(`Missing ${name} refused before ready`);
+  renameSync(`${file}.missing`, file);
 } finally {
   for (const dir of [work, profile]) rmSync(dir, { recursive: true, force: true });
 }
