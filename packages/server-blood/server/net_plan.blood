@@ -207,7 +207,7 @@ priv fn net_repository(config: Access, folder: str, keep: bool = true) -> NetRep
     if paths.code != 0 { fail gone }
     let rows = paths.out.trim().split("\n")
     if rows.len() < 3 { fail gone }
-    let common = std.sys.Fs.resolve(rows[1].trim()) catch { _ => fail gone }
+    let common = ocdirlock.wire(std.sys.Fs.resolve(rows[1].trim()) catch { _ => fail gone })
     let id = contributor_repository(common, config.profile.path, keep) ?? fail NetFault { status: 500, code: "UNKNOWN" }
     let remotes = net_remotes(folder)
     let hashes: Vec<str> = []

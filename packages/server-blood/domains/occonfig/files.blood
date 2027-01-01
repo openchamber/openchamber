@@ -163,8 +163,8 @@ pub fn prompt_file(value: str, config_dir: str) -> str {
     let target = js_trim(text[6..text.len() - 1].clone())
     if target.is_empty() { return "" }
     if target.starts_with("./") { target = target[2..target.len()].clone() }
-    else if target.starts_with("/") { return target }
-    std.path.normalize("$config_dir/$target")
+    else if rooted_path(target) { return wire_path(target) }
+    std.path.normalize(wire_path("$config_dir/$target"))
 }
 
 pub fn write_prompt(path: str, text: str) needs { std.sys.Fs, std.os.Libc } fails { Failure } {

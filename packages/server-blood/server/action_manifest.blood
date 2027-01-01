@@ -78,10 +78,10 @@ priv fn action_plugin_valid(directory: str, digest: str) -> bool needs { std.sys
 
 priv fn action_socket_path(raw: str, home: str) -> str {
     let path = raw.trim()
-    if !home.starts_with("/") { return path }
-    if path == "~" { return home.clone() }
+    if !ocdirlock.rooted(home) { return path }
+    if path == "~" { return ocdirlock.wire(home.clone()) }
     if !path.starts_with("~/") && !path.starts_with("~\\") { return path }
-    std.path.normalize("$home/${path[2..path.len()]}")
+    std.path.normalize(ocdirlock.wire("$home/${path[2..path.len()]}"))
 }
 
 priv fn action_descriptor(doc: std.json.Value, item: LocalGuest) -> std.json.Value {

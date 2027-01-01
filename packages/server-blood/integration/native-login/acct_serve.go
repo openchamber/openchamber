@@ -26,7 +26,6 @@ type acctFacts struct {
 	Sync     bool   `json:"sync"`
 	Secrets  bool   `json:"secrets"`
 	Proxy    string `json:"proxy"`
-	Outside  string `json:"outside"`
 	OpenCode string `json:"opencode"`
 	Auth     string `json:"auth"`
 	Active   int    `json:"active"`
@@ -691,7 +690,6 @@ func acctCurrent() *acctRuntime {
 
 func (r *acctRuntime) facts(f acctFacts) {
 	setLoginProxy(f.Proxy)
-	acctOutside.Store(&f.Outside)
 	r.sync.policy = acctPolicy{f.Sync, f.Secrets}
 	r.openCode.Store(&acctOpenCode{f.OpenCode, f.Auth})
 	r.host.Active = f.Active

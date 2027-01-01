@@ -73,7 +73,7 @@ priv fn git_grant(root: str, profile: str) -> GitGrant needs { std.sys.Fs, std.o
         base.managed_limit = url.clone()
     }
     if (std.sys.Env.var("GIT_CONFIG_NOSYSTEM") ?? "") != "1" { return base }
-    let home = std.sys.Env.var("HOME") ?? ""
+    let home = git_home()
     let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
     for path in [home.clone(), xdg.clone()] {
         if !(path == profile || path.starts_with("$profile/") || path.starts_with("$root/")) { return base }
@@ -127,7 +127,7 @@ priv fn git_live_remote(root: str, args: Vec<str>) -> Option<str>
     needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
     let cmd = std.sys.command("/usr/bin/git")
     cmd.cwd = root.clone()
-    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=${std.sys.Env.var("HOME") ?? ""}", "LC_ALL=C",
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=${git_home()}", "LC_ALL=C",
         "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_CONFIG_NOSYSTEM=1"])
     cmd.args = args.clone()
     let data = sb_run(cmd, false, "", 15000000000) ?? return .None
