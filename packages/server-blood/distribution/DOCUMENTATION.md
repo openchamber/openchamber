@@ -328,9 +328,7 @@ or speech synthesis weights.
 
 The host supplies a private profile. `bin/desktop` uses the packaged Core
 through normal launcher discovery unless the host supplies `bin/opencode`.
-Install moves a verified local model from `speech-inbox` into `speech-models`.
-Remove moves it back while the inbox folder exists. Without an inbox copy,
-Kokoro downloads from its pinned addresses. Parakeet never does.
+Voice settings downloads the models into `speech-models` of that profile.
 
 ## Linux commands from the repository root
 
