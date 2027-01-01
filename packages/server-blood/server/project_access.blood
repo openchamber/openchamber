@@ -673,7 +673,9 @@ priv fn worktree_primary(path: str) -> str needs { std.sys.Fs } {
     std.path.parent(common) ?? ""
 }
 
-priv fn inside(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }
+priv fn inside(path: str, root: str) -> bool {
+    path == root || if root.ends_with("/") { path.len() > root.len() && path.starts_with(root) } else { path.starts_with("$root/") }
+}
 
 // Open folders can contain each other. A chat belongs to the innermost one.
 priv fn project_nearest(roots: Vec<str>, path: str) -> str {
