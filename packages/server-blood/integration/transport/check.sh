@@ -41,7 +41,6 @@ exec bwrap --unshare-all --die-with-parent --clearenv \
     printf "module golang.org/x/sys\n\ngo 1.27\n" > sys/go.mod
     printf "require golang.org/x/sys v0.0.0\nreplace golang.org/x/sys => ./sys\n" >> go.mod
     ln -s /integration/transport/plat plat
-    ln -s /integration/place-transfer transfer
     ln -s /binding/{client.c,wire.h} /integration/profile-handoff/ochandoff/{*.h,lease.c} \
       /server/*.go /integration/{git-live-sdk/transport,native-client-registry/registry}.go \
       /integration/{native-account-pages,native-account-sync,native-login,account-activation,transport}/*.go \
