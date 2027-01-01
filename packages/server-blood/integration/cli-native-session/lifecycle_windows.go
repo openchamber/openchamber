@@ -680,6 +680,11 @@ func (i installation) beginForeground(s launch, logFile *os.File) (*exec.Cmd, lo
 			assigned = true
 		}
 	}
+	closeJob := func() {
+		if job != 0 && !assigned {
+			windows.CloseHandle(job)
+		}
+	}
 	cmd := i.command(s)
 	if logFile != nil {
 		cmd.Stdout, cmd.Stderr = logFile, logFile
@@ -689,9 +694,7 @@ func (i installation) beginForeground(s launch, logFile *os.File) (*exec.Cmd, lo
 	var err error
 	l.Section, err = s.section()
 	if err != nil {
-		if job != 0 {
-			windows.CloseHandle(job)
-		}
+		closeJob()
 		return nil, l, err
 	}
 	defer windows.CloseHandle(l.Section)
@@ -699,9 +702,7 @@ func (i installation) beginForeground(s launch, logFile *os.File) (*exec.Cmd, lo
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP,
 		AdditionalInheritedHandles: []syscall.Handle{syscall.Handle(l.Section)}}
 	if err = cmd.Start(); err != nil {
-		if job != 0 {
-			windows.CloseHandle(job)
-		}
+		closeJob()
 		return nil, l, err
 	}
 	failed := true
@@ -709,9 +710,7 @@ func (i installation) beginForeground(s launch, logFile *os.File) (*exec.Cmd, lo
 		if failed {
 			cmd.Process.Kill()
 			cmd.Wait()
-			if job != 0 {
-				windows.CloseHandle(job)
-			}
+			closeJob()
 		}
 	}()
 	if job != 0 && !assigned {
