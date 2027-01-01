@@ -1163,7 +1163,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             let response = session.with { mut current =>
                 let fields = request_headers(req) ?? return problem(400, "Invalid headers")
                 if meta.route_id == 47 { return login(req, config, mut current, peer_text.clone()) }
-                if config.web_session && browser != 0 {
+                // Signing in with a passkey never asks who the caller was before.
+                if config.web_session && browser != 0 && meta.route_id != 204 && meta.route_id != 205 {
                     if !restore_browser(fields, config, mut current, false) { return problem(401, "Authentication required") }
                     let .Some(grant) = browser_grant(fields, current, false, std.sys.Clock.now()) else {
                         return problem(401, "Authentication required")
