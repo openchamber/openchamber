@@ -131,8 +131,6 @@ priv fn remote_end(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pen
 priv struct RemoteWatch {
     due: u64 = 0,
     busy: Set<str> = Set.new(),
-    // Chats whose turn ended just before the last pass. They may still settle, so the next one reads them.
-    ended: Set<str> = Set.new(),
 }
 
 priv fn outbox_hubs(config: Access) -> Vec<(str,str)> needs { std.sys.Fs,std.os.Libc } {
@@ -156,7 +154,6 @@ priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Se
     let slow = now >= watch.due
     if slow { watch.due = now + 15000 }
     let busy: Set<str> = Set.new()
-    let settled = std.mem.replace(mut watch.ended,ended.clone())
     let wrote: Vec<str> = []
     if std.sys.Fs.exists("${config.profile.path}/$RESULTS") ?? false {
         let owner = work_owner(config,50000000) ?? { watch.due = std.num.min(watch.due,now + 2000); return wrote }
@@ -168,8 +165,7 @@ priv fn remote_pass(config: Access, mut watch: RemoteWatch, ended: Set<str> = Se
             if entry.remote.is_none() { continue }
             if active.is_null() { active = dispatch_active(config) ?? { watch.due = std.num.min(watch.due,now + 2000); return wrote } }
             if active.get_view(entry.child).is_some() { let _ = busy.insert(entry.child.clone()) }
-            if watch.busy.contains(entry.child) && !busy.contains(entry.child) { let _ = watch.ended.insert(entry.child.clone()) }
-            if slow || settled.contains(entry.child) { let _ = keys.insert(entry.parent.clone()) }
+            if slow || ended.contains(entry.child) || (watch.busy.contains(entry.child) && !busy.contains(entry.child)) { let _ = keys.insert(entry.parent.clone()) }
         }
         let before = if keys.is_empty() { [] } else { outbox_hubs(config) }
         for key in keys.items_view() {
