@@ -237,6 +237,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   };
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+    error: () => answer(500, { _tag: 'UnknownError', message: 'The stand-in could not read the request' }),
     async fetch(request) {
       const url = new URL(request.url);
       const raw = request.method === 'GET' ? '' : await request.text();

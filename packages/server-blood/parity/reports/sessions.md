@@ -88,15 +88,14 @@ Results of child sessions that an old server still held when it stopped stay in 
 | What | Where |
 |---|---|
 | A new session from a pull request answers 501. It needs the connected accounts of the code hosting group | `session.create` with `pullRequest` |
-| A child session that reported `waiting` while nothing it started still runs gets no question about it. The reminder for a turn without any status works | `dispatch-results/status-delivery.ts`, reasons `nothing-runs` and `ended` |
 | The lead panel does not open to another computer, `lead.overview` answers 403 | Group of leads and squads |
 | An agent in an OpenCode the person installed themselves gets no OpenChamber tools and no instructions | Group of OpenCode configuration |
 | Actions over the agent address: claims of render, secret, workflow and squad, and a lead review | They go through the private channel of the built-in OpenCode |
 | A method other than POST to `/api/openchamber/node/agent-action` is forwarded even when the owner turned agents off | The old server answers 403, no client sends it |
-| When this computer takes back a chat from another one that does not follow it yet, the other one hears of it with its next request, not at once | `createTakeoverReporter` |
 
 ## Not compared
 
+- A child that waits for a workflow or an outside event which ended without waking it. It is not asked about that.
 - Uploading a draft attachment as a `dataUrl`.
 - Deleting the message index while the live stream is writing into it.
 - The limits inside the todo store.
@@ -104,7 +103,7 @@ Results of child sessions that an old server still held when it stopped stay in 
 - A `goal` in `session.create`.
 - A live answer of a classifier, so neither the safety check of permissions nor the progress check of a goal with a verdict. Package tests cover their decisions.
 - Auto choosing a model again between rounds of a review.
-- Acknowledging results in the outbox for another computer.
+- Acknowledging results in the outbox for another computer. What is written there is compared.
 - Checkouts of an extension that are in the archive, and the blocks built-in extensions add to the instructions.
 - Notifications that work is done or waits for the person. They belong to the notifications group.
 
