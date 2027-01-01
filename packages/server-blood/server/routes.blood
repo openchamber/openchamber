@@ -677,7 +677,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         cards.with { mut c => cards_tick(mut c,config,pages,machine_time()) }
         let ended = pages.with_mutex { mut p => std.mem.replace(mut p.ended_clients, []) }
+        let visits: Vec<str> = []
+        pages.with_mutex { mut p => if p.tunnel is .Some(owner) { for visit in owner.links.visits { visits.push(visit.digest.clone()) } } }
         let expired = session.with { mut current =>
+            expire_visits(mut current, visits, std.sys.Clock.now())
             if rotation == 2 {
                 let stale: Vec<str> = []
                 current.url_keys.for_each { key, grant => if grant.browser == 0 { stale.push(key.clone()) } }
@@ -848,12 +851,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             let pending = captures.with { mut m => m.remove(_meta.conn_id.slot) }
             let .Some(head) = pending else { return .Some(move detached) }
             if head.serial != _meta.request_id { return .Some(move detached) }
-            if head.browser != 0 && !session.with({ mut current =>
-                for grant in current.active {
-                    if grant.id == head.browser && grant.until > std.sys.Clock.now() { return true }
-                }
-                false
-            }) { return .Some(move detached) }
+            if head.browser != 0 && !session.with({ mut current => grant_live(current, head.browser, std.sys.Clock.now()) }) { return .Some(move detached) }
             space_take(head, move detached, pages)
             return .None
         }
@@ -865,10 +863,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             attach_events(events, _flight.raw(), move detached)
         } else {
             let browser = _flight.raw() - 1
-            let live = session.with { mut current =>
-                for grant in current.active { if grant.id == browser && grant.until > std.sys.Clock.now() { return true } }
-                browser == 0
-            }
+            let live = browser == 0 || session.with { mut current => grant_live(current, browser, std.sys.Clock.now()) }
             if !live { return .Some(move detached) }
             if _meta.route_id == 442 {
                 voice_attach(voice, voice_sockets, move detached, browser)
@@ -957,6 +952,13 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             }
             if !surplus.is_empty() { let _ = fields.remove(surplus) }
             let grant = session.with { mut current => browser_grant(fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
+            if grant.is_none() && key.is_none() && (_meta.route_id == 9 || _meta.route_id == 442 || event_socket(_meta.route_id)) {
+                if hub(req, scope) is .Some(peer) {
+                    grant = session.with { mut current => .Some(remember_machine(peer.client_id.clone(), mut current)) }
+                } else if scope_state.tunnel_session {
+                    grant = session.with { mut current => .Some(remember_visit(scope_state.tunnel_digest.clone(), scope_state.tunnel_until, mut current)) }
+                }
+            }
             if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || _meta.route_id == 831 || _meta.route_id == 832) && grant.is_none() && key.is_none() && !scope_state.tunnel_session && !authorized(fields, scope.token) &&
                 hub(req, scope).is_none() && !node_preview_paired(req, scope) {
                 return .Reply(problem(401, "Authentication required"))

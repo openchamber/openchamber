@@ -91,6 +91,50 @@ const sockets = async (title: string, frame: (server: Server) => Record<string, 
   }
 };
 
+// What becomes of an open socket: the old server closes it with the access that opened it.
+const hold = (server: Server, path: string, headers: Record<string, string>) => new Promise<{ open: () => boolean; end: () => void }>((done) => {
+  const at = new URL(server.url);
+  let open = false;
+  const request = http.request({ host: at.hostname, port: at.port, path, headers: { host: at.host, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'aW52ZW50ZWQta2V5LTAxMg==', ...headers } });
+  request.on('upgrade', (_, stream) => {
+    open = true;
+    stream.on('close', () => { open = false; }).on('end', () => { open = false; }).on('error', () => { open = false; }).resume();
+    done({ open: () => open, end: () => stream.destroy() });
+  });
+  const no = () => done({ open: () => false, end: () => undefined });
+  request.on('response', no);
+  request.on('error', no);
+  request.end();
+});
+const held = async (title: string, path: string, headers: (server: Server, at: 0 | 1) => Record<string, string>, then?: () => Promise<unknown>) => {
+  steps += 1;
+  const sockets = [await hold(pair[0], path, headers(pair[0], 0)), await hold(pair[1], path, headers(pair[1], 1))];
+  await Bun.sleep(1000);
+  const before = sockets.map((item) => item.open());
+  await then?.();
+  await Bun.sleep(2500);
+  const seen = sockets.map((item, at) => `${before[at] ? 'open' : 'closed'}, then ${item.open() ? 'open' : 'closed'}`);
+  for (const item of sockets) item.end();
+  console.log(`held ${title}: old ${seen[0]}, new ${seen[1]}`);
+  if (seen[0] !== seen[1]) wrong += 1;
+};
+
+// A stand without a password opens no tunnel. Its sockets and the public address are all there is to see.
+if ((await ask(pair[0], { path: '/auth/session' })).body.includes('"disabled":true')) {
+  for (const path of ['/api/event/ws', '/api/global/event/ws', '/api/terminal/ws', '/api/dictation/ws']) await held(`without a password ${path}`, path, own);
+  const named = (server: Server) => ({ ...away, host: new URL(server.url).host });
+  const faked = { 'sec-websocket-key': 'aW52ZW50ZWQta2V5LTAxMg==' };
+  for (const role of ['none', 'device', 'machine', 'revoked']) {
+    const key = keys[role] as (server: Server) => Record<string, string>;
+    await sockets(`stranger ${role}`, named, key);
+    await walk(`stranger ${role}`, named, key);
+    await walk(`stranger ${role} with the key of a socket`, (server) => ({ ...named(server), ...faked }), key);
+    await both(`stranger ${role} writes with the key of a socket`, (server) => ({ method: 'POST', path: '/api/session/ses_invented/prompt', body: '{}', headers: { ...named(server), ...faked, ...key(server) } }));
+  }
+  console.log(`${steps} steps, ${wrong} differ`);
+  process.exit(wrong > 0 ? 1 : 0);
+}
+
 // Sockets first, while no tunnel is open.
 for (const [role, key] of Object.entries(keys)) {
   await sockets(`local ${role}`, own, key);
@@ -125,7 +169,13 @@ await walk('tunnel visitor with another public host', () => ({ ...site, host: 'c
 await both('visitors seen', (server) => ({ path: '/api/openchamber/tunnel/status', headers: { ...own(server), cookie: server.cookie } }));
 await both('visitor changes a setting', (server, at) => ({ method: 'PUT', path: '/api/config/settings', body: '{"locale":"uk"}', headers: { ...site, ...session(server, at) } }));
 await both('visitor from a foreign page', (server, at) => ({ method: 'PUT', path: '/api/config/settings', body: '{"locale":"uk"}', headers: { ...away, origin: 'https://elsewhere.invalid', 'sec-fetch-site': 'cross-site', ...session(server, at) } }));
-await both('stop', (server) => ({ method: 'POST', path: '/api/openchamber/tunnel/stop', body: '{}', headers: { ...own(server), cookie: server.cookie } }));
+const transit = { 'x-opencode-directory': '/nodes/invented-node/p/project' };
+for (const [method, path, body] of [['GET', '/api/fs/read?path=%2Fp%2Fproject%2Fa.txt'], ['POST', '/api/session/ses_invented/prompt', '{}'], ['PUT', '/api/routing', '{}'], ['GET', '/api/routing'], ['PUT', '/api/quota/credentials/invented', '{}'], ['GET', '/api/session']] as [string, string, string?][]) {
+  await both(`tunnel machine to a third one | ${method} ${path}`, () => ({ method, path, body, headers: { ...site, ...transit, authorization: `Bearer ${tokens.hub}` } }));
+  await both(`tunnel machine | ${method} ${path}`, () => ({ method, path, body, headers: { ...site, authorization: `Bearer ${tokens.hub}` } }));
+}
+const stop = () => both('stop', (server) => ({ method: 'POST', path: '/api/openchamber/tunnel/stop', body: '{}', headers: { ...own(server), cookie: server.cookie } }));
+await held('tunnel visitor at a terminal, then stop', '/api/terminal/ws', (server, at) => ({ ...site, ...session(server, at) }), stop);
 await walk('visitor after stop', () => site, session);
 await walk('visitor after stop on the own address', own, session);
 // How each address reads a body: another type, broken, empty, a list, and fields of the wrong kind.
@@ -141,6 +191,10 @@ const readers: [string, string, string][] = [['owner', 'POST', '/auth/url-token'
 for (const [role, method, path] of readers) for (const [name, type, body] of bodies) {
   await both(`body ${name} | ${role} ${method} ${path}`, (server) => ({ method, path, body, headers: { ...own(server), ...keys[role]?.(server), 'content-type': type } }));
 }
+await held('device at a terminal, then revoked', '/api/terminal/ws', (server) => ({ ...own(server), authorization: `Bearer ${tokens.paired}` }),
+  () => both('revoke a device', (server) => ({ method: 'DELETE', path: '/api/client-auth/clients/client-paired-1', headers: { ...own(server), cookie: server.cookie } })));
+await held('machine at a terminal, then revoked', '/api/terminal/ws', (server) => ({ ...own(server), authorization: `Bearer ${tokens.hub}` }),
+  () => both('revoke a machine', (server) => ({ method: 'DELETE', path: '/api/client-auth/clients/client-hub-1', headers: { ...own(server), cookie: server.cookie } })));
 await both('reset with a body nobody reads', (server) => ({ method: 'POST', path: '/api/auth/reset', body: '{"password":"wrong"}', headers: { ...own(server), cookie: server.cookie } }));
 await both('owner after reset', (server) => ({ path: '/auth/session', headers: { ...own(server), cookie: server.cookie } }));
 console.log(`${steps} steps, ${wrong} differ`);

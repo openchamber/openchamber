@@ -428,7 +428,8 @@ priv fn sc_url_origin(raw: str) -> Option<ParsedOrigin> {
 priv fn sc_origin_allowed(fields: http.ClientHeaders, dev: bool, public_origin: str) -> bool {
     let origin = sc_header_value(fields, "origin").trim()
     if origin.is_empty() { return false }
-    if sc_web_origin(origin.clone(), dev) { return true }
+    // The web page of a mobile client on plain HTTP may call the API, but not open a socket.
+    if origin != "http://localhost" && sc_web_origin(origin.clone(), dev) { return true }
     let parsed = sc_url_origin(origin.clone()) ?? return false
     let forwarded_host = sc_header_value(fields, "x-forwarded-host")
     let forwarded_first = forwarded_host.split(",")[0].trim()

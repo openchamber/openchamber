@@ -93,6 +93,12 @@ priv struct BrowserSession {
 // The grant all of them share. Real ones count up from 1.
 priv const OPEN_BROWSER: u64 = 4611686018427387904
 
+// Whether a socket may still be handed to whoever asked for it.
+priv fn grant_live(session: BrowserSession, id: u64, now: u64) -> bool {
+    for grant in session.active { if grant.id == id && grant.until > now { return true } }
+    id == OPEN_BROWSER && session.open && !session.blocked
+}
+
 priv fn server_sessions(blocked: bool, config: Access) -> std.sync.Mutex<BrowserSession> { browser_sessions(blocked, config.open_ui) }
 
 priv fn browser_sessions(blocked: bool, open: bool = false) -> std.sync.Mutex<BrowserSession> {
@@ -276,6 +282,28 @@ priv fn remember_machine(move client: str, mut current: BrowserSession) -> Brows
     let grant = BrowserGrant { id: current.sequence, cookie: "", until: std.u64.MAX, client, key: MACHINE_KEY.clone() }
     current.active.push(grant.clone())
     grant
+}
+
+// A socket outlives the request that opened it. One opened by the key of another
+// machine or by a visitor of the tunnel gets an entry, so that it closes with them.
+priv const TUNNEL_VISIT: str = "tunnel:"
+
+priv fn remember_visit(digest: str, until: u64, mut current: BrowserSession) -> BrowserGrant {
+    let key = "$TUNNEL_VISIT$digest"
+    for grant in current.active { if grant.key == key { return grant.clone() } }
+    current.sequence += 1
+    let grant = BrowserGrant { id: current.sequence, cookie: "", until, client: "tunnel", key }
+    current.active.push(grant.clone())
+    grant
+}
+
+// Visits that the tunnel no longer knows.
+priv fn expire_visits(mut current: BrowserSession, known: Vec<str>, now: u64) {
+    let ids: Vec<u64> = []
+    for grant in current.active {
+        if grant.key.starts_with(TUNNEL_VISIT) && !known.contains(grant.key[TUNNEL_VISIT.len()..grant.key.len()].clone()) { ids.push(grant.id) }
+    }
+    for id in ids { expire_browsers(mut current, now, id) }
 }
 
 priv fn expire_devices(mut current: BrowserSession, clients: Vec<str>, now: u64) {

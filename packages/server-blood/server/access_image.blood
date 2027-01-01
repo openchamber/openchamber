@@ -285,6 +285,12 @@ priv fn signed_in(fields: http.ClientHeaders, session: BrowserSession, now: u64)
         (browser_grant(fields, session, false, now) is .Some(grant) && !grant.client.is_empty())
 }
 
+// Anybody may send the headers of an upgrade. Only a real one to a socket address
+// rides on the socket rules, any other request still has to pass the gate.
+priv fn socket_opens(req: http.Request) -> bool {
+    req.method() == .Get && req.head.is_upgrade() && (req.header("upgrade") ?? "").eq_ignore_ascii_case("websocket") && ws_route(req.route_id)
+}
+
 priv fn ws_route(id: u32) -> bool {
     id == 9 || id == 41 || id == 2041 || id == 442 || id == 832
 }
@@ -341,15 +347,16 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if websocket {
         let public_origin = saved_public_origin(config)
         if sc_opaque_origin(fields) { return .Reply(ws_invalid_origin()) }
-        let needs_socket_auth = !config.ui_password.is_empty() || relayed(req, config)
+        // A terminal behind a tunnel asks for the tunnel's own session even without a password.
+        let needs_socket_auth = !config.ui_password.is_empty() || relayed(req, config) || (in_tunnel && req.route_id == 9)
         if !needs_socket_auth {
             if !sc_passwordless_socket_origin(fields, config.allow_dev_origins, public_origin) {
                 return .Reply(ws_invalid_origin())
             }
-            ws_allowed = true
+            ws_allowed = socket_opens(req)
         } else {
             let now = std.sys.Clock.now()
-            let signed = signed_in(fields, session, now) || (desktop_window(config) && authorized(fields, config.token)) || hub_present
+            let signed = (!config.open_ui && signed_in(fields, session, now)) || (desktop_window(config) && authorized(fields, config.token)) || hub_present
             // A visitor of the tunnel gets a terminal. Event sockets never knew that session.
             let visitor = in_tunnel && req.route_id == 9 && !signed
             if visitor {
@@ -363,7 +370,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             if !sc_origin_allowed(fields, config.allow_dev_origins, public_origin) {
                 return .Reply(ws_invalid_origin())
             }
-            ws_allowed = true
+            ws_allowed = socket_opens(req)
         }
     }
     // Managing devices takes a signed-in browser or a device key anywhere, a tunnel included.
@@ -507,7 +514,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     let local_valid = authorized(fields, config.token) || browser_authorized(fields, session, req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442) ||
         (websocket && ws_allowed && ws_route(req.route_id))
-    let valid = if in_tunnel { scope_state.tunnel_session || hub_present || own_way || (websocket && ws_allowed && ws_route(req.route_id)) } else { local_valid }
+    let valid = if in_tunnel { // The key of another machine opens the tunnel, and its own rules below decide the rest as on a direct address.
+        scope_state.tunnel_session || session.machine || own_way || (websocket && ws_allowed && ws_route(req.route_id)) } else { local_valid }
     if config.checkout_pin.is_some() && !valid { return .Reply(problem(403,"Owner access required")) }
     if SETTINGS_SAVE && req.route_id == 851 {
         if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() ||
@@ -530,7 +538,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     // A device key opens what a browser session opens. It never manages others.
-    let device = !in_tunnel && valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
+    let device = (!in_tunnel || session.machine) && valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
     if node_session_write(req) && node_session_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
     if node_guest_route(req.route_id) { return node_guest_admit(req, config, fields, valid, session.keyed.is_some()) }
     // The grant and the device's proof in the body are the credential.
