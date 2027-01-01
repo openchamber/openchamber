@@ -1,12 +1,13 @@
 import { afterAll, afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import { act, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { installDom } from '@/components/chat/engine/native/testing/dom';
 import type { FormRequest, Session } from '@/lib/opencode/model';
 import type { PrWatch } from '@/sync/pr-watch';
 
 const dom = installDom(() => new Promise<Response>(() => {}));
+const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
@@ -590,9 +591,8 @@ for (const isMobile of [false, true]) test(`several questions and a typed answer
     await act(async () => button('Other')!.click());
     await act(async () => {
       const box = host.querySelector('textarea')!;
-      box.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }));
       Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'mine');
-      box.dispatchEvent(new window.KeyboardEvent('keyup', { bubbles: true }));
+      box.dispatchEvent(new window.Event('input', { bubbles: true }));
     });
     expect(reply).toHaveBeenCalledTimes(1);
     await act(async () => button('Submit')!.click());
