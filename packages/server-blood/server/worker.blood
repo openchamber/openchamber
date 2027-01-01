@@ -174,9 +174,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
         }
         if projection_route(meta.route_id) {
-            if paired_read && node_session_lookup(req) && !directory_present(req) && req.query().len == 0 {
-                return node_session_here(req,config)
-            }
             return projected_read(req, meta, config, pages, meta.conn_id.raw(), home)
         }
         let provider: Option<Access> = if node_provider_route(meta.route_id) && req.header("x-openchamber-settings-global").is_some() {

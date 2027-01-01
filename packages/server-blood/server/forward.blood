@@ -121,7 +121,7 @@ priv fn forward_admission(
         if (req.method() == http.Method.Get || req.method() == http.Method.Head) {
             // The list holds every stored key, and no client of a paired machine reads it.
             if forward_hub_config_read(path) || forward_address(path) == "/api/credential" {
-                return .Reply(http.Response.text(403, "Forbidden"))
+                return .Reply(web_send_status(403))
             }
         }
         return .Proceed

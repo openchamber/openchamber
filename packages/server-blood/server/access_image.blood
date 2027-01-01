@@ -891,7 +891,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             return .Reply(problem(400, "Ambiguous credentials"))
         }
         // Each machine keeps its own routing. A hub edits only its classifier.
-        if !valid && carried_hub(req, fields, config).is_some() { return .Reply(http.Response.text(403, "Forbidden")) }
+        if !valid && carried_hub(req, fields, config).is_some() { return .Reply(web_send_status(403)) }
         if !valid { return .Reply(problem(401, "Authentication required")) }
         return .Proceed
     }
@@ -999,6 +999,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if pairing && req.route_id == 43 { return .Proceed }
     if !valid && carried_hub(req, fields, config) is .Some(identity) {
         identity.guard(path, [config.root.clone()]) ?? return .Reply(transit())
+        // Without the marker a hub reads the same stream as any other client. It gets no events of further machines.
+        if req.route_id == 2 && node_event_request(req) && !node_event_own(req) { return .Proceed }
         if node_event_request(req) {
             if !node_event_host(config) || directory_present(req) || fields.get("cookie").is_some() ||
                 fields.get("origin").is_some() || !node_event_own(req) { return .Reply(transit()) }
@@ -1015,7 +1017,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
                 identity.guard(path, [value.clone()]) ?? return .Reply(transit())
             }
         }
-        if forward_hub_config_read(path) || occatalog.route("GET", path, .PairedHub) == .Forbidden { return .Reply(http.Response.text(403, "Forbidden")) }
+        if forward_hub_config_read(path) || occatalog.route("GET", path, .PairedHub) == .Forbidden { return .Reply(web_send_status(403)) }
         let integration = req.param(0) ?? ""
         let signin = (req.route_id >= 2211 && req.route_id <= 2214) || ((oauth_route(req.route_id) || req.route_id == 2202) &&
             oauth_integration(integration) && (req.route_id == 33 || req.route_id == 2202 || safe_id(req.param(1) ?? "")))

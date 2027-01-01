@@ -113,5 +113,5 @@ const rows = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-serve
 const callers: Scene[] = (['owner', 'device', 'hub', 'none'] as const).map((who) => ({ id: `every address as ${who}`, files: { [`${home}/agents/some.md`]: '---\ndescription: One\n---\nText', [`${home}/commands/some.md`]: 'Text', [`${home}/skills/some/SKILL.md`]: '---\nname: some\ndescription: One\n---\nText' }, steps: rows
   .filter(([, method, target = '']) => method !== 'ALL' && !/event$|upgrade$|install-v2$|skills\/install$|reload$|catalog/.test(target)).map(([, method = '', target = '']): Step => ({ method, target: target.replaceAll('{}', 'some'), who, ...(method === 'GET' ? {} : { body: {} }) })) }));
 
-return [...machine, ...mcps, ...providers, ...reads, ...callers, { id: 'settings saved by callers', steps: (['owner', 'device', 'hub', 'none'] as const).map((who) => put('/api/config/settings', { responseStyleEnabled: true }, { who })) }];
+return [...machine, ...mcps, ...providers, ...reads, ...callers, { id: 'settings saved by callers', steps: [get('/api/config/settings'), ...(['owner', 'device', 'hub', 'none'] as const).map((who) => put('/api/config/settings', { responseStyleEnabled: true }, { who }))] }];
 };

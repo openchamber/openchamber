@@ -227,9 +227,8 @@ priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_
     if res.body is .SizedEmpty(_) || res.body.is_empty() || res.status < 200 || res.status == 304 { return res }
     if res.header("etag").is_none() && res.header("content-range").is_none() && res.header("content-encoding").is_none() &&
         ask.route != 3 && res.header("x-oc-no-etag").is_none() {
-        let hash = std.enc.base64_str(std.crypto.sha1(res.body.as_bytes()), .StandardNoPad)
-        let size = res.body.len()
-        res = res.with_header("ETag", "W/\"${web_hex(size)}-$hash\"")
+        let tag = web_tag(res.body.as_bytes())
+        res = res.with_header("ETag", tag)
     }
     if ask.read && !ask.reload && !ask.known.is_empty() && res.status < 300 && web_known(ask.known, res.header("etag") ?? "") {
         res.status = 304
@@ -246,6 +245,10 @@ priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_
         res = res.with_header("Content-Encoding", "gzip")
     }
     res
+}
+
+priv fn web_tag(body: [u8]) -> str {
+    "W/\"${web_hex(body.len())}-${std.enc.base64_str(std.crypto.sha1(body), .StandardNoPad)}\""
 }
 
 priv fn web_hex(value: u64) -> str {
