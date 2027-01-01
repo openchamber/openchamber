@@ -48,7 +48,7 @@ priv fn sleep_stub(root: str, w: SleepWorld) -> http.ClientStubConfig {
         http.StubRoute.text(.Get, .Exact { path: "/api/model" }, 200, r#"{"data":[{"id":"m","providerID":"p","limit":{"context":1000000}}]}"#),
         http.StubRoute.text(.Get, .Exact { path: "/api/permission/request" }, 200, r#"{"data":[]}"#),
         http.StubRoute.text(.Get, .Exact { path: "/api/form" }, 200, r#"{"data":[]}"#),
-        http.StubRoute.text(.Get, .Exact { path: entries.clone() }, 200, r#"{"data":[]}"#),
+        http.StubRoute.text(.Get, .Exact { path: entries.clone() }, 200, r#"{"data":[{"key":"openchamber.lead","value":"You lead"}]}"#),
         http.StubRoute.text(.Put, .Exact { path: "$entries/openchamber.lead-brief" }, 204, ""),
         http.StubRoute.text(.Post, .Exact { path: "/api/session/ses_lead/view" }, 204, ""),
         http.StubRoute.any(.Exact { path: "/api/session/ses_lead/compact" }, w.compact.clone()),
