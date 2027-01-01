@@ -257,6 +257,15 @@ priv fn windows_managed(root: str, user: Vec<(str, str)>, plugin: RetryPlugin, c
     env
 }
 
+// The preload joins the options of the person, who get them back before Core starts children.
+priv fn preload_option(mut env: Vec<str>, preload: str) {
+    let own = line_value(env, "NODE_OPTIONS")
+    let before = if own.is_empty() { "delete process.env.NODE_OPTIONS" } else { "process.env.NODE_OPTIONS=${std.json.encode(own)}" }
+    let source = std.enc.base64_str(std.bytes.of_str("$before\n$preload"), .Standard)
+    let option = "NODE_OPTIONS=${if own.is_empty() { "" } else { "$own " }}--import=data:text/javascript;base64,$source"
+    if line_at(env, "NODE_OPTIONS") is .Some(i) { env[i] = option } else { env.push(option) }
+}
+
 pub fn electron_launch(binary: str) -> bool {
     (std.os.target() is .Linux) && binary.ends_with("/resources/opencode-server/launch")
 }
@@ -334,13 +343,7 @@ pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, co
         if electron_launch(binary) && !plugin.preload.is_empty() {
             // The Desktop launcher places all arguments after serve.mjs. Import
             // before Core, then remove the option before Core starts children.
-            let source = "delete process.env.NODE_OPTIONS\n$PRELOAD_LOADER"
-            let option = "NODE_OPTIONS=--import=data:text/javascript;base64,${std.enc.base64_str(std.bytes.of_str(source),.Standard)}"
-            let replaced = false
-            for i in 0..env.len() {
-                if env[i] == "NODE_OPTIONS=" { env[i] = option.clone(); replaced = true }
-            }
-            if !replaced { env.push(move option) }
+            preload_option(mut env, PRELOAD_LOADER)
         }
         if node || electron_launch(binary) { for line in preload_lines(plugin.preload) { env.push(line.clone()) } }
         cmd.env = .Some(move env)
