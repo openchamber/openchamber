@@ -40,8 +40,9 @@ priv struct Access {
     lead_private: bool = false,
     // Who of the team of the lead in question works and since when, `job:<chat>` for its background commands.
     lead_jobs: Map<str, u64> = Map.new(),
-    // A background command of its team runs.
-    lead_works: bool = false,
+    // What runs for the lead besides its squads, or that nobody knows yet.
+    lead_work: ocwatch.WorkState = .Idle,
+    lead_unknown: bool = false,
     move_session: str = "",
     fork_root: Profile = Profile {},
     session_work_root: Profile = Profile {},

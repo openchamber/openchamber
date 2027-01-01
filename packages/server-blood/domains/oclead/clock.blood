@@ -386,11 +386,14 @@ pub fn Team.background(t: Team, owner: str) -> Map<str,u64> {
     out
 }
 
-/// Whether a background command of its team runs, or nobody knows yet.
-pub fn Team.jobs_run(t: Team, owner: str) -> bool {
-    if !t.ready || !t.jobs_known { return true }
-    for (key,_) in (t.active.lookup(owner) ?? Map.new()).entries() { if key.starts_with("job:") { return true } }
-    false
+/// Whether somebody of its team works. A background command goes on by itself.
+pub fn Team.at_work(t: Team, owner: str) -> ocwatch.WorkState {
+    let out: ocwatch.WorkState = .Idle
+    for (key,_) in (t.active.lookup(owner) ?? Map.new()).entries() {
+        if key.starts_with("job:") { return .Independent }
+        if key != owner { out = .Busy }
+    }
+    out
 }
 
 /// Members at work with the time each began, jobs as `job:<chat>`.

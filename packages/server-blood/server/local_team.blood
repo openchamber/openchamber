@@ -514,7 +514,16 @@ priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<
             }
             scoped.watch_owner = parent.clone()
             scoped.lead_private = true
-            scoped.lead_works = lead_clock_kept(config) && pages.with_mutex({ mut p => p.lead_time.jobs_run(parent) })
+            if lead_clock_kept(config) {
+                let (known,work) = pages.with_mutex { mut p => (p.lead_time.ready && p.lead_time.jobs_known,p.lead_time.at_work(parent)) }
+                scoped.lead_unknown = !known
+                scoped.lead_work = work
+                let runs = ocflow.board_runs(scoped.profile.path,scoped.root,parent,"") ?? .Null
+                for i in 0..runs.len() {
+                    let state = field_text(runs.at(i) ?? .Null,"state")
+                    if state == "running" || state == "waiting" { scoped.lead_work = .Independent }
+                }
+            }
             let told: Vec<str> = []
             let _ = watch_replay(scoped,pages.with_mutex({ mut p => p.heard.clone() }),mut told)
             pages.with_mutex { mut p =>
