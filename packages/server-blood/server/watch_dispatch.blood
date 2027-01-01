@@ -42,7 +42,7 @@ priv fn watch_call(config: Access, call: occaller.Call, usage: std.json.Value) -
 // Only the supervisor can supply runtime challenges. Give it the pinned
 // owner's next deadline, never a global minimum from a different owner.
 priv fn watch_schedule(config: Access) -> str
-    needs { WatchStore, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
+    needs { ocrepo.Native, WatchStore, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
     let retry = machine_time() + 30000
     let unavailable = "{\"status\":503,\"nextDueAt\":$retry}"
     let _ = WatchStore.arm(.Some(retry))

@@ -140,7 +140,16 @@ priv fn refs_js_string(value: std.json.Value) -> str {
     if value.as_str() is .Some(text) { return text.clone() }
     if value.as_bool() is .Some(flag) { return if flag { "true" } else { "" } }
     if value.as_f64() is .Some(number) { return if number == 0.0 { "" } else { value.encode() } }
-    value.encode()
+    if value.is_array() {
+        let .List { items } = value else { return "" }
+        let out = ""
+        for i in 0..items.len() {
+            if i > 0 { out.push(",") }
+            out.push(refs_js_string(items[i].clone()))
+        }
+        return out
+    }
+    "[object Object]"
 }
 
 priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access, home: str, meta: http.RequestMeta,

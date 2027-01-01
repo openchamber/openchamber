@@ -22,7 +22,7 @@ export const calm = (value: Json, own: Server): Json => {
   if (typeof value === 'number') return near(value) ? '<now ms>' : near(value * 1000) ? '<now s>' : value;
   if (typeof value === 'string') {
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && near(Date.parse(value))) return '<now iso>';
-    return value.replaceAll(own.url, '<server>').replaceAll(new URL(own.url).port, '<port>').replaceAll(/run\/instances\/\d+-[0-9a-f-]{36}/g, 'run/instances/<id>').replaceAll(/linux:[0-9a-f-]{36}:\d+/g, 'linux:<process>').replaceAll(/damaged-\d{4}-[\dTZ-]+/g, 'damaged-<now>');
+    return value.replaceAll(own.url, '<server>').replace(new RegExp(`(?<![0-9a-f])${new URL(own.url).port}(?![0-9a-f])`, 'g'), '<port>').replaceAll(/run\/instances\/\d+-[0-9a-f-]{36}/g, 'run/instances/<id>').replaceAll(/linux:[0-9a-f-]{36}:\d+/g, 'linux:<process>').replaceAll(/damaged-\d{4}-[\dTZ-]+/g, 'damaged-<now>');
   }
   if (Array.isArray(value)) return value.map((item) => calm(item, own));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'pid' && typeof item === 'number' ? '<pid>'

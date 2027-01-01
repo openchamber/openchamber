@@ -2,7 +2,7 @@ namespace server
 
 // Real admission with the pairing store, then the real worker.
 priv layer ControlApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Post, "/api/session/{id}/revert/stage", 1790)?
         b.add(http.Method.Post, "/api/session/{id}/revert/conversation-only", 1791)?

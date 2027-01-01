@@ -108,6 +108,9 @@ priv fn repo_display(base: str, path: str) -> Option<str> {
 
 priv fn repo_live(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.git_group_access {
+        return call_live(pages, meta) && valid_profile(config) && refusal(config, config.root, false).is_none()
+    }
     call_live(pages, meta) && valid_profile(config) && !directory(config.root).is_empty() &&
         refusal(config, config.root, false).is_none()
 }
@@ -172,12 +175,14 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
     if !repo_live(config, meta, pages) { return denied }
     let .Some(query) = parameters(req, true) else { return problem(400, "Invalid query") }
     let root = ""
-    if id < 228 {
+    if id >= 225 && id < 228 {
+        let dir_seen: u32 = 0
         for (name, value) in query {
-            if name != "directory" || id <= 224 { continue }
-            if !root.is_empty() || value != config.root { return denied }
-            root = value.clone()
+            if name != "directory" { continue }
+            dir_seen += 1
+            if dir_seen == 1 { root = value.clone() }
         }
+        if dir_seen != 1 || root.is_empty() { return problem(400, "directory parameter is required") }
     }
     let body = ""
     let validate = ""
@@ -198,7 +203,34 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
             }
         }
     }
-    if id >= 225 && root.is_empty() { return problem(400, "directory parameter is required") }
+    if id == 225 || id == 226 {
+        if root.trim().is_empty() {
+            return problem(500, if id == 225 { "Failed to get current git identity" } else { "Failed to check local git identity" })
+        }
+        let target = write_dir_target(root)
+        if repo_bind(target) is .None {
+            if id == 225 { return json(200, r#"{"userName":null,"userEmail":null}"#) }
+            return json(200, r#"{"hasLocalIdentity":false}"#)
+        }
+        root = target
+    }
+    if id == 227 {
+        body = std.text.from_utf8_slice(req.body_bytes()) ?? body
+        let parsed = std.json.Value.parse_bytes(req.body_bytes()) catch { std.json.Bad { .. } => std.json.Value.Null }
+        let profile = if parsed.is_object() && parsed.len() == 1 { ocknowledge.clean(field_text(parsed, "profileId")) } else { "" }
+        if profile.is_empty() { return problem(400, "profileId is required") }
+        if root.trim().is_empty() {
+            if profile == "global" { return problem(500, "fatal: --local can only be used inside a git repository") }
+        } else {
+            let target = write_dir_target(root)
+            if repo_bind(target) is .None {
+                if profile == "global" {
+                    let message = if directory(target).is_empty() { write_dir_error(target).trim() } else { "fatal: --local can only be used inside a git repository" }
+                    return problem(500, message)
+                }
+            } else { root = target }
+        }
+    }
     let op: ocrepo.Operation = match id {
         220 => .List, 221 => .Create(body.clone()), 222 => .Update(req.param(0) ?? "", body.clone()),
         223 => .Delete(req.param(0) ?? ""), 224 => .Global, 225 => .Current, 226 => .HasLocal,

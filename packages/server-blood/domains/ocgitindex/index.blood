@@ -39,14 +39,15 @@ priv fn relative_path(raw: str) -> str fails { Failure } {
     path
 }
 
-priv fn resolve(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: str, raw: str, directory: bool) -> str needs { ocrepo.Native } fails { Failure } {
+priv fn resolve(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: str, raw: str, directory: bool, strict: bool = true) -> str needs { ocrepo.Native } fails { Failure } {
     if raw.is_empty() { fail .Reject(400, "path parameter is required") }
     if raw.contains("\0") { fail .Reject(500, "Invalid repository path") }
     let root = repo.root.clone()
     let base = if prefix.is_empty() { root.clone() } else { std.path.normalize(std.path.join(root.clone(), prefix.clone())) }
     let dir_abs = if std.path.is_abs(raw) { std.path.normalize(raw.clone()) } else { std.path.normalize(std.path.join(base.clone(), raw.clone())) }
     if dir_abs != base && !dir_abs.starts_with("$base/") {
-        fail .Reject(500, "Path is outside repository: $raw")
+        if strict { fail .Reject(500, "Path is outside repository: $raw") }
+        fail .Reject(500, "Path not found in working tree, index, or HEAD: $raw")
     }
     let root_abs = if std.path.is_abs(raw) { std.path.normalize(raw.clone()) } else { std.path.normalize(std.path.join(root.clone(), raw.clone())) }
     let candidates: Vec<str> = []
@@ -54,7 +55,10 @@ priv fn resolve(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix:
     if root_abs.starts_with("$root/") { candidates.push(root_abs[root.len() + 1..root_abs.len()].clone()) }
     let dir_rel = if dir_abs == root { "" } else if dir_abs.starts_with("$root/") { dir_abs[root.len() + 1..dir_abs.len()].clone() } else { "" }
     if !dir_rel.is_empty() && !candidates.contains(dir_rel) { candidates.push(dir_rel.clone()) }
-    if candidates.is_empty() { fail .Reject(500, "Path is outside repository: $raw") }
+    if candidates.is_empty() {
+        if strict { fail .Reject(500, "Path is outside repository: $raw") }
+        fail .Reject(500, "Path not found in working tree, index, or HEAD: $raw")
+    }
     let reason = "Path not found in working tree, index, or HEAD: $raw"
     for path in candidates {
         let names: Vec<str> = [path.clone()]
@@ -155,7 +159,7 @@ priv fn revert(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, path: st
 priv fn mutate(repo: ocrepo.Checkout, prefix: str, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply needs { ocrepo.Native } fails { Failure } {
     match op {
         .Commit => { return commit(repo, run, prefix, body)? },
-        .Revert => revert(repo, run, resolve(repo, run, prefix, text(body, "path"), false)?, text(body, "scope"))?,
+        .Revert => revert(repo, run, resolve(repo, run, prefix, text(body, "path"), false, false)?, text(body, "scope"))?,
         .ApplyHunk => hunk(repo, run, prefix, body)?,
         _ => {
             let list = field(body, "paths")

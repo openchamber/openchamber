@@ -58,7 +58,7 @@ priv fn write_req(method: str, path: str, body: str, folder: str, auth: str) -> 
 // Real admission, forwarding, chat scope and session controls. A write that
 // passes on the receiving machine answers with the folder it would work in.
 priv layer WriteApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { ocrepo.Native, DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         for (id, method, path, _) in write_calls("{id}", "/") {
             b.add(write_verb(method), path.replace("frm_1", "{form}").replace("q-1", "{item}").replace("k-1", "{key}"), id)?
@@ -257,7 +257,7 @@ test "the server lets chat writes through its Relay gate and leaves them to a wo
     if !(std.os.target() is .Linux) { return }
     // An installed server keeps its profile. Compaction waits for a worker there.
     let config = Access { port: 4321, token: "owner", relay_proof: RELAY_TEST_PROOF, root: "", upstream: 0, durable: Durable { home: "/home/test" } }
-    provide { tls.Unaudited, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
+    provide { ocrepo.Native, tls.Unaudited, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
         let reg = octerminal.init("")
         defer octerminal.release(move reg)
         let pages = std.sync.Shared.new_mutex(pages_new())

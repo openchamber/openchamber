@@ -93,6 +93,10 @@ pub fn apply(ctx: Context, op: Operation, body: std.json.Value, run: (Command) -
     }
 }
 
+priv fn unsafe_pack(value: str) -> bool {
+    value.starts_with("--upload-pack") || value.starts_with("--receive-pack")
+}
+
 priv fn holder(root: str, name: str, run: (Command) -> Option<Output>) -> str fails { Failure } {
     let path = ""
     let found = ""
@@ -113,6 +117,9 @@ priv fn branch(root: str, op: Operation, body: std.json.Value, run: (Command) ->
             name = text(body, "name")
             let start = text(body, "startPoint")
             if start.is_empty() { start = "HEAD" }
+            if unsafe_pack(name.clone()) || unsafe_pack(start.clone()) {
+                fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
+            }
             let _ = git(root, ["checkout","-b",name.clone(),start], run)?
         },
         .Rename => {
@@ -124,6 +131,9 @@ priv fn branch(root: str, op: Operation, body: std.json.Value, run: (Command) ->
             if !taken.is_empty() { return error_reply(409, "Branch $checked_name is already checked out in $taken") }
             if !verify(root, "refs/heads/$checked_name", run)?.is_empty() {
                 return error_reply(409, "A branch named $checked_name already exists")
+            }
+            if unsafe_pack(raw_old.clone()) || unsafe_pack(raw_name.clone()) {
+                fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
             }
             let _ = git(root, ["branch","-m",raw_old.clone(),raw_name.clone()], run)?
             let remote = exec(root, ["config","--get","branch.$checked_name.remote"], run)?.out.trim()

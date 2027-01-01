@@ -74,7 +74,7 @@ test "file routes refuse the voice engine folder by absolute path, dots and link
 }
 
 test "an upload cannot land in the voice engine folder" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, occapabilities.Idna } {
         let v = voice_case("fs-voice-upload")?
         defer cleanup_fixture(v.config.clone())
         let root = v.config.root.clone()

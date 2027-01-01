@@ -53,11 +53,17 @@ priv fn gitlinks(ix: git.index.Index) -> Vec<(str, git.Oid)> {
     let out: Vec<(str, git.Oid)> = []
     for i in 0..ix.len() {
         let .Some(e) = ix.entry(i) else { continue }
-        if e.stage != 0 || e.mode != 16384 { continue }
+        if e.stage != 0 || e.mode != 0xE000 { continue }
         let .Some(oid) = ix.entry_oid(i) else { continue }
         out.push((std.text.from_utf8_lossy(e.path(ix)), oid))
     }
     out
+}
+
+priv fn submodule(ix: git.index.Index, path: str) -> bool {
+    let .Some(first) = ix.find(path) else { return false }
+    let .Some(e) = ix.entry(first) else { return false }
+    e.mode == 0xE000
 }
 
 priv fn submodule_dirty(repo: git.Repo, path: str, expected: git.Oid) -> bool needs { std.sys.Fs } {
@@ -80,7 +86,9 @@ priv fn record(repo: git.Repo, ix: git.index.Index, entry: git.status.Entry, old
         if stats.estimated >= 200 { return }
         let st = std.sys.Fs.stat(abs) catch { std.sys.IoError { .. } => return }
         if !(st.kind is .File) { return }
-        let data = std.sys.Fs.read_regular_bounded(abs, 1048576) catch { std.sys.IoError { .. } => return }
+        // A new link counts the lines of the file it points to.
+        let target = std.sys.Fs.resolve(abs) catch { _ => return }
+        let data = std.sys.Fs.read_regular_bounded(target, 1048576) catch { std.sys.IoError { .. } => return }
         stats.working.insert(path, Counts { insertions: new_lines(data.view_of()) })
         stats.estimated += 1
         return
@@ -161,10 +169,8 @@ priv fn ordered(entries: Vec<git.status.Entry>, ix: git.index.Index, old: Map<st
     files
 }
 
-priv fn changes(repo: git.Repo, mut entries: Vec<git.status.Entry>, head: Option<git.Oid>, light: bool, mut store: git.object.Store, mut w: std.json.Writer) needs { std.sys.Fs } fails { git.Error, std.sys.IoError, git.index.Error } {
-    let ix = if entries.is_empty() { git.index.Index.empty() } else {
-        git.index.read_with(repo.git_dir, git.index.Options.all_with_oids())?
-    }
+/// Adds submodules whose checkout moved or has changes of its own.
+priv fn submodules(repo: git.Repo, ix: git.index.Index, mut entries: Vec<git.status.Entry>) needs { std.sys.Fs } {
     let links = gitlinks(ix)
     for i in 0..links.len() {
         let path = links[i].0.clone()
@@ -178,9 +184,18 @@ priv fn changes(repo: git.Repo, mut entries: Vec<git.status.Entry>, head: Option
             }
         }
         if !found {
+            // Tracked entries come first, in path order.
+            let at: u64 = 0
+            while at < entries.len() && !(entries[at].worktree is .Untracked) && entries[at].path < path { at += 1 }
+            let rest = entries.slice(at, entries.len())
+            while entries.len() > at { let _ = entries.pop() ?? break }
             entries.push(git.status.Entry { path: path.clone(), index: .Unchanged, worktree: .Modified, conflict: .None })
+            for item in rest { entries.push(item.clone()) }
         }
     }
+}
+
+priv fn changes(repo: git.Repo, ix: git.index.Index, entries: Vec<git.status.Entry>, head: Option<git.Oid>, light: bool, mut store: git.object.Store, mut w: std.json.Writer) needs { std.sys.Fs } fails { git.Error, std.sys.IoError, git.index.Error } {
     let stats = Stats {}
     let deleted: Map<git.Oid, str> = Map.new()
     let old: Map<str, git.Oid> = Map.new()
@@ -220,11 +235,7 @@ priv fn changes(repo: git.Repo, mut entries: Vec<git.status.Entry>, head: Option
         w.field_str("working_dir", xy[1..2])
         w.end_object()
         if !light {
-            let gitlink = false
-            for k in 0..links.len() {
-                if links[k].0 == entry.path { gitlink = true; break }
-            }
-            record(repo, ix, entry, old.get_cloned(entry.path), gitlink, mut store, mut stats)?
+            record(repo, ix, entry, old.get_cloned(entry.path), submodule(ix, entry.path), mut store, mut stats)?
         }
     }
     w.end_array()

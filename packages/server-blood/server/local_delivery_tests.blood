@@ -4,7 +4,7 @@ test "a pending pull waits for Core readiness and clears its grant even after a 
     if !(std.os.target() is .Linux) { return }
     let core = http.ClientStubConfig { routes:[
         http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_a/synthetic" },403,"{}")] }
-    provide { std.sys.Host,std.os.Libc,http.Client.Stub(move core) } {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc,http.Client.Stub(move core) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("pull-profile")? }

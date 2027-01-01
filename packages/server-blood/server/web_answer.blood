@@ -161,7 +161,9 @@ priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> ht
     let out = if ask.accept.contains("application/json") {
         http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
             body: .Text(r#"{"error":"UI authentication required","locked":true}"#) }
-    } else { http.Response.text(401, "Authentication required") }
+    } else {
+        http.Response { status: 401, content_type: "text/plain; charset=utf-8", headers: "", body: .Text("Authentication required") }
+    }
     // Routes.on_send drops every cookie it does not know, web_head puts this one back.
     if rules.ended.is_empty() { out } else { out.with_header("X-Oc-Signed-Out", "1") }
 }
@@ -287,7 +289,7 @@ priv fn web_json(route: u32) -> bool {
         route == 221 || route == 222 || route == 223 || route == 227 || (route >= 235 && route <= 248) ||
         (route >= 251 && route <= 260) || (route >= 262 && route <= 268) ||
         route == 25 || route == 26 || route == 82 || route == 88 || route == 147 || route == 228 || route == 229 || route == 250 || route == 394 ||
-        route == 392 || (route >= 395 && route <= 404) || route == 390 ||
+        route == 392 || (route >= 395 && route <= 404) || route == 390 || route == 391 ||
         route == 270 || route == 271 || route == 272 || route == 274 || route == 275 || route == 277 ||
         route == 279 || route == 280 || route == 282 || route == 283 || route == 284 || route == 285 || route == 286
 }
@@ -376,7 +378,20 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
         req.body_span.off += 3
         req.body_span.len -= 3
     }
-    let value = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Some(web_broken(400))
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    let parsed: std.json.Value = std.json.Value.parse_bytes(req.body_bytes()) catch { std.json.Bad { .. } => .Null }
+    if parsed.is_null() && raw.trim() != "null" {
+        let n = raw.len
+        if n > 0 {
+            let last = raw.byte(n - 1)
+            if last == 123 {
+                return .Some(web_error_page(400, "SyntaxError: Expected property name or '}' in JSON at position $n (line 1 column ${n + 1})"))
+            }
+            return .Some(web_error_page(400, "SyntaxError: Expected ',' or '}' after property value in JSON at position $n (line 1 column ${n + 1})"))
+        }
+        return .Some(web_broken(400))
+    }
+    let value = parsed
     if !value.is_object() && !value.is_array() {
         let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
         if !raw.is_empty() && raw.byte(0) != 32 && raw.byte(0) != 9 && raw.byte(0) != 10 && raw.byte(0) != 13 {

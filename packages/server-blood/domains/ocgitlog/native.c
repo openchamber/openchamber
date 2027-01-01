@@ -193,10 +193,10 @@ int oclog_next(Reader *r, int iso) {
     time_t local = when.time + when.offset * 60;
     struct tm tm;
     if (!gmtime_r(&local, &tm)) return -1;
-    (void)iso;
-    size_t len = strftime(r->date, sizeof(r->date), "%Y-%m-%dT%H:%M:%S", &tm);
+    // All branches are read with --date=iso, one branch with %aI.
+    size_t len = strftime(r->date, sizeof(r->date), iso ? "%Y-%m-%d %H:%M:%S " : "%Y-%m-%dT%H:%M:%S", &tm);
     if (!len) return -1;
-    snprintf(r->date + len, sizeof(r->date) - len, "%c%02d:%02d",
+    snprintf(r->date + len, sizeof(r->date) - len, iso ? "%c%02d%02d" : "%c%02d:%02d",
         when.offset < 0 ? '-' : '+', abs(when.offset) / 60, abs(when.offset) % 60);
     return 1;
 }

@@ -114,7 +114,7 @@ priv const GOAL_STOP: str = r#"{"type":"session.execution.interrupted","data":{"
 
 priv fn goal_bench(settings: str, metadata: str, messages: Vec<str>,
     work: (Access,std.sync.Mutex<GoalCoreState>,std.sync.Shared<std.sync.Mutex<Pages>>,std.sync.Shared<std.sync.Mutex<QueueOwner>>,std.sync.Shared<std.sync.Mutex<GoalOwner>>) -> () fails E)
-    needs { std.sys.Host, std.os.Libc } fails { E, std.sys.IoError, std.os.Errno, std.NotFound } {
+    needs { ocrepo.Native, std.sys.Host, std.os.Libc } fails { E, std.sys.IoError, std.os.Errno, std.NotFound } {
     std.sys.Fs.make_dir_all(temporary_prefix())?
     let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix()) ?? std.sys.EnvMap.empty()
     let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("goal-profile")? }
@@ -152,7 +152,7 @@ priv fn goal_bench(settings: str, metadata: str, messages: Vec<str>,
 // Applies the events, then runs everything that is due within the next two minutes.
 priv fn goal_run(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>, events: Vec<str>) -> u64
-    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    needs { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
     pages.with_mutex { mut p => for raw in events { goal_observe(mut p,std.json.Value.parse(raw) ?? .Null) } }
     let due = owner.with_mutex { mut o =>
         goal_drain(mut o,pages,machine_time())
@@ -171,7 +171,7 @@ priv fn goal_now(core: std.sync.Mutex<GoalCoreState>) -> ocgoals.Goal {
 priv fn goal_sent(core: std.sync.Mutex<GoalCoreState>) -> (u64,u64) { core.with { mut s => (s.prompts.len(),s.audits) } }
 
 test "a finished turn is checked once and continued once, with the session's own model" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         goal_bench("{}",goal_fixture(",\"tokenBudget\":1000"),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
             let idle = goal_event("session.execution.succeeded")
             let ran = goal_run(config,core,pages,queue,owner,[idle.clone(),goal_event("session.idle"),idle.clone()])
@@ -194,7 +194,7 @@ test "a finished turn is checked once and continued once, with the session's own
 }
 
 test "a paused, settled, deleted, hidden or disabled goal reads no model and sends nothing" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         let idle = goal_event("session.idle")
         let cases: Vec<(str,str,str)> = [
             ("{}",goal_fixture("","paused"),idle.clone()),
@@ -218,7 +218,7 @@ test "a paused, settled, deleted, hidden or disabled goal reads no model and sen
 }
 
 test "a stop at any point before the send ends the run and keeps the goal paused" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         let stops: Vec<(str,u64)> = [("/session/active",0),("/job?",0),("/job?",1),("/message?",0),("/generate/text",0),("/session/ses_goal",1),("/session/ses_goal",2),("/message?",1)]
         for (trap,skip) in stops {
             goal_bench("{}",goal_fixture(",\"turnsUsed\":3"),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
@@ -241,7 +241,7 @@ test "a stop at any point before the send ends the run and keeps the goal paused
 }
 
 test "limits, budget and a failed turn settle the goal without paying for a check" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         let failed = "\"finish\":\"error\",\"error\":{\"type\":\"provider.auth\",\"message\":\"no\"}"
         for (settings,extra,reply,status,reason) in [
             ("{}",",\"turnsUsed\":20",goal_reply("msg_a"),"blocked","auto-continuation limit reached"),
@@ -263,7 +263,7 @@ test "limits, budget and a failed turn settle the goal without paying for a chec
 }
 
 test "the verdict completes or blocks a goal, and two missing checks stop it" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         for (verdict,status,reason) in [
             (r#"```json {"all_done":true,"remaining":false,"needs_user":false} ```"#,"complete","verified by audit"),
             (r#"{"all_done":false,"remaining":true,"needs_user":true}"#,"blocked","waiting for user input"),
@@ -287,7 +287,7 @@ test "the verdict completes or blocks a goal, and two missing checks stop it" {
 }
 
 test "a refused continuation is not repeated and running work postpones the check" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         goal_bench("{}",goal_fixture(),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
             core.with { mut s => s.prompt_status = 500 }
             let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])
@@ -305,7 +305,7 @@ test "a refused continuation is not repeated and running work postpones the chec
 }
 
 test "a chat outside every project continues, though no window has opened it" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         goal_bench("{}",goal_fixture(),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
             let leaf = "${chats_root(config)}/2026-12-31/session-one"
             assert(managed_chat_create(config,leaf))
@@ -319,7 +319,7 @@ test "a chat outside every project continues, though no window has opened it" {
 
 // Runs the loop as the server does and stops it as a shutdown does.
 priv fn goal_serve(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, prompts: u64, ms: u64)
-    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    needs { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
     let queue = std.sync.Shared.new_mutex(queue_init(config))
     defer queue.release_mutex()
     let bells = bells_new(.None)
@@ -338,7 +338,7 @@ priv fn goal_serve(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: s
 }
 
 test "a restarted server picks up an active goal once and only while it holds the profile lock" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         goal_bench("{}",goal_fixture(",\"turnsUsed\":1"),[goal_reply("msg_a")]) { config, core, pages, _queue, _owner =>
             goal_serve(config,core,pages,0,3600)
             assert(goal_sent(core) == (0,0))
@@ -469,7 +469,7 @@ priv layer GoalCrowd(crowd: std.sync.Mutex<GoalCrowdState>): http.Client needs {
 }
 
 priv fn goal_crowd(config: Access, crowd: std.sync.Mutex<GoalCrowdState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u64
-    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    needs { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
     let queue = std.sync.Shared.new_mutex(queue_init(config))
     defer queue.release_mutex()
     let bells = bells_new(.None)
@@ -503,7 +503,7 @@ priv fn goal_crowd(config: Access, crowd: std.sync.Mutex<GoalCrowdState>, pages:
 }
 
 test "checks that never answer hold up no other goal and no shutdown, and a session has one at a time" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+    provide { ocrepo.Native, std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
         goal_bench("{}",goal_fixture(),[]) { config, _core, pages, _queue, _owner =>
             let held = config.clone()
             let lock = writer_open(mut held,"schedule.lock") ?? { assert(false); return }

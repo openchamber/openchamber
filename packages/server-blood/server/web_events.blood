@@ -73,7 +73,7 @@ priv fn request_notices(req: http.Request, config: Access, pages: std.sync.Share
             let reqdoc = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
             let doc = std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null
             let count = integrate_notices(id,reqdoc,doc)
-            tree_push(config,pages,request_folder(req),count)
+            tree_push(config,pages,config.root.clone(),count)
         },
         // Worktree create, title, pin, archive, restore and removal, move.
         272 | 274 | 275 | 280 | 282 | 285 | 286 | 288 => tree_notice(config,pages,request_folder(req),true),

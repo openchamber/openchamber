@@ -93,6 +93,12 @@ priv fn sequence(co: ocrepo.Checkout, op: Operation, body: std.json.Value, run: 
         .Rebase => {
             let onto = text(body, "onto")
             if onto.is_empty() || onto.contains("\0") { return error_reply(500, "onto parameter is required for rebase") }
+            if onto.starts_with("--upload-pack") || onto.starts_with("--receive-pack") {
+                fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
+            }
+            if onto == "-x" || onto.starts_with("--exec") {
+                fail Failure { message: "Use of rebase with option -x or --exec is not permitted without enabling allowUnsafeExec" }
+            }
             let current = exec(root, ["symbolic-ref","-q","--short","HEAD"], run)?.out.trim()
             let target = exec(root, ["rev-parse","--symbolic-full-name",onto.clone()], run)?.out.trim()
             if target.starts_with("refs/heads/") { record = Parent { branch: current, parent: target[11..target.len()].clone() } }
@@ -101,6 +107,10 @@ priv fn sequence(co: ocrepo.Checkout, op: Operation, body: std.json.Value, run: 
         .Merge => {
             let other = text(body, "branch")
             if other.is_empty() || other.contains("\0") { return error_reply(500, "branch parameter is required for merge") }
+            if other.starts_with("--upload-pack") || other.starts_with("--receive-pack") {
+                fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
+            }
+            if other == "-x" { return conflict([]) }
             ["merge","--no-edit","--",other]
         },
         _ => { fail Failure { message: "Unknown operation" } }

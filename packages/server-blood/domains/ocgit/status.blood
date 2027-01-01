@@ -172,6 +172,11 @@ priv fn operations(repo: git.Repo, mut w: std.json.Writer) needs { std.sys.Fs } 
 
 priv fn snapshot(repo: git.Repo, light: bool) -> str needs { std.sys.Fs } fails { git.Error, std.sys.IoError, git.index.Error } {
     let entries = git.status.status(repo, git.status.Options.default())?
+    let modules = entries.is_empty() && std.sys.Fs.exists(std.path.join(repo.root, ".gitmodules"))?
+    let ix = if entries.is_empty() && !modules { git.index.Index.empty() } else {
+        git.index.read_with(repo.git_dir, git.index.Options.all_with_oids())?
+    }
+    submodules(repo, ix, mut entries)
     let head = git.refs.resolve_head(repo)?
     let current = git.refs.head_branch(repo)? ?? "HEAD"
     let store = git.object.Store.open(repo)?
@@ -183,7 +188,7 @@ priv fn snapshot(repo: git.Repo, light: bool) -> str needs { std.sys.Fs } fails 
     w.field_bool("isClean", entries.is_empty())
     operations(repo, mut w)
     tracking_status(repo, current, head, light, mut store, mut w)?
-    changes(repo, mut entries, head, light, mut store, mut w)?
+    changes(repo, ix, entries, head, light, mut store, mut w)?
     w.end_object()
     std.json.Writer.finish(move w)
 }

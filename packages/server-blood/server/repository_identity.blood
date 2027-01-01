@@ -41,7 +41,8 @@ priv fn identity_same(record: std.json.Value, ino: u64, born: f64) -> bool {
     field_text(record,"ino") == "$ino" && (record.get("birthtimeMs") ?? .Null).as_f64() == .Some(born)
 }
 
-priv fn contributor_repository(dir: str, profile: str)
+// Without `save` a repository nobody recorded yet stays unrecorded: a read only looks the ID up.
+priv fn contributor_repository(dir: str, profile: str, save: bool = true)
     -> Option<str> needs { std.sys.Fs, std.os.Libc, FetchNative } {
     let info = std.os.lstat(dir) ?? return .None
     let ino = std.sys.stat_ino(info)
@@ -51,7 +52,7 @@ priv fn contributor_repository(dir: str, profile: str)
     let record = identity_record(ids,name)?
     let born = identity_born(dir,false)
     if identity_same(record,ino,born) { return .Some(field_text(record,"repositoryId")) }
-    if record.is_null() && born <= 0.0 { return .Some(legacy) }
+    if record.is_null() && (born <= 0.0 || !save) { return .Some(legacy) }
     if identity_save(dir,profile,name,ino,legacy) is .Some(id) { return .Some(id) }
     // Without a record the ID is the one a record would have held, so a busy
     // lock or a full disk must not refuse the repository.

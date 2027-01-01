@@ -129,6 +129,9 @@ priv fn stash(ctx: Context, op: Operation, body: std.json.Value, run: (Command) 
             if ctx.now_iso.is_empty() { fail Failure { message: "Missing stash timestamp" } }
             message = "OpenChamber stash ${ctx.now_iso}"
         }
+        if message.starts_with("--upload-pack") || message.starts_with("--receive-pack") {
+            fail Failure { message: "Use of --upload-pack or --receive-pack is not permitted without enabling allowUnsafePack" }
+        }
         let extra: Vec<str> = []
         let paths_body = field(body,"paths")
         if paths_body is .List(paths) {

@@ -94,7 +94,9 @@ priv fn terminal_project_route(id: u32) -> bool {
 priv fn git_group_route(id: u32) -> bool {
     id == 4 || id == 13 || (id >= 23 && id <= 26) || (id >= 80 && id <= 93) || (id >= 143 && id <= 147) ||
         (id >= 220 && id <= 229) || (id >= 235 && id <= 268) || (id >= 270 && id <= 286) ||
-        (id >= 390 && id <= 404)
+        (id >= 390 && id <= 404) ||
+        // The repository and its binding, which a network operation has to name.
+        id == 682 || id == 683
 }
 
 // The folder an old Git handler reads: query directory, or the body field

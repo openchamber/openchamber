@@ -811,6 +811,24 @@ const parseSnapshot = (text: string): Map<string, string> => {
 };
 // Reconciled asynchronously when our own project registration changes settings.json; not git output.
 const extraQuietData = new Set(['project-identities.json']);
+// Stores that only grow. A scene is compared by the records it adds or changes, not by what earlier scenes left.
+const storesAtStart = new Map<string, Map<string, string>>();
+const rememberStores = (server: Server): void => {
+  const seen = new Map<string, string>();
+  const data = path.join(server.dir, 'data');
+  for (const name of readdirSync(data)) if (name.endsWith('.json')) try {
+    const records = (JSON.parse(readFileSync(path.join(data, name), 'utf8')) as { records?: unknown }).records;
+    if (records && typeof records === 'object') for (const [key, item] of Object.entries(records)) seen.set(`${name}\0${key}`, JSON.stringify(item));
+  } catch { /* not a store */ }
+  storesAtStart.set(server.dir, seen);
+};
+const withoutOldRecords = (server: Server, name: string, value: Json): Json => {
+  const seen = storesAtStart.get(server.dir);
+  if (!seen || !value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const records = value.records;
+  if (!records || typeof records !== 'object' || Array.isArray(records)) return value;
+  return { ...value, records: Object.fromEntries(Object.entries(records).filter(([key, item]) => seen.get(`${name}\0${key}`) !== JSON.stringify(item))) };
+};
 const readDataFile = (server: Server, name: string, ids?: SceneIds): Json | undefined => {
   if (extraQuietData.has(name)) return undefined;
   const file = path.join(server.dir, 'data', name);
@@ -818,7 +836,7 @@ const readDataFile = (server: Server, name: string, ids?: SceneIds): Json | unde
   try {
     const text = readFileSync(file, 'utf8');
     const parsed = parse(text);
-    return normalizeDataValue(name, parsed.value, server, ids);
+    return normalizeDataValue(name, withoutOldRecords(server, name, parsed.value), server, ids);
   } catch {
     try { return normalizeStringExtra(readFileSync(file).toString('base64'), ids); } catch { return undefined; }
   }
@@ -1130,6 +1148,7 @@ async function runScene(stand: Stand, scene: Scene, overrideSteps?: Step[], test
   const hooks = testHook ?? testState;
   const old = stand.old; const target = stand.target;
   const traceStart = performance.now();
+  rememberStores(old); rememberStores(target);
   try {
     await Promise.all([prepareFixture(stand, old, scene.repo, scene.id), prepareFixture(stand, target, scene.repo, scene.id)]);
   } catch (error) {

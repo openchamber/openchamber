@@ -1,0 +1,889 @@
+namespace server
+
+// Worktree removal, teardown and archives. This machine's own Git decides what
+// may go, and its message reaches the page, as on the old server.
+
+priv struct TreeFault { message: str, code: str = "", status: u16 = 500 }
+
+priv struct GitRan { code: i32, out: str, err: str, message: str }
+
+priv struct TreePlace { primary: str, root: str, legacy: str, journal: str }
+
+priv struct TreeRow { path: str, head: str = "", branch: str = "", prunable: bool = false }
+
+priv struct TreeState { head: str, tree: str, staged: str = "" }
+
+priv struct TreeEntry { mode: str, oid: str, deleted: bool }
+
+priv const TREE_ARCHIVES: str = "refs/openchamber/archive/"
+priv const TREE_SUBJECT: str = "OpenChamber worktree archive"
+priv const TREE_READ_FAILED: str = "Failed to read the worktree state"
+priv const TREE_COMMAND_MARK: str = "openchamber-created-by-command"
+
+priv fn worktree_git_route(id: u32) -> bool { id == 278 || (id >= 280 && id <= 286) }
+
+priv fn tree_fault(message: str, code: str = "") -> TreeFault { TreeFault { message: message.clone(), code: code.clone() } }
+
+priv fn tree_home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "" }
+
+priv fn tree_call(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "") -> GitRan
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let words = "git -C $dir ${std.text.join(args, " ")}"
+    let failed = GitRan { code: -1, out: "", err: "", message: "Command failed: $words" }
+    let cmd = std.sys.command(satellite_program())
+    cmd.cwd = "/"
+    cmd.args = ["-C", dir.clone()]
+    for arg in args {
+        if arg.contains("\0") { return failed }
+        cmd.args.push(arg.clone())
+    }
+    let env: Vec<str> = ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=${tree_home()}", "GIT_TERMINAL_PROMPT=0"]
+    for item in extra { env.push(item.clone()) }
+    cmd.env = .Some(env)
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = true
+    let child = std.sys.spawn_io(cmd, options) ?? return failed
+    defer std.sys.IoChild.abort(move child)
+    if !input.is_empty() { let _ = try child.write_all(input) }
+    child.close_stdin()
+    let started = std.sys.Clock.now()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let (reading, noisy) = (true, true)
+    while reading || noisy {
+        if std.sys.Clock.now() - started >= 600000000000 || out.len() + err.len() > 20971520 { return failed }
+        if reading {
+            let wait: u64 = if noisy { 20000000 } else { 1000000000 }
+            reading = (child.read_stdout_within(mut out, wait) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => 1,
+                std.sys.IoError { .. } => return failed,
+            }) != 0
+        }
+        if noisy {
+            let wait: u64 = if reading { 1000000 } else { 1000000000 }
+            noisy = (child.read_stderr_within(mut err, wait) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => 1,
+                std.sys.IoError { .. } => return failed,
+            }) != 0
+        }
+    }
+    let exit = child.wait_within(5000000000) ?? return failed
+    let code: i32 = match exit { .Some(.Code(n)) => n.to_i32(), _ => -1 }
+    let text = std.text.from_utf8_lossy(out.view_of())
+    let noise = std.text.from_utf8_lossy(err.view_of())
+    let message = "Command failed: $words\n$noise".trim()
+    let shown = text.trim()
+    if code != 0 && !shown.is_empty() && !message.contains(shown) { message = "$shown\n$message" }
+    GitRan { code, out: text, err: noise, message }
+}
+
+priv fn tree_need(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "") -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    let ran = tree_call(dir, args, extra, input)
+    if ran.code != 0 { fail tree_fault(ran.message) }
+    ran.out
+}
+
+priv fn tree_probe(dir: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let ran = tree_call(dir, args)
+    if ran.code == 0 { ran.out.trim() } else { "" }
+}
+
+priv fn tree_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat(path)).is_ok() }
+
+priv fn tree_dir(path: str) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) ?? return false
+    info.kind is .Dir
+}
+
+priv fn tree_real(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(path) ?? std.path.normalize(path) }
+
+priv fn tree_from(base: str, path: str) -> str {
+    std.path.normalize(if path.starts_with("/") { path.clone() } else { "$base/$path" })
+}
+
+priv fn tree_target(raw: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let path = raw.trim()
+    if path == "~" { return tree_home() }
+    if path.starts_with("~/") { return tree_from(tree_home(), path[2..path.len()].clone()) }
+    write_dir_target(path)
+}
+
+priv fn tree_common_dir(directory: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    let out = tree_need(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    tree_from(directory, out.trim())
+}
+
+priv fn tree_place(config: Access, directory: str) -> TreePlace
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native } fails { TreeFault } {
+    let top = tree_probe(directory, ["rev-parse", "--show-toplevel"])
+    let sandbox = if top.is_empty() { directory.clone() } else { tree_from(directory, top) }
+    let common = tree_from(sandbox, tree_need(sandbox, ["rev-parse", "--git-common-dir"])?.trim())
+    let primary = if common.ends_with("/.git") { common[0..common.len() - 5].clone() } else { sandbox }
+    let place = TreePlace { primary: primary.clone(), root: "", legacy: "", journal: "" }
+    if repo_bind(tree_real(primary)) is .Some(origin) {
+        if tree_identity(config, origin) is .Some(scope) {
+            place.root = scope.root.clone()
+            place.journal = scope.journal.clone()
+        }
+        let plain = config.clone()
+        plain.options.global_dirs = []
+        place.legacy = tree_worktree_root(plain, origin) ?? ""
+    }
+    place
+}
+
+priv fn tree_rows(directory: str) -> Vec<TreeRow> needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    let rows: Vec<TreeRow> = []
+    for raw in tree_need(directory, ["worktree", "list", "--porcelain"])?.split("\n") {
+        let line = raw.trim()
+        if line.starts_with("worktree ") {
+            rows.push(TreeRow { path: line[9..line.len()].trim() })
+            continue
+        }
+        if rows.is_empty() { continue }
+        let at = rows.len() - 1
+        if line.starts_with("HEAD ") { rows[at].head = line[5..line.len()].trim() }
+        else if line.starts_with("branch refs/heads/") { rows[at].branch = line[18..line.len()].trim() }
+        else if line == "prunable" || line.starts_with("prunable ") { rows[at].prunable = true }
+    }
+    rows
+}
+
+priv fn tree_find(primary: str, real: str) -> Option<TreeRow>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { TreeFault } {
+    for row in tree_rows(primary)? { if tree_real(row.path) == real { return .Some(row.clone()) } }
+    .None
+}
+
+// What the creation recorded about a checkout: status and whether files were still to come.
+priv fn tree_setup(journal: str, real: str) -> (str, bool) needs { std.sys.Fs, std.os.Libc } {
+    let none = ("", false)
+    if journal.is_empty() || repo_missing(journal) { return none }
+    let doc = std.json.Value.parse(repo_text(journal) ?? return none) ?? return none
+    let items = doc.get("entries") ?? return none
+    for i in 0..items.len() {
+        let item = items.at(i) ?? continue
+        if tree_real(field_text(item, "path")) == real { return (field_text(item, "status"), !field_text(item, "hydration").is_empty()) }
+    }
+    none
+}
+
+priv fn tree_forget(config: Access, journal: str, path: str) needs { std.sys.Fs, std.os.Libc } fails { TreeFault } {
+    let lost = tree_fault("Worktree bootstrap storage is invalid")
+    let real = tree_real(path)
+    if !journal.is_empty() && !repo_missing(journal) {
+        let doc = std.json.Value.parse(repo_text(journal) ?? fail lost) ?? fail lost
+        let items = doc.get("entries") ?? fail lost
+        let kept = tree_list(items) { item => tree_real(field_text(item, "path")) != real }
+        if kept.len() != items.len() {
+            let next = std.json.object()
+            next.push("owner", .Str(field_text(doc, "owner")))
+            next.push("common", .Str(field_text(doc, "common")))
+            next.push("entries", kept)
+            std.sys.Fs.write_atomic(journal, next.finish().encode()) ?? fail lost
+        }
+    }
+    let file = "${config.profile.path}/git-worktree-bootstrap.json"
+    if repo_missing(file) { return }
+    let key = std.enc.base64_str(std.crypto.sha256(real), .UrlNoPad)
+    let doc = std.json.Value.parse(repo_text(file) ?? fail lost) ?? fail lost
+    let .Object { keys, values } = doc.get("records") ?? .Null else { fail lost }
+    let records = std.json.object()
+    let found = false
+    for i in 0..keys.len() {
+        if keys[i] == key { found = true } else { records.push(keys[i], values[i]) }
+    }
+    if !found { return }
+    let next = std.json.object()
+    next.push("version", std.json.Value.from_u64(1))
+    next.push("records", records.finish())
+    std.sys.Fs.write_atomic(file, next.finish().encode()) ?? fail lost
+}
+
+// OpenCode lets go of the folder. A server that does not answer never blocks the removal.
+priv fn tree_let_go(config: Access, path: str) needs { http.Client, std.sys.Clock } {
+    if config.upstream == 0 { return }
+    let deadline = std.sys.Clock.now() + 5000000000
+    let paths: Vec<str> = [path.clone()]
+    if tree_inventory(config, "debug/location", deadline) is .Some(rows) {
+        for i in 0..rows.len() {
+            let item = field_text(rows.at(i) ?? .Null, "directory")
+            if item.starts_with("$path/") && !paths.contains(item) { paths.push(item) }
+        }
+    }
+    for item in paths {
+        let query = "debug/location?location%5Bdirectory%5D="
+        std.enc.push_percent(mut query, item, .Component)
+        let _ = tree_inventory(config, query, deadline, true)
+    }
+}
+
+priv fn tree_teardown(config: Access, place: TreePlace, path: str, command: str, guarded: bool = true)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } fails { TreeFault } {
+    if command.trim().is_empty() || !tree_there(path) || tree_setup(place.journal, tree_real(path)).0 == "failed" { return }
+    if guarded && repo_bind(tree_real(path)) is .Some(co) {
+        let .Some(pin) = contributor_checkout(config, co) else {
+            fail tree_fault("Could not tell whether this checkout holds a contributor's code, so no teardown command ran and the worktree was kept: Contributor provenance storage is unavailable", "WORKTREE_TEARDOWN_FAILED")
+        }
+        if pin.revision > 0 { return }
+    }
+    let shell = tree_shell(path, command.trim(), [])
+    if shell.code == 0 { return }
+    let shown = tree_shell_detail(shell, command.trim())
+    if shown.len() > 2000 {
+        let at = shown.len() - 2000
+        while !shown.is_char_boundary(at) { at += 1 }
+        shown = "...${shown[at..shown.len()]}"
+    }
+    fail tree_fault("Worktree teardown command failed, so the worktree was kept: $shown", "WORKTREE_TEARDOWN_FAILED")
+}
+
+priv struct ModuleWork { present: bool = false, uncommitted: Vec<str> = [], unpushed: Vec<str> = [], seen: Vec<str> = [] }
+
+priv fn tree_quiet(dir: str, args: Vec<str>, input: str = "") -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    let all: Vec<str> = ["--no-optional-locks"]
+    for arg in args { all.push(arg.clone()) }
+    tree_need(dir, all, [], input)?
+}
+
+priv fn tree_unpushed(dir: str, stored: bool) -> bool
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { TreeFault } {
+    let locate: Vec<str> = if stored { ["--git-dir", ".", "--work-tree", "."] } else { [] }
+    let ask = locate.clone()
+    for arg in ["rev-parse", "--git-path", "shallow"] { ask.push(arg.clone()) }
+    let input = ""
+    let text = std.sys.Fs.read_text(tree_from(dir, tree_quiet(dir, ask)?.trim())) ?? ""
+    for id in text.split("\n") { if change_sha(id) { input.push("^$id\n") } }
+    for arg in ["rev-list", "-n1", "--all", "--not", "--remotes", "--stdin"] { locate.push(arg.clone()) }
+    !tree_quiet(dir, locate, input)?.trim().is_empty()
+}
+
+priv fn tree_git_dir(dir: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { TreeFault } {
+    tree_real(tree_quiet(dir, ["rev-parse", "--absolute-git-dir"])?.trim())
+}
+
+priv fn tree_module_checkouts(dir: str, prefix: str, mut work: ModuleWork)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { TreeFault } {
+    let listed = tree_call(dir, ["config", "-z", "--file", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"])
+    if listed.code != 0 && listed.code != 1 { fail tree_fault(listed.message) }
+    for record in listed.out.split("\0") {
+        let at = record.find("\n") ?? continue
+        let path = record[at + 1..record.len()].clone()
+        if !tree_quiet(dir, ["ls-files", "--stage", "-z", "--", ":(literal)$path"])?.starts_with("160000 ") { continue }
+        let child = tree_from(dir, path)
+        if repo_missing("$child/.git") { continue }
+        let label = "$prefix$path"
+        work.present = true
+        work.seen.push(tree_git_dir(child)?)
+        if !tree_quiet(child, ["status", "--porcelain", "--ignore-submodules=dirty"])?.trim().is_empty() { work.uncommitted.push(label.clone()) }
+        if tree_unpushed(child, false)? { work.unpushed.push(label.clone()) }
+        tree_module_checkouts(child, "$label/", mut work)?
+    }
+}
+
+priv fn tree_module_stores(base: str, name: str, prefix: str, mut work: ModuleWork)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { TreeFault } {
+    let dir = if name.is_empty() { base.clone() } else { "$base/$name" }
+    if !tree_dir(dir) { return }
+    if !name.is_empty() && !repo_missing("$dir/HEAD") {
+        let label = "$prefix$name"
+        if !work.seen.contains(tree_real(dir)) && tree_unpushed(dir, true)? { work.unpushed.push(label.clone()) }
+        tree_module_stores("$dir/modules", "", "$label/", mut work)?
+        return
+    }
+    let entries = std.sys.Fs.list(dir) ?? return
+    for entry in entries {
+        tree_module_stores(base, if name.is_empty() { entry.name.clone() } else { "$name/${entry.name}" }, prefix, mut work)?
+    }
+}
+
+priv fn tree_module_work(dir: str) -> ModuleWork
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { TreeFault } {
+    let work = ModuleWork {}
+    tree_module_checkouts(dir, "", mut work)?
+    let modules = "${tree_git_dir(dir)?}/modules"
+    if tree_dir(modules) { work.present = true }
+    tree_module_stores(modules, "", "", mut work)?
+    work
+}
+
+// Git refuses a plain removal of any checkout with submodules. Only when they
+// hold nothing of their own may the removal be forced.
+priv fn tree_modules_only(path: str) -> bool
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { TreeFault } {
+    let work = tree_module_work(path)?
+    if !work.present { return false }
+    let risk = ""
+    if !work.uncommitted.is_empty() { risk.push("Uncommitted changes in ${std.text.join(work.uncommitted, ", ")} would be lost. ") }
+    if !work.unpushed.is_empty() { risk.push("Unpushed commits in ${std.text.join(work.unpushed, ", ")} would be lost. ") }
+    if !risk.is_empty() { fail tree_fault("${risk}The worktree was kept.") }
+    if !tree_quiet(path, ["status", "--porcelain", "--ignore-submodules=none"])?.trim().is_empty() {
+        fail tree_fault("The worktree has uncommitted changes. Its files were kept.")
+    }
+    true
+}
+
+// A checkout whose .git is a link gets a plain pointer while Git removes it.
+priv fn tree_plain_pointer(primary: str, path: str) -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { TreeFault } {
+    let entry = "$path/.git"
+    let link = std.sys.Fs.read_link(entry) ?? return ""
+    if !tree_dir(entry) { return "" }
+    let admin = tree_real(entry)
+    let common = tree_real(tree_common_dir(primary)?)
+    if (std.path.parent(admin) ?? "") != "$common/worktrees" {
+        fail tree_fault("Worktree .git symlink target is outside this repository's worktree metadata")
+    }
+    let shared = (std.sys.Fs.read_text("$admin/commondir") ?? "").trim()
+    if shared.is_empty() || tree_real(tree_from(admin, shared)) != common {
+        fail tree_fault("Worktree .git symlink metadata has a different common directory")
+    }
+    let back = (std.sys.Fs.read_text("$admin/gitdir") ?? "").trim()
+    if back.is_empty() || !back.ends_with("/.git") || tree_real(std.path.parent(tree_from(admin, back)) ?? "") != tree_real(path) {
+        fail tree_fault("Worktree .git symlink metadata backlink does not name this worktree")
+    }
+    // The new file replaces the link in one step.
+    std.sys.Fs.write_atomic(entry, "gitdir: $admin\n") ?? fail tree_fault("Worktree .git entry changed before removal")
+    link
+}
+
+priv fn tree_removed_by_git(config: Access, place: TreePlace, path: str, real: str, keep: bool) -> bool
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, http.Client } fails { TreeFault } {
+    let force = !keep
+    loop {
+        let args: Vec<str> = ["-c", "core.longpaths=true", "worktree", "remove"]
+        if force { args.push("--force") }
+        args.push(path.clone())
+        let ran = tree_call(place.primary, args)
+        if ran.code == 0 { return true }
+        if ran.code == 128 {
+            if force || !tree_modules_only(path)? { fail tree_fault(ran.message) }
+            force = true
+            continue
+        }
+        if tree_find(place.primary, real)?.is_none() {
+            tree_let_go(config, path)
+            return false
+        }
+        fail tree_fault(ran.message)
+    }
+}
+
+// The create command may have locked its own worktree. That lock does not stop its removal.
+priv fn tree_unlocked(mark: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if mark.is_empty() { return "" }
+    let lock = "${std.path.parent(mark) ?? return ""}/locked"
+    let old = std.os.lstat("$mark.lock") ?? return ""
+    let now = std.os.lstat(lock) ?? return ""
+    if std.sys.stat_meta(old).kind != .File || std.sys.stat_dev(old) != std.sys.stat_dev(now) || std.sys.stat_ino(old) != std.sys.stat_ino(now) { return "" }
+    let (pid, nonce) = std.sys.Fs.temp_seed(lock)
+    let held = "$mark.lock.$pid-$nonce"
+    if (try std.sys.Fs.rename(lock, held)).is_err() { return "" }
+    held
+}
+
+priv fn tree_drop_link(link: str, path: str) needs { std.sys.Fs } {
+    if link.is_empty() { return }
+    let target = std.sys.Fs.read_link(link) ?? return
+    let base = std.path.parent(link) ?? return
+    let whole = tree_from(base, target)
+    let place = tree_real(std.path.parent(whole) ?? return)
+    let wanted = tree_real(std.path.parent(path) ?? return)
+    let (from, to) = (whole.split("/"), path.split("/"))
+    if place == wanted && from[from.len() - 1] == to[to.len() - 1] { let _ = try std.sys.Fs.remove(link) }
+}
+
+priv fn tree_orphan(config: Access, place: TreePlace, path: str, real: str, registered: bool)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { TreeFault } {
+    let legacy = tree_real(place.legacy)
+    let root = tree_real(place.root)
+    let managed = (!place.legacy.is_empty() && real.starts_with("$legacy/")) || (registered && !place.root.is_empty() && real.starts_with("$root/"))
+    tree_forget(config, place.journal, path)?
+    if managed && tree_there(path) { std.sys.Fs.remove_tree(path) ?? fail tree_fault("Failed to remove the worktree folder") }
+    // Git still lists a folder that is gone. Drop that record alone.
+    let common = tree_common_dir(place.primary) ?? return
+    let parent = tree_real(std.path.parent(path) ?? "/")
+    let parts = path.split("/")
+    let wanted = "$parent/${parts[parts.len() - 1]}"
+    let records = std.sys.Fs.list("$common/worktrees") ?? return
+    for record in records {
+        let admin = "$common/worktrees/${record.name}"
+        let back = (std.sys.Fs.read_text("$admin/gitdir") ?? "").trim()
+        let gone = if back.is_empty() { record.name == parts[parts.len() - 1] && repo_missing("$admin/gitdir") } else {
+            let folder = std.path.parent(tree_from(admin, back)) ?? continue
+            let base = tree_real(std.path.parent(folder) ?? "/")
+            let names = folder.split("/")
+            "$base/${names[names.len() - 1]}" == wanted && repo_missing(folder)
+        }
+        if gone && repo_missing("$admin/locked") { let _ = try std.sys.Fs.remove_tree(admin) }
+    }
+}
+
+priv fn tree_branch_kept(primary: str, name: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    for row in tree_rows(primary)? { if row.branch == name { return true } }
+    for line in tree_probe(primary, ["for-each-ref", "--format=%(refname) %(symref)", "refs/remotes/"]).split("\n") {
+        let parts = line.trim().split(" ")
+        if parts.len() != 2 || !parts[0].ends_with("/HEAD") { continue }
+        let prefix = parts[0][0..parts[0].len() - 4].clone()
+        if parts[1] == "$prefix$name" { return true }
+    }
+    false
+}
+
+priv struct TreeRemoval { path: str, keep: bool = false, listed: bool = false, branch: bool = false, teardown: str = "" }
+
+priv fn tree_take_out(config: Access, directory: str, order: TreeRemoval)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, http.Client } fails { TreeFault } {
+    let path = tree_target(order.path)
+    if order.path.trim().is_empty() { fail tree_fault("Worktree directory is required") }
+    let _ = tree_common_dir(directory)?
+    let real = tree_real(path)
+    let place = tree_place(config, directory)?
+    if real == tree_real(place.primary) { fail tree_fault("Cannot remove the primary workspace") }
+    let .Some(row) = tree_find(place.primary, real)? else {
+        if order.listed { fail tree_fault("Not a registered worktree of this repository") }
+        if order.keep && tree_there(path) { fail tree_fault("Git does not list this folder as a worktree. Its files were kept.") }
+        tree_orphan(config, place, path, real, false)?
+        return
+    }
+    tree_teardown(config, place, row.path, order.teardown)?
+    tree_forget(config, place.journal, row.path)?
+    let admin = tree_probe(row.path, ["rev-parse", "--absolute-git-dir"])
+    let mark = if admin.is_empty() || repo_missing("$admin/$TREE_COMMAND_MARK") { "" } else { "$admin/$TREE_COMMAND_MARK" }
+    let link = if mark.is_empty() { "" } else { (std.sys.Fs.read_text(mark) ?? "").trim() }
+    let owned = repo_bind(real)
+    let pin = ContributorPin {}
+    if owned is .Some(co) { pin = contributor_checkout(config, co) ?? ContributorPin {} }
+    tree_let_go(config, row.path)
+    let pointer = tree_plain_pointer(place.primary, row.path)?
+    let held = tree_unlocked(mark)
+    let done: Result<(), TreeFault> = try {
+        if !tree_removed_by_git(config, place, path, real, order.keep)? {
+            if order.keep && tree_there(path) { fail tree_fault("Git left files in the worktree. Its files were kept.") }
+            tree_orphan(config, place, path, real, true)?
+        }
+    }
+    if done is .Err(fault) {
+        if !held.is_empty() && repo_missing("$admin/locked") { let _ = try std.sys.Fs.rename(held, "$admin/locked") }
+        if !pointer.is_empty() && (std.sys.Fs.read_text("${row.path}/.git") ?? "").starts_with("gitdir: ") {
+            let (pid, nonce) = std.sys.Fs.temp_seed(row.path)
+            let spare = "${row.path}/.git.openchamber-$pid-$nonce"
+            if (try std.os.symlink(pointer, spare)).is_ok() { let _ = try std.sys.Fs.rename(spare, "${row.path}/.git") }
+        }
+        fail fault.clone()
+    }
+    tree_drop_link(link, row.path)
+    if owned is .Some(co) && pin.revision > 0 { let _ = contributor_forget(config, co, pin) }
+    if order.branch && !row.branch.is_empty() && !tree_branch_kept(place.primary, row.branch)? {
+        let _ = tree_need(place.primary, ["branch", "-D", row.branch.clone()])?
+    }
+}
+
+priv fn tree_identity_env() -> Vec<str> {
+    ["GIT_AUTHOR_NAME=OpenChamber", "GIT_AUTHOR_EMAIL=snapshot@openchamber.local",
+        "GIT_COMMITTER_NAME=OpenChamber", "GIT_COMMITTER_EMAIL=snapshot@openchamber.local"]
+}
+
+priv fn tree_line(dir: str, args: Vec<str>, extra: Vec<str> = [], input: str = "") -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    tree_need(dir, args, extra, input)?.trim()
+}
+
+// Keep every path HEAD or the index knows, so adding the files also finds a
+// staged file that is ignored or gone from the disk.
+priv fn tree_fill(dir: str, env: Vec<str>, head: str, staged: str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    let empty = tree_line(dir, ["hash-object", "-t", "tree", "--stdin"])?
+    let _ = tree_line(dir, ["read-tree", "-m", "-i", "--aggressive", empty, head.clone(), staged.clone()], env)?
+    let sides = std.OrderedMap.new<str, str>()
+    for raw in tree_need(dir, ["ls-files", "-s", "-z", "--unmerged"], env)?.split("\0") {
+        let entry = raw.clone()
+        let tab = entry.find("\t") ?? continue
+        let parts = entry[0..tab].clone().split(" ")
+        if parts.len() != 3 { continue }
+        let path = entry[tab + 1..entry.len()].clone()
+        if parts[2] == "3" { sides.insert(path, "${parts[0]} ${parts[1]}") }
+        else if sides.get_view(path).is_none() {
+            let zero = ""
+            for _ in 0..parts[1].len() { zero.push("0") }
+            sides.insert(path, "0 $zero")
+        }
+    }
+    let input = ""
+    sides.for_each { path, side => input.push("$side\t$path\0") }
+    if !input.is_empty() { let _ = tree_line(dir, ["update-index", "-z", "--index-info"], env, input)? }
+}
+
+priv fn tree_read_state(config: Access, dir: str, with_staged: bool = true) -> TreeState
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { TreeFault } {
+    let head = tree_line(dir, ["rev-parse", "--verify", "HEAD"])?
+    let (pid, nonce) = std.sys.Fs.temp_seed(dir)
+    let temp = "${config.profile.path}/.snapshot-$pid-$nonce"
+    let unread = tree_fault(TREE_READ_FAILED)
+    std.sys.Fs.create_dir_mode(temp, 0o700) ?? fail unread
+    defer { let _ = try std.sys.Fs.remove_tree(temp) }
+    let env: Vec<str> = ["GIT_INDEX_FILE=$temp/index"]
+    let staged = ""
+    if with_staged {
+        let tree = tree_line(dir, ["rev-parse", "$head^{tree}"])?
+        let source = "${tree_line(dir, ["rev-parse", "--absolute-git-dir"])?}/index"
+        if tree_there(source) {
+            let bytes = std.sys.Fs.read(source) ?? fail unread
+            std.sys.Fs.write("$temp/index", bytes) ?? fail unread
+        }
+        let index = tree_line(dir, ["write-tree"], env)?
+        let _ = try std.sys.Fs.remove("$temp/index")
+        if index != tree { staged = index }
+    }
+    if staged.is_empty() { let _ = tree_line(dir, ["read-tree", head.clone()], env)? } else { tree_fill(dir, env, head, staged)? }
+    let _ = tree_line(dir, ["add", "-A"], env)?
+    TreeState { head, tree: tree_line(dir, ["write-tree"], env)?, staged }
+}
+
+priv fn tree_commit_state(dir: str, state: TreeState, message: str) -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    let env = tree_identity_env()
+    let args: Vec<str> = ["commit-tree", state.tree.clone(), "-p", state.head.clone()]
+    if !state.staged.is_empty() {
+        args.push("-p")
+        args.push(tree_line(dir, ["commit-tree", state.staged.clone(), "-p", state.head.clone(), "-m", "OpenChamber staged changes"], env)?)
+    }
+    args.push("-m")
+    args.push(message.clone())
+    tree_line(dir, args, env)?
+}
+
+priv fn tree_changed(dir: str, before: str, after: str) -> std.OrderedMap<str, TreeEntry>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    let fields = tree_line(dir, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", before.clone(), after.clone()])?.split("\0")
+    let out = std.OrderedMap.new<str, TreeEntry>()
+    let i: u64 = 0
+    while i + 1 < fields.len() {
+        let parts = fields[i].split(" ")
+        if parts.len() == 5 { out.insert(fields[i + 1].clone(), TreeEntry { mode: parts[1].clone(), oid: parts[3].clone(), deleted: parts[4] == "D" }) }
+        i += 2
+    }
+    out
+}
+
+priv fn tree_stage_again(config: Access, dir: str, head: str, parent: str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { TreeFault } {
+    let branch = tree_changed(dir, head, "HEAD")?
+    let index = tree_changed(dir, parent, tree_line(dir, ["write-tree"])?)?
+    let missing = std.OrderedMap.new<str, TreeEntry>()
+    tree_changed(dir, head, parent)?.for_each { path, entry =>
+        if !entry.deleted && branch.get_view(path).is_none() && index.get_view(path).is_some() { missing.insert(path.clone(), entry.clone()) }
+    }
+    let input = ""
+    let disk: Option<std.OrderedMap<str, TreeEntry>> = .None
+    let any = false
+    missing.for_each { _, _ => any = true }
+    if !any { return }
+    let files = tree_changed(dir, parent, tree_read_state(config, dir, false)?.tree)?
+    missing.for_each { path, entry => if files.get_view(path).is_some() { input.push("${entry.mode} ${entry.oid}\t$path\0") } }
+    if !input.is_empty() { let _ = tree_line(dir, ["update-index", "-z", "--index-info"], [], input)? }
+}
+
+priv fn tree_apply_staged(config: Access, dir: str, commit: str, head: str, parent: str) -> bool
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { TreeFault } {
+    let ran = tree_call(dir, ["-c", "apply.whitespace=nowarn", "stash", "apply", "--quiet", "--index", commit.clone()], tree_identity_env())
+    if ran.code == 0 {
+        tree_stage_again(config, dir, head, parent)?
+        return true
+    }
+    if !tree_line(dir, ["ls-files", "--unmerged"])?.is_empty() { let _ = tree_line(dir, ["reset", "--quiet", "--hard"])? }
+    let staged = tree_changed(dir, head, parent)?
+    let lost = false
+    tree_changed(dir, commit, parent)?.for_each { path, entry => if !entry.deleted && staged.get_view(path).is_some() { lost = true } }
+    if lost { fail tree_fault("The archived changes could not be applied (${ran.message}). The archive is kept.") }
+    false
+}
+
+priv fn tree_list(value: std.json.Value, keep: (std.json.Value) -> bool) -> std.json.Value {
+    let out: Vec<str> = []
+    if value.is_array() {
+        for i in 0..value.len() {
+            let item = value.at(i) ?? continue
+            if keep(item) { out.push(item.encode()) }
+        }
+    }
+    std.json.Value.parse("[${std.text.join(out, ",")}]") ?? .Null
+}
+
+priv fn tree_title(raw: str) -> str {
+    for line in raw.split("\n") {
+        let text = line.trim()
+        if text.is_empty() { continue }
+        let units: u64 = 0
+        let end: u64 = 0
+        for c in text.chars() {
+            units += if c > 65535 { 2 } else { 1 }
+            if units > 120 { break }
+            end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        }
+        return text[0..end].clone()
+    }
+    ""
+}
+
+priv fn tree_archive_id(body: std.json.Value) -> str fails { TreeFault } {
+    let id = field_text(body, "id").trim()
+    let bad = id.is_empty() || id.len() > 80
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') { bad = true }
+    }
+    if bad { fail tree_fault("Invalid worktree archive id") }
+    id
+}
+
+priv fn tree_sessions(value: std.json.Value) -> std.json.Value {
+    tree_list(value) { item => !(item.as_str() ?? "").is_empty() }
+}
+
+priv struct TreeArchive { id: str, ref: str, commit: str, head: str, branch: str, found: bool, at: std.json.Value, record: std.json.Value, modules: std.json.Value }
+
+priv fn tree_archive_json(item: TreeArchive) -> str {
+    let out = std.json.object()
+    out.push("id", .Str(item.id.clone()))
+    out.push("ref", .Str(item.ref.clone()))
+    out.push("commit", .Str(item.commit.clone()))
+    out.push("head", .Str(item.head.clone()))
+    if item.record is .Object { keys, values } { for i in 0..keys.len() { out.push(keys[i], values[i]) } }
+    out.push("branchExists", .Bool(item.found))
+    out.finish().encode()
+}
+
+priv fn tree_archive_rows(primary: str) -> Vec<TreeArchive> needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    let listed = tree_need(primary, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(parent)%00%(contents)%1e", TREE_ARCHIVES.clone()])?
+    let branches = tree_probe(primary, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).split("\n")
+    let rows: Vec<TreeArchive> = []
+    for raw in listed.split("\x1e") {
+        let chunk = if raw.starts_with("\n") { raw[1..raw.len()].clone() } else { raw.clone() }
+        let parts = chunk.split("\0")
+        if parts.len() < 4 || !parts[0].starts_with(TREE_ARCHIVES) || !parts[3].starts_with(TREE_SUBJECT) { continue }
+        let doc = std.json.Value.parse(parts[3][TREE_SUBJECT.len()..parts[3].len()].trim()) ?? continue
+        let path = field_text(doc, "path")
+        if path.is_empty() { continue }
+        let branch = field_text(doc, "branch")
+        let at = doc.get("archivedAt") ?? .Null
+        if at.as_f64().is_none() { at = std.json.Value.from_u64(0) }
+        let record = std.json.object()
+        record.push("path", .Str(path))
+        record.push("branch", .Str(branch.clone()))
+        record.push("title", .Str(field_text(doc, "title")))
+        record.push("archivedAt", at.clone())
+        record.push("sessionIds", tree_sessions(doc.get("sessionIds") ?? .Null))
+        rows.push(TreeArchive { id: parts[0][TREE_ARCHIVES.len()..parts[0].len()].clone(), ref: parts[0].clone(), commit: parts[1].clone(),
+            head: parts[2].split(" ").get_cloned(0) ?? "", found: !branch.is_empty() && branches.contains(branch), branch,
+            at, record: record.finish(), modules: doc.get("submodules") ?? .Null })
+    }
+    rows.sort_by { a, b =>
+        let (x, y) = (a.at.as_f64() ?? 0.0, b.at.as_f64() ?? 0.0)
+        if x > y { .Less } else if x < y { .Greater } else { .Equal }
+    }
+    rows
+}
+
+priv fn tree_archive_row(primary: str, body: std.json.Value) -> TreeArchive
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { TreeFault } {
+    let id = tree_archive_id(body)?
+    for row in tree_archive_rows(primary)? { if row.id == id { return row.clone() } }
+    fail TreeFault { message: "Worktree archive not found", code: "WORKTREE_ARCHIVE_NOT_FOUND", status: 404 }
+}
+
+priv fn tree_put_away(config: Access, directory: str, body: std.json.Value, now: u64) -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, http.Client } fails { TreeFault } {
+    let id = tree_archive_id(body)?
+    let raw = field_text(body, "directory")
+    if raw.trim().is_empty() { fail tree_fault("Worktree directory is required") }
+    let path = tree_target(raw)
+    let place = tree_place(config, directory)?
+    let real = tree_real(path)
+    if real == tree_real(place.primary) { fail tree_fault("Cannot archive the primary workspace") }
+    let .Some(row) = tree_find(place.primary, real)? else { fail tree_fault("Not a worktree of this repository") }
+    let (setup, hydrating) = tree_setup(place.journal, real)
+    if setup == "failed" && !hydrating { fail tree_fault("The worktree did not finish setting up, so it cannot be archived. Delete it instead.") }
+    let title = if row.branch.is_empty() { "" } else { tree_title(tree_probe(place.primary, ["config", "--get", "branch.${row.branch}.description"])) }
+    if title.is_empty() { title = tree_title(field_text(body, "title")) }
+    let record = std.json.object()
+    record.push("path", .Str(path.clone()))
+    record.push("branch", .Str(row.branch.clone()))
+    record.push("title", .Str(title))
+    record.push("archivedAt", std.json.Value.from_u64(now))
+    record.push("sessionIds", tree_sessions(body.get("sessionIds") ?? .Null))
+    let data = record.finish()
+    let ref = "$TREE_ARCHIVES$id"
+    let commit = ""
+    let head = row.head.clone()
+    let tree = ""
+    if row.prunable && !tree_there(path) {
+        tree = tree_line(place.primary, ["rev-parse", "$head^{tree}"])?
+        commit = tree_commit_state(place.primary, TreeState { head: head.clone(), tree: tree.clone() }, "$TREE_SUBJECT\n\n${data.encode()}")?
+        let _ = tree_line(place.primary, ["update-ref", ref.clone(), commit.clone(), ""])?
+    } else {
+        let store = tree_module_store(place.primary, id)?
+        if !repo_missing(store) { fail tree_fault("This archive id is already used") }
+        let state = tree_read_state(config, path)?
+        let modules = tree_collect_modules(config, path, state.tree, "")?
+        head = state.head.clone()
+        tree = state.tree.clone()
+        let written: Result<str, TreeFault> = try {
+            if !modules.is_empty() { tree_copy_modules(path, store, modules)? }
+            let message = data.encode()
+            if !modules.is_empty() { message = "${message[0..message.len() - 1]},\"submodules\":${std.json.encode(modules)}}" }
+            let made = tree_commit_state(path, state, "$TREE_SUBJECT\n\n$message")?
+            let _ = tree_line(path, ["update-ref", ref.clone(), made.clone(), ""])?
+            made
+        }
+        match written {
+            .Ok(made) => commit = made,
+            .Err(fault) => {
+                let _ = try std.sys.Fs.remove_tree(store)
+                fail fault
+            },
+        }
+    }
+    let gone: Result<(), TreeFault> = try { tree_take_out(config, directory, TreeRemoval { path: path.clone() })? }
+    if gone is .Err(fault) {
+        let again: Option<TreeState> = try tree_read_state(config, path)
+        let listed = tree_find(place.primary, real) ?? .None
+        if tree_there(path) && listed.is_some() && again is .Some(state) && state.tree == tree {
+            let _ = tree_call(place.primary, ["update-ref", "-d", ref.clone(), commit.clone()])
+            if (try tree_module_store(place.primary, id)) is .Ok(store) { let _ = try std.sys.Fs.remove_tree(store) }
+            fail fault.clone()
+        }
+        fail tree_fault("The worktree is archived, but its folder $path could not be deleted completely: ${fault.message}", "WORKTREE_ARCHIVE_PARTIAL")
+    }
+    tree_archive_json(TreeArchive { id, ref, commit, head, found: !row.branch.is_empty(), branch: row.branch.clone(), at: .Null, record: data, modules: .Null })
+}
+
+// True when the changes met the branch and left conflicts to settle.
+priv fn tree_apply_archive(config: Access, dir: str, journal: str, item: TreeArchive) -> bool
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { TreeFault } {
+    if tree_setup(journal, tree_real(dir)).0 == "failed" {
+        fail tree_fault("The worktree did not finish setting up, so its archived changes were not applied. The archive is kept.")
+    }
+    let trees = tree_line(dir, ["rev-parse", "${item.commit}^{tree}", "${item.head}^{tree}", "${item.commit}^@"])?.split("\n")
+    let parent = trees.get_cloned(3) ?? ""
+    if !parent.is_empty() && tree_apply_staged(config, dir, item.commit, item.head, parent)? { return false }
+    if trees[0] == trees[1] { return false }
+    let args: Vec<str> = ["cherry-pick", "--no-commit"]
+    if !parent.is_empty() { args.push("-m"); args.push("1") }
+    args.push(item.commit.clone())
+    let ran = tree_call(dir, args, tree_identity_env())
+    if ran.code == 0 {
+        let _ = tree_line(dir, ["reset", "--quiet"])?
+        if !parent.is_empty() { tree_stage_again(config, dir, item.head, parent)? }
+        return false
+    }
+    if tree_probe(dir, ["ls-files", "--unmerged"]).is_empty() {
+        fail tree_fault("The archived changes could not be applied (${ran.message}). The archive is kept.")
+    }
+    true
+}
+
+priv fn tree_bring_back(config: Access, directory: str, body: std.json.Value) -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native } fails { TreeFault } {
+    let done: Result<(TreePlace, TreeArchive, bool), TreeFault> = try {
+        let place = tree_place(config, directory)?
+        let item = tree_archive_row(place.primary, body)?
+        let conflicts = tree_apply_archive(config, directory, place.journal, item)?
+        tree_restore_modules(config, directory, place.primary, item)?
+        (place, item, conflicts)
+    }
+    match done {
+        .Err(fault) => {
+            if fault.status == 404 { fail fault }
+            fail TreeFault { message: fault.message.clone(), code: "WORKTREE_ARCHIVE_NOT_APPLIED", status: 409 }
+        },
+        .Ok((place, item, conflicts)) => {
+            let _ = tree_call(place.primary, ["update-ref", "-d", item.ref.clone(), item.commit.clone()])
+            let _ = try std.sys.Fs.remove_tree(tree_module_store(place.primary, item.id)?)
+            "{\"id\":${std.json.encode(item.id)},\"conflicts\":$conflicts}"
+        },
+    }
+}
+
+priv fn tree_throw_away(config: Access, directory: str, body: std.json.Value) -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native } fails { TreeFault } {
+    let place = tree_place(config, directory)?
+    let item = tree_archive_row(place.primary, body)?
+    let _ = tree_line(place.primary, ["update-ref", "-d", item.ref.clone(), item.commit.clone()])?
+    let _ = try std.sys.Fs.remove_tree(tree_module_store(place.primary, item.id)?)
+    let deleted = false
+    if (body.get("deleteBranch") ?? .Null) == .Bool(true) && item.found {
+        let used = false
+        for row in tree_rows(place.primary)? { if row.branch == item.branch { used = true } }
+        if !used { deleted = tree_call(place.primary, ["branch", "-D", item.branch.clone()]).code == 0 }
+    }
+    "{\"id\":${std.json.encode(item.id)},\"branchDeleted\":$deleted}"
+}
+
+priv fn tree_only_teardown(config: Access, directory: str, raw: str, command: str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } fails { TreeFault } {
+    if raw.trim().is_empty() { fail tree_fault("Worktree directory is required") }
+    let real = tree_real(tree_target(raw))
+    let place = tree_place(config, directory)?
+    if real == tree_real(place.primary) { fail tree_fault("Cannot tear down the primary workspace") }
+    if tree_find(place.primary, real)? is .Some(row) { tree_teardown(config, place, row.path, command)? }
+}
+
+// A checkout still being set up holds this lock until its files are there.
+priv fn tree_settled(directory: str) -> Option<std.os.Fd> needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let common = tree_probe(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if common.is_empty() { return .None }
+    let dir = std.os.DirFd.open_dir(common) ?? return .None
+    defer dir.close_quiet()
+    let fd = ocdirlock.lock_target(dir) ?? return .None
+    let deadline = std.sys.Clock.now() + 600000000000
+    while (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
+        if std.sys.Clock.now() >= deadline { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+    .Some(move fd)
+}
+
+priv fn worktree_git(id: u32, raw: str, body: std.json.Value, config: Access) -> http.Response
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, http.Client } {
+    if raw.trim().is_empty() { return problem(400, "directory parameter is required") }
+    let named = field_text(body, "directory")
+    if (id == 280 || id >= 284) && named.is_empty() { return problem(400, "worktree directory is required") }
+    let directory = tree_target(raw)
+    let lock: Option<std.os.Fd> = if id == 278 || id == 281 { .None } else { tree_settled(directory) }
+    defer { if move lock is .Some(fd) { ocdirlock.release(move fd) } }
+    let result: Result<str, TreeFault> = try {
+        match id {
+            278 => {
+                let work = tree_module_work(directory)?
+                "{\"uncommitted\":${std.json.encode(work.uncommitted)},\"unpushed\":${std.json.encode(work.unpushed)}}"
+            },
+            280 => tree_put_away(config, directory, body, tree_network_now())?,
+            281 => {
+                let rows: Vec<str> = []
+                for row in tree_archive_rows(tree_place(config, directory)?.primary)? { rows.push(tree_archive_json(row)) }
+                "{\"archives\":[${std.text.join(rows, ",")}]}"
+            },
+            282 => tree_bring_back(config, directory, body)?,
+            283 => tree_throw_away(config, directory, body)?,
+            284 => {
+                tree_only_teardown(config, directory, named, field_text(body, "teardownCommand"))?
+                r#"{"success":true}"#
+            },
+            _ => {
+                tree_take_out(config, directory, TreeRemoval { path: named.clone(), keep: !((body.get("discardChanges") ?? .Null) == .Bool(true)), listed: id == 286,
+                    branch: (body.get("deleteLocalBranch") ?? .Null) == .Bool(true), teardown: field_text(body, "teardownCommand") })?
+                r#"{"success":true}"#
+            },
+        }
+    }
+    match result {
+        .Ok(text) => json(200, text),
+        .Err(fault) => {
+            let extra = if fault.code.is_empty() { "" } else { ",\"code\":${std.json.encode(fault.code)}" }
+            let status = if fault.code == "WORKTREE_ARCHIVE_SUBMODULE" { 409 } else { fault.status }
+            json(status, "{\"error\":${std.json.encode(fault.message)}$extra}")
+        },
+    }
+}
