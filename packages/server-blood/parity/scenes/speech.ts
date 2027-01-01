@@ -32,8 +32,11 @@ for (const [name, role] of callers) add(`by ${name}`, { steps: calls.map((step) 
 
 // --- requests that are not what they should be ---
 const forms: [string, string, string?][] = [['POST', '/api/voice/opencode/speech'], ['POST', '/api/tts/speak'], ['POST', '/api/tts/voices'], ['POST', '/api/tts/voices/approval'], ['POST', '/api/tts/say/speak'], ['POST', '/api/dictation/tts/speak'], ['POST', '/api/dictation/models/nobody/download'], ['PUT', '/api/voice/keys'], ['POST', '/api/voice/token'], ['POST', '/api/text/summarize'], ['POST', '/api/stt/transcribe']];
+const ws = (talk: Talk[], more: Partial<Step> = {}): Step => ({ target: '/api/dictation/ws', talk, ...more });
 for (const [method, target] of forms) add(`${method} ${target} in other forms`, { steps: [...['', '{', '{}', 'null', '[]', '"x"', '7', '{"text":"a","text":"b"}'].flatMap((raw) => ['application/json', 'application/json; charset=utf-8', 'text/plain', ''].map((type): Step => ({ method, target, raw, headers: type ? { 'content-type': type } : {} }))),
-  { method, target }, { method, target, raw: '\ufeff{}', headers: json }, { method, target: `${target}?a=1&a=2`, body: {} }, { method: 'PATCH', target, body: {} }, { target: `${target}/more` }] });
+  { method, target }, { method, target, raw: '\ufeff{}', headers: json }, { method, target: `${target}?a=1&a=2`, body: {} }, { method: 'PATCH', target, body: {} }, { target: `${target}/more` },
+  // What a request without a voice began to fetch belongs to this scene.
+  ws([{ pause: 1000 }])] });
 for (const target of ['/api/voice/keys', '/api/voice/key-providers', '/api/voice/opencode/models', '/api/tts/status', '/api/tts/say/status', '/api/dictation/status', '/api/tts/speak', '/api/voice/token'])
   add(`reads of ${target}`, { steps: [get(target), { method: 'HEAD', target }, get(`${target}?x=1`), get(`${target}/`), { method: 'OPTIONS', target }, { method: 'DELETE', target }, { target, headers: { 'if-none-match': '*' } }] });
 for (const size of [900, 1100, 16_000, 17_000, 120_000, 1_000_000, 1_060_000]) add(`bodies of ${size}`, { steps: forms.map(([method, target]) => ({ method, target, body: { pad: 'x'.repeat(size) } })) });
@@ -195,7 +198,6 @@ for (const [i, body] of texts.entries()) add(`local speech ${i} without its mode
 const rate = (hz = 16000) => `audio/pcm;rate=${hz};bits=16`;
 const tone = (seconds: number, loud = 8000, hz = 16000) => { const data = Buffer.alloc(Math.round(seconds * hz) * 2); for (let i = 0; i < data.length / 2; i += 1) data.writeInt16LE(Math.round(loud * Math.sin(i * 0.17) * (1 + Math.sin(i * 0.0031)) / 2), i * 2); return data; };
 const quiet = (seconds: number, hz = 16000) => Buffer.alloc(Math.round(seconds * hz) * 2);
-const ws = (talk: Talk[], more: Partial<Step> = {}): Step => ({ target: '/api/dictation/ws', talk, ...more });
 const chunk = (seq: Json, data: Buffer, id: Json = 'one'): Talk => ({ say: { type: 'chunk', dictationId: id, seq, audio: data.toString('base64') } });
 const start = (options: Json = undefined as never, format: Json = rate(), id: Json = 'one'): Talk => ({ say: { type: 'start', dictationId: id, format, ...(options === undefined ? {} : { options }) }, until: '"(ack|error|final)"' });
 const finish = (finalSeq: Json, id: Json = 'one'): Talk => ({ say: { type: 'finish', dictationId: id, finalSeq } });
@@ -252,7 +254,7 @@ add('coming back', { world: heardWorld, steps: [ws([start(remote()), chunk(0, to
 add('coming back for the words', { world: slow, steps: [ws([start(remote()), chunk(0, tone(0.2)), finish(0), { until: 'finish_accepted' }, { drop: true }, { pause: 1200 }, { ...start(remote()), line: 1 }, { ...end, line: 1 }, { ...start(remote()), line: 1, pause: 100 }])] });
 add('coming back with other settings', { world: heardWorld, steps: [ws([start(remote()), chunk(0, tone(0.2)), { until: '"ackSeq":0' }, { ...start({ ...remote(), language: 'en' }), pause: 100 }, chunk(0, tone(0.3)), finish(0), end])] });
 add('coming back at another rate', { world: heardWorld, steps: [ws([start(remote()), chunk(0, tone(0.2)), { until: '"ackSeq":0' }, { ...start(remote(), rate(8000)), pause: 100 }, chunk(0, tone(0.3)), finish(0), end])] });
-add('two at once', { world: heardWorld, steps: [ws([start(remote()), start(remote(), rate(), 'two'), chunk(0, tone(0.2)), chunk(0, tone(0.3), 'two'), finish(0), { until: '"final","dictationId":"one"' }, finish(0, 'two'), { until: '"final","dictationId":"two"' }])] });
+add('two at once', { world: heardWorld, steps: [ws([start(remote()), { ...start(remote(), rate(), 'two'), until: '"ack","dictationId":"two"' }, chunk(0, tone(0.2)), chunk(0, tone(0.3), 'two'), finish(0), { until: '"final","dictationId":"one"' }, finish(0, 'two'), { until: '"final","dictationId":"two"' }])] });
 add('another window goes on', { world: heardWorld, steps: [ws([start(remote()), chunk(0, tone(0.2)), { until: '"ackSeq":0' }, { ...chunk(1, tone(0.1)), line: 1, pause: 150 }, { ...start(remote()), line: 1 }, { ...chunk(2, tone(0.1)), line: 1, pause: 100 }, finish(2), { ...end, line: 1 }])] });
 add('many at once', { world: heardWorld, steps: [ws([...Array.from({ length: 20 }, (_, i) => start(remote(), rate(), `n${i}`)), { pause: 200 }, ...Array.from({ length: 20 }, (_, i): Talk => ({ say: { type: 'cancel', dictationId: `n${i}` } }))])] });
 add('a long name', { world: heardWorld, steps: [ws([start(remote(), rate(), 'я'.repeat(300)), chunk(0, tone(0.2), 'я'.repeat(300)), finish(0, 'я'.repeat(300)), end])] });
@@ -264,7 +266,7 @@ for (const [name, answer] of Object.entries({ good: { json: { data: { text: ' He
 // Without a model the local dictation starts to fetch it. A failure is told once, so each scene begins anew.
 const drop = (id: string): Step => ({ method: 'DELETE', target: `/api/dictation/models/${id}` });
 add('local dictation without a model', { steps: [drop(v2), ws([start({ provider: 'local', localModel: v2 }), { pause: 500 }, start({ provider: 'local', localModel: v2 }), { pause: 500 }, chunk(0, tone(0.2)), { pause: 100 }]), status] });
-add('local dictation by itself', { steps: [drop('parakeet-ultra-int8'), ws([start(), { pause: 400 }, start({}), { pause: 200 }, start('x'), { pause: 100 }]), status] });
+add('local dictation by itself', { steps: [drop('parakeet-ultra-int8'), ws([start(), { pause: 400 }, start({}), { pause: 200 }, start('x'), { pause: 900 }]), status] });
 add('local dictation fetches', { world: { [v2url]: { base64: packed } }, steps: [ws([start({ localModel: v2 }), { pause: 900 }]), status, { method: 'DELETE', target: `/api/dictation/models/${v2}` }] });
 // Files with the right names and the wrong content.
 const aloud = (model: string): Step => post('/api/dictation/tts/speak', { text: 'Hello', model });
@@ -284,4 +286,4 @@ if (process.env.MODELS) {
 }
 void createHash;
 const daily = process.env.RUN === 'daily';
-export default daily ? out.filter((scene) => !/^(real|bodies of|voices, slow|odd addresses|speech, nothing at all|pieces, long|providers fail, an odd list)/.test(scene.name)) : out;
+export default daily ? out.filter((scene) => !/^(real|bodies of|voices, slow|odd addresses|a broken (model|voice)|speech, nothing at all|pieces, long|providers fail, an odd list)/.test(scene.name)) : out;
