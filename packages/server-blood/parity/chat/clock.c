@@ -1,6 +1,6 @@
-// Moves only the wall clock of the server a scene starts, by the milliseconds
-// in CLOCK_FILE. Timers keep their real pace, so nothing waits on a clock the
-// kernel does not know. Scenes use it for waits of hours.
+// The wall clock of one server under test, moved by the signed milliseconds in
+// the eight-byte file $PARITY_CLOCK. Timers keep the real monotonic clock, as
+// they do on a computer that wakes up or changes its time.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -11,23 +11,27 @@
 #include <time.h>
 #include <unistd.h>
 
-static const int64_t *ahead;
+static volatile int64_t *shift;
 static int (*real_clock)(clockid_t, struct timespec *);
 
 __attribute__((constructor)) static void open_clock(void) {
     real_clock = dlsym(RTLD_NEXT, "clock_gettime");
-    const char *path = getenv("CLOCK_FILE");
+    const char *path = getenv("PARITY_CLOCK");
     int fd = path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
     if (fd < 0) return;
     void *page = mmap(NULL, 8, PROT_READ, MAP_SHARED, fd, 0);
-    if (page != MAP_FAILED) ahead = page;
+    if (page != MAP_FAILED) shift = page;
     close(fd);
 }
 
 int clock_gettime(clockid_t id, struct timespec *out) {
     if (!real_clock) real_clock = dlsym(RTLD_NEXT, "clock_gettime");
     int result = real_clock(id, out);
-    if (!result && ahead && (id == CLOCK_REALTIME || id == CLOCK_REALTIME_COARSE)) out->tv_sec += *ahead / 1000;
+    if (!result && shift && (id == CLOCK_REALTIME || id == CLOCK_REALTIME_COARSE)) {
+        int64_t ns = out->tv_nsec + (*shift % 1000) * 1000000;
+        out->tv_sec += *shift / 1000 + (ns >= 1000000000) - (ns < 0);
+        out->tv_nsec = ns < 0 ? ns + 1000000000 : ns % 1000000000;
+    }
     return result;
 }
 

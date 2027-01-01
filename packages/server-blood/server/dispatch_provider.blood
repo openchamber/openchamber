@@ -88,7 +88,7 @@ priv fn dispatch_silence(config: Access, mut owner: ResultOwner, entry: ocdispat
         p.continuation = field_text(probe,"continuation")
         if !dispatch_checkpoint(config,mut owner,entry,p) { return false }
     }
-    if dispatch_allowed(config) { let _ = execute(config,"/api/session/$id/interrupt",.Some("{}")) }
+    if dispatch_allowed(config) { let _ = execute_bare(config,"/api/session/$id/interrupt") }
     true
 }
 

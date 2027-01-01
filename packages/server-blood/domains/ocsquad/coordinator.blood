@@ -308,7 +308,7 @@ priv fn manager_prompt(p: std.json.Value, t: std.json.Value, now: u64 = 0, resum
         if !proposed.is_empty() { put(mut row,"proposedTasks",proposed) }
         if text(member,"state") == "done" && !has(member,"closed") && ("fail partial".split(" ").contains(text(member,"outcome")) ||
             get(member,"findings").len() > 0 || !proposed.is_empty()) { negative = true }
-        rows.push(move row)
+        rows.push(pick(row,"key title state attempt verdict question brief authority acceptance dependsOn summary evidence findings artifacts proposedTasks leftRunning closed extraCorrections accepted leadAcceptance verifies reason stalled escalated retries maxRework help"))
     }
     if all_parked(p) {
         lines.push("Every member of this squad is parked and nothing is running or queued. Each says what it needs:\n${parked_lines(p,now)}\nGive them that with squad.message, re-plan, or conclude.")

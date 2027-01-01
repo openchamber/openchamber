@@ -25,10 +25,10 @@ priv fn ext_call_bearer(req: http.Request) -> str {
 
 priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange needs { occrypt.Crypto, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(http.Method.Post, "/service/call", EXT_CALL, ext_plan(EXT_CALL_MAX + 65536))?
-        b.add(http.Method.Post, "/notifications/outbound", EXT_OUTBOUND, ext_plan(EXT_CALL_MAX + 65536))?
-        b.add(http.Method.Post, "/source-control/outbound", FORGE_OUTBOUND, ext_plan(EXT_CALL_MAX + 65536))?
-        b.add(http.Method.Post, "/tracker/outbound", TRACKER_OUTBOUND, ext_plan(EXT_CALL_MAX + 65536))?
+        b.add(http.Method.Post, "/service/call", 1, ext_plan(EXT_CALL_MAX + 65536))?
+        b.add(http.Method.Post, "/notifications/outbound", 2, ext_plan(EXT_CALL_MAX + 65536))?
+        b.add(http.Method.Post, "/source-control/outbound", 3, ext_plan(EXT_CALL_MAX + 65536))?
+        b.add(http.Method.Post, "/tracker/outbound", 4, ext_plan(EXT_CALL_MAX + 65536))?
     }
     fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         if req.header("origin").is_some() { return .Reply(ext_call_text(403, ext_call_error(403, "BAD_ORIGIN", "Browsers cannot call this listener"))) }

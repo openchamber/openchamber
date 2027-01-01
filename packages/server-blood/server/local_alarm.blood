@@ -13,11 +13,11 @@ priv fn alarm_squads(config:Access,owner:str,reads:ocwait.AlarmReads) -> Option<
         let found = slots[0].access(.Squad,.Existing) { conn =>
             try conn.all("""
                 SELECT p.id,p.body FROM pools p
-                WHERE p.owner=? AND p.body->>'directory'=? AND
+                WHERE p.owner=? AND
                   (p.id IN (SELECT value FROM json_each(?)) OR
                    (?='yes' AND EXISTS (SELECT 1 FROM json_each(p.body,'$.tasks') t WHERE t.value->>'state'='running')))
                 ORDER BY p.rowid
-                """,[.Text(owner.clone()),.Text(config.root.clone()),.Text(std.json.encode(reads.pools)),
+                """,[.Text(owner.clone()),.Text(std.json.encode(reads.pools)),
                     .Text(if reads.workers { "yes" } else { "no" })])
         } ?? return .None
         let members:Vec<ocwait.AlarmMember> = []
@@ -91,7 +91,7 @@ priv fn alarm_team(config:Access,owner:str) -> Option<Vec<ocwait.AlarmMember>>
         let id = field_text(row,"id")
         let envelope = std.json.object()
         envelope.push("data",row.clone())
-        let session = dispatch_row(config,id,envelope.finish()) ?? return
+        let session = dispatch_read(config,id,envelope.finish()) ?? return
         if session.archived || session.parent != owner { return }
         let time = queue_value(row,"time")
         let report = session.report
