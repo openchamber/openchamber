@@ -29,6 +29,8 @@ type acctHostFacts struct {
 	RelayURL  string      `json:"relayUrl"`
 	ServerID  string      `json:"serverId"`
 	RelayKey  *machineJWK `json:"relayKey"`
+	// Sessions working now. Kinds that upload when idle wait for none.
+	Active int `json:"active"`
 }
 
 type acctLease struct {

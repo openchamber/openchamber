@@ -11,8 +11,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 )
@@ -30,10 +32,12 @@ type acctRuntime struct {
 	dir string
 	// Where package-manager.ts keeps the install id.
 	configDir string
-	api       string
-	device    acctDeviceInfo
-	blocked   bool
-	stopped   bool
+	// The OpenCode configuration and the home of this person.
+	code, home string
+	api        string
+	device     acctDeviceInfo
+	blocked    bool
+	stopped    bool
 
 	flow      *acctFlow
 	startSeq  int
@@ -52,7 +56,9 @@ type acctRuntime struct {
 			at    float64
 		}
 	}
-	host acctHostFacts
+	host     acctHostFacts
+	hosted   bool
+	openCode atomic.Pointer[acctOpenCode]
 
 	entries  []*acctEntry
 	roots    map[string]acctRoot
@@ -407,3 +413,13 @@ func acctOrigin(text string) string {
 	}
 	return strings.ToLower(u.Scheme) + "://" + host
 }
+
+func acctUnmarshal(raw []byte, out any) bool { return json.Unmarshal(raw, out) == nil }
+
+// The order JavaScript sorts strings in: by UTF-16 units.
+func acctBefore(a, b string) bool {
+	return slices.Compare(utf16.Encode([]rune(a)), utf16.Encode([]rune(b))) < 0
+}
+
+// Where OpenCode answers now, for the kinds that keep their data in it.
+type acctOpenCode struct{ url, auth string }
