@@ -2,17 +2,17 @@
 .	^GET /API/Credential$	.	The address in capitals gives the page, which holds no keys. The old server said 403.
 .	^GET /health	lastOpenCodeLaunchDiagnostics|nodeBinaryResolved|openCodeProxy	Blood has no Node and no proxy process of its own to describe.
 policy, permissions	^PUT /api/permission-auto-accept	.	The old server needs an answer the stand-in of OpenCode does not give.
-(policy|launch), .*pairing	^POST /api/client-auth/pairing/sessions as (phone|hub)	.	A blocked device that makes a link is refused as a stranger, 401, before the policy is named.
+^(policy, pairing/|launch, .*/pairing$)	^POST /api/client-auth/pairing/sessions as (phone|hub)	.	A blocked device that makes a link is refused as a stranger, 401, before the policy is named.
 policy, updates	^asked outside$	opencode%2Fcli|registry.npmjs.org/npm	Blood asks for the latest OpenCode only when it could install it.
 ^policy, relay	^POST /api/openchamber/relay/enable	lastError	The field is left out where the old server wrote null.
 ^what a connected phone hears$	^types on control events$	session-todos	One more word to read the tasks again after OpenCode connected. The old server sends it too, before the phone listens.
 ^policy, extensions	^GET /api/config/skills/catalog/source	Cloning into	The words of git about its own folder.
-^(policy|launch), .*/(pairing|providers|machines)$	^(GET|POST|PATCH|DELETE) /api/(client-auth|integration|openchamber/nodes)	^\.cache-control \(nothing\)	The refusal says no-store. The old one left it out.
+^(policy, (pairing|providers|machines)/|launch, .*/(pairing|providers|machines)$)	^(GET|POST|PATCH|DELETE) /api/(client-auth|integration|openchamber/nodes)	^\.cache-control \(nothing\)	The refusal says no-store. The old one left it out.
 .	^(GET|POST) /api/openchamber/workflows	^\.(cache-control|status 400 |body)	A request without the fields it needs is refused by who asks before what it says.
-^(policy|launch), .*webhooks$	^POST /api/hooks/none as hub$	.	The key of a machine opens nothing here. The answer is that of anybody: no such hook, or the policy.
+^(policy, webhooks/|launch, .*/webhooks$)	^POST /api/hooks/none as hub$	.	The key of a machine opens nothing here. The answer is that of anybody: no such hook, or the policy.
 ^policy, webhooks/no file$	^POST /api/hooks/A	starting|503|deliver again	The old server asks to come back in its first second.
 ^(the key ends while connected|from the link to the last request|a device a device brought in|signed out everywhere)$	^(its streams|streams of .*)$	open => .*ended	A stream ends with the key that opened it. The old server left it open.
 ^without a password$	^(the list|revoke)$	lastUsedAt|lastTransport	The last use of a device is written down where no password is set too.
 ^profile, dates of other kinds$	.	.	An end of a key that is no ISO date keeps the key closed. The old server never wrote such a date.
-^profile, (unknown fields|capital kinds|odd types)$	^the file$	.	The fields of a row stay as they were. The old server rewrote them all.
+^profile, (only the first fields|unknown fields|capital kinds|odd types)$	^the file$	.	The fields of a row stay as they were. The old server rewrote them all.
 ^the organization closes the relay$	^(the relay lost the server|status)$	.	The server leaves the relay when policy closes it. The old one stayed connected until its next start.

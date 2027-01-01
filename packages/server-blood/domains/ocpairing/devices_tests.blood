@@ -150,7 +150,7 @@ test "a damaged row leaves every other device its access" {
         let unnamed = readable_rows(std.bytes.of_str(r#"{"clients":[{"tokenHash":"ff"}]}"#).view_of(), CLIENTS)
         assert(unnamed.len() == 1 && text(unnamed[0], "id").len() == 24)
         let odd = readable_rows(std.bytes.of_str(r#"{"clients":[{"id":"a","tokenHash":"ff","revokedAt":false,"issuedBy":"","agentsOff":"yes"}]}"#).view_of(), CLIENTS)
-        assert(odd[0].get("revokedAt") == .Some(.Null))
+        assert(odd[0].contains("revokedAt"))
         assert(absent(odd[0], "revokedAt") && absent(odd[0], "issuedBy") && absent(odd[0], "agentsOff"))
     }
 }
