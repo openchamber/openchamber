@@ -51,16 +51,17 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
   # Logins out of the launch environment need a start of their own for each set of variables.
   kinds=(plain)
   [[ $group != quota ]] || kinds+=(folder token files)
-  [[ $group != scm ]] || { kinds+=(watch); [[ ${PARITY_PART:-} != watch ]] || kinds=(watch); [[ ${PARITY_PART:-} != */* ]] || kinds=(plain); }
+  [[ $group != scm ]] || { kinds+=(watch start); [[ ${PARITY_PART:-} != watch ]] || kinds=(watch start); [[ ${PARITY_PART:-} != */* ]] || kinds=(plain); }
   for kind in "${kinds[@]}"; do
     play=$scenes cases=cases/$group.jsonl more=()
     if [[ $kind == watch ]]; then play=scm-watch-daily cases=cases/scm-watch.jsonl more=(--managed)
+    elif [[ $kind == start ]]; then play=scm-start cases=cases/scm-start.jsonl more=(--managed --seed=scenes/scm-start.ts)
     elif [[ $kind != plain ]]; then play=keys cases=cases/$group-$kind.jsonl; mapfile -t more < <(bun scenes/keys.ts "$kind"); fi
     rm -f "$out/state.json"
     bun stand.ts "$out/state.json" "$place" --world "${own[@]}" "${more[@]}" "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
     for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
     # OpenCode itself starts after the server does.
-    [[ $group != speech && $kind != watch ]] || sleep 15
+    [[ $group != speech && $kind != watch && $kind != start ]] || sleep 15
     KEYS=$kind bun scenes.ts "$play" "$mode" "$cases" "$out/state.json" > "$out/one" || rc=$?
     # A pattern may leave nothing for this share.
     [[ -z ${PARITY_PART:-} || $rc != 2 ]] || rc=0

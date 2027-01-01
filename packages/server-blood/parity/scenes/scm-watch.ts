@@ -30,6 +30,11 @@ for (const [name, next] of Object.entries<Record<string, Json>>({ merged: { stat
   'a comment': { comments: { totalCount: 5 } }, 'a review': { reviews: { totalCount: 4 } }, 'a conflict': { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' }, 'falls behind': { mergeStateStatus: 'BEHIND' } }))
   // A pull request with running checks is read again after 30 seconds.
   add(name, [{}, next], (id) => [watch(id, {}, 34_000), list]);
+add('already merged', [{ state: 'MERGED' }], (id) => [watch(id, {}, 0), list]);
+add('bad addresses', [{}], (id) => [watch(id, { url: 'nonsense' }, 0), watch(id, { url: 'https://github.com/acme/widget/issues/3' }, 0), control(id, 'wait.start', { source: 'pr', args: {} }), control(id, 'wait.start', { source: 'pr', args: { url: at(3), more: 1 } }), control('', 'wait.start', { source: 'pr', args: { url: at(3) } }), control(id, 'wait.stop', { waitId: 'x' }), control(id, 'pr.watch', { url: at(3) })]);
+add('signed out', [{}], (id) => [watch(id, {}, 0), list], { out: true });
+add('the service is silent', [], (id) => [watch(id, {}, 500), list], { world: { 'POST https://api.github.com/graphql': { status: 502, text: 'no' } } });
+add('no such pull request', [], (id) => [watch(id, {}, 0), list], { world: graphql({ 'a0:': { data: { a0: { pullRequest: null } } }, 'a0 ': { data: { a0: { pullRequest: null } } } }) });
 const left = (id: string, reason: Json = 'FAILED_CHECKS', createdAt = '2099-01-01T00:00:00Z') => ({ gone: { id, createdAt, reason } });
 add('left the queue', [{ isInMergeQueue: true }, left('R_1')], (id) => [watch(id, {}, 34_000), list]);
 add('left the queue before', [left('R_2', null, '2020-01-01T00:00:00Z'), left('R_2', null, '2020-01-01T00:00:00Z')], (id) => [watch(id, {}, 34_000), list]);
@@ -47,9 +52,4 @@ for (const [name, next] of Object.entries<Record<string, Json>>({ 'nothing happe
 add('GitLab, already merged', [], (id) => [labWatch(id, 0), list], { world: labWorld, files: { ...repository({ origin: url('gitlab') }), ...signedIn([['gitlab', account('gitlab', n + 1)]]) } });
 out[out.length - 1]!.world = { ...out[out.length - 1]!.world, [`GET ${labApi}/projects/acme%2Fwidget/merge_requests/${n}`]: { json: request({ state: 'merged' }) } };
 add('GitLab, signed out', [], (id) => [labWatch(id, 0), list], { out: true });
-add('already merged', [{ state: 'MERGED' }], (id) => [watch(id, {}, 0), list]);
-add('bad addresses', [{}], (id) => [watch(id, { url: 'nonsense' }, 0), watch(id, { url: 'https://github.com/acme/widget/issues/3' }, 0), control(id, 'wait.start', { source: 'pr', args: {} }), control(id, 'wait.start', { source: 'pr', args: { url: at(3), more: 1 } }), control('', 'wait.start', { source: 'pr', args: { url: at(3) } }), control(id, 'wait.stop', { waitId: 'x' }), control(id, 'pr.watch', { url: at(3) })]);
-add('signed out', [{}], (id) => [watch(id, {}, 0), list], { out: true });
-add('the service is silent', [], (id) => [watch(id, {}, 500), list], { world: { 'POST https://api.github.com/graphql': { status: 502, text: 'no' } } });
-add('no such pull request', [], (id) => [watch(id, {}, 0), list], { world: graphql({ 'a0:': { data: { a0: { pullRequest: null } } }, 'a0 ': { data: { a0: { pullRequest: null } } } }) });
 export default out;

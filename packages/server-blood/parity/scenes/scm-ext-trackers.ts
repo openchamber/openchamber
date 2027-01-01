@@ -58,11 +58,11 @@ add('comments of a chat', [login(), send('POST', `${T}/session-status`, { kind: 
   const run = process.env.RUN ?? (Math.floor(Date.now() / 1000) % 1e7).toString(36), location = { directory: '/p/project' };
   const post = (kind: string, sessionId: string) => send('POST', `${T}/session-status`, { kind, sessionId, identifier: 'ACME-5', sessionOrigin: 'https://chat.example.com' });
   let n = 0;
-  const ends = (name: string, events: [string, Record<string, Json>][], more: { off?: boolean; other?: boolean; world?: World } = {}) => {
+  const ends = (name: string, events: [string, Record<string, Json>][], more: { off?: boolean; other?: boolean } = {}) => {
     const id = `ses_${run}k${n += 1}`, other = `ses_${run}k${n += 1}`;
     add(`a chat ${name}`, [login(), send('PUT', `${T}/preferences`, { sessionComments: true }), post('started', id), ...(more.off ? [send('PUT', `${T}/preferences`, { sessionComments: false })] : []),
       ...events.map(([type, data], i): Step => ({ target: '', events: [{ id: `evt_${id}_${i}`, type, created: Date.now(), location, data: { sessionID: more.other ? other : id, ...data } }], settle: 1500 })),
-      { ...get(`${T}/preferences`), ...(more.world ? { world: more.world } : {}) }], guest(), { mine: id });
+      get(`${T}/preferences`), { target: '', events: [id, other].map((one) => ({ id: `evt_${one}_gone`, type: 'session.deleted', created: Date.now(), location, data: { sessionID: one } })), settle: 300 }], guest(), { mine: id });
     const row = { data: { id, title: 'Tidy the shed', agent: 'build', model: { id: 'm', providerID: 'p' }, location, time: { created: 1, updated: 2 }, cost: 0, tokens: {} } };
     out[out.length - 1]!.skip += '|^GET /api/(session|experimental|credential)';
     out[out.length - 1]!.core = { [`GET /api/session/${id}`]: { json: row }, [`GET /api/session/${other}`]: { json: { data: { ...row.data, id: other } } }, 'GET /api/session/active': { json: { data: {} } } };

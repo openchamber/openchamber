@@ -1107,11 +1107,12 @@ func ocfetch_outside_cancel(id C.uint64_t) {
 // fetch sends a PUT, PATCH or DELETE again after 301 and 302. Go would ask with GET.
 func sameMethod(next *http.Request, seen []*http.Request, sent []byte) {
 	last, code := seen[len(seen)-1], next.Response.StatusCode
-	if code != 301 && code != 302 || last.Method == "GET" || last.Method == "HEAD" || last.Method == "POST" {
+	if last.Method == "GET" || last.Method == "HEAD" || code == 303 || last.Method == "POST" && code < 307 {
 		return
 	}
 	next.Method = last.Method
-	if last.Body == nil {
+	// Go forgets the body for good after the first hop that it turned into a GET.
+	if last.Body == nil || next.Body != nil {
 		return
 	}
 	next.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(sent)), nil }
@@ -1158,6 +1159,7 @@ func outsideFetch(life context.Context, q outsideRequest, sent []byte) (outsideR
 			return errors.New("redirect count exceeded")
 		}
 		sameMethod(next, via, sent)
+		next.Header.Del("Referer")
 		// As fetch does: another scheme, host or port gets no credentials, nor does anything after it.
 		away := !sameOrigin(next.URL, u)
 		for _, hop := range via {
