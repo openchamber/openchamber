@@ -97,9 +97,12 @@ pub fn time(at: Option<u64>) -> std.json.Value { if at is .Some(n) { .from_u64(n
 // Keeps the key with an empty value, so a later `patch` removes the field.
 pub fn set_null(mut row: std.json.Value, key: str, value: std.json.Value) {
     let out = std.json.object()
+    let found = false
     if row is .Object { keys, values } {
-        for i in 0..keys.len() { if keys[i] != key { out.push(keys[i], values[i]) } }
+        for i in 0..keys.len() {
+            if keys[i] == key { found = true; out.push(key, value) } else { out.push(keys[i], values[i]) }
+        }
     }
-    out.push(key, value)
+    if !found { out.push(key, value) }
     row = out.finish()
 }

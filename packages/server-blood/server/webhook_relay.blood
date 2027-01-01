@@ -145,6 +145,9 @@ priv fn hook_moved(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
     match try hook_register(config, queue, folder, name) { .Ok(_) => .Null, .Err(stop) => .Str(stop.message.clone()) }
 }
 
+// What GitHub answered is the answer of the route too.
+priv fn hub_status(why: ocforge.Fail) -> u16 { if why.upstream >= 400 { why.upstream } else if why.status >= 400 { why.status } else { 500 } }
+
 /// Puts the address into the webhooks of the repository on GitHub.
 priv fn hook_register(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str, name: str) -> std.json.Value
     needs { AutomationVM, ocforge.Host, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } fails { ServiceStop } {
@@ -175,12 +178,12 @@ priv fn hook_register(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
     if number.as_u64() is .Some(known) {
         match try ocforge.hub_post(hub, "PATCH", "$place/$known", octasks.fields(body)) {
             .Ok(_) => {},
-            .Err(why) => if why.status == 404 || why.upstream == 404 { number = .Null } else { fail run_fault(500, why.message) },
+            .Err(why) => if why.status == 404 || why.upstream == 404 { number = .Null } else { fail run_fault(hub_status(why), why.message) },
         }
     }
     if number.is_null() {
         body.push(("name", .Str("web")))
-        let made = ocforge.hub_post(hub, "POST", place, octasks.fields(body)) catch { ocforge.Fail { message, .. } => fail run_fault(500, message) }
+        let made = ocforge.hub_post(hub, "POST", place, octasks.fields(body)) catch { why => fail run_fault(hub_status(why), why.message) }
         number = octasks.get(made, "id")
         if number.as_u64().is_none() { fail run_fault(502, "GitHub did not answer with a webhook id") }
     }

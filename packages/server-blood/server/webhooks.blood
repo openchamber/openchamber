@@ -440,7 +440,7 @@ priv fn hooks_open(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 // Asks for the mailbox of the relay to be looked at now.
 priv fn hooks_soon(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) { queue.with_mutex { mut q => q.triggers.poll = 1; q.flows.rang = true } }
 
-priv fn hooks_request(req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+priv fn hooks_request(mut req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
     needs { FetchNative, PushDisk, ocforge.Host, occrypt.Crypto, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
     if req.route_id == 331 {
         let bytes = req.body_bytes()
@@ -449,6 +449,7 @@ priv fn hooks_request(req: http.Request, config: Access, queue: std.sync.Shared<
         let answer = hook_accept(config, queue, task_param(req, 0) ?? "", HookMail { headers, body: bytes.to_vec(), at: machine_time(), via: "direct" })
         return json(answer.status, answer.body.encode())
     }
+    if req.route_id != 330 { if web_body(mut req, true, 4096) is .Some(refused) { return refused } }
     let body = try { hooks_route(req, config, queue)? } catch { ServiceStop { status, message, .. } => return problem(if status == 0 { 500 } else { status }, message) }
     json(200, body.encode())
 }
@@ -485,9 +486,9 @@ priv fn hooks_route(req: http.Request, config: Access, queue: std.sync.Shared<st
     }
 }
 
-priv fn hooks_http(req: http.Request, config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, whole: std.sys.EnvMap) -> http.Response
+priv fn hooks_http(mut req: http.Request, config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, whole: std.sys.EnvMap) -> http.Response
     needs { occrypt.Crypto, AutomationVM, PushDisk, FetchNative, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     let turn = std.sync.Shared.new_mutex(ForgeTurn {})
     defer turn.release_mutex()
-    provide { ForgeHost(config, home, pages, turn, whole) } { hooks_request(req, config, queue) }
+    provide { ForgeHost(config, home, pages, turn, whole) } { hooks_request(mut req, config, queue) }
 }

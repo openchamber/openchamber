@@ -28,20 +28,22 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
         b.trim_encoded_spaces(822)
         b.trim_encoded_spaces(823)
     }
+    // web_body and the webhooks refuse a large body in the old words.
+    let flow_body = http.RoutePolicy { max_body: .Some(4194304), body_plan: .Worker { max_bytes: .Some(4194304) } }
     b.add_with_plan(http.Method.Delete, "/api/openchamber/workflows/{id}", 320, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/workflows", 321, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/{id}", 322, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/{id}/agents/{key}", 323, read)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/{action}", 324, small_flow)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/answer", 325, .Worker { max_bytes: .Some(32768) })?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/rerun", 326, program)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/start", 327, program)?
+    b.add(http.Method.Post, "/api/openchamber/workflows/{id}/{action}", 324, flow_body)?
+    b.add(http.Method.Post, "/api/openchamber/workflows/{id}/answer", 325, flow_body)?
+    b.add(http.Method.Post, "/api/openchamber/workflows/{id}/rerun", 326, flow_body)?
+    b.add(http.Method.Post, "/api/openchamber/workflows/start", 327, flow_body)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/saved", 330, read)?
-    b.add_with_plan(http.Method.Post, "/api/hooks/{id}", 331, .Worker { max_bytes: .Some(4194304) })?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/triggers", 332, small_flow)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/github", 333, small_flow)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/rotate", 334, small_flow)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/secret", 335, small_flow)?
+    b.add(http.Method.Post, "/api/hooks/{id}", 331, flow_body)?
+    b.add(http.Method.Post, "/api/openchamber/workflows/saved/triggers", 332, flow_body)?
+    b.add(http.Method.Post, "/api/openchamber/workflows/saved/webhook/github", 333, flow_body)?
+    b.add(http.Method.Post, "/api/openchamber/workflows/saved/webhook/rotate", 334, flow_body)?
+    b.add(http.Method.Post, "/api/openchamber/workflows/saved/webhook/secret", 335, flow_body)?
     // Names arrive encoded, as Express read them. ext_limit refuses a large body in the old words.
     b.add(http.Method.Post, "/api/guests/{id}/workflow-reads", 359, ext_plan(WEB_WIRE))?
     b.add(http.Method.Delete, "/api/guests/{id}", 340, ext_plan(WEB_WIRE))?

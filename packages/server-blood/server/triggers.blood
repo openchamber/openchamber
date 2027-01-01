@@ -589,7 +589,7 @@ priv fn trigger_allow(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
         if !enabled { if trigger_get(config, key)? is .Some(old) { for item in octasks.rows(octasks.get(old, "queue")) { if trigger_hooked(item) { dropped.push(octasks.get(item, "payload")) } } } }
         trigger_update(config, queue, octasks.fields([("key", .Str(key.clone())), ("directory", .Str(folder.clone())), ("name", .Str(name.clone())), ("approved", .Null), ("queue", octasks.list([]))]), { old =>
             let next = old.clone()
-            octasks.set(mut next, "approved", approved.clone())
+            octasks.set_null(mut next, "approved", approved.clone())
             if !enabled { octasks.set(mut next, "queue", octasks.list([])) }
             next
         })?

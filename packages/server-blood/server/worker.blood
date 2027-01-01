@@ -273,9 +273,9 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             if meta.route_id >= 631 && meta.route_id <= 636 { return forward(req, meta, config, pages, home) }
         }
         if meta.route_id == 310 || meta.route_id == 311 { return .Reply(waits_request(req, config, queue)) }
-        if flow_route(meta.route_id) { return .Reply(runs_request(req, config, queue)) }
+        if flow_route(meta.route_id) { return .Reply(runs_request(mut req, config, queue)) }
         if hook_route(meta.route_id) {
-            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(hooks_http(req, config, home, pages, queue, scm_env)) }
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { return .Reply(hooks_http(mut req, config, home, pages, queue, scm_env)) }
         }
         if task_route(meta.route_id) {
             provide { LiveTrees(config, home, scm_env.clone(), meta, pages, repo) } { return .Reply(task_request(req, meta, config, pages, queue)) }
