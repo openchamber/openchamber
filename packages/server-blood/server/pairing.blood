@@ -95,7 +95,7 @@ priv fn hub_bearer(auth: str, config: Access, relay: bool = false) -> Option<ocp
     if config.server_id.is_empty() || !auth.starts_with("Bearer oc_client_") || !valid_profile(config) { return .None }
     let .Some(env) = config.policy else { return .None }
     let policy = env.policy()
-    if policy.devicesBlocked || !policy.remoteMachines { return .None }
+    if !policy.remoteMachines { return .None }
     let identity = store_for(config).authenticate(auth[7..auth.len()].clone(), relay) ?? return .None
     .Some(move identity)
 }
@@ -114,15 +114,15 @@ priv fn device_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Get, "/api/client-auth/connection/candidates", 1810, read)?
 }
 
-// Paired computers have a stricter gate of their own, so blocked devices also
-// stop them, as in hub_bearer.
+// A paired computer asks only whether other machines are allowed: it may come over SSH to this very machine,
+// while a phone needs the network or a relay.
 priv fn device_store(config: Access) -> Option<ocpairing.Store> needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     if config.token.is_empty() || config.supervised.is_some() || !valid_profile(config) { return .None }
     let policy = config.policy?.policy()
     let store = store_for(config)
     store.devices_allowed = !policy.devicesBlocked
     store.machines_allowed = policy.remoteMachines
-    store.hubs_allowed = store.hubs_allowed && policy.remoteMachines && !policy.devicesBlocked
+    store.hubs_allowed = store.hubs_allowed && policy.remoteMachines
     .Some(move store)
 }
 
@@ -407,11 +407,6 @@ priv fn pairing_request(req: http.Request, config: Access, mut rate: Rate, mut e
     let input: ocpairing.Redemption = std.json.decode(body) ?? {
         rate.redeem = move limits
         return redeem_with_headers(json_plain(400, invalid), decision, false)
-    }
-    let kind = input.clientKind.trim()
-    if store.refuses(kind) || (kind == "hub" && !config.server_id.is_empty() && !store.hubs_allowed) {
-        rate.redeem = move limits
-        return redeem_with_headers(json_plain(403, r#"{"error":"Device pairing is disabled","code":"enterprise_mode"}"#), decision, false)
     }
     let grant = store.redeem(input,relayed(req,config)) ?? {
         rate.redeem = move limits

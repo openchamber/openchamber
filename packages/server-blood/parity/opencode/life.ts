@@ -463,6 +463,29 @@ const lives: Life[] = [
     run.note('resolution later', await resolution(run));
   } },
   { name: 'bun program', env: { OPENCODE_BINARY: '/p/other/bunny' }, steps: async (run) => { run.note('resolution', await resolution(run)); } },
+  { name: 'plugin appears in an open folder', plan: { chatty: true }, steps: async (run) => {
+    await run.until(run.up);
+    await run.until(() => run.seen('streams.log') !== '');
+    await Bun.sleep(1500);
+    const ask = async (label: string) => { run.note(label, (await run.get('/api/reference?directory=/p/project'))[0]); };
+    const say = async () => { run.file('say.json', JSON.stringify([['location.shutdown', {}]])); await run.until(() => run.seen('say.json') === '', 10); await Bun.sleep(1000); };
+    const mcp = (name: string) => run.file('project/opencode.json', JSON.stringify({ mcp: { servers: { [name]: { type: 'local', command: ['true'] } } } }));
+    await ask('opens');
+    mcp('one');
+    await Bun.sleep(3000);
+    await ask('goes on with a new server');
+    await ask('and again');
+    await say();
+    await ask('asks after the folder closed');
+    run.file('project/opencode.json', '{}');
+    await Bun.sleep(3000);
+    await ask('opens without it');
+    mcp('two');
+    await Bun.sleep(3000);
+    await ask('goes on again');
+    run.note('looked at', (await run.get('/api/opencode/trust?directory=/p/project'))[1]);
+    await ask('asks after a look');
+  } },
   { name: 'untrusted project', project: { 'opencode.json': JSON.stringify({ mcp: { servers: { one: { type: 'local', command: ['true'] } } } }) }, steps: first },
 ];
 

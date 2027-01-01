@@ -181,7 +181,7 @@ priv fn machines_absent(config: Access) -> bool needs { std.sys.Fs } { !(std.sys
 priv fn node_enterprise(config: Access) -> (bool,bool) needs { occapabilities.Idna, std.sys.Fs } {
     let env = config.policy ?? return (false,false)
     let policy = env.policy()
-    (policy.remoteMachines && !policy.devicesBlocked,policy.enterpriseMode)
+    (policy.remoteMachines,policy.enterpriseMode)
 }
 
 // None when this server answers itself. `wait` lets it look for a machine or a

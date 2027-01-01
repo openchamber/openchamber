@@ -51,8 +51,7 @@ priv fn read_file(dir: std.os.DirFd, path: str) -> str needs { std.os.Libc } fai
     let st = fd.fstat()?
     let meta = std.sys.stat_meta(st)
     let limit = if path == JOURNAL || path.ends_with(".pending") { LIMIT * 6 + 4096 } else { LIMIT }
-    let mask: u16 = if path == STORE { 0o022 } else { 0o077 }
-    if meta.kind != .File || !ocdirlock.owned(fd.borrow(), st, mask) || std.sys.stat_nlink(st) != 1 ||
+    if meta.kind != .File || !ocdirlock.owned(fd.borrow(), st, 0) || std.sys.stat_nlink(st) != 1 ||
         meta.len == 0 || meta.len > limit { fail .Invalid }
     let b = std.bytes.Bytes.zeroed(meta.len + 1)
     let n: u64 = 0

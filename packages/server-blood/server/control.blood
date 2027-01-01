@@ -60,7 +60,7 @@ priv fn call_access(req: http.Request, config: Access) -> occaller.Access
     if req.route_id == 183 {
         let .Some(env) = config.policy else { return denied }
         let policy = env.policy()
-        if policy.policyError.is_some() || policy.devicesBlocked || !policy.remoteMachines || peer.client_id.is_empty() { return denied }
+        if policy.policyError.is_some() || !policy.remoteMachines || peer.client_id.is_empty() { return denied }
         return occaller.Access { authority: .Hub(peer.client_id), allow_remote: true,
             allow_files: policy.remoteMachineFiles, allow_agents: peer.agents_known && !peer.agents_off }
     }
