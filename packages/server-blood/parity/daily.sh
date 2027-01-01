@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
 #   daily.sh [--accept] settings|files|quota|speech
-#   daily.sh sessions|knowledge [options of chat/run.ts]
+#   daily.sh account|machines|opencode
+#   daily.sh sessions|knowledge|load [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -9,7 +10,7 @@ accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
-if [[ $group == sessions || $group == knowledge || $group == leads ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
+if [[ $group == sessions || $group == knowledge || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 if [[ $group == quota || $group == scm || $group == speech ]]; then
   # These groups are about what the server asks others, so they need real connections: one Blood server, a
@@ -100,6 +101,18 @@ if [[ $group == machines ]]; then
   place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
   if [[ -n ${PARITY_RECORD:-} ]]; then set -- old-old --record cases/machines.jsonl; else set -- blood-blood --replay cases/machines.jsonl --accepted cases/machines.accepted.tsv; fi
   exec unshare -rn sh -c 'ip link set lo up; exec bun machines/run.ts "$@"' sh "$place" "$server" "$@" ${PARITY_ONLY:+--only "$PARITY_ONLY"}
+fi
+if [[ $group == account ]]; then
+  # Two computers of one person and a stand-in for the account service, several pairs at once, each pair in a
+  # network of its own. Both run Blood built for the address of the stand-in. There is no list of accepted differences.
+  #   PARITY_RECORD=<old checkout> daily.sh account   writes down what three pairs of the old server did
+  #   PARITY_CHAINS=sync,kinds PARITY_ONLY="two computers|tasks"   only these chains and scenes; a scene needs the ones that set it up
+  place=${PARITY_RECORD:-$(cd ../../.. && pwd -P)}
+  chains=${PARITY_CHAINS:-signin,keys,sync,machines,kinds}
+  if [[ -n ${PARITY_RECORD:-} ]]; then exec bun account/run.ts "$place" - --pairs old-old --chains "$chains" --record cases/account.jsonl; fi
+  server=${PARITY_SERVER:-$(cd .. && ./dev.sh --account-loopback | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  exec bun account/run.ts "$place" "$server" --pairs blood-blood --chains "$chains" --replay cases/account.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"}
 fi
 log=$(mktemp)
 own=

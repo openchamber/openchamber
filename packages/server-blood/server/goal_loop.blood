@@ -605,6 +605,9 @@ priv fn goal_recover(launch: Access, owner: std.sync.Shared<std.sync.Mutex<GoalO
     }
 }
 
+// Each may hold two tasks while it asks a model, see job_budget.blood. More goals than that wait in line.
+priv const GOAL_WORKERS: u64 = 16
+
 priv fn goal_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>, ready: std.sync.Channel<ocgoals.Ticket>, bells: std.sync.Shared<Bells>)
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
@@ -632,8 +635,8 @@ priv fn goal_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     defer ready.release()
     pages.with_mutex { mut p => p.goal_watching = true }
     scope {
-        // A check may wait for a model for minutes, and no goal waits for another's.
-        // There is always a worker per ticket. A free one is used again.
+        // A check may wait for a model for minutes, so goals do not wait for each other.
+        // A free worker is used again.
         let workers = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
         while !queue.with_mutex({ mut q => q.stopped }) {
             let tickets = owner.with_mutex { mut o =>
@@ -652,7 +655,7 @@ priv fn goal_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
                     o.running += 1
                     o.running
                 }
-                if running > workers.len_linear() {
+                if running > workers.len_linear() && workers.len_linear() < GOAL_WORKERS {
                     workers.push_linear(fork { goal_worker(config,pages,queue,owner,ready,bells) })
                 }
                 let _ = ready.try_send(ticket.clone())

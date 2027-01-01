@@ -75,3 +75,13 @@ priv fn keep_ordered_costs(mut clean: Map<str, std.json.Value>, fields: Map<str,
     let _ = clean.remove("sessionCostWarnThreshold")
     let _ = clean.remove("sessionCostCriticalThreshold")
 }
+
+/// Whether this version can read every value of a synced profile. A key may end
+/// with the surface the value is for.
+pub fn readable_profile(units: std.json.Value, registered: str -> bool) -> bool {
+    for unit in keys_of(units) {
+        let key = unit.split("@")[0].clone()
+        if !usable(key, field(units, unit), registered) { return false }
+    }
+    true
+}

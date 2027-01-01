@@ -291,7 +291,10 @@ priv fn web_guest_unnamed(path: str, kind: str) -> bool {
 }
 
 priv fn web_private(path: str) -> bool {
-    for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
+    // Answered in any letter case, see account_anycase.
+    if std.text.ascii_lower_str(path).starts_with("/api/openchamber-account") { return true }
+    if path == "/api/guests" { return false }
+    for prefix in ["/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
         "/api/fs/directory-stat", "/api/fs/search", "/api/fs/find-in-files", "/api/fs/raw", "/api/fs/preview/", "/api/git/", "/api/source-control/", "/api/github/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
         "/api/config/themes/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/preview/",
         "/api/secrets"] {
