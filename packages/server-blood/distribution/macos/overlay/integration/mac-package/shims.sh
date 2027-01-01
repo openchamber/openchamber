@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/oc-shims.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cc=(clang -std=gnu11 -O2 -Wall -Wextra -Werror -DOC_TUNNEL_CONTROL)
-sources=(server/{control_pin,model_files,preview_io,tunnel_io}.c)
+sources=(server/{control_pin,preview_io,tunnel_io}.c)
 if [[ $(uname -s) == Darwin ]]; then sources+=(integration/profile-handoff/guard/environment.c); fi
 for file in "${sources[@]}"; do
   "${cc[@]}" -c "$file" -o "$work/$(basename "$file" .c).o"

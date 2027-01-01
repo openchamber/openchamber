@@ -1,5 +1,8 @@
 // Notices about the agent's turns: what an open window hears, what goes to browsers and phones and
 // what is kept about it. Every scene has its own sessions, because the servers remember them.
+import { createCipheriv, createHash, hkdfSync } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Json } from '../model.ts';
 import type { Answer, Scene, Step } from '../scenes.ts';
 import { accountPhone, appleKey, identity, pushKey, subscriber, vapidKeys } from '../unseal.ts';
@@ -27,7 +30,7 @@ const phone = (token = 'aa01', more: Record<string, Json> = {}) => post('/api/pu
 const leave: Step[] = [post('/api/push/subscribe', { endpoint: 'https://push.example.com/one' }, 'DELETE'), post('/api/push/apns-token', { token: 'aa01' }, 'DELETE')];
 // Nobody is at the screen. The memory of the last scene would say otherwise.
 const away = post('/api/push/visibility', { visible: false, clientId: 'window', platform: 'web' });
-const skip = '^GET /api/session/(ses_\\w+|global)(\\?directory=\\S+)?$|^PATCH /api/session/ses_\\w+ .*"turn":\\{"endedAt"|^GET /api/session/ses_\\w+/message\\?limit=(1|3|8|20|50|100|200)&|^GET /api/credential|^GET /api/experimental/job|^(session-|unread|relay-identity|settings|preferences|remote-clients)';
+const skip = '^GET /api/session/(ses_\\w+|global)(\\?directory=\\S+)?$|^PATCH /api/session/ses_\\w+ .*"turn":\\{"endedAt"|^GET /api/session/ses_\\w+/message\\?limit=(1|3|8|20|50|100|200)&|^GET /api/credential|^GET /api/experimental/job|^(session-|unread|relay-identity|settings|preferences|remote-clients|project-identities)';
 
 type Kit = { id: string; child: string; row: (id: string, more?: Record<string, Json>) => Record<string, unknown>; core: Record<string, unknown>; files: Record<string, Json>;
   turn: (end?: string, data?: Record<string, Json>, more?: { agent?: string; model?: string; message?: string; id?: string }) => Json[] };
@@ -150,6 +153,53 @@ if (process.env.ACCOUNT) {
   play('the computer is in use', () => list(['phone-1']), sent('phone-1'), (kit) => [post('/api/push/visibility', { visible: true, clientId: 'window', platform: 'web' }), wait(kit.turn(), 1300)]);
 }
 
+// A goal that ends by itself. The tick comes three seconds after the turn.
+// What goals and reviews ask OpenCode is theirs. Here only the notice counts.
+const theirs = `${skip}|^(GET|PATCH) /api/|^POST /api/session/`;
+const shed = { id: 'goal_1', objective: 'Tidy the shed', status: 'active', createdAt: 1, updatedAt: 1 } as Record<string, Json>;
+const progress = (all_done: number, remaining: number, needs_user: number): Record<string, Answer> => ({ ...world, 'POST https://gateway.example.com/jev': { json: { answers: Object.fromEntries(Object.entries({ all_done, remaining, needs_user }).map(([key, noul]) => [key, { noul }])) } } });
+const goal = (name: string, more: Record<string, Json>, set: Record<string, Json> = {}, reply: Record<string, Json> = {}, answers = world, row: Record<string, Json> = {}, open?: Step) => scene(`goal, ${name}`, { sessionGoalEnabled: true, sessionGoalChecker: 'classifier', ...set }, (kit) => {
+  Object.assign(kit.files, judge);
+  Object.assign(kit.core, kit.row(kit.id, { metadata: { openchamber: { goal: { ...shed, ...more } } }, ...row }), { [`PATCH /api/session/${kit.id}`]: { status: 204 } });
+  kit.core[`GET /api/session/${kit.id}/message`] = { json: { data: [{ id: 'msg_reply', type: 'assistant', finish: 'stop', agent: 'build', model: { id: 'claude-opus-4-6', providerID: 'p' }, content: [{ type: 'text', text: 'The shed is tidy.' }], tokens: { input: 900, output: 200, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 20, completed: 30 }, ...reply },
+    { id: 'msg_ask', type: 'user', text: 'Tidy it', time: { created: 10 } }], cursor: {} } };
+  return [...both, ...(open ? [open] : []), { ...wait(kit.turn(), 5500), world: answers }, { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 700 }];
+}, { skip: theirs });
+const failed = { finish: 'error', error: { type: 'ProviderError', message: 'It broke' } };
+goal('over its budget', { tokenBudget: 1000 });
+goal('over its budget, in Ukrainian', { tokenBudget: 1000 }, { locale: 'uk' });
+goal('over its budget, completion off', { tokenBudget: 1000 }, { notifyOnCompletion: false });
+goal('over its budget, no pop-ups', { tokenBudget: 1000 }, { nativeNotificationsEnabled: false });
+goal('over its budget, always', { tokenBudget: 1000 }, { notificationMode: 'always' });
+goal('a failed turn', {}, {}, failed);
+goal('too many turns', { turnsUsed: 500 });
+goal('a long objective', { tokenBudget: 1000, objective: 'Tidy the shed. '.repeat(30).trim() });
+goal('done', {}, {}, {}, progress(0.95, 0.05, 0.05));
+goal('needs the reader', {}, {}, {}, progress(0.05, 0.9, 0.95));
+goal('goes on', {}, {}, {}, progress(0.05, 0.95, 0.05));
+goal('of a pool worker', { tokenBudget: 1000 }, {}, {}, world, { metadata: { openchamber: { poolId: 'pool_1', goal: { ...shed, tokenBudget: 1000 } } } });
+// A review between two chats. Each ending is its own notice.
+const prompts = { reviewStart: 'Review it', reviewRules: 'Rules', feedbackToImplementer: 'Fix {{review_feedback}}', responseToReviewer: 'Answer {{implementation_response}}' };
+const review = (name: string, outcome: string, text: string, set: Record<string, Json> = {}, error?: Json, settle = 2500) => scene(`review, ${name}`, set, (kit) => {
+  const other = `${kit.id}r`;
+  Object.assign(kit.core, kit.row(other, { title: 'Reviewer' }), { [`GET /api/session/${other}/message`]: { json: { data: [], cursor: {} } } });
+  const idle = { id: 'msg_idle2', type: 'idle', outcome, time: { created: 40 } };
+  for (const [verb, route] of [['POST', 'prompt'], ['POST', 'synthetic']]) kit.core[`${verb} /api/session/${other}/${route}`] = kit.core[`${verb} /api/session/${kit.id}/${route}`] = { json: { data: { id: 'msg_sent' } } };
+  const core = { ...kit.core, [`GET /api/session/${other}/message`]: { json: { data: [idle, { id: 'msg_verdict', type: 'assistant', finish: 'stop', agent: 'build', model: { id: 'claude-opus-4-6', providerID: 'p' }, content: text ? [{ type: 'text', text }] : [], time: { created: 30, completed: 35 }, ...(error ? { error } : {}) }], cursor: {} } } } as Scene['core'];
+  return [...both, { ...post('/api/auto-review/runs', { originalSessionID: kit.id, reviewSessionID: other, directory: '/p/project', prompts }), settle: 9000 },
+    { ...wait(kit.turn('succeeded', {}, { id: other }), settle), ...(core ? { core } : {}) }, { method: 'DELETE', target: `/api/auto-review/runs/${kit.id}` }];
+}, { ...(process.env.LOUD ? { skip: '^$' } : { skip: theirs }), ...(settle > 2500 ? { listen: false } : {}) });
+const clean = 'FINAL_REVIEW_STATUS: no_remaining_findings', disputed = 'FINAL_REVIEW_STATUS: disputed';
+review('clean', 'succeeded', clean);
+review('clean, in Ukrainian', 'succeeded', clean, { locale: 'uk' });
+review('clean, no pop-ups', 'succeeded', clean, { nativeNotificationsEnabled: false });
+review('clean, completion off', 'succeeded', clean, { notifyOnCompletion: false });
+review('clean with remarks', 'succeeded', `Rename the shed.\n${clean}`, {}, undefined, 8000);
+review('disputed', 'succeeded', `Disputed findings:\nThe shed is fine\n${disputed}`);
+review('findings', 'succeeded', 'The door is open.');
+review('a failed turn', 'failed', '', {}, { type: 'ProviderError', message: 'It **broke** '.repeat(30) });
+review('no words', 'succeeded', '');
+review('stopped', 'interrupted', '');
 // What plugins send.
 const emit = (body: Json, settle = 400, more: Partial<Step> = {}): Step => ({ method: 'POST', target: '/api/notifications/emit', body, settle, ...more });
 scene('a plugin notice', {}, (kit) => [...both, emit({ title: 'Deployed', body: 'All **good**', tag: 'deploy', sessionId: kit.id, directory: '/p/project' }), emit({ title: 'Deployed', body: 'Again', tag: 'deploy', sessionId: kit.id }), { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 600 }]);
@@ -177,6 +227,36 @@ for (const auth of ['owner', 'device', 'hub', 'none'] as const) {
   if (auth === 'none') continue;
   scene(`notices reach what ${auth} registered`, {}, (kit) => [{ ...browser(), auth }, { ...phone(), auth }, wait(kit.turn()), ...leave.map((step) => ({ ...step, auth }))]);
 }
+// What another machine is told of this one: also the questions of other folders and of workflows.
+const second = { id: `path_${Buffer.from('/p/other').toString('base64url')}`, path: '/p/other', label: 'Shed', addedAt: 1700000000001 };
+scene('own status for another machine', { projects: [project, second] }, (kit) => {
+  kit.files['other/shed.txt'] = 'A folder of a second project';
+  Object.assign(kit.core, kit.row(kit.child, { title: 'Elsewhere', location: { directory: '/p/other' } }));
+  const own = (auth: NonNullable<Step['auth']>): Step => ({ target: '/api/sessions/status?origin=own', auth });
+  const ask = [form(kit.id), { ...(form(kit.child) as Record<string, Json>), location: { directory: '/p/other' } }, form('global', { id: `workflow:panel:${run}:q` })];
+  return [...both, ...ask.map((one) => wait([one], 1200)), own('hub'), own('device'), own('owner'), wait(ask.map((one) => { const { id, sessionID } = (one as { data: { form: { id: string; sessionID: string } } }).data.form; return ev('form.replied', { id, sessionID }); }), 900), own('hub')];
+});
+// push.example.com leads to this machine too, so these only add addresses that say so themselves.
+scene('browsers of private addresses', {}, (kit) => {
+  const places = ['https://127.0.0.1/a', 'https://localhost/a', 'https://[::1]/a', 'http://push.example.com/one'];
+  return [...places.map((place) => browser(place)), browser(), wait(kit.turn(), 1500), ...places.map((endpoint) => post('/api/push/subscribe', { endpoint }, 'DELETE')), ...leave];
+});
+scene('a second project', { projects: [project, second] }, (kit) => {
+  const there = (events: Json[]) => events.map((one) => ({ ...(one as Record<string, Json>), location: { directory: '/p/other' } }));
+  kit.files['other/shed.txt'] = 'A folder of a second project';
+  for (const id of [kit.id, kit.child]) Object.assign(kit.core, kit.row(id, { title: 'Elsewhere', location: { directory: '/p/other' } }));
+  return [...both, wait(there(kit.turn()), 3500), wait(there([form(kit.id)]), 1500), wait(there([permission(kit.id)]), 2500), wait(there(kit.turn('failed', { error: { type: 'ProviderError', message: 'It broke' } }, { id: kit.child, message: 'msg_2' })), 3500), ...leave];
+});
+// OpenCode names no folder when a turn ends, so the chat has to be asked.
+scene('a second project, events without a folder', { projects: [project, second] }, (kit) => {
+  const bare = (events: Json[]) => events.map((one) => { const { location: _, ...rest } = one as Record<string, Json>; return rest; });
+  kit.files['other/shed.txt'] = 'A folder of a second project';
+  for (const id of [kit.id, kit.child]) Object.assign(kit.core, kit.row(id, { title: 'Elsewhere', location: { directory: '/p/other' } }));
+  return [...both, wait(bare(kit.turn()), 3500), wait(bare(kit.turn('failed', { error: { type: 'ProviderError', message: 'It broke' } }, { id: kit.child, message: 'msg_2' })), 3500), ...leave];
+});
+// A phone that is open hears of a goal too, a window on the computer silences the browsers.
+goal('over its budget, a phone is open', { tokenBudget: 1000 }, {}, {}, world, {}, post('/api/push/visibility', { visible: true, clientId: 'phone', platform: 'ios' }));
+goal('over its budget, a window is open', { tokenBudget: 1000 }, {}, {}, world, {}, post('/api/push/visibility', { visible: true, clientId: 'window', platform: 'web' }));
 scene('ten devices of one session', {}, (kit) => [...Array.from({ length: 12 }, (_, i) => phone(`bb${i}`)), phone('bb5'), wait(kit.turn()), ...Array.from({ length: 12 }, (_, i) => post('/api/push/apns-token', { token: `bb${i}` }, 'DELETE'))]);
 scene('the same phone for the owner and the device', {}, (kit) => [{ ...browser(), auth: 'owner' }, { ...browser(), auth: 'device' }, { ...phone(), auth: 'owner' }, { ...phone(), auth: 'device' }, wait(kit.turn()), { ...(leave[0] as Step), auth: 'device' }, { ...(leave[1] as Step), auth: 'device' }, ...leave]);
 scene('files of a stranger', {}, (kit) => { Object.assign(kit.files, { 'data/push-subscriptions.json': '{broken', 'data/apns-tokens.json': { version: 2, tokensBySession: {} } }); return [...both, wait(kit.turn()), ...leave]; });
@@ -193,10 +273,44 @@ if (process.env.DIRECT) {
   scene('direct, sealed and Android', { apnsConfig: key }, (kit) => [phone('aa03', { pushKey }), phone('aa04', { platform: 'android' }), wait(kit.turn()), wait([form(kit.id)], 1300), ...bye('aa03', 'aa04')]);
   scene('direct, a question and a permission', { apnsConfig: key }, (kit) => [phone(), wait([form(kit.id)], 1300), wait([permission(kit.id)], 1300), ...bye('aa01')]);
 }
+// Answers to pages shared by link, for a stand with --seed=scenes/notices.ts: the servers read these files
+// only when they start, and ask the relay once a minute. The pages went through three relays, each with an answer of its own.
+const linkKey = Buffer.from([...Array(32).keys()]).toString('base64url'), pin = '482915';
+const sealAnswer = (answer: Json) => {
+  const iv = Buffer.alloc(12, 7);
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(hkdfSync('sha256', Buffer.from(linkKey, 'base64url'), Buffer.from(pin), Buffer.from('openchamber-share-v1 enc'), 32)), iv);
+  cipher.setAAD(Buffer.from('openchamber-share-v1 answer'));
+  return Buffer.concat([Buffer.from([1]), iv, cipher.update(JSON.stringify(answer), 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64url');
+};
+const sharedPages: [string, string, string, string, string][] = [['ses_sharedone', 'call_1', 'Pick a colour', 'Olena', 'https://relay.example.com'], ['ses_sharedtwo', 'call_1', 'Pick a door', 'Olena', 'https://push2.example.com'], ['ses_sharedtwo', 'call_2', 'Pick a roof', 'Taras', 'https://gateway.example.com']];
+const shareOf = (n: number) => `AbCdEfGhIjKlMnOpQrSt0${n}`;
+export const seed = (dir: string) => {
+  const folder = path.join(dir, 'data/share-pages');
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  sharedPages.forEach(([sessionId, callId, title, label, relayBase], n) => {
+    const id = `sp_${createHash('sha256').update(`${sessionId}\0${callId}`).digest('hex').slice(0, 32)}`;
+    writeFileSync(path.join(folder, `${id}.html`), '<p>Pick</p>', { mode: 0o600 });
+    writeFileSync(path.join(folder, `${id}.json`), JSON.stringify({ version: 1, id, sessionId, callId, title, kind: 'questionnaire', expectAnswer: true, summary: null, createdAt: Date.now() - 60_000, archivedAt: null,
+      expiresAt: Date.now() + 3_600_000, relayBase, documentState: 'ready', recipients: [{ recipientId: 'r1', label, pin, linkKey, shareId: shareOf(n), url: `${relayBase}/p/${shareOf(n)}`, status: 'open',
+        opens: [], answeredAt: null, answer: null, delivery: null, relayClosed: false, error: null, via: 'link', email: null, account: null }] }), { mode: 0o600 });
+  });
+};
+if (process.env.SHARES) {
+  out.length = 0;
+  const answered = (name: string, pages: number[], set: Record<string, Json> = {}) => scene(name, { privateRelay: { enabled: false, relayUrl: 'wss://relay.example.com/ws' }, ...set }, (kit) => {
+    const id = sharedPages[pages[0] ?? 0]?.[0] ?? '';
+    Object.assign(kit.core, kit.row(id), { [`POST /api/session/${id}/synthetic`]: { json: { data: { id: 'msg_sent' } } } });
+    return [...both, { target: '', settle: 85_000 }, { method: 'POST', target: `/api/sessions/${id}/view`, settle: 900 }];
+  }, { skip: `${theirs}|example.com/p/`, world: { ...world, ...Object.fromEntries(pages.flatMap((n) => { const base = sharedPages[n]?.[4] ?? ''; return [
+    [`POST ${base}/p/states`, { json: { states: [{ id: shareOf(n), status: 'answered', opens: [1700000000000], answeredAt: 1700000000001, answer: sealAnswer({ v: 1, summary: ' Blue, **please** ', data: { colour: 'blue' }, submittedAt: 1700000000000 }) }] } }],
+    [`POST ${base}/p/${shareOf(n)}/close`, { json: { id: shareOf(n), status: 'answered', closed: true } }]]; })) } });
+  answered('shared pages, one answer', [0]);
+  answered('shared pages, two answers', [1, 2], { locale: 'uk' });
+}
 // The address of the first browser stays in memory, so these come last.
 scene('the first browser names the public address', {}, () => [{ method: 'POST', target: '/api/push/subscribe', body: { endpoint: 'https://push.example.com/one', keys: subscriber, platform: 'ios', origin: 'https://my.example.com' } }], { listen: false });
 scene('a device loses its access', {}, (kit) => [{ ...browser(), auth: 'device' }, { ...phone(), auth: 'device' }, browser('https://push2.example.com/two'), wait(kit.turn()), { method: 'DELETE', target: '/api/client-auth/clients/<device>', blind: true, settle: 1500 }, wait(kit.turn()), { ...phone(), auth: 'device' }]);
 // The daily check takes what people meet most. Each scene waits for the server about a second.
-const often = /^(ready, (as it comes|own words|in Ukrainian)|ready of a subagent, as it|error, as it|question, as it|permission, as it|question with plan mode|a question answered|a permission given|seen before|a message sent after|the next turn|seeing the chat|waiting for a subagent$|a phone is open, hidden|work at the computer|the browser service says 410|the relay answers about a dead|several phones|the relay is silent|the answer: (waits|done), told both|a plugin notice$|odd plugin|a device loses)/;
+const often = /^(ready, (as it comes|own words|in Ukrainian)|ready of a subagent, as it|error, as it|question, as it|permission, as it|question with plan mode|a question answered|a permission given|seen before|a message sent after|the next turn|seeing the chat|waiting for a subagent$|a phone is open, hidden|work at the computer|the browser service says 410|the relay answers about a dead|several phones|the relay is silent|the answer: (waits|done), told both|a plugin notice$|goal, (over its budget|done)$|review, (clean|a failed turn)$|own status|a second project|browsers of private|odd plugin|a device loses)/;
 // The last one lets the servers finish what these chats still cause before other scenes look.
 export default process.env.RUN ? [...out.filter((scene) => often.test(scene.name)), { name: 'quiet again', skip: '.', steps: [{ target: '', settle: 4000 }] } satisfies Scene] : out;

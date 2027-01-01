@@ -95,6 +95,9 @@ pub fn Team.owner(t: Team, id: str) -> str {
     }
 }
 
+/// Whether an agent started this chat.
+pub fn Team.child(t: Team, id: str) -> bool { (t.kin.get_view(id) ?? return false).parent != "" }
+
 pub fn Team.leads(t: Team) -> Vec<str> {
     let out: Vec<str> = []
     for (id,kin) in t.kin.entries() { if kin.lead { out.push(id.clone()) } }
@@ -380,6 +383,21 @@ pub fn Team.waits(t: Team, owner: str) -> u64 {
     let n: u64 = 0
     for (id,_) in t.held.entries() { if t.owner(id) == owner { n += 1 } }
     n
+}
+
+/// Who works for a lead and what nobody knows, as the private review reads it.
+pub fn Team.activity(t: Team, owner: str) -> std.json.Value {
+    let jobs: u64 = 0
+    let working: u64 = 0
+    for (key,_) in (t.active.lookup(owner) ?? Map.new()).entries() { if key.starts_with("job:") { jobs += 1 } else { working += 1 } }
+    parsed("{\"observedBackgroundOwners\":$jobs,\"localJobSnapshot\":\"${if t.jobs_known { "known" } else { "unknown" }}\",\"remoteJobs\":\"observed events only\",\"waitingForHuman\":${t.waits(owner)},\"executing\":$working}")
+}
+
+/// What the overview of a lead adds from memory.
+pub fn Team.sight(t: Team, owner: str, now: u64) -> std.json.Value {
+    let going = std.json.object()
+    for (key,id) in t.continuing.entries() { going.push(key.clone(),.Str(id.clone())) }
+    parsed("{\"active\":${t.running(owner)},\"unsaved\":${t.unsaved(owner,now)},\"complete\":${t.ready},\"live\":${t.live(owner).encode()},\"continuing\":${going.finish().encode()}}")
 }
 
 /// Saves what the clocks counted.

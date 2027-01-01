@@ -32,6 +32,8 @@ priv struct NoticeEvent {
     // The message a finished turn answered, and the turn. See node_push.blood.
     priv message: str = "",
     priv turn: str = "",
+    // The event named no folder, so a window is not told one either.
+    priv unplaced: bool = false,
     // The isolated space the session lives in.
     priv space: str = "",
 }
@@ -181,10 +183,11 @@ priv fn notice_hold(message: str) -> bool {
 // Use the same placement as the directory stream. queue_target verifies
 // the session ID and folder before fetching the reply.
 priv fn notice_directory(root: str, payload: std.json.Value, directory: str, placement: str) -> str {
-    if directory == root { return directory.clone() }
+    if directory != "global" { return directory.clone() }
+    if !placement.is_empty() { return placement.clone() }
+    // A question may belong to no chat. One of a chat without a known folder finds it in notice_run.
     let kind = field_text(payload,"type")
-    if !kind.starts_with("session.execution.") && !kind.starts_with("session.step.") && kind != "session.idle" && kind != "session.inbox.enqueued" { return "" }
-    if directory == "global" { placement.clone() } else { directory.clone() }
+    if kind.starts_with("form.") || kind.starts_with("permission.") { root.clone() } else { "" }
 }
 
 priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, folder: str = "", space: str = "") {
@@ -217,8 +220,9 @@ priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, fol
         _ => {},
     }
     q.agent.seq += 1
-    let event = NoticeEvent { kind: "", space: space.clone(), event: push_text(payload,"id"), session: id.clone(), at: now, seq: q.agent.seq,
-        directory: if folder.is_empty() { push_text(push_get(payload,"location"),"directory").trim() } else { folder.clone() } }
+    let named = push_text(push_get(payload,"location"),"directory").trim()
+    let event = NoticeEvent { kind: "", space: space.clone(), event: push_text(payload,"id"), session: id.clone(), at: now, seq: q.agent.seq, unplaced: named.is_empty(),
+        directory: if folder.is_empty() { named.clone() } else { folder.clone() } }
     match kind {
         "session.execution.succeeded" | "session.idle" | "session.execution.failed" => {
             // Replaying the same terminal event after a gap must not consume
@@ -364,8 +368,9 @@ priv fn notice_paused(config: Access, id: str, since: u64 = std.u64.MAX) -> bool
     notice_working(config,id,active)
 }
 
-priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+priv fn notice_run(launch: Access, heard: NoticeEvent, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
+    let event = heard.clone()
     let turned = !event.turn.is_empty() && event.header.is_empty() && (event.kind == "ready" || event.kind == "error")
     if turned {
         let .Some(scope) = notice_scope(launch,event) else { return }
@@ -394,6 +399,7 @@ priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<st
         let phone = if body.is_empty() { title.clone() } else { notice_phone(title,body) }
         let notice = PushNotice { title, body, phone, session: event.session.clone(), tag: "review-${event.session}",
             url: "/?session=${event.session}" }
+        if queue_target(config,event.session,2000) is .Some(session) { notice.name = push_text(session,"title").trim() }
         notice_send(event,settings,notice,queue)
         return
     }
@@ -407,7 +413,15 @@ priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<st
     if work_id(event.session) {
         // A hidden or foreign session stays quiet. One that cannot be read still rings.
         if queue_target(config,event.session,2000) is .Some(found) { session = found }
-        else if queue_read(config,"/api/session/${event.session}",2000).is_some() { return }
+        else if queue_read(config,"/api/session/${event.session}",2000) is .Some(found) {
+            // An event without a folder stands under the launch folder until its chat names the real one.
+            let home = push_text(push_get(found,"location"),"directory")
+            if home.is_empty() { home = push_text(found,"directory") }
+            if home.is_empty() || home == config.root || queue_flag(push_get(found,"metadata"),"hidden") { return }
+            event.directory = home
+            config = notice_scope(launch,event) ?? return
+            session = found
+        }
         if !push_text(notice_link(session),"poolId").is_empty() { return }
     }
     let owner = notice_owner(session)
@@ -438,7 +452,6 @@ priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<st
         if soon { return }
     }
     let notice = notice_compose(config,event,session,settings,owner,space_notice_about(launch,config,event,settings))
-    if event.space.is_empty() && config.root != launch.root && !project_paths(launch).contains(config.root) { return }
     notice_send(event,settings,notice,queue)
 }
 
@@ -449,11 +462,12 @@ priv fn notice_send(event: NoticeEvent, settings: std.json.Value, notice: PushNo
     let now = machine_time()
     queue.with_mutex { mut q =>
         if q.stopped || notice_stale(q,event) { return }
-        if (event.kind == "review" || event.kind == "goal") && away && notice_visible(q,now) { return }
         if !event.cause.is_empty() && event.kind == "permission" { notice_handled(mut q,event.session,event.cause) }
         if push_yes(settings,"nativeNotificationsEnabled") && !(away && notice_visible(q,now)) {
             if q.agent.frames.len() < 128 { q.agent.frames.push(notice_window(event,notice,away)) }
         }
+        ext_channel_note(mut q,if event.kind == "goal" { event.header.clone() } else { event.kind.clone() },notice.title,notice.body,
+            if notice.tag.is_empty() { "${event.kind}-${event.session}" } else { notice.tag.clone() },notice.session,notice.name,if event.unplaced { "" } else { event.directory.clone() },away,now)
         if q.push_jobs.len() < 128 {
             let kind = if event.kind == "goal" { event.header.clone() } else { event.kind.clone() }
             let job = PushJob { event: event.event.clone(), session: event.session.clone(), kind, notice: .Some(notice.clone()) }
@@ -477,7 +491,7 @@ priv fn notice_window(event: NoticeEvent, notice: PushNotice, away: bool) -> str
     out.push("kind",.Str(event.kind.clone()))
     if !notice.session.is_empty() { out.push("sessionId",.Str(notice.session.clone())) }
     if !notice.message.is_empty() { out.push("messageId",.Str(notice.message.clone())) }
-    if !event.directory.is_empty() { out.push("directory",.Str(event.directory.clone())) }
+    if !event.unplaced && !event.directory.is_empty() { out.push("directory",.Str(event.directory.clone())) }
     let run = if notice.session.is_empty() { notice_workflow(event.cause) } else { "" }
     if !run.is_empty() { out.push("workflowRunId",.Str(run)) }
     out.push("requireHidden",.Bool(away))

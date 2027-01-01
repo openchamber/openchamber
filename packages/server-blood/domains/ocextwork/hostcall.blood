@@ -366,13 +366,13 @@ priv fn validate_opencode_set(input: Option<std.json.Value>) -> Result<std.json.
     }
     if get_field(obj.clone(), "unset") is .Some(raw_unset) {
         let items = match array_value(.Some(raw_unset)) { .Ok(v) => v, .Err(e) => return .Err(e) }
+        if items.len() > 32 { return .Err("Too big: expected array to have <=32 items") }
         let unset_out: Vec<std.json.Value> = []
         for item in items.clone() {
             let s = match string_value(.Some(item.clone())) { .Ok(v) => v, .Err(e) => return .Err(e) }
             if !safe_plugin_key(s.clone()) { return .Err("option key is invalid.") }
             unset_out.push(.Str(s))
         }
-        if items.len() > 32 { return .Err("Too big: expected array to have <=32 items") }
         out.push("unset", ocext.list(unset_out))
     }
     if get_field(obj.clone(), "replace") is .Some(raw_replace) {
@@ -463,3 +463,6 @@ pub fn host_call(body: std.json.Value) -> Result<(str, std.json.Value), str> {
     }
     .Ok((method, input))
 }
+
+// The body of a notice a page of an extension sends.
+pub fn notify_input(body: std.json.Value) -> Result<std.json.Value, str> { validate_notify(.Some(body.clone())) }

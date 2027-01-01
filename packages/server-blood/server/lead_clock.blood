@@ -33,11 +33,19 @@ priv fn lead_clock_load(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
     pages.with_mutex { mut p => p.lead_time.loading() }
     let rows: Vec<std.json.Value> = []
+    let left: Vec<(str,u64)> = []
     let _ = session_inventory(config) { row =>
+        let oc = squad_link(row)
+        if field_text(oc,"kind") == "lead-review" && queue_flag(queue_value(row,"metadata"),"hidden") {
+            left.push((field_text(row,"id"),queue_value(oc,"expires").as_u64() ?? 0))
+        }
         rows.push(squad_fields([("id",queue_value(row,"id")),("parentID",queue_value(row,"parentID")),("metadata",queue_value(row,"metadata")),("time",queue_value(row,"time"))]))
     } ?? return false
     let now = machine_time()
-    pages.with_mutex { mut p => for row in rows { p.lead_time.learn(row,now) } }
+    pages.with_mutex { mut p =>
+        for row in rows { p.lead_time.learn(row,now) }
+        p.lead_reviews.left = left
+    }
     if !pages.with_mutex({ mut p => p.lead_time.has_leads() }) {
         pages.with_mutex { mut p => p.lead_time.restore([],Map.new(),now) }
         return true
@@ -142,6 +150,7 @@ priv fn lead_clock_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         defer db.close()
         for owner in called {
             let left = oclead.review_in(db,owner,0) ?? LEAD_CHECKPOINT_MS
+            if left == 0 { review_want(pages,owner) }
             pages.with_mutex { mut p => p.lead_time.plan(owner,now + (if left == 0 { LEAD_CHECKPOINT_MS } else { std.num.min(left,LEAD_CHECKPOINT_MS) })) }
         }
     }

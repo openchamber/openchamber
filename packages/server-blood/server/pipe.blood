@@ -95,7 +95,6 @@ priv struct Pages {
     priv diagnostic_routes: Map<u64,(str,str)> = Map.new(),
     priv chat_grants: occhatassets.Grants = occhatassets.Grants.new(),
     priv chat_streams: Map<u64, ChatStream> = Map.new(),
-    priv speech: SpeechLease = SpeechLease {},
     priv voice_files: VoiceFiles = VoiceFiles {},
     priv node_events: NodeEvents = NodeEvents {},
     priv node_previews: NodePreviews = NodePreviews {},
@@ -131,12 +130,17 @@ priv struct Pages {
     priv socket_events: Vec<str> = [],
     // The same for events of one folder: the folder and the event.
     priv folder_events: Vec<(str, str)> = [],
+    // How many of those the control streams already got.
+    priv folder_shown: u64 = 0,
+    // For the control streams alone.
+    priv control_events: Vec<str> = [],
     // Status changes learned outside the event stream.
     priv live_notices: Vec<str> = [],
     priv preview: PreviewState = PreviewState {},
     priv indexing: SearchInbox = SearchInbox {},
     priv warming: Warming = Warming {},
     priv lead_time: oclead.Team = oclead.new_team(),
+    priv lead_reviews: LeadReviews = LeadReviews {},
     priv lead_sleep: LeadSleep = LeadSleep {},
     priv calls: Map<u32, CallTicket> = Map.new(),
     // Archive requests by connection. Unlike `calls` these outlive the
@@ -178,6 +182,8 @@ priv struct Pages {
     pub compacting: Map<u64, str>,
     pub active: Map<u64, ocsync.Read>,
     pub activity: ocsync.Directory,
+    priv chat_cleanup: ChatCleanup = ChatCleanup {},
+    pub session_recovery: SessionRecovery = SessionRecovery {},
     pub connected: bool = false,
     pub streams: Map<u64, BrowserPipe>,
     pub revoked: Map<u64, http.ConnId>,
@@ -226,9 +232,8 @@ priv fn compact_unmark(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.M
     }
 }
 
-priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancellation } {
+priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO } {
     if browser != 0 { SpaceIO.revoke(browser) }
-    if p.speech.browser == browser { speech_cancel(mut p) }
     let slots: Vec<u32> = []
     p.calls.for_each { slot, ticket => if ticket.browser == browser { slots.push(slot) } }
     for slot in slots {
@@ -238,9 +243,8 @@ priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancella
         if p.browser_commands.beats.remove(ticket.id) is .Some(beat) {
             p.revoked.insert(beat.conn.raw(), beat.conn)
         }
-        if p.notice_streams.remove(ticket.id) is .Some(stream) {
-            p.revoked.insert(stream.conn.raw(), stream.conn)
-        }
+        // Its next pull finds nothing and closes the connection.
+        let _ = p.notice_streams.remove(ticket.id)
     }
     let kept: Vec<u64> = []
     p.archiving.for_each { conn, ticket => if ticket.browser == browser { kept.push(conn) } }

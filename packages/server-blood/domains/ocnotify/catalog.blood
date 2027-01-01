@@ -169,3 +169,39 @@ pub fn Store.disconnect(mut store: Store, access: Access, id: str) -> Reply need
     if !store.registered.contains(id) { return unknown() }
     forget(mut store, id)
 }
+
+// What a delivery signs in with.
+pub struct Signed {
+    pub instance: str,
+    pub token: str,
+    pub id: str,
+    pub login: Option<str>,
+    pub revision: str,
+}
+
+pub fn Store.providers(store: Store) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in store.registered.keys_view() { out.push(id.clone()) }
+    out
+}
+
+// .None when the channel has no account that works. The error is an unreadable file.
+pub fn Store.signed(store: Store, id: str) -> Result<Option<Signed>, str> needs { std.sys.Fs } {
+    let .Some(g) = store.registered.get_view(id) else { return .Ok(.None) }
+    let .Some(rows) = load(store.path) else { return .Err("Notification channel accounts could not be read.") }
+    let .Some(row) = rows.lookup(id) else { return .Ok(.None) }
+    if row.status != "valid" { return .Ok(.None) }
+    if g.instances is .Fixed(origin) && row.instance != origin { return .Ok(.None) }
+    .Ok(.Some(Signed { instance: row.instance.clone(), token: row.token.clone(), id: row.id.clone(), login: row.login.clone(), revision: row.revision.clone() }))
+}
+
+// True when this account is the one that was refused, and now says so.
+pub fn Store.refuse(mut store: Store, id: str, revision: str) -> bool needs { std.sys.Fs } {
+    let .Some(rows) = load(store.path) else { return false }
+    let .Some(row) = rows.lookup(id) else { return false }
+    if row.revision != revision || row.status != "valid" { return false }
+    row.status = "invalid"
+    row.reason = "unauthorized"
+    rows.insert(id.clone(), move row)
+    save(store.path, rows)
+}

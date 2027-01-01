@@ -204,8 +204,7 @@ fn Standing.quiet(state: Standing, live: Live) -> bool {
 }
 
 priv fn watched_live(item: Watched, live: Live) -> bool {
-    // A wait or a workflow wakes its session itself and is not listed here.
-    live.running_ids.contains(item.id) || item.kind == "wait" || item.kind == "workflow"
+    live.running_ids.contains(item.id)
 }
 
 priv enum Resting { Calm, Asks, Alone }

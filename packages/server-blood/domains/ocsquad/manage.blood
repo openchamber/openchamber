@@ -35,7 +35,15 @@ priv fn finish(mut p: std.json.Value, s: Scope) {
     }
     note(mut p,s,"","result",body)
 }
+// A question to the owner says how full the chat of its worker is.
+priv fn question_note(mut p: std.json.Value, s: Scope, t: std.json.Value, question: str, advice: str) {
+    let context = text(latest_entry(t,"history"),"context")
+    let key = text(t,"key")
+    note(mut p,s,key,"question","Squad ${shown(text(p,"poolId"))}, task $key: $question\n${if context == "" { "" } else { "$context\n" }}$advice")
+}
 priv fn requeue(mut t: std.json.Value, now: u64) {
+    // The lead hears how it ended the first time, whatever the next attempt brings.
+    remember_ending(mut t)
     t = omit(t,"escalated outcome question finishedAt closed")
     put(mut t,"state","queued")
     put(mut t,"queuedAt",now)
@@ -110,7 +118,7 @@ priv fn request(mut p: std.json.Value, s: Scope, mut t: std.json.Value, acceptan
     put(mut t,"question",question)
     put(mut t,"escalated",exhausted)
     save_task(mut p,t)
-    note(mut p,s,key,"question","Squad ${shown(text(p,"poolId"))}, task $key: $question\n$advice")
+    question_note(mut p,s,t,question,advice)
 }
 // New work may wait for a result that is already in and will not release it.
 // Call it on the stored Squad after enqueue, never on a trial copy.

@@ -229,13 +229,14 @@ test "a continued squad session charges each task only for its turns" {
     assert(num(last,"tokens") == 10 && get(last,"cost").as_f64() == .Some(0.5))
     assert(num(get(t,"spent"),"tokens") == 50 && !flag(get(t,"spent"),"missing"))
 }
-priv fn archive(mut p: std.json.Value, mut t: std.json.Value, a: std.json.Value, now: u64, idle: str, failure: str, total: std.json.Value = .Null) {
+priv fn archive(mut p: std.json.Value, mut t: std.json.Value, a: std.json.Value, now: u64, idle: str, failure: str, total: std.json.Value = .Null, context: str = "") {
     let model = text(get(a,"profile"),"model")
     let row = pick(a,"worker sessionId report updates requestedHelp lastReply")
     if has(a,"placed") {
         put(mut row,"machine",text(get(a,"placed"),"name"))
         put(mut row,"machineId",text(get(a,"placed"),"nodeId"))
     }
+    if context != "" { put(mut row,"context",context) }
     put(mut row,"model",model)
     put(mut row,"attempt",num(t,"attempts"))
     put(mut row,"startedAt",num(a,"claimedAt"))
@@ -305,7 +306,7 @@ priv fn settle(db: ocorchestrator.Db, mut p: std.json.Value, mut t: std.json.Val
         let reason = text(resolution,"reason")
         t = omit(t,"outcome")
         put(mut t,"accepted",false)
-        archive(mut p,mut t,a,s.now,text(input,"idleId"),"Stopped by the owner: $reason",get(input,"spend"))
+        archive(mut p,mut t,a,s.now,text(input,"idleId"),"Stopped by the owner: $reason",get(input,"spend"),text(input,"context"))
         put(mut t,"reason",reason)
         record(mut t,s,text(p,"owner"),decision,reason)
         if decision == "retry" {
@@ -338,7 +339,7 @@ priv fn settle(db: ocorchestrator.Db, mut p: std.json.Value, mut t: std.json.Val
             if answer != "" {
                 put(mut a,"lastReply",if units(answer) > 2000 { "${trimmed(clip(answer,1999))}…" } else { answer.clone() })
             }
-            archive(mut p,mut t,a,s.now,text(input,"idleId"),"",get(input,"spend"))
+            archive(mut p,mut t,a,s.now,text(input,"idleId"),"",get(input,"spend"),text(input,"context"))
             put(mut t,"state","done")
             save_task(mut p,t)
             return
@@ -376,7 +377,7 @@ priv fn settle(db: ocorchestrator.Db, mut p: std.json.Value, mut t: std.json.Val
     t = omit(t,"outcome")
     if failure == "" && !stopping { put(mut t,"outcome",if has(body,"outcome") { text(body,"outcome") } else { "pass" }) }
     put(mut t,"accepted",false)
-    archive(mut p,mut t,a,s.now,text(input,"idleId"),failure,get(input,"spend"))
+    archive(mut p,mut t,a,s.now,text(input,"idleId"),failure,get(input,"spend"),text(input,"context"))
     forget(mut p,key,false)
     if stopping {
         put(mut t,"state","cancelled")
@@ -417,7 +418,7 @@ priv fn settle(db: ocorchestrator.Db, mut p: std.json.Value, mut t: std.json.Val
         let history = items(t,"history")
         let help = flag(t,"continueAfterQuestion") && !history.is_empty() && flag(history[history.len()-1],"requestedHelp")
         let advice = if help {
-            "Decide whether the extra work is justified within the agreed scope and models. Use squad.answer with squadId and squad:{key:\"$key\",attempt:${num(t,"attempts")},decision:\"approve\" or \"decline\",reason}. To assign it, include helper:{key,brief,role?,resources?,acceptance?} on approval with a new key. The worker resumes with its result. Otherwise include the result or next steps in reason."
+            "Use squad.answer with squadId and squad:{key:\"$key\",attempt:${num(t,"attempts")},decision:\"approve\" or \"decline\",reason}. Approval starts the requested helper. The worker resumes with its result."
         } else { "Use squad.answer with squadId and squad:{key,answer}." }
         if key == "coordinator" && has(p,"requests") {
             p = omit(p,"peerQuestion")
@@ -425,7 +426,7 @@ priv fn settle(db: ocorchestrator.Db, mut p: std.json.Value, mut t: std.json.Val
             let id = shown(text(p,"poolId"))
             note(mut p,s,key,"question","Squad $id: $failure\nReply with squad.answer {squadId:\"$id\",answer}.")
         } else {
-            note(mut p,s,key,"question","Squad ${shown(text(p,"poolId"))}, task $key: $failure\n$advice")
+            question_note(mut p,s,t,clip(failure,8000),advice)
         }
         save_task(mut p,t)
         return

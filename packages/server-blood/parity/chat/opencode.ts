@@ -10,13 +10,15 @@ export type Sent = { method: string; path: string; body: Json };
 // What a scene can do to OpenCode between two requests.
 export type Control =
   | { do: 'chat'; chat: { id: string; [key: string]: Json }; messages?: Json[] }
-  | { do: 'end'; id: string; text?: string; outcome?: 'succeeded' | 'failed' | 'interrupted'; reason?: string }
+  | { do: 'end'; id: string; text?: string; outcome?: 'succeeded' | 'failed' | 'interrupted'; reason?: string; input?: number }
   | { do: 'start'; id: string }
   | { do: 'compact'; id: string; outcome?: 'succeeded' | 'failed' }
   | { do: 'emit'; type: string; data: Json; directory?: string; created?: number }
   // The next `times` requests that match answer this. `hang` keeps them waiting instead.
   | { do: 'answer'; match: string; status?: number; body?: Json; times?: number; hang?: boolean; delay?: number }
   | { do: 'set'; path: string; body: Json }
+  // What a script automation has come to. `null` deletes it.
+  | { do: 'automation'; id: string; change: Json }
   // Background work OpenCode lists. A shell nobody lists is gone.
   | { do: 'jobs'; jobs: { id: string; kind: string; sessionID: string; status?: string; command?: string; title?: string; childSessionID?: string }[] }
   | { do: 'stream'; open: boolean };
@@ -29,9 +31,9 @@ const agents = [{ id: 'build', name: 'build', mode: 'primary', hidden: false, pe
   { id: 'bare', name: 'bare', mode: 'primary', hidden: false, permissions: [{ action: 'openchamber*', resource: '*', effect: 'deny' }] }];
 const answer = (status: number, body?: unknown) => (body === undefined ? new Response(null, { status }) : Response.json(body, { status }));
 
-export function startOpenCode(known: string[] = ['/p/project']) {
+export function startOpenCode(known: string[] = ['/p/project'], now: () => number = Date.now) {
   let ahead = 0;
-  const clock = () => Date.now() + ahead;
+  const clock = () => now() + ahead;
   let jobs: Doc[] = [];
   const log: Sent[] = [];
   const chats = new Map<string, Chat>();
@@ -41,6 +43,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   const rules: (Extract<Control, { do: 'answer' }> & { left: number })[] = [];
   const fixed = new Map<string, Json>();
   const entries = new Map<string, Map<string, Json>>();
+  const automations = new Map<string, Doc & { id: string }>();
   const readers = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const text = new TextEncoder();
   let streaming = true;
@@ -56,6 +59,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
   const next = (prefix: string) => { const count = (counts.get(prefix) ?? 0) + 1; counts.set(prefix, count); return `${prefix}_stub${String(count).padStart(8, '0')}`; };
   // Names a server gave its new chats itself, and what this stand-in would have called them.
   const named = new Map<string, string>();
+  const known_as = (id: string) => [...named].find(([, called]) => called === id)?.[0] ?? id;
   const where = (directory: string) => ({ directory, project: { id: `project-${directory.split('/').at(-1)}`, directory } });
   const emit = (type: string, data: Json, directory?: string, created = clock()) => {
     const event = { id: next('evt'), created, type, ...(directory ? { location: { directory } } : {}), data };
@@ -71,10 +75,10 @@ export function startOpenCode(known: string[] = ['/p/project']) {
     if (chat) chat.time.busy = at;
     emit('session.execution.started', { sessionID: id }, directoryOf(id), at);
   };
-  const reply = (id: string, words: string) => {
+  const reply = (id: string, words: string, input = 10) => {
     const chat = chats.get(id);
     const messageID = next('msg');
-    const tokens = { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } };
+    const tokens = { input, output: 5, reasoning: 0, cache: { read: 0, write: 0 } };
     const used = (chat?.model ?? { providerID: 'stub', id: 'alpha' }) as Json;
     emit('session.step.started', { sessionID: id, assistantMessageID: messageID, agent: chat?.agent ?? 'build', model: used }, directoryOf(id));
     const at = clock();
@@ -160,8 +164,10 @@ export function startOpenCode(known: string[] = ['/p/project']) {
         const told = typeof body.id === 'string' ? body.id : messageID;
         const { id: _id, delivery: _way, resume: _resume, ...payload } = body;
         const message: Message = { id: messageID, type: 'user', text: '', ...payload, time: { created: clock() } } as Message;
-        if ([...listOf(id), ...inbox.get(id) ?? []].some((entry) => entry.id === messageID)) return answer(200, { data: { id: told, sessionID: id } });
+        if ([...listOf(id), ...inbox.get(id) ?? []].some((entry) => entry.id === messageID)) return what !== 'prompt' ? answer(204) : answer(200, { data: { id: told, sessionID: id } });
         admit(id, message, payload);
+        // The client of OpenCode takes only an empty answer for these two.
+        if (what !== 'prompt') return answer(204);
         return answer(200, { data: { id: told, sessionID: id, type: 'user', data: payload, delivery: body.delivery ?? 'steer', timeCreated: clock() } });
       }
       case 'synthetic': {
@@ -238,7 +244,22 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       if (method === 'PUT') held.set(key, body.value ?? null); else held.delete(key);
       return answer(204);
     }
+    if (path.startsWith('/api/experimental/automation')) {
+      const id = path.slice('/api/experimental/automation/'.length);
+      if (!id) {
+        if (method !== 'POST') return answer(200, { data: [...automations.values()] });
+        const made = { ...body, id: next('aut'), status: 'active', state: null, time: { created: now() } };
+        automations.set(made.id, made);
+        return answer(200, { data: made });
+      }
+      if (!automations.has(id)) return answer(404, { _tag: 'AutomationNotFoundError', message: `Automation not found: ${id}` });
+      if (method === 'DELETE') { automations.delete(id); return answer(204); }
+      return answer(200, { data: automations.get(id) });
+    }
     if (method !== 'GET') return answer(204);
+    // Real OpenCode lists the folders it holds as a bare array.
+    if (path === '/api/debug/location' && method === 'GET') return answer(200, []);
+    if (path === '/api/debug/location' && method === 'DELETE') return answer(204);
     if (path.startsWith('/api/agent/')) { const agent = agents.find((item) => item.id === decodeURIComponent(path.slice(11))); return agent ? wrapped(agent) : answer(404, { _tag: 'AgentNotFoundError', message: 'Agent not found' }); }
     switch (path) {
       case '/api/config': return answer(200, [{ type: 'directory', path: '/p/project' }, { type: 'document', path: '/p/project/opencode.json', info: { model: 'stub/alpha', default_agent: 'build' } }]);
@@ -273,11 +294,12 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       return handle(request.method, url, (body && typeof body === 'object' && !Array.isArray(body) ? body : {}) as Doc, request);
     },
   });
-  const control = (act: Control) => {
+  const control = (asked: Control) => {
+    const act = 'id' in asked ? { ...asked, id: known_as(asked.id) } : asked;
     switch (act.do) {
       case 'chat': { const chat = make(act.chat as Doc); if (act.messages) messages.set(chat.id, act.messages as Message[]); return; }
       case 'start': begin(act.id); return;
-      case 'end': if (act.text !== undefined) reply(act.id, act.text); end(act.id, act.outcome ?? 'succeeded', act.reason); return;
+      case 'end': if (act.text !== undefined) reply(act.id, act.text, act.input); end(act.id, act.outcome ?? 'succeeded', act.reason); return;
       case 'compact': {
         emit('session.compaction.started', { sessionID: act.id, reason: 'manual' }, directoryOf(act.id));
         const outcome = act.outcome ?? 'succeeded';
@@ -288,6 +310,7 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       }
       case 'emit': emit(act.type, act.data, act.directory, act.created); return;
       case 'answer': rules.push({ ...act, left: act.times ?? 1 }); return;
+      case 'automation': if (act.change === null) automations.delete(act.id); else automations.set(act.id, { ...automations.get(act.id), ...act.change as Doc, id: act.id }); return;
       case 'set': fixed.set(act.path, act.body); return;
       case 'jobs': jobs = act.jobs.map((job) => ({ status: 'running', time: { started: clock() }, ...job })); emit('experimental.job.updated', {}); return;
       case 'stream': streaming = act.open; if (!act.open) for (const reader of readers) { readers.delete(reader); try { reader.close(); } catch { /* gone */ } } return;

@@ -17,7 +17,7 @@ test "paired dispatch distinguishes the current desktop window from a hub" {
 
 test "health and desktop preflights are live before OpenCode is ready" {
     let config = Access { port: 4321, token: "oc_client_desktop_first", root: "", upstream: 0, web_session: true, ui_password: "test" }
-    provide { ocrepo.Native, octls.Sys, octls.Live, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
+    provide { ocrepo.Native, octls.Sys, octls.Live, PreviewIO, SpaceIO, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
         let reg = octerminal.init([])
         defer octerminal.release(move reg)
         let pages = std.sync.Shared.new_mutex(pages_new())
@@ -40,7 +40,7 @@ test "health and desktop preflights are live before OpenCode is ready" {
         defer bells_release(move bells)
         let skills = std.sync.Shared.new_mutex(new_skills())
         defer skills.release_mutex()
-        provide { http.SseHub.None, Routes(web_rules(config), "1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged, WebAnswer(web_rules(config)) } {
+        provide { MoveFree, http.SseHub.None, Routes(web_rules(config), "1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged, WebAnswer(web_rules(config)) } {
             let app = http.TestServer.new()?
             let res = app.call(http.TestReq.get("/health?probe=1").host("localhost:4321"))
             assert res.status == 200

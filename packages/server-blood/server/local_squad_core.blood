@@ -44,7 +44,7 @@ priv fn squad_start(config:Access, data:std.json.Value) -> oclead.Reply
     }
     let ref = field_text(data,"model")
     let model = model_ref(ref,"","request")
-    if !rules.is_array() || !squad_models(config).contains(ref) { return denied }
+    if !rules.is_array() { return denied }
     let body = std.json.object()
     for field in ["id","agent","metadata","title"] { body.push(field,queue_value(data,field)) }
     body.push("location",squad_fields([("directory",.Str(config.root.clone()))]))
@@ -161,14 +161,14 @@ priv fn squad_follow(config:Access, row:std.json.Value, data:std.json.Value) -> 
 }
 
 priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
-    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    needs { ocorchestrator.Native, ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
     let denied = lead_error(403)
     let failed = lead_error(503)
     let id = req.session.clone()
     if !lead_id(id) || !local_team_current(config,config.watch_owner) { return denied }
     if req.op == "changed" { return lead_ok(.Null) }
     if req.op == "inventory" {
-        let models = squad_models(config)
+        let models = squad_approved(config,config.watch_owner)
         if models.is_empty() { return failed }
         return lead_ok(squad_fields([("online",.Bool(true)),("ready",.Bool(true)),("squad",.Bool(true)),
             ("allowed",.Bool(true)),("free",std.json.Value.from_u64(1)),("models",std.json.Value.parse(std.json.encode(models)) ?? return failed)]))
@@ -207,6 +207,7 @@ priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
             let rows = queue_read(config,"/api/shell") ?? return failed
             return lead_ok(rows)
         }
+        if req.op == "context" { return lead_ok(.Str(context_line(config,id) ?? "")) }
         if req.op == "spend" {
             let tokens = team_tokens(queue_value(row,"tokens"))
             let cost = queue_value(row,"cost")
@@ -238,10 +239,10 @@ priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
                 let child = keys.get(i)
                 if child == id || !lead_id(child) || !(shell_descends(config,child,id,mut parents) ?? false) { continue }
                 if !dispatch_allowed(config) { return denied }
-                let _ = execute(config,"/api/session/$child/interrupt",.Some("{}"))
+                let _ = execute_bare(config,"/api/session/$child/interrupt")
             }
             if !dispatch_allowed(config) { return denied }
-            let _ = execute(config,"$path/interrupt",.Some("{}")) ?? return failed
+            let _ = execute_bare(config,"$path/interrupt") ?? return failed
             return lead_ok(.Null)
         }
     } else if req.op != "synthetic" { return denied }
@@ -255,7 +256,7 @@ priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
 }
 
 priv layer LocalSquad(config:Access, lead:bool, queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>): LeadAux
-    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native,ocrepo.Native } {
+    needs { ocorchestrator.Native,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native,ocrepo.Native } {
     fn request(req:oclead.Request) -> oclead.Reply {
         if req.op == "changed" {
             if lead { lead_changed(queue,config.watch_owner) }
@@ -266,6 +267,8 @@ priv layer LocalSquad(config:Access, lead:bool, queue:std.sync.Shared<std.sync.M
         if req.op == "mailFiles" { return lead_ok(.Bool(mail_files(config))) }
         if req.op == "peerSupport" { return squad_peer_support(config,req.session,field_text(req.data,"node")) }
         if req.op == "remote" || req.op == "placement" { return squad_machine_request(config,req) }
-        squad_core(config,req)
+        let reply = squad_core(config,req)
+        if req.op == "follow" && reply.status == 200 { metadata_told(queue,reply.body) }
+        reply
     }
 }

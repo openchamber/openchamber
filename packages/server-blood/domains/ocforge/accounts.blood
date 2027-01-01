@@ -33,12 +33,18 @@ priv struct CliState {
     status: str
     user: std.json.Value = .Null
     token: str = ""
+    lost: Option<Fail> = .None
 }
 
 priv fn says(status: u16, body: std.json.Value) -> Fail { Fail { message: t(body, "error"), status, body: obj([("status", n(status.to_u64())), ("body", body.clone())]) } }
-priv fn takes_username(provider: str) -> bool { provider == "gerrit" }
-priv fn takes_ssh(provider: str) -> bool { provider != "gerrit" && provider != "github" }
-pub fn has_cli(provider: str) -> bool { provider == "gitea" || provider == "gitlab" || provider == "github" }
+priv fn takes_username(provider: str) -> bool needs { Host } { provider == "gerrit" || provider.starts_with("ext-") && arr(gg(describe(provider), "public.settings.fields")).any({ x => t(x, "kind") == "username" }) }
+priv fn takes_ssh(provider: str) -> bool { provider != "gerrit" && provider != "github" && !provider.starts_with("ext-") }
+// The service of an extension may keep the sign-in itself, and then it may take no tokens at all.
+priv fn service_login(provider: str) -> bool needs { Host } { provider.starts_with("ext-") && truthy(gg(describe(provider), "authMethods.cli")) }
+priv fn takes_tokens(provider: str) -> bool needs { Host } { !provider.starts_with("ext-") || truthy(gg(describe(provider), "authMethods.pat")) }
+priv fn service_only(provider: str) -> bool needs { Host } { service_login(provider) && !takes_tokens(provider) }
+priv fn cli_current(provider: str, one: std.json.Value) -> bool needs { Host } { has_cli(provider) && (flag(one, "cliActive") || service_only(provider)) && !flag(one, "cliDisabled") }
+pub fn has_cli(provider: str) -> bool needs { Host } { provider == "gitea" || provider == "gitlab" || provider == "github" || service_login(provider) }
 
 pub fn identity(provider: str, instance: str, account: str) -> std.json.Value {
     obj([("provider", s(provider)), ("instance", s(instance)), ("accountId", s(account))])
@@ -71,6 +77,10 @@ priv fn verify_row(provider: str, instance: str, row: std.json.Value) -> std.jso
 
 priv fn cli_state(provider: str, instance: str, one: std.json.Value) -> CliState needs { Host } {
     if flag(one, "cliDisabled") { return CliState { status: "disabled" } }
+    if service_login(provider) {
+        let user = ext_forge_service_user(provider, instance) catch { Fail { message, code, status, upstream, kind, extra, body, unapplied } => return CliState { status: "unknown", lost: .Some(Fail { message, code, status, upstream, kind, extra, body, unapplied }) } }
+        return if truthy(user) { CliState { status: "usable", user } } else { CliState { status: "gone" } }
+    }
     let found = cli_token(provider, instance)
     if found.gone { return CliState { status: "gone" } }
     if found.token.is_empty() { return CliState { status: "unknown" } }
@@ -104,13 +114,13 @@ pub fn pat_status(provider: str, instance: str) -> std.json.Value needs { Host }
     let head = obj(base)
     for _ in 0..64 {
         let one = auth_instance(provider, instance)?
-        let rows = arr(g(one, "credentials"))
+        let rows = if takes_tokens(provider) { arr(g(one, "credentials")) } else { [] }
         let cli = has_cli(provider)
-        let switched = cli && flag(one, "cliActive") && !flag(one, "cliDisabled")
+        let switched = cli_current(provider, one)
         let active = if switched { undef() } else { credential_in(one, t(one, "activeCredentialId")) }
         if t(active, "status") == "invalid" { active = undef() }
         let login = if cli { cli_state(provider, instance, one) } else { CliState { status: "" } }
-        if switched && login.status == "gone" { auth_cli_active(provider, instance, false)?; continue }
+        if switched && !service_only(provider) && login.status == "gone" { auth_cli_active(provider, instance, false)?; continue }
         let usable = login.status == "usable"
         let accounts: Vec<std.json.Value> = []
         for row in rows { accounts.push(account_view(provider, instance, row, !is_undef(active) && t(row, "credentialId") == t(active, "credentialId"), rows)) }
@@ -120,6 +130,7 @@ pub fn pat_status(provider: str, instance: str) -> std.json.Value needs { Host }
                 ("user", if usable { placed(login.user, provider, instance) } else { undef() })])
         }
         if is_undef(active) {
+            if login.lost is .Some(why) { fail Fail { message: why.message.clone(), code: why.code.clone(), status: why.status, upstream: why.upstream, kind: why.kind.clone(), extra: with(if why.extra.is_object() { why.extra.clone() } else { obj([]) }, "authUnknown", b(true)) } }
             let on = usable && switched
             let out = with(with(head, "status", s(if on { "connected" } else { "disconnected" })), "connected", b(on))
             if on { out = with(out, "user", placed(login.user, provider, instance)) }
@@ -139,6 +150,7 @@ pub fn pat_status(provider: str, instance: str) -> std.json.Value needs { Host }
 }
 
 pub fn pat_accounts(provider: str, instance: str) -> std.json.Value needs { Host } fails { Fail } {
+    if service_login(provider) { return g(pat_status(provider, instance)?, "accounts") }
     let one = auth_instance(provider, instance)?
     let rows = arr(g(one, "credentials"))
     let switched = has_cli(provider) && flag(one, "cliActive")
@@ -158,10 +170,11 @@ pub fn pat_capabilities(provider: str, instance: str) -> std.json.Value needs { 
     let none = obj([("available", b(false)), ("reason", s("unsupported"))])
     let cli = if !has_cli(provider) { none.clone() } else if supported && usable_cli(provider, instance)?.is_some() { obj([("available", b(true))]) }
         else { obj([("available", b(false)), ("reason", s("cli-unavailable"))]) }
-    obj([("authentication", b(supported)), ("authenticationMethods", obj([("device", none.clone()), ("pat", if supported { obj([("available", b(true))]) } else { none }), ("cli", cli)]))])
+    obj([("authentication", b(supported)), ("authenticationMethods", obj([("device", none.clone()), ("pat", if supported && takes_tokens(provider) { obj([("available", b(true))]) } else { none }), ("cli", cli)]))])
 }
 
 pub fn pat_connect(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } {
+    if !takes_tokens(provider) { fail says(501, obj([("error", s("${label(provider)} does not accept tokens"))])) }
     let name = takes_username(provider)
     if name && username.is_empty() { fail says(400, obj([("error", s("username is required"))])) }
     let user = verify(provider, instance, token, username)?
@@ -189,7 +202,7 @@ pub fn pat_activate(provider: str, instance: str, account: str) -> std.json.Valu
         auth_cli_active(provider, instance, true)?
         return pat_status(provider, instance)?
     }
-    if account.is_empty() || !auth_activate(provider, instance, account)? { fail says(404, obj([("error", s("$title account not found"))])) }
+    if !takes_tokens(provider) || account.is_empty() || !auth_activate(provider, instance, account)? { fail says(404, obj([("error", s("$title account not found"))])) }
     pat_status(provider, instance)?
 }
 
@@ -224,6 +237,16 @@ priv fn cli_session(provider: str, instance: str, one: std.json.Value, token: st
 
 pub fn pat_session(provider: str, instance: str, account: str) -> Session needs { Host } fails { Fail } {
     let one = auth_instance(provider, instance)?
+    if service_login(provider) && (account.starts_with("$instance#cli:") || account.is_empty() && cli_current(provider, one)) {
+        let state = cli_state(provider, instance, one)
+        if state.lost is .Some(why) { fail why.clone() }
+        if state.status != "usable" || !account.is_empty() && account != cli_account(instance, state.user) {
+            if !account.is_empty() { account_gone(provider, instance, account, true)? }
+            fail not_connected(provider, instance, account)
+        }
+        return cli_session(provider, instance, one, "", state.user)
+    }
+    if !takes_tokens(provider) { fail not_connected(provider, instance, account) }
     if has_cli(provider) && account.starts_with("$instance#cli:") {
         let found = if flag(one, "cliDisabled") { CliToken {} } else { cli_token(provider, instance) }
         if found.token.is_empty() { fail not_connected(provider, instance, account) }
@@ -253,6 +276,12 @@ pub fn pat_session(provider: str, instance: str, account: str) -> Session needs 
 // The account new bindings start from, or empty.
 pub fn pat_current(provider: str, instance: str) -> str needs { Host } fails { Fail } {
     let one = auth_instance(provider, instance)?
+    if service_login(provider) && cli_current(provider, one) {
+        let state = cli_state(provider, instance, one)
+        if state.lost is .Some(why) { fail why.clone() }
+        return if state.status == "usable" { cli_account(instance, state.user) } else { "" }
+    }
+    if !takes_tokens(provider) { return "" }
     if has_cli(provider) && flag(one, "cliActive") && !flag(one, "cliDisabled") {
         if usable_cli(provider, instance)? is .Some(state) { return cli_account(instance, state.user) }
     }
@@ -268,10 +297,10 @@ pub fn session_of(provider: str, instance: str, account: str) -> Session needs {
     match provider { "gitlab" => lab_session(provider, instance, account)?, "github" => hub_session(provider, instance, account)?, _ => pat_session(provider, instance, account)? }
 }
 pub fn verify(provider: str, instance: str, token: str, username: str) -> std.json.Value needs { Host } fails { Fail } {
-    match provider { "gitlab" => lab_verify(provider, instance, token, username)?, "gerrit" => gerrit_verify(provider, instance, token, username)?, "github" => hub_verify(provider, instance, token, username)?, _ => gitea_verify(provider, instance, token)? }
+    match provider { "gitlab" => lab_verify(provider, instance, token, username)?, "gerrit" => gerrit_verify(provider, instance, token, username)?, "github" => hub_verify(provider, instance, token, username)?, _ => if provider.starts_with("ext-") { ext_forge_verify(provider, instance, token, username)? } else { gitea_verify(provider, instance, token)? } }
 }
 pub fn probe(provider: str, instance: str, token: str, username: str) -> Probe needs { Host } fails { Fail } {
-    match provider { "gitlab" => lab_probe(provider, instance, token, username)?, "gerrit" => gerrit_probe(provider, instance, token, username)?, "github" => hub_probe(provider, instance, token, username)?, _ => gitea_probe(provider, instance, token)? }
+    match provider { "gitlab" => lab_probe(provider, instance, token, username)?, "gerrit" => gerrit_probe(provider, instance, token, username)?, "github" => hub_probe(provider, instance, token, username)?, _ => if provider.starts_with("ext-") { ext_forge_probe(provider, instance, token, username)? } else { gitea_probe(provider, instance, token)? } }
 }
 pub fn cli_token(provider: str, instance: str) -> CliToken needs { Host } {
     match provider { "gitlab" => lab_cli_token(provider, instance), "gerrit" => gerrit_cli_token(provider, instance), "github" => hub_cli_token(provider, instance), _ => if provider == "gitea" { gt_token(instance) } else { CliToken {} } }
@@ -279,6 +308,22 @@ pub fn cli_token(provider: str, instance: str) -> CliToken needs { Host } {
 pub fn instances_of(provider: str) -> Vec<str> needs { Host } fails { Fail } {
     let out = if provider == "github" { hub_hosts() } else { [] }
     for x in names(auth_instances(provider)?) { if !out.contains(x) { out.push(x.clone()) } }
+    if service_login(provider) { for x in arr(g(describe(provider), "defaultInstances")) { if !out.contains(text(x)) { out.push(text(x)) } } }
     if provider == "gitea" { for x in gt_instances() { if !out.contains(x) { out.push(x.clone()) } } }
     out
+}
+// Once after a start: bindings of accounts that were lost and signed in again while nobody looked.
+pub fn repair_bindings() needs { Host } {
+    let all: Vec<str> = ["github", "gitlab", "gitea", "forgejo", "gerrit"]
+    for row in ext_forge_rows() { all.push(t(row, "id")) }
+    for provider in all {
+        let files: Vec<str> = if provider == "github" { ["source-control-auth.json", "github-auth.json"] } else { ["source-control-auth.json"] }
+        for file in files {
+            let saved = auth_instances(provider, file) catch { _ => continue }
+            for instance in names(saved) { for row in arr(g(g(saved, instance), "credentials")) {
+                if t(row, "status") != "valid" || t(row, "credentialId").is_empty() || t(row, "providerUserId").is_empty() { continue }
+                adopt_account(provider, instance, t(row, "credentialId"), count(row, "revision"), t(row, "providerUserId")) catch { Fail { message, .. } => { Host.log("Failed to repair repository bindings of connected accounts: $message"); return } }
+            } }
+        }
+    }
 }

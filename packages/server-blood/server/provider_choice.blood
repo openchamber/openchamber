@@ -106,7 +106,8 @@ priv fn choice_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shar
     choice_reply(files.values, id, icons)
 }
 
-priv fn provider_choice(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+priv fn provider_choice(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>)
     -> http.Response needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
     if config.supervised.is_some() || !config.satellite.is_empty() { return problem(404, "Not found") }
     let icons = meta.route_id <= 1773
@@ -116,10 +117,9 @@ priv fn provider_choice(req: http.Request, meta: http.RequestMeta, config: Acces
     if id.is_empty() || icon_units(id) > (if icons { 128 } else { 256 }) { return web_send_status(400) }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
     if req.method() == http.Method.Get {
-        let fresh = ocsettings.Reader.new(config.profile.path)
         let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
-        let options = ocsettings.Options { home: if config.options.home.is_empty() { config.profile.path.clone() } else { config.options.home.clone() }, cwd: config.root.clone() }
-        let _ = fresh.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key)
+        let options = ocsettings.Options { home: if config.options.home.is_empty() { config.profile.path.clone() } else { config.options.home.clone() }, cwd: config.root.clone(), chats_root: chats_root(config) }
+        let _ = reader.with { mut state => state.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key) }
         let .Some(files) = choice_files(config, icons) else { return problem(500, "Failed to read provider setting") }
         return choice_reply(files.values, id, icons)
     }

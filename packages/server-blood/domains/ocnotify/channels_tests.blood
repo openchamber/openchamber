@@ -104,9 +104,9 @@ test "origin and approval gates" {
     g.granted = []
     assert(!eligible(g))
     assert(!username("bad:name") && username("a user"))
-    assert(rejected(.Refused { outbound_401: false }, "Sample", "fixture").status == 502)
-    assert(rejected(.Refused { outbound_401: true }, "Sample", "fixture").status == 401)
-    let reflection = rejected(.Provider { status: .Some(429), code: .Some("ECHO_FIXTURE") }, "Sample", "FIXTURE")
+    assert(rejected(.Malformed { message: "x" }, "Sample", "fixture").status == 502)
+    assert(rejected(.Refused, "Sample", "fixture").status == 401)
+    let reflection = rejected(.Provider { status: .Some(429), code: .Some("ECHO_FIXTURE"), message: "" }, "Sample", "FIXTURE")
     assert(reflection.status == 502 && !reflection.body.contains("FIXTURE"))
 }
 

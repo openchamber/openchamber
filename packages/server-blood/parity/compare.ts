@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import type { Call, Catalog, Group, Json } from './model.ts';
 import type { Server } from './stand.ts';
@@ -21,10 +22,12 @@ export type Diff = { name: string; old: string; now: string; key: string };
 
 const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
 // Receipts of writes end a week or a month after them.
-const later = (value: number) => [7, 30].find((days) => near(value - days * 86_400_000));
+// Only minutes from that: the end of a month may also be thirty days away.
+const later = (value: number) => [7, 30].find((days) => Math.abs(value - days * 86_400_000 - Date.now()) < 600_000);
 // Values that are random by nature get a stable name, so old against old stays quiet:
 // - every kind of *Port and the key port: each server and its OpenCode stand-in has its own;
 // - rate-limit reset seconds and near timestamps: they follow the clock;
+// - the name of the machine, which is another one tomorrow;
 // - machine metrics under resources: they are read from the machine while it runs;
 // - events: the diagnostic journal holds each server's own request history and timing;
 // - signature: ECDSA signs the same message differently every time;
@@ -33,6 +36,7 @@ export const calm = (value: Json, own: Server): Json => {
   // A port of this stand differs between its servers, like the server URL did in strings.
   if (typeof value === 'number') return near(value) ? '<now ms>' : later(value) ? `<now ms + ${later(value)} days>` : near(value * 1000) ? '<now s>' : value;
   if (typeof value === 'string') {
+    if (value === hostname()) return '<host>';
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && near(Date.parse(value))) return '<now iso>';
     // Rate-limit headers and dates in seconds move with the clock.
     if (/^\d{10}$/.test(value) && near(Number(value) * 1000)) return '<now s>';

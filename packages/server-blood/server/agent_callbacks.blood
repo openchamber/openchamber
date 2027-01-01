@@ -35,14 +35,13 @@ priv fn agent_signed(req: http.Request, meta: http.RequestMeta, config: Access, 
 
 priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
-    needs { occrypt.Crypto, AutomationVM, http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
+    needs { occrypt.Crypto, AutomationVM, http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio, ocgitrefs.Locks } {
     if !agent_signed(req, meta, config, pages) {
         return if meta.route_id == AGENT_REVIEW { web_send_status(401) } else { json(401, r#"{"error":"Unauthorized"}"#) }
     }
     let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     if meta.route_id == AGENT_PERMISSION { return permission_evaluate(body, config, pages) }
-    // Reviews of a lead's work run over the private channel, so none waits here.
-    if meta.route_id == AGENT_REVIEW { return web_send_status(403) }
+    if meta.route_id == AGENT_REVIEW { return review_answer(body, config, pages) }
     let session = service_text(body, "sessionID")
     if meta.route_id == AGENT_CONTEXT {
         let line: Option<str> = if session.is_empty() { .None } else { context_line(config, session) }
@@ -57,7 +56,7 @@ priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config
 
 priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
-    needs { occrypt.Crypto, AutomationVM, http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
+    needs { occrypt.Crypto, AutomationVM, http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Stdio, ocgitrefs.Locks } {
     let (squad, fence) = squad_claim(config, body)
     let call = match occaller.callback(body, squad, fence) { .Ok(value) => value, .Err(reason) => return call_reply(reason.clone()) }
     if callback_worker(config, call) is .Some(reason) { return call_reply(occaller.finish(call, .Error(reason.clone()))) }
@@ -101,6 +100,13 @@ priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Acces
     let transfer = std.sync.Mutex.new(none)
     defer { let _ = transfer.into_inner() }
     provide { AnswerGate(meta, pages) } {
+        // A wait belongs to any chat, also to one that another chat started.
+        if call.action.starts_with("wait.") && occaller.target(call.input) is .Ok(.Omitted) {
+            scoped.lead_private = true
+            scoped.watch_owner = call.session.clone()
+            scoped.session_work_root = config.automation_root.clone()
+            return provide { LivePullForge } { call_reply(dispatch_finish(call, waits_tool(scoped, call, pages, queue, timer_project(scoped) ?? ""))) }
+        }
         let fence = field_text(body, "poolFence")
         call_reply(if call.action.starts_with("workflow.") { local_workflow(scoped, call, pages) }
             else if local_squad_action(call.action) || !fence.is_empty() { local_squad_call(scoped, call, fence, queue) }
@@ -156,7 +162,7 @@ priv fn callback_worker(config: Access, call: occaller.Call) -> Option<occaller.
 priv fn squad_claim(config: Access, body: std.json.Value) -> (str, str) needs { http.Client } {
     let id = field_text(body, "sessionID").trim()
     if field_text(body, "poolFence").is_empty() || id.is_empty() { return ("", "") }
-    let row = control_exists(config, id) catch { _ => return ("", "") }
+    let .Ok(row) = (try control_exists(config, id)) else { return ("", "") }
     let link = squad_link(row)
     let pool = field_text(link, "poolId")
     if field_text(link, "kind") != "workflow-agent" || !pool.starts_with("pool_") || !queue_value(row, "parentID").is_null() { return ("", "") }
@@ -260,7 +266,7 @@ priv fn permission_evaluate(body: std.json.Value, config: Access, pages: std.syn
         pages.with_mutex { mut p =>
             let rows: Vec<SafetySeen> = []
             for row in p.safety_seen { if row.key != key && now - row.at < SAFETY_KEEP_NS { rows.push(row.clone()) } }
-            if rows.len() >= SAFETY_KEPT { try { let _ = rows.remove(0)? } catch { std.NotFound { .. } => () } }
+            if rows.len() >= SAFETY_KEPT { let _ = try rows.remove(0) }
             rows.push(SafetySeen { key: key.clone(), at: now, answer: answer.clone() })
             p.safety_seen = rows
         }

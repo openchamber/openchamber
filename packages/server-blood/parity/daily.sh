@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
-#   daily.sh [--accept] settings|files
-#   daily.sh account|machines|quota|opencode
+#   daily.sh [--accept] settings|files|quota|speech
+#   daily.sh account|machines|opencode
 #   daily.sh sessions|knowledge [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
@@ -12,12 +12,19 @@ group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
 if [[ $group == sessions || $group == knowledge || $group == leads ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
-if [[ $group == quota ]]; then
-  # This group is about what the server asks others, so it needs real connections: one Blood server, a
+if [[ $group == quota || $group == scm || $group == speech ]]; then
+  # These groups are about what the server asks others, so they need real connections: one Blood server, a
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
-  #   PARITY_RECORD=<old checkout> daily.sh quota   writes the answers of the old server again
+  #   PARITY_RECORD=<old checkout> daily.sh $group  writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
-  scenes=roles,notices,usage,logins,resets,saved,providers
+  scenes=roles,notices,updates,keys,usage,logins,resets,saved,providers
+  own=()
+  if [[ $group == speech ]]; then
+    scenes=speech
+    own=(--managed --env=OPENCHAMBER_ALLOW_REMOTE_OPENAI_COMPAT_URLS=true --env=INVENTED_KEY=invented-from-environment)
+  fi
+  # SCENE=<pattern> plays only the scenes of this name.
+  [[ $group != scm ]] || scenes=scm-daily
   out=$(mktemp -d); stand=
   trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
   mode=replay; place=$(cd ../../.. && pwd -P); servers=(--alone)
@@ -27,10 +34,22 @@ if [[ $group == quota ]]; then
     [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
     servers+=("blood=$server")
   fi
-  bun stand.ts "$out/state.json" "$place" --world "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
-  for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
-  rc=0; bun scenes.ts "$scenes" "$mode" "cases/$group.jsonl" "$out/state.json" > "$out/play" || rc=$?
-  tail -1 "$out/play"
+  rc=0
+  # Logins out of the launch environment need a start of their own for each set of variables.
+  kinds=(plain)
+  [[ $group != quota ]] || kinds+=(folder token files)
+  for kind in "${kinds[@]}"; do
+    play=$scenes cases=cases/$group.jsonl more=()
+    if [[ $kind != plain ]]; then play=keys cases=cases/$group-$kind.jsonl; mapfile -t more < <(bun scenes/keys.ts "$kind"); fi
+    rm -f "$out/state.json"
+    bun stand.ts "$out/state.json" "$place" --world "${own[@]}" "${more[@]}" "${servers[@]}" > "$out/log" 2>&1 < /dev/null & stand=$!
+    for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
+    # OpenCode itself starts after the server does.
+    [[ $group != speech ]] || sleep 15
+    KEYS=$kind bun scenes.ts "$play" "$mode" "$cases" "$out/state.json" > "$out/one" || rc=$?
+    tail -1 "$out/one"; cat "$out/one" >> "$out/play"
+    kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
+  done
   # One line per difference with the first scene that shows it, the most frequent first.
   awk -F '\t' '$1 == "DIFFERENT" { place = substr($3, 1, 240); if (!count[place]++) first[place] = $2 } END { for (place in count) printf "%7d %s  [%s]\n", count[place], place, first[place] }' "$out/play" | sort -rn | head -40
   [[ -z $accept ]] || { grep '^DIFFERENT' "$out/play" | cut -f2-; } > "cases/$group.accepted.tsv" || :
@@ -54,6 +73,24 @@ if [[ $group == opencode ]]; then
   kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
   bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json || rc=$?
   [[ $rc == 0 ]] || bun -e 'for (const row of await Bun.file(process.argv[1]).json()) console.log(`${row.scene} | ${row.request.slice(0, 160)}\n  ${row.what}: ${row.old}\n  now: ${row.now}`)' "$out/routes.json" | cut -c1-300 | head -120
+  exit "$rc"
+fi
+if [[ $group == extensions ]]; then
+  # Extensions run programs, draw panels over WebSockets and work when nobody asks: the built server again, with
+  # a stand-in for GitHub, npm and OpenCode. There is no list of accepted differences.
+  #   PARITY_RECORD=<old checkout> daily.sh extensions   compares both servers and writes the answers again
+  #   PARITY_ONLY=<regexp>                               plays some scenes
+  export PARITY_VERSION=2.12.1
+  out=$(mktemp -d); stand=
+  trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
+  place=$(cd ../../.. && pwd -P); servers=(--alone); mode=--replay
+  server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  if [[ -n ${PARITY_RECORD:-} ]]; then mode=--record; place=$PARITY_RECORD; servers=(); fi
+  limits=(--env=OPENCHAMBER_PLUGIN_KEY_FILE=/p/home/plugin-key --env=OPENCHAMBER_GUEST_UPLOAD_MAX_BYTES=70000)
+  bun stand.ts "$out/state.json" "$place" --world "${limits[@]}" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
+  for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
+  rc=0; bun extensions/run.ts "$out/state.json" blood "${PARITY_OUT:-$out/result.json}" "$mode" cases/extensions.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
   exit "$rc"
 fi
 if [[ $group == machines ]]; then
