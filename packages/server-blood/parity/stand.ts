@@ -1,6 +1,6 @@
 // Starts every server of a comparison once and keeps them until Ctrl+C, or until nobody used them
 // for 15 minutes: three servers hold over 1 GB of memory.
-//   bun stand.ts <state.json> <old checkout> [--world] [--env=NAME=value ...] [name=server binary ...]
+//   bun stand.ts <state.json> <old checkout> [--world] [--seed=scenes/pulls.ts] [--env=NAME=value ...] [name=server binary ...]
 // `a` and `b` are the old server twice, what differs between them is noise.
 // Each server sees the same paths, because bwrap mounts its own folders at /p.
 import { spawn, type Subprocess } from 'bun';
@@ -26,6 +26,9 @@ const alone = rest.includes('--alone');
 // With --world every public host leads to world.mjs on this machine.
 const outside = rest.includes('--world') ? await openWorld(2 + binaries.length) : null;
 const here = import.meta.dir;
+// --seed=<scenes file> lets that file prepare each server's folder before the start.
+const seedFrom = rest.find((item) => item.startsWith('--seed='))?.slice(7);
+const seed = seedFrom ? (await import(path.resolve(seedFrom)) as { seed: (dir: string) => void }).seed : null;
 const old = realpathSync(checkout);
 const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
 const fixedGit = process.env.PARITY_FIXED_GIT === '1';
@@ -56,6 +59,7 @@ async function start(name: string, binary: string): Promise<Server> {
   const project = `path_${Buffer.from('/p/project').toString('base64url')}`;
   writeFileSync(path.join(dir, 'data/settings.json'), JSON.stringify({ projects: [{ id: project, path: '/p/project', label: 'Lab', addedAt: 1700000000000 }], activeProjectId: project, lastDirectory: '/p/project' }));
   for (const [name, text] of Object.entries(seedFiles(password))) writeFileSync(path.join(dir, 'data', name), text, { mode: 0o600 });
+  seed?.(dir);
   if (tunnel) {
     mkdirSync(path.join(dir, 'tools'));
     writeFileSync(path.join(dir, 'tools/cloudflared'), `#!/bin/bash

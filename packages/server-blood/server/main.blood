@@ -990,7 +990,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                 std.tasks.Task.join_ok<()>(move first)
                 std.tasks.Task.join_ok<()>(move second)
             }
-            if config.local_guests || local_answer_listener(config) {
+            if config.local_guests || local_share_listener(config) {
                 let access = config.clone()
                 let writer = writer_open(mut access,"wait.lock") ?? return false
                 defer writer_close(move writer)

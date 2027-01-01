@@ -372,9 +372,11 @@ priv fn push_deliver(config: Access, job: PushJob, clients: std.json.Value, queu
     data.push("type",.Str(job.kind.clone()))
     if !notice.session.is_empty() { data.push("sessionId",.Str(notice.session.clone())) }
     if !notice.message.is_empty() { data.push("messageId",.Str(notice.message.clone())) }
-    data.push("sessionName",.Str(notice.name.clone()))
-    // Nothing opens a pull request's notice on a device, so it has no number.
-    if job.kind != "pull-request" { data.push("nid",.Str("${ledger.last}")) }
+    // A pull request belongs to no chat, and nothing opens its notice on a device, so it has no number.
+    if job.kind != "pull-request" {
+        data.push("sessionName",.Str(notice.name.clone()))
+        data.push("nid",.Str("${ledger.last}"))
+    }
     let payload = std.json.object()
     payload.push("title",.Str(notice.title.clone()))
     payload.push("body",.Str(notice.body.clone()))

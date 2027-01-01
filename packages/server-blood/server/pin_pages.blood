@@ -222,7 +222,10 @@ priv fn pin_reply(config:Access,profile:std.os.DirFd,dir:std.os.DirFd,relay:PinR
     json(200,inbox_view(next,false,now).encode())
 }
 
-priv fn pin_observed(row:std.json.Value,state:std.json.Value) -> Option<std.json.Value> {
+priv fn pin_observed(before:std.json.Value,state:std.json.Value) -> Option<std.json.Value> {
+    // When the link was opened, for the card of the page.
+    let opens = queue_value(state,"opens")
+    let row = if opens.is_array() { page_set(before,"opens",opens) } else { before.clone() }
     if field_text(state,"status") != "answered" { return page_observed(row,state,false) }
     let answer = queue_value(state,"answer")
     if !answer_unique(answer) || queue_value(answer,"v").as_u64() != .Some(1) { return .None }
@@ -263,7 +266,10 @@ priv fn pin_pending(config:Access,receipt:std.json.Value,mut event:str,mut curso
         for i in 0..rows.len() {
             let row = rows.at(i) ?? return .None
             let id = field_text(row,"shareId")
-            if !page_token(id,22) || queue_flag(row,"relayClosed") { continue }
+            let delivery = queue_value(row,"delivery")
+            // A closed link may still hold an answer its chat has not taken.
+            let waits = field_text(row,"status") == "answered" && delivery.is_object() && !queue_flag(delivery,"delivered")
+            if !page_token(id,22) || (queue_flag(row,"relayClosed") && !waits) { continue }
             if !receipt.is_null() {
                 let .Some(saved) = page_receipted(group,row,.Null,receipt) else { continue }
                 let held = ocdirlock.hold(dir.open_dir_at_nofollow(".") ?? return .None,false) ?? return .None
@@ -274,11 +280,16 @@ priv fn pin_pending(config:Access,receipt:std.json.Value,mut event:str,mut curso
             let key = "$name:$i"
             if key <= cursor || !"open locked answered".split(" ").contains(field_text(row,"status")) { continue }
             cursor = key.clone()
+            if field_text(row,"status") == "answered" && !queue_flag(delivery,"delivered") { return .Some(page_message(group,row,.Null)) }
             let relay = pin_relay(config)?
             let base = field_text(group,"relayBase")
+            // A page stays at the relay it was sent through. Only an enterprise policy names the one allowed.
+            if relay.bases.contains("https://share.openchamber.dev") {
+                relay.base = base.clone()
+                relay.bases.push(base.clone())
+            }
             if base != relay.base || !relay.bases.contains(base) { return .None }
             let next = if field_text(row,"status") == "answered" {
-                if !queue_flag(queue_value(row,"delivery"),"delivered") { return .Some(page_message(group,row,.Null)) }
                 let packet = squad_fields([("action",.Str("revoke")),("id",.Str(id.clone()))])
                 let reply = pin_request(config,profile,relay,base,packet)
                 if field_text(reply,"id") != id || !queue_flag(reply,"closed") { return .None }

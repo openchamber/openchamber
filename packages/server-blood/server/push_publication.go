@@ -255,6 +255,7 @@ func publicationRelay(dir int, in relayFrame) ([]byte, error) {
 			States []struct {
 				ID, Status, Answer string
 				AnsweredAt         int64
+				Opens              []int64
 			}
 		}
 		if json.Unmarshal(raw, &reply) != nil || len(reply.States) != 1 || reply.States[0].ID != p.ID {
@@ -262,7 +263,7 @@ func publicationRelay(dir int, in relayFrame) ([]byte, error) {
 		}
 		state := reply.States[0]
 		if state.Status != "answered" {
-			return json.Marshal(map[string]string{"status": state.Status})
+			return json.Marshal(map[string]any{"status": state.Status, "opens": state.Opens})
 		}
 		_, enc, err := p.keys()
 		if err != nil || p.Access != "pin" {
@@ -280,7 +281,7 @@ func publicationRelay(dir int, in relayFrame) ([]byte, error) {
 		if err != nil || !json.Valid(plain) {
 			return nil, badPush
 		}
-		return json.Marshal(map[string]any{"status": state.Status, "answeredAt": state.AnsweredAt, "answer": json.RawMessage(plain)})
+		return json.Marshal(map[string]any{"status": state.Status, "answeredAt": state.AnsweredAt, "opens": state.Opens, "answer": json.RawMessage(plain)})
 	case "read":
 		return publicationPost(in, key, "/p/states", "", []byte(`{"ids":["`+p.ID+`"]}`))
 	case "revoke":

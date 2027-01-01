@@ -175,10 +175,11 @@ priv fn notice_hold(message: str) -> bool {
 // Use the same placement as the directory stream. queue_target verifies
 // the session ID and folder before fetching the reply.
 priv fn notice_directory(root: str, payload: std.json.Value, directory: str, placement: str) -> str {
-    if directory == root { return directory.clone() }
+    if directory != "global" { return directory.clone() }
+    if !placement.is_empty() { return placement.clone() }
+    // A question may belong to no chat. One of a chat without a known folder finds it in notice_run.
     let kind = field_text(payload,"type")
-    if !kind.starts_with("session.execution.") && !kind.starts_with("session.step.") && kind != "session.idle" { return "" }
-    if directory == "global" { placement.clone() } else { directory.clone() }
+    if kind.starts_with("form.") || kind.starts_with("permission.") { root.clone() } else { "" }
 }
 
 priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, folder: str = "") {
@@ -411,7 +412,6 @@ priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<st
         if soon { return }
     }
     let notice = notice_compose(config,event,session,settings,owner)
-    if config.root != launch.root && !project_paths(launch).contains(config.root) { return }
     notice_send(event,settings,notice,queue)
 }
 

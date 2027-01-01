@@ -3,7 +3,12 @@ namespace server
 // The wait writer belongs to the standalone listener. A guest registry,
 // when present, shares that writer but grants no answer authority.
 priv fn local_answer_listener(config: Access) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
-    config.managed && config.supervised.is_none() && !config.token.is_empty() &&
+    config.managed && local_share_listener(config)
+}
+
+// Answers to shared pages arrive whoever started OpenCode.
+priv fn local_share_listener(config: Access) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    config.supervised.is_none() && !config.token.is_empty() &&
         config.satellite.is_empty() && config.move_session.is_empty() && guest_policy(config)
 }
 

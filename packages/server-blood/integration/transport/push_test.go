@@ -19,7 +19,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -180,7 +179,7 @@ func TestPushDelivery(t *testing.T) {
 		return
 	}
 	f := pushSetup(t)
-	for _, endpoint := range []string{"http://fcm.googleapis.com/fcm/send/a", "https://user@fcm.googleapis.com/fcm/send/a", "https://127.0.0.1/a", "https://localhost/a"} {
+	for _, endpoint := range []string{"ftp://fcm.googleapis.com/fcm/send/a", "https://user@fcm.googleapis.com/fcm/send/a", "https://127.0.0.1/a", "https://localhost/a"} {
 		p := f.web
 		p.Target.Endpoint = endpoint
 		if pushOne(p).Code != 0 {
