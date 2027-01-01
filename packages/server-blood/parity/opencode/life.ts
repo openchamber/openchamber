@@ -56,7 +56,9 @@ const first = async (run: Run) => {
 };
 // What an agent of this OpenCode gets: the tools with their words, the hooks, and the answer of each tool.
 const CALLS: [string, unknown][] = [
-  ['openchamber', { action: 'projects.list', parameters: {} }], ['openchamber', { action: 'no.such' }],
+  ['openchamber', { action: 'projects.list', parameters: {} }], ['openchamber', { action: 'no.such' }], ['openchamber', { action: 'projects.list', parameters: { nope: 1 } }], ['openchamber', { action: 'projects.list', parameters: 'text' }],
+  ['openchamber', { action: 'models.list', parameters: {} }], ['openchamber', { action: 'machines.list' }], ['openchamber', { action: 'session.list', parameters: {} }], ['openchamber', { action: 'session.status', parameters: { sessionId: 'ses_one' } }], ['openchamber', { action: 'folder.list' }],
+  ['openchamber', { action: 'watch.list' }], ['openchamber', { action: 'squad.list' }], ['openchamber_report', { state: 'done', summary: 'Text' }], ['openchamber_secret', { action: 'secret.list' }], ['openchamber_workflow', { action: 'workflow.list' }], ['openchamber_render', { action: 'render.page', parameters: {} }],
   ['openchamber_web', { action: 'web.list', parameters: {} }], ['openchamber_web', { action: 'web.snapshot', parameters: {} }],
   ['openchamber_memory', { action: 'memory.list', parameters: {} }], ['openchamber_memory', { action: 'memory.save', parameters: { text: 'Lab fact', scope: 'global' } }], ['openchamber_memory', { action: 'memory.list' }],
   ['openchamber_knowledge', { action: 'knowledge.list', parameters: {} }], ['openchamber_knowledge', { action: 'knowledge.save', parameters: { kind: 'note', title: 'Lab', content: 'Text' } }], ['openchamber_knowledge', { action: 'todo.list' }],

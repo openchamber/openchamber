@@ -457,8 +457,29 @@ if (isMainThread) {
       }
     })
     await secretKit.watch(ctx)
-    // The words of these tools come from the plugin beside this one.
-    const shaped = tool => ({ ...tool, ...globalThis[Symbol.for('openchamber.managed.shapes')]?.get(tool.name) })
+    // The plugin beside this one holds the tools as every OpenCode gets them. Here they ask over the channel. Pages
+    // and secrets keep their own way, because they wait for the user.
+    const own = new Map()
+    const shaped = tool => {
+      const known = globalThis[Symbol.for('openchamber.managed.shapes')]?.get(tool.name)
+      if (!known) return tool
+      const { execute, ...words } = known
+      if (tool.name === 'openchamber_render' || tool.name === 'openchamber_secret') return { ...tool, ...words }
+      own.set(tool.name, tool)
+      return { ...tool, ...words, execute }
+    }
+    globalThis[Symbol.for('openchamber.managed.send')] = async (url, init) => {
+      const { tool, input, sessionID, messageID, callID } = JSON.parse(init.body)
+      if (!own.has(tool)) return fetch(url, init)
+      try {
+        const { content } = await own.get(tool).execute(input, { sessionID, messageID, id: callID, signal: init.signal })
+        return new Response(JSON.stringify({ action: input.action, ...JSON.parse(content) }))
+      } catch (error) {
+        // The address names every action there is.
+        if (error?.unsupported && live) return fetch(url, init)
+        throw error
+      }
+    }
     const install = () => ctx.tool.transform(target => {
       const tools = { add: tool => target.add(shaped(tool)), namespace: target.namespace?.bind(target) }
       if (!live) return
@@ -612,7 +633,7 @@ if (isMainThread) {
               return refused({ schemaVersion: 1, action, ok: false, error: { kind: 'usage',
                 message: invalid ? 'parameters must be an object.' : 'parameters.action conflicts with action. Put action beside parameters once.' } })
             }
-            if (!allowed.includes(action)) throw new Error('Unsupported action')
+            if (!allowed.includes(action)) throw Object.assign(new Error('Unsupported action'), { unsupported: true })
             const args = { ...flat, ...parameters, action: usage ? 'usage.read' : action }
             if (name === 'openchamber') {
               for (const key of ['own', 'last', 'lastAssistant', 'answerNow', 'all', 'allProjects', 'inWork', 'busy', 'children', 'withStatus', 'mine', 'peers', 'leads', 'setUpstream']) {
@@ -644,7 +665,7 @@ if (isMainThread) {
             signal.throwIfAborted()
             const metadata = { schemaVersion: 1, action: args.action, ok: result.ok === true }
             if (render && typeof result.data?.answered === 'boolean') metadata.answer = result.data
-            return { content: JSON.stringify(result), metadata: { [render ? 'openchamber' : name]: metadata } }
+            return { content: JSON.stringify(result), metadata: { openchamber: metadata } }
           }
         })
       }

@@ -73,7 +73,7 @@ if (plan.load) {
     let call; try { call = JSON.parse(readFileSync('/p/call.json', 'utf8')); } catch { return; }
     rmSync('/p/call.json');
     let answer;
-    try { answer = await tools.get(call.tool).execute(call.input, { sessionID: 'ses_one', messageID: 'msg_one', id: 'call_one', agent: 'build', signal: AbortSignal.timeout(15000), progress: async () => {}, ...call.context }); } catch (error) { answer = { threw: String(error?.message ?? error) }; }
+    try { answer = await tools.get(call.tool).execute(call.input, { sessionID: 'ses_one', messageID: 'msg_one', id: `call_${call.id}`, agent: 'build', signal: AbortSignal.timeout(15000), progress: async () => {}, ...call.context }); } catch (error) { answer = { threw: String(error?.message ?? error) }; }
     writeFileSync('/p/answer.json', JSON.stringify({ id: call.id, answer }));
   }, 100);
 }

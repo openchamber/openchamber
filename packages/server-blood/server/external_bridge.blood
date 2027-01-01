@@ -95,7 +95,7 @@ priv fn bridge_folder(dir: str, file: str) -> bool needs { std.sys.Fs, std.os.Li
 
 // The plugin with the agent tools for an OpenCode this server starts. The same source sleeps there when a user
 // listed it, so this copy loses that question. What other plugins of this launch already do is left out. Beside the
-// private channel it runs only the tools which that channel does not carry, and lends the others their descriptions.
+// private channel it lends its tools to that channel, which carries what they ask instead of the address.
 priv const TOOLS_OPEN: [str; 6] = ["web", "memory", "knowledge", "notify", "image", "actions"]
 priv const TOOLS_ENTRY: str = r###"import plugin from './tools.js'
 const over = (target, changes) => target && new Proxy(target, { get(own, key) {
@@ -119,7 +119,7 @@ export default {
         return ctx.session.hook(name, draft => draft.agent === 'openchamber-private-review' ? undefined : run(over(draft, { tools: undefined })), options)
       } }),
       tool: over(ctx.tool, { transform: run => ctx.tool.transform(tools => run(over(tools, {
-        add: tool => { if (names.includes(tool.name)) tools.add(tool); else shapes.set(tool.name, { description: tool.description, options: tool.options, input: tool.input }) }
+        add: tool => { if (names.includes(tool.name)) tools.add(tool); else shapes.set(tool.name, { description: tool.description, options: tool.options, input: tool.input, execute: tool.execute }) }
       }))) })
     })
     return plugin.setup(over(ctx, changes))
@@ -137,6 +137,7 @@ priv fn tools_source(config: Access) -> str {
     bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode("${config.profile.path}/$TOOLS_FILE"))
         .replace("  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return { connection: null, reason: null }\n", "")
         .replace("!process.env.OPENCHAMBER_AGENT_TOOL_URL", "true")
+        .replace("await fetch(endpoint, {", "await (globalThis[Symbol.for('openchamber.managed.send')] ?? fetch)(endpoint, {")
 }
 
 priv fn tools_folder(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
