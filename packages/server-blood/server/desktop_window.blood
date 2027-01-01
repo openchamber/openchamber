@@ -4,49 +4,35 @@ priv shareable extern service DesktopChannel {
     fn open() -> i32 = "oclaunch_desktop_open"
     fn send(buf: [u8]) -> i64 = "oclaunch_desktop_send"
     fn recv(mut buf: [u8]) -> i64 = "oclaunch_desktop_recv"
-    fn claim() -> i32 = "oclaunch_embedded_claim"
-    fn release(complete: i32) = "oclaunch_embedded_release"
+    fn open_calls(window: i32) -> i32 = "oclaunch_calls_open"
+    fn call(buf: [u8]) -> i64 = "oclaunch_call"
+    fn answer(id: u64, mut buf: [u8]) -> i64 = "oclaunch_call_answer"
+    fn drop_call(id: u64) = "oclaunch_call_drop"
 }
 
-// The npm host uses the same verified parent descriptor as the window
-// service, exclusively in embedded mode. Bound both contention and frames.
+// Asks the program that owns this server: the desktop app's service or the npm
+// host. Calls from several workers share the channel.
 priv fn embedded_call(method: str, argument: str) -> Option<std.json.Value> needs { DesktopChannel, std.sys.Clock } {
     let start = std.sys.Clock.now()
     let pause = std.time.Duration { ns: 2000000 }
-    loop {
-        let claim = DesktopChannel.claim()
-        if claim == 1 { break }
-        if claim < 0 || std.sys.Clock.now() - start > 1000000000 { return .None }
+    // The app's service gives up on an update after 10 minutes and says so.
+    let timeout: u64 = if method == "forward" { 5000000000 } else { 610000000000 }
+    let frame: Vec<str> = [method.clone(),argument.clone()]
+    let request = std.bytes.of_str(std.json.encode(frame))
+    let id: i64 = 0
+    while id == 0 {
+        id = DesktopChannel.call(request[0..request.len()])
+        if id < 0 || std.sys.Clock.now() - start > timeout { return .None }
+        if id == 0 { std.sys.Clock.sleep(pause) }
+    }
+    let reply = std.bytes.Bytes.zeroed(262144)
+    while std.sys.Clock.now() - start < timeout {
+        let n = DesktopChannel.answer(id.to_u64(),mut reply.slice_mut(0,262144))
+        if n < 0 { return .None }
+        if n > 0 { return .Some(std.json.Value.parse_bytes(reply.view_range(0,n.to_u64())) ?? return .None) }
         std.sys.Clock.sleep(pause)
     }
-    let complete: i32 = 0
-    defer { DesktopChannel.release(complete) }
-    let frame: Vec<str> = [method.clone(),argument.clone()]
-    let request = std.bytes.of_str("${std.json.encode(frame)}\n")
-    let sent: u64 = 0
-    let timeout: u64 = if method == "install" { 600000000000 } else if method == "forward" { 3000000000 } else { 60000000000 }
-    let reply = std.bytes.Bytes.zeroed(262144)
-    let used: u64 = 0
-    while std.sys.Clock.now() - start < timeout {
-        if sent < request.len() {
-            let n = DesktopChannel.send(request[sent..request.len()])
-            if n < 0 { return .None }
-            if n == 0 { std.sys.Clock.sleep(pause) }
-            sent += n.to_u64()
-            continue
-        }
-        let n = DesktopChannel.recv(mut reply.slice_mut(used,262144))
-        if n < 0 { return .None }
-        if n == 0 { std.sys.Clock.sleep(pause); continue }
-        used += n.to_u64()
-        let bytes = reply.view_range(0,used)
-        if bytes[used-1] == 10 {
-            let result = std.json.Value.parse_bytes(bytes) ?? return .None
-            complete = 1
-            return .Some(move result)
-        }
-        if used == reply.len() { return .None }
-    }
+    DesktopChannel.drop_call(id.to_u64())
     .None
 }
 

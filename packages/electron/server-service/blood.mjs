@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { launchBloodChild } from '../../server-blood/host/controller.mjs';
+import { answerHostCalls, launchBloodChild } from '../../server-blood/host/controller.mjs';
 import { bloodPlatform } from '../blood-platform.mjs';
 import { checkWindowsFiles } from '../scripts/windows-executable.mjs';
 
@@ -55,7 +55,7 @@ export function desktopShellEnvironment(source, platform = process.platform) {
   return env;
 }
 
-export function desktopEnvironment({ directory, root, profile, version, windowChannel, bundled }, { desktopClientToken, uiPassword, onDesktopNotification, lanActive, lanBlockedReason }) {
+export function desktopEnvironment({ directory, root, profile, version, windowChannel, bundled }, { desktopClientToken, uiPassword, onDesktopNotification, desktopUpdater, desktopSshForward, lanActive, lanBlockedReason }) {
   const env = {
     ...desktopShellEnvironment(process.env),
     HOME: os.homedir(), PATH: '/usr/bin:/bin',
@@ -70,6 +70,8 @@ export function desktopEnvironment({ directory, root, profile, version, windowCh
     OPENCHAMBER_LOCAL_TOKEN: windowChannel ? `oc_client_desktop_${randomBytes(32).toString('base64url')}` : desktopClientToken,
     ...(windowChannel && { OPENCHAMBER_LOCAL_DESKTOP_CHANNEL: '3' }),
     ...(onDesktopNotification && { OPENCHAMBER_DESKTOP_NOTIFY: 'true' }),
+    ...(windowChannel && desktopUpdater && { OPENCHAMBER_EMBEDDED_UPDATES: '1' }),
+    ...(windowChannel && desktopSshForward && { OPENCHAMBER_EMBEDDED_FORWARD: '1' }),
     OPENCHAMBER_LOCAL_UI_PASSWORD: uiPassword || '',
     ...(lanActive && { OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: 'true' }),
     ...(lanBlockedReason && { OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON: lanBlockedReason }),
@@ -153,6 +155,34 @@ function windowChannel(socket, { onDesktopNotification, onWindowTrusted }) {
   };
 }
 
+// Long enough for the answer to reach the browser that asked for the update.
+const RESTART_DELAY_MS = 1000;
+
+export function desktopHostCalls({ desktopUpdater, desktopSshForward }, restartDelayMs = RESTART_DELAY_MS) {
+  if (!desktopUpdater && !desktopSshForward) return undefined;
+  let restartError = null;
+  const restart = async () => {
+    try {
+      await desktopUpdater.restart();
+    } catch (error) {
+      restartError = error instanceof Error ? error.message : 'Failed to restart after desktop update';
+      console.error('Failed to restart after desktop update:', error);
+    }
+  };
+  return (stream) => answerHostCalls(stream, {
+    forward: desktopSshForward,
+    updater: desktopUpdater && {
+      check: () => desktopUpdater.check(),
+      install: () => {
+        restartError = null;
+        return desktopUpdater.install();
+      },
+    },
+    restartError: () => restartError,
+    installed: () => { setTimeout(restart, restartDelayMs); },
+  });
+}
+
 export async function startDesktopBlood(launch, options) {
   requireBloodWindow(options.desktopClientToken);
   checkBloodConfig({ bindHost: options.host, uiPassword: options.uiPassword, lanActive: options.lanActive });
@@ -198,6 +228,7 @@ export async function startDesktopBlood(launch, options) {
     version: appVersion, ipc: {}, startTimeoutMs: 25000, nativeVoice: true,
     windowChannel: options.service || options.onDesktopNotification ? (socket) => windowChannel(socket, options) : undefined,
   };
+  if (config.windowChannel) config.hostCalls = desktopHostCalls(options);
   const child = await launchBloodChild(config, options, desktopEnvironment);
   return withDesktopWork(child, options.desktopClientToken, options.signal);
 }
