@@ -6,6 +6,18 @@ pub shareable extern service Resolver {
     fn leave(job: std.ffi.MutPtr<u8>) = "occlassify_resolve_leave"
 }
 
+pub shareable extern service Sockets {
+    fn name(socket: i32, mut out: [u8]) -> i64 = "occlassify_peer"
+}
+
+/// The address a connected socket comes from: dotted IPv4, also when an IPv6 socket took it, or canonical IPv6.
+pub fn peer(socket: i32) -> str needs { Sockets } {
+    let out = std.bytes.Bytes.zeroed(64)
+    let n = Sockets.name(socket, mut out.slice_mut(0, 64))
+    if n <= 0 || n > 64 { return "" }
+    std.text.from_utf8_slice(out.view_of()[0..n.to_u64()]) ?? ""
+}
+
 pub enum Resolved { Found(Vec<str>), Unknown, Late }
 
 /// The addresses of `host`, or `.Late` at `deadline`, a `Clock.now()` time.

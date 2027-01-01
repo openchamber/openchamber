@@ -31,7 +31,7 @@ priv fn answer_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
 priv fn answer_channel(req: http.Request, config: Access) -> bool needs { occrypt.Crypto } {
     if config.supervised.is_none() { return false }
     let .Some(fields) = request_headers(req) else { return false }
-    secret_channel(fields, config, .Some(http.LOOPBACK))
+    secret_channel(fields, config, "127.0.0.1")
 }
 
 priv fn answer_connection(req: http.Request, config: Access) -> http.Response needs { occrypt.Crypto } {

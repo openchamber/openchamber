@@ -48,6 +48,21 @@ func (r *acctRuntime) keysChanged(account, inc string) {
 }
 
 func (r *acctRuntime) membersChanged(account string, pin loginPin, live []string) {
+	known := map[string]bool{}
+	for _, device := range live {
+		known[device] = true
+	}
+	browserMu.Lock()
+	h := &browserHost
+	if h.verdicts == nil {
+		h.verdicts, h.checks, h.settled = map[string]browserVerdict{}, map[string]bool{}, map[string]browserSettled{}
+	}
+	// A shorter list is the one of a new storage, which these keys already trust.
+	if pin.Seq < h.settled[account].seq {
+		delete(h.settled, account)
+	}
+	browserSettle(account, pin.Seq, pin.Digest, known)
+	browserMu.Unlock()
 	r.tell("members", map[string]any{"account": account, "live": live})
 }
 

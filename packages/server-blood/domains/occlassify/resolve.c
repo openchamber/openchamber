@@ -59,6 +59,27 @@ static uint64_t lookup(const char *host, char *text) {
     return size;
 }
 
+// 0 for a socket that is closed, not connected or of another family.
+int64_t occlassify_peer(int32_t socket, char *out, uint64_t cap) {
+    struct sockaddr_storage from = {0};
+#ifdef _WIN32
+    int size = sizeof from;
+#else
+    socklen_t size = sizeof from;
+#endif
+    if (getpeername(socket, (struct sockaddr *)&from, &size)) return 0;
+    const void *raw = NULL;
+    int family = from.ss_family;
+    if (family == AF_INET) raw = &((struct sockaddr_in *)&from)->sin_addr;
+    if (family == AF_INET6) {
+        struct in6_addr *wide = &((struct sockaddr_in6 *)&from)->sin6_addr;
+        raw = wide;
+        if (IN6_IS_ADDR_V4MAPPED(wide)) { family = AF_INET; raw = (const char *)wide + 12; }
+    }
+    if (!raw || !inet_ntop(family, raw, out, cap)) return 0;
+    return (int64_t)strlen(out);
+}
+
 static void finish(struct job *j) {
     atomic_fetch_sub(&running, 1);
     if (atomic_exchange(&j->state, DONE) == LEFT) free(j);
