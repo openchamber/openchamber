@@ -1,7 +1,7 @@
 namespace server
 
-// <profile>/speech-models holds programs the server runs. Nothing that writes
-// files on behalf of a client may reach it.
+// <profile>/speech-models holds programs the server runs. Extensions, spaces and the files of a chat
+// never reach it. A signed-in person does, in a terminal and by /api/fs, as on the old server.
 priv const VOICE_ENGINE: str = "print('trusted')\n"
 
 priv struct VoiceCase { config: Access, models: str, out: str }
@@ -31,35 +31,6 @@ priv fn voice_safe(models: str) needs { std.sys.Fs, std.test.Asserts } fails { s
 
 // Absolute, dotted and linked spellings of the engine folder.
 priv fn voice_folders(folder: str, models: str, out: str) -> Vec<str> { [models.clone(), "$folder/$out", "$folder/voices"] }
-
-test "an upload cannot land in the voice engine folder" {
-    provide { ocrepo.Native, std.sys.Host, std.os.Libc, occapabilities.Idna } {
-        let v = voice_case("fs-voice-upload")?
-        defer cleanup_fixture(v.config.clone())
-        let root = v.config.root.clone()
-        let pages = std.sync.Shared.new_mutex(pages_new())
-        defer pages.release_mutex()
-        pages.with_mutex { mut p => p.calls.insert(upload_slot(7), CallTicket { id: 7, browser: 0, until: 0, writing: true }) }
-        let targets: Vec<str> = ["$root/run.py/x"]
-        for dir in voice_folders(root, v.models, v.out) {
-            targets.push("$dir/engine/run.py")
-            targets.push("$dir/engine/new.py")
-        }
-        targets.push("$root/ok")
-        for path in targets {
-            let fd = std.os.open("/dev/null", std.os.O_CLOEXEC, 0)?
-            defer std.os.close_quiet(move fd)
-            let head = UploadHead { id: 7, path: path.clone(), place: FolderAsk { names: [root.clone()] }, replace: true, octets: true, chunked: false, length: 1, expect: false }
-            let body = UploadBody { chunked: false, left: 0, raw: std.bytes.Bytes.new(), data: std.bytes.Bytes.new(), done: true }
-            let invited = true
-            let .Some(said) = upload_store(fd, head, mut body, mut invited, v.config, 100, pages) else { assert false; return }
-            if path == "$root/ok" { assert said.status == 200 } else if said.status != 400 && said.status != 403 && said.status != 409 {
-                std.test.fail_msg("$path: ${said.status} ${said.body}")
-            }
-        }
-        voice_safe(v.models)?
-    }
-}
 
 test "the voice engine folder and the profile around it never become the launch folder" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
