@@ -62,11 +62,11 @@ priv fn hub_says(data: std.json.Value) -> str {
     let first = show(g(data, "message"))
     if g(data, "errors").is_array() { "$first: ${std.text.join([dump(x) for x in arr(g(data, "errors"))], ", ")}$more" } else { "$first$more" }
 }
-priv fn hub_network(heard: Heard) -> Fail {
+priv fn hub_unheard(heard: Heard) -> Fail {
     err(match heard.error { "timeout" => "The operation was aborted due to timeout", "redirect" => "unexpected redirect", "blocked" => "bad port", _ => "other side closed" }, "", 500)
 }
 priv fn hub_judged(h: Hub, want: Want, heard: Heard, held: std.json.Value, name: str) -> Reply needs { Host } fails { Fail } {
-    if !heard.error.is_empty() { fail hub_network(heard) }
+    if !heard.error.is_empty() { fail hub_unheard(heard) }
     if heard.status == 304 && !is_undef(held) {
         remember("hub:etag", name, dump(held), 300)
         return Reply { status: 200, data: hub_data(t(held, "body"), t(held, "type")), link: t(held, "link") }
@@ -87,14 +87,14 @@ priv fn hub_judged(h: Hub, want: Want, heard: Heard, held: std.json.Value, name:
     Reply { status: heard.status, data, link: heard.header("link") }
 }
 // Requests sent together; each keeps its own failure.
-pub fn hub_many(h: Hub, wants: Vec<Want>) -> Vec<Result<Reply, Fail>> needs { Host } {
+pub fn hub_many(h: Hub, wants: Vec<Want>) -> Vec<Result<Reply, Fail>> needs { Host } { hub_batch([(h.clone(), x.clone()) for x in wants]) }
+pub fn hub_batch(rows: Vec<(Hub, Want)>) -> Vec<Result<Reply, Fail>> needs { Host } {
     let asks: Vec<Ask> = []
     let kept: Vec<std.json.Value> = []
     let keys: Vec<str> = []
-    let mark = h.mark()
-    for want in wants {
+    for (h, want) in rows {
         let ask = hub_ask(h, want)
-        let key = "hub:etag:$mark\n${want.accept}\n${ask.url}"
+        let key = "hub:etag:${h.mark()}\n${ask.url}"
         let held = if want.method == "GET" { std.json.Value.parse(Host.recall(key) ?? "") ?? undef() } else { undef() }
         if !t(held, "etag").is_empty() { ask.headers.push(("if-none-match", t(held, "etag"))) }
         asks.push(ask)
@@ -103,7 +103,7 @@ pub fn hub_many(h: Hub, wants: Vec<Want>) -> Vec<Result<Reply, Fail>> needs { Ho
     }
     let heard = Host.send_all(asks)
     let out: Vec<Result<Reply, Fail>> = []
-    for i in 0..wants.len() { out.push(try hub_judged(h, wants[i], heard[i], kept[i], keys[i])) }
+    for i in 0..rows.len() { let (h, want) = rows[i].clone(); out.push(try hub_judged(h, want, heard[i], kept[i], keys[i])) }
     out
 }
 pub fn hub_send(h: Hub, want: Want) -> Reply needs { Host } fails { Fail } {

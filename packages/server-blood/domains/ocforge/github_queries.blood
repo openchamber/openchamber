@@ -1,0 +1,491 @@
+namespace ocforge
+
+// GraphQL texts of the old server, character for character.
+priv const Q_DETAIL: str = r#"
+query ReferenceDetail($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    viewerPermission
+    issueOrPullRequest(number: $number) {
+      __typename
+      ... on Issue {
+        number
+        body
+        viewerCanUpdate
+        assignees(first: 30) { nodes { login avatarUrl } }
+        comments(last: 50) { totalCount nodes { ...DetailComment } }
+      }
+      ... on PullRequest {
+        number
+        body
+        viewerCanUpdate
+        state
+        reviewDecision
+        headCommit: commits(last: 1) {
+          nodes {
+            commit {
+              statusCheckRollup {
+                contexts(first: 100) {
+                  nodes {
+                    __typename
+                    ... on CheckRun { databaseId name status conclusion startedAt checkSuite { app { databaseId } } }
+                    ... on StatusContext { context state }
+                  }
+                }
+              }
+            }
+          }
+        }
+        reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login avatarUrl } } } }
+        additions
+        deletions
+        changedFiles
+        comments(last: 50) { totalCount nodes { ...DetailComment } }
+        commits(last: 50) {
+          totalCount
+          nodes { commit { oid messageHeadline committedDate url author { name user { login avatarUrl } } } }
+        }
+        reviews(last: 30) {
+          nodes { author { login avatarUrl } body state createdAt url }
+        }
+      }
+    }
+  }
+}
+fragment DetailComment on IssueComment { databaseId author { login avatarUrl } body createdAt url viewerCanUpdate viewerCanDelete }
+"#
+priv const Q_THREADS: str = r#"
+query ReferenceThreads($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      reviewThreads(last: 50) {
+        nodes {
+          id
+          isOutdated
+          isResolved
+          viewerCanResolve
+          viewerCanUnresolve
+          viewerCanReply
+          comments(first: 50) {
+            nodes { author { login avatarUrl } body createdAt url path line originalLine startLine originalStartLine diffHunk }
+          }
+        }
+      }
+    }
+  }
+}
+"#
+priv const Q_DISCUSSION_DETAIL: str = r#"
+query DiscussionDetail($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    discussion(number: $number) {
+      number
+      body
+      locked
+      viewerCanUpdate
+      viewerCanClose
+      viewerCanReopen
+      category { isAnswerable }
+      comments(last: 50) {
+        totalCount
+        nodes {
+          id
+          author { login avatarUrl }
+          body
+          createdAt
+          url
+          isAnswer
+          viewerCanMarkAsAnswer
+          viewerCanUnmarkAsAnswer
+          viewerCanUpdate
+          viewerCanDelete
+          replies(first: 50) {
+            nodes { id author { login avatarUrl } body createdAt url viewerCanUpdate viewerCanDelete }
+          }
+        }
+      }
+    }
+  }
+}
+"#
+priv const Q_SEARCH: str = r#"
+query ReferenceSearch($q: String!, $first: Int!, $after: String) {
+  search(type: ISSUE, query: $q, first: $first, after: $after) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ...IssueReference
+      ...PullReference
+    }
+  }
+}
+
+fragment IssueReference on Issue {
+  
+  number
+  title
+  url
+  createdAt
+  updatedAt
+  body
+  author { login avatarUrl }
+  labels(first: 100) { nodes { name color } }
+  comments { totalCount }
+  repository { name owner { login } }
+
+  state
+  stateReason
+}
+fragment PullReference on PullRequest {
+  
+  number
+  title
+  url
+  createdAt
+  updatedAt
+  body
+  author { login avatarUrl }
+  labels(first: 100) { nodes { name color } }
+  comments { totalCount }
+  repository { name owner { login } }
+
+  state
+  isDraft
+  headRefName
+  baseRefName
+  headRefOid
+  headRepository { name url sshUrl owner { login } }
+}
+
+"#
+priv const Q_DISCUSSION_SEARCH: str = r#"
+query DiscussionSearch($q: String!, $first: Int!, $after: String) {
+  search(type: DISCUSSION, query: $q, first: $first, after: $after) {
+    discussionCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ...DiscussionReference
+    }
+  }
+}
+
+fragment DiscussionReference on Discussion {
+  
+  number
+  title
+  url
+  createdAt
+  updatedAt
+  body
+  author { login avatarUrl }
+  labels(first: 100) { nodes { name color } }
+  comments { totalCount }
+  repository { name owner { login } }
+
+  closed
+  stateReason
+  isAnswered
+  locked
+  upvoteCount
+  category { name emojiHTML isAnswerable }
+}
+
+"#
+priv const Q_REFERENCE_FRAGMENTS: str = r#"
+fragment IssueReference on Issue {
+  
+  number
+  title
+  url
+  createdAt
+  updatedAt
+  body
+  author { login avatarUrl }
+  labels(first: 100) { nodes { name color } }
+  comments { totalCount }
+  repository { name owner { login } }
+
+  state
+  stateReason
+}
+fragment PullReference on PullRequest {
+  
+  number
+  title
+  url
+  createdAt
+  updatedAt
+  body
+  author { login avatarUrl }
+  labels(first: 100) { nodes { name color } }
+  comments { totalCount }
+  repository { name owner { login } }
+
+  state
+  isDraft
+  headRefName
+  baseRefName
+  headRefOid
+  headRepository { name url sshUrl owner { login } }
+}
+"#
+priv const Q_DISCUSSION_FRAGMENT: str = r#"
+fragment DiscussionReference on Discussion {
+  
+  number
+  title
+  url
+  createdAt
+  updatedAt
+  body
+  author { login avatarUrl }
+  labels(first: 100) { nodes { name color } }
+  comments { totalCount }
+  repository { name owner { login } }
+
+  closed
+  stateReason
+  isAnswered
+  locked
+  upvoteCount
+  category { name emojiHTML isAnswerable }
+}
+"#
+priv const Q_STACK: str = r#"
+query PullStack($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issueOrPullRequest(number: $number) {
+      __typename
+      ... on PullRequest {
+        stack {
+          number
+          baseRefName
+          entries(first: 50) {
+            nodes { position pullRequest { number title url state isDraft headRefName } }
+          }
+        }
+      }
+    }
+  }
+}
+"#
+priv const Q_REFERENCE_LINKS: str = r#"
+query ReferenceLinks($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issueOrPullRequest(number: $number) {
+      ... on Issue { timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 20) {
+          nodes {
+            ... on CrossReferencedEvent {
+              createdAt
+              willCloseTarget
+              actor { login avatarUrl }
+              source {
+                __typename
+                ... on Issue { number title url repository { nameWithOwner } }
+                ... on PullRequest { number title url repository { nameWithOwner } }
+              }
+            }
+          }
+        } }
+      ... on PullRequest { timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 20) {
+          nodes {
+            ... on CrossReferencedEvent {
+              createdAt
+              willCloseTarget
+              actor { login avatarUrl }
+              source {
+                __typename
+                ... on Issue { number title url repository { nameWithOwner } }
+                ... on PullRequest { number title url repository { nameWithOwner } }
+              }
+            }
+          }
+        } }
+    }
+  }
+}
+"#
+priv const Q_REFERENCE_REVIEWS: str = r#"
+query ReferenceReviews($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      reviews(last: 100) { nodes { databaseId author { login avatarUrl } body state createdAt url } }
+      latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { databaseId author { login avatarUrl } body state createdAt url } }
+      latestReviews(first: 100) { pageInfo { hasNextPage } nodes { databaseId author { login avatarUrl } body state createdAt url } }
+    }
+  }
+}"#
+priv const Q_REVIEW_STATE: str = r#"query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      viewerDidAuthor
+      headRefOid
+      reviews(states: [PENDING], first: 5) {
+  nodes {
+    id viewerDidAuthor body
+    comments(first: 100) {
+      nodes { id body path line startLine subjectType author { login avatarUrl } }
+    }
+  }
+}
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id path line startLine diffSide subjectType
+          isOutdated isResolved viewerCanReply viewerCanResolve viewerCanUnresolve
+          comments(first: 50) {
+            nodes { id state body createdAt url author { login avatarUrl } }
+          }
+        }
+      }
+    }
+  }
+}"#
+priv const Q_PENDING_REVIEW: str = r#"query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) { reviews(states: [PENDING], first: 5) { nodes { id viewerDidAuthor commit { oid } } } }
+  }
+}"#
+priv const Q_SUMMARY_FIELDS: str = r#"
+  number
+  title
+  state
+  isDraft
+  mergeable
+  mergeStateStatus
+  isInMergeQueue
+  mergeQueueEntry { state position }
+  autoMergeRequest { enabledAt mergeMethod }
+  headRefOid
+  headRefName
+  headRepository { nameWithOwner }
+  baseRefName
+  comments { totalCount }
+  reviews { totalCount }
+  commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          contexts(first: 100) {
+            nodes {
+              __typename
+              ... on CheckRun {
+                databaseId
+                name
+                status
+                conclusion
+                startedAt
+                checkSuite { app { databaseId } }
+              }
+              ... on StatusContext {
+                context
+                state
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+"#
+priv const Q_QUEUE_REMOVAL_FIELDS: str = r#"
+  timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+    nodes { ... on RemovedFromMergeQueueEvent { id createdAt reason } }
+  }
+"#
+priv const Q_ACTIVITY_FIELDS: str = r#"
+  recentComments: comments(last: 10) { nodes { createdAt author { __typename login } } }
+  recentReviews: reviews(last: 10) { nodes { submittedAt author { __typename login } } }
+"#
+priv const Q_ISSUE_FIELDS: str = r#"
+  number
+  title
+  state
+  stateReason
+"#
+priv const Q_DISCUSSION_FIELDS: str = r#"
+  number
+  title
+  closed
+  stateReason
+  isAnswered
+"#
+priv const Q_ELIGIBILITY: str = r#"
+query MergeBypass($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      state
+      isDraft
+      headRefOid
+      mergeable
+      mergeStateStatus
+      viewerCanMergeAsAdmin
+      isInMergeQueue
+      mergeQueue { id }
+    }
+  }
+}
+"#
+priv const Q_HOLDS: str = r#"
+query MergeBypassHolds($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      reviewDecision
+      latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state } }
+      reviewThreads(first: 100) { nodes { isResolved } }
+      baseRef {
+        refUpdateRule { requiredApprovingReviewCount requiredStatusCheckContexts requiresConversationResolution }
+        rules(first: 100) {
+          nodes {
+            parameters {
+              __typename
+              ... on PullRequestParameters { requiredApprovingReviewCount requiredReviewThreadResolution }
+              ... on RequiredStatusChecksParameters { requiredStatusChecks { context } }
+            }
+          }
+        }
+      }
+      headCommit: commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              contexts(first: 100) {
+                pageInfo { hasNextPage }
+                nodes {
+                  __typename
+                  ... on CheckRun { databaseId name status conclusion startedAt checkSuite { app { databaseId } } isRequired(pullRequestNumber: $number) }
+                  ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"#
+priv const Q_REVIEW_THREAD: str = r#"query($id: ID!) {
+  node(id: $id) {
+    __typename
+    ... on PullRequestReviewThread { isResolved pullRequest { number repository { name owner { login } } } }
+  }
+}"#
+priv const Q_PENDING_COMMENT: str = r#"query($id: ID!) {
+  node(id: $id) {
+    __typename
+    ... on PullRequestReviewComment { state viewerDidAuthor pullRequest { number repository { name owner { login } } } }
+  }
+}"#
+priv const Q_DISCUSSION: str = r#"query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    discussion(number: $number) { id number title body closed labels(first: 100) { nodes { id name } } }
+  }
+}"#
+priv const Q_DISCUSSION_COMMENT: str = r#"query($id: ID!) {
+  node(id: $id) {
+    __typename
+    ... on DiscussionComment { isAnswer body replyTo { id } discussion { number repository { name owner { login } } } }
+  }
+}"#

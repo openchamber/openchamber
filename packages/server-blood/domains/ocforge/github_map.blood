@@ -1,0 +1,219 @@
+namespace ocforge
+
+// Answers of GitHub checked and put in the app's shape, as github/mappers.ts does.
+priv fn hub_bad(message: str) -> Fail { Fail { message: message.clone(), code: "MALFORMED_PROVIDER_RESPONSE" } }
+priv fn hub_filled(v: std.json.Value) -> bool { is_text(v) && !trim(text(v)).is_empty() }
+priv fn hub_rows(v: std.json.Value, message: str) -> Vec<std.json.Value> fails { Fail } { if v.is_array() { arr(v) } else { fail hub_bad(message) } }
+priv fn any_int(v: std.json.Value) -> bool { safe_int(v, -9007199254740991) }
+priv fn filled_text(v: std.json.Value) -> std.json.Value { text_or_undef(text(v)) }
+
+priv fn hub_user_ok(v: std.json.Value) -> bool { gone(v) || v.is_object() && any_int(g(v, "id")) && hub_filled(g(v, "login")) }
+priv fn hub_issue_ok(v: std.json.Value) -> bool {
+    if !v.is_object() || !safe_int(g(v, "number"), 1) || !is_text(g(v, "title")) || !hub_filled(g(v, "html_url")) || !one_of(t(v, "state"), ["open", "closed"]) || !hub_user_ok(g(v, "user")) { return false }
+    let labels = g(v, "labels")
+    if !gone(labels) {
+        if !labels.is_array() { return false }
+        for x in arr(labels) { if !x.is_object() || !hub_filled(g(x, "name")) { return false } }
+    }
+    let people = g(v, "assignees")
+    if !gone(people) {
+        if !people.is_array() { return false }
+        for x in arr(people) { if !hub_user_ok(x) { return false } }
+    }
+    true
+}
+pub fn hub_need_issue(v: std.json.Value, message: str) -> std.json.Value fails { Fail } { if hub_issue_ok(v) { v.clone() } else { fail hub_bad(message) } }
+pub fn hub_need_comment(v: std.json.Value, message: str) -> std.json.Value fails { Fail } {
+    if !v.is_object() || !any_int(g(v, "id")) || !hub_filled(g(v, "html_url")) || !is_text(g(v, "body")) || !hub_user_ok(g(v, "user")) { fail hub_bad(message) }
+    v.clone()
+}
+priv fn hub_ssh_user(user: str, host: str) -> bool { let name = lower(user); name == "git" || !name.is_empty() && name == hub_cloud(lower(host)) }
+// Whether an address names this repository.
+pub fn hub_names_repo(v: std.json.Value, owner: str, repo: str, host: str = "") -> bool {
+    let raw = trim(text(v))
+    if raw.is_empty() { return false }
+    let expected = lower("$owner/$repo")
+    if !raw.contains("://") && scp_parts(raw) is .Some(parts) {
+        let (user, name, rest) = parts
+        if user.is_empty() || rest.split("/").len() != 2 { return false }
+        return hub_ssh_user(user, name) && lower(without_git(rest)) == expected
+    }
+    let u = parse_url(raw) ?? return false
+    let web = u.protocol == "https:"
+    if !web && u.protocol != "ssh:" || !u.password.is_empty() || !u.search.is_empty() || !u.hash.is_empty() || web && !u.username.is_empty() || !web && !hub_ssh_user(u.username, u.hostname) { return false }
+    if !host.is_empty() && web && lower(u.hostname) != host { return false }
+    let path = u.path.clone()
+    while path.starts_with("/") { path = tail(path, 1) }
+    while path.ends_with("/") { path = cut(path, 0, path.len() - 1) }
+    lower(without_git(path)) == expected
+}
+pub fn hub_need_pull(v: std.json.Value, message: str) -> std.json.Value fails { Fail } {
+    if !v.is_object() || !safe_int(g(v, "number"), 1) || !is_text(g(v, "title")) || !hub_filled(g(v, "html_url")) || !one_of(t(v, "state"), ["open", "closed"])
+        || !hub_filled(gg(v, "base.ref")) || !hub_filled(gg(v, "head.ref")) || !hub_user_ok(g(v, "user")) { fail hub_bad(message) }
+    let repo = gg(v, "head.repo")
+    if !gone(repo) {
+        let owner = gg(repo, "owner.login")
+        let name = g(repo, "name")
+        if !repo.is_object() || !hub_filled(owner) || !hub_filled(name) || !hub_names_repo(g(repo, "html_url"), text(owner), text(name))
+            || !gone(g(repo, "clone_url")) && !hub_names_repo(g(repo, "clone_url"), text(owner), text(name)) || !gone(g(repo, "ssh_url")) && !hub_names_repo(g(repo, "ssh_url"), text(owner), text(name)) { fail hub_bad(message) }
+    }
+    v.clone()
+}
+priv fn hub_need_file(v: std.json.Value) -> std.json.Value fails { Fail } {
+    let sound = v.is_object() && hub_filled(g(v, "filename")) && hub_filled(g(v, "status")) && (gone(g(v, "patch")) || is_text(g(v, "patch")))
+    for key in ["additions", "deletions", "changes"] { if !safe_int(g(v, key), 0) { sound = false } }
+    if !sound { fail hub_bad("GitHub returned an invalid pull request file") }
+    v.clone()
+}
+
+priv fn maybe_text_at(v: std.json.Value, key: str) -> std.json.Value { if has(v, key) { text_or_null(t(v, key)) } else { undef() } }
+pub fn hub_project(repo: std.json.Value, place: std.json.Value) -> std.json.Value {
+    let id = "${t(repo, "owner")}/${t(repo, "repo")}"
+    spread(place, obj([("id", s(id)), ("owner", g(repo, "owner")), ("name", g(repo, "repo")), ("url", or(web_url(g(repo, "url")), s("https://${t(place, "instance")}/$id"))), ("cloneUrl", filled_text(g(repo, "cloneUrl"))),
+        ("sshUrl", filled_text(g(repo, "sshUrl"))), ("defaultBranch", filled_text(g(repo, "defaultBranch"))), ("defaultBranchSha", maybe_text_at(repo, "defaultBranchSha")), ("remoteName", maybe_text_at(repo, "remoteName"))]))
+}
+priv fn hub_person(v: std.json.Value, place: std.json.Value) -> std.json.Value { if v.is_object() && !t(v, "login").is_empty() { hub_user(v, place) } else { .Null } }
+pub fn hub_labels_of(v: std.json.Value) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for x in arr(v) { if x.is_object() && !t(x, "name").is_empty() { out.push(obj([("name", g(x, "name")), ("color", filled_text(g(x, "color")))])) } }
+    list(out)
+}
+pub fn hub_pull_of(v: std.json.Value, project: std.json.Value, place: std.json.Value) -> std.json.Value {
+    let state = if flag(v, "merged") || !t(v, "merged_at").is_empty() { "merged" } else if t(v, "state") == "closed" { "closed" } else { "open" }
+    let repo = gg(v, "head.repo")
+    let fork = undef()
+    if !is_undef(repo) {
+        fork = .Null
+        if !t(g(repo, "owner"), "login").is_empty() && !t(repo, "name").is_empty() && !is_undef(web_url(g(repo, "html_url"))) {
+            fork = hub_project(obj([("owner", gg(repo, "owner.login")), ("repo", g(repo, "name")), ("url", g(repo, "html_url")), ("cloneUrl", g(repo, "clone_url")), ("sshUrl", g(repo, "ssh_url"))]), place)
+        }
+    }
+    let author = hub_person(g(v, "user"), place)
+    let mergeable = g(v, "mergeable")
+    spread(place, obj([("id", s("${t(project, "id")}#${show(g(v, "number"))}")), ("number", g(v, "number")), ("project", project.clone()), ("title", g(v, "title")), ("url", g(v, "html_url")), ("state", s(state)),
+        ("draft", b(truthy(g(v, "draft")))), ("base", gg(v, "base.ref")), ("head", gg(v, "head.ref")), ("body", s(t(v, "body"))), ("headSha", filled_text(gg(v, "head.sha"))), ("author", if author.is_null() { undef() } else { author }),
+        ("createdAt", filled_text(g(v, "created_at"))), ("updatedAt", filled_text(g(v, "updated_at"))), ("headLabel", filled_text(gg(v, "head.label"))), ("headProject", fork),
+        ("mergeable", if is_undef(mergeable) { undef() } else if mergeable.as_bool().is_some() { mergeable } else { .Null }), ("mergeableState", if has(v, "mergeable_state") { text_or_null(t(v, "mergeable_state")) } else { undef() }),
+        ("labels", if g(v, "labels").is_array() { hub_labels_of(g(v, "labels")) } else { undef() })]))
+}
+pub fn hub_issue_of(v: std.json.Value, project: std.json.Value, place: std.json.Value) -> std.json.Value {
+    let people = undef()
+    if g(v, "assignees").is_array() {
+        let users = [hub_person(x, place) for x in arr(g(v, "assignees"))].filter { x => !x.is_null() }
+        people = list(users)
+    }
+    spread(place, obj([("id", s("${t(project, "id")}#${show(g(v, "number"))}")), ("number", g(v, "number")), ("project", project.clone()), ("title", g(v, "title")), ("url", g(v, "html_url")),
+        ("state", s(if t(v, "state") == "closed" { "closed" } else { "open" })), ("body", s(t(v, "body"))), ("author", hub_person(g(v, "user"), place)), ("labels", hub_labels_of(g(v, "labels"))), ("assignees", people),
+        ("createdAt", filled_text(g(v, "created_at"))), ("updatedAt", filled_text(g(v, "updated_at")))]))
+}
+pub fn hub_comment_of(v: std.json.Value, place: std.json.Value) -> std.json.Value {
+    spread(place, obj([("id", s(show(g(v, "id")))), ("url", g(v, "html_url")), ("body", s(t(v, "body"))), ("author", hub_person(g(v, "user"), place)), ("createdAt", filled_text(g(v, "created_at"))), ("updatedAt", filled_text(g(v, "updated_at")))]))
+}
+priv fn hub_comments_of(v: std.json.Value, place: std.json.Value) -> std.json.Value fails { Fail } {
+    let out: Vec<std.json.Value> = []
+    for x in hub_rows(v, "GitHub returned an invalid issue comment list")? { out.push(hub_comment_of(hub_need_comment(x, "GitHub returned an invalid issue comment")?, place)) }
+    list(out)
+}
+priv fn number_or_null(v: std.json.Value) -> std.json.Value { if v.as_f64().is_some() { v.clone() } else { .Null } }
+priv fn hub_line_comments_of(v: std.json.Value, place: std.json.Value) -> std.json.Value fails { Fail } {
+    let out: Vec<std.json.Value> = []
+    for x in hub_rows(v, "GitHub returned an invalid review comment list")? {
+        hub_need_comment(x, "GitHub returned an invalid review comment")?
+        if !hub_filled(g(x, "path")) { fail hub_bad("GitHub returned an invalid review comment") }
+        out.push(spread(hub_comment_of(x, place), obj([("path", g(x, "path")), ("line", number_or_null(g(x, "line"))), ("position", number_or_null(g(x, "position")))])))
+    }
+    list(out)
+}
+priv fn hub_files_of(v: std.json.Value) -> std.json.Value fails { Fail } {
+    let out: Vec<std.json.Value> = []
+    for x in hub_rows(v, "GitHub returned an invalid pull request file list")? {
+        hub_need_file(x)?
+        out.push(obj([("path", g(x, "filename")), ("status", g(x, "status")), ("additions", g(x, "additions")), ("deletions", g(x, "deletions")), ("changes", g(x, "changes")), ("patch", filled_text(g(x, "patch")))]))
+    }
+    list(out)
+}
+
+// Checks of a commit.
+pub fn hub_latest_runs(rows: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let keys: Vec<str> = []
+    let out: Vec<std.json.Value> = []
+    for run in rows {
+        let app = or(gg(run, "app.id"), gg(run, "app.slug"))
+        let key = "${if gone(app) { "" } else { show(app) }}::${t(run, "name")}"
+        let i = keys.len()
+        for k in 0..keys.len() { if keys[k] == key { i = k } }
+        if i == keys.len() { keys.push(key); out.push(run.clone()); continue }
+        let (before, now) = (date_ms(t(out[i], "started_at")), date_ms(t(run, "started_at")))
+        if now > before || now == before && (int(g(run, "id")) ?? 0) > (int(g(out[i], "id")) ?? 0) { out[i] = run.clone() }
+    }
+    out
+}
+priv fn passes(word: str) -> bool { one_of(word, ["success", "neutral", "skipped"]) }
+pub fn hub_checks_summary(runs: Vec<std.json.Value>, statuses: Vec<std.json.Value>) -> std.json.Value {
+    let success: u64 = 0
+    let failure: u64 = 0
+    let pending: u64 = 0
+    let active: u64 = 0
+    let queued: u64 = 0
+    let started = ""
+    for run in runs {
+        let status = t(run, "status")
+        if status == "in_progress" {
+            pending += 1
+            active += 1
+            let at_time = t(run, "started_at")
+            if !at_time.is_empty() && (started.is_empty() || at_time < started) { started = at_time }
+        } else if status == "queued" { pending += 1; queued += 1 }
+        else if !truthy(g(run, "conclusion")) { pending += 1 }
+        else if passes(t(run, "conclusion")) { success += 1 } else { failure += 1 }
+    }
+    for x in statuses {
+        match t(x, "state") { "success" => { success += 1 }, "failure" => { failure += 1 }, "error" => { failure += 1 }, "pending" => { pending += 1; active += 1 }, _ => () }
+    }
+    let total = success + failure + pending
+    let state = if failure > 0 { "failure" } else if pending > 0 { "pending" } else if total > 0 { "success" } else { "unknown" }
+    obj([("state", s(state)), ("total", n(total)), ("success", n(success)), ("failure", n(failure)), ("pending", n(pending)), ("inProgress", n(active)), ("queued", n(queued)), ("startedAt", text_or_undef(started))])
+}
+priv fn hub_run_of(run: std.json.Value, job: std.json.Value, notes: std.json.Value, place: std.json.Value) -> std.json.Value {
+    let app = g(run, "app")
+    let output = g(run, "output")
+    spread(place, obj([("id", s(show(g(run, "id")))), ("name", g(run, "name")), ("status", g(run, "status")), ("startedAt", filled_text(g(run, "started_at"))), ("completedAt", filled_text(g(run, "completed_at"))),
+        ("conclusion", if has(run, "conclusion") { text_or_null(t(run, "conclusion")) } else { undef() }), ("detailsUrl", web_url(g(run, "details_url"))),
+        ("application", if app.is_object() { obj([("name", filled_text(g(app, "name"))), ("slug", filled_text(g(app, "slug")))]) } else { undef() }),
+        ("output", if output.is_object() { obj([("title", filled_text(g(output, "title"))), ("summary", filled_text(g(output, "summary"))), ("text", filled_text(g(output, "text")))]) } else { undef() }),
+        ("job", job.clone()), ("annotations", notes.clone())]))
+}
+priv fn hub_status_of(v: std.json.Value, place: std.json.Value) -> std.json.Value {
+    let name = if t(v, "context").is_empty() { "default" } else { t(v, "context") }
+    let waits = t(v, "state") == "pending"
+    spread(place, obj([("id", s("status:$name")), ("name", s(name)), ("status", s(if waits { "in_progress" } else { "completed" })), ("startedAt", filled_text(g(v, "created_at"))),
+        ("conclusion", if waits { undef() } else { s(if t(v, "state") == "error" { "failure" } else { t(v, "state") }) }), ("completedAt", if waits { undef() } else { filled_text(g(v, "updated_at")) }),
+        ("detailsUrl", web_url(g(v, "target_url"))), ("output", if t(v, "description").is_empty() { undef() } else { obj([("summary", g(v, "description"))]) })]))
+}
+priv fn hub_job_of(run_id: u64, job_id: u64, job: std.json.Value, link: std.json.Value) -> std.json.Value {
+    if gone(job) { return obj([("runId", s("$run_id")), ("url", web_url(link)), ("jobId", if job_id > 0 { s("$job_id") } else { undef() })]) }
+    let steps = undef()
+    if g(job, "steps").is_array() {
+        let rows: Vec<std.json.Value> = []
+        for x in arr(g(job, "steps")) {
+            if t(x, "name").is_empty() { continue }
+            rows.push(obj([("name", g(x, "name")), ("status", filled_text(g(x, "status"))), ("conclusion", text_or_null(t(x, "conclusion"))), ("number", if safe_int(g(x, "number"), 0) { g(x, "number") } else { undef() }),
+                ("startedAt", filled_text(g(x, "started_at"))), ("completedAt", filled_text(g(x, "completed_at")))]))
+        }
+        steps = list(rows)
+    }
+    obj([("runId", s("$run_id")), ("jobId", s(show(g(job, "id")))), ("url", web_url(g(job, "html_url"))), ("name", g(job, "name")), ("workflowName", filled_text(g(job, "workflow_name"))), ("conclusion", text_or_null(t(job, "conclusion"))), ("steps", steps)])
+}
+priv fn int_or_undef(v: std.json.Value) -> std.json.Value { if any_int(v) { v.clone() } else { undef() } }
+priv fn hub_notes_of(rows: Vec<std.json.Value>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for x in rows {
+        if t(x, "message").is_empty() { continue }
+        out.push(obj([("path", filled_text(g(x, "path"))), ("startLine", int_or_undef(g(x, "start_line"))), ("endLine", int_or_undef(g(x, "end_line"))), ("level", filled_text(g(x, "annotation_level"))), ("message", g(x, "message")),
+            ("title", filled_text(g(x, "title"))), ("rawDetails", filled_text(g(x, "raw_details")))]))
+    }
+    list(out)
+}
+priv fn hub_ci(summary: std.json.Value, runs: std.json.Value) -> std.json.Value {
+    if gone(summary) { .Null } else { obj([("summary", summary.clone()), ("runs", runs.clone())]) }
+}

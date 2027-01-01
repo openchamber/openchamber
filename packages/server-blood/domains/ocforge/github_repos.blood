@@ -1,0 +1,407 @@
+namespace ocforge
+
+// Which repository a folder belongs to, its fork network, and the pull request of a branch: repo/*.ts and pr-status.ts.
+priv const HUB_META_MS: u64 = 300000
+priv const HUB_PULLS_MS: u64 = 45000
+
+priv fn hub_kept(key: str, ms: u64) -> Option<std.json.Value> needs { Host } {
+    let held = std.json.Value.parse(Host.recall(key) ?? return .None) ?? return .None
+    if Host.now() - count(held, "at") < ms { .Some(g(held, "value")) } else { .None }
+}
+priv fn hub_keep(family: str, key: str, value: std.json.Value, limit: u64) needs { Host } { remember(family, key, dump(obj([("at", n(Host.now())), ("value", nul(value))])), limit) }
+priv fn same_repo(a: std.json.Value, other: std.json.Value) -> bool { lower(t(a, "owner")) == lower(t(other, "owner")) && lower(t(a, "repo")) == lower(t(other, "repo")) }
+priv fn in_network(entry: std.json.Value, repo: std.json.Value) -> bool { same_repo(entry, repo) || has(entry, "renamedFrom") && same_repo(g(entry, "renamedFrom"), repo) }
+pub fn repo_ref(owner: str, repo: str) -> std.json.Value { obj([("owner", s(owner)), ("repo", s(repo))]) }
+pub fn asked_repo(project: std.json.Value) -> std.json.Value { if gone(project) { .Null } else { repo_ref(t(project, "owner"), t(project, "name")) } }
+priv fn repo_key(repo: std.json.Value) -> str { lower("${trim(t(repo, "owner"))}/${trim(t(repo, "repo"))}") }
+priv fn host_key(repo: std.json.Value) -> str { let host = lower(trim(t(repo, "host"))); "${if host.is_empty() { "github.com" } else { host }}::${repo_key(repo)}" }
+
+// The repository a remote names on a GitHub host this machine trusts, or null.
+pub fn hub_remote(directory: str, name: str) -> std.json.Value needs { Host } {
+    let raw = ""
+    let rows = (try Host.remotes(directory)).ok() ?? return .Null
+    for x in arr(rows) { if t(x, "name") == name { raw = trim(t(x, "fetchUrl")) } }
+    if raw.is_empty() { return .Null }
+    let user: Option<str> = .None
+    let host = ""
+    let rest = ""
+    let plain = !raw.contains("://")
+    if plain {
+        let (who, at_host, path) = scp_parts(raw) ?? return .Null
+        if path.contains(":") { return .Null }
+        if !who.is_empty() { user = .Some(who) }
+        host = at_host
+        rest = path
+    } else {
+        let u = parse_url(raw) ?? return .Null
+        if !one_of(u.protocol, ["ssh:", "https:", "http:"]) { return .Null }
+        if u.protocol == "ssh:" { user = .Some(u.username.clone()) }
+        host = u.hostname.clone()
+        rest = u.path.clone()
+        while rest.starts_with("/") { rest = tail(rest, 1) }
+        while rest.ends_with("/") { rest = cut(rest, 0, rest.len() - 1) }
+    }
+    if rest.ends_with(".git") { rest = cut(rest, 0, rest.len() - 4) }
+    let parts = [x.clone() for x in rest.split("/")]
+    if host.is_empty() || parts.len() < 2 || parts[0].is_empty() || parts[1].is_empty() { return .Null }
+    if !hub_trusts(host) {
+        if !plain { return .Null }
+        let real = Host.ssh_name(host, user.clone() ?? "")
+        if real.is_empty() || real == lower(host) || !hub_trusts(real) { return .Null }
+        host = real
+    }
+    if user is .Some(who) && !hub_ssh_user(who, host) { return .Null }
+    obj([("owner", s(parts[0])), ("repo", s(parts[1])), ("host", s(host)), ("url", s("https://$host/${parts[0]}/${parts[1]}"))])
+}
+priv fn slim_related(v: std.json.Value) -> std.json.Value {
+    if !v.is_object() { return v.clone() }
+    let owner = g(v, "owner")
+    obj([("owner", if owner.is_object() { obj([("login", g(owner, "login"))]) } else { owner }), ("name", g(v, "name")), ("html_url", g(v, "html_url"))])
+}
+priv fn slim_meta(v: std.json.Value) -> std.json.Value {
+    if !v.is_object() { return nul(v) }
+    spread(slim_related(v), obj([("fork", g(v, "fork")), ("default_branch", g(v, "default_branch")), ("parent", slim_related(g(v, "parent"))), ("source", slim_related(g(v, "source")))]))
+}
+priv fn related_ok(v: std.json.Value) -> bool { v.is_object() && hub_filled(gg(v, "owner.login")) && hub_filled(g(v, "name")) }
+pub fn hub_canonical(repo: std.json.Value, meta: std.json.Value) -> std.json.Value {
+    let owner = gg(meta, "owner.login")
+    let name = g(meta, "name")
+    if !truthy(owner) || !truthy(name) || same_repo(repo, repo_ref(text(owner), text(name))) { return repo.clone() }
+    let host = if t(repo, "host").is_empty() { "github.com" } else { t(repo, "host") }
+    with(with(with(repo, "owner", owner.clone()), "repo", name.clone()), "url", either(g(meta, "html_url"), s("https://$host/${text(owner)}/${text(name)}")))
+}
+priv fn related_repo(repo: std.json.Value, one: std.json.Value) -> std.json.Value {
+    let owner = t(g(one, "owner"), "login")
+    let name = t(one, "name")
+    if owner.is_empty() || name.is_empty() { return undef() }
+    let host = if t(repo, "host").is_empty() { "github.com" } else { t(repo, "host") }
+    obj([("owner", s(owner)), ("repo", s(name)), ("host", nul(g(repo, "host"))), ("url", either(g(one, "html_url"), s("https://$host/$owner/$name")))])
+}
+priv fn network_from(repo: std.json.Value, meta: std.json.Value) -> Vec<std.json.Value> fails { Fail } {
+    if !meta.is_object() || g(meta, "fork").as_bool().is_none() { fail err("GitHub returned invalid repository metadata") }
+    for key in ["parent", "source"] { if !gone(g(meta, key)) && !related_ok(g(meta, key)) { fail err("GitHub returned invalid repository $key metadata") } }
+    if flag(meta, "fork") && !related_ok(g(meta, "parent")) && !related_ok(g(meta, "source")) { fail err("GitHub returned invalid fork metadata") }
+    let canonical = hub_canonical(repo, meta)
+    let origin = with(canonical, "source", s("origin"))
+    if !same_repo(canonical, repo) { origin = with(origin, "renamedFrom", repo_ref(t(repo, "owner"), t(repo, "repo"))) }
+    let seen: Vec<str> = [repo_key(canonical)]
+    let out: Vec<std.json.Value> = [origin]
+    for key in ["parent", "source"] {
+        let more = related_repo(repo, g(meta, key))
+        if is_undef(more) || seen.contains(repo_key(more)) { continue }
+        seen.push(repo_key(more))
+        out.push(with(more, "source", s("upstream")))
+    }
+    out
+}
+// Networks of several folders at once, each with its own failure.
+pub fn hub_networks(asks: Vec<(Hub, std.json.Value)>) -> Vec<Result<Vec<std.json.Value>, Fail>> needs { Host } {
+    let sent: Vec<(Hub, Want)> = []
+    let order: Vec<str> = []
+    let held: Vec<Option<std.json.Value>> = []
+    for (h, repo) in asks {
+        let key = "hub:meta:${host_key(repo)}::${h.mark()}"
+        let kept = hub_kept(key, HUB_META_MS)
+        if kept.is_none() && !order.contains(key) { order.push(key.clone()); sent.push((h.clone(), Want { path: repo_at(repo) })) }
+        held.push(kept)
+    }
+    let got = hub_batch(sent)
+    for i in 0..order.len() { if got[i] is .Ok(x) { hub_keep("hub:meta", order[i], slim_meta(x.data), 200) } }
+    let out: Vec<Result<Vec<std.json.Value>, Fail>> = []
+    for i in 0..asks.len() {
+        let (h, repo) = asks[i].clone()
+        if held[i] is .Some(meta) { out.push(try network_from(repo, meta)); continue }
+        let key = "hub:meta:${host_key(repo)}::${h.mark()}"
+        for k in 0..order.len() {
+            if order[k] != key { continue }
+            match got[k] { .Ok(x) => out.push(try network_from(repo, slim_meta(x.data))), .Err(why) => out.push(.Err(why.clone())) }
+        }
+    }
+    out
+}
+pub fn hub_network(h: Hub, repo: std.json.Value) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    let rows = hub_networks([(h.clone(), repo.clone())])
+    match rows[0] { .Ok(x) => [y.clone() for y in x], .Err(why) => fail why.clone() }
+}
+pub fn hub_home(directory: str, remote: str) -> std.json.Value needs { Host } fails { Fail } {
+    let repo = hub_remote(directory, remote)
+    if repo.is_null() { fail err("Unable to resolve GitHub repo from git remote \"$remote\"") }
+    repo
+}
+// The repository a read names, or null when it is outside the network.
+pub fn hub_asked(h: Hub, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let wanted = asked_repo(project)
+    if context.linked && !wanted.is_null() { return wanted }
+    let rows = hub_network(h, hub_home(context.directory, context.remote)?)?
+    if wanted.is_null() { return rows[0].clone() }
+    if in_network(rows[0], wanted) { return if same_repo(rows[0], wanted) { wanted } else { rows[0].clone() } }
+    for x in rows { if in_network(x, wanted) { return wanted } }
+    .Null
+}
+
+// A branch and its pull request.
+priv fn slim_pull(v: std.json.Value) -> std.json.Value {
+    let head = g(v, "head")
+    let repo = g(head, "repo")
+    obj([("number", g(v, "number")), ("state", g(v, "state")), ("merged_at", g(v, "merged_at")), ("head", obj([("ref", g(head, "ref")), ("sha", g(head, "sha")), ("label", g(head, "label")),
+        ("user", obj([("login", gg(head, "user.login"))])), ("repo", if repo.is_object() { obj([("owner", obj([("login", gg(repo, "owner.login"))])), ("name", g(repo, "name"))]) } else { undef() })]))])
+}
+priv struct Near { repo: std.json.Value, remote: str, at: f64 }
+priv struct Branched { repo: std.json.Value, pull: std.json.Value, base: str, remote: str }
+priv fn head_owner(pull: std.json.Value) -> str {
+    for path in ["head.repo.owner.login", "head.user.login"] { let x = trim(text(gg(pull, path))); if !x.is_empty() { return x } }
+    let label = trim(text(gg(pull, "head.label")))
+    if spot(label, ":") is .Some(i) && i > 0 { trim(cut(label, 0, i)) } else { "" }
+}
+priv fn head_repo(pull: std.json.Value, name: str) -> str {
+    let owner = trim(text(gg(pull, "head.repo.owner.login")))
+    let repo = trim(text(gg(pull, "head.repo.name")))
+    if !owner.is_empty() && !repo.is_empty() { return lower("$owner/$repo") }
+    let label = trim(text(gg(pull, "head.label")))
+    if spot(label, ":") is .Some(i) && i > 0 && !trim(cut(label, 0, i)).is_empty() && !name.is_empty() { return lower("${trim(cut(label, 0, i))}/${trim(name)}") }
+    ""
+}
+priv fn source_rank(pull: std.json.Value, name: str, sources: Vec<Near>) -> (u64, u64) {
+    let none: u64 = 1000000
+    let (by_repo, by_owner) = (none, none)
+    let repo = head_repo(pull, name)
+    let owner = lower(head_owner(pull))
+    for i in 0..sources.len() {
+        if by_repo == none && !repo.is_empty() && repo_key(sources[i].repo) == repo { by_repo = i }
+        if by_owner == none && !owner.is_empty() && lower(trim(t(sources[i].repo, "owner"))) == owner { by_owner = i }
+    }
+    (by_repo, by_owner)
+}
+priv fn preferred(rows: Vec<std.json.Value>, branch: str, name: str, sources: Vec<Near>) -> std.json.Value {
+    let best = undef()
+    let rank: (u64, u64) = (1000000, 1000000)
+    for pull in rows {
+        if trim(text(gg(pull, "head.ref"))) != branch { continue }
+        let (x, y) = source_rank(pull, name, sources)
+        if x == 1000000 && y == 1000000 { continue }
+        if is_undef(best) || x < rank.0 || x == rank.0 && y < rank.1 { best = pull.clone(); rank = (x, y) }
+    }
+    best
+}
+priv fn hub_age() -> u64 needs { Host } { std.num.parse_u64(Host.recall("hub:age") ?? "0") ?? 0 }
+priv fn list_pulls(h: Hub, repo: std.json.Value, query: Vec<(str, str)>) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    match try hub_get(h, "${repo_at(repo)}/pulls", query) {
+        .Ok(x) => [slim_pull(y) for y in arr(x)],
+        .Err(why) => { hub_note(h.host, why); if why.status == 404 || why.status == 403 { [] } else { fail why.clone() } },
+    }
+}
+priv fn open_pulls(h: Hub, repo: std.json.Value, force: bool) -> Vec<std.json.Value> needs { Host } fails { Fail } {
+    let key = "hub:pulls:${host_key(repo)}::open::${h.mark()}"
+    Host.enter(key)
+    defer Host.leave(key)
+    if !force && hub_kept(key, HUB_PULLS_MS) is .Some(held) { return arr(held) }
+    let age = hub_age()
+    let rows = list_pulls(h, repo, [("state", "open"), ("per_page", "100")])?
+    if age == hub_age() { hub_keep("hub:pulls", key, list(rows), 500) }
+    rows
+}
+// A write on a repository makes its lists old.
+pub fn hub_pulls_forget(h: Hub, owner: str, repo: str) needs { Host } {
+    Host.enter("hub:age")
+    Host.keep("hub:age", .Some("${hub_age() + 1}"))
+    Host.leave("hub:age")
+    let wanted = lower("$owner/$repo")
+    let mark = h.mark()
+    for family in ["hub:pulls", "hub:miss", "hub:history"] {
+        for x in arr(std.json.Value.parse(Host.recall("kept:$family") ?? "[]") ?? std.json.Value.Null) {
+            let parts = text(x).split("::")
+            let hit = false
+            for part in parts { for name in part.split(",") { if name == wanted { hit = true } } }
+            if hit && text(x).contains(mark) { Host.keep(text(x), .None) }
+        }
+    }
+}
+priv fn closed_pull(pull: std.json.Value) -> bool { t(pull, "state") == "closed" || truthy(g(pull, "merged_at")) }
+priv fn branch_pulls(h: Hub, target: Near, branch: str, sources: Vec<Near>, force: bool, history: bool, mut sure: bool) -> (std.json.Value, std.json.Value) needs { Host } fails { Fail } {
+    let name = t(target.repo, "repo")
+    let owners: Vec<str> = []
+    for x in sources { let owner = trim(t(x.repo, "owner")); if !owner.is_empty() && (owners.find { y => lower(y) == lower(owner) }).is_none() { owners.push(owner) } }
+    let complete = false
+    let listed = try open_pulls(h, target.repo, force)
+    if listed is .Ok(rows) {
+        let found = preferred(rows, branch, name, sources)
+        if !is_undef(found) { return (found, undef()) }
+        complete = rows.len() < 100
+    }
+    if !complete { sure = false }
+    if complete && !history { return (undef(), undef()) }
+    let key = "hub:history:${host_key(target.repo)}::$branch::${std.text.join([lower(x) for x in owners], ",")}::${h.mark()}"
+    if history && !force && complete {
+        let held = std.json.Value.parse(Host.recall(key) ?? "") ?? std.json.Value.Null
+        if held.is_object() && Host.now() - count(held, "at") < (if g(held, "value").is_null() { 600000 } else { 21600000 }) { return (undef(), if g(held, "value").is_null() { undef() } else { g(held, "value") }) }
+    }
+    let age = hub_age()
+    let past = undef()
+    for owner in owners {
+        let rows = list_pulls(h, target.repo, [("state", if history { "all" } else { "open" }), ("head", "$owner:$branch"), ("per_page", "100")])?
+        let found = preferred(rows.filter { x => !closed_pull(x) }, branch, name, sources)
+        if !is_undef(found) { return (found, undef()) }
+        if history && is_undef(past) {
+            for pull in rows {
+                let (x, y) = source_rank(pull, name, sources)
+                if closed_pull(pull) && trim(text(gg(pull, "head.ref"))) == branch && (x < 1000000 || y < 1000000) && (is_undef(past) || count(pull, "number") > count(past, "number")) { past = pull.clone() }
+            }
+        }
+    }
+    if history && age == hub_age() { hub_keep("hub:history", key, past, 500) }
+    (undef(), past)
+}
+priv fn searched_pull(h: Hub, branch: str, repos: Vec<Near>) -> std.json.Value needs { Host } fails { Fail } {
+    let names: Vec<str> = []
+    for x in repos { if !names.contains(repo_key(x.repo)) { names.push(repo_key(x.repo)) } }
+    let sorted = names.clone()
+    sorted.sort()
+    let host = lower(trim(t(repos[0].repo, "host")))
+    let place = "${if host.is_empty() { "github.com" } else { host.clone() }}::${std.text.join(sorted, ",")}::${h.mark()}"
+    if hub_kept("hub:nosearch:$place", 300000).is_some() { return undef() }
+    let missed = "hub:miss:$place::${trim(branch)}"
+    if hub_kept(missed, 600000).is_some() { return undef() }
+    let age = hub_age()
+    let data = hub_get(h, "/search/issues", [("q", "is:pr state:open head:$branch"), ("per_page", "20")]) catch { Fail { message, code, status, upstream, kind, extra, .. } => {
+        let why = Fail { message, code, status, upstream, kind, extra }
+        hub_note(if host.is_empty() { "github.com" } else { host }, why)
+        if why.status == 403 { hub_keep("hub:nosearch", "hub:nosearch:$place", b(true), 500); return undef() }
+        if why.status == 404 { if age == hub_age() { hub_keep("hub:miss", missed, b(true), 500) }; return undef() }
+        fail why
+    } }
+    Host.keep("hub:nosearch:$place", .None)
+    for item in arr(g(data, "items")) {
+        let u = parse_url(trim(t(item, "repository_url"))) ?? continue
+        let path = u.path.clone()
+        while path.starts_with("/") { path = tail(path, 1) }
+        if path.starts_with("api/v3/") { path = tail(path, 7) }
+        let parts: Vec<str> = []
+        for x in path.split("/") { if !x.is_empty() { parts.push(x.clone()) } }
+        if parts.len() < 3 || parts[0] != "repos" || !names.contains(lower("${parts[1]}/${parts[2]}")) { continue }
+        let pull = hub_get(h, "${repo_at(repo_ref(parts[1], parts[2]))}/pulls/${show(g(item, "number"))}") catch { Fail { message, code, status, upstream, kind, extra, .. } => {
+            if status == 403 || status == 404 { continue }
+            fail Fail { message, code, status, upstream, kind, extra }
+        } }
+        if gone(pull) || trim(text(gg(pull, "head.ref"))) != branch { continue }
+        let at_host = if host.is_empty() { "github.com" } else { host.clone() }
+        return obj([("repo", obj([("owner", s(parts[1])), ("repo", s(parts[2])), ("host", text_or_null(host)), ("url", s("https://$at_host/${parts[1]}/${parts[2]}"))])), ("pr", slim_pull(pull))])
+    }
+    if age == hub_age() { hub_keep("hub:miss", missed, b(true), 500) }
+    undef()
+}
+// Whether a finished pull request is what this checkout came from.
+priv fn in_checkout(directory: str, pull: std.json.Value) -> bool needs { Host } {
+    let sha = trim(text(gg(pull, "head.sha")))
+    if sha.len() < 7 || sha.len() > 64 || !all_hex(lower(sha)) { return false }
+    if Host.git(directory, ["merge-base", "--is-ancestor", sha.clone(), "HEAD"], "", []).code == 0 { return true }
+    let ran = Host.git(directory, ["cherry", "HEAD", sha.clone(), "$sha^"], "", [])
+    if ran.code != 0 { return false }
+    for line in ran.out.split("\n") { if line.starts_with("- ") && lower(trim(tail(line, 2))).starts_with(lower(sha)) { return true } }
+    false
+}
+priv fn default_branch(h: Hub, repo: std.json.Value) -> str needs { Host } {
+    let tail_key = "${host_key(repo)}::${h.mark()}"
+    if hub_kept("hub:base:$tail_key", HUB_META_MS) is .Some(held) { return text(held) }
+    if hub_kept("hub:about:$tail_key", HUB_META_MS) is .Some(held) {
+        let base = trim(t(held, "default_branch"))
+        hub_keep("hub:base", "hub:base:$tail_key", text_or_null(base), 500)
+        return base
+    }
+    match try hub_get(h, repo_at(repo)) {
+        .Ok(x) => { let base = trim(t(x, "default_branch")); hub_keep("hub:base", "hub:base:$tail_key", text_or_null(base), 500); base },
+        .Err(why) => { hub_note(h.host, why); "" },
+    }
+}
+priv fn nearby(h: Hub, rows: Vec<Near>) -> Vec<Near> needs { Host } fails { Fail } {
+    let wants: Vec<Want> = []
+    let keys: Vec<str> = []
+    let about: Vec<Option<std.json.Value>> = []
+    for x in rows {
+        let key = "hub:about:${host_key(x.repo)}::${h.mark()}"
+        let held = hub_kept(key, HUB_META_MS)
+        if held.is_none() { wants.push(Want { path: repo_at(x.repo) }); keys.push(key) }
+        about.push(held)
+    }
+    let got = hub_many(h, wants)
+    let refused: Option<Fail> = .None
+    let out: Vec<Near> = []
+    let seen: Vec<str> = []
+    let next: u64 = 0
+    for i in 0..rows.len() {
+        let meta = std.json.Value.Null
+        if about[i] is .Some(held) { meta = held.clone() } else {
+            match got[next] {
+                .Ok(x) => { meta = slim_meta(x.data); hub_keep("hub:about", keys[next], meta, 500) },
+                .Err(why) => {
+                    hub_note(h.host, why)
+                    if why.status == 404 { hub_keep("hub:about", keys[next], .Null, 500) } else if why.status == 403 { if refused.is_none() { refused = .Some(why.clone()) } } else { fail why.clone() }
+                },
+            }
+            next += 1
+        }
+        if !truthy(meta) { continue }
+        let extra: Vec<(std.json.Value, f64)> = [(hub_canonical(rows[i].repo, meta), 0.0), (related_repo(rows[i].repo, g(meta, "parent")), 0.1), (related_repo(rows[i].repo, g(meta, "source")), 0.2)]
+        for (repo, step) in extra {
+            if is_undef(repo) || seen.contains(host_key(repo)) { continue }
+            seen.push(host_key(repo))
+            out.push(Near { repo: repo.clone(), remote: rows[i].remote.clone(), at: rows[i].at + step })
+        }
+    }
+    if out.is_empty() && refused is .Some(why) { fail why.clone() }
+    let sorted: Vec<Near> = []
+    for x in out {
+        let i = sorted.len()
+        sorted.push(x.clone())
+        while i > 0 && sorted[i - 1].at > x.at { sorted[i] = sorted[i - 1].clone(); sorted[i - 1] = x.clone(); i -= 1 }
+    }
+    sorted
+}
+priv fn found_none(repo: std.json.Value, base: str, remote: str) -> Branched { Branched { repo: repo.clone(), pull: .Null, base: base.clone(), remote: remote.clone() } }
+pub fn hub_branch(h: Hub, directory: str, branch: str, remote: str, source: str, force: bool, host: str) -> Branched needs { Host } fails { Fail } {
+    if directory.is_empty() || !Host.exists(directory) { return found_none(.Null, "", "") }
+    let tracking = trim(Host.tracking(directory))
+    let slash = spot(tracking, "/") ?? 0
+    let branches: Vec<str> = []
+    for x in [trim(branch), if slash > 0 { trim(tail(tracking, slash + 1)) } else { "" }] { if !x.is_empty() && (branches.find { y => lower(y) == lower(x) }).is_none() { branches.push(x.clone()) } }
+    let names_: Vec<str> = [if trim(remote).is_empty() { "origin" } else { trim(remote) }, if slash > 0 { trim(cut(tracking, 0, slash)) } else { "" }, "origin", "upstream"]
+    let listed = (try Host.remotes(directory)).ok() ?? std.json.Value.Null
+    for x in arr(listed) { names_.push(trim(t(x, "name"))) }
+    let ranked: Vec<str> = []
+    for x in names_ { if !x.is_empty() && (ranked.find { y => lower(y) == lower(x) }).is_none() { ranked.push(x.clone()) } }
+    let wanted = if trim(host).is_empty() { "github.com" } else { lower(trim(host)) }
+    let first: Vec<Near> = []
+    let seen: Vec<str> = []
+    for name in ranked {
+        let repo = hub_remote(directory, name)
+        if repo.is_null() || seen.contains(host_key(repo)) { continue }
+        seen.push(host_key(repo))
+        if lower(trim(t(repo, "host"))) == wanted { first.push(Near { repo, remote: name.clone(), at: first.len().to_f64() }) }
+    }
+    let targets = nearby(h, first)?
+    if targets.is_empty() { return found_none(.Null, "", "") }
+    let forks = targets.filter { x => !source.is_empty() && x.remote == source }
+    let lead = targets[0].remote.clone()
+    let sources = if forks.is_empty() { targets.filter { x => x.remote == lead } } else { forks }
+    let sure = true
+    let home_base = default_branch(h, targets[0].repo)
+    let past: Option<Branched> = .None
+    for i in 0..targets.len() {
+        let target = targets[i].clone()
+        let base = default_branch(h, target.repo)
+        let crosses = (sources.find { x => repo_key(x.repo) != repo_key(target.repo) }).is_some()
+        let own = i == 0 || (sources.find { x => host_key(x.repo) == host_key(target.repo) }).is_some()
+        for k in 0..branches.len() {
+            if !base.is_empty() && base == branches[k] && !crosses { continue }
+            let (open, old) = branch_pulls(h, target, branches[k], sources, force, own && k == 0 && branches[k] != base, mut sure)?
+            if !is_undef(open) { return Branched { repo: target.repo.clone(), pull: open, base, remote: target.remote.clone() } }
+            if !is_undef(old) && past.is_none() { past = .Some(Branched { repo: target.repo.clone(), pull: old, base: base.clone(), remote: target.remote.clone() }) }
+        }
+    }
+    for x in branches {
+        if sure { break }
+        let found = searched_pull(h, x, targets)?
+        if !is_undef(found) { return Branched { repo: g(found, "repo"), pull: g(found, "pr"), base: default_branch(h, g(found, "repo")), remote: "" } }
+    }
+    if past is .Some(x) && in_checkout(directory, x.pull) { return x.clone() }
+    found_none(targets[0].repo, home_base, lead)
+}

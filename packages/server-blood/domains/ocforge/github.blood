@@ -16,15 +16,9 @@ pub fn hub_upstream(session: Session, context: Context) -> std.json.Value needs 
 pub fn hub_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn hub_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn hub_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_across(provider: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn hub_patch(session: Session, context: Context, number: u64, project: std.json.Value, revision: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn hub_file(session: Session, context: Context, ask: FileAsk) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn hub_head(session: Session, context: Context, number: u64) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn hub_source(session: Session, context: Context, number: u64, project: std.json.Value, expected: str, remote: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_search(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_detail(session: Session, context: Context, number: u64, project: std.json.Value, host: str, kind: str, links: bool) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
-pub fn hub_states(context: Context, pulls: str) -> std.json.Value needs { Host } fails { Fail } { fail cannot() }
 pub fn hub_upload(session: Session, context: Context, project: std.json.Value, secret: str, filename: str, range: str) -> Heard needs { Host } fails { Fail } { fail cannot() }
 pub fn hub_write_error(provider: str, why: Fail) -> Option<Answer> { .None }

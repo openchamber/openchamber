@@ -1,0 +1,962 @@
+namespace ocforge
+
+// Search, details and live states over GraphQL: reference-search.ts, pr-summaries.ts, merge-bypass.ts and review-*.ts.
+priv const Z_USER: str = r#"{"login":"string","avatarUrl?~":"string"}"#
+priv const Z_CHECK: str = r#""$by":"__typename","CheckRun":{"databaseId~":"int","name":"string","status":"string","conclusion~":"string","startedAt~":"string","checkSuite~":{"app~":{"databaseId~":"int"}}EXTRA},"StatusContext":{"context":"string","state":"string"EXTRA}"#
+priv fn z_check(extra: str) -> str { "{${Z_CHECK.replace("EXTRA", extra)}}" }
+priv fn z_common() -> str {
+    r#""number":"int","title":"string","url":"string","createdAt~":"string","updatedAt~":"string","body~":"string","author~":USER,"labels~":{"nodes":["~",{"name":"string","color~":"string"}]},"comments":{"totalCount":"int"},"repository":{"name":"string","owner":{"login":"string"}}"#.replace("USER", Z_USER)
+}
+priv fn z_node() -> str {
+    r#"{"$by":"__typename","Issue":{COMMON,"state":"OPEN|CLOSED","stateReason~":"string"},"PullRequest":{COMMON,"state":"OPEN|CLOSED|MERGED","isDraft":"bool","headRefName":"string","baseRefName":"string","headRefOid":"string","headRepository~":{"name":"string","url":"string","sshUrl?~":"string","owner":{"login":"string"}}},"Discussion":{COMMON,"closed":"bool","stateReason~":"string","isAnswered~":"bool","locked":"bool","upvoteCount":"int","category":{"name":"string","emojiHTML?~":"string","isAnswerable":"bool"}}}"#.replace("COMMON", z_common())
+}
+priv fn z_comment(extra: str) -> str { r#"{"databaseId?~":"int","author~":USER,"body":"string","createdAt~":"string","url":"string","viewerCanUpdate?":"bool","viewerCanDelete?":"bool"EXTRA}"#.replace("USER", Z_USER).replace("EXTRA", extra) }
+priv fn z_detail() -> str {
+    r#"{"repository~":{"viewerPermission?~":"string","issueOrPullRequest~":{"$by":"__typename","Issue":{"number":"int","body?":"string","viewerCanUpdate?":"bool","assignees?":{"nodes":[USER]},"comments":{"totalCount":"int","nodes":[COMMENT]}},"PullRequest":{"number":"int","body?":"string","viewerCanUpdate?":"bool","state":"OPEN|CLOSED|MERGED","reviewDecision~":"APPROVED|CHANGES_REQUESTED|REVIEW_REQUIRED","headCommit":{"nodes":[{"commit":{"statusCheckRollup~":{"contexts":{"nodes":[CHECK]}}}}]},"reviewRequests":{"nodes":[{"requestedReviewer~":{"__typename":"string","login?":"string","avatarUrl?~":"string"}}]},"additions":"int","deletions":"int","changedFiles":"int","comments":{"totalCount":"int","nodes":[COMMENT]},"commits":{"totalCount":"int","nodes":[{"commit":{"oid":"string","messageHeadline":"string","committedDate~":"string","url~":"string","author~":{"name~":"string","user~":USER}}}]},"reviews":{"nodes":[{"author~":USER,"body":"string","state":"string","createdAt~":"string","url":"string"}]}}}}}"#
+        .replace("COMMENT", z_comment("")).replace("CHECK", z_check("")).replace("USER", Z_USER)
+}
+priv fn z_threads() -> str {
+    r#"{"repository~":{"pullRequest~":{"reviewThreads":{"nodes":[{"id":"string+","isOutdated?":"bool","isResolved":"bool","viewerCanResolve":"bool","viewerCanUnresolve":"bool","viewerCanReply":"bool","comments":{"nodes":[COMMENT]}}]}}}}"#
+        .replace("COMMENT", z_comment(r#","path~":"string","line~":"int","originalLine~":"int","startLine?~":"int","originalStartLine?~":"int","diffHunk?~":"string""#))
+}
+priv fn z_discussion() -> str {
+    r#"{"repository~":{"discussion~":{"number":"int","body?":"string","locked":"bool","viewerCanUpdate":"bool","viewerCanClose":"bool","viewerCanReopen":"bool","category":{"isAnswerable":"bool"},"comments":{"totalCount":"int","nodes":[COMMENT]}}}}"#
+        .replace("COMMENT", z_comment(r#","id":"string+","isAnswer":"bool","viewerCanMarkAsAnswer":"bool","viewerCanUnmarkAsAnswer":"bool","replies":{"nodes":[REPLY]}"#.replace("REPLY", z_comment(r#","id":"string+""#))))
+}
+priv const Z_STACK: str = r#"{"repository~":{"issueOrPullRequest~":{"__typename":"string","stack?~":{"number":"int","baseRefName":"string","entries":{"nodes":[{"position":"int","pullRequest~":{"number":"int","title":"string","url":"string","state":"OPEN|CLOSED|MERGED","isDraft":"bool","headRefName":"string"}}]}}}}}"#
+priv const Z_LINK: str = r#"{"createdAt?~":"string","willCloseTarget?~":"bool","actor?~":{"login":"string","avatarUrl?~":"string"},"source?~":{"__typename":"string","number?":"int","title?":"string","url?":"string","repository?~":{"nameWithOwner":"string"}}}"#
+priv const Z_REVIEW: str = r#"{"databaseId?~":"int","author~":{"login":"string","avatarUrl?~":"string"},"body":"string","state":"string","createdAt~":"string","url":"string"}"#
+priv const Z_ELIGIBILITY: str = r#"{"repository~":{"pullRequest~":{"state":"string","isDraft":"bool","headRefOid":"string+","mergeable":"string","mergeStateStatus":"string","viewerCanMergeAsAdmin":"bool","isInMergeQueue":"bool","mergeQueue~":{"id":"string"}}}}"#
+priv fn z_holds() -> str {
+    r#"{"repository":{"pullRequest":{"reviewDecision~":"string","latestOpinionatedReviews~":{"nodes":[{"state":"string"}]},"reviewThreads":{"nodes":[{"isResolved":"bool"}]},"baseRef~":{"refUpdateRule~":{"requiredApprovingReviewCount~":"number","requiredStatusCheckContexts~":["~","string"],"requiresConversationResolution":"bool"},"rules~":{"nodes":[{"parameters~":{"requiredApprovingReviewCount?":"number","requiredReviewThreadResolution?":"bool","requiredStatusChecks?":[{"context":"string"}]}}]}},"headCommit":{"nodes":[{"commit":{"statusCheckRollup~":{"contexts":{"pageInfo":{"hasNextPage":"bool"},"nodes":[CHECK]}}}}]}}}}"#
+        .replace("CHECK", z_check(r#","isRequired":"bool""#))
+}
+priv fn z_summary() -> str {
+    let recent = (r#"{"nodes":["~",{"TIME~":"string","author~":{"__typename":"string","login":"string"}}]}"#).clone()
+    r#"{"number":"int","title":"string","state":"OPEN|CLOSED|MERGED","isDraft":"bool","mergeable~":"string","mergeStateStatus~":"string","isInMergeQueue?":"bool","mergeQueueEntry?~":{"state":"string","position":"count"},"autoMergeRequest?~":{"enabledAt":"string","mergeMethod":"string"},"headRefOid":"string","headRefName?":"string","headRepository?~":{"nameWithOwner":"string"},"baseRefName":"string","comments?~":{"totalCount":"int"},"reviews?~":{"totalCount":"int"},"recentComments?~":ONE,"recentReviews?~":TWO,"commits":{"nodes":[{"commit":{"statusCheckRollup~":{"contexts":{"nodes":[CHECK]}}}}]}}"#
+        .replace("ONE", recent.replace("TIME", "createdAt")).replace("TWO", recent.replace("TIME", "submittedAt")).replace("CHECK", z_check(""))
+}
+
+// A person as GraphQL answers it.
+priv fn gql_author(v: std.json.Value) -> std.json.Value { if gone(v) { .Null } else { obj([("login", g(v, "login")), ("avatarUrl", if gone(g(v, "avatarUrl")) { undef() } else { g(v, "avatarUrl") })]) } }
+// Oldest first by any date form; equal dates keep their order.
+pub fn hub_sorted(rows: Vec<std.json.Value>, key: str, newest: bool = false) -> Vec<std.json.Value> {
+    let keyed: Vec<(i64, u64)> = []
+    for i in 0..rows.len() { keyed.push((date_ms(t(rows[i], key)), i)) }
+    keyed.sort_by { a, c => if a.0 == c.0 { a.1.cmp(c.1) } else if newest { c.0.cmp(a.0) } else { a.0.cmp(c.0) } }
+    [rows[x.1].clone() for x in keyed]
+}
+
+// Checks.
+priv fn split_contexts(rows: std.json.Value) -> (Vec<std.json.Value>, Vec<std.json.Value>) {
+    let runs: Vec<std.json.Value> = []
+    let statuses: Vec<std.json.Value> = []
+    for x in arr(rows) {
+        if t(x, "__typename") == "CheckRun" {
+            let app = gg(x, "checkSuite.app.databaseId")
+            runs.push(obj([("id", if gone(g(x, "databaseId")) { undef() } else { g(x, "databaseId") }), ("name", g(x, "name")), ("app", obj([("id", if gone(app) { undef() } else { app })])), ("status", s(lower(t(x, "status")))),
+                ("conclusion", text_or_null(lower(t(x, "conclusion")))), ("started_at", if gone(g(x, "startedAt")) { undef() } else { g(x, "startedAt") })]))
+        } else { statuses.push(obj([("name", g(x, "context")), ("state", s(lower(t(x, "state"))))])) }
+    }
+    (hub_latest_runs(runs), statuses)
+}
+priv fn contexts_summary(rows: std.json.Value) -> std.json.Value { let (runs, statuses) = split_contexts(rows); hub_checks_summary(runs, statuses) }
+priv fn check_names(rows: std.json.Value, failed_only: bool) -> Vec<str> {
+    let (runs, statuses) = split_contexts(rows)
+    let out: Vec<str> = []
+    for x in runs {
+        let word = t(x, "conclusion")
+        let hit = if failed_only { !one_of(t(x, "status"), ["in_progress", "queued"]) && !word.is_empty() && !passes(word) } else { word.is_empty() || !passes(word) }
+        if hit && !out.contains(t(x, "name")) { out.push(t(x, "name")) }
+    }
+    for x in statuses {
+        let hit = if failed_only { one_of(t(x, "state"), ["failure", "error"]) } else { t(x, "state") != "success" }
+        if hit && !out.contains(t(x, "name")) { out.push(t(x, "name")) }
+    }
+    out
+}
+
+// The words of a search.
+priv fn hub_words(x: str) -> Vec<str> { [y.clone() for y in x.replace("\t", " ").replace("\n", " ").replace("\r", " ").replace("\u{a0}", " ").split(" ")].filter { y => !y.is_empty() } }
+priv fn names_state(x: str) -> bool {
+    for word in hub_words(x) {
+        let low = lower(word)
+        if low.starts_with("state:") && low.len() > 6 { return true }
+        if low.starts_with("is:") { for y in ["open", "closed", "merged", "unmerged", "answered", "unanswered"] { if tail(low, 3).starts_with(y) { return true } } }
+    }
+    false
+}
+priv fn has_word(x: str, heads: Vec<str>) -> bool {
+    for word in hub_words(x) { for head in heads { if lower(word).starts_with(head) && word.len() > head.len() { return true } } }
+    false
+}
+priv fn named_labels(x: str) -> Vec<str> {
+    let low = lower(x)
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < x.len() {
+        if i > 0 && x.byte(i - 1) > 32 { i += 1; continue }
+        let from = if low[i..].starts_with("label:") { i + 6 } else if low[i..].starts_with("labels:") { i + 7 } else { i += 1; while i < x.len() && !x.is_char_boundary(i) { i += 1 }; continue }
+        let end = from
+        if from < x.len() && x.byte(from) == '"' {
+            let k = from + 1
+            while k < x.len() && x.byte(k) != '"' { k += if x.byte(k) == '\\' { 2 } else { 1 } }
+            if k < x.len() { end = k + 1 }
+        }
+        if end == from { while end < x.len() && x.byte(end) > 32 { end += 1 } }
+        if end == from { i = from; continue }
+        let name = cut(x, from, end)
+        if name.starts_with("\"") { name = tail(name, 1) }
+        if name.ends_with("\"") { name = cut(name, 0, name.len() - 1) }
+        let plain = ""
+        let skip = false
+        for c in name.chars() { if c == 92 && !skip { skip = true; continue }; plain.push_char(c); skip = false }
+        out.push(lower(plain))
+        i = end
+    }
+    out
+}
+pub fn label_words(labels: Vec<str>, x: str) -> Vec<str> {
+    let seen = named_labels(x)
+    let out: Vec<str> = []
+    for label in labels {
+        let name = trim(label)
+        if name.is_empty() || seen.contains(lower(name)) { continue }
+        seen.push(lower(name))
+        out.push("label:\"${name.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+    }
+    out
+}
+priv fn state_word(state: str) -> str { match state { "open" => "is:open", "closed" => "is:closed", "merged" => "is:merged", "unanswered" => "is:open is:unanswered", _ => "" } }
+priv fn people_word(people: str) -> str { match people { "assigned" => "assignee:@me", "created" => "author:@me", "reviewRequested" => "review-requested:@me", _ => "" } }
+pub fn hub_search_text(repos: Vec<std.json.Value>, kind: str, state: str, people: str, asked: str, labels: Vec<str>) -> str {
+    let own = trim(asked)
+    let parts = ["repo:${t(x, "owner")}/${t(x, "repo")}" for x in repos]
+    if kind != "discussion" { parts.push(if kind == "pull" { "is:pr" } else { "is:issue" }) }
+    if !names_state(own) {
+        let word = state_word(if kind != "pull" && state == "merged" { "closed" } else if kind != "discussion" && state == "unanswered" { "open" } else { state })
+        if !word.is_empty() { parts.push(word) }
+    }
+    if !has_word(own, ["sort:"]) { parts.push("sort:updated-desc") }
+    if !has_word(own, ["assignee:", "author:", "mentions:", "review-requested:", "reviewed-by:"]) {
+        let word = if kind != "pull" && people == "reviewRequested" || kind == "discussion" && people == "assigned" { "" } else { people_word(people) }
+        if !word.is_empty() { parts.push(word) }
+    }
+    if kind != "discussion" { for x in label_words(labels, own) { parts.push(x.clone()) } }
+    if !own.is_empty() { parts.push(own) }
+    std.text.join(parts, " ")
+}
+
+// A number or an address typed into the search.
+priv struct Lookup { number: u64, owner: str, repo: str, family: str }
+priv fn plain_port(x: str) -> str { let low = lower(x); if low.ends_with(":443") { cut(low, 0, low.len() - 4) } else { low } }
+priv fn link_of(x: str, host: str, family: str) -> Option<Lookup> {
+    let low = lower(trim(x))
+    let skip = if low.starts_with("https://") { 8u64 } else if low.starts_with("http://") { 7 } else { return .None }
+    let rest = tail(trim(x), skip)
+    if hub_words(rest).len() != 1 { return .None }
+    let parts = [y.clone() for y in rest.split("/")]
+    if parts.len() < 5 { return .None }
+    for i in 0..3 { if parts[i].is_empty() { return .None } }
+    let kind = lower(parts[3])
+    if !one_of(kind, ["issues", "pull", "discussions"]) { return .None }
+    let end: u64 = 0
+    while end < parts[4].len() && parts[4].byte(end) >= '0' && parts[4].byte(end) <= '9' { end += 1 }
+    if end == 0 || end < parts[4].len() && parts[4].byte(end) != '?' && parts[4].byte(end) != '#' { return .None }
+    let (a, c) = (plain_port(parts[0]), plain_port(host))
+    if a != c && !(c == "github.com" && a == "www.github.com") { return .None }
+    if !family.is_empty() && (kind == "discussions") != (family == "discussion") { return .None }
+    .Some(Lookup { number: std.num.parse_u64(cut(parts[4], 0, end)) ?? 0, owner: parts[1].clone(), repo: parts[2].clone(), family: family.clone() })
+}
+priv fn lookup_of(x: str, kind: str, host: str) -> Option<Lookup> {
+    let own = trim(x)
+    let family = if kind == "discussion" { "discussion" } else { "item" }
+    let digits = if own.starts_with("#") { tail(own, 1) } else { own.clone() }
+    if all_digits(digits) { return .Some(Lookup { number: std.num.parse_u64(digits) ?? 0, owner: "", repo: "", family }) }
+    let low = lower(own)
+    link_of(if low.starts_with("http://") || low.starts_with("https://") { own } else { "https://$own" }, if host.is_empty() { "github.com" } else { host }, family)
+}
+priv fn close_word(reason: str) -> str { match reason { "DUPLICATE" => "duplicate", "NOT_PLANNED" => "not_planned", _ => "completed" } }
+priv fn discussion_state(v: std.json.Value) -> str { if !flag(v, "closed") { "open" } else { match t(v, "stateReason") { "OUTDATED" => "outdated", "DUPLICATE" => "duplicate", _ => "resolved" } } }
+priv fn emoji_of(html: str) -> std.json.Value {
+    let out = ""
+    let i: u64 = 0
+    while i < html.len() {
+        if html.byte(i) == '<' && spot(tail(html, i), ">") is .Some(k) { i += k + 1; continue }
+        out.push_byte(html.byte(i))
+        i += 1
+    }
+    let word = trim(out)
+    if word.is_empty() || units(word) > 16 || word.contains("<") || word.contains(">") || word.contains("&") { .Null } else { s(word) }
+}
+priv fn reference_of(raw: std.json.Value, repos: Vec<std.json.Value>) -> std.json.Value {
+    let node = fits(z_node(), raw) ?? return undef()
+    if count(node, "number") == 0 { return undef() }
+    let home = repo_ref(text(gg(node, "repository.owner.login")), text(gg(node, "repository.name")))
+    let source = repos.find { x => same_repo(x, home) } ?? return undef()
+    let kind = t(node, "__typename")
+    let body = t(node, "body")
+    let long = units(body) > 20000
+    let labels = [obj([("name", g(x, "name")), ("color", if gone(g(x, "color")) { undef() } else { g(x, "color") })]) for x in arr(gg(node, "labels.nodes")).filter { x => !x.is_null() }]
+    let common = obj([("kind", s(match kind { "Issue" => "issue", "Discussion" => "discussion", _ => "pull" })), ("number", g(node, "number")), ("title", g(node, "title")), ("url", g(node, "url")),
+        ("body", s(if long { first_units(body, 20000) } else { body })), ("bodyTruncated", b(long)), ("createdAt", g(node, "createdAt")), ("updatedAt", g(node, "updatedAt")), ("author", gql_author(g(node, "author"))),
+        ("labels", list(labels)), ("commentCount", gg(node, "comments.totalCount")), ("sourceRepo", obj([("owner", g(source, "owner")), ("repo", g(source, "repo")), ("source", g(source, "source"))]))])
+    if kind == "Issue" { return with(common, "state", s(if t(node, "state") == "OPEN" { "open" } else { close_word(t(node, "stateReason")) })) }
+    if kind == "Discussion" {
+        let about = g(node, "category")
+        let can = flag(about, "isAnswerable")
+        return spread(common, obj([("state", s(discussion_state(node))), ("answered", if can { b(flag(node, "isAnswered")) } else { .Null }), ("upvotes", g(node, "upvoteCount")), ("locked", g(node, "locked")),
+            ("category", obj([("name", g(about, "name")), ("emoji", emoji_of(t(about, "emojiHTML"))), ("answerable", b(can))]))]))
+    }
+    let head = g(node, "headRepository")
+    spread(common, obj([("state", s(lower(t(node, "state")))), ("draft", g(node, "isDraft")), ("head", g(node, "headRefName")), ("base", g(node, "baseRefName")), ("headSha", g(node, "headRefOid")),
+        ("headRepo", if gone(head) { .Null } else { obj([("owner", gg(head, "owner.login")), ("repo", g(head, "name")), ("url", g(head, "url")), ("cloneUrl", s("${t(head, "url")}.git")), ("sshUrl", if gone(g(head, "sshUrl")) { undef() } else { g(head, "sshUrl") })]) })]))
+}
+// One page of a search: what to ask and how to read the answer.
+priv struct Plan { want: Want, lookup: bool = false, family: str = "", repos: Vec<std.json.Value> = [], all: Vec<std.json.Value> = [], kind: str = "" }
+priv fn plan_of(repos: Vec<std.json.Value>, kind: str, state: str, people: str, asked: str, labels: Vec<str>, cursor: str, host: str) -> Plan {
+    if lookup_of(asked, kind, host) is .Some(x) {
+        let near = if x.owner.is_empty() { [y.clone() for y in repos] } else { repos.filter { y => in_network(y, repo_ref(x.owner, x.repo)) } }
+        let variables = [("number", n(x.number))]
+        let heads: Vec<str> = ["$$number: Int!"]
+        let rows: Vec<str> = []
+        let field = if x.family == "discussion" { "discussion(number: $$number) { __typename ...DiscussionReference }" } else { "issueOrPullRequest(number: $$number) { __typename ...IssueReference ...PullReference }" }
+        for i in 0..near.len() {
+            variables.push(("o$i", g(near[i], "owner")))
+            variables.push(("n$i", g(near[i], "repo")))
+            heads.push("$$o$i: String!, $$n$i: String!")
+            rows.push("a$i: repository(owner: $$o$i, name: $$n$i) {\n      $field\n    }")
+        }
+        let query = "query ReferenceLookup(${std.text.join(heads, ", ")}) {\n${std.text.join(rows, "\n")}\n}\n${if x.family == "discussion" { Q_DISCUSSION_FRAGMENT } else { Q_REFERENCE_FRAGMENTS }}"
+        return Plan { want: hub_query(query, obj(variables)), lookup: true, family: x.family.clone(), repos: near, all: [y.clone() for y in repos], kind: kind.clone() }
+    }
+    let variables = obj([("q", s(hub_search_text(repos, kind, state, people, asked, labels))), ("first", n(30)), ("after", text_or_null(cursor))])
+    Plan { want: hub_query(if kind == "discussion" { Q_DISCUSSION_SEARCH } else { Q_SEARCH }, variables), all: [y.clone() for y in repos], kind: kind.clone() }
+}
+priv fn found_page(items: Vec<std.json.Value>, cursor: std.json.Value, more: bool, total: std.json.Value) -> std.json.Value { obj([("items", list(items)), ("cursor", cursor.clone()), ("hasMore", b(more)), ("total", total.clone())]) }
+// Data of an answer that may carry errors beside it.
+priv fn partial(got: Result<Reply, Fail>) -> std.json.Value fails { Fail } {
+    match try hub_graph(got) {
+        .Ok(x) => if x.is_object() { x.clone() } else { obj([]) },
+        .Err(why) => {
+            let data = g(why.extra, "data")
+            if !why.graph() || why.limited() || !truthy(data) { fail why.clone() }
+            if data.is_object() { data } else { obj([]) }
+        },
+    }
+}
+priv fn page_of(plan: Plan, got: Result<Reply, Fail>) -> std.json.Value fails { Fail } {
+    let items: Vec<std.json.Value> = []
+    if plan.lookup {
+        let data = partial(got)?
+        let field = if plan.family == "discussion" { "discussion" } else { "issueOrPullRequest" }
+        for i in 0..plan.repos.len() { let item = reference_of(g(g(data, "a$i"), field), plan.all); if !is_undef(item) { items.push(item) } }
+        return found_page(items, .Null, false, n(items.len()))
+    }
+    let total = if plan.kind == "discussion" { "discussionCount" } else { "issueCount" }
+    let data = shaped(r#"{"search":{"pageInfo":{"hasNextPage":"bool","endCursor~":"string"},"nodes":["any"],"TOTAL":"int"}}"#.replace("TOTAL", total), hub_graph(got)?)?
+    let found = g(data, "search")
+    for x in arr(g(found, "nodes")) { let item = reference_of(x, plan.all); if t(item, "kind") == plan.kind { items.push(item) } }
+    found_page(items, gg(found, "pageInfo.endCursor"), flag(g(found, "pageInfo"), "hasNextPage"), g(found, total))
+}
+priv fn find_references(h: Hub, repos: Vec<std.json.Value>, kind: str, state: str, people: str, asked: str, labels: Vec<str>, cursor: str, host: str) -> std.json.Value needs { Host } fails { Fail } {
+    let plan = plan_of(repos, kind, state, people, asked, labels, cursor, host)
+    if plan.lookup && plan.repos.is_empty() { return found_page([], .Null, false, n(0)) }
+    page_of(plan, try hub_send(h, plan.want))?
+}
+priv fn safe_state(x: str) -> str { if one_of(x, ["open", "closed", "merged", "all", "unanswered"]) { x.clone() } else { "open" } }
+priv fn safe_people(x: str) -> str { if one_of(x, ["any", "assigned", "created", "reviewRequested"]) { x.clone() } else { "any" } }
+
+// An answer already worded, which passes through every pause and sign-in rule.
+priv fn is_answer(why: Fail) -> bool { why.body.is_object() || why.kind == "account-unavailable" }
+priv fn slow_down() -> Fail { says(503, obj([("error", s("GitHub rate limited"))])) }
+priv fn refused_repo() -> Fail { says(400, obj([("error", s("Repository is not part of this project"))])) }
+// Notes a host that asked for a pause.
+priv fn minded(host: str, why: Fail) -> Fail needs { Host } {
+    if is_answer(why) || !why.limited() { return why.clone() }
+    hub_pause(host, why)
+    slow_down()
+}
+priv fn picked(host: str, account: str, got: Result<std.json.Value, Fail>) -> std.json.Value needs { Host } fails { Fail } {
+    match got {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            let out = minded(host, why)
+            if !is_answer(out) && out.status == 401 && account.is_empty() { return obj([("connected", b(false))]) }
+            fail out
+        },
+    }
+}
+pub fn hub_search(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } { picked(session.instance, session.account, try search_steps(session, context, ask))? }
+priv fn search_steps(session: Session, context: Context, ask: Search) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let (state, people) = (safe_state(ask.list.state), safe_people(ask.list.people))
+    let nothing = spread(obj([("connected", b(true)), ("repo", .Null)]), found_page([], .Null, false, n(0)))
+    if context.linked {
+        if hub_paused(session.instance) { fail slow_down() }
+        let x = link_of(ask.list.query, session.instance, "") ?? return nothing
+        let page = find_references(h, [with(repo_ref(x.owner, x.repo), "source", s("origin"))], ask.kind, state, people, "#${x.number}", [], "", "")?
+        return spread(obj([("connected", b(true)), ("repo", with(repo_ref(x.owner, x.repo), "url", s("https://${session.instance}/${x.owner}/${x.repo}")))]), page)
+    }
+    let repo = hub_remote(context.directory, context.remote)
+    if hub_paused(t(repo, "host")) { fail slow_down() }
+    if repo.is_null() { return nothing }
+    let page = find_references(h, hub_network(h, repo)?, ask.kind, state, people, ask.list.query, ask.list.labels, ask.cursor, t(repo, "host"))?
+    spread(obj([("connected", b(true)), ("repo", repo)]), page)
+}
+
+// Reviews.
+priv fn review_word(state: str) -> str { match state { "APPROVED" => "approved", "CHANGES_REQUESTED" => "changes_requested", "COMMENTED" => "commented", "PENDING" => "pending", "DISMISSED" => "dismissed", _ => "" } }
+// Newest first, or undefined when GitHub did not give them all.
+pub fn hub_reviews(got: Result<Reply, Fail>) -> std.json.Value fails { Fail } {
+    let data = shaped(r#"{"repository?~":{"pullRequest?~":{"reviews":{"nodes":["any"]},"latestOpinionatedReviews":{"nodes":["any"],"pageInfo":{"hasNextPage":"bool"}},"latestReviews":{"nodes":["any"],"pageInfo":{"hasNextPage":"bool"}}}}}"#, hub_graph(got)?)?
+    let pull = gg(data, "repository.pullRequest")
+    if gone(pull) || flag(gg(pull, "latestOpinionatedReviews.pageInfo"), "hasNextPage") || flag(gg(pull, "latestReviews.pageInfo"), "hasNextPage") { return undef() }
+    let ids: Vec<str> = []
+    let out: Vec<std.json.Value> = []
+    let answered: u64 = 0
+    for key in ["reviews", "latestOpinionatedReviews", "latestReviews"] {
+        for x in arr(g(g(pull, key), "nodes")) {
+            answered += 1
+            let node = fits(Z_REVIEW, x) ?? continue
+            if review_word(t(node, "state")).is_empty() { continue }
+            let id = if gone(g(node, "databaseId")) { "" } else { show(g(node, "databaseId")) }
+            if !id.is_empty() { if ids.contains(id) { continue }; ids.push(id) }
+            out.push(node)
+        }
+    }
+    if out.is_empty() && answered > 0 { return undef() }
+    list(hub_sorted(out, "createdAt", true))
+}
+pub fn reviews_want(owner: str, repo: str, number: u64) -> Want { hub_query(Q_REFERENCE_REVIEWS, pull_keys(owner, repo, number)) }
+pub fn pull_keys(owner: str, repo: str, number: u64) -> std.json.Value { obj([("owner", s(owner)), ("repo", s(repo)), ("number", n(number))]) }
+// What each reviewer last said. `who` builds the row from a login, a picture and a state.
+priv struct Track { login: str, picture: std.json.Value, opinion: str, latest: str }
+pub fn hub_tracks(reviews: Vec<std.json.Value>) -> Vec<Track> {
+    let out: Vec<Track> = []
+    for x in hub_sorted(reviews, "createdAt") {
+        let login = text(gg(x, "author.login"))
+        let latest = match t(x, "state") { "APPROVED" => "approved", "CHANGES_REQUESTED" => "changes_requested", "COMMENTED" => "commented", "DISMISSED" => "pending", _ => "" }
+        if login.is_empty() || latest.is_empty() { continue }
+        let i = out.len()
+        for k in 0..out.len() { if out[k].login == login { i = k } }
+        if i == out.len() { out.push(Track { login: login.clone(), picture: undef(), opinion: "", latest: "" }) }
+        let picture = gg(x, "author.avatarUrl")
+        if !gone(picture) { out[i].picture = picture }
+        out[i].latest = latest.clone()
+        if t(x, "state") == "DISMISSED" { out[i].opinion = "" } else if latest != "commented" { out[i].opinion = latest }
+    }
+    out
+}
+pub fn Track.state(x: Track) -> str { if x.opinion.is_empty() { x.latest.clone() } else { x.opinion.clone() } }
+priv fn review_surface(roster: std.json.Value, requests: std.json.Value, permission: std.json.Value, state: str) -> std.json.Value {
+    let asked = [g(x, "requestedReviewer") for x in arr(requests)].filter { x => t(x, "__typename") == "User" && !t(x, "login").is_empty() }
+    let reviewers = [spread(obj([("id", g(x, "login"))]), gql_author(x)) for x in asked]
+    let out = obj([("reviewers", list(reviewers))])
+    if !is_undef(roster) {
+        let reviews = [obj([("state", s(review_word(t(x, "state")))), ("author", gql_author(g(x, "author"))), ("submittedAt", nul(g(x, "createdAt"))), ("id", if gone(g(x, "databaseId")) { undef() } else { s(show(g(x, "databaseId"))) })]) for x in arr(roster)]
+        let states: Vec<std.json.Value> = []
+        let seen: Vec<str> = []
+        for x in hub_tracks(arr(roster)) { seen.push(x.login.clone()); states.push(obj([("id", s(x.login)), ("login", s(x.login)), ("avatarUrl", x.picture.clone()), ("state", s(x.state()))])) }
+        for x in asked {
+            if seen.contains(t(x, "login")) { continue }
+            seen.push(t(x, "login"))
+            states.push(obj([("id", g(x, "login")), ("login", g(x, "login")), ("avatarUrl", if gone(g(x, "avatarUrl")) { undef() } else { g(x, "avatarUrl") }), ("state", s("pending"))]))
+        }
+        out = with(with(out, "reviews", list(reviews)), "reviewerStates", list(states))
+    }
+    if gone(permission) { out } else { with(out, "canDismissReviews", b(one_of(text(permission), ["ADMIN", "MAINTAIN", "WRITE"]) && state == "OPEN")) }
+}
+
+// Links, stacks and the right to merge past the rules.
+pub fn links_want(owner: str, repo: str, number: u64) -> Want { hub_query(Q_REFERENCE_LINKS, pull_keys(owner, repo, number)) }
+priv fn links_read(got: Result<Reply, Fail>) -> std.json.Value fails { Fail } {
+    let data = shaped(r#"{"repository~":{"issueOrPullRequest~":{"timelineItems?":{"nodes~":["any"]}}}}"#, hub_graph(got)?)?
+    let out: Vec<std.json.Value> = []
+    for raw in arr(gg(data, "repository.issueOrPullRequest.timelineItems.nodes")) {
+        let node = fits(Z_LINK, raw) ?? continue
+        let source = g(node, "source")
+        if gone(source) || int(g(source, "number")).is_none() || t(source, "url").is_empty() { continue }
+        let actor = g(node, "actor")
+        out.push(obj([("kind", s(if t(source, "__typename") == "PullRequest" { "pull" } else { "issue" })), ("number", g(source, "number")), ("url", g(source, "url")), ("createdAt", nul(g(node, "createdAt"))),
+            ("author", if gone(actor) { .Null } else { obj([("login", g(actor, "login")), ("avatarUrl", text_or_undef(t(actor, "avatarUrl")))]) }), ("title", text_or_undef(t(source, "title"))),
+            ("repo", text_or_undef(text(gg(source, "repository.nameWithOwner")))), ("willCloseTarget", if gone(g(node, "willCloseTarget")) { undef() } else { g(node, "willCloseTarget") })]))
+    }
+    list(out)
+}
+// { references } when there are any. A failed read counts as none.
+pub fn links_of(got: Result<Reply, Fail>) -> std.json.Value { let rows = (try links_read(got)).ok() ?? std.json.Value.Null; if rows.len() > 0 { obj([("references", rows)]) } else { obj([]) } }
+pub fn stack_want(owner: str, repo: str, number: u64) -> Want { hub_query(Q_STACK, pull_keys(owner, repo, number)) }
+pub fn stack_of(got: Result<Reply, Fail>) -> std.json.Value fails { Fail } {
+    let stack = gg(shaped(Z_STACK, hub_graph(got)?)?, "repository.issueOrPullRequest.stack")
+    if gone(stack) { return .Null }
+    let rows: Vec<(i64, u64, std.json.Value)> = []
+    for x in arr(gg(stack, "entries.nodes")) {
+        let pull = g(x, "pullRequest")
+        if gone(pull) { continue }
+        rows.push((int(g(x, "position")) ?? 0, rows.len(), obj([("number", g(pull, "number")), ("title", g(pull, "title")), ("url", g(pull, "url")), ("state", s(lower(t(pull, "state")))), ("draft", g(pull, "isDraft")), ("head", g(pull, "headRefName"))])))
+    }
+    rows.sort_by { a, c => if a.0 == c.0 { a.1.cmp(c.1) } else { a.0.cmp(c.0) } }
+    obj([("number", g(stack, "number")), ("base", g(stack, "baseRefName")), ("layers", list([x.2.clone() for x in rows]))])
+}
+priv fn rule_holds(pull: std.json.Value) -> Vec<std.json.Value> {
+    let classic = gg(pull, "baseRef.refUpdateRule")
+    let rules = [g(x, "parameters") for x in arr(gg(pull, "baseRef.rules.nodes"))].filter { x => !gone(x) }
+    let needed = g(classic, "requiredApprovingReviewCount").as_f64() ?? 0.0
+    for x in rules { let y = g(x, "requiredApprovingReviewCount").as_f64() ?? 0.0; if y > needed { needed = y } }
+    let required: Vec<str> = []
+    for x in arr(g(classic, "requiredStatusCheckContexts")) { if is_text(x) { required.push(text(x)) } }
+    for x in rules { for y in arr(g(x, "requiredStatusChecks")) { required.push(t(y, "context")) } }
+    let out: Vec<std.json.Value> = []
+    let decision = g(pull, "reviewDecision")
+    if t(pull, "reviewDecision") == "CHANGES_REQUESTED" { out.push(obj([("kind", s("changes_requested"))])) }
+    else if t(pull, "reviewDecision") == "REVIEW_REQUIRED" { out.push(obj([("kind", s("review"))])) }
+    else if gone(decision) && needed > 0.0 {
+        let approved = 0.0
+        let refused = false
+        for x in arr(gg(pull, "latestOpinionatedReviews.nodes")) { if t(x, "state") == "APPROVED" { approved += 1.0 }; if t(x, "state") == "CHANGES_REQUESTED" { refused = true } }
+        if refused { out.push(obj([("kind", s("changes_requested"))])) } else if approved < needed { out.push(obj([("kind", s("review"))])) }
+    }
+    let contexts = gg(at(gg(pull, "headCommit.nodes"), 0), "commit.statusCheckRollup.contexts")
+    let reported = arr(g(contexts, "nodes"))
+    let names_ = check_names(list(reported.filter { x => flag(x, "isRequired") }), false)
+    if !flag(g(contexts, "pageInfo"), "hasNextPage") {
+        let present = [if t(x, "__typename") == "CheckRun" { t(x, "name") } else { t(x, "context") } for x in reported]
+        for x in required { if !present.contains(x) && !names_.contains(x) { names_.push(x.clone()) } }
+    }
+    if !names_.is_empty() { out.push(obj([("kind", s("checks")), ("names", texts(names_))])) }
+    let resolves = flag(classic, "requiresConversationResolution") || (rules.find { x => flag(x, "requiredReviewThreadResolution") }).is_some()
+    if resolves && (arr(gg(pull, "reviewThreads.nodes")).find { x => !flag(x, "isResolved") }).is_some() { out.push(obj([("kind", s("conversations"))])) }
+    out
+}
+priv fn bypass_of(h: Hub, keys: std.json.Value, got: Result<Reply, Fail>) -> std.json.Value needs { Host } fails { Fail } {
+    let pull = gg(shaped(Z_ELIGIBILITY, hub_graph(got)?)?, "repository.pullRequest")
+    let state = t(pull, "mergeStateStatus")
+    let held = state == "BLOCKED" || state == "BEHIND"
+    let queue = !gone(g(pull, "mergeQueue"))
+    if gone(pull) || !flag(pull, "viewerCanMergeAsAdmin") || t(pull, "state") != "OPEN" || flag(pull, "isDraft") || flag(pull, "isInMergeQueue") || t(pull, "mergeable") != "MERGEABLE"
+        || !one_of(state, ["BLOCKED", "BEHIND", "UNSTABLE", "HAS_HOOKS", "CLEAN"]) || !held && !queue { return .Null }
+    let holds: Vec<std.json.Value> = []
+    if held {
+        let more = try hub_graphql(h, Q_HOLDS, keys)
+        if more is .Ok(x) && fits(z_holds(), x) is .Some(y) { holds = rule_holds(gg(y, "repository.pullRequest")) }
+    }
+    if state == "BEHIND" { holds.push(obj([("kind", s("behind"))])) }
+    if held && holds.is_empty() { holds.push(obj([("kind", s("unknown"))])) }
+    if queue { holds.push(obj([("kind", s("queue"))])) }
+    obj([("headSha", g(pull, "headRefOid")), ("holds", list(holds))])
+}
+
+// Details of one item.
+priv fn allowed_edits(v: std.json.Value) -> std.json.Value { obj([("canUpdate", g(v, "viewerCanUpdate")), ("canDelete", g(v, "viewerCanDelete"))]) }
+priv fn entry_of(v: std.json.Value, path: std.json.Value, line: std.json.Value, review: std.json.Value) -> std.json.Value {
+    obj([("author", gql_author(g(v, "author"))), ("body", g(v, "body")), ("createdAt", g(v, "createdAt")), ("url", g(v, "url")), ("path", path.clone()), ("line", line.clone()), ("review", review.clone())])
+}
+priv fn excerpt_of(v: std.json.Value) -> std.json.Value {
+    let now = !gone(g(v, "line"))
+    let end = int(if now { g(v, "line") } else { g(v, "originalLine") }) ?? return undef()
+    let start = int(if now { g(v, "startLine") } else { g(v, "originalStartLine") }) ?? end
+    let hunk = t(v, "diffHunk").replace("\r\n", "\n")
+    if hunk.is_empty() || start < 1 || start > end || end - start + 1 > 200 { return undef() }
+    let rows = [x.clone() for x in hunk.split("\n")]
+    if !rows[0].starts_with("@@") { return undef() }
+    let lines: Vec<str> = []
+    for i in 1..rows.len() { if rows[i].starts_with(" ") || rows[i].starts_with("+") { lines.push(tail(rows[i], 1)) } }
+    let wanted = (end - start + 1).to_u64()
+    if lines.len() < wanted { return undef() }
+    obj([("startLine", std.json.Value.from_i64(start)), ("lines", texts([lines[i].clone() for i in lines.len() - wanted..lines.len()]))])
+}
+priv fn line_entry(v: std.json.Value) -> std.json.Value { with(entry_of(v, g(v, "path"), nul(or(g(v, "line"), g(v, "originalLine"))), s("commented")), "excerpt", excerpt_of(v)) }
+priv fn item_access(permission: std.json.Value, pull: bool) -> std.json.Value {
+    if gone(permission) { return obj([]) }
+    let word = text(permission)
+    obj([("writeAccess", b(one_of(word, ["ADMIN", "MAINTAIN", "WRITE", "TRIAGE"]))), ("branchWriteAccess", if pull { b(one_of(word, ["ADMIN", "MAINTAIN", "WRITE"])) } else { undef() })])
+}
+priv fn item_detail(h: Hub, owner: str, repo: str, number: u64, links: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let keys = pull_keys(owner, repo, number)
+    let wants: Vec<Want> = [hub_query(Q_THREADS, keys), reviews_want(owner, repo, number), hub_query(Q_DETAIL, keys), stack_want(owner, repo, number), hub_query(Q_ELIGIBILITY, keys)]
+    if links { wants.push(links_want(owner, repo, number)) }
+    let got = hub_many(h, wants)
+    let bypass = (try bypass_of(h, keys, got[4])).ok() ?? std.json.Value.Null
+    let home = g(shaped(z_detail(), hub_graph(got[2])?)?, "repository")
+    let item = g(home, "issueOrPullRequest")
+    if gone(item) { return .Null }
+    let references = if links { links_of(got[5]) } else { obj([]) }
+    let permission = g(home, "viewerPermission")
+    let comments: Vec<std.json.Value> = []
+    for x in arr(gg(item, "comments.nodes")) { comments.push(with(spread(entry_of(x, .Null, .Null, .Null), allowed_edits(x)), "id", if gone(g(x, "databaseId")) { undef() } else { s(show(g(x, "databaseId"))) })) }
+    let head = obj([("number", g(item, "number")), ("body", g(item, "body")), ("viewerCanUpdate", g(item, "viewerCanUpdate"))])
+    if t(item, "__typename") == "Issue" {
+        let people = undef()
+        if has(item, "assignees") { people = list([obj([("id", g(x, "login")), ("login", g(x, "login")), ("avatarUrl", text_or_undef(t(x, "avatarUrl")))]) for x in arr(gg(item, "assignees.nodes"))]) }
+        return spread(spread(spread(head, obj([("comments", list(comments)), ("commentTotal", gg(item, "comments.totalCount")), ("pull", .Null), ("assignees", people)])), references), item_access(permission, false))
+    }
+    for x in arr(gg(item, "reviews.nodes")) {
+        let word = review_word(t(x, "state"))
+        if word == "pending" { word = "" }
+        if !trim(t(x, "body")).is_empty() || word == "approved" || word == "changes_requested" { comments.push(entry_of(x, .Null, .Null, text_or_null(word))) }
+    }
+    let threads: Option<std.json.Value> = .None
+    if try hub_graph(got[0]) is .Ok(x) { threads = fits(z_threads(), x) }
+    let rows = gg(threads ?? std.json.Value.Null, "repository.pullRequest.reviewThreads.nodes")
+    for thread in arr(rows) {
+        let nodes = arr(gg(thread, "comments.nodes"))
+        if nodes.is_empty() { continue }
+        let replies = [line_entry(nodes[i]) for i in 1..nodes.len()]
+        let resolved = flag(thread, "isResolved")
+        comments.push(with(line_entry(nodes[0]), "thread", obj([("id", g(thread, "id")), ("resolved", b(resolved)), ("canResolve", g(thread, if resolved { "viewerCanUnresolve" } else { "viewerCanResolve" })), ("canReply", g(thread, "viewerCanReply")),
+            ("replies", list(replies)), ("outdated", if flag(thread, "isOutdated") { b(true) } else { undef() })])))
+    }
+    let roster = (try hub_reviews(got[1])).ok() ?? undef()
+    let commits = [obj([("sha", gg(x, "commit.oid")), ("headline", gg(x, "commit.messageHeadline")), ("author", gql_author(gg(x, "commit.author.user"))), ("authorName", nul(gg(x, "commit.author.name"))), ("committedAt", gg(x, "commit.committedDate")), ("url", gg(x, "commit.url"))]) for x in arr(gg(item, "commits.nodes"))]
+    let decision = match t(item, "reviewDecision") { "APPROVED" => s("approved"), "CHANGES_REQUESTED" => s("changes_requested"), "REVIEW_REQUIRED" => s("review_required"), _ => std.json.Value.Null }
+    let contexts = gg(at(gg(item, "headCommit.nodes"), 0), "commit.statusCheckRollup.contexts.nodes")
+    let side = obj([("stack", (try stack_of(got[3])).ok() ?? undef()), ("mergeBypass", if bypass.is_null() { undef() } else { bypass })])
+    let pull = spread(spread(spread(obj([("reviewDecision", decision)]), review_surface(roster, gg(item, "reviewRequests.nodes"), permission, t(item, "state"))),
+        obj([("checks", if t(item, "state") == "OPEN" { contexts_summary(contexts) } else { .Null }), ("additions", g(item, "additions")), ("deletions", g(item, "deletions")), ("changedFiles", g(item, "changedFiles")), ("commits", list(commits)), ("commitTotal", gg(item, "commits.totalCount"))])), side)
+    spread(spread(spread(head, obj([("comments", list(hub_sorted(comments, "createdAt"))), ("commentTotal", gg(item, "comments.totalCount")), ("pull", pull), ("threadsUnavailable", if is_undef(rows) { b(true) } else { undef() })])), item_access(permission, true)), references)
+}
+priv fn discussion_detail(h: Hub, owner: str, repo: str, number: u64) -> std.json.Value needs { Host } fails { Fail } {
+    let item = gg(shaped(z_discussion(), hub_graphql(h, Q_DISCUSSION_DETAIL, pull_keys(owner, repo, number))?)?, "repository.discussion")
+    if gone(item) { return .Null }
+    let can = flag(gg(item, "category"), "isAnswerable")
+    let reply = b(!flag(item, "locked") || flag(item, "viewerCanUpdate"))
+    let comments: Vec<std.json.Value> = []
+    for x in arr(gg(item, "comments.nodes")) {
+        let plain = with(spread(entry_of(x, .Null, .Null, .Null), allowed_edits(x)), "id", g(x, "id"))
+        let replies = [with(spread(entry_of(y, .Null, .Null, .Null), allowed_edits(y)), "id", g(y, "id")) for y in arr(gg(x, "replies.nodes"))]
+        let chosen = flag(x, "isAnswer")
+        comments.push(with(with(plain, "thread", obj([("id", g(x, "id")), ("resolved", b(false)), ("canResolve", b(false)), ("canReply", reply.clone()), ("replies", list(replies))])),
+            "answer", if can { obj([("chosen", b(chosen)), ("canChange", g(x, if chosen { "viewerCanUnmarkAsAnswer" } else { "viewerCanMarkAsAnswer" }))]) } else { undef() }))
+    }
+    obj([("number", g(item, "number")), ("body", g(item, "body")), ("viewerCanUpdate", g(item, "viewerCanUpdate")), ("comments", list(comments)), ("commentTotal", gg(item, "comments.totalCount")), ("pull", .Null),
+        ("discussion", obj([("canComment", reply), ("canClose", g(item, "viewerCanClose")), ("canReopen", g(item, "viewerCanReopen"))]))])
+}
+pub fn hub_detail(session: Session, context: Context, number: u64, project: std.json.Value, host: str, kind: str, links: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let asked = trim(host)
+    picked(if asked.is_empty() { session.instance.clone() } else { asked.clone() }, if asked.is_empty() { session.account.clone() } else { "" }, try detail_steps(session, context, number, project, lower(asked), kind, links))?
+}
+priv fn detail_steps(session: Session, context: Context, number: u64, project: std.json.Value, asked: str, kind: str, links: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let off = obj([("connected", b(false))])
+    let h = if asked.is_empty() { hub_of(session) } else { hub_plain(asked)? ?? return off }
+    let home = if context.linked && asked.is_empty() { std.json.Value.Null } else { hub_remote(context.directory, context.remote) }
+    if hub_paused(if !asked.is_empty() { asked.clone() } else if home.is_null() { session.instance.clone() } else { t(home, "host") }) { fail slow_down() }
+    let repo = asked_repo(project)
+    if !asked.is_empty() {
+        if home.is_null() { fail refused_repo() }
+        let near = hub_plain(t(home, "host"))? ?? return off
+        let rows = match try hub_network(near, home) { .Ok(x) => [y.clone() for y in x], .Err(why) => fail minded(t(home, "host"), why) }
+        if (rows.find { x => in_network(x, repo) }).is_none() { fail refused_repo() }
+    } else {
+        repo = hub_asked(h, context, project)?
+        if repo.is_null() { fail refused_repo() }
+    }
+    let detail = if kind == "discussion" { discussion_detail(h, t(repo, "owner"), t(repo, "repo"), number)? } else { item_detail(h, t(repo, "owner"), t(repo, "repo"), number, links)? }
+    obj([("connected", b(true)), ("detail", detail)])
+}
+
+// Live states of many items.
+priv fn summary_query(rows: Vec<(str, std.json.Value)>, details: bool, removals: bool) -> Want {
+    let variables: Vec<(str, std.json.Value)> = []
+    let heads: Vec<str> = []
+    let lines: Vec<str> = []
+    for i in 0..rows.len() {
+        let (kind, ref) = rows[i].clone()
+        variables.push(("o$i", g(ref, "owner")))
+        variables.push(("n$i", g(ref, "repo")))
+        variables.push(("p$i", g(ref, "number")))
+        heads.push("$$o$i: String!, $$n$i: String!, $$p$i: Int!")
+        let more = if removals && flag(ref, "queueRemoval") { " queueRemoval: pullRequest(number: $$p$i) {$Q_QUEUE_REMOVAL_FIELDS}" } else { "" }
+        let field = match kind { "issue" => "issue(number: $$p$i) { ...IssueSummary }", "discussion" => "discussion(number: $$p$i) { ...DiscussionSummary }", _ => "pullRequest(number: $$p$i) { ...PrSummary }$more" }
+        lines.push("a$i: repository(owner: $$o$i, name: $$n$i) { $field }")
+    }
+    let parts: Vec<str> = []
+    if (rows.find { x => x.0 == "pull" }).is_some() { parts.push("fragment PrSummary on PullRequest {$Q_SUMMARY_FIELDS${if details { Q_ACTIVITY_FIELDS } else { "" }}}") }
+    if (rows.find { x => x.0 == "issue" }).is_some() { parts.push("fragment IssueSummary on Issue {$Q_ISSUE_FIELDS}") }
+    if (rows.find { x => x.0 == "discussion" }).is_some() { parts.push("fragment DiscussionSummary on Discussion {$Q_DISCUSSION_FIELDS}") }
+    hub_query("query(${std.text.join(heads, ", ")}) {\n${std.text.join(lines, "\n")}\n}\n${std.text.join(parts, "\n")}", obj(variables))
+}
+priv fn summary_read(h: Hub, rows: Vec<(str, std.json.Value)>, details: bool, removals: bool) -> (std.json.Value, std.json.Value) needs { Host } fails { Fail } {
+    match try hub_graph(try hub_send(h, summary_query(rows, details, removals))) {
+        .Ok(x) => (x.clone(), list([])),
+        .Err(why) => {
+            let data = g(why.extra, "data")
+            if why.graph() && !why.limited() && truthy(data) {
+                let errors = arr(g(why.extra, "errors"))
+                return (data, if errors.is_empty() { list([list([])]) } else { list([if g(x, "path").is_array() { g(x, "path") } else { list([]) } for x in errors]) })
+            }
+            let marked = (rows.find { x => flag(x.1, "queueRemoval") }).is_some()
+            if removals && marked && !why.limited() && (why.graph() || why.status == 502 || why.status == 504) { return summary_read(h, rows, details, false)? }
+            fail why.clone()
+        },
+    }
+}
+priv fn removal_of(raw: std.json.Value, alias: str, paths: std.json.Value) -> std.json.Value {
+    let data = fits(r#"{"timelineItems":{"nodes":[{"id":"string+","createdAt":"string","reason?":"any"}]}}"#, raw) ?? return undef()
+    let rows = arr(gg(data, "timelineItems.nodes"))
+    if rows.len() > 1 { return undef() }
+    let event = if rows.is_empty() { undef() } else { rows[0].clone() }
+    let when = t(event, "createdAt")
+    if !is_undef(event) && (date_ms(when) == 0 || !when.contains("T")) { return undef() }
+    let hidden = false
+    for path in arr(paths) {
+        if path.len() == 0 { if is_undef(event) { return undef() }; continue }
+        let (first, pull, field) = (at(path, 0), at(path, 1), at(path, 2))
+        if text(first) != alias || !is_undef(pull) && text(pull) != "queueRemoval" || !is_undef(field) && text(field) != "timelineItems" { continue }
+        if is_undef(event) || text(at(path, 3)) != "nodes" || int(at(path, 4)) != .Some(0) || text(at(path, 5)) != "reason" { return undef() }
+        hidden = true
+    }
+    if is_undef(event) { return .Null }
+    let reason = g(event, "reason")
+    obj([("id", g(event, "id")), ("createdAt", g(event, "createdAt")), ("reason", if hidden || !is_text(reason) && !reason.is_null() { undef() } else { reason })])
+}
+priv fn recent_of(node: std.json.Value) -> std.json.Value {
+    let rows: Vec<(str, u64, std.json.Value)> = []
+    for (key, time) in [("recentComments", "createdAt"), ("recentReviews", "submittedAt")] {
+        for x in arr(g(g(node, key), "nodes")) {
+            let author = g(x, "author")
+            let when = t(x, time)
+            if gone(author) || when.is_empty() { continue }
+            rows.push((when.clone(), rows.len(), obj([("author", s(if t(author, "__typename") == "Bot" { "${t(author, "login")}[bot]" } else { t(author, "login") })), ("at", s(when))])))
+        }
+    }
+    rows.sort_by { a, c => if a.0 == c.0 { a.1.cmp(c.1) } else { c.0.cmp(a.0) } }
+    list([x.2.clone() for x in rows])
+}
+priv fn pull_summary(ref: std.json.Value, raw: std.json.Value, details: bool) -> std.json.Value {
+    let node = fits(z_summary(), raw) ?? return undef()
+    if count(node, "number") != count(ref, "number") { return undef() }
+    let open = t(node, "state") == "OPEN"
+    let contexts = gg(at(gg(node, "commits.nodes"), 0), "commit.statusCheckRollup.contexts.nodes")
+    let talk = undef()
+    if !gone(g(node, "comments")) && !gone(g(node, "reviews")) { talk = n(count(g(node, "comments"), "totalCount") + count(g(node, "reviews"), "totalCount")) }
+    obj([("owner", g(ref, "owner")), ("repo", g(ref, "repo")), ("number", g(ref, "number")), ("state", s(lower(t(node, "state")))), ("draft", g(node, "isDraft")), ("title", g(node, "title")), ("headSha", g(node, "headRefOid")), ("base", g(node, "baseRefName")),
+        ("mergeable", match t(node, "mergeable") { "MERGEABLE" => b(true), "CONFLICTING" => b(false), _ => std.json.Value.Null }), ("mergeableState", text_or_null(lower(t(node, "mergeStateStatus")))), ("isInMergeQueue", b(flag(node, "isInMergeQueue"))),
+        ("mergeQueueEntry", nul(g(node, "mergeQueueEntry"))), ("autoMergeRequest", nul(g(node, "autoMergeRequest"))), ("checks", if open { contexts_summary(contexts) } else { .Null }), ("head", text_or_undef(t(node, "headRefName"))),
+        ("headRepository", gg(node, "headRepository.nameWithOwner")), ("activity", talk), ("failedChecks", if !details { undef() } else if open { texts(check_names(contexts, true)) } else { list([]) }), ("recentActivity", if details { recent_of(node) } else { undef() })])
+}
+pub fn hub_summaries(h: Hub, pulls: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let rows: Vec<(str, std.json.Value)> = []
+    for x in pulls { rows.push(("pull", x.clone())) }
+    for x in issues { rows.push(("issue", x.clone())) }
+    for x in discussions { rows.push(("discussion", x.clone())) }
+    let out: Vec<std.json.Value> = []
+    let items: Vec<std.json.Value> = []
+    let talks: Vec<std.json.Value> = []
+    let from: u64 = 0
+    while from < rows.len() {
+        let part = [rows[i].clone() for i in from..std.num.min(rows.len(), from + 25)]
+        from += 25
+        let (data, paths) = summary_read(h, part, details, true)?
+        for i in 0..part.len() {
+            let (kind, ref) = part[i].clone()
+            let found = g(data, "a$i")
+            let place = [("owner", g(ref, "owner")), ("repo", g(ref, "repo")), ("number", g(ref, "number"))]
+            if kind == "issue" {
+                let node = fits(r#"{"number":"int","title":"string","state":"OPEN|CLOSED","stateReason~":"string"}"#, g(found, "issue")) ?? continue
+                if count(node, "number") == count(ref, "number") { items.push(spread(obj(place), obj([("title", g(node, "title")), ("state", s(if t(node, "state") == "OPEN" { "open" } else { close_word(t(node, "stateReason")) }))]))) }
+            } else if kind == "discussion" {
+                let node = fits(r#"{"number":"int","title":"string","closed":"bool","stateReason~":"string","isAnswered~":"bool"}"#, g(found, "discussion")) ?? continue
+                if count(node, "number") == count(ref, "number") { talks.push(spread(obj(place), obj([("title", g(node, "title")), ("state", s(discussion_state(node))), ("answered", g(node, "isAnswered"))]))) }
+            } else {
+                let one = pull_summary(ref, g(found, "pullRequest"), details)
+                if !is_undef(one) { out.push(with(one, "latestQueueRemoval", removal_of(g(found, "queueRemoval"), "a$i", paths))) }
+            }
+        }
+    }
+    obj([("summaries", list(out)), ("issueSummaries", list(items)), ("discussionSummaries", list(talks))])
+}
+pub fn hub_live(session: Session, refs: Vec<std.json.Value>, issues: Vec<std.json.Value>, discussions: Vec<std.json.Value>, details: bool) -> std.json.Value needs { Host } fails { Fail } {
+    if hub_paused(session.instance) { return obj([("status", s("unavailable"))]) }
+    match try hub_summaries(hub_of(session), refs, issues, discussions, details) {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            if why.status == 401 { return obj([("status", s("disconnected"))]) }
+            if why.limited() { hub_pause(session.instance, why); return obj([("status", s("unavailable"))]) }
+            fail why.clone()
+        },
+    }
+}
+// owner/repo#1,owner/repo#2@host
+priv fn status_refs(raw: str) -> Option<Vec<std.json.Value>> {
+    let rows = [trim(x) for x in raw.split(",")].filter { x => !x.is_empty() }
+    if rows.is_empty() || rows.len() > 30 { return .None }
+    let keys: Vec<str> = []
+    let out: Vec<std.json.Value> = []
+    for x in rows {
+        let hash = spot(x, "#") ?? return .None
+        let home = [y.clone() for y in cut(x, 0, hash).split("/")]
+        let parts = [y.clone() for y in tail(x, hash + 1).split("@")]
+        if home.len() != 2 || parts.len() > 2 || !all_digits(parts[0]) || parts.len() == 2 && (parts[1].is_empty() || parts[1].contains("#") || parts[1].contains(" ")) { return .None }
+        for y in home { if y.is_empty() || y.len() > 100 || !ssh_word(y, "._-") { return .None } }
+        let number = std.num.parse_u64(parts[0]) ?? 0
+        if number == 0 { return .None }
+        let host = if parts.len() == 2 { lower(trim(parts[1])) } else { "" }
+        if host == "github.com" { host = "" }
+        let key = "$host::${lower(home[0])}/${lower(home[1])}#$number"
+        let ref = with(with(repo_ref(home[0], home[1]), "number", n(number)), "host", text_or_undef(host))
+        let known = false
+        for i in 0..keys.len() { if keys[i] == key { out[i] = ref.clone(); known = true } }
+        if !known { keys.push(key); out.push(ref) }
+    }
+    .Some(out)
+}
+pub fn hub_states(context: Context, pulls: str) -> std.json.Value needs { Host } fails { Fail } { picked(context.instance, "", try state_steps(context, pulls))? }
+priv fn state_steps(context: Context, pulls: str) -> std.json.Value needs { Host } fails { Fail } {
+    let refs = status_refs(pulls) ?? fail says(400, obj([("error", s("directory and pulls (owner/repo#number, comma separated) are required"))]))
+    let hosts: Vec<str> = []
+    for x in refs { let host = if has(x, "host") { t(x, "host") } else { "github.com" }; if !hosts.contains(host) { hosts.push(host) } }
+    let off = obj([("connected", b(false))])
+    if context.linked {
+        if hub_paused(context.instance) { fail slow_down() }
+        if hub_plain(context.instance)?.is_none() { return off }
+    } else {
+        let repo = hub_remote(context.directory, context.remote)
+        if hub_paused(t(repo, "host")) { fail slow_down() }
+        if repo.is_null() { fail refused_repo() }
+        let home = lower(trim(t(repo, "host")))
+        let h = hub_plain(home)? ?? return off
+        let rows = match try hub_network(h, repo) { .Ok(x) => [y.clone() for y in x], .Err(why) => fail minded(home, why) }
+        for x in refs { if (if has(x, "host") { t(x, "host") } else { "github.com" }) == home && (rows.find { y => in_network(y, x) }).is_none() { fail refused_repo() } }
+    }
+    let out: Vec<std.json.Value> = []
+    for host in hosts {
+        if hub_paused(host) { continue }
+        let h = hub_plain(host)? ?? continue
+        match try hub_summaries(h, refs.filter { x => (if has(x, "host") { t(x, "host") } else { "github.com" }) == host }, [], [], false) {
+            .Ok(x) => for y in arr(g(x, "summaries")) { out.push(obj([(key.clone(), g(y, key)) for key in ["owner", "repo", "number", "checks", "mergeable", "mergeableState"]])) },
+            .Err(why) => { let said = minded(host, why); if host == "github.com" { fail said } },
+        }
+    }
+    obj([("connected", b(true)), ("statuses", list(out))])
+}
+
+// Review threads and the draft of this account.
+pub fn hub_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } { picked(session.instance, session.account, try review_steps(session, context, number, project))? }
+priv fn side_of(v: std.json.Value) -> std.json.Value { s(if t(v, "diffSide") == "LEFT" { "old" } else { "new" }) }
+priv fn review_steps(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let h = hub_of(session)
+    let plain = context.clone()
+    plain.linked = false
+    let repo = hub_asked(h, plain, project)?
+    if repo.is_null() { fail refused_repo() }
+    let shape = r#"{"viewerDidAuthor":"bool","headRefOid":"string","reviews":{"nodes":["~",{"id":"string","viewerDidAuthor":"bool","body":"string","comments":{"nodes":["~",{"id":"string","body":"string","path":"string","line?~":"int","startLine?~":"int","subjectType?~":"LINE|FILE","author?~":USER}]}}]},"reviewThreads":{"pageInfo":{"hasNextPage":"bool","endCursor?~":"string"},"nodes":["~",{"id":"string","path":"string","line?~":"int","startLine?~":"int","diffSide":"LEFT|RIGHT","subjectType":"LINE|FILE","isOutdated":"bool","isResolved":"bool","viewerCanReply":"bool","viewerCanResolve":"bool","viewerCanUnresolve":"bool","comments":{"nodes":["~",{"id":"string","state":"string","body":"string","createdAt":"string","url":"string","author?~":USER}]}}]}}"#.replace("USER", Z_USER)
+    let threads: Vec<std.json.Value> = []
+    let first = undef()
+    let after = std.json.Value.Null
+    let truncated = false
+    for page in 0..10 {
+        let raw = gg(hub_graphql(h, Q_REVIEW_STATE, with(pull_keys(t(repo, "owner"), t(repo, "repo"), number), "after", after))?, "repository.pullRequest")
+        if !truthy(raw) { fail err("GitHub pull request was not found", "", 404) }
+        let pull = shaped(shape, raw)?
+        if is_undef(first) { first = pull.clone() }
+        for x in arr(gg(pull, "reviewThreads.nodes")) { if !x.is_null() { threads.push(x.clone()) } }
+        if !flag(gg(pull, "reviewThreads.pageInfo"), "hasNextPage") { break }
+        after = nul(gg(pull, "reviewThreads.pageInfo.endCursor"))
+        truncated = page == 9
+    }
+    let sides: Vec<(str, std.json.Value)> = []
+    let shown: Vec<std.json.Value> = []
+    for x in threads {
+        let comments: Vec<std.json.Value> = []
+        for y in arr(gg(x, "comments.nodes")) {
+            if y.is_null() { continue }
+            sides.push((t(y, "id"), side_of(x)))
+            if t(y, "state") != "PENDING" { comments.push(obj([("id", g(y, "id")), ("body", g(y, "body")), ("createdAt", g(y, "createdAt")), ("url", g(y, "url")), ("author", gql_author(g(y, "author")))])) }
+        }
+        if comments.is_empty() { continue }
+        let resolved = flag(x, "isResolved")
+        shown.push(obj([("id", g(x, "id")), ("path", g(x, "path")), ("side", side_of(x)), ("line", if t(x, "subjectType") == "FILE" { .Null } else { nul(g(x, "line")) }), ("startLine", nul(g(x, "startLine"))), ("resolved", b(resolved)), ("outdated", g(x, "isOutdated")),
+            ("canReply", g(x, "viewerCanReply")), ("canResolve", g(x, if resolved { "viewerCanUnresolve" } else { "viewerCanResolve" })), ("comments", list(comments))]))
+    }
+    let draft = std.json.Value.Null
+    if (arr(gg(first, "reviews.nodes")).find { x => flag(x, "viewerDidAuthor") }) is .Some(mine) {
+        let comments: Vec<std.json.Value> = []
+        for y in arr(gg(mine, "comments.nodes")) {
+            if y.is_null() { continue }
+            let side = s("new")
+            for (id, one) in sides { if id == t(y, "id") { side = one.clone() } }
+            comments.push(obj([("id", g(y, "id")), ("path", g(y, "path")), ("side", side), ("line", if t(y, "subjectType") == "FILE" { .Null } else { nul(g(y, "line")) }), ("startLine", nul(g(y, "startLine"))), ("body", g(y, "body")), ("author", gql_author(g(y, "author")))]))
+        }
+        draft = obj([("id", g(mine, "id")), ("body", g(mine, "body")), ("comments", list(comments))])
+    }
+    obj([("connected", b(true)), ("viewerIsAuthor", g(first, "viewerDidAuthor")), ("headSha", g(first, "headRefOid")), ("draft", draft), ("threads", list(shown)), ("truncated", b(truncated))])
+}
+
+// One search over many folders.
+priv struct Folder { directory: str, status: str, repo: std.json.Value, rows: Vec<std.json.Value>, context: Context, session: Option<Session> }
+priv struct Group { h: Hub, session: Session, folders: Vec<u64>, repos: Vec<std.json.Value> }
+priv fn folder_fail(why: Fail, host: str, session: Option<Session>) -> str needs { Host } fails { Fail } {
+    if why.limited() { hub_pause(host, why); fail why.clone() }
+    if why.kind == "account-unavailable" { return "disconnected" }
+    if why.status == 401 {
+        if session is .Some(x) && !x.account.is_empty() { invalidate_account("github", x.instance, x.account, x.persisted)? }
+        return "disconnected"
+    }
+    if why.code.starts_with("SOURCE_CONTROL_BINDING_") || why.code.starts_with("SOURCE_CONTROL_LOCK_") || one_of(why.code, ["INVALID_SOURCE_CONTROL_READ_CONTEXT", "INVALID_SOURCE_CONTROL_BINDING"]) { return "invalid-context" }
+    Host.log("Failed to search GitHub references across repositories: ${why.status} ${why.code}")
+    "error"
+}
+pub fn hub_across(provider: str, body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    match try hub_across_steps(body) {
+        .Ok(x) => x.clone(),
+        .Err(why) => {
+            if why.code == "INVALID_REFERENCES_CURSOR" { fail says(400, obj([("error", s(why.message))])) }
+            if why.code == "ASKED" { fail says(400, obj([("error", s(why.message))])) }
+            if why.limited() || why.code == "PAUSED" { fail slow_down() }
+            Host.log("Failed to search GitHub references across repositories: ${why.status} ${why.code}")
+            fail says(500, obj([("error", s("Failed to search GitHub issues and pull requests"))]))
+        },
+    }
+}
+priv fn hub_cursor(raw: str, scope: str, total: u64) -> Option<Vec<std.json.Value>> {
+    if raw.len() > 100000 || !ssh_word(raw, "_-") { return .None }
+    let bytes = (try std.enc.base64_decode_vec(raw, .UrlNoPad)).ok() ?? return .None
+    if std.enc.base64_str(bytes, .UrlNoPad) != raw { return .None }
+    let v = std.json.Value.parse(std.text.from_utf8_lossy(bytes)) ?? return .None
+    if !v.is_object() || !only_keys(v, ["version", "scope", "searches"], []) || int(g(v, "version")) != .Some(2) || t(v, "scope") != scope || !g(v, "searches").is_array() || g(v, "searches").len() != total { return .None }
+    let live = false
+    for x in arr(g(v, "searches")) {
+        if !x.is_object() || !only_keys(x, ["cursor", "offset", "done", "total"], []) || !safe_int(g(x, "offset"), 0) || count(x, "offset") > 30 || g(x, "done").as_bool().is_none() || !safe_int(g(x, "total"), 0) { return .None }
+        let one = g(x, "cursor")
+        if !one.is_null() && (t(x, "cursor").is_empty() || units(t(x, "cursor")) > 10000) { return .None }
+        if !flag(x, "done") { live = true }
+    }
+    if live { .Some(arr(g(v, "searches"))) } else { .None }
+}
+priv fn hub_across_steps(body: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let unsound = err("Invalid references request; at most 100 unique contexts are allowed", "ASKED")
+    let labels: Vec<str> = []
+    if has(body, "labels") {
+        if !g(body, "labels").is_array() { fail unsound }
+        for x in arr(g(body, "labels")) {
+            if !is_text(x) { fail unsound }
+            let name = trim(text(x))
+            if !name.is_empty() && units(name) <= 256 && !labels.contains(name) && labels.len() < 20 { labels.push(name) }
+        }
+    }
+    let asked = across_contexts(without(body, "labels"), "github") ?? fail unsound
+    let folders: Vec<Folder> = []
+    let contexts: Vec<std.json.Value> = []
+    for x in asked {
+        if (folders.find { y => y.directory == t(x, "directory") }).is_some() { continue }
+        folders.push(Folder { directory: t(x, "directory"), status: "", repo: .Null, rows: [], context: Context {}, session: .None })
+        contexts.push(x.clone())
+    }
+    if folders.len() > 100 { fail unsound }
+    for x in contexts { if hub_paused(t(x, "instance")) { fail err("GitHub rate limited", "PAUSED") } }
+    let (kind, asked_text) = (t(body, "kind"), trim(t(body, "query")))
+    let state = if has(body, "state") { t(body, "state") } else { "open" }
+    let people = if has(body, "people") { t(body, "people") } else { "any" }
+    let asks: Vec<(Hub, std.json.Value)> = []
+    let owners: Vec<u64> = []
+    for i in 0..folders.len() {
+        let trusted = read_context(contexts[i]) catch { Fail { message, code, status, upstream, kind, extra, .. } => { folders[i].status = folder_fail(Fail { message, code, status, upstream, kind, extra }, t(contexts[i], "instance"), .None)?; continue } }
+        folders[i].context = trusted.clone()
+        let session = session_of("github", trusted.instance, trusted.account) catch { Fail { message, code, status, upstream, kind, extra, .. } => { folders[i].status = folder_fail(Fail { message, code, status, upstream, kind, extra }, t(contexts[i], "instance"), .None)?; continue } }
+        folders[i].session = .Some(session.clone())
+        folders[i].repo = hub_remote(folders[i].directory, trusted.remote)
+        if folders[i].repo.is_null() { folders[i].status = "no-repo"; continue }
+        asks.push((hub_of(session), folders[i].repo.clone()))
+        owners.push(i)
+    }
+    let networks = hub_networks(asks)
+    for k in 0..owners.len() {
+        let i = owners[k]
+        match networks[k] { .Ok(x) => { folders[i].rows = [y.clone() for y in x]; folders[i].status = "included" }, .Err(why) => { folders[i].status = folder_fail(why, t(contexts[i], "instance"), folders[i].session.clone())? } }
+    }
+    let groups: Vec<Group> = []
+    for i in 0..folders.len() {
+        if folders[i].status != "included" { continue }
+        let .Some(session) = folders[i].session.clone() else { continue }
+        let at_group = groups.len()
+        for k in 0..groups.len() { if groups[k].session.instance == session.instance && groups[k].session.account == session.account { at_group = k } }
+        if at_group == groups.len() { groups.push(Group { h: hub_of(session), session: session.clone(), folders: [], repos: [] }) }
+        groups[at_group].folders.push(i)
+        for repo in folders[i].rows { if (groups[at_group].repos.find { y => same_repo(y, repo) }).is_none() { groups[at_group].repos.push(with(repo, "directory", s(folders[i].directory))) } }
+    }
+    let searches: Vec<(u64, Vec<std.json.Value>)> = []
+    for k in 0..groups.len() { let from: u64 = 0; while from < groups[k].repos.len() { searches.push((k, [groups[k].repos[i].clone() for i in from..std.num.min(groups[k].repos.len(), from + 40)])); from += 40 } }
+    let fits_host = [lookup_of(asked_text, kind, x.session.instance).is_some() for x in groups]
+    let lookup = fits_host.contains(true)
+    let cursor = t(body, "cursor")
+    let stale = Fail { message: "Invalid references cursor", status: 400, code: "INVALID_REFERENCES_CURSOR" }
+    if lookup && !cursor.is_empty() { fail stale }
+    let marks: Vec<std.json.Value> = []
+    for (k, repos) in searches {
+        let authority = [folders[i].context.json() for i in groups[k].folders]
+        marks.push(obj([("accountId", s(groups[k].session.account)), ("authority", list(authority)), ("repos", list([obj([("key", s(lower("${t(x, "owner")}/${t(x, "repo")}"))), ("directory", g(x, "directory"))]) for x in repos]))]))
+    }
+    let scope = hex(Host.sha256(dump(obj([("kind", s(kind)), ("state", s(state)), ("people", s(people)), ("labels", texts(labels)), ("text", s(asked_text)), ("searches", list(marks))]))))
+    let fresh = obj([("cursor", .Null), ("offset", n(0)), ("done", b(false)), ("total", n(0))])
+    let places: Vec<std.json.Value> = if cursor.is_empty() { [fresh.clone() for x in searches] } else { hub_cursor(cursor, scope, searches.len()) ?? fail stale }
+    let plans: Vec<Option<Plan>> = []
+    let sent: Vec<(Hub, Want)> = []
+    for i in 0..searches.len() {
+        let (k, repos) = searches[i].clone()
+        if flag(places[i], "done") || lookup && !fits_host[k] { plans.push(.None); continue }
+        let plan = plan_of(repos, kind, state, people, asked_text, labels, t(places[i], "cursor"), groups[k].session.instance)
+        if !(plan.lookup && plan.repos.is_empty()) { sent.push((groups[k].h.clone(), plan.want.clone())) }
+        plans.push(.Some(plan))
+    }
+    let heard = hub_batch(sent)
+    let next_heard: u64 = 0
+    let pages: Vec<std.json.Value> = []
+    let failed: Vec<u64> = []
+    let whys: Vec<(u64, Fail)> = []
+    for i in 0..searches.len() {
+        let .Some(plan) = plans[i].clone() else { pages.push(undef()); continue }
+        let page = found_page([], .Null, false, n(0))
+        if !(plan.lookup && plan.repos.is_empty()) {
+            let got = try page_of(plan, heard[next_heard])
+            next_heard += 1
+            if got is .Ok(x) && flag(x, "hasMore") && t(x, "cursor").is_empty() { got = .Err(err("GitHub returned an invalid search cursor")) }
+            match got { .Ok(x) => { page = x.clone() }, .Err(why) => { whys.push((searches[i].0, why.clone())); pages.push(undef()); continue } }
+        }
+        let rows = arr(g(page, "items"))
+        let items: Vec<std.json.Value> = []
+        for j in std.num.min(count(places[i], "offset"), rows.len())..rows.len() {
+            let home = repo_ref(text(gg(rows[j], "sourceRepo.owner")), text(gg(rows[j], "sourceRepo.repo")))
+            items.push(with(rows[j], "directory", g(searches[i].1.find { x => same_repo(x, home) } ?? std.json.Value.Null, "directory")))
+        }
+        pages.push(with(page, "items", list(items)))
+    }
+    for (k, why) in whys {
+        if failed.contains(k) { continue }
+        failed.push(k)
+        let word = folder_fail(why, groups[k].session.instance, .Some(groups[k].session.clone()))?
+        for i in groups[k].folders { folders[i].status = word.clone() }
+    }
+    let live = [if failed.contains(searches[i].0) { undef() } else { pages[i].clone() } for i in 0..pages.len()]
+    let bound: i64 = -9000000000000000
+    for x in live { let rows = arr(g(x, "items")); if flag(x, "hasMore") && !rows.is_empty() { bound = std.num.max(bound, date_ms(t(rows[rows.len() - 1], "updatedAt"))) } }
+    let shown: Vec<u64> = []
+    let any = false
+    for x in live {
+        let rows = arr(g(x, "items"))
+        let i: u64 = 0
+        while i < rows.len() && date_ms(t(rows[i], "updatedAt")) >= bound { i += 1 }
+        if i > 0 { any = true }
+        shown.push(i)
+    }
+    if !any { shown = [arr(g(x, "items")).len() for x in live] }
+    let items: Vec<std.json.Value> = []
+    for i in 0..live.len() { let rows = arr(g(live[i], "items")); for j in 0..shown[i] { items.push(rows[j].clone()) } }
+    if searches.len() > 1 || lookup { items = hub_sorted(items, "updatedAt", true) }
+    let next: Vec<std.json.Value> = []
+    let more = false
+    let total: u64 = 0
+    for i in 0..live.len() {
+        let row = if failed.contains(searches[i].0) { with(fresh, "done", b(true)) } else if is_undef(live[i]) { places[i].clone() }
+            else if shown[i] < g(live[i], "items").len() { obj([("cursor", g(places[i], "cursor")), ("offset", n(count(places[i], "offset") + shown[i])), ("done", b(false)), ("total", g(live[i], "total"))]) }
+            else if flag(live[i], "hasMore") { obj([("cursor", g(live[i], "cursor")), ("offset", n(0)), ("done", b(false)), ("total", g(live[i], "total"))]) }
+            else { obj([("cursor", .Null), ("offset", n(0)), ("done", b(true)), ("total", g(live[i], "total"))]) }
+        if !flag(row, "done") { more = true }
+        total += count(row, "total")
+        next.push(row)
+    }
+    if lookup { more = false }
+    let repositories: Vec<std.json.Value> = []
+    for x in asked { for y in folders { if y.directory == t(x, "directory") { repositories.push(obj([("directory", s(y.directory)), ("status", s(y.status)), ("repo", if y.status == "included" { y.repo.clone() } else { undef() })])) } } }
+    obj([("items", list(items)), ("total", n(total)), ("hasMore", b(more)), ("cursor", if more { s(std.enc.base64_str(std.bytes.of_str(dump(obj([("version", n(2)), ("scope", s(scope)), ("searches", list(next))]))), .UrlNoPad)) } else { .Null }), ("repositories", list(repositories))])
+}

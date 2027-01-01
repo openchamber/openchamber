@@ -59,6 +59,8 @@ pub service Host {
     // Remotes as [{ name, fetchUrl, pushUrl }], and the branch the current one follows.
     fn remotes(directory: str) -> std.json.Value fails { Fail };
     fn tracking(directory: str) -> str;
+    // Saved origin of a worktree made from a contributor's fork, or null.
+    fn contributor(directory: str) -> std.json.Value;
     // What `GET repository-context` answers for a folder.
     fn repository(directory: str) -> std.json.Value fails { Fail };
     // Host name the ssh config gives an alias, or empty.
