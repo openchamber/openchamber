@@ -81,7 +81,7 @@ priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home:
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, mut pin: str, naming: bool = false, creating: bool = false,
     pull: octree.Pull = octree.Pull {}) -> http.Response
     needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, occapabilities.Idna } {
     let changed = problem(409, "Worktree changed")
     if tree_scope(config, scope.origin, scope.query.root, body, meta.route_id) != .Some(scope.clone()) { return changed }
     if !repo_missing("${scope.journal}.pending") || (!repo_missing(scope.journal) && repo_text(scope.journal).is_none()) {

@@ -95,9 +95,9 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         b.add(http.Method.Post, "/api/walkthrough/generate", 614, large_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/walkthrough/cancel", 615, large_body(WEB_WIRE))?
         for id in 610u32..616 { b.take_any_tail(id) }
-        b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(WEB_WIRE) })?
         b.add(http.Method.Post, "/api/credential/{id}/activate", 828, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
-        b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(1048576) })?
         let tracker_plan = http.BodyPlan.Worker { max_bytes: .Some(WEB_WIRE) }
         b.add_with_plan(http.Method.Get, "/linear/oauth/callback", 1210, tracker_plan)?
         b.add_with_plan(http.Method.Get, "/api/linear/auth/status", 1211, tracker_plan)?
@@ -441,6 +441,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         b.add_with_plan(http.Method.Post, "/api/session/{id}/fork", 287, forward_copy_plan())?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/move-to-worktree", 288, write)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/watch", 289, read)?
+        b.take_any_tail(289)
         b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/metadata", 300, read)?
         b.add(http.Method.Post, "/api/openchamber/sessions", 301, large_body(WEB_WIRE))?
         b.add(http.Method.Post, "/api/openchamber/sessions/{id}/delete-if-archived", 302, large_body(WEB_WIRE))?
@@ -749,6 +750,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         let watched = pages.with_mutex { mut p => p.desktop_notices.enabled || !p.browser_commands.beats.is_empty() || !p.notice_streams.is_empty() }
         let (queued,scheduled,agent,visible) = queue.with_mutex { mut owner =>
             let focused = !merges.is_empty() && notice_visible(owner,machine_time())
+            for notice in notices { if notice.contains("\"openchamber:page-") { notice_page(mut owner,notice,machine_time()) } }
             (queue_drain(mut owner, config),std.mem.take(mut owner.schedule_notices),std.mem.take(mut owner.agent.frames),focused)
         }
         // The socket frames also carry what plugins and the agent's tool sent.
@@ -1191,6 +1193,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
             return cards.with { mut c => cards_handle(mut c,config,meta,req,pages) }
         }
         if meta.route_id == 827 {
+            if web_body(mut req, false, 16384) is .Some(refusal) { return .Reply(move refusal) }
             let request = limit_request(req)
             let answer = pages.with_mutex { mut p => p.limits.runtime.receive(request,config.limit_token,limit_clock()) }
             let .Immediate(reply) = answer else { return .Reply(problem(400,"Invalid outcome")) }

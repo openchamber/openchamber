@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <openssl/sha.h>
 #include <signal.h>
 #include <stdint.h>
@@ -61,16 +62,49 @@ fail:
     return -1;
 }
 
+// A sealed copy cannot change, so a busy workflow copies and hashes the
+// images once instead of at every step. An idle server gives the memory back.
+static pthread_mutex_t images = PTHREAD_MUTEX_INITIALIZER;
+static int kept_vm = -1, kept_engine = -1;
+static struct timespec used;
+
+static int images_open(int *vm, int *engine) {
+    *vm = *engine = -1;
+    pthread_mutex_lock(&images);
+    if (kept_vm < 0) kept_vm = image("/oc-workflow-vm",automation_digest);
+    if (kept_vm >= 0) *vm = fcntl(kept_vm,F_DUPFD_CLOEXEC,3);
+#ifndef OCWF_NATIVE_ONLY
+    if (kept_engine < 0) kept_engine = image("/oc-workflow-engine",engine_digest);
+    if (kept_engine >= 0) *engine = fcntl(kept_engine,F_DUPFD_CLOEXEC,3);
+#endif
+    clock_gettime(CLOCK_MONOTONIC,&used);
+    pthread_mutex_unlock(&images);
+#ifdef OCWF_NATIVE_ONLY
+    return *vm >= 0;
+#else
+    if (*vm >= 0 && *engine >= 0) return 1;
+    if (*vm >= 0) close(*vm);
+    if (*engine >= 0) close(*engine);
+    return 0;
+#endif
+}
+
+void ocautomation_rest(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC,&now);
+    pthread_mutex_lock(&images);
+    if (now.tv_sec - used.tv_sec > 30) {
+        if (kept_vm >= 0) close(kept_vm);
+        if (kept_engine >= 0) close(kept_engine);
+        kept_vm = kept_engine = -1;
+    }
+    pthread_mutex_unlock(&images);
+}
+
 uint64_t ocautomation_run(const char *src, uint64_t len, char *out, uint64_t cap) {
     if (!len || len > 33554432 || cap != 33554432) return 0;
-    int vm = image("/oc-workflow-vm",automation_digest);
-    if (vm < 0) return 0;
-#ifdef OCWF_NATIVE_ONLY
-    int engine = -1;
-#else
-    int engine = image("/oc-workflow-engine",engine_digest);
-    if (engine < 0) { close(vm); return 0; }
-#endif
+    int vm, engine;
+    if (!images_open(&vm,&engine)) return 0;
     int in = memfd_create("input",MFD_CLOEXEC), result = memfd_create("result",MFD_CLOEXEC);
     uint64_t size = 0;
     if (in < 3 || result < 3 || write(in,src,len) != (ssize_t)len || lseek(in,0,SEEK_SET)) goto done;

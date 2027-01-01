@@ -1,0 +1,147 @@
+namespace server
+
+// Waits of extensions. Their services start, check and stop them, as
+// extension-waits/runtime.ts asked.
+
+/// Extensions that may wake chats, .None when the list cannot be read.
+priv fn waits_guests(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<Vec<std.json.Value>>
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let out: Vec<std.json.Value> = []
+    for guest in ext_list(config, pages)? {
+        let granted = ocext.granted(guest)
+        if ocext.enabled(guest) && !ocwait.guest_types(guest).is_empty() && granted.contains("service") && granted.contains("wake") && ocext.approved(guest) { out.push(guest.clone()) }
+    }
+    .Some(out)
+}
+
+priv fn waits_guest(guests: Vec<std.json.Value>, id: str) -> std.json.Value {
+    for guest in guests { if ocext.text(guest, "id") == id { return guest.clone() } }
+    .Null
+}
+
+priv fn waits_type(guest: std.json.Value, id: str) -> Option<ocwait.GuestType> {
+    for t in ocwait.guest_types(guest) { if t.id == id { return .Some(t.clone()) } }
+    .None
+}
+
+priv fn waits_service(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, path: str, body: str) -> std.json.Value
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } fails { ServiceStop } {
+    let ask = ExtAsk { method: "POST", path: "/waits/$path", body: .Some(ext_bytes(body)), timeout_ms: 10000, idle_ms: 600000, max: 262144 }
+    match ext_service(config, pages, config.extensions.env, guest, ask, || pages.with_mutex({ mut p => p.extensions.services.closed })) {
+        .Ok(got) => {
+            if got.status != 200 { fail waits_refused(502, "The extension's service answered HTTP ${got.status}") }
+            std.json.Value.parse_bytes(got.body) ?? .Null
+        },
+        .Err((code, message)) => fail waits_refused(if code == "NO_SERVICE" || code == "DISABLED" || code == "CANCELLED" { 503 } else { 502 }, "The extension's service could not be reached: $message"),
+    }
+}
+
+/// A new wait of an extension, which its service has taken.
+priv fn waits_admit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, offer: ocwait.GuestType, at: ocwait.Saved, args: std.json.Value) -> ocwait.Plan
+    needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } fails { ServiceStop } {
+    let wait = at.clone()
+    wait.kind = offer.id.clone()
+    wait.args = args.clone()
+    let answer = waits_service(config, pages, guest, "start", ocwait.guest_start(wait, waits_uuid()?))?
+    if wait.guest_started(answer) is .Err((status, why)) { fail waits_refused(status, why) }
+    wait.guest = offer.guest.clone()
+    wait.extension = if offer.name.is_empty() { .Null } else { .Str(offer.name.clone()) }
+    wait.title = offer.title.clone()
+    wait.started = machine_time()
+    wait.due = wait.started + offer.interval
+    ocwait.Plan { wait, next: "A message arrives in this session when ${wait.subject()} fires: ${offer.about}. One wake ends the wait. End your turn now if you have nothing else to do; never wait with a sleep loop." }
+}
+
+/// Checks waits of one extension and one kind together.
+priv fn waits_ask_guest(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, due: Vec<ocwait.Saved>) -> Vec<ocwait.Saved>
+    needs { ocext.Host, occapabilities.Idna, FetchNative, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let out = due.clone()
+    let now = machine_time()
+    let .Some(guests) = waits_guests(config, pages) else {
+        std.sys.Stdio.eprintln("[extension-waits] the extension catalog could not be read")
+        for w in mut out { w.due = now + 60000 }
+        return out
+    }
+    let key = due[0].source()
+    let guest = waits_guest(guests, due[0].guest)
+    let .Some(offer) = waits_type(guest, due[0].kind) else { for w in mut out { w.guest_gone(!guest.is_null()) }; return out }
+    // A service that reads OpenCode cannot answer before OpenCode is back.
+    if ocext.provides(guest, "opencode") {
+        let held = queue.with_mutex { mut q =>
+            if q.online { return false }
+            for w in due { if !q.waits.restored.contains(w.id) { return false } }
+            for w in due { let _ = q.waits.held.insert(w.id.clone()) }
+            true
+        }
+        if held { return out }
+    }
+    let rows: Result<Vec<std.json.Value>, ServiceStop> = try {
+        let answer = waits_service(config, pages, guest, "check", ocwait.guest_check(due, waits_uuid()?))?
+        ocwait.guest_results(answer) ?? fail waits_refused(502, "The extension's service answered a check with an unexpected body")
+    }
+    let after = machine_time()
+    match rows {
+        .Err(stop) => {
+            let failures = queue.with_mutex { mut q =>
+                let n = (q.waits.troubles.lookup(key) ?? 0) + 1
+                q.waits.troubles.insert(key.clone(), n)
+                n
+            }
+            if failures == 1 { std.sys.Stdio.eprintln("[extension-waits] $key: a check failed (${stop.message}); trying again later") }
+            for w in mut out { w.guest_failed(offer.interval, failures, after) }
+        },
+        .Ok(rows) => {
+            queue.with_mutex { mut q => let _ = q.waits.troubles.remove(key) }
+            let over: Vec<str> = []
+            for w in mut out { w.failing = .None; w.due = after + offer.interval }
+            for row in rows {
+                let id = ocext.text(row, "id")
+                for w in mut out { if w.id == id && w.wake.is_none() && !over.contains(id) { if w.guest_said(row) { over.push(id.clone()) } } }
+            }
+            for w in out {
+                if !over.contains(w.id) { continue }
+                let gone = try waits_drop(config, queue, [w.id.clone()], w.session, true)
+                if gone is .Err(stop) { std.sys.Stdio.eprintln("[extension-waits] ${w.id} completed but could not be removed; trying again: ${stop.message}") }
+                if gone is .Ok(rows) { if !rows.is_empty() { trigger_relisten(queue, w.session) } }
+            }
+        },
+    }
+    out
+}
+
+/// Tells the services of stopped waits that want to know.
+priv fn waits_told(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, gone: Vec<ocwait.Saved>)
+    needs { ocext.Host, occapabilities.Idna, FetchNative, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let .Some(guests) = waits_guests(config, pages) else {
+        std.sys.Stdio.eprintln("[extension-waits] the extension catalog could not be read, so stopped waits were not reported")
+        return
+    }
+    for w in gone {
+        let guest = waits_guest(guests, w.guest)
+        if !(waits_type(guest, w.kind) ?? continue).stop { continue }
+        let told = try { waits_service(config, pages, guest, "stop", ocwait.guest_stop(w, waits_uuid()?))? }
+        if told is .Err(stop) { std.sys.Stdio.eprintln("[extension-waits] ${w.source()} was stopped, but its service could not be told: ${stop.message}") }
+    }
+}
+
+/// After an extension was switched off, removed or changed: waits nobody offers any more end.
+priv fn waits_audit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { ocext.Host, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let rows = queue.with_mutex { mut q => let out: Vec<ocwait.Saved> = []; for w in q.waits.rows { if !w.guest.is_empty() && w.wake.is_none() { out.push(w.clone()) } }; out }
+    if rows.is_empty() { return }
+    let guests = waits_guests(config, pages) ?? return
+    let over: Vec<ocwait.Saved> = []
+    let chats: Vec<str> = []
+    for w in rows {
+        let guest = waits_guest(guests, w.guest)
+        if waits_type(guest, w.kind).is_some() { continue }
+        let next = w.clone()
+        next.guest_gone(!guest.is_null())
+        if !chats.contains(w.session) { chats.push(w.session.clone()) }
+        over.push(move next)
+    }
+    if over.is_empty() { return }
+    waits_store(config, queue, over, chats)
+    let clock = task_clock()
+    queue.with_mutex { mut q => for id in chats { q.waits.arm(id, clock) } }
+}

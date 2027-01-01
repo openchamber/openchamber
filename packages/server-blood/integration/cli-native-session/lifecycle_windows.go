@@ -1002,8 +1002,14 @@ func startDirectory() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if strings.EqualFold(dir, os.Getenv("USERPROFILE")) {
-			dir = filepath.Join(dir, ".local", "share", "openchamber", "chats")
+		home := os.Getenv("USERPROFILE")
+		root := filepath.VolumeName(dir) + string(os.PathSeparator)
+		if strings.EqualFold(dir, home) || strings.EqualFold(dir, root) {
+			base := home
+			if base == "" {
+				base = dir
+			}
+			dir = filepath.Join(base, ".local", "share", "openchamber", "chats")
 			if err = os.MkdirAll(dir, 0700); err != nil {
 				return "", err
 			}
@@ -1335,7 +1341,7 @@ func (o *options) execute() error {
 						return &cliExitError{4, unauthLanError(s.Host)}
 					}
 				}
-				for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION", "OPENCODE_JWT_SECRET"} {
+				for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION"} {
 					if _, ok := os.LookupEnv(key); ok {
 						return errors.New("Unexpected local session override.")
 					}
@@ -1468,7 +1474,7 @@ func (o *options) execute() error {
 			return &cliExitError{4, unauthLanError(s.Host)}
 		}
 	}
-	for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION", "OPENCODE_JWT_SECRET"} {
+	for _, key := range []string{"OPENCHAMBER_HANDOFF", "OPENCHAMBER_UPDATE_OWNER", "OPENCHAMBER_LOCAL_BROWSER_SESSION"} {
 		if _, ok := os.LookupEnv(key); ok {
 			return errors.New("Unexpected local session override.")
 		}

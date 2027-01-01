@@ -1,0 +1,338 @@
+namespace ocrun
+
+// What the engine decides without asking anybody: names of calls, answers that
+// fit a schema, questions, and what a new attempt takes over from earlier ones.
+
+pub struct Refused { pub status: u16, pub message: str }
+
+priv fn refused(status: u16, message: str) -> Refused { Refused { status, message: message.clone() } }
+
+/// The first 24 digits of the SHA-256 of the value as JSON.
+pub fn content_hash(v: std.json.Value) -> str { std.enc.hex_32(std.crypto.sha256(v.encode()))[0..24].clone() }
+
+pub struct Options {
+    pub id: str = ""
+    pub fork: str = ""
+    pub label: str = ""
+    pub agent: str = ""
+    pub model: str = ""
+    pub schema: Option<std.json.Value> = .None
+    pub target: std.json.Value = .Null
+}
+
+/// Why this is no place for an agent.
+pub fn target_refused(target: std.json.Value) -> Option<str> {
+    if target.is_null() { return .None }
+    let kind = octasks.get(target, "kind")
+    match kind.as_str() ?? "" {
+        "auto" => .Some("Automatic machine choice is not available to agents. Name the machine or leave target out to run here."),
+        "local" => .None,
+        "node" => if octasks.trim(octasks.get(target, "node").as_str() ?? "").is_empty() { .Some("target { kind: \"node\" } names the machine: { kind: \"node\", node: \"<machine id or name>\" }; machines.list lists them") } else { .None },
+        name => if kind.is_str() { .Some("target.kind ${std.json.encode(name)} is unknown: use local or node") } else { .Some("target is an object: { kind: \"local\" } or { kind: \"node\", node: \"<machine id or name>\" }") },
+    }
+}
+
+/// The options of agent(). Names of calls were checked by the script machine.
+pub fn options(raw: std.json.Value) -> Options {
+    let schema = octasks.get(raw, "schema")
+    Options { id: octasks.text(raw, "id"), fork: octasks.text(raw, "forkFrom"), label: octasks.clip(octasks.text(raw, "label"), 120), agent: octasks.text(raw, "agent"),
+        model: octasks.text(raw, "model"), schema: if schema.is_object() { .Some(schema) } else { .None }, target: octasks.get(raw, "target") }
+}
+
+pub fn call_key(prompt: str, raw: std.json.Value, fork: str, occurrence: u64) -> str {
+    let given = if raw.is_null() { octasks.fields([]) } else { raw.clone() }
+    "${content_hash(octasks.list([.Str(prompt.clone()), given, if fork.is_empty() { .Null } else { .Str(fork.clone()) }]))}-$occurrence"
+}
+
+pub fn question_key(question: str, choices: std.json.Value, occurrence: u64) -> str {
+    "ask-${content_hash(octasks.list([.Str(question.clone()), choices.clone()]))}-$occurrence"
+}
+
+/// Names one line of a prompt where no label was given.
+pub fn label_of(prompt: str) -> str {
+    let out = ""
+    let space = false
+    for c in octasks.trim(prompt).chars() {
+        if std.text.is_whitespace(c) || c == 0xfeff { space = true; continue }
+        if space { out.push(" "); space = false }
+        out.push_char(c)
+    }
+    cut(out, 60)
+}
+
+// Schemas, as json-schema.ts read them.
+
+priv fn place(path: Vec<str>) -> str { if path.is_empty() { "the answer" } else { std.text.join(path, ".") } }
+
+priv fn deeper(path: Vec<str>, key: str) -> Vec<str> { let out = path.clone(); out.push(key.clone()); out }
+
+priv fn fits_type(kind: str, v: std.json.Value) -> bool {
+    match kind {
+        "object" => v.is_object(), "array" => v.is_array(), "string" => v.as_str().is_some(), "number" => v.as_f64().is_some(), "boolean" => v.as_bool().is_some(), "null" => v.is_null(),
+        "integer" => if v.as_f64() is .Some(n) { n == n.floor() } else { false },
+        _ => false,
+    }
+}
+
+priv fn kinds(schema: std.json.Value) -> Vec<str> {
+    let given = octasks.get(schema, "type")
+    if given.as_str() is .Some(one) { return [one.clone()] }
+    let out: Vec<str> = []
+    for k in octasks.rows(given) { out.push(k.as_str() ?? k.encode()) }
+    out
+}
+
+/// What is wrong with an answer, or nothing.
+pub fn mismatch(schema: std.json.Value, v: std.json.Value, path: Vec<str> = []) -> Option<str> {
+    if !schema.is_object() { return .None }
+    let types = kinds(schema)
+    let fits = types.is_empty()
+    for kind in types { if fits_type(kind, v) { fits = true } }
+    if !fits { return .Some("${place(path)} must be ${std.text.join(types, " or ")}") }
+    let allowed = octasks.get(schema, "enum")
+    if allowed.is_array() {
+        let shown: Vec<str> = []
+        let found = false
+        for option in octasks.rows(allowed) { shown.push(option.encode()); if option.encode() == v.encode() { found = true } }
+        if !found { return .Some("${place(path)} must be one of ${std.text.join(shown, ", ")}") }
+    }
+    if v is .Object { keys, .. } {
+        let properties = octasks.get(schema, "properties")
+        for key in octasks.rows(octasks.get(schema, "required")) {
+            let name = key.as_str() ?? key.encode()
+            if v.get_view(name).is_none() { return .Some("${place(deeper(path, name))} is required") }
+        }
+        if octasks.get(schema, "additionalProperties") == .Bool(false) {
+            for i in 0..keys.len() { if properties.get_view(keys[i]).is_none() { return .Some("${place(deeper(path, keys[i]))} is not allowed") } }
+        }
+        if properties is .Object { keys: names, values: specs } {
+            for i in 0..names.len() {
+                let .Some(value) = field_of(v, names[i]) else { continue }
+                if mismatch(specs[i], value, deeper(path, names[i])) is .Some(wrong) { return .Some(wrong.clone()) }
+            }
+        }
+    }
+    let items = octasks.get(schema, "items")
+    if v.is_array() && items.is_object() {
+        let n: u64 = 0
+        for item in octasks.rows(v) {
+            if mismatch(items, item, deeper(path, "$n")) is .Some(wrong) { return .Some(wrong.clone()) }
+            n += 1
+        }
+    }
+    .None
+}
+
+/// Why no answer can ever fit the schema, or nothing.
+pub fn contradiction(schema: std.json.Value, path: Vec<str> = []) -> Option<str> {
+    if !schema.is_object() { return .None }
+    let properties = octasks.get(schema, "properties")
+    if octasks.get(schema, "additionalProperties") == .Bool(false) {
+        for key in octasks.rows(octasks.get(schema, "required")) {
+            let name = key.as_str() ?? key.encode()
+            if properties.get_view(name).is_none() { return .Some("${place(deeper(path, name))} is required but additionalProperties: false leaves it out of properties") }
+        }
+    }
+    if properties is .Object { keys, values } {
+        for i in 0..keys.len() { if contradiction(values[i], deeper(path, keys[i])) is .Some(wrong) { return .Some(wrong.clone()) } }
+    }
+    let items = octasks.get(schema, "items")
+    if items.is_object() { contradiction(items, deeper(path, "[]")) } else { .None }
+}
+
+/// The JSON an agent wrote as text: all of it, or its last fenced block.
+pub fn json_answer(text: str) -> Option<std.json.Value> {
+    let tried: Vec<str> = [octasks.trim(text)]
+    let blocks: Vec<str> = []
+    let rest = text.clone()
+    loop {
+        let at = rest.find("```") ?? break
+        let body = rest[at + 3..rest.len()].clone()
+        if body.starts_with("json") { body = body[4..body.len()].clone() }
+        let line = body.find("\n") ?? break
+        if !octasks.trim(body[0..line]).is_empty() { rest = body; continue }
+        let inner = body[line + 1..body.len()].clone()
+        let end = inner.find("```") ?? break
+        blocks.push(octasks.trim(inner[0..end]))
+        rest = inner[end + 3..inner.len()].clone()
+    }
+    for i in 0..blocks.len() { tried.push(blocks[blocks.len() - 1 - i].clone()) }
+    for one in tried { if !one.is_empty() { if (try std.json.Value.parse(one)) is .Ok(v) { return .Some(v.clone()) } } }
+    .None
+}
+
+/// What goes under a prompt whose answer has a schema.
+pub fn schema_note(schema: std.json.Value) -> str {
+    let more = if octasks.get(schema, "type") == .Str("object") { "" } else { " (this schema is not an object, so pass { \"value\": <your value> })" }
+    "\nYour answer is a JSON value matching the JSON Schema below. Hand it over with the openchamber_workflow_answer tool: pass the value itself as answer, as a JSON object, not as text$more. It checks the value at once and says what to fix; call it again until it is accepted, then end your turn. If you do not have that tool, end your turn with only the JSON value and no text around it.\n```json\n${pretty(schema)}\n```"
+}
+
+/// The value an agent handed over with its tool.
+pub fn handed(schema: std.json.Value, raw: std.json.Value) -> std.json.Value fails { Refused } {
+    let tried: Vec<std.json.Value> = []
+    if octasks.get(schema, "type") != .Str("object") && field_of(raw, "value") is .Some(inner) { tried.push(inner.clone()) }
+    if raw.as_str() is .Some(text) { if json_answer(text) is .Some(v) { tried.push(v.clone()) } }
+    tried.push(raw.clone())
+    for v in tried { if mismatch(schema, v).is_none() { return v.clone() } }
+    fail refused(400, "The answer does not match the schema: ${mismatch(schema, tried[0]) ?? ""}. Fix it and call openchamber_workflow_answer again.")
+}
+
+// Questions.
+
+/// Checks the answer of a person and gives it the form a script reads.
+pub fn question_answer(q: Question, choice: std.json.Value, note: std.json.Value) -> std.json.Value fails { Refused } {
+    let words = octasks.trim(note.as_str() ?? "")
+    if octasks.units(words) > 5000 { fail refused(400, "The note is ${octasks.units(words)} characters; the limit is 5000") }
+    let picked = octasks.trim(choice.as_str() ?? "")
+    if q.choices.is_array() {
+        let found = picked.is_empty()
+        for c in octasks.rows(q.choices) { if c == .Str(picked.clone()) { found = true } }
+        if !found { fail refused(400, "choice must be one of the question's choices") }
+        if picked.is_empty() && words.is_empty() { fail refused(400, "Pick a choice or write a note") }
+    } else {
+        if !picked.is_empty() { fail refused(400, "This question has no choices; answer it with a note") }
+        if words.is_empty() { fail refused(400, "Write an answer") }
+    }
+    octasks.fields([("choice", if picked.is_empty() { .Null } else { .Str(picked) }), ("note", .Str(words))])
+}
+
+pub fn Run.question(r: Run, key: str) -> Option<Question> {
+    for q in r.questions { if q.key == key { return .Some(q.clone()) } }
+    .None
+}
+
+pub fn Run.keep_question(mut r: Run, question: Question) {
+    let out: Vec<Question> = []
+    let found = false
+    for q in r.questions { if q.key == question.key { out.push(question.clone()); found = true } else { out.push(q.clone()) } }
+    if !found { out.push(question.clone()) }
+    r.questions = move out
+}
+
+pub fn page_id(r: Run, key: str) -> str { "workflow:${if r.panel { "panel:" } else { "" }}${r.id}:$key" }
+
+// Attempts.
+
+/// Starts a new attempt. What the earlier ones finished waits to be asked for.
+pub fn Run.attempt_again(mut r: Run, now: u64) {
+    let c = if r.carried is .Some(old) { old.clone() } else { Carried {} }
+    for a in r.agents { if a.state == "completed" {
+        let out: Vec<Agent> = []
+        let found = false
+        for b in c.agents { if b.key == a.key { out.push(a.clone()); found = true } else { out.push(b.clone()) } }
+        if !found { out.push(a.clone()) }
+        c.agents = move out
+    } }
+    for s in r.steps { if !s.failed {
+        let out: Vec<StepDone> = []
+        for b in c.steps { if b.key != s.key { out.push(b.clone()) } }
+        out.push(s.clone())
+        c.steps = move out
+    } }
+    for q in r.questions { if q.answer.is_some() {
+        let out: Vec<Question> = []
+        for b in c.questions { if b.key != q.key { out.push(b.clone()) } }
+        out.push(q.clone())
+        c.questions = move out
+    } }
+    let reused = c.agents.len()
+    r.version = 2
+    r.state = "running"
+    r.attempt += 1
+    r.started = .Some(now)
+    r.agents = []
+    r.steps = []
+    r.questions = []
+    r.carried = .Some(c)
+    r.phase = .Null
+    r.ended = .None
+    r.error = ""
+    r.result = .None
+    r.report = .None
+    r.log(now, if r.attempt == 1 { "Run started" } else { "Attempt ${r.attempt} started; $reused answers from earlier attempts can be reused" })
+}
+
+/// What was not asked for again stays with the run when it ends.
+pub fn Run.file_carried(mut r: Run) {
+    let .Some(c) = r.carried else { return }
+    for a in c.agents { r.agents.push(a.clone()) }
+    for s in c.steps { r.steps.push(s.clone()) }
+    for q in c.questions { r.questions.push(q.clone()) }
+    r.carried = .None
+}
+
+/// An answer of an earlier attempt, taken over under its key.
+pub fn Run.reuse_agent(mut r: Run, key: str, phase: std.json.Value) -> Option<Agent> {
+    let .Some(c) = r.carried else { return .None }
+    let rest: Vec<Agent> = []
+    let found: Option<Agent> = .None
+    for a in c.agents { if found.is_none() && a.key == key && a.state == "completed" { found = .Some(a.clone()) } else { rest.push(a.clone()) } }
+    let .Some(a) = found else { return .None }
+    r.carried = .Some(Carried { agents: rest, steps: c.steps.clone(), questions: c.questions.clone() })
+    a.replayed = true
+    if !phase.is_null() { a.phase = phase.clone() }
+    r.agents.push(a.clone())
+    .Some(a.clone())
+}
+
+pub fn Run.reuse_question(mut r: Run, key: str, phase: std.json.Value) -> Option<Question> {
+    let .Some(c) = r.carried else { return .None }
+    let rest: Vec<Question> = []
+    let found: Option<Question> = .None
+    for q in c.questions { if found.is_none() && q.key == key && q.answer.is_some() { found = .Some(q.clone()) } else { rest.push(q.clone()) } }
+    let .Some(q) = found else { return .None }
+    r.carried = .Some(Carried { agents: c.agents.clone(), steps: c.steps.clone(), questions: rest })
+    q.replayed = true
+    if !phase.is_null() { q.phase = phase.clone() }
+    r.questions.push(q.clone())
+    .Some(q.clone())
+}
+
+/// The script came to a step an earlier attempt finished.
+pub fn Run.reuse_step(mut r: Run, key: str) -> bool {
+    for s in r.steps { if s.key == key { return false } }
+    let .Some(c) = r.carried else { return false }
+    let rest: Vec<StepDone> = []
+    let found: Option<StepDone> = .None
+    for s in c.steps { if found.is_none() && s.key == key { found = .Some(s.clone()) } else { rest.push(s.clone()) } }
+    let .Some(s) = found else { return false }
+    r.carried = .Some(Carried { agents: c.agents.clone(), steps: rest, questions: c.questions.clone() })
+    s.replayed = true
+    r.steps.push(s.clone())
+    true
+}
+
+pub fn Run.keep_step(mut r: Run, step: StepDone) {
+    let out: Vec<StepDone> = []
+    let found = false
+    for s in r.steps { if s.key == step.key { out.push(step.clone()); found = true } else { out.push(s.clone()) } }
+    if !found { out.push(step.clone()) }
+    r.steps = move out
+}
+
+priv fn step_row(s: StepDone) -> std.json.Value { octasks.fields([("key", .Str(s.key.clone())), ("state", .Str("completed")), ("result", if s.result is .Some(v) { v.clone() } else { .Null })]) }
+
+/// The finished steps as the script machine reads them.
+pub fn Run.step_journal(r: Run) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for s in r.steps { if !s.failed { out.push(step_row(s)) } }
+    if r.carried is .Some(c) { for s in c.steps { if !s.failed { out.push(step_row(s)) } } }
+    octasks.list(out)
+}
+
+/// A copy for the list of runs, without what only the page of one run shows.
+pub fn Run.light(r: Run) -> Run {
+    let out = r.clone()
+    out.script = ""
+    out.args = .None
+    for a in mut out.agents {
+        a.prompt = ""
+        a.schema = .None
+        a.submitted = .None
+        a.delivered = .None
+        a.result = if a.state == "completed" { .Some(.Str(octasks.clip(said(a.result), PREVIEW + 1))) } else { .None }
+    }
+    for s in mut out.steps { s.result = if s.failed { .None } else { .Some(.Str(octasks.clip(said(s.result), PREVIEW + 1))) } }
+    if out.result.is_some() { out.result = .Some(.Str(octasks.clip(said(r.result), PREVIEW + 1))) }
+    out
+}

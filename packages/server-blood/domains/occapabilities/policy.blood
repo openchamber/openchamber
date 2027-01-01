@@ -39,6 +39,7 @@ pub struct PolicyEnv {
     priv relay: bool,
     priv dnt: bool,
     priv skip: bool,
+    priv hooks: bool,
 }
 
 priv fn flag(name: str) -> bool needs { std.sys.Env } {
@@ -61,6 +62,7 @@ pub fn PolicyEnv.capture() -> PolicyEnv needs { std.sys.Env, Idna } {
         relay: relay_valid(trim(std.sys.Env.var("OPENCHAMBER_RELAY_URL") ?? "")),
         dnt: !dnt.is_empty() && dnt != "0" && dnt != "false",
         skip: skip == "1" || (dev && skip != "0"),
+        hooks: flag("OPENCHAMBER_ALLOW_WEBHOOKS"),
     }
 }
 

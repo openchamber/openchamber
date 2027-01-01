@@ -1,0 +1,635 @@
+namespace server
+
+// The workflow panel and the agent tool `workflow.*`, as workflows/routes.ts
+// and runtime.ts answered them.
+
+priv const RUN_WAIT_NOTE: str = "The user sees the plan in the chat and approves or declines it. The report arrives here as a message when the run ends, or a note if they decline. Do not poll or wait for it: end your turn or carry on with other work."
+priv const RUN_GO_NOTE: str = "The run started without waiting for approval: the user allows that in OpenChamber settings. They see it in the chat and can stop it. The report arrives here as a message when the run ends. Do not poll or wait for it: end your turn or carry on with other work."
+
+priv fn runs_enabled(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let .Some(env) = config.policy else { return false }
+    let policy = env.policy()
+    policy.policyError.is_none() && policy.workflows.enabled && queue_value(service_settings(config), "agentWorkflowToolEnabled") == .Bool(true)
+}
+
+priv fn runs_need(config: Access) needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    if !runs_enabled(config) { fail run_fault(403, "Workflows are turned off in OpenChamber settings") }
+}
+
+// Whether this chat may start runs without asking.
+priv fn runs_trusted(config: Access, session: str) -> bool needs { occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc } {
+    let doc = service_settings(config)
+    let .Some(env) = config.policy else { return false }
+    let mode = env.policy().workflows.autoApprove ?? if queue_value(doc, "agentWorkflowAutoApprove") == .Bool(true) { "always" } else if queue_value(doc, "agentWorkflowAutoApproveLeads") == .Bool(true) { "leads" } else { "never" }
+    if mode == "always" { return true }
+    if mode != "leads" { return false }
+    let row = service_session(config, session) catch { ServiceStop { .. } => return false }
+    queue_value(queue_value(squad_link(row), "lead"), "at").as_f64().is_some()
+}
+
+// Saved workflows.
+
+priv fn runs_saved_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.byte(0) == 45 { return false }
+    for c in name.chars() { if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return false } }
+    true
+}
+
+priv fn runs_saved_path(folder: str, name: str) -> str { std.path.join(folder, ".openchamber/workflows/$name.js") }
+
+priv fn runs_saved_read(folder: str, name: str) -> str needs { std.sys.Fs } fails { ServiceStop } {
+    if !runs_saved_name(name) { fail run_fault(400, "name is a saved workflow name such as audit-routes") }
+    std.sys.Fs.read_text(runs_saved_path(folder, name)) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail run_fault(404, "No saved workflow $name in .openchamber/workflows"),
+        _ => fail run_fault(500, "Could not read the saved workflow"),
+    }
+}
+
+/// What a script declares, or why it cannot run.
+priv fn runs_parse(script: str) -> std.json.Value needs { AutomationVM } fails { ServiceStop } {
+    let out = std.json.Value.parse(automation_vm(octasks.fields([("op", .Str("check")), ("script", .Str(script.clone()))]).encode()) ?? "") ?? fail run_fault(500, "The workflow interpreter did not answer")
+    if octasks.text(out, "kind") != "compiled" { fail run_fault(400, octasks.get(out, "error").as_str() ?? "The workflow script is not readable") }
+    out
+}
+
+priv fn runs_saved_all(folder: str) -> Vec<(str, str, std.json.Value, str)> needs { std.sys.Fs, AutomationVM } {
+    let out: Vec<(str, str, std.json.Value, str)> = []
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list("$folder/.openchamber/workflows") ?? [] { if entry.name.ends_with(".js") { names.push(entry.name.clone()) } }
+    names.sort()
+    for file in names {
+        let name = file[0..file.len() - 3].clone()
+        let script = std.sys.Fs.read_text("$folder/.openchamber/workflows/$file") ?? continue
+        if !runs_saved_name(name) { continue }
+        match try runs_parse(script) {
+            .Ok(parsed) => out.push((name, script, parsed, "")),
+            .Err(stop) => out.push((name, script, .Null, stop.message.clone())),
+        }
+    }
+    out
+}
+
+// Triggers as the script declares them, without what only the clock knows.
+priv fn runs_rules(parsed: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for rule in octasks.rows(octasks.get(parsed, "triggers")) {
+        let rows: Vec<(str, std.json.Value)> = []
+        if rule is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != "nextFireAt" && keys[i] != "error" { rows.push((keys[i].clone(), values[i].clone())) } } }
+        out.push(octasks.fields(rows))
+    }
+    out
+}
+
+priv fn runs_saved_rows(folder: str) -> Vec<std.json.Value> needs { std.sys.Fs, AutomationVM } {
+    let out: Vec<std.json.Value> = []
+    if folder.is_empty() { return out }
+    for (name, _, parsed, wrong) in runs_saved_all(folder) {
+        if !wrong.is_empty() { out.push(octasks.fields([("name", .Str(name.clone())), ("error", .Str(wrong.clone()))])); continue }
+        out.push(octasks.fields([("name", .Str(name.clone())), ("description", octasks.get(parsed, "description")), ("phases", octasks.get(parsed, "phases")), ("args", octasks.get(parsed, "declared")),
+            ("triggers", octasks.list(runs_rules(parsed))), ("concurrency", octasks.get(parsed, "concurrency"))]))
+    }
+    out
+}
+
+// Proposals.
+
+priv struct RunPlan {
+    approved: bool = false
+    panel: bool = false
+    trigger: Option<std.json.Value> = .None
+    note: str = "Started without approval: OpenChamber settings let agents start workflow runs"
+    limit: u64 = 50000
+    readonly: bool = false
+    saved: str = ""
+    triggered: bool = false
+    strict: bool = true
+    ownerless: bool = false
+}
+
+priv fn runs_args(raw: Option<std.json.Value>, limit: u64) -> Option<std.json.Value> fails { ServiceStop } {
+    let .Some(own) = raw else { return .None }
+    let value = own.clone()
+    if own.as_str() is .Some(text) {
+        let bare = octasks.trim(text)
+        if bare.starts_with("{") || bare.starts_with("[") { value = std.json.Value.parse(bare) ?? fail run_fault(400, "args must be an object; it arrived as a string that is not JSON") }
+    }
+    let size = octasks.units(value.encode())
+    if size > limit { fail run_fault(400, "args is $size characters as JSON; the limit is $limit") }
+    .Some(value)
+}
+
+// The script of a proposal and the name of its file, if it has one.
+priv fn runs_script(input: std.json.Value, folder: str) -> (str, str) needs { std.sys.Fs } fails { ServiceStop } {
+    let name = octasks.trim(octasks.get(input, "name").as_str() ?? "")
+    let script = octasks.trim(octasks.get(input, "script").as_str() ?? "")
+    if !script.is_empty() && !name.is_empty() { fail run_fault(400, "Provide script or name, not both") }
+    if !script.is_empty() { return (script, "") }
+    if name.is_empty() { fail run_fault(400, "script is required, or name of a saved workflow") }
+    if folder.is_empty() { fail run_fault(400, "A saved workflow needs the session directory") }
+    (runs_saved_read(folder, name)?, name)
+}
+
+priv fn runs_id() -> str needs { std.sys.Random } fails { ServiceStop } {
+    let letters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    let bytes = std.sys.Random.bytes(16) catch { _ => fail run_fault(500, "no random numbers") }
+    let out = "wf_"
+    for b in bytes { let at = b.to_u64() % 62; out.push(letters[at..at + 1]) }
+    out
+}
+
+priv fn runs_propose(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, input: std.json.Value, session: str, folder: str, home: str, plan: RunPlan) -> (str, str, std.json.Value)
+    needs { occapabilities.Idna, AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process } fails { ServiceStop } {
+    runs_need(config)?
+    if session.is_empty() && plan.trigger.is_none() && !plan.ownerless { fail run_fault(400, "workflow.run needs the calling session") }
+    if folder.is_empty() { fail run_fault(400, "workflow.run needs the session directory") }
+    runs_ready(config, queue)?
+    if !session.is_empty() && queue.with_mutex({ mut q => q.flows.employs(session) }) { fail run_fault(403, "An agent of a workflow cannot start another workflow; do your piece of the work and answer") }
+    let (script, named) = runs_script(input, home)?
+    let parsed = runs_parse(script)?
+    let round: Option<std.json.Value> = .None
+    if ocrun.field_of(input, "roundPlan") is .Some(given) {
+        let made = ocrun.round_new(given, RUNS_PER_RUN) catch { ocrun.Refused { status, message } => fail run_fault(status, message) }
+        if session.is_empty() || plan.trigger.is_some() || plan.panel || !named.is_empty() || folder.starts_with("node:") { fail run_fault(400, "A round requires an inline proposal from its owning session") }
+        round = .Some(made)
+    }
+    let given = runs_args(ocrun.field_of(input, "args"), plan.limit)?
+    let args = ocrun.arguments(octasks.get(parsed, "declared"), given, plan.strict) catch { ocrun.Refused { status, message } => fail run_fault(status, message) }
+    let phases: Vec<str> = []
+    for p in octasks.rows(octasks.get(parsed, "phases")) { phases.push(p.as_str() ?? "") }
+    let saved = if plan.saved.is_empty() { named } else { plan.saved.clone() }
+    let about = octasks.text(parsed, "description")
+    let run = ocrun.Run { id: runs_id()?, parent: session.clone(), directory: folder.clone(), name: octasks.text(parsed, "name"), description: if round is .Some(r) { "${ocrun.round_words(r)} $about" } else { about },
+        round, phases, script, args, created: machine_time(), panel: plan.panel, trigger: plan.trigger.clone(), readonly: plan.readonly, saved: saved.clone(), inline: saved.is_empty(), triggered: plan.triggered }
+    if plan.approved { run.log(machine_time(), plan.note) }
+    let id = run.id.clone()
+    queue.with_mutex { mut q => q.flows.open.push(LiveRun { run: run.clone(), delivering: true }) }
+    let begun = try { if plan.approved { runs_admit(config, queue, id, run.state, true, "")? } else { runs_save(config, queue, id)? } }
+    if begun is .Err(stop) {
+        queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { let _ = try q.flows.open.remove(i) } }
+        fail stop.clone()
+    }
+    queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { q.flows.open[i].delivering = false }; q.flows.rang = true }
+    let state = if plan.approved { "running" } else { "awaiting-approval" }
+    let shown: Vec<std.json.Value> = []
+    for p in run.phases { shown.push(.Str(p.clone())) }
+    (id.clone(), state.clone(), octasks.fields([("runId", .Str(id)), ("state", .Str(state)), ("name", .Str(run.name.clone())), ("phases", octasks.list(shown)), ("note", .Str(if plan.approved { RUN_GO_NOTE } else { RUN_WAIT_NOTE }))]))
+}
+
+// What a person or an agent does with a run.
+
+priv fn runs_state(id: str, state: str) -> std.json.Value { octasks.fields([("runId", .Str(id.clone())), ("state", .Str(state.clone()))]) }
+
+priv fn runs_approve(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: std.json.Value) -> std.json.Value
+    needs { occapabilities.Idna, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } fails { ServiceStop } {
+    runs_need(config)?
+    let run = runs_get(config, queue, id)?
+    if run.state != "awaiting-approval" { fail run_fault(409, "The run is ${run.state}, not waiting for approval") }
+    runs_admit(config, queue, run.id, run.state, true, "")?
+    runs_state(run.id, "running")
+}
+
+priv fn runs_decline(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: std.json.Value) -> std.json.Value
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random } fails { ServiceStop } {
+    let run = runs_get(config, queue, id)?
+    if run.state != "awaiting-approval" { fail run_fault(409, "The run is ${run.state}, not waiting for approval") }
+    let state = queue.with_mutex { mut q =>
+        let i = q.flows.at(run.id) ?? return "declined"
+        if q.flows.open[i].active || q.flows.open[i].ending { return if q.flows.open[i].active { "running" } else { "declined" } }
+        if q.flows.open[i].run.state != run.state { return q.flows.open[i].run.state.clone() }
+        q.flows.open[i].ending = true
+        ""
+    }
+    if !state.is_empty() { fail run_fault(409, "The run is $state, not waiting for approval") }
+    let done = try runs_settle(config, queue, run.id, RunEnd { state: "declined", resume: false })
+    queue.with_mutex { mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].ending = false }; q.flows.rang = true }
+    if done is .Err(stop) { fail stop.clone() }
+    runs_state(run.id, "declined")
+}
+
+priv fn runs_stop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: std.json.Value, session: str = "") -> std.json.Value
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random } fails { ServiceStop } {
+    let run = runs_get(config, queue, id, session)?
+    let reason = if session.is_empty() { "The user stopped the workflow." } else { "The agent stopped the workflow." }
+    let found = queue.with_mutex { mut q =>
+        let i = q.flows.at(run.id) ?? return ""
+        if q.flows.open[i].active {
+            if q.flows.open[i].stop.is_empty() && !q.flows.open[i].ending { q.flows.open[i].stop = reason.clone() }
+            q.flows.rang = true
+            return "stopping"
+        }
+        // Parked, or left by a server that is gone.
+        let run = q.flows.open[i].run.clone()
+        if run.state == "waiting" || run.state == "running" && ((run.owner ?? 0) == 0 || run.owner == .Some(own_pid())) {
+            q.flows.open[i].active = true
+            q.flows.open[i].stop = reason.clone()
+            q.flows.rang = true
+            return "parked"
+        }
+        ""
+    }
+    if found == "stopping" { return runs_state(run.id, "stopping") }
+    if found == "parked" {
+        for _ in 0..3000 {
+            let over = queue.with_mutex { mut q => if q.stopped { true } else if q.flows.at(run.id) is .Some(i) { !q.flows.open[i].active } else { true } }
+            if over { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+        }
+        return runs_state(run.id, "stopped")
+    }
+    if run.state == "awaiting-approval" { return runs_decline(config, queue, id)? }
+    fail run_fault(409, "The run is ${run.state}, not running")
+}
+
+priv fn runs_resume(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: std.json.Value, session: str = "") -> std.json.Value
+    needs { occapabilities.Idna, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } fails { ServiceStop } {
+    runs_need(config)?
+    let run = runs_get(config, queue, id, session)?
+    let busy = queue.with_mutex { mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].active } else { false } }
+    if busy || run.state == "running" || run.state == "waiting" { fail run_fault(409, "The run is already running") }
+    if run.state != "failed" && run.state != "stopped" { fail run_fault(409, "The run is ${run.state}; only a failed or stopped run resumes. Propose a new one with workflow.run") }
+    if run.version == 1 { fail run_fault(409, "An earlier version of OpenChamber made this run, so it cannot be resumed: run the workflow again") }
+    let reused: u64 = 0
+    for a in run.agents { if a.state == "completed" { reused += 1 } }
+    if octasks.text(run.trigger ?? .Null, "kind") == "webhook" && runs_hooks_readonly(config) { run.readonly = true }
+    runs_hold(config, queue, run)
+    if run.readonly { queue.with_mutex { mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].run.readonly = true } } }
+    runs_admit(config, queue, run.id, run.state, true, "")?
+    octasks.fields([("runId", .Str(run.id.clone())), ("state", .Str("running")), ("reused", .from_u64(reused))])
+}
+
+priv fn runs_hooks_readonly(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs } {
+    let .Some(env) = config.policy else { return false }
+    env.policy().workflows.webhooksReadOnly
+}
+
+priv fn runs_remove(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: std.json.Value) -> std.json.Value
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } fails { ServiceStop } {
+    let run = runs_get(config, queue, id)?
+    if !run.finished() { fail run_fault(409, "Stop or decline the run before deleting it") }
+    let file = runs_file(config, run.id)
+    // A save that is under way ends first, and no other begins.
+    while queue.with_mutex({ mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].removed = true; q.flows.open[i].saving } else { false } }) { std.sys.Clock.sleep(std.time.Duration { ns: 2000000 }) }
+    if (try std.sys.Fs.remove(file)) is .Err(_) { if std.sys.Fs.exists(file) ?? true {
+        queue.with_mutex { mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].removed = false } }
+        fail run_fault(500, "Could not delete the workflow run")
+    } }
+    let _ = try std.sys.Fs.remove(runs_file(config, run.id, "state"))
+    queue.with_mutex { mut q =>
+        if q.flows.at(run.id) is .Some(i) { let _ = try q.flows.open.remove(i) }
+        let _ = q.flows.done.remove(run.id)
+        runs_gone(mut q, run.id, run.parent)
+    }
+    octasks.fields([("runId", .Str(run.id.clone())), ("removed", .Bool(true))])
+}
+
+priv enum RunSource { Inline, Unknown, File(str, Option<str>) }
+
+priv fn runs_source(run: ocrun.Run, folder: str) -> RunSource needs { std.sys.Fs } {
+    if run.inline { return .Inline }
+    let name = run.family()
+    match try runs_saved_read(folder, name) {
+        .Ok(text) => .File(name, .Some(text.clone())),
+        .Err(stop) => if stop.status != 404 { .Unknown } else if run.saved.is_empty() { .Inline } else { .File(name, .None) },
+    }
+}
+
+priv fn runs_detail(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: std.json.Value, place: str) -> std.json.Value
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } fails { ServiceStop } {
+    let run = runs_get(config, queue, id)?
+    let folder = if place.is_empty() { run.directory.clone() } else { place.clone() }
+    let rows: Vec<(str, std.json.Value)> = [("runId", .Str(run.id.clone())), ("logs", ocrun.logs_json(run.logs)), ("script", .Str(run.script.clone()))]
+    if run.args is .Some(args) { rows.push(("args", args.clone())) }
+    if run.result is .Some(value) { rows.push(("result", value.clone())) }
+    match runs_source(run, folder) {
+        .Inline => rows.push(("saved", .Null)),
+        .Unknown => {},
+        .File(name, current) => rows.push(("saved", octasks.fields([("name", .Str(name.clone())), ("path", .Str(".openchamber/workflows/$name.js")),
+            ("status", .Str(if current is .Some(text) { if octasks.trim(text) == octasks.trim(run.script) { "same" } else { "changed" } } else { "missing" }))]))),
+    }
+    if run.round is .Some(round) { rows.push(("roundPlan", octasks.get(round, "plan"))) }
+    octasks.fields(rows)
+}
+
+priv fn runs_result(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, input: std.json.Value, session: str) -> std.json.Value
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } fails { ServiceStop } {
+    let run = runs_get(config, queue, octasks.get(input, "runId"), session)?
+    let wanted = octasks.trim(octasks.get(input, "agent").as_str() ?? "")
+    if wanted.is_empty() {
+        let rows: Vec<(str, std.json.Value)> = [("runId", .Str(run.id.clone())), ("state", .Str(run.state.clone()))]
+        if run.result is .Some(value) { rows.push(("result", value.clone())) }
+        if !run.error.is_empty() { rows.push(("error", .Str(run.error.clone()))) }
+        return octasks.fields(rows)
+    }
+    for a in run.agents {
+        if a.key != wanted && (a.session.is_empty() || a.session != wanted) { continue }
+        let rows: Vec<(str, std.json.Value)> = [("key", .Str(a.key.clone())), ("label", .Str(a.label.clone())), ("phase", a.phase.clone()), ("state", .Str(a.state.clone())), ("prompt", .Str(a.prompt.clone()))]
+        if !a.session.is_empty() { rows.push(("sessionId", .Str(a.session.clone()))) }
+        if a.result is .Some(value) { rows.push(("result", value.clone())) }
+        if !a.error.is_empty() { rows.push(("error", .Str(a.error.clone()))) }
+        return octasks.fields([("runId", .Str(run.id.clone())), ("agent", octasks.fields(rows))])
+    }
+    fail run_fault(404, "No agent $wanted in run ${run.id}; workflow.status lists their keys and session ids")
+}
+
+priv fn runs_one_agent(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: std.json.Value, key: str) -> std.json.Value
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } fails { ServiceStop } {
+    let run = runs_get(config, queue, id)?
+    let .Some(a) = run.find(key) else { fail run_fault(404, "No agent $key in run ${run.id}") }
+    let rows: Vec<(str, std.json.Value)> = [("key", .Str(a.key.clone())), ("prompt", .Str(a.prompt.clone()))]
+    if a.schema is .Some(schema) { rows.push(("schema", schema.clone())) }
+    if a.result is .Some(value) { rows.push(("result", value.clone())) }
+    if !a.error.is_empty() { rows.push(("error", .Str(a.error.clone()))) }
+    octasks.fields(rows)
+}
+
+/// The answer of a person to a question of a script.
+priv fn runs_answer(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: std.json.Value, key: str, choice: std.json.Value, note: std.json.Value) -> std.json.Value
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } fails { ServiceStop } {
+    let run = runs_get(config, queue, id)?
+    if run.state != "running" && run.state != "waiting" { fail run_fault(409, "The run is ${run.state}; its questions are closed") }
+    let now = machine_time()
+    let .Some(asked) = run.question(key) else { fail run_fault(404, "No question $key in run ${run.id}") }
+    if asked.answer.is_some() { fail run_fault(409, "The question is already answered") }
+    let value = ocrun.question_answer(asked, choice, note) catch { ocrun.Refused { status, message } => fail run_fault(status, message) }
+    let (taken, parked) = queue.with_mutex { mut q =>
+        let i = q.flows.at(run.id) ?? return ("The run is stopping; its questions are closed", false)
+        if !q.flows.open[i].stop.is_empty() && !q.flows.open[i].active { return ("The run is stopping; its questions are closed", false) }
+        let .Some(question) = q.flows.open[i].run.question(key) else { return ("The question is already answered", false) }
+        if question.answer.is_some() { return ("The question is already answered", false) }
+        question.answer = .Some(value.clone())
+        question.answered = .Some(now)
+        q.flows.open[i].run.keep_question(question)
+        let parked = !q.flows.open[i].active && q.flows.open[i].run.state == "waiting"
+        if parked { q.flows.open[i].run.waking = true }
+        ("", parked)
+    }
+    if !taken.is_empty() { fail run_fault(409, taken) }
+    if (try runs_save(config, queue, run.id)) is .Err(stop) {
+        queue.with_mutex { mut q =>
+            let i = q.flows.at(run.id) ?? return
+            q.flows.open[i].run.keep_question(asked)
+            q.flows.open[i].run.waking = false
+        }
+        fail stop.clone()
+    }
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        runs_page(mut q, run, asked, false)
+        let i = q.flows.at(run.id) ?? return
+        q.flows.open[i].run.log(now, "Answered: ${asked.question}")
+        runs_soon(mut q.flows.open[i], clock)
+        if q.flows.open[i].active { q.flows.open[i].reply(key, value, now) }
+        q.flows.rang = true
+    }
+    if parked { if (try runs_admit(config, queue, run.id, "waiting", false, "Answer received; the run continues")) is .Err(stop) {
+        queue.with_mutex { mut q => q.flows.resume.push(run.id.clone()) }
+        fail stop.clone()
+    } }
+    runs_state(run.id, queue.with_mutex { mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].run.state.clone() } else { "running" } })
+}
+
+priv fn runs_rerun(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: std.json.Value, place: str, given: Option<std.json.Value>) -> std.json.Value
+    needs { occapabilities.Idna, AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process } fails { ServiceStop } {
+    runs_need(config)?
+    let run = runs_get(config, queue, id)?
+    if run.round.is_some() { fail run_fault(409, "Start a new round from the coordinator") }
+    if !run.finished() { fail run_fault(409, "The run is still open; stop it before running it again") }
+    let home = if place.is_empty() { run.directory.clone() } else { place.clone() }
+    let script = run.script.clone()
+    let plan = RunPlan { approved: true, panel: true, note: "Started again from run ${run.id}", ownerless: run.parent.is_empty(), strict: !run.triggered && run.trigger.is_none() }
+    match runs_source(run, home) {
+        .File(name, current) => { plan.saved = name.clone(); if current is .Some(text) { script = text.clone() } },
+        .Unknown => { let _ = runs_saved_read(home, run.family())? },
+        .Inline => {},
+    }
+    let args = if given.is_some() { given.clone() } else { run.args.clone() }
+    if run.triggered || run.trigger.is_some() {
+        if ocrun.field_of(run.args ?? .Null, "trigger") is .Some(event) { if args is .Some(next) { if next.is_object() { let whole = next.clone(); octasks.set(mut whole, "trigger", event); args = .Some(whole) } } }
+        plan.triggered = true
+        plan.limit = std.num.max(50000, octasks.units((args ?? .Null).encode()))
+    }
+    plan.readonly = run.readonly || octasks.text(run.trigger ?? .Null, "kind") == "webhook" && runs_hooks_readonly(config)
+    let input = octasks.fields([("script", .Str(script))])
+    if args is .Some(value) { octasks.set(mut input, "args", value.clone()) }
+    let (next, _, _) = runs_propose(config, queue, input, run.parent, run.directory, home, plan)?
+    octasks.fields([("runId", .Str(next)), ("sessionId", if run.parent.is_empty() { .Null } else { .Str(run.parent.clone()) })])
+}
+
+priv fn runs_save_script(config: Access, input: std.json.Value, folder: str) -> std.json.Value needs { occapabilities.Idna, AutomationVM, std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    runs_need(config)?
+    if folder.is_empty() { fail run_fault(400, "workflow.save needs the session directory") }
+    let script = octasks.trim(octasks.get(input, "script").as_str() ?? "")
+    if script.is_empty() { fail run_fault(400, "script is required") }
+    let name = octasks.text(runs_parse(script)?, "name")
+    let target = runs_saved_path(folder, name)
+    if (std.sys.Fs.exists(target) ?? false) && octasks.get(input, "overwrite") != .Bool(true) { fail run_fault(409, ".openchamber/workflows/$name.js exists; pass overwrite: true to replace it") }
+    let text = "$script\n"
+    std.sys.Fs.make_dir_all("$folder/.openchamber/workflows") catch { _ => fail run_fault(500, "Could not save the workflow") }
+    if !occonfig.write_atomic(target, text, false) { fail run_fault(500, "Could not save the workflow") }
+    octasks.fields([("name", .Str(name.clone())), ("path", .Str(target)), ("run", .Str("workflow.run with name $name"))])
+}
+
+// Wakes the chat of a round. An ID that OpenCode refuses goes once more, and then a new one does.
+priv fn runs_notice(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, run: ocrun.Run, given: std.json.Value, now: u64) -> bool
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let round = given.clone()
+    let notice = octasks.get(round, "notice")
+    let jobs: Vec<str> = []
+    for job in octasks.rows(octasks.get(notice, "jobs")) { jobs.push(job.as_str() ?? "") }
+    for attempt in 0..3 {
+        let body = octasks.fields([("id", octasks.get(notice, "id")), ("description", .Str("Round needs a decision")), ("delivery", .Str("steer")), ("resume", .Bool(true)),
+            ("metadata", octasks.fields([("source", .Str("openchamber-round-decision")), ("runId", .Str(run.id.clone())), ("name", .Str(run.name.clone())), ("state", .Str(run.state.clone()))])),
+            ("text", .Str("Round ${run.name} (${run.id}) needs a decision or permission. Check the coordinator status and journal for these job IDs: ${std.text.join(jobs, ", ")}. Other work continues."))])
+        let (status, _, _) = waits_ask(config, "POST", "/api/session/${service_part(run.parent)}/synthetic", .Some(body.encode()))
+        let sent = status >= 200 && status < 300
+        if !sent && (status != 409 || attempt == 2) { return false }
+        if !sent && attempt == 0 { continue }
+        if sent { octasks.set(mut notice, "delivered", .Bool(true)) } else { octasks.set(mut notice, "id", .Str(sleep_message_id(machine_time()) ?? return false)) }
+        octasks.set(mut round, "notice", notice)
+        queue.with_mutex { mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].run.round = .Some(round.clone()) } }
+        if (try runs_save(config, queue, run.id)) is .Err(stop) { if sent { fail stop.clone() }; return false }
+        if sent { return true }
+    }
+    false
+}
+
+// The coordinator of a round releases jobs, reads answers and closes it.
+priv fn runs_round(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, input: std.json.Value, session: str, folder: str) -> std.json.Value
+    needs { occapabilities.Idna, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random } fails { ServiceStop } {
+    runs_need(config)?
+    let run = runs_get(config, queue, octasks.get(input, "runId"), session)?
+    if run.round.is_none() || run.directory != folder { fail run_fault(403, "Expected a round in this directory") }
+    if run.state != "running" { return octasks.fields([("state", .Str(run.state.clone())), ("agents", octasks.list([]))]) }
+    let now = machine_time()
+    let message = sleep_message_id(now) ?? "msg_$now"
+    let refusal: Option<ServiceStop> = .None
+    let turn = ocrun.RoundTurn {}
+    // One change at a time, each made of what the last one left.
+    queue.with_mutex { mut q =>
+        let going = if q.flows.at(run.id) is .Some(i) { q.flows.open[i].active && q.flows.open[i].stop.is_empty() && !q.flows.open[i].parking } else { false }
+        let i = q.flows.at(run.id) ?? 0
+        if !going { refusal = .Some(run_fault(503, "Round unavailable")); return }
+        if q.flows.open[i].updating { refusal = .Some(run_fault(409, "A round update is being saved")); return }
+        run = q.flows.open[i].run.clone()
+        match try ocrun.round_advance(run, octasks.get(input, "args"), message, now) {
+            .Ok(made) => turn = made.clone(),
+            .Err(why) => { refusal = .Some(run_fault(why.status, why.message)); return },
+        }
+        if turn.next is .Some(next) { q.flows.open[i].updating = true; q.flows.open[i].run.round = .Some(next.clone()) }
+    }
+    if refusal is .Some(stop) { fail stop.clone() }
+    if turn.next is .Some(next) {
+        defer { queue.with_mutex { mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].updating = false } } }
+        if (try runs_save(config, queue, run.id)) is .Err(stop) {
+            queue.with_mutex { mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].run.round = run.round.clone() } }
+            fail stop.clone()
+        }
+        queue.with_mutex { mut q =>
+            let i = q.flows.at(run.id) ?? return
+            for c in q.flows.open[i].calls.clone() {
+                if c.op != "nextJob" { continue }
+                if (try ocrun.round_next(next, c.payload.as_u64() ?? 0)) is .Ok(found) { if found is .Some(job) { q.flows.open[i].reply(c.key, job.clone(), now) } }
+            }
+            q.flows.rang = true
+        }
+        if turn.notice { turn.told = .Some(runs_notice(config, queue, run, next, now)?) }
+    }
+    let state = queue.with_mutex { mut q => if q.flows.at(run.id) is .Some(i) { q.flows.open[i].run.state.clone() } else { run.state.clone() } }
+    let out = octasks.fields([("state", .Str(state)), ("agents", ocrun.round_read(run, turn.read))])
+    if turn.told is .Some(yes) { octasks.set(mut out, "notified", .Bool(yes)) }
+    out
+}
+
+/// `workflow.*` of an agent.
+priv fn runs_tool(config: Access, call: occaller.Call, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> ocdispatch.Reply
+    needs { occapabilities.Idna, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process } {
+    match try runs_act(config, call, queue) {
+        .Ok(body) => ocdispatch.Reply { status: 200, json: body.encode() },
+        .Err(why) => dispatch_failure(why.status, why.message),
+    }
+}
+
+priv fn runs_act(config: Access, call: occaller.Call, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { occapabilities.Idna, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process } fails { ServiceStop } {
+    let input = call.input.clone()
+    let session = call.session.clone()
+    let folder = call.directory.clone()
+    if session.is_empty() { fail run_fault(400, "Workflow actions need the calling session") }
+    let id = octasks.get(input, "runId")
+    match call.action {
+        "workflow.check" => {
+            runs_need(config)?
+            let (script, _) = runs_script(input, folder)?
+            let parsed = runs_parse(script)?
+            let rows: Vec<(str, std.json.Value)> = [("name", octasks.get(parsed, "name")), ("description", octasks.get(parsed, "description")), ("phases", octasks.get(parsed, "phases")),
+                ("limits", octasks.fields([("concurrentAgents", .from_u64(RUNS_AGENTS)), ("agentsPerRun", .from_u64(RUNS_PER_RUN))]))]
+            if ocrun.field_of(input, "roundPlan") is .Some(plan) {
+                let round = ocrun.round_new(plan, RUNS_PER_RUN) catch { ocrun.Refused { status, message } => fail run_fault(status, message) }
+                rows.push(("round", .Str(ocrun.round_words(round))))
+            }
+            octasks.fields(rows)
+        },
+        "workflow.run" => {
+            let approved = runs_trusted(config, session)
+            let (_, _, out) = runs_propose(config, queue, input, session, folder, folder, RunPlan { approved })?
+            out
+        },
+        "workflow.advance" => runs_round(config, queue, input, session, folder)?,
+        "workflow.status" => runs_get(config, queue, id, session)?.summary(),
+        "workflow.result" => runs_result(config, queue, input, session)?,
+        "workflow.stop" => runs_stop(config, queue, id, session)?,
+        "workflow.resume" => runs_resume(config, queue, id, session)?,
+        "workflow.save" => runs_save_script(config, input, folder)?,
+        "workflow.answer" => runs_submit(config, queue, session, input)?,
+        "workflow.list" => {
+            runs_need(config)?
+            runs_ready(config, queue)?
+            let rows: Vec<std.json.Value> = []
+            for r in queue.with_mutex({ mut q => q.flows.all() }) {
+                if r.parent == session { rows.push(octasks.fields([("runId", .Str(r.id.clone())), ("name", .Str(r.name.clone())), ("state", .Str(r.state.clone())), ("createdAt", .from_u64(r.created))])) }
+            }
+            octasks.fields([("workflows", octasks.list(runs_saved_rows(folder))), ("runs", octasks.list(rows))])
+        },
+        _ => fail run_fault(400, "Unsupported workflow action: ${call.action}"),
+    }
+}
+
+// Routes of the panel.
+
+priv fn runs_field(body: std.json.Value, key: str, need: bool) -> Option<str> {
+    let .Some(v) = ocrun.field_of(body, key) else { return if need { .None } else { .Some("") } }
+    let text = octasks.trim(v.as_str() ?? return .None)
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+priv fn runs_folder(path: str) -> str {
+    let out = path.replace("\\", "/")
+    while out.len() > 1 && out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+priv fn runs_request(mut req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { occapabilities.Idna, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process } {
+    if req.route_id >= 324 { if web_body(mut req, true, 52428800) is .Some(refused) { return refused } }
+    let body = try { runs_route(req, config, queue)? } catch { ServiceStop { status, message, .. } => return problem(if status == 0 { 500 } else { status }, message) }
+    json(200, body.encode())
+}
+
+priv fn runs_route(req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
+    needs { occapabilities.Idna, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process } fails { ServiceStop } {
+    let route = req.route_id
+    let id = std.json.Value.Str(task_param(req, 0) ?? "")
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    if route == 321 {
+        let chats = query_values(req, "sessionId")
+        let folders: Vec<str> = []
+        for folder in query_values(req, "directory") { let one = octasks.trim(folder); if one.is_empty() { folders = []; break }; folders.push(runs_folder(one)) }
+        let chat = if chats.len() == 1 { octasks.trim(chats[0]) } else { "" }
+        if chat.is_empty() && (folders.is_empty() || folders.len() > 100) { fail run_fault(400, "sessionId or directory is required") }
+        runs_ready(config, queue)?
+        let rows: Vec<std.json.Value> = []
+        for r in queue.with_mutex({ mut q => q.flows.all() }) { if if chat.is_empty() { folders.contains(runs_folder(r.directory)) } else { r.parent == chat } { rows.push(r.summary()) } }
+        return octasks.fields([("runs", octasks.list(rows))])
+    }
+    if route == 322 {
+        let places = query_values(req, "scriptDirectory")
+        if places.len() > 1 || places.len() == 1 && octasks.trim(places[0]).is_empty() { fail run_fault(400, "scriptDirectory, when given, is a folder") }
+        return runs_detail(config, queue, id, if places.is_empty() { "" } else { octasks.trim(places[0]) })?
+    }
+    if route == 323 { return runs_one_agent(config, queue, id, task_param(req, 1) ?? "")? }
+    if route == 320 { return runs_remove(config, queue, id)? }
+    if route == 325 {
+        let wrong = run_fault(400, "key is required, with a choice or a note")
+        let key = runs_field(body, "key", true) ?? fail wrong
+        let choice = octasks.get(body, "choice")
+        let note = octasks.get(body, "note")
+        if octasks.units(key) > 200 || !choice.is_null() && choice.as_str().is_none() || body.get_view("note").is_some() && note.as_str().is_none() { fail wrong }
+        return runs_answer(config, queue, id, key, choice, note)?
+    }
+    if route == 326 {
+        let place = runs_field(body, "scriptDirectory", false) ?? fail run_fault(400, "scriptDirectory is a folder and args is JSON")
+        return runs_rerun(config, queue, id, place, ocrun.field_of(body, "args"))?
+    }
+    if route == 327 {
+        let wrong = run_fault(400, "directory and name are required")
+        let folder = runs_field(body, "directory", true) ?? fail wrong
+        let home = runs_field(body, "scriptDirectory", false) ?? fail wrong
+        let name = runs_field(body, "name", true) ?? fail wrong
+        let session = if octasks.get(body, "sessionId").is_null() { "" } else { runs_field(body, "sessionId", true) ?? fail wrong }
+        runs_need(config)?
+        if session.is_empty() { session = runs_chat(config, folder, name)? }
+        let input = octasks.fields([("name", .Str(name))])
+        if ocrun.field_of(body, "args") is .Some(args) { octasks.set(mut input, "args", args) }
+        let (run, _, _) = runs_propose(config, queue, input, session, folder, if home.is_empty() { folder.clone() } else { home }, RunPlan { panel: true })?
+        let _ = runs_approve(config, queue, .Str(run.clone()))?
+        return octasks.fields([("runId", .Str(run)), ("sessionId", .Str(session))])
+    }
+    let action = task_param(req, 1) ?? ""
+    match action {
+        "approve" => runs_approve(config, queue, id)?,
+        "decline" => runs_decline(config, queue, id)?,
+        "stop" => runs_stop(config, queue, id)?,
+        "resume" => runs_resume(config, queue, id)?,
+        _ => fail run_fault(404, "Unknown workflow action: $action"),
+    }
+}

@@ -200,7 +200,7 @@ pub fn delete_skill_file(dir: str, child: std.json.Value) needs { std.sys.Fs } f
     if !readable(path) { return }
     if (try std.sys.Fs.lstat(path)) is .Ok(st) { if st.kind == .Dir { fail Failure { message: "EISDIR: illegal operation on a directory, unlink '$path'" } } }
     remove(path)?
-    let root = std.sys.Fs.resolve(dir) ?? return
+    let root = wire_path(std.sys.Fs.resolve(dir) ?? return)
     let above = folder_of(path)
     while above != root && inside(above, root) {
         let .Some(rest) = listed(above) else { return }

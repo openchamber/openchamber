@@ -1,0 +1,91 @@
+namespace ocrun
+
+// How the turn of an agent ended, from dispatch-results/turns.ts. Records come
+// newest first.
+
+pub struct Outcome {
+    // completed, error or cancelled.
+    pub state: str
+    pub text: str = ""
+    pub error: str = ""
+}
+
+priv struct Idle { index: u64, id: str, outcome: str }
+
+priv fn idles_of(records: Vec<std.json.Value>) -> Vec<Idle> {
+    let out: Vec<Idle> = []
+    for i in 0..records.len() {
+        let r = records[i]
+        let outcome = octasks.text(r, "outcome")
+        if octasks.text(r, "type") == "idle" && (outcome == "succeeded" || outcome == "failed" || outcome == "interrupted") && octasks.get(octasks.get(r, "time"), "created").as_f64().is_some() {
+            out.push(Idle { index: i, id: octasks.text(r, "id"), outcome })
+        }
+    }
+    out
+}
+
+priv fn turn_kind(kind: str) -> bool { kind == "assistant" || kind == "user" || kind == "synthetic" }
+
+// A turn that only compacted the chat is not the answer.
+priv fn compaction_only(records: Vec<std.json.Value>, idles: Vec<Idle>, at: u64) -> bool {
+    if at + 1 >= idles.len() { return false }
+    let compacted = false
+    for i in idles[at].index + 1..idles[at + 1].index {
+        let kind = octasks.text(records[i], "type")
+        if turn_kind(kind) { return false }
+        if kind == "compaction" { compacted = true }
+    }
+    compacted
+}
+
+pub fn outcome(records: Vec<std.json.Value>, after: std.json.Value) -> Option<Outcome> {
+    let idles = idles_of(records)
+    if idles.is_empty() { return .None }
+    for i in 0..idles[0].index { if octasks.text(records[i], "type") == "idle" { return .None } }
+    let baseline = after.as_str() ?? ""
+    let at: u64 = 0
+    while !(after.as_str().is_some() && idles[at].id == baseline) && compaction_only(records, idles, at) { at += 1 }
+    if after.as_str().is_some() && idles[at].id == baseline { return .None }
+    let end = records.len()
+    if after.as_str().is_some() { for i in 0..records.len() { if octasks.text(records[i], "id") == baseline { end = i; break } } }
+    let out = Outcome { state: match idles[at].outcome { "succeeded" => "completed", "failed" => "error", _ => "cancelled" } }
+    for i in idles[at].index + 1..end {
+        let r = records[i]
+        if octasks.text(r, "type") != "assistant" || !octasks.get(r, "content").is_array() { continue }
+        let text = ""
+        for part in octasks.rows(octasks.get(r, "content")) { if octasks.text(part, "type") == "text" { text.push(octasks.get(part, "text").as_str() ?? "") } }
+        out.text = octasks.trim(text)
+        out.error = octasks.trim(octasks.get(octasks.get(r, "error"), "message").as_str() ?? "")
+        break
+    }
+    .Some(move out)
+}
+
+/// The newest rest of a chat, or null for a chat that never rested.
+pub fn last_idle(records: Vec<std.json.Value>) -> std.json.Value {
+    for r in records { if octasks.text(r, "type") == "idle" && !octasks.text(r, "id").is_empty() { return .Str(octasks.text(r, "id")) } }
+    .Null
+}
+
+/// Whether the turn began before the oldest of these records.
+pub fn needs_older(records: Vec<std.json.Value>, after: std.json.Value) -> bool {
+    let idles = idles_of(records)
+    if idles.is_empty() { return false }
+    for i in idles[idles.len() - 1].index + 1..records.len() { if turn_kind(octasks.text(records[i], "type")) { return false } }
+    let .Some(id) = after.as_str() else { return true }
+    for r in records { if octasks.text(r, "id") == id { return false } }
+    true
+}
+
+/// A session as the run keeps it: which model it used and what it cost.
+pub fn usage_of(session: std.json.Value) -> (str, Option<std.json.Value>) {
+    let t = octasks.get(session, "tokens")
+    let cache = octasks.get(t, "cache")
+    for v in [octasks.get(session, "cost"), octasks.get(t, "input"), octasks.get(t, "output"), octasks.get(t, "reasoning"), octasks.get(cache, "read"), octasks.get(cache, "write")] {
+        if v.as_f64().is_none() { return ("", .None) }
+    }
+    let model = octasks.get(session, "model")
+    let name = if model.is_object() { "${octasks.text(model, "providerID")}/${octasks.text(model, "id")}" } else { "" }
+    (name, .Some(octasks.fields([("cost", octasks.get(session, "cost")), ("input", octasks.get(t, "input")), ("output", octasks.get(t, "output")), ("reasoning", octasks.get(t, "reasoning")),
+        ("cacheRead", octasks.get(cache, "read")), ("cacheWrite", octasks.get(cache, "write"))])))
+}

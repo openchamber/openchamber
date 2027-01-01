@@ -79,6 +79,14 @@ Broken, now repaired:
 | `oauth.blood`, sign-in callback through a hub | an address that says `localhost` instead of `127.0.0.1` |
 | `scm_pat.blood` and `scm_lifecycle.blood` under `git_https_auth` | checking a login of `gh` or `glab` for clone, fetch and push over HTTPS, for submodules and for extensions that use Git |
 
+An independent review of these repairs led to five more corrections:
+
+- Requests to Git hosts use the proxy of the launch environment only. The old server never sent them through the proxy of the settings.
+- Checking a login of `gh` or `glab` goes through the proxy of the launch environment, not past it. No scene plays this, only tests.
+- The tunnel doctor gives up a stuck name server after its five seconds and no longer holds back tunnel status, start and stop meanwhile. No scene plays this.
+- `linked` counts only inside the source of a walkthrough, not beside it.
+- A busy account store answers 503 to a walkthrough, not the 401 of the host. No scene plays this.
+
 Not broken, each has a lookup of its own: the update check, release notes and the OpenCode floor (`updates_adapter`),
 npm (`npm_registry`), usage and resets (`quota_reads`, `quota_reset`, `quota_accounts`, `quota_credentials`,
 `local_quota`), provider sign-ins and model lists (`provider_accounts`, `provider_discovery`), Linear and other cards

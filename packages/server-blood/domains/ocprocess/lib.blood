@@ -256,9 +256,9 @@ pub fn start_service(directory: str, profile: str) -> Child
     let exe = ocdirlock.program()
     let parent = std.path.parent(exe) ?? fail .Invalid
     let binary = "$parent/bun"
-    if !profile.starts_with("/") || !directory.starts_with("/") ||
-        (std.sys.Fs.resolve(binary) ?? fail .Invalid) != binary ||
-        (std.sys.Fs.resolve(directory) ?? fail .Invalid) != directory { fail .Invalid }
+    if !ocdirlock.rooted(profile) || !ocdirlock.rooted(directory) ||
+        ocdirlock.wire(std.sys.Fs.resolve(binary) ?? fail .Invalid) != binary ||
+        ocdirlock.wire(std.sys.Fs.resolve(directory) ?? fail .Invalid) != directory { fail .Invalid }
     let secret = std.enc.hex_str(std.sys.Random.bytes(32) ?? fail .Entropy)
     let cmd = std.sys.command(binary)
     // Keep spawn's locked profile as cwd until Bun enters the reviewed package.

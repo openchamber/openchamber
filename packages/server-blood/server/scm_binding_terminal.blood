@@ -101,7 +101,7 @@ priv fn sb_terminal_ref(repo: std.json.Value, binding: std.json.Value, origin: s
 // Repository Git invokes the helper with its working directory. Re-read
 // both authorities for each get; no token goes into config, argv or a cache.
 priv fn sb_terminal_get(config: Access, input: str) -> Option<str>
-    needs { std.sys.Fs, std.os.Libc, FetchNative, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    needs { std.sys.Fs, std.os.Libc, FetchNative, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, occapabilities.Idna } {
     if !valid_profile(config) || input.contains("\0") || input.contains("\r") { return .None }
     let fields = Map.new<str,str>()
     for line in input.lines() {
@@ -177,7 +177,7 @@ priv fn sb_system_get(query: str) -> str needs { std.sys.Process, std.sys.Clock,
 
 priv fn sb_helper(args: Vec<str>) -> u8
     needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Stdio, FetchNative, GitSsh, std.sys.Env, std.sys.Clock, std.sys.Process,
-        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Random, occapabilities.Idna } {
     if args.len() < 3 { return 1 }
     if args[2] == "ssh" {
         return if GitSsh.terminal(std.bytes.of_str(std.json.encode(args))) == 0 { 0 } else { 1 }

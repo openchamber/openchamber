@@ -27,6 +27,18 @@ priv fn durable_plain(path: str) -> bool {
     path.starts_with("/") && path != "/" && !path.contains("\0") && std.path.normalize(path) == path
 }
 
+// Whether a person named a full path in any spelling: a slash at the end, `..`, a share.
+priv fn full_path(path: str) -> bool {
+    if path.contains("\0") { return false }
+    let plain = if std.os.target() is .Windows { path.replace("\\", "/") } else { path.clone() }
+    plain.starts_with("/") || ((std.os.target() is .Windows) && plain.len() > 2 && plain[1..3] == ":/")
+}
+
+// A full path as a person may write it, such as `/data/` or `/data/../other`.
+priv fn durable_spelled(path: str) -> str {
+    if std.os.target() is .Windows || !path.starts_with("/") || path.contains("\0") { path.clone() } else { std.path.normalize(path) }
+}
+
 // The real path of a folder of the person, "" when there is none and it cannot be made.
 // Web never asked who else may write above it: a home kept with umask 002, a ~/.config behind a link
 // and a Homebrew prefix are all normal. Windows still goes through durable_tree.
@@ -101,7 +113,8 @@ priv fn durable_walk(path: str, create: bool) -> Option<str> needs { std.os.Libc
 priv fn durable_folder(name: str, fallback: str) -> str needs { std.sys.Env } {
     let value = path_env(name) ?? ""
     // The XDG rule: a relative value is ignored.
-    if durable_plain(value) { value } else { fallback.clone() }
+    let plain = durable_spelled(value)
+    if durable_plain(plain) { plain } else { fallback.clone() }
 }
 
 // A profile path on Windows as the old server resolved it: forward slashes, no
@@ -197,8 +210,8 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
     // A service account can name a home that is missing or is the root of a container.
     if !(std.os.target() is .Windows) && !named.is_empty() && home.is_empty() { home = std.sys.Env.var("HOME") ?? "" }
     if !durable_plain(home) && (std.os.target() is .Windows || named.is_empty() || home != "/") { return .Err("HOME is not a folder") }
-    let path = if named.is_empty() { "$home/.config/openchamber" } else { named }
-    if !durable_plain(path) { return .Err("OPENCHAMBER_DATA_DIR must be a full path without a trailing slash") }
+    let path = if named.is_empty() { "$home/.config/openchamber" } else { durable_spelled(named) }
+    if !durable_plain(path) { return .Err("OPENCHAMBER_DATA_DIR must be a full path") }
     let asked = path_env("OPENCHAMBER_LOCAL_PROFILE") ?? ""
     if !asked.is_empty() && asked != path && (std.sys.Fs.resolve(asked) ?? "") != (std.sys.Fs.resolve(path) ?? path) { return .Err("OPENCHAMBER_LOCAL_PROFILE names another folder than $path") }
     if std.os.target() is .Windows {
@@ -228,7 +241,7 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
 
 // Web registers before looking for server.lock. This also covers older web servers.
 // A process that started after its folder was made only got the number of one that is gone.
-priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc } {
+priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
     if !(std.os.target() is .Linux) { return .Some(0) }
     let rows = std.sys.Fs.list("$profile/run/instances") catch {
         std.sys.IoError { kind, .. } => { return if kind is .NotFound { .Some(0) } else { .None } }
@@ -239,6 +252,8 @@ priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc
     }
     for row in rows {
         let pid = std.num.parse_u64(row.name.split("-")[0]) ?? continue
+        // In a container that starts again this server gets the number of the one before it.
+        if pid == std.sys.Process.pid().to_u64() { continue }
         let made = std.os.lstat("$profile/run/instances/${row.name}") ?? continue
         let owner = std.os.lstat("/proc/$pid") ?? continue
         if std.sys.stat_uid(owner) != std.sys.stat_uid(made) { continue }
@@ -496,26 +511,16 @@ priv fn durable_variables(home: str, inherited: Vec<(str, str)>) -> Vec<(str, st
             (upper.starts_with("OPENCODE_") && !durable_choice(name)) { continue }
         if windows {
             if name.is_empty() || name.contains("=") || name == "NODE_OPTIONS" || name == "NODE_PATH" { continue }
-            if name.starts_with("XDG_") && name.ends_with("_HOME") {
-                let path = ocdirlock.admitted(value)
-                if durable_plain(path) { out.push((name.clone(), path)) }
-                continue
-            }
-            if name == "PATH" {
-                let parts: Vec<str> = []
-                for part in value.split(";") {
-                    if ocdirlock.absolute(ocdirlock.wire(part)) { parts.push(part.clone()) }
-                }
-                if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ";"))) }
-                continue
-            }
         }
-        if name.starts_with("XDG_") && name.ends_with("_HOME") && !durable_plain(value) { continue }
-        if name != "PATH" { out.push((name.clone(), value.clone())); continue }
-        // An empty or relative entry would run programs out of the project.
-        let parts: Vec<str> = []
-        for part in value.split(":") { if part.starts_with("/") { parts.push(part.clone()) } }
-        if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ":"))) }
+        // The XDG rule: a relative value is ignored. Any other keeps the spelling of the person.
+        if name.starts_with("XDG_") && name.ends_with("_HOME") {
+            let path = ocdirlock.admitted(value)
+            if windows && durable_plain(path) { out.push((name.clone(), path)) }
+            else if full_path(value) { out.push((name.clone(), value.clone())) }
+            continue
+        }
+        if name == "PATH" && value.is_empty() { continue }
+        out.push((name.clone(), value.clone()))
     }
     let libraries = octerminal.library_path(inherited)
     if !libraries.is_empty() && !windows { out.push(("LD_LIBRARY_PATH", libraries)) }

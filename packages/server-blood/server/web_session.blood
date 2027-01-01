@@ -9,7 +9,7 @@ priv fn session_ttl(name: str, unit: u64, fallback: u64) -> u64 needs { std.sys.
 }
 
 priv fn web_available(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    config.supervised.is_none() && !config.jwt_override && !config.ui_password.is_empty() && !config.dist.is_empty() && valid_profile(config)
+    config.supervised.is_none() && !config.ui_password.is_empty() && !config.dist.is_empty() && valid_profile(config)
 }
 
 priv fn remember_browser(mut current: BrowserSession, cookie: str, value: ocuisecret.Session, wall: u64, now: u64) {

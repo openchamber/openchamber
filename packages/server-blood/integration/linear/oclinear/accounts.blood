@@ -242,3 +242,17 @@ pub fn settled(s: State) -> bool {
 }
 // A read that ran beside others met a refused token.
 pub fn refused(mut s: State, id: str) { clear(mut s,id) }
+
+/// A comment on an issue of one workspace, whichever is in use: its address, or why there is none.
+pub fn comment(mut s: State, workspace: str, issue: str, body: str, send: Request -> Response) -> Result<str, str> {
+    if account(s,workspace).is_null() { return .Err("Connect the Linear workspace of this event in Settings first") }
+    let variables = one("input",put(one("issueId",.Str(issue.clone())),"body",.Str(body.clone())))
+    let said = request(mut s,workspace,"mutation CommentCreate($$input: CommentCreateInput!) { commentCreate(input: $$input) { success comment { url } } }",variables,send) catch {
+        Failure.Offline => return .Err("Linear token expired or revoked"),
+        Failure.User(why) => return .Err(why.clone()),
+        Failure.Remote(why) => return .Err(why.clone()),
+        Failure.Invalid(why) => return .Err(why.clone()),
+    }
+    let url = text(field(field(said,"commentCreate"),"comment"),"url")
+    if url.is_empty() { .Err("Linear did not answer with the address of the comment") } else { .Ok(url) }
+}
