@@ -860,6 +860,7 @@ export const CommandPalette: React.FC = () => {
   const renderFileItem = (file: FileHit, keyPrefix: string, ranges: ReadonlyArray<MatchRange>) => {
     const displayPath = file.kind === 'directory' ? file.relativePath.replace(/\/$/, '') : file.relativePath;
     const { name, directory, nameRanges, directoryRanges } = fileRowMatchRanges(displayPath || file.name, ranges);
+    const displayDirectory = file.kind === 'directory' ? displayPath.slice(0, displayPath.length - name.length) : directory;
     return (
       <CommandItem
         key={`${keyPrefix}:${file.path}`}
@@ -879,7 +880,7 @@ export const CommandPalette: React.FC = () => {
         <span className="shrink-0 truncate" aria-label={file.relativePath}>
           <Matched text={name} ranges={nameRanges} />
         </span>
-        {directory ? <LeadingTruncated text={directory} ranges={directoryRanges} className="flex-1" /> : null}
+        {displayDirectory ? <LeadingTruncated text={displayDirectory} ranges={directoryRanges} className="flex-1" /> : null}
       </CommandItem>
     );
   };
