@@ -11,8 +11,6 @@ priv const PROBE_MS: u64 = 1500
 
 priv fn system_route(id: u32) -> bool { (id >= 2620 && id <= 2624) || id == 2690 }
 
-priv fn system_preflight(id: u32) -> bool { id >= 2625 && id <= 2629 }
-
 priv fn system_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(http.Method.Get, "/api/system/info", 2620)?
     b.add(http.Method.Get, "/api/system/free-port", 2621)?

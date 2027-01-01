@@ -206,8 +206,6 @@ priv fn browser_site(fields: http.ClientHeaders) -> bool {
     fields.get_all("referer").len() == 1 && (fields.get("referer") ?? "").starts_with("http://$host/")
 }
 
-priv const ANDROID_ORIGIN: str = "https://localhost"
-
 // Over the network only a key issued to one device or computer may come, and
 // each can be ended by itself. The server's own token stays on this machine.
 priv fn lan_key(fields: http.ClientHeaders, config: Access) -> bool {
@@ -406,12 +404,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             }
         }
     }
-    if fields.get("origin") == .Some(ANDROID_ORIGIN) && req.method() == .Options {
-        if fields.get_all("access-control-request-method").len() != 1 || fields.get("authorization").is_some() {
-            return .Reply(problem(403, "Invalid Android preflight"))
-        }
-        return .Reply(http.Response.text(204, ""))
-    }
     if file_open_admit(req, fields, config, session) is .Some(verdict) { return verdict }
     if req.route_id == 2210 { return .Proceed }
     if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
@@ -432,18 +424,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     } else if node_preview_away(req) {
         if !node_preview_scope(req, fields) { return .Reply(problem(403, "Directory not authorized")) }
     } else if !loose_folder && directory_scope(req, fields, config) is .Some(answer) { return .Reply(answer) }
-    if desktop_preflight(req.route_id) {
-        let save = SETTINGS_SAVE && req.route_id == 901 && fields.get("access-control-request-method") == .Some("PUT")
-        if (fields.get("origin") ?? "") != "openchamber-ui://app" ||
-            fields.get_all("access-control-request-method").len() != 1 ||
-            fields.get_all("access-control-request-headers").len() != 1 ||
-            (fields.get("access-control-request-method") ?? "") != (if save { "PUT" } else { desktop_method(req.route_id) }) ||
-            (req.route_id != 2602 || fields.get("access-control-request-headers") != .Some("authorization,content-type")) &&
-            (fields.get("access-control-request-headers") ?? "") != (if save || req.route_id == 910 { "authorization,content-type" } else { "authorization" }) ||
-            fields.get("authorization").is_some() { return .Reply(problem(403, "Invalid desktop preflight")) }
-        return .Reply(http.Response.text(200, ""))
-    }
-    if desktop_chat_options(req.route_id) { return desktop_chat_preflight(req.route_id, fields, path) }
     if (req.route_id == 9 || req.route_id == 442) &&
         (desktop_request(req.route_id) || desktop_chat(req.route_id, path)) &&
         (fields.get("origin") ?? "") == "openchamber-ui://app" && !authorized(fields, config.token) &&
