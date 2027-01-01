@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, watch } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -131,9 +132,19 @@ if (!serverOnly || fromCheckout) {
 // never loads.
 const viteCacheDir = path.join(uiRoot, `node_modules/.vite-dev-${uiPort}`);
 
-function clearViteCache() {
-  if (!existsSync(viteCacheDir)) return;
+// Preparing the dependencies takes up to half a minute on Windows, so a start
+// with the same ones keeps them. Vite itself notices another lockfile or config,
+// but not our patches.
+function refreshViteCache() {
+  const hash = createHash('sha256').update(readFileSync(path.join(repoRoot, 'bun.lock')));
+  const patches = path.join(repoRoot, 'bun-patches');
+  for (const name of readdirSync(patches).sort()) hash.update(name).update(readFileSync(path.join(patches, name)));
+  const stamp = path.join(viteCacheDir, 'dependencies.sha256');
+  const wanted = hash.digest('hex');
+  if (existsSync(stamp) && readFileSync(stamp, 'utf8') === wanted) return;
   rmSync(viteCacheDir, { recursive: true, force: true });
+  mkdirSync(viteCacheDir, { recursive: true });
+  writeFileSync(stamp, wanted);
 }
 
 let blood = null;
@@ -164,7 +175,7 @@ if (wantsBlood) {
 
 // Blood mode clears it once the API port is its own: a second launcher on the
 // same ports is refused and must leave the cache of the running one alone.
-if (!blood) clearViteCache();
+if (!blood) refreshViteCache();
 
 const api = blood ? null : run(
   'api',
@@ -223,7 +234,7 @@ function startVite() {
   vite = run(
     'vite',
     bunExecutable,
-    ['x', 'vite', 'browser', '--force', '--host', hmrHost, '--port', uiPort, '--strictPort'],
+    ['x', 'vite', 'browser', '--host', hmrHost, '--port', uiPort, '--strictPort'],
     viteEnv,
     // The launcher reads `rs` from the terminal in Blood mode.
     { cwd: uiRoot, stdio: blood ? ['ignore', 'inherit', 'inherit'] : undefined },
@@ -285,7 +296,7 @@ if (blood) {
     if (serverOnly) {
       console.log(`[dev] API: http://127.0.0.1:${backendPort}`);
     } else {
-      clearViteCache();
+      refreshViteCache();
       startVite();
     }
     console.log(fromCheckout

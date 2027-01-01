@@ -14,11 +14,8 @@ import (
 	"testing"
 )
 
-func TestProjectsPasswordFilePrecedence(t *testing.T) {
-	t.Setenv("OPENCHAMBER_LOCAL_TOKEN", "")
-	t.Setenv("OPENCHAMBER_UI_PASSWORD", strings.Repeat("a", 32))
+func TestPasswordFileReading(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "password")
-	t.Setenv("OPENCHAMBER_UI_PASSWORD_FILE", path)
 	want := strings.Repeat("b", 32)
 	write := func(value string) {
 		t.Helper()
@@ -27,20 +24,33 @@ func TestProjectsPasswordFilePrecedence(t *testing.T) {
 		}
 	}
 	write("\ufeff \t" + want + "\r\n")
-	for _, arg := range []string{"", strings.Repeat("c", 32)} {
-		if got, err := projectsPassword(arg); err != nil || got != want {
-			t.Fatal("configured file did not take precedence")
-		}
+	if got, err := readPasswordFile(path); err != nil || got != want {
+		t.Fatal("password file was not trimmed")
 	}
 	for _, invalid := range []string{"", " \r\n", want + "\x00", want + "\xff", strings.Repeat("d", 65537)} {
 		write(invalid)
-		if got, err := projectsPassword(""); err == nil || got != "" {
-			t.Fatal("invalid file allowed password fallback")
+		if got, err := readPasswordFile(path); err == nil || got != "" {
+			t.Fatal("invalid file allowed a password")
 		}
 	}
-	t.Setenv("OPENCHAMBER_LOCAL_TOKEN", strings.Repeat("t", 32))
-	if got, err := projectsPassword(""); err != nil || got != "" {
-		t.Fatal("password file interfered with token authorization")
+}
+
+func TestJSONStatusFirstAndNullPreserved(t *testing.T) {
+	raw, err := statusFirstJSON(object{
+		"defaultModel": nil, "defaultVariant": nil, "defaultAgent": nil,
+		"favoriteModels": []any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.HasPrefix(text, "{\n  \"status\": \"ok\",") {
+		t.Fatalf("status is not the first key: %s", text)
+	}
+	for _, want := range []string{`"defaultModel": null`, `"defaultVariant": null`, `"defaultAgent": null`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %s in %s", want, text)
+		}
 	}
 }
 

@@ -72,15 +72,14 @@ let child;
 let closed;
 fs.writeFileSync(launch.settingsPath, JSON.stringify({ desktopUiPassword: config.uiPassword }), { mode: 0o600 });
 const windows = process.platform === 'win32';
-const processes = () => execFileSync('ps', ['-A', '-o', 'pid=,ppid=,stat='], { encoding: 'utf8' })
-  .trim().split('\n').map(line => line.trim().split(/\s+/));
-function childrenOf(pid) {
-  if (!windows) return processes().filter(([, parent]) => parent === String(pid)).map(([id]) => id);
-  const ids = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    `(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${pid}" -ErrorAction Stop).ProcessId`],
-  { windowsHide: true, encoding: 'utf8', timeout: 10000 }).trim();
-  return ids ? ids.split(/\s+/) : [];
-}
+// One listing of everything. A question per process starts PowerShell again and again, and a busy Windows takes long over each.
+const processes = () => (windows
+  ? execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) R" }'],
+  { windowsHide: true, encoding: 'utf8', timeout: 60000 })
+  : execFileSync('ps', ['-A', '-o', 'pid=,ppid=,stat='], { encoding: 'utf8' }))
+  .trim().split(/\r?\n/).map(line => line.trim().split(/\s+/));
+const childrenOf = pid => processes().filter(([, parent]) => parent === String(pid)).map(([id]) => id);
 const nativePid = () => {
   const children = childrenOf(child.pid);
   assert.equal(children.length, 1);
