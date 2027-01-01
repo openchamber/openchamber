@@ -242,7 +242,7 @@ priv fn tree_shell(root: str, command: str, extra: Vec<str>) -> TreeShell needs 
     cmd.args = ["-lc", command.clone()]
     let env: Vec<str> = [
         "PATH=/usr/local/bin:/usr/bin:/bin",
-        "HOME=${std.sys.Env.var("HOME") ?? ""}",
+        "HOME=${git_home()}",
         "TMPDIR=${std.sys.Env.var("TMPDIR") ?? "/tmp"}",
         "LANG=C.UTF-8", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0",
     ]

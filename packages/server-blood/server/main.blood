@@ -782,7 +782,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 }
             }
             config.started = std.time.format_rfc3339(std.sys.Clock.wall())
-            let home = path_env("HOME") ?? ""
+            let home = ocdirlock.admitted(git_home())
             let diagnostics = ocdiagnostics.Journal.new()
             let shortage: std.json.Value = .Null
             // web: lifecycle.ts. An OpenCode that does not start leaves the server running without it.

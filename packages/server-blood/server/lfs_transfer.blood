@@ -23,7 +23,8 @@ priv fn lfs_clean_ready(directory: str, head: str) -> Option<bool>
     let cmd = std.sys.command(git)
     cmd.cwd = directory.clone()
     cmd.args = ["config","--no-includes","--get","filter.lfs.clean"]
-    let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? "/dev/null"}","GIT_CONFIG_NOSYSTEM=1","GIT_NO_LAZY_FETCH=1"]
+    let home = git_home()
+    let env: Vec<str> = ["HOME=${if home.is_empty() { "/dev/null" } else { home }}","GIT_CONFIG_NOSYSTEM=1","GIT_NO_LAZY_FETCH=1"]
     if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(path) { env.push("XDG_CONFIG_HOME=$path") }
     cmd.env = .Some(env)
     let filter = sb_run(cmd,true,"",5000000000)?.to_str() ?? return .None
