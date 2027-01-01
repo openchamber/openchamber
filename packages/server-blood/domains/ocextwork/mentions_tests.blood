@@ -217,3 +217,31 @@ test "extension mention search and resolve with a fake service" {
         }
     }
 }
+
+test "mention rows keep old url and text limits" {
+    let item = ocmanifest.parse_json(r#"{"id":"1","title":"  Hi  ","subtitle":" sub ","url":" https://x.test/a b ","extra":1}"#) ?? .Null
+    let .Some(parsed) = mention_item(item) else { assert(false); return }
+    assert occonfig.text(parsed.clone(), "id") == "1" && occonfig.text(parsed.clone(), "title") == "Hi"
+    assert occonfig.text(parsed.clone(), "subtitle") == "sub" && occonfig.text(parsed.clone(), "url") == "https://x.test/a b"
+    assert !occonfig.has(parsed, "extra")
+    let at_host = ocmanifest.parse_json(r#"{"id":"2","title":"x","url":"https://@x.test"}"#) ?? .Null
+    assert mention_item(at_host) is .Some(_)
+    for raw in ["ftp://x.test", "javascript:alert(1)", "https://", "//x.test", "not a url"] {
+        let item2 = std.json.object()
+        item2.push("id", .Str("1".clone()))
+        item2.push("title", .Str("x".clone()))
+        item2.push("url", .Str(raw.clone()))
+        assert mention_item(item2.finish()).is_none()
+    }
+    let num_url = std.json.object()
+    num_url.push("id", .Str("1".clone()))
+    num_url.push("title", .Str("x".clone()))
+    num_url.push("url", std.json.Value.from_i64(7))
+    assert mention_item(num_url.finish()).is_none()
+    let long_url = "https://x.test/${"a".repeat(2040)}"
+    let long_item = std.json.object()
+    long_item.push("id", .Str("1".clone()))
+    long_item.push("title", .Str("x".clone()))
+    long_item.push("url", .Str(long_url))
+    assert mention_item(long_item.finish()).is_none()
+}
