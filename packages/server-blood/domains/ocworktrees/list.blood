@@ -180,7 +180,7 @@ priv fn read_repo(repo: git.Repo, probe: bool) -> Listing needs { std.sys.Fs } f
 
 priv fn read_registry(root: str, probe: bool) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Error } {
     let .Some(repo) = repository(root)? else { return Listing { rows: [] } }
-    read_repo(repo, probe)
+    read_repo(repo, probe)?
 }
 
 /// The worktree list of the repository that contains `root`, whether `root` is

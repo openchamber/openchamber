@@ -79,7 +79,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>,
     search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, linear_config: str, scm_env: std.sys.EnvMap): http.WorkerHandler needs { AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO, octhemes.Transport, http.SseHub, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, WatchStore, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, MoveWriters, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Env, http.Client, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, tls.Tls } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, linear_config: str, scm_env: std.sys.EnvMap): http.WorkerHandler needs { AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO, octhemes.Transport, http.SseHub, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, WatchStore, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, MoveWriters, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, tls.Tls } {
     let flows: std.sync.Mutex<FlowOwner> = std.sync.Mutex.new(FlowOwner {})
     let models: std.sync.Mutex<ModelsCache> = std.sync.Mutex.new(ModelsCache {})
     let models_turn: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
@@ -510,7 +510,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if node_secret_route(meta.route_id) { return .Reply(node_secret_http(req, meta, config, pages, answers)) }
         if machine_action(meta.route_id) && meta.route_id != 1901 {
             if machine_project(meta.route_id) {
-                return .Reply(project_send(req, meta, config, pages, file_owner, reader))
+                return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { project_send(req, meta, config, pages, file_owner, reader) })
             }
             if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
             if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
@@ -640,7 +640,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             return writes.with { mut _guard => http.Outcome.Reply(local_state(req, config)) }
         }
         if meta.route_id == 809 { return .Reply(zen_models_response()) }
-        if update_route(meta.route_id) { return .Reply(update_request(req, config, pages)) }
+        if update_route(meta.route_id) { return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { update_request(req, config, pages) }) }
         if meta.route_id == 48 || meta.route_id == 149 {
             if refusal(config, config.root, false) is .Some(denied) { return .Reply(denied) }
             if meta.route_id == 149 { return .Reply(opencode_version(config)) }
