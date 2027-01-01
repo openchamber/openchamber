@@ -171,6 +171,7 @@ const sessionRowTitles = () => [...document.querySelectorAll('[cmdk-item]')]
   .map((row) => row.textContent ?? '');
 const groupHeadings = () => [...document.querySelectorAll('[cmdk-group-heading]')].map((heading) => heading.textContent ?? '');
 const lastRequest = () => new URL(messageSearchRequests.at(-1)!);
+const groups = () => [...document.querySelectorAll('[cmdk-group-heading]')].map((heading) => heading.textContent ?? '');
 const item = (value: string) => document.querySelector<HTMLElement>(`[cmdk-item][data-value="${value}"]`);
 
 test('archived sessions matching by title form their own group after the active ones, with no setting', async () => {
@@ -482,4 +483,130 @@ test('among titles that hold the word, the most recently changed session lists f
   const rows = [...document.querySelectorAll('[cmdk-item]')].map((row) => row.getAttribute('data-value'));
   expect(rows.indexOf('session:new-inside')).toBeGreaterThanOrEqual(0);
   expect(rows.indexOf('session:new-inside')).toBeLessThan(rows.indexOf('session:old-exact'));
+});
+
+const directoryEntries = {
+  '/allowed': [
+    { name: 'src', path: '/allowed/src', isDirectory: true },
+    { name: 'My Docs', path: '/allowed/My Docs', isDirectory: true },
+    { name: 'readme.md', path: '/allowed/readme.md', isDirectory: false },
+  ],
+  '/allowed/src': [
+    { name: 'retry.ts', path: '/allowed/src/retry.ts', isDirectory: false },
+    { name: 'app.ts', path: '/allowed/src/app.ts', isDirectory: false },
+  ],
+  '/allowed/My Docs': [
+    { name: 'guide.md', path: '/allowed/My Docs/guide.md', isDirectory: false },
+  ],
+} satisfies Record<string, Array<{ name: string; path: string; isDirectory: boolean }>>;
+const listedPaths: string[] = [];
+const filesystemApis = {
+  ...apis,
+  files: {
+    ...apis.files,
+    listDirectory: async (path: string) => {
+      listedPaths.push(path);
+      const entries = new Map<string, Array<{ name: string; path: string; isDirectory: boolean }>>(Object.entries(directoryEntries)).get(path);
+      if (!entries) throw new Error('not found');
+      return { directory: path, entries };
+    },
+  },
+};
+
+test('a path-shaped query lists the directory, narrows by prefix and opens a file', async () => {
+  listedPaths.length = 0;
+  await act(async () => root.render(<RuntimeAPIProvider apis={filesystemApis}><I18nProvider><SyncProvider sdk={sdk} directory="/allowed"><CommandPalette /></SyncProvider></I18nProvider></RuntimeAPIProvider>));
+  await act(async () => {
+    await ensureHomeDirectoryResolved();
+    await updateDesktopSettings({});
+  });
+  useProjectsStore.setState({ activeProjectId: 'allowed', projects: [{ id: 'allowed', path: '/allowed' }] });
+
+  await typeQuery('./');
+  expect(listedPaths).toContain('/allowed');
+  expect(groups()).toEqual(['Files']);
+  expect([...document.querySelectorAll('[cmdk-item]')].map((row) => row.getAttribute('data-value'))).toEqual([
+    'filesystem:/allowed/My Docs',
+    'filesystem:/allowed/src',
+    'filesystem:/allowed/readme.md',
+  ]);
+
+  await typeQuery('./sr');
+  expect([...document.querySelectorAll('[cmdk-item]')].map((row) => row.getAttribute('data-value'))).toEqual([
+    'filesystem:/allowed/src',
+  ]);
+
+  await typeQuery('./src/rt');
+  expect(item('filesystem:/allowed/src/retry.ts')).not.toBeNull();
+
+  await typeQuery('./src/retry');
+  const row = browser.document.querySelector('[cmdk-item][data-value="filesystem:/allowed/src/retry.ts"]');
+  if (!row) throw new Error('Retry row missing');
+  await act(async () => row.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+
+  const { contextPanelByDirectory, isCommandPaletteOpen } = useUIStore.getState();
+  expect(contextPanelByDirectory['/allowed']?.tabs.map((tab) => [tab.mode, tab.targetPath])).toEqual([['file', '/allowed/src/retry.ts']]);
+  expect(isCommandPaletteOpen).toBe(false);
+});
+
+test('entering a listed directory replaces the query with its path', async () => {
+  await act(async () => root.render(<RuntimeAPIProvider apis={filesystemApis}><I18nProvider><SyncProvider sdk={sdk} directory="/allowed"><CommandPalette /></SyncProvider></I18nProvider></RuntimeAPIProvider>));
+  await act(async () => {
+    await ensureHomeDirectoryResolved();
+    await updateDesktopSettings({});
+  });
+  useProjectsStore.setState({ activeProjectId: 'allowed', projects: [{ id: 'allowed', path: '/allowed' }] });
+  await typeQuery('./');
+  const directoryRow = browser.document.querySelector('[cmdk-item][data-value="filesystem:/allowed/src"]');
+  if (!directoryRow) throw new Error('Directory row missing');
+  await act(async () => directoryRow.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })));
+  const input = browser.document.querySelector('input');
+  expect(input?.getAttribute('value') ?? input?.value).toBe('./src/');
+});
+
+test('a slash command name stays a command query and a spaced directory path still opens', async () => {
+  await act(async () => root.render(<RuntimeAPIProvider apis={filesystemApis}><I18nProvider><SyncProvider sdk={sdk} directory="/allowed"><CommandPalette /></SyncProvider></I18nProvider></RuntimeAPIProvider>));
+  await act(async () => {
+    await ensureHomeDirectoryResolved();
+    await updateDesktopSettings({});
+  });
+  useProjectsStore.setState({ activeProjectId: 'allowed', projects: [{ id: 'allowed', path: '/allowed' }] });
+
+  await typeQuery('/allowed/src');
+  expect(item('filesystem:/allowed/src')).not.toBeNull();
+  await typeQuery('/allowed/My Docs/');
+  expect(item('filesystem:/allowed/My Docs/guide.md')).not.toBeNull();
+  await typeQuery('/task');
+  expect(document.body.textContent).not.toContain('Retry');
+});
+
+test('a path-shaped query keeps sessions and message search alongside the path results', async () => {
+  useUIStore.setState({ messageSearchEnabled: true });
+  messageSearchRequests.length = 0;
+  respondToMessageSearch = async (url) => {
+    if (url.pathname !== '/api/openchamber/message-search') return Response.json({ status: 'ok', hits: [], next: null, index: null });
+    return Response.json({
+      status: 'ok',
+      hits: [contentHit('allowed', 'edited /allowed/src/retry.ts')],
+      next: null,
+      index: { state: 'ready', indexed: 1, total: 1 },
+    });
+  };
+  await act(async () => root.render(<RuntimeAPIProvider apis={filesystemApis}><I18nProvider><SyncProvider sdk={sdk} directory="/allowed"><CommandPalette /></SyncProvider></I18nProvider></RuntimeAPIProvider>));
+  await act(async () => {
+    await ensureHomeDirectoryResolved();
+    await updateDesktopSettings({});
+  });
+  useProjectsStore.setState({ activeProjectId: 'allowed', projects: [{ id: 'allowed', path: '/allowed' }] });
+  useGlobalSessionsStore.setState({
+    activeSessions: [session('allowed', '/allowed', 'Fix /allowed/src/retry.ts')],
+    archivedSessions: [],
+  });
+
+  await typeQuery('/allowed/src/');
+  expect(item('filesystem:/allowed/src/retry.ts')).not.toBeNull();
+  expect(groups()[0]).toBe('Files');
+  expect(document.body.textContent).toContain('Fix /allowed/src/retry.ts');
+  expect(messageSearchRequests.length).toBeGreaterThan(0);
+  expect(lastRequest().searchParams.get('q')).toBe('/allowed/src/');
 });

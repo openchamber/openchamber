@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  filesystemMentionSearchKey,
+  mentionEntriesForDirectory,
+  parseFilesystemMentionQuery,
+  rankFilesystemMentionResults,
+  withFilesystemMentionTarget,
+} from './fileMentionFilesystem';
+import {
   filterStaleRecentFiles,
   mentionListState,
   mentionSearchKey,
@@ -101,5 +108,132 @@ describe('mentionListState', () => {
   test('with nothing to show, loads until the search settles, then says nothing matched', () => {
     expect(mentionListState(0, true)).toBe('loading');
     expect(mentionListState(0, false)).toBe('empty');
+  });
+});
+
+describe('parseFilesystemMentionQuery', () => {
+  test('splits a home-relative path into its directory and prefix', () => {
+    expect(parseFilesystemMentionQuery('~/work/pro', '/home/me')).toEqual({
+      directory: '/home/me/work',
+      prefix: 'pro',
+      mode: 'home',
+      displayDirectory: '~/work/',
+    });
+    expect(parseFilesystemMentionQuery('~', '/home/me')).toEqual({
+      directory: '/home/me',
+      prefix: '',
+      mode: 'home',
+      displayDirectory: '~/',
+    });
+  });
+
+  test('splits absolute paths, including root and Windows drives', () => {
+    expect(parseFilesystemMentionQuery('/etc/ho', '/home/me')).toEqual({
+      directory: '/etc',
+      prefix: 'ho',
+      mode: 'absolute',
+      displayDirectory: '/etc/',
+    });
+    expect(parseFilesystemMentionQuery('/', '/home/me')).toEqual({
+      directory: '/', prefix: '', mode: 'absolute', displayDirectory: '/',
+    });
+    expect(parseFilesystemMentionQuery('D:\\apps\\ed', '/home/me')).toEqual({
+      directory: 'D:/apps', prefix: 'ed', mode: 'absolute', displayDirectory: 'D:/apps/',
+    });
+  });
+
+  test('resolves ./ and ../ against the working directory and keeps the typed form', () => {
+    expect(parseFilesystemMentionQuery('./src/app', '/home/me', '/repo')).toEqual({
+      directory: '/repo/src', prefix: 'app', mode: 'relative', displayDirectory: './src/',
+    });
+    expect(parseFilesystemMentionQuery('./src/', '/home/me', '/repo')).toEqual({
+      directory: '/repo/src', prefix: '', mode: 'relative', displayDirectory: './src/',
+    });
+    expect(parseFilesystemMentionQuery('./', '/home/me', '/repo')).toEqual({
+      directory: '/repo', prefix: '', mode: 'relative', displayDirectory: './',
+    });
+    expect(parseFilesystemMentionQuery('.', '/home/me', '/repo')).toEqual({
+      directory: '/repo', prefix: '', mode: 'relative', displayDirectory: './',
+    });
+    expect(parseFilesystemMentionQuery('..', '/home/me', '/repo/sub')).toEqual({
+      directory: '/repo', prefix: '', mode: 'relative', displayDirectory: '../',
+    });
+    expect(parseFilesystemMentionQuery('../shared/do', '/home/me', '/repo/sub')).toEqual({
+      directory: '/repo/shared', prefix: 'do', mode: 'relative', displayDirectory: '../shared/',
+    });
+    expect(parseFilesystemMentionQuery('./src', '/home/me', '')).toBeNull();
+  });
+
+  test('leaves project-relative queries, spaced queries and missing home alone', () => {
+    expect(parseFilesystemMentionQuery('src/ap', '/home/me')).toBeNull();
+    expect(parseFilesystemMentionQuery('~/my file', '/home/me')).toBeNull();
+    expect(parseFilesystemMentionQuery('~/work', '')).toBeNull();
+  });
+});
+
+describe('filesystem mention rows', () => {
+  const target = parseFilesystemMentionQuery('~/', '/home/me');
+
+  test('keeps directories distinct, labels them under the typed directory and hides dot entries', () => {
+    const entries = [
+      { name: 'notes.md', path: '/home/me/notes.md', isDirectory: false },
+      { name: 'docs', path: '/home/me/docs', isDirectory: true },
+      { name: '.ssh', path: '/home/me/.ssh', isDirectory: true },
+    ];
+    const hidden = mentionEntriesForDirectory(entries, target!, false);
+    expect(hidden.directories.map((hit) => hit.relativePath)).toEqual(['~/docs/']);
+    expect(hidden.files.map((hit) => hit.relativePath)).toEqual(['~/notes.md']);
+
+    const shown = mentionEntriesForDirectory(entries, target!, true);
+    expect(shown.directories.map((hit) => hit.name).sort()).toEqual(['.ssh', 'docs']);
+  });
+
+  test('ranks directories and files by the typed prefix', () => {
+    const { files, directories } = mentionEntriesForDirectory([
+      { name: 'notes.md', path: '/home/me/notes.md', isDirectory: false },
+      { name: 'other.ts', path: '/home/me/other.ts', isDirectory: false },
+      { name: 'work', path: '/home/me/work', isDirectory: true },
+    ], target!, false);
+    expect(rankFilesystemMentionResults(files, directories, 'wo').map((hit) => hit.relativePath)).toEqual(['~/work/']);
+    expect(rankFilesystemMentionResults(files, directories, 'n').map((hit) => hit.relativePath)).toEqual(['~/notes.md']);
+  });
+
+  test('a picked home entry keeps the tilde form and adds a slash to directories', () => {
+    expect(withFilesystemMentionTarget(
+      { name: 'work', path: '/home/me/work', relativePath: '~/work/' },
+      parseFilesystemMentionQuery('~/w', '/home/me')!,
+      '/home/me',
+    ).relativePath).toBe('~/work/');
+    expect(withFilesystemMentionTarget(
+      { name: 'notes.md', path: '/home/me/notes.md', relativePath: '~/notes.md' },
+      parseFilesystemMentionQuery('~/n', '/home/me')!,
+      '/home/me',
+    ).relativePath).toBe('~/notes.md');
+    expect(withFilesystemMentionTarget(
+      { name: 'notes.md', path: '/etc/notes.md', relativePath: '/etc/notes.md' },
+      parseFilesystemMentionQuery('/etc/n', '/home/me')!,
+      '/home/me',
+    ).relativePath).toBe('/etc/notes.md');
+  });
+
+  test('a picked relative entry keeps the ./ or ../ form', () => {
+    const target = parseFilesystemMentionQuery('../shared/do', '/home/me', '/repo/sub')!;
+    expect(withFilesystemMentionTarget(
+      { name: 'docs', path: '/repo/shared/docs', relativePath: '../shared/docs/' },
+      target,
+      '/home/me',
+    ).relativePath).toBe('../shared/docs/');
+    expect(withFilesystemMentionTarget(
+      { name: 'docs', path: '/repo/shared/docs', relativePath: '../shared/docs/' },
+      target,
+      '/home/me',
+    ).path).toBe('/repo/shared/docs');
+  });
+
+  test('the search key changes with the prefix and hidden toggle', () => {
+    expect(filesystemMentionSearchKey('~/wo', '/home/me', { includeHidden: false }))
+      .not.toBe(filesystemMentionSearchKey('~/work', '/home/me', { includeHidden: false }));
+    expect(filesystemMentionSearchKey('~/wo', '/home/me', { includeHidden: false }))
+      .not.toBe(filesystemMentionSearchKey('~/wo', '/home/me', { includeHidden: true }));
   });
 });

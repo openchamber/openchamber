@@ -40,3 +40,49 @@ describe('commandPaletteFilesState', () => {
     expect(scored[0].item.relativePath).toBe('solo-is-a-team-size/index.md');
   });
 });
+
+import {
+  buildCommandPaletteFilesystemSearchKey,
+  commandPaletteFilesystemHits,
+  parseCommandPaletteFilesystemQuery,
+  scoreCommandPaletteFilesystemFiles,
+} from './commandPaletteFilesState';
+
+describe('commandPaletteFilesystemFiles', () => {
+  test('parses path-shaped queries against the working directory and home', () => {
+    expect(parseCommandPaletteFilesystemQuery('./sr', '/home/me', '/repo')).toEqual({
+      directory: '/repo', prefix: 'sr', mode: 'relative', displayDirectory: './',
+    });
+    expect(parseCommandPaletteFilesystemQuery('../shared/do', '/home/me', '/repo/sub')).toEqual({
+      directory: '/repo/shared', prefix: 'do', mode: 'relative', displayDirectory: '../shared/',
+    });
+    expect(parseCommandPaletteFilesystemQuery('~/notes', '/home/me', '/repo')).toEqual({
+      directory: '/home/me', prefix: 'notes', mode: 'home', displayDirectory: '~/',
+    });
+    expect(parseCommandPaletteFilesystemQuery('src/app', '/home/me', '/repo')).toBeNull();
+    expect(parseCommandPaletteFilesystemQuery('./src', '/home/me', null)).toBeNull();
+  });
+
+  test('the search key changes with the typed directory and hidden settings', () => {
+    const base = buildCommandPaletteFilesystemSearchKey('./', '/home/me', '/repo', { includeHidden: false, respectGitignore: true });
+    expect(buildCommandPaletteFilesystemSearchKey('./src', '/home/me', '/repo', { includeHidden: false, respectGitignore: true })).not.toBe(base);
+    expect(buildCommandPaletteFilesystemSearchKey('./', '/home/me', '/repo', { includeHidden: true, respectGitignore: true })).not.toBe(base);
+    expect(buildCommandPaletteFilesystemSearchKey('src', '/home/me', '/repo', { includeHidden: false, respectGitignore: true })).toBeNull();
+  });
+
+  test('lists directories before files and narrows by current-level name, not directory', () => {
+    const target = parseCommandPaletteFilesystemQuery('./', '/home/me', '/repo')!;
+    const hits = commandPaletteFilesystemHits([
+      { name: 'src', path: '/repo/src', isDirectory: true },
+      { name: 'readme.md', path: '/repo/readme.md', isDirectory: false },
+      { name: 'retry.ts', path: '/repo/retry.ts', isDirectory: false },
+    ], target, false);
+    expect(hits.map((hit) => `${hit.kind}:${hit.relativePath}`)).toEqual([
+      'directory:./src/',
+      'file:./readme.md',
+      'file:./retry.ts',
+    ]);
+    expect(scoreCommandPaletteFilesystemFiles(hits, 'rt').map((ranked) => ranked.item.name)).toEqual(['retry.ts']);
+    expect(scoreCommandPaletteFilesystemFiles(hits, 'rdm').map((ranked) => ranked.item.name)).toEqual(['readme.md']);
+  });
+});
