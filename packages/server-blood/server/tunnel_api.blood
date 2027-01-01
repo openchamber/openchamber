@@ -47,7 +47,7 @@ priv fn tunnel_validate(mut input: TunnelInput, body: std.json.Value, settings: 
 
 priv fn tunnel_request(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: TunnelOwner) -> http.Response
-    needs { TunnelIO, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { TunnelIO, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if !call_live(pages,meta) { return problem(401,"Authentication required") }
     let route = meta.route_id
     let start = route == 1346
