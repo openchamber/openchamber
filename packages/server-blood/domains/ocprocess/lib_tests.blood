@@ -356,3 +356,17 @@ test "only the proven process is taken over" {
         if move none is .Some(x) { stop(move x); assert false }
     }
 }
+
+test "the preload joins the Node options of the person and gives them back" {
+    let env: Vec<str> = ["NODE_OPTIONS=--max-old-space-size=4096", "LANG=C"]
+    preload_option(mut env, "ours()")
+    let head = "NODE_OPTIONS=--max-old-space-size=4096 --import=data:text/javascript;base64,"
+    assert env.len() == 2
+    assert env[0].starts_with(head)
+    let code = std.enc.base64_str(std.bytes.of_str("process.env.NODE_OPTIONS=\"--max-old-space-size=4096\"\nours()"), .Standard)
+    assert env[0] == "$head$code"
+    let bare: Vec<str> = []
+    preload_option(mut bare, "ours()")
+    let plain = std.enc.base64_str(std.bytes.of_str("delete process.env.NODE_OPTIONS\nours()"), .Standard)
+    assert bare == ["NODE_OPTIONS=--import=data:text/javascript;base64,$plain"]
+}

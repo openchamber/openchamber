@@ -184,6 +184,21 @@ priv fn git_opaque_field(field: str) -> bool {
         field == "credentialId" || field == "candidateId"
 }
 
+// The age Git prints, such as "2 years, 6 months ago", in months. None when it is no age.
+priv fn git_age(text: str) -> Option<u64> {
+    if !text.ends_with(" ago") { return .None }
+    let months: u64 = 0
+    let span = text[0..text.len() - 4].clone()
+    for part in span.split(", ") {
+        let words = part.split(" ")
+        if words.len() != 2 || !git_digits(words[0]) { return .None }
+        let count = std.text.parse_u64(words[0]) ?? return .None
+        if words[1].starts_with("year") { months += count * 12 }
+            else if words[1].starts_with("month") { months += count }
+    }
+    .Some(months)
+}
+
 priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) -> bool needs { std.sys.Clock } {
     match want {
         .Str { value } => {
@@ -201,6 +216,13 @@ priv fn git_same_value(want: std.json.Value, got: std.json.Value, field: str) ->
             if field == "ino" {
                 let .Some(text) = got.as_str() else { return false }
                 return git_digits(text)
+            }
+            // Git counts it from today, so a stash only grows older than in the recording. The exact date is in its hash.
+            if field == "relativeTime" {
+                let .Some(text) = got.as_str() else { return false }
+                let .Some(old) = git_age(value) else { return text == value }
+                let .Some(now) = git_age(text) else { return false }
+                return now >= old
             }
             if git_opaque_field(field) {
                 let .Some(text) = got.as_str() else { return false }
@@ -310,7 +332,7 @@ priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value,
                 let found = false
                 for j in 0..got_keys.len() {
                     if got_keys[j] == key {
-                        git_diff(where, "$at.$key", values[i].clone(), got_values[j].clone(), key.clone(), mut out)
+                        git_diff(where, "$at.$key", values[i], got_values[j], key, mut out)
                         found = true
                         break
                     }
@@ -330,13 +352,13 @@ priv fn git_diff(where: str, at: str, want: std.json.Value, got: std.json.Value,
         if got is .List { items: got_items } {
             if items.len() == got_items.len() {
                 for i in 0..items.len() {
-                    git_diff(where, "${at}[]", items[i].clone(), got_items[i].clone(), field, mut out)
+                    git_diff(where, "${at}[]", items[i], got_items[i], field, mut out)
                 }
                 return
             }
         }
     }
-    out.push("${where}${at} ${git_kind(want.clone())} -> ${git_kind(got.clone())}\u{1}${git_short(want)} => ${git_short(got)}")
+    out.push("${where}${at} ${git_kind(want)} -> ${git_kind(got)}\u{1}${git_short(want)} => ${git_short(got)}")
 }
 
 priv fn git_short(value: std.json.Value) -> str {
@@ -714,7 +736,7 @@ priv layer GitFront(shared: std.sync.Shared<std.sync.Mutex<GitPlay>>): Front nee
                     let local = if play.root == "/p" { command.clone() } else { command.replace("/p/", "${play.root}/") }
                     let found: Vec<str> = []
                     let _ = git_run(play, "${play.root}/s/$scene_id/repo", local)
-                    git_judge_files(play, step.clone(), mut found)
+                    git_judge_files(play, step, mut found)
                     let id = "$scene_id.${play.step + 1}"
                     git_record(mut play, id, step, found)
                     git_advance(mut play)
@@ -750,7 +772,7 @@ priv layer GitFront(shared: std.sync.Shared<std.sync.Mutex<GitPlay>>): Front nee
                 let wanted = parity_field(until, "in")
                 if wanted is .List { items } {
                     for i in 0..items.len() {
-                        if git_same_value(items[i].clone(), got, field_text(until, "field")) { matched = true; break }
+                        if git_same_value(items[i], got, field_text(until, "field")) { matched = true; break }
                     }
                 }
                 let now = std.sys.Clock.wall().ns / 1000000
@@ -765,7 +787,7 @@ priv layer GitFront(shared: std.sync.Shared<std.sync.Mutex<GitPlay>>): Front nee
                 play.until_started = 0
             }
             let found: Vec<str> = []
-            git_judge_reply(play, step.clone(), reply, mut found)
+            git_judge_reply(play, step, reply, mut found)
             if step.get_view("keep") is .Some(keep) {
                 let raw_text = std.text.from_utf8_slice(reply.body) ?? ""
                 let doc = std.json.Value.parse(raw_text) ?? .Null
@@ -887,5 +909,15 @@ test "parity git" {
             std.sys.Stdio.eprintln("parity git: ${done.asked} requests, ${done.same} same, ${done.known} accepted, ${done.wrong.len()} different, ${done.skipped} skipped, server code $code")
             assert code == 0 && done.asked > 0 && done.wrong.is_empty()
         }
+    }
+}
+
+test "an age printed by Git only grows" {
+    provide { std.sys.Host } {
+        assert git_same_value(.Str("12 months ago"), .Str("1 year, 1 month ago"), "relativeTime")
+        assert git_same_value(.Str("2 years, 6 months ago"), .Str("2 years, 6 months ago"), "relativeTime")
+        assert !git_same_value(.Str("12 months ago"), .Str("3 weeks ago"), "relativeTime")
+        assert !git_same_value(.Str("12 months ago"), .Str(""), "relativeTime")
+        assert !git_same_value(.Str("12 months ago"), .Str("2026-01-02"), "relativeTime")
     }
 }

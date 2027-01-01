@@ -139,7 +139,7 @@ priv fn satellite_alive(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) 
 
 // A slow repository must not hold up the others.
 priv fn satellite_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
-    needs { occrypt.Crypto, std.tasks.Tasks, occapabilities.Idna, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc,
+    needs { ocskills.Names, occrypt.Crypto, std.tasks.Tasks, occapabilities.Idna, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc,
         std.sys.Clock, http.Client } {
     if !satellite_on(config) { return }
     scope {
@@ -150,7 +150,7 @@ priv fn satellite_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 }
 
 priv fn satellite_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>, first: bool)
-    needs { occrypt.Crypto, occapabilities.Idna, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc,
+    needs { ocskills.Names, occrypt.Crypto, occapabilities.Idna, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc,
         std.sys.Clock, http.Client } {
     let next_check: u64 = 0
     let blocked = true
@@ -175,7 +175,7 @@ priv fn satellite_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 }
 
 priv fn satellite_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, taken: ocsatellite.Entry) -> ocsatellite.Entry
-    needs { occrypt.Crypto, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { ocskills.Names, occrypt.Crypto, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let entry = taken.clone()
     if satellite_checkout(config, pages, mut entry) is .Some(message) {
         entry.failed(message)
@@ -216,7 +216,7 @@ priv fn satellite_root(config: Access) -> Option<str> needs { std.sys.Fs, std.os
 
 // Find the project's folder or make it. Some means why it cannot be used.
 priv fn satellite_checkout(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut entry: ocsatellite.Entry) -> Option<str>
-    needs { occrypt.Crypto, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { ocskills.Names, occrypt.Crypto, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let identity = entry.project.identity
     let prefix = entry.project.prefix
     let tail = if prefix.is_empty() { "" } else { "/$prefix" }
@@ -277,10 +277,22 @@ priv fn satellite_checkout(config: Access, pages: std.sync.Shared<std.sync.Mutex
     .None
 }
 
+// Gives a finished folder its name, never the name of another one.
+priv fn satellite_publish(dir: std.os.DirFd, stage: str, leaf: str) needs { ocskills.Names, std.os.Libc } fails { std.os.Errno } {
+    if std.os.target() is .Windows { return ocdirlock.rename_new_at(dir, stage, dir, leaf)? }
+    ocskills.rename_new(dir, stage, leaf) catch {
+        std.os.Errno { code } => {
+            // Some network disks cannot refuse a taken name. The name was free a moment ago.
+            if code != std.os.EINVAL && code != std.os.ENOSYS && code != std.os.ENOTSUP { fail std.os.Errno { code } }
+            ocdirlock.rename_at(dir, stage, dir, leaf)?
+        }
+    }
+}
+
 // Clone beside the final name and publish a finished checkout only. A failed
 // or stopped clone leaves nothing behind.
 priv fn satellite_clone(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, entry: ocsatellite.Entry, root: str, leaf: str) -> Option<str>
-    needs { occrypt.Crypto, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    needs { ocskills.Names, occrypt.Crypto, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     let failed = "The project folder could not be created"
     let dir = std.os.DirFd.open_dir_nofollow(root) ?? return .Some(failed)
     defer dir.close_quiet()
@@ -291,7 +303,7 @@ priv fn satellite_clone(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     let message = ocsatellite.clone_into("$root/$stage", entry.project.cloneUrl) { ask => satellite_git(config, pages, entry.id, ask) }
     if !message.is_empty() { return .Some(message) }
     if !satellite_alive(pages, entry.id) { return .Some("Stopped") }
-    ocdirlock.rename_new_at(dir, stage, dir, leaf) ?? return .Some(failed)
+    satellite_publish(dir, stage, leaf) ?? return .Some(failed)
     published = true
     .None
 }
