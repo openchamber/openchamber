@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
-#   daily.sh [--accept] settings|files|quota|signin|git|sessions|opencode|speech
-#   daily.sh account|machines|devices
-#   daily.sh knowledge|workflows|load [options of chat/run.ts]
+#   daily.sh [--accept] settings|files|quota|speech
+#   daily.sh account|machines|opencode|devices
+#   daily.sh sessions|knowledge|workflows|load [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -10,9 +10,9 @@ accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
-if [[ $group == knowledge || $group == workflows || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
+if [[ $group == sessions || $group == knowledge || $group == workflows || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -s cases/$group.json.gz || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
-if [[ $group == scm || $group == speech ]]; then
+if [[ $group == quota || $group == scm || $group == speech ]]; then
   # These groups are about what the server asks others, so they need real connections: one Blood server, a
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
   #   PARITY_RECORD=<old checkout> daily.sh $group  writes the answers of the old server again
@@ -70,6 +70,26 @@ if [[ $group == scm || $group == speech ]]; then
   # One line per difference with the first scene that shows it, the most frequent first.
   awk -F '\t' '$1 == "DIFFERENT" { place = substr($3, 1, 240); if (!count[place]++) first[place] = $2 } END { for (place in count) printf "%7d %s  [%s]\n", count[place], place, first[place] }' "$out/play" | sort -rn | head -40
   [[ -z $accept ]] || { grep '^DIFFERENT' "$out/play" | cut -f2-; } > "cases/$group.accepted.tsv" || :
+  exit "$rc"
+fi
+if [[ $group == opencode ]]; then
+  # Files, requests to OpenCode and the start of the program itself need running servers too. The steps are in
+  # opencode/, the answers of the old server in cases/. The list of accepted differences is empty and stays so.
+  #   PARITY_RECORD=<old checkout> daily.sh opencode   compares both servers and writes the answers again
+  export PARITY_VERSION=2.12.1
+  out=$(mktemp -d); stand=
+  trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
+  place=$(cd ../../.. && pwd -P); servers=(--alone); mode=--replay
+  server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  if [[ -n ${PARITY_RECORD:-} ]]; then mode=--record; place=$PARITY_RECORD; servers=(); fi
+  bun stand.ts "$out/state.json" "$place" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
+  for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
+  rc=0
+  bun opencode/run.ts "$out/state.json" blood "$out/routes.json" "$mode" cases/opencode.jsonl || rc=$?
+  kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; stand=
+  bun opencode/life.ts "$place" "$server" "$out/life.json" "$mode" cases/opencode-life.json || rc=$?
+  [[ $rc == 0 ]] || bun -e 'for (const row of await Bun.file(process.argv[1]).json()) console.log(`${row.scene} | ${row.request.slice(0, 160)}\n  ${row.what}: ${row.old}\n  now: ${row.now}`)' "$out/routes.json" | cut -c1-300 | head -120
   exit "$rc"
 fi
 if [[ $group == extensions ]]; then
@@ -153,10 +173,6 @@ kept=$cache/openchamber-parity
 mkdir -p "$kept"; chmod 700 "$kept"
 target=server/parity_tests.blood
 run=() at=
-if [[ $group == sessions || $group == quota || $group == opencode ]]; then
-  # The recorded scenes of these groups, played by Blood tests against the whole server.
-  target=server/parity_${group}_tests.blood
-fi
 if [[ $group == files ]]; then
   # Names, links and modes on disk are compared too, so the server runs where /p is its own folder.
   target=server/parity_files_tests.blood
