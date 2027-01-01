@@ -70,7 +70,8 @@ priv fn url_issue(req: http.Request, config: Access, mut current: BrowserSession
     let now = std.sys.Clock.now()
     let pass = UrlPass { until: std.u64.MAX }
     if !authorized(fields, config.token) {
-        let found = browser_grant(fields, current, false, now)
+        // The mark of Relay is off the request by now, and Relay carries no open visitor.
+        let found = if current.open && relayed(req, config) { device_grant(fields, current, now) } else { browser_grant(fields, current, false, now) }
         if found.is_none() && hub(req, config) is .Some(peer) { found = .Some(remember_machine(peer.client_id.clone(), mut current)) }
         let .Some(grant) = found else {
             let json_wanted = (fields.get("accept") ?? "").contains("application/json")
@@ -78,7 +79,7 @@ priv fn url_issue(req: http.Request, config: Access, mut current: BrowserSession
                 else { http.Response.text(401, "Authentication required") }
             return clear_cookie(config, fields, refusal, current.account_state == 3, false)
         }
-        pass = UrlPass { browser: grant.id, until: grant.until }
+        pass = UrlPass { browser: if grant.id == OPEN_BROWSER { 0 } else { grant.id }, until: grant.until }
     }
     let member = url_member(pass.browser)
     let local = pass.browser == 0

@@ -166,7 +166,7 @@ export class Pair {
     const frame = frameOf((call.frame ?? 'plain') as Frame, server.url);
     const headers: Record<string, string> = { ...call.headers, ...frame.headers, 'accept-encoding': 'identity' };
     const ownHost = new URL(server.url).host;
-    const effectiveHost = frame.headers['x-forwarded-host']?.split(',')[0]?.trim() || frame.host || ownHost;
+    const effectiveHost = frame.headers['x-forwarded-host']?.split(',')[0]?.trim() || (frame.host ?? ownHost);
     headers.host = frame.host ?? ownHost;
     const cookieName = cookieNameFor(effectiveHost);
     const ownerValue = server.cookie.slice(server.cookie.indexOf('=') + 1);

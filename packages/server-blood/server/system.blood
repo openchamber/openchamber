@@ -44,6 +44,9 @@ priv fn system_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
 priv fn system_known(req: http.Request, config: Access, mut current: BrowserSession) -> bool
     needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let fields = request_headers(req) ?? return false
+    if current.open && relayed(req, config) {
+        return device_grant(fields, current, std.sys.Clock.now()).is_some() || hub(req, config).is_some()
+    }
     if fields.get("authorization").is_some() {
         if fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return false }
         return authorized(fields, config.token) || browser_grant(fields, current, false, std.sys.Clock.now()).is_some() ||

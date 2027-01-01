@@ -8,9 +8,9 @@ priv fn store_for(config: Access) -> ocpairing.Store {
 
 priv fn owner_request(req: http.Request, config: Access) -> bool {
     // Called only after admission, which turned away every cookie but a live one.
-    if req.header("authorization").is_none() {
-        if config.open_ui && req.route_id == 22 && req.header("cookie").is_some() { return true }
-        return !config.ui_password.is_empty() && (req.route_id == 22 || (req.route_id >= 33 && req.route_id <= 35) || device_route(req.route_id))
+    let auth = req.header("authorization") ?? ""
+    if auth.is_empty() || (config.open_ui && !auth.starts_with("Bearer oc_client_")) {
+        return (config.open_ui || !config.ui_password.is_empty()) && (req.route_id == 22 || (req.route_id >= 33 && req.route_id <= 35) || device_route(req.route_id))
     }
     !config.token.is_empty() && std.crypto.ct_eq(req.header("authorization") ?? "", "Bearer ${config.token}")
 }

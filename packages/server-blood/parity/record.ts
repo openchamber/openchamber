@@ -120,7 +120,7 @@ const ownHeaders = (call: Call): Record<string, string> => {
   const frame = frameOf((call.frame ?? 'plain') as Frame, memoryUrl);
   const headers: Record<string, string> = { ...call.headers, ...frame.headers, 'accept-encoding': 'identity' };
   const ownHost = new URL(memoryUrl).host;
-  const effectiveHost = frame.headers['x-forwarded-host']?.split(',')[0]?.trim() || frame.host || ownHost;
+  const effectiveHost = frame.headers['x-forwarded-host']?.split(',')[0]?.trim() || (frame.host ?? ownHost);
   headers.host = frame.host ?? ownHost;
   const cookieName = cookieNameFor(effectiveHost);
   const auth = call.auth;

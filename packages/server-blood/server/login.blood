@@ -84,23 +84,37 @@ priv struct BrowserSession {
     // The account session of the request being admitted, see account_state.
     account_state: i32 = 0,
     account_ready: bool = false,
+    // A server without a password. Everyone who reaches it directly is the owner.
+    open: bool = false,
 }
 
-priv fn browser_sessions(blocked: bool) -> std.sync.Mutex<BrowserSession> {
-    std.sync.Mutex.new(BrowserSession { blocked })
+// The grant all of them share. Real ones count up from 1.
+priv const OPEN_BROWSER: u64 = 4611686018427387904
+
+priv fn server_sessions(blocked: bool, config: Access) -> std.sync.Mutex<BrowserSession> { browser_sessions(blocked, config.open_ui) }
+
+priv fn browser_sessions(blocked: bool, open: bool = false) -> std.sync.Mutex<BrowserSession> {
+    std.sync.Mutex.new(BrowserSession { blocked, open })
 }
 
 // Cookies reach every port of a host, so the same browser may bring the session
 // of another address too. Only the one named for this address counts.
 priv fn cookie_named(pair: str, name: str) -> bool { !pair.starts_with("oc_ui_session") || pair.starts_with("$name=") }
 
+priv fn device_grant(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> Option<BrowserGrant> {
+    let auth = fields.get("authorization")?
+    if fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return .None }
+    let key = std.enc.hex_32(std.crypto.sha256(auth))
+    for grant in session.active { if !grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(grant.key, key) { return .Some(grant.clone()) } }
+    .None
+}
+
 priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, websocket: bool, now: u64) -> Option<BrowserGrant> {
-    if fields.get("authorization") is .Some(auth) {
-        if fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return .None }
-        let key = std.enc.hex_32(std.crypto.sha256(auth))
-        for grant in session.active { if !grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(grant.key, key) { return .Some(grant.clone()) } }
-        return .None
+    // A device key still has to be a real one, and Relay carries nothing else.
+    if session.open && !session.blocked && !relay_carried(fields) && !(fields.get("authorization") ?? "").starts_with("Bearer oc_client_") {
+        return .Some(BrowserGrant { id: OPEN_BROWSER, cookie: "", until: std.u64.MAX })
     }
+    if fields.get("authorization").is_some() { return device_grant(fields, session, now) }
     if session.blocked || fields.get_all("cookie").len() != 1 || relay_carried(fields) { return .None }
     let _ = websocket
     let found: Option<BrowserGrant> = .None

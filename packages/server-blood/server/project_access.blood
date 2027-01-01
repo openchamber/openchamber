@@ -1012,7 +1012,7 @@ priv fn chat_watch(req: http.Request, meta: http.RequestMeta, path: str, config:
         pages.with_mutex { mut p =>
             let filter = ChatStreamFilter { meta, conn: meta.conn_id }
             filter.nodes = node_event_request(req) && node_event_host(config) && request_folder(req).is_empty() && req.query().len == 0 &&
-                (owner_request(req,config) || (config.web_session && !config.open_ui && req.header("authorization").is_none() &&
+                (owner_request(req,config) || (config.web_session && req.header("authorization").is_none() &&
                 p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.browser != 0 && ticket.id == meta.request_id))
             filter.deltas.enabled = path == "/api/event" && (req.header("x-openchamber-deltas") ?? "") == "visible"
             p.places.streams.insert(id, move filter)

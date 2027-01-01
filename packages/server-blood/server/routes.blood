@@ -62,7 +62,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     let voice_sockets: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     defer voice_close(move voice_sockets)
     let events: std.sync.Mutex<Vec<Events>> = std.sync.Mutex.new(Vec.new_linear<Events>())
-    let session: std.sync.Mutex<BrowserSession> = browser_sessions(blocked)
+    let session: std.sync.Mutex<BrowserSession> = server_sessions(blocked, config)
     let window: std.sync.Mutex<WindowFrame> = std.sync.Mutex.new(WindowFrame {})
     let captures: std.sync.Mutex<Map<u32,SpaceHead>> = std.sync.Mutex.new(Map.new())
     let upload_heads: std.sync.Mutex<Map<u32, UploadHead>> = std.sync.Mutex.new(Map.new())
@@ -1135,9 +1135,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         let browser = pages.with_mutex { mut p =>
             if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) { ticket.browser } else { 0 }
-        }
-        if meta.route_id == 3 && config.open_ui {
-            return session.with { mut current => http.Outcome.Reply(issue_session(req, config, mut current)) }
         }
         if meta.route_id == 1760 { return notice_open(meta,pages) }
         if meta.route_id == 407 || meta.route_id == 650 {
