@@ -188,7 +188,7 @@ priv fn guest_restore(mut c: LocalCatalog, a: Access, dir: std.os.DirFd, raw: st
 }
 
 priv fn guest_state(config: Access) -> Option<Profile> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
-    let base = if config.durable.home.is_empty() { std.sys.Env.var("XDG_STATE_HOME") ?? (std.sys.Env.var("HOME") ?? return .None) }
+    let base = if config.durable.home.is_empty() { std.sys.Env.var("XDG_STATE_HOME") ?? host_home() }
         else { config.durable.state.clone() }
     if !config.durable.home.is_empty() {
         if std.os.target() is .Windows {
@@ -202,7 +202,9 @@ priv fn guest_state(config: Access) -> Option<Profile> needs { std.sys.Fs, std.s
     let parent = std.os.DirFd.open_dir(base) ?? return .None
     defer parent.close_quiet()
     let st = parent.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
-    if std.os.current_euid() != .Some(std.sys.stat_uid(st)) || (config.durable.home.is_empty() && (std.sys.stat_mode(st) & 0o022) != 0) { return .None }
+    // Windows has neither numbers nor modes; there private_directory below asks for the owner.
+    if !(std.os.target() is .Windows) && (std.os.current_euid() != .Some(std.sys.stat_uid(st)) ||
+        (config.durable.home.is_empty() && (std.sys.stat_mode(st) & 0o022) != 0)) { return .None }
     parent.mkdir_at_bytes(std.bytes.of_str(".openchamber-guest-owner"),0o700) catch {
         std.os.Errno { code } => { if code != std.os.EEXIST { return .None } }
     }
@@ -215,7 +217,7 @@ priv fn guest_state(config: Access) -> Option<Profile> needs { std.sys.Fs, std.s
 priv fn guest_boot(mut config: Access, dir: std.os.DirFd) -> Option<LocalCatalog>
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc, occapabilities.Idna } {
     if !guest_policy(config) { return .None }
-    config.socket_home = std.sys.Env.var("HOME") ?? ""
+    config.socket_home = host_home()
     if config.managed && !config.options.global_dirs.is_empty() {
         let location = config.options.global_dirs[0]
         if location == "${config.profile.path}/opencode/config/opencode" || !config.durable.home.is_empty() {
