@@ -2,7 +2,7 @@
 // Every key, token and URL is invented.
 import { deflateRawSync } from 'node:zlib';
 
-export type Files = Record<string, string | { text: string; mode?: number; hours?: number }>; // `hours`: how long ago the file and its folder were written
+export type Files = Record<string, string | null | { text: string; mode?: number; hours?: number }>; // `hours`: how long ago the file and its folder were written
 
 const html = (script: string) => `<!doctype html>\n<html><head><link rel="stylesheet" href="style.css"></head><body><h1>Guest</h1><script src="${script}"></script></body></html>\n`;
 const page = (body: string) => `<!doctype html>\n<html><body>${body}</body></html>\n`;

@@ -1,6 +1,7 @@
 // One scene on one pair of computers: what was asked, what came back, what the other computer got
 // and what stayed on disk, with random and local values replaced by stable names.
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { PASSWORD } from '../fixtures.ts';
 import type { Json } from '../model.ts';
@@ -29,12 +30,16 @@ export class Play {
   }
   calm(value: Json, key = ''): Json {
     if (typeof value === 'number') return Math.abs(value - Date.now()) < 86_400_000 || Math.abs(value * 1000 - Date.now()) < 86_400_000 ? '<now>'
-      : ['ownerPid', 'cpuLoad', 'memoryAvailable', 'memoryTotal', 'diskFree', 'diskTotal', 'uptime', 'rttMs'].includes(key) ? '<measured>' : value;
+      : ['ownerPid', 'cpuLoad', 'memoryAvailable', 'memoryTotal', 'diskFree', 'diskTotal', 'uptime', 'rttMs', 'connectedClients'].includes(key) ? '<measured>' : value;
     if (typeof value === 'string') {
       // How loaded the test computer is says nothing about a server.
       if (key === 'kind' && value === 'busy') return 'idle';
       if (key === 'state' && value === 'connecting') return 'connected';
       if (key === 'reason' && value === 'pressure') return 'only';
+      // A recorded answer is compared on other computers too.
+      if (value === hostname()) return '<computer>';
+      if ((key === 'x' || key === 'y') && /^[\w-]{43}$/.test(value)) return '<key>';
+      if (key === 'user-agent') return value.replace(/^Bun\/[\d.]+$/, 'Bun');
       let text = value;
       for (const [own, name] of [[this.door.url, '<machine>'], [this.hub.url, '<hub>'], [this.peer.url, '<peer>'], [this.relay.url, '<relay>'], [`127.0.0.1:${this.door.port}`, '<machine host>'],
         [`127.0.0.1:${this.relay.port}`, '<relay host>'], [this.hub.serverId, '<hub id>'], [this.peer.serverId, '<machine id>'], [PASSWORD, '<password>'], [startGit(), '<git>'], [startGit().slice(7), '<git host>']] as const) text = text.replaceAll(own, name);
@@ -60,11 +65,18 @@ export class Play {
         .replace(/\b[0-9a-f]{12}\b/g, (found) => this.name('node', found))
         .replace(/\b[0-9A-F]{4}-[0-9A-F]{4}\b/g, '<fingerprint>')
         .replace(/oc_ui_session_\d+=[^;]*/g, 'oc_ui_session=<session>')
+        .replace(/\b[0-9a-f]{32}(?=\.previews\.)/g, (found) => this.name('label', found))
+        .replace(/socket hang up|read ECONNRESET/, 'The machine closed the connection')
+        // A cut stream is noticed first as its end or as the end of its command.
+        .replace(/(?<=inside could not be reached: )(The machine closed the connection|\S+ exec exited with code 1)/, '<cut>')
         .replace(/\b[0-9a-f]{64}\b/g, '<hash>')
         .replace(new RegExp(`\\b(${this.hub.port}|${this.peer.port}|${this.door.port}|${this.relay.port})\\b`, 'g'), '<port>');
     }
+    if (key === 'imagePulling' && typeof value === 'boolean') return '<measured>';
     if (Array.isArray(value)) return value.map((item) => this.calm(item, key));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, item]) => [this.calm(name) as string,
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
+      // When a machine's picture is first known is a matter of time.
+      .filter(([name]) => !(key === 'last' && name === 'icon')).map(([name, item]) => [this.calm(name) as string,
       ['secret', 'signature', 'sig', 'nonce', 'challenge', 'sealed'].includes(name) && typeof item === 'string' ? `<${name}>` : this.calm(item, name)]));
     return value;
   }
@@ -77,11 +89,13 @@ export class Play {
   }
   async send(server: Server, method: string, target: string, { body, raw, who = 'owner', headers = {}, timeout = 40_000 }: Ask = {}): Promise<Answer> {
     const all: { [key: string]: string } = { 'accept-encoding': 'identity', origin: server.url, 'sec-fetch-site': 'same-origin', ...headers };
-    if (who === 'owner') all.cookie = server.cookie;
+    if (who === 'owner') all.cookie = headers.cookie ?? server.cookie;
     else if (who !== 'none') all.authorization = `Bearer ${who}`;
     const payload = raw ?? (body === undefined ? undefined : JSON.stringify(body));
     if (payload !== undefined && !all['content-type']) all['content-type'] = 'application/json';
     const reply = await fetch(server.url + target, { method, headers: all, body: payload, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+    // Which addresses a run reached, for reports/machines.md.
+    if (process.env.PARITY_COVER) appendFileSync(process.env.PARITY_COVER, `${method}\t${target.split('?')[0]}\t${reply.status}\n`);
     const text = await reply.text();
     let parsed: any = text;
     try { parsed = JSON.parse(text); } catch { /* text */ }
@@ -109,6 +123,8 @@ export class Play {
     this.seen = this.door.log.length;
     const shown = new Map<string, Json>();
     for (const item of list.filter(keep)) {
+      // Asked once more or less, depending on who was first.
+      if (item.path === '/api/sessions/status?origin=own') continue;
       let body: Json = item.body;
       try { body = JSON.parse(item.body) as Json; } catch { /* text */ }
       const headers = Object.fromEntries(Object.entries(item.headers).filter(([name]) => !wire.has(name)));
