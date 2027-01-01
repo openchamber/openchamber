@@ -36,6 +36,8 @@ git -C project worktree add -q -b review "$TREE""#]
         let config = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,
             profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] },
             policy:.Some(occapabilities.PolicyEnv.capture()) }
+        // The worktree this server made has its owner file.
+        std.sys.write_text("${tree_journal(config,"$root/.git")}.${std.enc.hex_32(std.crypto.sha256(managed))}.owner","")?
         let pin = fork_root(tree)
         assert local_pull_access(config,tree).is_some()
         assert local_pull_access(config,"$base/foreign-topic").is_none()

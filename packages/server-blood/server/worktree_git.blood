@@ -188,20 +188,7 @@ priv fn tree_forget(config: Access, journal: str, path: str) needs { std.sys.Fs,
         }
     }
     let file = "${config.profile.path}/git-worktree-bootstrap.json"
-    if repo_missing(file) { return }
-    let key = std.enc.base64_str(std.crypto.sha256(real), .UrlNoPad)
-    let doc = std.json.Value.parse(repo_text(file) ?? fail lost) ?? fail lost
-    let .Object { keys, values } = doc.get("records") ?? .Null else { fail lost }
-    let records = std.json.object()
-    let found = false
-    for i in 0..keys.len() {
-        if keys[i] == key { found = true } else { records.push(keys[i], values[i]) }
-    }
-    if !found { return }
-    let next = std.json.object()
-    next.push("version", std.json.Value.from_u64(1))
-    next.push("records", records.finish())
-    std.sys.Fs.write_atomic(file, next.finish().encode()) ?? fail lost
+    if !repo_missing(file) && !octree.store_put(file, std.enc.base64_str(std.crypto.sha256(real), .UrlNoPad), .None, 0) { fail lost }
 }
 
 // OpenCode lets go of the folder. True when it did; one that does not answer
@@ -863,7 +850,7 @@ priv fn tree_saved_status(config: Access, directory: str, pages: std.sync.Shared
     }
     if !busy { if tree_repaired(config, pages, real, saved) is .Some(ready) { return json(200, ready.encode()) } }
     if saved.is_object() && !(status == "failed" && !busy && !tree_there(directory)) { return json(200, saved.encode()) }
-    json(200, "{\"status\":\"ready\",\"phase\":\"setup-ready\",\"updatedAt\":${tree_network_now()},\"error\":null}")
+    json(200, "{\"status\":\"ready\",\"phase\":\"setup-ready\",\"error\":null,\"updatedAt\":${tree_network_now()}}")
 }
 
 // A checkout still being set up holds this lock until its files are there.

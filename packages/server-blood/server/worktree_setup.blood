@@ -17,7 +17,7 @@ priv struct TreeJob {
     filled: bool = false
 }
 
-priv const TREE_LANES: u64 = 4
+priv const TREE_LANES: u64 = 16
 
 // Git without the network and without anything the repository would run.
 priv const TREE_PLAIN_ENV: [str; 5] = ["GIT_ALLOW_PROTOCOL=", "GIT_LFS_SKIP_SMUDGE=1", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "SSH_ASKPASS_REQUIRE=never"]

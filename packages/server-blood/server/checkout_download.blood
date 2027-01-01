@@ -44,7 +44,7 @@ priv fn checkout_grant(config: Access, root: str, kind: str, url: str) -> Option
     let row = (store.get("repositories") ?? return .None).get(id) ?? return .None
     if !stored_git_record(id,row) { return .None }
     let binding = row.get("binding") ?? return .None
-    let context = sb_context(id,repo_text("$common/config")?)?
+    let context = sb_context(id,repo_file("$common/config")?)?
     if field_text(binding,"state") != "bound" || field_text(binding,"configRevision") != field_text(context,"configRevision") { return .None }
     let entries = binding.get("auxiliary") ?? return .None
     for i in 0..entries.len() {

@@ -200,10 +200,10 @@ priv fn fetch_policy(config: Access, checkout: ocrepo.Checkout, profile: str, re
     let info = std.os.lstat(dir) ?? return .None
     let ino = std.sys.stat_ino(info)
     let repository = contributor_repository(dir,profile,false) ?? return .None
-    let raw = repo_text("$dir/config") ?? return .None
+    let raw = repo_file("$dir/config") ?? return .None
     let endpoints = transport_urls(sb_uninstall(raw)?)?
     let urls = transport_displays(endpoints)?
-    let head = (repo_text("$dir/HEAD") ?? return .None).trim()
+    let head = (repo_file("$dir/HEAD") ?? return .None).trim()
     if !head.starts_with("ref: refs/heads/") || head.len() <= 16 { return .None }
     let target = fetch_target(urls,repository,head[16..],remote) ?? return .None
     let worktree = "worktree_${fetch_digest("${target.repository}\0$dir\0${std.sys.stat_dev(info)}\0$ino")}"
@@ -217,30 +217,6 @@ priv fn fetch_policy(config: Access, checkout: ocrepo.Checkout, profile: str, re
     if !repo_missing("$grants.lock") || !repo_missing("$forks.lock") { return .None }
     if git_grant_pin(config) != config.git_live.pin { return .None }
     .Some(policy)
-}
-
-priv fn fetch_binding(config: Access, checkout: ocrepo.Checkout, profile: str, remote: str)
-    -> Option<GitNetBinding> needs { std.sys.Fs, std.os.Libc, FetchNative } {
-    let policy = fetch_policy(config,checkout,profile,remote) ?? return .None
-    if policy.metadata_only || policy.contributor.provenance != .Some(0) { return .None }
-    if git_ssh_endpoint(policy.endpoint) && !policy.credential_id.starts_with("ocgit:v1:ssh:") { return .None }
-    let runtime_target = policy.target.clone()
-    runtime_target.runtime = tree_runtime_id(config)
-    let authority = ocgitnet.Authority { checkout: checkout.clone(), target: runtime_target, endpoint: policy.endpoint.clone(),
-        transport_revision: policy.pin.clone(), credential_id: policy.credential_id.clone(), source_oid: "", expected_oid: "",
-        review_remote: policy.review_remote }
-    // Keep recovery and observation scoped to the same repository on restart.
-    let name = "git-network-${authority.target.repository}"
-    let journal = "$profile/$name"
-    if repo_missing(journal) {
-        let parent = std.os.DirFd.open_dir(profile) ?? return .None
-        defer parent.close_quiet()
-        if !valid_profile_dir(config, parent) { return .None }
-        parent.mkdir_at_bytes(std.bytes.of_str(name), 0o700) ?? return .None
-        parent.sync() ?? return .None
-    }
-    if private_directory(journal).path.is_empty() { return .None }
-    .Some(GitNetBinding { authority, journal })
 }
 
 // Resolved only for a live operation. Neither the plan nor the journal holds
@@ -278,18 +254,6 @@ priv fn git_https_auth(config: Access, endpoint: str, reference: str) -> Option<
     .Some(GitTransportAuth { endpoint: endpoint.clone(), user, secret })
 }
 
-priv fn git_transport_auth(config: Access, a: ocgitnet.Authority) -> Option<GitTransportAuth>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
-    if a.target.mode != "managed" {
-        if !a.credential_id.is_empty() || !fetch_endpoint(a.endpoint) { return .None }
-        return .Some(GitTransportAuth {})
-    }
-    if git_ssh_endpoint(a.endpoint) && a.credential_id.starts_with("ocgit:v1:ssh:") {
-        return .Some(GitTransportAuth { endpoint: a.endpoint.clone(), user: a.credential_id.clone() })
-    }
-    git_https_auth(config,a.endpoint,a.credential_id)
-}
-
 priv fn net_bound_config(config: Access, root: str) -> Access
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
     if root.is_empty() { return config.clone() }
@@ -298,173 +262,4 @@ priv fn net_bound_config(config: Access, root: str) -> Access
     scope.git_writes = true
     scope.git_origin = repo_bind(root)
     scope
-}
-
-priv layer RepositoryNet(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap):
-    GitNetHost needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative, std.sys.Process, http.Client } {
-    fn contributor(checkout: ocrepo.Checkout, profile: str) -> Option<ocgitnet.Context> {
-        contributor_context(net_bound_config(config,checkout.root),checkout,profile)
-    }
-    fn resolve(checkout: ocrepo.Checkout, profile: str, remote: str) -> Option<GitNetBinding> {
-        fetch_binding(net_bound_config(config,checkout.root), checkout, profile, remote)
-    }
-    fn project(base: GitNetBinding, operation: str, scope: str, source: str, destination: str, upstream: bool) -> Option<GitNetBinding> {
-        // A saved endpoint isn't consent for this launch. Recheck when
-        // planning and before execution without hiding journal reads.
-        let current = net_bound_config(config,base.authority.checkout.root)
-        if !git_network_granted(current,base.authority) { return .None }
-        if operation == "checkout-hydration" { return checkout_project(base) }
-        let b = action_binding(base,operation,scope,source,destination,upstream) ?? return .None
-        if upstream {
-            let st = std.os.lstat("${b.authority.checkout.common_dir}/config") ?? return .None
-            if (std.sys.stat_mode(st) & 0o200) == 0 { return .None }
-            let raw = repo_text("${b.authority.checkout.common_dir}/config") ?? return .None
-            if tracking_config(raw,b.authority.target).is_none() { return .None }
-        }
-        .Some(b)
-    }
-    fn hydrate(binding: GitNetBinding) -> Vec<ocgitnet.Hydrated> {
-        let a = binding.authority
-        let current = net_bound_config(config,a.checkout.root)
-        if !repo_live(current,meta,pages) || !ocrepo.current(a.checkout) {
-            return [ocgitnet.Hydrated { kind: "lfs", path: ".", code: "INVALID_REQUEST" }]
-        }
-        let pin = if a.target.operation == "checkout-hydration" { a.expected_oid.clone() } else { "" }
-        provide { std.sys.Env.Fixed(env.clone()) } {
-            checkout_hydrate(current,a.checkout.root,a.target.remote,a.endpoint,pin,a.target.requirements,binding.operation_id)
-        }
-    }
-    fn temporary(binding: GitNetBinding) -> Option<str> {
-        provide { std.mem.Arena } {
-            let id = std.ffi.CStr.from_str(binding.operation_id) ?? return .None
-            let data = std.bytes.Bytes.zeroed(40)
-            if FetchNative.fetched(id,mut data.slice_mut(0,40)) != 1 { return .None }
-            return try data.to_str()
-        }
-    }
-    fn local(binding: GitNetBinding, args: Vec<str>) -> Option<str> {
-        let a = binding.authority
-        let current = net_bound_config(config,a.checkout.root)
-        if args == ["integrated-tip"] {
-            provide { std.mem.Arena } {
-                let id = std.ffi.CStr.from_str(binding.operation_id) ?? return .None
-                let pair = std.bytes.Bytes.zeroed(80)
-                if FetchNative.fetched(id,mut pair.slice_mut(0,80)) != 1 { return .None }
-                let tips = pair.to_str() ?? return .None
-                return .Some(tips[40..].clone())
-            }
-        }
-        if meta.route_id == 391 && args == ["remote","remove","--",a.target.remote.clone()] &&
-            a.target.remote != "origin" && a.target.mode == "system" && a.provenance == 0 &&
-            a.credential_id.is_empty() && binding.operation_id.is_empty() {
-            provide { std.mem.Arena } {
-                let root = std.ffi.CStr.from_str(a.checkout.root) ?? return .None
-                let remote = std.ffi.CStr.from_str(a.target.remote) ?? return .None
-                FetchNative.prune(root,remote)
-                let handle = git_wait().to_u64()
-                if handle == 0 { return .None }
-                let live = fetch_binding(current,a.checkout,current.profile.path,a.target.remote)
-                let allow: i32 = 0
-                if live is .Some(found) {
-                    if found.authority == a && found.journal == binding.journal &&
-                        repo_live(current,meta,pages) && repo_bind(current.root) == current.git_origin { allow = 1 }
-                }
-                FetchNative.prune_finish(handle,allow)
-                if git_wait() == 0 { return .Some("") }
-            }
-            return .None
-        }
-        if args.len() == 5 && args[0] == "update-ref" && args[1] == "--no-deref" && args[2] == "-d" &&
-            args[3] == "refs/openchamber/network/${binding.operation_id}" &&
-            action_apply(binding,"cleanup",args[4]) is .Applied { return .Some("") }
-        if args.len() == 1 && args[0] == "remote" { return .Some(binding.authority.target.remote.clone()) }
-        if args.len() == 1 && args[0] == "tracking-tip" {
-            provide { std.mem.Arena } {
-                let root = std.ffi.CStr.from_str(current.root) ?? return .None
-                let dst = std.ffi.CStr.from_str(binding.authority.target.destination) ?? return .None
-                let data = std.bytes.Bytes.zeroed(40)
-                let rc = FetchNative.tip(root,dst,mut data.slice_mut(0,40))
-                if rc == 0 { return .Some("") }
-                if rc == 1 { return try data.to_str() }
-            }
-        }
-        .None
-    }
-    fn integrate(binding: GitNetBinding, args: Vec<str>) -> ocgitnet.Outcome {
-        if args.len() == 4 && args[0] == "update-ref" && args[1] == "--no-deref" {
-            if args[2] == "-d" { return action_apply(binding,args[3],"") }
-            return action_apply(binding,args[2],args[3])
-        }
-        if args.len() == 7 && args[0] == "rebase" && args[4] == "--onto" {
-            return action_apply(binding,"rebase",args[5])
-        }
-        .Partial
-    }
-    fn transfer(binding: GitNetBinding, args: Vec<str>) -> ocgitnet.Outcome {
-        let current = net_bound_config(config,binding.authority.checkout.root)
-        provide { std.sys.Env.Fixed(env.clone()) } {
-            git_transport_run(current,meta,pages,binding,args)
-        }
-    }
-    fn interrupt(profile: str, id: str) {
-        checkout_interrupt(profile,id)
-        provide { std.mem.Arena } {
-            let key = std.ffi.CStr.from_str(id) ?? return
-            let _ = FetchNative.stop(key)
-        }
-    }
-}
-
-priv fn git_transport_current(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    binding: GitNetBinding, auth: GitTransportAuth) -> bool
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
-    let a = binding.authority
-    let t = a.target
-    if git_transport_auth(config,a) != .Some(auth.clone()) { return false }
-    let base = fetch_binding(config,a.checkout,config.profile.path,t.remote) ?? return false
-    let live = action_binding(base,t.operation,t.scope,t.source,t.destination,t.upstream) ?? return false
-    call_live(pages,meta) && repo_bind(config.root) == config.git_origin &&
-        live.authority == a && live.journal == binding.journal
-}
-
-priv fn git_transport_run(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    binding: GitNetBinding, args: Vec<str>) -> ocgitnet.Outcome
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
-    let a = binding.authority
-    if !git_network_granted(config,a) { return .Failed }
-    let t = a.target
-    if t.upstream && !repo_missing("${a.checkout.common_dir}/config.lock") { return .Failed }
-    let auth = git_transport_auth(config,a) ?? return .Failed
-    if t.operation == "push" {
-        let publication = lfs_publish(config,binding)
-        if !(publication is .Applied) { return publication }
-        if !git_transport_current(config,meta,pages,binding,auth) { return .Failed }
-    }
-    if t.operation != "fetch" || t.scope == "remote" {
-        return action_transfer(binding,args,auth) { git_transport_current(config,meta,pages,binding,auth) }
-    }
-    if t.scope != "ref" || args.is_empty() || args[args.len()-1] != "+${t.source}:${t.destination}" { return .Failed }
-    provide { std.mem.Arena } {
-        let root = std.ffi.CStr.from_str(config.root) ?? return .Failed
-        let url = std.ffi.CStr.from_str(a.endpoint) ?? return .Failed
-        let src = std.ffi.CStr.from_str(t.source) ?? return .Failed
-        let dst = std.ffi.CStr.from_str(t.destination) ?? return .Failed
-        let id = std.ffi.CStr.from_str(binding.operation_id) ?? return .Failed
-        let approved = std.ffi.CStr.from_str(auth.endpoint) ?? return .Failed
-        let user = std.ffi.CStr.from_str(auth.user) ?? return .Failed
-        let secret = std.ffi.CStr.from_str(auth.secret) ?? return .Failed
-        FetchNative.download(root,url,src,dst,id,approved,user,secret)
-        let rc = git_wait()
-        if rc == -2 { return .Cancelled }
-        if rc != 0 { return .Failed }
-        let bytes = std.bytes.Bytes.zeroed(80)
-        FetchNative.tips(mut bytes.slice_mut(0,80))
-        let allow = git_transport_current(config,meta,pages,binding,auth)
-        let pair = if allow { bytes.to_str() ?? "" } else { "" }
-        let oids = std.ffi.CStr.from_str(pair) ?? return .Failed
-        let result = FetchNative.finish(root,dst,id,oids)
-        if result == -2 { return .Cancelled }
-        if result != 0 { return .Failed }
-        return .Applied
-    }
 }

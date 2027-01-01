@@ -1,5 +1,6 @@
 // Runs scene files against two servers of a stand (see README / git-parity-notes/SPEC.md).
 //   bun scenes/run.ts <state.json[,state2.json...]> <old,target> <out.json> [--only regexp] [--derived] [--walk N --seed S]
+import { randomNames } from './random-names.ts';
 import { spawn } from 'bun';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -586,7 +587,7 @@ const calmIso = (token: string) => {
 // Listed once here; every occurrence is mapped to <id N> per scene and per server in first-seen order, so
 // repeated use of one id still matches and a changed id still differs. Loopback ports are folded to <port>.
 const OPAQUE_ID_FIELDS = new Set([
-  'repositoryId', 'fingerprint', 'configRevision', 'endpointFingerprint', 'targetFingerprints',
+  'repositoryId', 'worktreeId', 'fingerprint', 'configRevision', 'endpointFingerprint', 'targetFingerprints',
   'expectedFingerprint', 'credentialId', 'candidateId', 'ino',
 ]);
 type SceneIds = Map<string, string> & { secret?: string };
@@ -619,6 +620,7 @@ const normalizeStringExtra = (text: string, ids?: SceneIds, field?: string): str
   value = value.replace(/ocgit:v2:https:[A-Za-z0-9:_-]+|identity-\d{13}-[a-z0-9]+/g, (token) => (ids ? opaqueLabel(ids, token) : '<login>'));
   value = value.replace(repoTokenPattern, (token) => (ids ? opaqueLabel(ids, token) : '<repo>'));
   value = value.replace(uuidPattern, (token) => (ids ? opaqueLabel(ids, token) : '<uuid>'));
+  value = value.replace(randomNames, '<random-name>');
   value = value.replace(integrateTempPattern, 'oc-integrate-<tmp>');
   value = value.replace(embeddedIsoPattern, calmIso);
   value = value.replace(/<br> &nbsp; &nbsp;at [^<]*(?=<br>|<\/pre>)/g, '');
@@ -744,6 +746,18 @@ const buildRequest = (server: Server, tokens: Tokens, step: Step): BuiltRequest 
   const description = `${method} ${pathname}${who === 'owner' ? '' : ` as ${who}`}${body !== undefined ? ` ${body.length > 240 ? `${body.slice(0, 240)}…` : body}` : ''}`;
   return { method, target: pathname, headers, body, description };
 };
+// Generated scenes do not know that a worktree is finished in the background after the answer.
+const settled = async (server: Server, built: { method: string; target: string }, reply: SideReply): Promise<void> => {
+  const folder = reply.raw && typeof reply.raw === 'object' && !Array.isArray(reply.raw) ? reply.raw.path : undefined;
+  if (built.method !== 'POST' || reply.status !== 200 || typeof folder !== 'string' || !/^\/api\/git\/worktrees(\?|$)/.test(built.target)) return;
+  for (let i = 0; i < 100; i += 1) {
+    const answer = await fetch(`${server.url}/api/git/worktrees/bootstrap-status?directory=${encodeURIComponent(folder)}`, { headers: { cookie: server.cookie } }).then((item) => item.json() as Promise<{ status?: string }>, () => null);
+    if (answer?.status !== 'pending') break;
+    await sleep(50);
+  }
+  await sleep(150);
+};
+
 const sendRequest = async (server: Server, built: BuiltRequest, ids?: SceneIds): Promise<SideReply> => {
   try {
     const response = await fetch(server.url + built.target, {
@@ -1091,6 +1105,7 @@ async function collectStep(stand: Stand, scene: Scene, step: Step, sideOldVars: 
       if (oldReply.status < 400) answeredOld = true;
     }
     statusOnly = oldReply.status !== nowReply.status;
+    if (derived || walkCount > 0) await Promise.all([settled(stand.old, builtOld, oldReply), settled(stand.target, builtNow, nowReply)]);
   }
   // Coverage uses the request sent to the old server.
   if (builtOld.method !== 'SH') {

@@ -300,11 +300,6 @@ priv fn integrate(ctx: Context, op: Operation, body: std.json.Value, run: (Comma
         }
         if op is .Conflicts { return ok("[${describe(entry,co,"",run)?}]") }
         if op is .Run {
-            let input = field(body,"plan")
-            if integrate_text(input.get("sourceBranch") ?? .Null).trim() != entry.state.sourceBranch ||
-                integrate_text(input.get("targetBranch") ?? .Null).trim() != entry.state.targetBranch {
-                return ok(r#"{"kind":"busy"}"#)
-            }
             return ok(describe(entry,co,"alreadyOpen",run)?)
         }
         if std.json.encode(field(request,"revision")) != "${entry.state.revision}" { return ok(describe(entry,co,"changed",run)?) }
