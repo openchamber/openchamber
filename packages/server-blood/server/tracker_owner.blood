@@ -32,63 +32,68 @@ priv fn linear_tunnel(p: Pages) -> Option<oclinear.Tunnel> {
     .Some(oclinear.Tunnel { url: owner.url.clone(), provider: owner.provider.clone(), mode: owner.mode.clone() })
 }
 
-priv fn linear_post(request: oclinear.Request) -> oclinear.Response needs { http.Client } {
-    let failed = oclinear.Response { status: 0 }
-    if !request.url.starts_with("https://") { return failed }
-    let req = http.ClientRequest.post(request.url).with_bytes_body(std.bytes.of_str(request.body))
-    req = req.with_header("Accept","application/json") ?? return failed
-    req = req.with_header("Content-Type",request.content_type) ?? return failed
+// Linear hears the same request the other services do. Status 0: it did not answer.
+priv fn linear_send(config: Access, request: oclinear.Request) -> oclinear.Response needs { FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let headers: Vec<(str, str)> = [("content-type",request.content_type.clone())]
+    // Revoking is the one request without `accept`.
+    if !request.url.ends_with("/oauth/revoke") { headers.push(("accept","application/json")) }
     if request.authorization != "" {
-        if request.url != "https://api.linear.app/graphql" { return failed }
-        req = req.with_header("Authorization",request.authorization) ?? return failed
-        req = req.with_header("public-file-urls-expire-in",request.public_file_urls_expire_in) ?? return failed
+        headers.push(("authorization",request.authorization.clone()))
+        headers.push(("public-file-urls-expire-in",request.public_file_urls_expire_in.clone()))
     }
-    let response = http.Client.execute(req.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout {
-        total_ms: 15000, connect_ms: 4000, headers_ms: 9000
-    })) ?? return failed
-    oclinear.Response { status: response.status.to_u64(), body: std.text.from_utf8_slice(response.body) ?? "" }
+    let heard = forge_send(config,[ocforge.Ask { url: request.url.clone(), method: "POST", headers, body: .Some(ext_bytes(request.body)) }],0)
+    oclinear.Response { status: heard[0].status.to_u64(), body: heard[0].text() }
 }
 
-// The server's proxy client permits private plaintext addresses. Scope DNS,
-// public-address enforcement and single-hop TLS just to the provider.
-priv fn linear_send(request: oclinear.Request) -> oclinear.Response needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, std.sys.Clock } {
-    provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
-        linear_post(request)
+// The folder stays locked for the write only, never while Linear answers.
+priv fn linear_locked(dir: std.os.DirFd, act: () -> bool) -> bool needs { std.os.Libc, std.sys.Clock } {
+    for _ in 0..1000 {
+        let guard = ocdirlock.lock_target(dir) ?? return false
+        if (try std.os.flock(guard, .ExclusiveNonBlocking)).is_ok() {
+            defer ocdirlock.release(move guard)
+            return act()
+        }
+        ocdirlock.release(move guard)
+        std.sys.Clock.sleep(NATIVE_WAIT)
     }
+    false
 }
 
-priv fn linear_write(dir: std.os.DirFd, config: Access, snapshot: LinearSnapshot, cmd: oclinear.Write) -> bool
-    needs { std.sys.Fs, std.os.Libc } {
+priv fn linear_write(dir: std.os.DirFd, config: Access, cmd: oclinear.Write) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) || !writer_dir(config,dir) { return false }
-    match cmd {
-        .Auth(doc) => checkpoint(dir,config,"linear-auth.json",snapshot.auth,doc),
-        .RemoveAuth => {
-            if result_raw(dir,"linear-auth.json") != .Some(snapshot.auth.clone()) { return false }
-            if snapshot.auth != "" {
-                dir.unlink_at("linear-auth.json",0) ?? return false
-                dir.sync() ?? return false
-            }
-            result_raw(dir,"linear-auth.json") == .Some("")
-        },
-        .SessionComments(_) => checkpoint(dir,config,"settings.json",snapshot.settings,snapshot.state.settings.encode()),
-        .Mapping(doc) => checkpoint(dir,config,"linear-mapping.json",snapshot.maps,doc),
-        .SessionStatus(doc) => {
-            // A prior attempt may have renamed the file but failed to sync
-            // its directory. Retry that sync without replacing newer data.
-            if result_raw(dir,"linear-session-status.json") == .Some(doc.clone()) {
-                dir.sync() ?? return false
-                return valid_profile(config) && result_raw(dir,"linear-session-status.json") == .Some(doc.clone())
-            }
-            checkpoint(dir,config,"linear-session-status.json",snapshot.records,doc)
-        },
+    let (name,next) = match cmd {
+        .Auth(doc) => ("linear-auth.json",doc.clone()),
+        .RemoveAuth => ("linear-auth.json",""),
+        .Mapping(doc) => ("linear-mapping.json",doc.clone()),
+        .SessionStatus(doc) => ("linear-session-status.json",doc.clone()),
+        .SessionComments(on) => ("settings.json",if on { "true" } else { "false" }),
+    }
+    linear_locked(dir) { =>
+        let was = result_raw(dir,name) ?? return false
+        if next == "" {
+            if was != "" { dir.unlink_at(name,0) ?? return false }
+            dir.sync() ?? return false
+            return true
+        }
+        let doc = std.json.Value.parse(next) ?? return false
+        if name == "settings.json" {
+            let held = std.json.Value.parse(if was == "" { "{}" } else { was.clone() }) ?? return false
+            if !held.is_object() { return false }
+            doc = ocforge.with(held,"linearSessionComments",doc)
+        }
+        // A prior attempt may have renamed the file but failed to sync its directory.
+        let text = ocforge.pretty(doc)
+        if was == text { dir.sync() ?? return false }
+        checkpoint(dir,config,name,was,text)
     }
 }
 
 priv fn linear_commit(mut owner: TrackerOwner, dir: std.os.DirFd, config: Access, move snapshot: LinearSnapshot,
-    send: oclinear.Request -> oclinear.Response) -> bool needs { std.sys.Fs, std.os.Libc } {
+    send: oclinear.Request -> oclinear.Response) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let state = std.mem.replace(mut snapshot.state,oclinear.State {})
     snapshot.state.settings = state.settings.clone()
-    let saved = oclinear.flush(mut state,{ cmd => linear_write(dir,config,snapshot,cmd) },send)
+    let saved = oclinear.flush(mut state,{ cmd => linear_write(dir,config,cmd) },send)
     if !saved && state.records_changed {
         // A successful remote post must not be repeated on a local failure.
         // Keep OAuth claims and missing-card cache with this state until
@@ -156,11 +161,6 @@ priv fn linear_deliver(mut owner: TrackerOwner, config: Access, linear_config: s
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
     defer dir.close_quiet()
     if !writer_dir(config,dir) { return true }
-    // Share the profile lock with settings writes and interactive tracker
-    // requests through the final receipt commit. Never wait on the feed.
-    let guard = ocdirlock.lock_target(dir) ?? return false
-    defer ocdirlock.release(move guard)
-    std.os.flock(guard, .ExclusiveNonBlocking) ?? return false
     if std.mem.take(mut owner.unsaved) is .Some(previous) {
         if !linear_commit(mut owner,dir,config,move previous,send) { return false }
     }
@@ -181,56 +181,59 @@ priv fn linear_deliver(mut owner: TrackerOwner, config: Access, linear_config: s
     owner.unsaved.is_none()
 }
 
-priv fn tracker_request(mut owner: TrackerOwner, req: http.Request, config: Access, linear_config: str, tunnel: Option<oclinear.Tunnel>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
-    if owner.registry.is_none() {
-        let .Ok(registry) = octrackers.Registry.new([octrackers.linear()], ["github","gitlab","gitea","forgejo"]) else { return problem(500,"Invalid registry") }
-        owner.registry = .Some(registry)
-    }
-    let .Some(registry) = owner.registry.clone() else { return problem(500,"Missing registry") }
-    let starts = req.route_id == 1217 || (std.text.from_utf8_slice(req.path()) ?? "") == "/api/tracker/linear/auth/start"
-    linear_session(mut owner,config,linear_config,tunnel,starts) { mut state =>
-        linear_http(req,mut state,{ request => linear_send(request) }) ?? tracker_http(req,false,registry,mut state,{ request => linear_send(request) },
-            { _ => .Failure("Unavailable") }) ?? problem(404,"Not found")
+// The saved Linear state. A file that cannot be read counts as empty, except the two whose routes say so.
+priv fn linear_state(config: Access, linear_config: str, tunnel: Option<oclinear.Tunnel>) -> LinearSnapshot needs { std.sys.Fs, std.sys.Clock } {
+    let read = [(try std.sys.Fs.read_text("${config.profile.path}/$name")).ok() ?? "" for name in ["settings.json","linear-auth.json","linear-mapping.json","linear-session-status.json"]]
+    let raw = read[0].clone()
+    if raw.starts_with("\u{feff}") { raw = raw[3..raw.len()].clone() }
+    let state = oclinear.restore(read[1],read[2],read[3],raw,linear_config)
+    if !state.settings.is_object() { state.settings = ocforge.obj([]) }
+    state.tunnel = tunnel.clone()
+    state.now_ms = machine_time()
+    LinearSnapshot { auth: read[1].clone(), settings: raw, maps: read[2].clone(), records: read[3].clone(), state: move state }
+}
+
+priv fn linear_busy() -> http.Response { problem(503,"Server stopping") }
+
+// Waits for the requests that change the account, in no certain order.
+priv fn linear_take(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<TrackerOwner> needs { std.sys.Clock } {
+    loop {
+        let (slot,closed) = pages.with_mutex { mut p => (std.mem.take(mut p.tracker),p.admission.closed) }
+        if slot is .Some(owner) { return .Some(owner.clone()) }
+        if closed { return .None }
+        std.sys.Clock.sleep(NATIVE_WAIT)
     }
 }
 
-// Runs one action on the saved Linear state and saves what it changed.
-priv fn linear_session(mut owner: TrackerOwner, config: Access, linear_config: str, tunnel: Option<oclinear.Tunnel>, starts: bool,
+// Runs one action on the saved Linear state and saves what it changed. Reads with a good token run beside each other.
+priv fn linear_session(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, linear_config: str, reads: bool,
     act: (mut oclinear.State) -> http.Response) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
-    if !valid_profile(config) { return problem(503,"Profile unavailable") }
-    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Profile unavailable")
-    defer dir.close_quiet()
-    if !writer_dir(config,dir) { return problem(503,"Profile changed") }
-    let guard = ocdirlock.lock_target(dir) ?? return problem(503,"Profile unavailable")
-    defer ocdirlock.release(move guard)
-    std.os.flock(guard, .ExclusiveNonBlocking) ?? return problem(503,"Profile busy")
-    if std.mem.take(mut owner.unsaved) is .Some(previous) {
-        if !linear_commit(mut owner,dir,config,move previous,{ request => linear_send(request) }) { return problem(503,"Linear comment receipt unavailable") }
-    }
-    let raw = result_raw(dir,"settings.json") ?? return problem(503,"Settings unavailable")
-    let auth = result_raw(dir,"linear-auth.json") ?? return problem(503,"Linear accounts unavailable")
-    let maps = result_raw(dir,"linear-mapping.json") ?? return problem(503,"Mapping unavailable")
-    let records = result_raw(dir,"linear-session-status.json") ?? return problem(503,"Status unavailable")
-    let state = oclinear.restore(auth,maps,records,raw,linear_config)
-    state.tunnel = tunnel.clone()
-    if !state.settings.is_object() { return problem(503,"Invalid settings") }
-    if auth != "" {
-        let doc = std.json.Value.parse(auth) ?? return problem(503,"Invalid Linear accounts")
-        if !doc.is_object() || !answer_unique(doc) ||
-            (!(doc.get("workspaces") ?? .Null).is_array() && state.accounts.is_empty()) {
-            return problem(503,"Invalid Linear accounts")
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let tunnel = pages.with_mutex { mut p => linear_tunnel(p) }
+    if reads {
+        let held = linear_state(config,linear_config,tunnel)
+        if oclinear.settled(held.state) {
+            let id = held.state.active.clone()
+            let reply = act(mut held.state)
+            if held.state.auth_changed {
+                let _ = linear_session(pages,config,linear_config,false) { mut state => oclinear.refused(mut state,id); json(200,"{}") }
+            }
+            return move reply
         }
     }
-    state.now_ms = (std.sys.Clock.wall().ns / 1000000).to_u64()
-    if starts {
-        state.entropy = std.sys.Random.bytes(96) ?? return problem(503,"Entropy unavailable")
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Profile unavailable")
+    defer dir.close_quiet()
+    let .Some(owner) = linear_take(pages) else { return linear_busy() }
+    defer { pages.with_mutex { mut p => p.tracker = .Some(owner.clone()) } }
+    if std.mem.take(mut owner.unsaved) is .Some(previous) {
+        let _ = linear_commit(mut owner,dir,config,move previous,{ request => linear_send(config,request) })
     }
-    state.pending = std.mem.replace(mut owner.pending,.Null)
-    state.missing = std.mem.replace(mut owner.missing,.Null)
-    let reply = act(mut state)
-    let snapshot = LinearSnapshot { auth, settings: raw, maps, records, state: move state }
-    if !linear_commit(mut owner,dir,config,move snapshot,{ request => linear_send(request) }) { return problem(503,"Linear profile changed") }
+    let snapshot = linear_state(config,linear_config,tunnel)
+    // A failed save inside leaves the sign-in codes here.
+    snapshot.state.entropy = std.sys.Random.bytes(96) ?? []
+    snapshot.state.pending = std.mem.replace(mut owner.pending,.Null)
+    snapshot.state.missing = std.mem.replace(mut owner.missing,.Null)
+    let reply = act(mut snapshot.state)
+    if !linear_commit(mut owner,dir,config,move snapshot,{ request => linear_send(config,request) }) { return problem(500,"Linear state could not be saved") }
     move reply
 }

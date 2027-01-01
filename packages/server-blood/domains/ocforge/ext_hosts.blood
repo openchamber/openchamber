@@ -1,0 +1,19 @@
+namespace ocforge
+
+// Git hosts that extensions bring, as the installed list has them now.
+pub fn ext_forge_rows() -> Vec<std.json.Value> needs { Host } {
+    let guests = Host.guests() catch { Fail { message, .. } => { Host.log("Failed to read the extensions that bring Git hosts: $message"); return [] } }
+    let rows: Vec<std.json.Value> = []
+    for guest in guests { if ext_forge_descriptor(guest) is .Some(row) { rows.push(row.clone()) } }
+    rows
+}
+// A request asks for the same description many times, so it stands for a moment.
+pub fn ext_forge_of(provider: str) -> std.json.Value needs { Host } {
+    let key = "ext-forge:$provider"
+    let held = std.json.Value.parse(Host.recall(key) ?? "") ?? std.json.Value.Null
+    if !held.is_null() && count(held, "at") + 500 > Host.now() { return g(held, "row") }
+    let found: std.json.Value = .Null
+    for row in ext_forge_rows() { if t(row, "id") == provider { found = row.clone() } }
+    Host.keep(key, .Some(dump(obj([("at", n(Host.now())), ("row", found.clone())]))))
+    found
+}

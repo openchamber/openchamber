@@ -23,6 +23,10 @@ pub struct Service {
     entries: Map<str,Entry> = Map.new(),
     clients: Map<str,Connection> = Map.new(),
     waits: Map<str,str> = Map.new(),
+    // Items the server follows itself, with no client watching.
+    held: Vec<str> = [],
+    // States read for them since the last look.
+    heard: Vec<Heard> = [],
     retries: Map<str,Retry> = Map.new(),
     turn: u64 = 0,
     persist: u64 = 0,
@@ -35,6 +39,7 @@ priv fn add(mut s: Service, move e: Entry) {
     s.entries.insert(e.item.key.clone(),move e)
 }
 
+pub struct Heard { pub item: std.json.Value, pub state: std.json.Value, pub asked: u64 }
 pub struct Event { pub connection: str, pub data: str }
 
 priv fn interval(e: Entry) -> u64 {
@@ -61,6 +66,7 @@ priv fn watched(s: Service, hidden: bool) -> Set<str> {
         if hidden || c.visible { for key in c.keys { let _ = keys.insert(key.clone()) } }
     }
     s.waits.for_each { _, key => let _ = keys.insert(key.clone()) }
+    for key in s.held { let _ = keys.insert(key.clone()) }
     move keys
 }
 
@@ -174,5 +180,46 @@ pub fn Service.snapshot(s: Service, now: u64) -> Option<str> {
 pub fn Service.saved(mut s: Service) { s.persist = 0 }
 
 // Something waits for its time, so the caller should look often.
-pub fn Service.waiting(s: Service) -> bool { s.persist != 0 || s.turn != 0 }
+pub fn Service.waiting(s: Service) -> bool { s.persist != 0 || s.turn != 0 || !s.held.is_empty() }
 pub fn Service.turn_finished(mut s: Service, now: u64) { if s.turn == 0 { s.turn = now + 3000 } }
+
+// The whole list the server follows. A new item is read at once.
+pub fn Service.hold(mut s: Service, items: Vec<std.json.Value>) {
+    let keys: Vec<str> = []
+    for raw in items {
+        let .Some(item) = parse(raw) else { continue }
+        let key = item.key.clone()
+        if !s.entries.contains(key) { add(mut s,Entry { item }) }
+        if !s.held.contains(key) { mark(mut s,key,false,0) }
+        keys.push(key)
+    }
+    s.held = move keys
+    trim(mut s)
+}
+pub fn Service.hear(mut s: Service) -> Vec<Heard> { std.mem.replace(mut s.heard,[]) }
+
+priv fn live(e: Entry) -> bool {
+    e.state.is_null() || text(e.state,"state") == "open" || (e.item.kind == "work-item" && interval(e) == 120000)
+}
+// Something at this provider changed: read again what is watched and can still change.
+pub fn Service.refresh_provider(mut s: Service, provider: str) {
+    for key in watched(s,false).items_view() {
+        let again = if s.entries.get_view(key) is .Some(e) { text(e.item.value,"provider") == provider && live(e) } else { false }
+        if again { mark(mut s,key,false,0) }
+    }
+}
+// One item, by number and project or by identifier. An empty project fits any.
+pub fn Service.refresh_item(mut s: Service, provider: str, about: std.json.Value) {
+    let id = upper(text(about,"identifier"))
+    let keys: Vec<str> = []
+    s.entries.for_each { key, e =>
+        let v = e.item.value
+        if text(v,"provider") != provider { return }
+        let fits = if e.item.kind == "work-item" { id != "" && text(v,"identifier") == id } else {
+            let (owner,repo) = (lower(text(about,"owner")),lower(text(about,"repo")))
+            number(v,"number") == number(about,"number") && (owner == "" || owner == lower(text(v,"owner"))) && (repo == "" || repo == lower(text(v,"repo")))
+        }
+        if fits { keys.push(key.clone()) }
+    }
+    for key in keys { mark(mut s,key,false,0) }
+}
