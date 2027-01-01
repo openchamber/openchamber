@@ -350,7 +350,7 @@ priv fn ext_update(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 priv fn ext_own_folder(path: str) -> bool needs { std.os.Libc } {
     if std.os.target() is .Windows { return true }
     let st = std.os.lstat(path) ?? return false
-    std.os.current_euid() == .Some(std.sys.stat_uid(st))
+    ocdirlock.mine(st)
 }
 
 priv fn ext_check_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value) -> http.Response

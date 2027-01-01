@@ -48,7 +48,7 @@ static int pinned(void) {
     uint64_t id;
     char dev[32], ino[32];
     if (getpid() != owner || !pin(channel,&id) || id != cookie ||
-        lstat(path,&s) || !S_ISREG(s.st_mode) || s.st_uid != geteuid()) return 0;
+        lstat(path,&s) || !S_ISREG(s.st_mode) || (geteuid() && s.st_uid != geteuid())) return 0;
     snprintf(dev,sizeof dev,"%llu",(unsigned long long)s.st_dev);
     snprintf(ino,sizeof ino,"%llu",(unsigned long long)s.st_ino);
     int moved = 1;

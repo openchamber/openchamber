@@ -158,7 +158,11 @@ pub fn windows_guarded(fd: std.os.BorrowedFd, leaf: bool) -> bool {
 // bits. There the owner, SYSTEM and Administrators may be the only accounts
 // with access to the open handle.
 pub fn exclusive_mode(fd: std.os.BorrowedFd, st: std.sys.CStat, mode: u16) -> bool {
-    if !(std.os.target() is .Windows) && (std.sys.stat_mode(st) & 0o7777) != mode { return false }
+    if !(std.os.target() is .Windows) {
+        // The files in a folder are checked one by one.
+        if std.sys.stat_meta(st).kind == .Dir { return true }
+        if (std.sys.stat_mode(st) & 0o7777) != mode { return false }
+    }
     owned(fd, st, 0o077)
 }
 

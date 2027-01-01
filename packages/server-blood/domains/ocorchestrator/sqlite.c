@@ -29,7 +29,7 @@ int ocorch_valid(void *p) { return p != &invalid; }
 int ocorch_present(const char *path) {
     struct stat s;
     if (lstat(path, &s)) return errno == ENOENT ? 0 : -1;
-    return S_ISREG(s.st_mode) && s.st_uid == geteuid() && s.st_nlink == 1 ? 1 : -1;
+    return S_ISREG(s.st_mode) && (!geteuid() || s.st_uid == geteuid()) && s.st_nlink == 1 ? 1 : -1;
 }
 
 static int ensure_parent(const char *path) {
