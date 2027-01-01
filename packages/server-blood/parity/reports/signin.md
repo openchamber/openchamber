@@ -5,7 +5,7 @@
 | `matrix.ts signin` | 5220 answers: each address for every role and every host, origin and forwarded header | 35 lines at 4 addresses, named below |
 | `matrix.ts signin-open`, no password | 2254 answers | only what the table names and what needs OpenCode |
 | `scenarios.ts` | 65 steps: sign in, pair, revoke, reset, limits | the two push files, an extra `etag` on `/api/fs/raw` |
-| `doors.ts`, tunnel and sockets | 806 steps | fields of sessions, settings and terminals, none of access |
+| `doors.ts`, tunnel and sockets | 806 steps | fields of sessions and settings, two `cache-control` headers, and one refusal: another machine that lists terminals without naming a folder gets 400 `no_transit`, the old server 200 (terminals) |
 | `doors.ts`, no password | 228 steps | only what needs OpenCode |
 
 Roles: nobody, the owner's session, a paired device, another machine, unknown, expired and revoked keys, a key together with a session. Old against old showed no difference in any run.
