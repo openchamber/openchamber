@@ -147,6 +147,19 @@ const signin: Chain = {
     }
     Object.assign(person, { avatarUrl: 'https://pictures.test/one.png' });
     await play.ask('back: refresh', play.a, 'POST', '/refresh');
+    // The host of the picture goes past the saved proxy, and nothing answers to its name outside of it.
+    await play.again(play.a, play.a.kind, { NO_PROXY: 'pictures.test' });
+    for (const [name, url] of [['past the proxy', 'https://pictures.test/page?past'], ['another host still through it', 'https://account.test/v1/picture']] as const) {
+      Object.assign(person, { avatarUrl: url });
+      const before = play.outside.connected.length;
+      await play.ask(`${name}: refresh`, play.a, 'POST', '/refresh');
+      play.note(`${name}: asked the proxy for`, [...new Set(play.outside.connected.slice(before))]);
+    }
+    await play.again(play.a);
+    Object.assign(person, { avatarUrl: 'https://pictures.test/one.png' });
+    await play.ask('back again: refresh', play.a, 'POST', '/refresh');
+    // What a start asks about by itself belongs to this scene.
+    await settle(3000);
     await play.ask('avatar of nobody', play.a, 'GET', '/accounts/acc_other/avatar');
     await play.ask('avatar of a bad name', play.a, 'GET', '/accounts/a.b/avatar');
     store(play, 'after', play.a);
@@ -310,7 +323,7 @@ const keys: Chain = {
     await play.ask('match of nothing', play.a, 'POST', `${ACCOUNT}/keys/enrolments/nothing/match`);
     await play.ask('match', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match`);
     await play.ask('match again', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match`);
-    for (let n = 0; n < 20 && !phone.state().enrolment?.match; n += 1) { await phone.runtime.refresh(); await Bun.sleep(200); }
+    for (let n = 0; n < 20 && !phone.state().enrolment?.match; n += 1) { await phone.runtime.refresh(); await Bun.sleep(500); }
     const choose = await play.until('choices', play.a, '/keys', (body) => mine(body)?.pendingEnrolments[0]?.match?.state === 'choose', 15);
     const choices = mine(choose.body)?.pendingEnrolments[0]?.match?.choices ?? [];
     play.note('three numbers, one of them on the phone', [choices.length, choices.includes(phone.state().enrolment?.match)]);
@@ -325,7 +338,7 @@ const keys: Chain = {
     const next = (await play.until('another request', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15)).body;
     const other = mine(next)?.pendingEnrolments[0]?.id;
     await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/match`);
-    for (let n = 0; n < 20 && !wrong.state().enrolment?.match; n += 1) { await wrong.runtime.refresh(); await Bun.sleep(200); }
+    for (let n = 0; n < 20 && !wrong.state().enrolment?.match; n += 1) { await wrong.runtime.refresh(); await Bun.sleep(500); }
     const offered = mine((await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments[0]?.match?.state === 'choose', 15)).body)?.pendingEnrolments[0]?.match?.choices ?? [];
     await play.ask('wrong number', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/match/confirm`, { body: { code: offered.find((item: string) => item !== wrong.state().enrolment?.match) ?? '000000' } });
     await wrong.runtime.refresh();
@@ -704,14 +717,49 @@ const machines: Chain = {
     const epoch = play.service.keysOf('acc_first').epoch;
     for (const [name, claims] of [['the page of the account', {}], ['a page of another account', { accountId: 'acc_second' }], ['an old page', { accessEpoch: epoch - 1 }], ['a removed browser', { browserDeviceId: 'device-invented-9999' }]] as const) {
       const cookie = play.session(play.a, { accountId: 'acc_first', accessEpoch: epoch, browserDeviceId: other?.deviceId ?? 'x', ...claims });
-      // Blood asks about an unknown browser while it says that it is still looking; the old server kept the page waiting.
-      for (let n = 0; n < 50 && (await play.send(play.a, 'GET', '/status', { who: 'none', headers: { cookie } })).status === 503; n += 1) await Bun.sleep(100);
       const granted = await play.ask(`grant for ${name}`, play.a, 'POST', `${ACCOUNT}/connect-grant`, { body, who: 'none', headers: { cookie } });
       if (!Object.keys(claims).length) play.note('what came with it', Object.keys(granted.body ?? {}).sort());
       if (!Object.keys(claims).length) for (const [what, target] of [['unknown computer', { ...body, instanceId: 'inst_9999' }], ['unknown device', { ...body, machineDeviceId: 'device-invented-9999' }]] as const) await play.ask(`grant to an ${what}`, play.a, 'POST', `${ACCOUNT}/connect-grant`, { body: target, who: 'none', headers: { cookie } });
     }
     for (const wrong of [{}, { instanceId: 'a b', machineDeviceId: 'x' }, { ...body, machineDeviceId: 'device-invented-9999' }, { ...body, instanceId: 'inst_9999' }]) await play.ask(`grant ${JSON.stringify(Object.keys(wrong))} ${(wrong as any).instanceId === body.instanceId}`, play.a, 'POST', `${ACCOUNT}/connect-grant`, { body: wrong });
     play.passed('grant', (item) => /grant/.test(item.path));
+  },
+  // Nobody hears "later": the request is kept until the service has said who the browser is.
+  'a page while its browser is asked about': async (play) => {
+    const other = (play.read(play.b, 'openchamber-account.json')?.accounts ?? [])[0]?.deviceId ?? 'x';
+    const epoch = play.service.keysOf('acc_first').epoch;
+    const page = async (name: string, device: string, least: number, most: number) => {
+      const headers = { cookie: play.session(play.a, { accountId: 'acc_first', accessEpoch: epoch, browserDeviceId: device }) };
+      const from = Date.now();
+      await Promise.all(([['session', 'GET', '/auth/session', undefined], ['settings', 'PUT', '/api/config/settings', { showReasoningTraces: true }], ['status', 'GET', '/status', undefined], ['key', 'POST', '/auth/url-token', {}]] as const).map(async ([what, method, target, body]) => {
+        const reply = await play.send(play.a, method, target, { who: 'none', headers, ...(body ? { body } : {}) });
+        const took = Date.now() - from;
+        return [`${name}: ${what}`, { status: reply.status, headers: reply.headers, ended: reply.body?.accountLogin?.ended ?? null, waited: took >= least && took <= most ? 'for the answer' : `${took} ms` }] as const;
+      })).then((list) => { for (const [step, value] of list) play.note(step, value); });
+    };
+    play.service.fail(/GET \/v1\/keys/, { status: 0, delay: 1500, times: 1 });
+    await page('an unknown browser, a slow service', 'device-invented-1111', 1000, 9000);
+    play.service.heal();
+    play.service.fail(/GET \/v1\/keys/, { status: 503, times: 99 });
+    await page('the service refuses', 'device-invented-2222', 0, 1500);
+    play.service.heal();
+    await Bun.sleep(500);
+    await page('the service is back', 'device-invented-2222', 0, 5000);
+    play.service.fail(/GET \/v1\/keys/, { status: 0, delay: 40_000, times: 99 });
+    const late = page('the service hangs', 'device-invented-3333', 19_000, 55_000);
+    await Bun.sleep(500);
+    const from = Date.now();
+    await play.ask('the owner meanwhile', play.a, 'GET', '/status');
+    play.note('the owner waited', Date.now() - from > 2000);
+    await late;
+    play.service.heal();
+    play.service.fail(/GET \/v1\/keys/, { status: 0, delay: 1500, times: 2 });
+    await play.again(play.a);
+    // A body that is still on its way while the answer is awaited, and far too much of it to keep.
+    const large = play.ask('a large body meanwhile', play.a, 'PUT', '/api/config/settings', { who: 'none', raw: JSON.stringify({ showReasoningTraces: true, notes: 'x'.repeat(700_000) }), headers: { cookie: play.session(play.a, { accountId: 'acc_first', accessEpoch: epoch, browserDeviceId: other }) } });
+    await page('a known browser after a restart', other, 0, 25_000);
+    await large;
+    play.service.heal();
   },
   'waking': async (play) => {
     const other = (play.read(play.b, 'openchamber-account.json')?.accounts ?? [])[0]?.machine?.instanceId ?? 'inst_0000';

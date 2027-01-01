@@ -30,12 +30,12 @@ priv fn read_journal(path: str) -> Option<Journal> needs { std.sys.Fs } {
     let v = std.json.Value.parse(read_text(path)?) ?? return .None
     let parked = field(v, "parked")
     if text(v, "root").is_empty() || text(v, "identity").is_empty() || !parked.is_array() || strings(parked).len() != parked.len() { return .None }
-    .Some(Journal { root: text(v, "root"), identity: text(v, "identity"), parked: strings(parked) })
+    .Some(Journal { root: ocdirlock.wire(text(v, "root")), identity: text(v, "identity"), parked: strings(parked) })
 }
 
 priv fn write_journal(path: str, j: Journal) -> bool needs { std.sys.Fs } {
     let out = std.json.object()
-    out.push("root", .Str(j.root.clone()))
+    out.push("root", .Str(native(j.root)))
     out.push("identity", .Str(j.identity.clone()))
     out.push("parked", string_list(j.parked))
     std.sys.Fs.remove("$path.tmp") ?? ()
@@ -59,7 +59,7 @@ priv fn settle_swap(copies: str, token: str, j: Journal) -> bool needs { std.sys
         let recreated: Vec<str> = []
         for i in 0..j.parked.len() {
             let held = "$copies/.parked-$token/$i"
-            let original = std.path.normalize(std.path.join(j.root, j.parked[i]))
+            let original = below(j.root, j.parked[i].replace(if std.os.target() is .Windows { "\\" } else { "/" }, "/"))
             if !inside(j.root, original) || (identity_of(held) ?? return false).is_empty() { continue }
             let below = false
             for parent in recreated { if inside(parent, original) { below = true } }
@@ -210,6 +210,21 @@ pub fn repair_pins(place: Place) -> Vec<str> needs { std.sys.Fs, std.sys.Random,
     out
 }
 
+// Windows refuses to rename a folder while OpenCode watches one inside it. Then the folders go one by one, and the
+// record says where each belongs.
+priv fn move_aside(from: str, to: str, holding: str, file: str, mut j: Journal) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.rename(from, to)).is_ok() { return true }
+    if !(std.os.target() is .Windows) { return false }
+    let folders: Vec<str> = []
+    for entry in std.sys.Fs.list(from) ?? return false { if entry.kind == .Dir { folders.push("$from/${entry.name}") } }
+    if folders.is_empty() { return false }
+    let first = j.parked.len()
+    for folder in folders { j.parked.push(native_windows(folder)[j.root.len() + 1..folder.len()].clone()) }
+    if !write_journal(file, j) || (try std.sys.Fs.make_dir_all(holding)).is_err() { return false }
+    for i in 0..folders.len() { if !move_aside(folders[i], "$holding/${first + i}", holding, file, mut j) { return false } }
+    (try std.sys.Fs.rename(from, to)).is_ok()
+}
+
 // Replaces a checkout by a staged one. False when the previous one stays.
 pub fn swap_checkout(place: Place, id: str, root: str, staged: str) -> bool needs { std.sys.Fs, std.sys.Random, Host } {
     let token = "$id-${random_hex(6)}"
@@ -219,7 +234,7 @@ pub fn swap_checkout(place: Place, id: str, root: str, staged: str) -> bool need
     let j = Journal { root: root.clone(), identity, parked: [] }
     let file = "$copies/.swap-$token.json"
     if !write_journal(file, j) { return false }
-    if (try std.sys.Fs.rename(root, "$copies/.old-$token")).is_err() || (try std.sys.Fs.rename(staged, root)).is_err() {
+    if !move_aside(root, "$copies/.old-$token", "$copies/.parked-$token", file, mut j) || (try std.sys.Fs.rename(staged, root)).is_err() {
         if !settle_swap(copies, token, j) { Host.warn("[guests] Could not restore the previous checkout for $id; the next catalog read retries") }
         return false
     }

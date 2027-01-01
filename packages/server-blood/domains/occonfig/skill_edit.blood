@@ -175,7 +175,8 @@ pub fn skill_file_denied(why: str) -> bool { why == DENIED || why.starts_with("E
 priv fn within_skill(dir: str, path: std.json.Value) -> str needs { std.sys.Fs } fails { Failure } {
     let root = node_real(dir)?
     let .Some(child) = path.as_str() else { fail Failure { message: "The skill file path must be a string" } }
-    let target = std.path.normalize(if child.starts_with("/") { child } else { "$root/$child" })
+    let child_path = wire_path(child)
+    let target = std.path.normalize(if rooted_path(child_path) { child_path } else { "$root/$child_path" })
     if target == root { return target }
     if !inside(target, root) || target[root.len() + 1..target.len()].starts_with("..") { fail Failure { message: DENIED } }
     target
@@ -301,7 +302,8 @@ pub fn update_skill(p: SkillPaths, name: str, updates: std.json.Value) -> Reply 
     ensure_dirs(p.files.config)?
     let asked = js_trim(text(updates, "targetPath"))
     if !asked.is_empty() {
-        asked = std.path.normalize(if asked.starts_with("/") { asked } else { "${p.cwd}/$asked" })
+        let target = wire_path(asked)
+        asked = std.path.normalize(if rooted_path(target) { target } else { "${p.cwd}/$target" })
         if !readable(asked) { asked = "" }
     }
     let path = if asked.is_empty() { skill_target(p, name) } else { asked }

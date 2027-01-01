@@ -472,13 +472,14 @@ priv fn space_archive_decode_directory_header(header: str, encoding: str) -> str
     decoded ?? header.clone()
 }
 
-priv fn space_archive_resolve_directory(directory: str) -> str needs { std.sys.Env } {
+priv fn space_archive_resolve_directory(directory: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.os.target() is .Windows { return ocdirlock.asked(directory) }
     if directory.starts_with("/") { return std.path.normalize(directory) }
     let base = std.sys.Env.var("PWD") ?? "/"
     std.path.normalize("$base/$directory")
 }
 
-priv fn space_archive_is_under(root: str, directory: str) -> bool needs { std.sys.Env } {
+priv fn space_archive_is_under(root: str, directory: str) -> bool needs { std.sys.Env, std.sys.Fs } {
     if directory.is_empty() { return false }
     let resolved = space_archive_resolve_directory(directory)
     if resolved == root { return true }

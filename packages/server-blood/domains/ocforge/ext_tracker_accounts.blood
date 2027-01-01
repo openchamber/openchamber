@@ -54,7 +54,7 @@ pub struct EtkPin {
 
 fn etk_internal(message: str) -> Fail { Fail { message: message.clone(), code: "", status: 0, kind: "internal" } }
 fn etk_route(status: u16, code: str, message: str) -> Fail { Fail { message: message.clone(), code: code.clone(), status, kind: "" } }
-fn etk_corrupt(name: str) -> Fail { etk_internal("Tracker accounts could not be read: $name") }
+fn etk_corrupt(name: str) -> Fail needs { Host } { etk_internal("Tracker accounts could not be read: ${Host.place(name)}") }
 
 fn etk_empty_store() -> std.json.Value { obj([("version", n(2)), ("trackers", obj([]))]) }
 pub fn etk_empty_tracker() -> std.json.Value { obj([("accounts", list([])), ("activeAccountId", .Null)]) }
@@ -70,7 +70,7 @@ pub fn etk_load(name: str) -> Option<str> needs { Host } fails { Fail } {
     }
 }
 
-fn etk_upgraded(legacy: std.json.Value, raw: str) -> Result<EtkStoreRead, Fail> {
+fn etk_upgraded(legacy: std.json.Value, raw: str) -> Result<EtkStoreRead, Fail> needs { Host } {
     let trackers_out: Vec<(str, std.json.Value)> = []
     let old_trackers = g(legacy, "trackers")
     for provider in names(old_trackers) {

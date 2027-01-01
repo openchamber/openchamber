@@ -5,6 +5,7 @@ import net from 'node:net';
 import type { Json } from '../model.ts';
 import { added } from './away.ts';
 import type { Scene } from './scenes.ts';
+import { PASSWORD } from '../fixtures.ts';
 import { freePort } from './world.ts';
 
 const PORT = 49642;
@@ -23,7 +24,12 @@ const socket = (host: string, origin: string, cookie: string) => new Promise<str
   const line = net.connect(PORT, '127.0.0.1', () => line.write(`GET /live HTTP/1.1\r\nHost: ${host}\r\nOrigin: ${origin}\r\nCookie: ${cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n`));
   let text = '';
   line.on('data', (part) => { text += String(part); if (text.includes('hello')) line.write('ping'); if (text.includes('pong')) line.destroy(); });
-  line.on('close', () => done(text.split('\r\n').filter((row) => !/^date:/i.test(row)).join('|')));
+  line.on('close', () => {
+    // Node and Go write the same headers in their own order and case.
+    const [first = '', ...rows] = text.split('\r\n\r\n')[0]?.split('\r\n') ?? [];
+    const names = rows.filter((row) => !/^date:/i.test(row)).map((row) => row.replace(/^[^:]+/, (name) => name.toLowerCase())).sort();
+    done([first, ...names, '', text.split('\r\n\r\n').slice(1).join('|')].join('|'));
+  });
   line.on('error', () => {});
   setTimeout(() => line.destroy(), 4000);
 });
@@ -47,7 +53,12 @@ export const domainScenes: { [name: string]: Scene } = {
     });
     site.listen(port, '127.0.0.1');
     const folder = `/nodes/${id}/p/project`;
-    const away = (body: Json = { directory: folder, port }, name = 'hub.example.org') => ({ body, headers: { 'x-forwarded-for': '203.0.113.5', 'x-forwarded-host': name, 'x-forwarded-proto': 'https' } });
+    // A window elsewhere signs in at the address it knows; a refusal at the door would prove nothing.
+    const outside = { 'x-forwarded-for': '203.0.113.5', 'x-forwarded-proto': 'https' };
+    const login = await fetch(`${play.hub.url}/auth/session`, { method: 'POST', body: JSON.stringify({ password: PASSWORD }), headers: { ...outside, 'x-forwarded-host': 'hub.example.org', origin: 'https://hub.example.org', 'content-type': 'application/json' } });
+    const signed = login.headers.getSetCookie().map((row) => row.split(';')[0]).join('; ');
+    play.note('sign in', login.status);
+    const away = (body: Json = { directory: folder, port }, name = 'hub.example.org') => ({ body, headers: { ...outside, 'x-forwarded-host': name, origin: `https://${name}`, cookie: signed } });
     await play.ask('no domain', play.hub, 'POST', at, away());
     for (const domain of ['http://previews.example.net', 'https://previews', 'https://a:b@previews.example.net', 'https://previews.example.net/x', 'https://hub.example.org', 'https://deep.example.org']) {
       await play.send(play.hub, 'PUT', '/api/config/settings', { body: { machinePreviewDomain: domain } });

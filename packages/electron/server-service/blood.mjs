@@ -54,8 +54,6 @@ function stripAppImage(env) {
   }
 }
 
-// The server for Windows cannot connect to an OpenCode that already runs. It would refuse to start with these.
-const WINDOWS_UNSUPPORTED = /^(OPENCODE_(HOST|PORT|SKIP_START)|OPENCHAMBER_(OPENCODE_PORT|INTERNAL_PORT|SKIP_OPENCODE_START))$/i;
 const SHELL_OWN = new Set(['PWD', 'OLDPWD', 'SHLVL', '_']);
 
 // What the user's own programs get: the environment of the app, then what only the login shell knows, with the folders
@@ -72,7 +70,7 @@ export function desktopShellEnvironment(source, platform = process.platform, log
     if (!spelled.has(key)) spelled.set(key, key === 'PATH' ? 'PATH' : name);
     env[spelled.get(key)] ||= value;
   };
-  const refused = (name) => LAUNCH_NAME.test(name) || (windows && WINDOWS_UNSUPPORTED.test(name));
+  const refused = (name) => LAUNCH_NAME.test(name);
   // What another launch of OpenChamber set for itself is not a choice of the person.
   const injected = new Set((source.OPENCHAMBER_INJECTED_ENV ?? '').split(','));
   for (const [name, value] of Object.entries(source)) if (value !== undefined && !refused(name) && !injected.has(name)) add(name, value);
@@ -197,8 +195,8 @@ function windowChannel(socket, { onDesktopNotification, onWindowTrusted }) {
 // Long enough for the answer to reach the browser that asked for the update.
 const RESTART_DELAY_MS = 1000;
 
-export function desktopHostCalls({ desktopUpdater, desktopSshForward }, restartDelayMs = RESTART_DELAY_MS) {
-  if (!desktopUpdater && !desktopSshForward) return undefined;
+export function desktopHostCalls({ desktopUpdater, desktopSshForward, getDesktopRuntimeConfig }, restartDelayMs = RESTART_DELAY_MS) {
+  if (!desktopUpdater && !desktopSshForward && !getDesktopRuntimeConfig) return undefined;
   let restartError = null;
   const restart = async () => {
     try {
@@ -210,6 +208,7 @@ export function desktopHostCalls({ desktopUpdater, desktopSshForward }, restartD
   };
   return (stream) => answerHostCalls(stream, {
     forward: desktopSshForward,
+    runtime: getDesktopRuntimeConfig,
     updater: desktopUpdater && {
       check: () => desktopUpdater.check(),
       install: () => {

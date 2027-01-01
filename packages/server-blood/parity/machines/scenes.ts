@@ -4,7 +4,7 @@ import { password } from './play.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { awayScenes } from './away.ts';
+import { awayScenes, talk } from './away.ts';
 import { spaceScenes } from './spaces.ts';
 import { sweep } from './sweep.ts';
 import { startGit, type Server } from './world.ts';
@@ -54,19 +54,6 @@ export const scenes: { [name: string]: Scene } = {
     await play.ask('its projects', play.hub, 'GET', '/api/openchamber/node/projects', { who: made.body.token });
     await play.send(play.hub, 'DELETE', `/api/client-auth/clients/${made.body.client?.id}`);
   },
-  'every address for every caller': async (play) => {
-    const added = await play.ask('add', play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } });
-    const id = nodeOf(added);
-    await play.until('list', play.hub, NODES, online(id));
-    await settle();
-    await sweep(play, id);
-  },
-  ...spaceScenes((play) => ({
-    app: async (folder, files) => { repository(play.hub, folder, files); await open(play, play.hub, folder); },
-    onDisk: (name) => onDisk(play.hub, name),
-    git: (folder, ...args) => git(play.hub, folder, ...args),
-  })),
-  ...awayScenes({ repository, open, git }),
   'add with a password': async (play) => {
     const added = await play.ask('add', play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } });
     const id = nodeOf(added);
@@ -192,6 +179,12 @@ export const scenes: { [name: string]: Scene } = {
     const id = nodeOf(added);
     await play.until('list', play.hub, NODES, online(id));
     play.file('paired', play.hub, 'nodes/nodes.json');
+    const at = `/nodes/${id}/p/project`;
+    const over = { 'x-opencode-directory': encodeURIComponent(at), 'x-opencode-directory-encoding': 'uri' };
+    await play.ask('upload over the relay', play.hub, 'POST', `/api/fs/upload?path=${encodeURIComponent(at)}%2Frelay.bin&overwrite=true`, { headers: { ...over, 'content-type': 'application/octet-stream' }, raw: 'r'.repeat(300_000) });
+    await play.ask('terminal over the relay', play.hub, 'POST', '/api/terminal/create', { headers: over, body: { cwd: at, sessionId: 'relay', cols: 80, rows: 24, mode: 'command', shell: 'sh', command: 'IFS= read -r line; printf "got <%s>\\n" "$line"; exit 4' } });
+    play.note('socket over the relay', await talk(play, `/api/terminal/ws?directory=${encodeURIComponent(at)}`, { cookie: play.hub.cookie }, [{ t: 'attach', v: 3, s: 'relay' }, { t: 'write', v: 3, s: 'relay', d: 'far\r' }]));
+    await play.ask('terminal closed', play.hub, 'POST', '/api/terminal/force-kill', { headers: over, body: { sessionId: 'relay' } });
     play.relay.down();
     await Bun.sleep(2500);
     await play.ask('retry without the relay', play.hub, 'POST', `${NODES}/${id}/retry`);
@@ -304,7 +297,9 @@ export const scenes: { [name: string]: Scene } = {
     await post('delete', '/api/fs/delete', { path: `${at}/more` });
     await get('git check', `/api/git/check?directory=${q(at)}`, {});
     await get('git status', `/api/git/status?directory=${q(at)}`, {});
-    await post('git status of folders', '/api/git/status/batch', { directories: [at, `${at}/missing`] });
+    // The rows come in the order their folders are ready.
+    const batch = await play.send(play.hub, 'POST', '/api/git/status/batch', { body: { directories: [at, `${at}/missing`] }, headers: here });
+    play.note('git status of folders', { status: batch.status, headers: batch.headers, rows: batch.text.trim().split('\n').sort() });
     await post('git projects', '/api/git/projects', { directories: [at] });
     await get('worktrees', `/api/git/worktrees?directory=${q(at)}`, {});
     await get('terminals', '/api/terminal/sessions');
@@ -339,7 +334,9 @@ export const scenes: { [name: string]: Scene } = {
     await play.ask('not JSON', play.hub, 'POST', '/api/fs/write', { raw: '{', headers: here });
     await post('no folder in the body', '/api/fs/write', { path: '/nodes/bbbbbbbbbbbb/x', content: '' });
     const made = await play.send(play.hub, 'POST', '/api/client-auth/clients', { body: { label: 'Other', clientKind: 'hub', hubServerId: play.peer.serverId } });
-    await play.ask('through this computer', play.hub, 'GET', `/api/fs/list?directory=${q(at)}`, { who: made.body.token });
+    // The home folder of the stand fills by itself, so only its own names count.
+    const through = await play.send(play.hub, 'GET', `/api/fs/list?directory=${q(at)}`, { who: made.body.token });
+    play.note('through this computer', { status: through.status, headers: through.headers, names: through.body?.entries?.map((entry: any) => entry.name).filter((name: string) => !name.startsWith('.')) ?? through.body });
     play.passed('work', (item) => !item.path.includes('/event') && !item.path.includes('/node/status') && !item.path.includes('/node/projects') && !item.path.includes('/node/outbox'));
     await remove(play, id);
   },
@@ -351,7 +348,7 @@ export const scenes: { [name: string]: Scene } = {
     const id = nodeOf(await play.send(play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } }));
     await play.until('online', play.hub, NODES, online(id));
     const q = encodeURIComponent('/p/app');
-    await play.until('match', play.hub, `${NODES}/${id}/projects/match?directory=${q}`, (body) => body?.checkouts?.length === 1);
+    await play.until('match', play.hub, `${NODES}/${id}/projects/match?directory=${q}`, (body) => Boolean(body?.checkouts?.some((item: { directory: string }) => item.directory === '/p/there')));
     await play.ask('match without a repository', play.hub, 'GET', `${NODES}/${id}/projects/match?directory=${encodeURIComponent('/p/project')}`);
     await play.ask('match without a folder', play.hub, 'GET', `${NODES}/${id}/projects/match`);
     await play.ask('candidates', play.hub, 'GET', `${NODES}/carry-candidates?directory=${q}`);
@@ -375,5 +372,19 @@ export const scenes: { [name: string]: Scene } = {
     await play.until('match after', play.hub, `${NODES}/${id}/projects/match?directory=${q}`, (body) => body?.checkouts?.length === 3);
     await remove(play, id);
     for (const server of [play.hub, play.peer]) await play.send(server, 'PUT', '/api/config/settings', { body: { projects: [{ id: 'path_L3AvcHJvamVjdA', path: '/p/project', label: 'Lab' }] } });
+  },
+  ...spaceScenes((play) => ({
+    app: async (folder, files) => { repository(play.hub, folder, files); await open(play, play.hub, folder); },
+    onDisk: (name) => onDisk(play.hub, name),
+    git: (folder, ...args) => git(play.hub, folder, ...args),
+  })),
+  ...awayScenes({ repository, open, git }),
+  // Last, because these requests also give the computer a new identity.
+  'every address for every caller': async (play) => {
+    const added = await play.ask('add', play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } });
+    const id = nodeOf(added);
+    await play.until('list', play.hub, NODES, online(id));
+    await settle();
+    await sweep(play, id);
   },
 };

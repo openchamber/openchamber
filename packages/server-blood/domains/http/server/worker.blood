@@ -229,6 +229,12 @@ priv fn worker_cancel_work(move work: WorkerWork) {
     job.cancel()
 }
 
+/// Cancels `work` that a worker took from the queue but will not run.
+priv fn worker_drop_taken(pool: WorkerPool, move work: WorkerWork) {
+    worker_cancel_work(move work)
+    worker_pool_finish_work(pool)
+}
+
 priv fn worker_take_unstarted(work_ch: std.sync.Channel<WorkerWork>) -> Vec<WorkerWork> from {} {
     let out: Vec<WorkerWork> = Vec.new_linear<WorkerWork>()
     loop {
@@ -795,6 +801,7 @@ pub fn WorkerPool.run_within(pool: WorkerPool, budget: std.sync.Semaphore, kept:
     }
     // A task cannot be given a linear value when it starts, so it takes its request from here.
     let started = std.sync.Channel.new<WorkerWork>(n_workers)
+    // Empty by then: every task takes its request before the scope ends.
     defer started.close_drain(|move w: WorkerWork| { worker_cancel_work(move w) })
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -803,16 +810,19 @@ pub fn WorkerPool.run_within(pool: WorkerPool, budget: std.sync.Semaphore, kept:
             let next: Option<WorkerWork> = worker_recv_one(guard)
             let .Some(work) = move next else { break }
             let .Some(own) = worker_take_seat(guard, seats, budget) else {
-                worker_cancel_work(move work)
+                worker_drop_taken(guard, move work)
                 break
             }
             tasks = worker_join_finished(move tasks)
             // Never full: it has a place for every seat.
             if started.try_send(move work) is .Err(refused) {
-                match move refused { .Full { item } | .Closed { item } => worker_cancel_work(move item) }
+                match move refused { .Full { item } | .Closed { item } => worker_drop_taken(guard, move item) }
             }
             tasks.push_linear(fork {
-                if started.try_recv() is .Ok(mine) { worker_run_job(guard, move mine) }
+                if started.try_recv() is .Ok(mine) {
+                    // `close` empties only the queue. This request had left it to wait for a seat.
+                    if worker_pool_is_closed(guard) { worker_drop_taken(guard, move mine) } else { worker_run_job(guard, move mine) }
+                }
                 worker_leave_seat(seats, budget, own)
             })
         }

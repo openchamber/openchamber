@@ -29,6 +29,24 @@ const GUEST = { id: 'lab-tool', storageId: 'store-1', name: 'Lab', icon: 'flask'
   blocks: [{ name: 'card', description: 'A card', args: ['one', 'two'], jsonArgs: ['three'], entry: 'dist/card.html', height: 200, answers: true }] };
 const CATALOG: Json = { guests: [GUEST, { ...GUEST, id: 'Bad Id' }, { ...GUEST, id: 'no-entry', entry: undefined as unknown as Json }, { ...GUEST, id: 'odd', entry: '/etc/passwd' }, { id: 'small', name: 'Small', icon: 'x', capabilities: { requested: [], granted: [] }, blocks: [{ name: 'Bad Name' }] }, 5, null] };
 
+// Says some frames to a terminal through this computer and tells what came back.
+export const talk = (play: Play, target: string, who: { [name: string]: string }, frames: Json[]) => new Promise<Json>((done) => {
+  const heard: string[] = []; let text = '';
+  const line = new WebSocket(`${play.hub.url.replace('http', 'ws')}${target}`, { headers: { origin: play.hub.url, ...who } } as unknown as string[]);
+  const over = (how: string) => { clearTimeout(timer); line.close(); done({ how, kinds: [...new Set(heard)].sort(), text: text.replace(/\r/g, '') }); };
+  const timer = setTimeout(() => over('silent'), 6000);
+  line.binaryType = 'arraybuffer';
+  line.onopen = () => { for (const frame of frames) line.send(Buffer.concat([Buffer.from([1]), Buffer.from(JSON.stringify(frame))])); };
+  line.onmessage = (event) => {
+    const bytes = typeof event.data === 'string' ? Buffer.from(event.data) : Buffer.from(event.data as ArrayBuffer); const part = bytes.subarray(bytes[0] === 1 ? 1 : 0).toString(); let row: { [key: string]: Json } = {};
+    try { row = JSON.parse(part) as typeof row; } catch { /* output */ }
+    heard.push(String(row.t ?? 'bytes')); text += Object.entries(row).filter(([name, value]) => name === 'd' && typeof value === 'string').map(([, value]) => String(value)).join('');
+    if (row.t === 'exit' || row.t === 'error' || row.t === 'fatal') { text += ` ${JSON.stringify({ ...row, d: undefined, q: undefined })}`; setTimeout(() => over('ended'), 300); }
+  };
+  line.onclose = (event) => over(`closed ${event.code}`);
+  line.onerror = () => {};
+});
+
 export const awayScenes = ({ repository, open, git }: Helpers): { [name: string]: Scene } => ({
   'extensions of another machine': async (play) => {
     const { id, end } = await added(play);
@@ -68,6 +86,40 @@ export const awayScenes = ({ repository, open, git }: Helpers): { [name: string]
     play.passed('asked', (item) => item.path.startsWith('/api/guests') || (item.method !== 'GET' && item.path.startsWith('/api/session')));
     await end();
   },
+  'an extension starts a chat on another machine': async (play) => {
+    const { id, end } = await added(play);
+    const at = `${NODES}/${id}/guests/lab-tool`;
+    const answer = (where: string, status: number, body: Json) => play.door.answers.set(where, { status, type: 'application/json', body: JSON.stringify(body) });
+    const catalog = (requested: string[], granted: string[], more: { [name: string]: Json } = {}) => answer('/api/guests', 200, { guests: [{ ...GUEST, capabilities: { requested, granted }, ...more }] });
+    const chat = (directory: string, more: { [name: string]: Json } = {}) => answer('/api/openchamber/sessions', 200, { sessionId: 'ses_far_1', directory, promptDispatched: false, ...more });
+    const item = { providerId: 'lab', id: 'LAB-7', title: 'Broken door', url: 'https://lab.example.com/a/7' };
+    const start = async (step: string, payload: { [name: string]: Json }, directory = '/p/project', message: { [name: string]: Json } = {}) => {
+      await play.ask(step, play.hub, 'POST', `${at}/start-session`, { body: { directory, message: { channel: 'openchamber.sdk', v: 1, type: 'start-session', id: 'one', payload: { ...item, ...payload }, ...message } } });
+      play.passed(`${step}: asked`, (call) => call.path.startsWith('/api/openchamber/sessions'));
+    };
+    catalog(['sessions', 'prompt'], ['sessions', 'prompt']); chat('/p/project');
+    answer('/api/openchamber/sessions/ses_far_1/links', 200, { ok: true }); answer('/api/openchamber/sessions/ses_far_1/send', 200, { ok: true });
+    await start('not allowed yet', {});
+    await play.ask('allow', play.hub, 'PUT', `${at}/chat-permission`, { body: { allowed: true, storageId: 'store-1' } });
+    await start('quiet', {});
+    await start('with words', { text: 'Look at it', kind: 'issue', author: 'sam', data: { a: [1, null] }, navigation: 'open' });
+    await start('a pull request', { kind: 'pull', branches: { head: 'feature/x', base: 'main' } });
+    await start('no such project', { projectId: 'prj_nothing' });
+    await start('no such folder', {}, '/p/none');
+    await start('no such worktree', { worktree: { kind: 'existing', directory: '/p/none' } });
+    for (const [name, body] of [['other version', { v: 2 }], ['other channel', { channel: 'x' }], ['no id', { id: '' }], ['odd provider', { payload: { ...item, providerId: 'Lab Tool' } }], ['no title', { payload: { ...item, title: ' ' } }], ['odd worktree', { payload: { ...item, worktree: { kind: 'new', name: 'x', other: 1 } } }]] as [string, { [key: string]: Json }][]) await start(name, {}, '/p/project', body);
+    chat('/p/tree', { worktree: { path: '/p/tree', name: 'tree', branch: 'tree' } });
+    await start('in a new worktree', { worktree: { kind: 'new', name: 'tree', baseBranch: 'main' }, text: 'Go' });
+    answer('/api/openchamber/sessions', 409, { partialAction: 'worktree-created', directory: '/p/tree', error: 'No chat' });
+    await start('the worktree without a chat', { worktree: { kind: 'new', name: 'tree' } });
+    answer('/api/openchamber/sessions', 500, { error: 'x' }); await start('no chat', {});
+    chat('/p/project'); answer('/api/openchamber/sessions/ses_far_1/links', 409, { error: 'x' }); await start('not linked', { text: 'Go' });
+    answer('/api/openchamber/sessions/ses_far_1/links', 200, { ok: true }); answer('/api/openchamber/sessions/ses_far_1/send', 502, { error: 'x' }); await start('not sent', { text: 'Go' });
+    for (const [name, requested, granted, more] of [['may not write', ['sessions'], ['sessions'], {}], ['may not start', ['prompt'], ['prompt'], {}], ['waits for a permission', ['sessions', 'storage'], ['sessions'], {}],
+      ['switched off', ['sessions'], ['sessions'], { enabled: false }], ['installed again', ['sessions'], ['sessions'], { storageId: 'store-9' }]] as [string, string[], string[], { [key: string]: Json }][]) { catalog(requested, granted, more); await start(name, { text: 'Go' }); }
+    answer('/api/guests', 500, { error: 'x' }); await start('no list', {});
+    await end();
+  },
   'secret cards of another machine': async (play) => {
     const { id, end } = await added(play);
     const at = `${NODES}/${id}/secret`;
@@ -105,6 +157,41 @@ export const awayScenes = ({ repository, open, git }: Helpers): { [name: string]
     site.close(); site.closeAllConnections();
     await Bun.sleep(300);
     await read('page of a site that is down');
+    await end();
+  },
+  'a terminal and an upload on another machine': async (play) => {
+    const { id, end } = await added(play);
+    const at = `/nodes/${id}/p/project`;
+    const headers = { 'x-opencode-directory': encodeURIComponent(at), 'x-opencode-directory-encoding': 'uri' };
+    const post = (step: string, target: string, body: Json) => play.ask(step, play.hub, 'POST', target, { headers, body });
+    for (const [step, file, raw] of [['upload', 'up.bin', 'x'.repeat(200_000)], ['upload again', 'up.bin', 'y'], ['upload over it', 'up.bin&overwrite=true', 'short']] as [string, string, string][]) {
+      await play.ask(step, play.hub, 'POST', `/api/fs/upload?path=${encodeURIComponent(at)}%2F${file}`, { headers: { ...headers, 'content-type': 'application/octet-stream' }, raw });
+    }
+    await play.ask('uploaded', play.hub, 'GET', `/api/fs/stat?path=${encodeURIComponent(`${at}/up.bin`)}`, { headers });
+    // The command ends by itself, so nothing depends on the prompt of a machine.
+    await post('run', '/api/terminal/create', { cwd: at, sessionId: 'far', cols: 80, rows: 24, mode: 'command', shell: 'sh', command: 'printf "in %s\\n" "$PWD"; IFS= read -r line; printf "got <%s>\\n" "$line"; stty size; exit 3' });
+    await play.ask('terminals', play.hub, 'GET', '/api/terminal/sessions', { headers });
+    await post('resize', '/api/terminal/far/resize', { cols: 100, rows: 30 });
+    const q = `directory=${encodeURIComponent(at)}`;
+    play.note('socket', await talk(play, `/api/terminal/ws?${q}`, { cookie: play.hub.cookie }, [{ t: 'attach', v: 3, s: 'far' }, { t: 'write', v: 3, s: 'far', d: 'hello\r' }]));
+    play.note('socket signed out', await talk(play, `/api/terminal/ws?${q}`, {}, []));
+    // What a socket is told instead. A bare request shows the answer, which a WebSocket hides.
+    const shake = { upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' };
+    const knock = (step: string, target: string, more: { [name: string]: string } = {}) => play.ask(`refused: ${step}`, play.hub, 'GET', target, { headers: { ...shake, origin: play.hub.url, ...more } });
+    const other = encodeURIComponent('/nodes/bbbbbbbbbbbb/p');
+    await knock('unknown machine', `/api/terminal/ws?directory=${other}`);
+    await knock('two machines', `/api/terminal/ws?${q}&directory=${other}`);
+    await knock('here and there', `/api/terminal/ws?${q}&directory=%2Fp`);
+    await knock('no machine named', '/api/terminal/ws?directory=%2Fnodes');
+    await knock('another path', `/api/event/ws?${q}`);
+    await knock('no path', `/api/none?${q}`);
+    await knock('a bad key', `/api/terminal/ws?${q}`, { 'sec-websocket-key': 'short' });
+    await knock('an old version', `/api/terminal/ws?${q}`, { 'sec-websocket-version': '7' });
+    await knock('another protocol', `/api/terminal/ws?${q}`, { upgrade: 'h2c' });
+    await knock('a foreign page', `/api/terminal/ws?${q}`, { origin: 'https://foreign.example' });
+    play.note('socket of no machine', await talk(play, `/api/terminal/ws?directory=${encodeURIComponent('/nodes/bbbbbbbbbbbb/p')}`, { cookie: play.hub.cookie }, []));
+    await post('close', '/api/terminal/force-kill', { sessionId: 'far' });
+    await play.ask('terminals after', play.hub, 'GET', '/api/terminal/sessions', { headers });
     await end();
   },
   'a project kept on another machine': async (play) => {
