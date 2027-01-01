@@ -183,8 +183,8 @@ pub enum Outcome {
 
 /// Unified, monomorphic, non-`shareable` Rung 2 HTTP server service.
 priv enum Capture { Pass, Refuse, Take, Wait }
-/// `Wait` leaves the request unread in its connection and asks about it again every [[HELD_MS]], for as
-/// long as a request may take to arrive. Only the `Poll` reactor asks again.
+/// `Wait` leaves the request unread in its connection and asks about it again every [[HELD_MS]].
+/// The time of a request to arrive starts anew each time, so the exchange has to end the wait. Only the `Poll` reactor asks again.
 pub enum Intercept { Pass, Reply(Response), Take, Wait }
 pub service Exchange {
     fn intercepting() -> bool { false }

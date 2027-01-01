@@ -1000,6 +1000,7 @@ priv const HELD_MS: u64 = 20
 priv fn reactor_hold(mut r: Reactor, id: ConnId, now_ms: u64) {
     if r.held.is_empty() { r.held_at = sat_add_ms(now_ms, HELD_MS) }
     if !r.held.contains(id) { r.held.push(id) }
+    hold_request(mut r.slots[id.slot.to_u64()].conn, r.cfg, now_ms)
 }
 
 /// Puts the held requests back in line once they are due, and shortens `cap` until then.
@@ -1010,6 +1011,7 @@ priv fn reactor_held_turn(mut r: Reactor, now_ms: u64, cap: Option<u64>) -> Opti
     for id in due {
         let slot = id.slot.to_u64()
         if slot >= r.slots.len() || r.gens[slot] != id.gen || r.slot_kind[slot] != KIND_HTTP || !r.slots[slot].conn.owed() { continue }
+        end_hold(mut r.slots[slot].conn)
         mark_resumed(mut r.slots[slot].conn)
         requeue_slot_read(mut r, slot)
     }
@@ -1692,7 +1694,8 @@ priv fn settle<T: Transport>(mut r: Reactor, mut t: T, slot: u64, before: Phase)
     if phase is Phase.Closing { until_ms: _ } && !(before is Phase.Closing { until_ms: _ }) {
         transport_shutdown_write(mut t, fd)
     }
-    let bits: std.sys.Interest = if interest(r.slots[slot].conn) == Interest.Write { std.sys.Interest.of(.Writable) } else { std.sys.Interest.of(.Readable) }
+    let wants = interest(r.slots[slot].conn)
+    let bits: std.sys.Interest = if wants == Interest.Write { std.sys.Interest.of(.Writable) } else if wants == Interest.Nothing { std.sys.Interest.empty() } else { std.sys.Interest.of(.Readable) }
     if !sync_watch_with_reason(mut r, mut t, slot, fd, bits, StreamCloseReason.Shutdown) { return }
     if bits == std.sys.Interest.of(.Readable) && SocketTransportOps.has_buffered_read(fd) {
         requeue_slot_read(mut r, slot)

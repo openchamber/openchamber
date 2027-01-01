@@ -478,6 +478,7 @@ priv fn apply_head_verdict_tx(mut tx: std.bytes.Bytes, head_only: bool, date: [u
 // `h1/conn.blood`. Shared by `App` (ungated/gated) and `StreamApp` via `ServiceDispatchOps`.
 priv fn received_dispatch_mode(mut c: Conn, router: Router, id: ConnId, cfg: Config, now: Now, force_close: bool) -> DriveResult needs { ServiceDispatchOps } {
     if c.state.mode != PHASE_READING { recv_non_reading(mut c, cfg); return DriveResult.None }
+    if is_held(c) { return DriveResult.None }
     let outcome: DriveResult = DriveResult.None
     let close: bool = loop {
         skip_leading_crlf(mut c)

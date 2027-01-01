@@ -143,7 +143,11 @@ priv const STATE_RESUMED: u8 = 4;
 /// Set by [[mark_wipe_rx]] so `rx` is zeroized before growth, drop, replacement, or pool reuse.
 priv const STATE_WIPE_RX: u8 = 8;
 /// Set by [[conn_zeroize_rx]] once a heap-backed `rx` is zeroized; cleared by [[set_state]].
-priv const STATE_RX_WIPED: u8 = 16
+priv const STATE_RX_WIPED: u8 = 16;
+/// The request waits behind [[Intercept.Wait]] and nobody looks at it until the reactor asks again.
+priv const STATE_HELD: u8 = 32;
+/// A held request keeps this much of what follows its head. The rest stays with the client.
+priv const HELD_RX: u64 = 65536
 
 /// Private phase and connection limits packed into the 24 bytes `ConnPhase` used to take, so
 /// `Conn` stays at 112 bytes. `aux` is `cap_extra_ms` while reading, `read_extra_ms` while
@@ -358,7 +362,7 @@ pub fn Conn.close_after_write(mut c: Conn) {
 pub fn interest(c: Conn) -> Interest {
     match c.state.mode {
         PHASE_BODY | PHASE_UPGRADED => if c.tx.len() > c.sent { Interest.Write } else { Interest.Read },
-        _ => c.phase().interest(),
+        _ => if is_held(c) && c.rx.len() >= HELD_RX { Interest.Nothing } else { c.phase().interest() },
     }
 }
 
@@ -1091,6 +1095,16 @@ priv fn conn_reserve_rx_wipe(mut c: Conn, spare: u64) {
     conn_zeroize_rx(mut c)
     c.rx = move grown
 }
+
+priv fn is_held(c: Conn) -> bool { (c.state.flags & STATE_HELD) != 0 }
+
+/// Keeps the request for another turn. Its time to arrive starts anew, since the client already did its part.
+priv fn hold_request(mut c: Conn, cfg: Config, now_ms: u64) {
+    c.state.flags |= STATE_HELD
+    c.state.until_ms = sat_add_u64(now_ms, cfg.idle_ms)
+}
+
+priv fn end_hold(mut c: Conn) { c.state.flags &= 255u8 - STATE_HELD }
 
 /// Clears the [[mark_resumed]] mark, returning whether it was set.
 priv fn take_resumed(mut c: Conn) -> bool {

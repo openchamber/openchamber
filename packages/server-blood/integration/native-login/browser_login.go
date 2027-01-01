@@ -29,7 +29,7 @@ const browserLiveMS = int64(3 * time.Minute / time.Millisecond)
 // Ask again before the answer runs out, so an open page never waits for it.
 const browserRefreshMS = int64(2 * time.Minute / time.Millisecond)
 const browserRetryMS = int64(10 * time.Second / time.Millisecond)
-const browserToldMS = int64(100)
+const browserToldMS = int64(300)
 
 // What the persisted heartbeat grants. It outlives an outage and a restart
 // for seven days, unlike the unlocked session.
@@ -357,9 +357,9 @@ func browserState(account, device string, epoch uint64) C.int {
 		go l.check(device)
 	}
 	if !fresh && (!asked || !waiting) {
-		// The accounts read the devices on their own and hear of every removal. A
-		// device they hold stays in while it is asked about, so nobody waits.
-		if h.settled[account].live[device] && (!asked || verdict.live) {
+		// A device that was in stays in while it is asked about again, unless the
+		// accounts heard of its removal. One nobody asked about yet waits.
+		if verdict.live && h.settled[account].live[device] {
 			return browserCurrent
 		}
 		return browserPending

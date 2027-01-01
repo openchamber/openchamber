@@ -158,6 +158,8 @@ const signin: Chain = {
     await play.again(play.a);
     Object.assign(person, { avatarUrl: 'https://pictures.test/one.png' });
     await play.ask('back again: refresh', play.a, 'POST', '/refresh');
+    // What a start asks about by itself belongs to this scene.
+    await settle(3000);
     await play.ask('avatar of nobody', play.a, 'GET', '/accounts/acc_other/avatar');
     await play.ask('avatar of a bad name', play.a, 'GET', '/accounts/a.b/avatar');
     store(play, 'after', play.a);
@@ -321,7 +323,7 @@ const keys: Chain = {
     await play.ask('match of nothing', play.a, 'POST', `${ACCOUNT}/keys/enrolments/nothing/match`);
     await play.ask('match', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match`);
     await play.ask('match again', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${id}/match`);
-    for (let n = 0; n < 20 && !phone.state().enrolment?.match; n += 1) { await phone.runtime.refresh(); await Bun.sleep(200); }
+    for (let n = 0; n < 20 && !phone.state().enrolment?.match; n += 1) { await phone.runtime.refresh(); await Bun.sleep(500); }
     const choose = await play.until('choices', play.a, '/keys', (body) => mine(body)?.pendingEnrolments[0]?.match?.state === 'choose', 15);
     const choices = mine(choose.body)?.pendingEnrolments[0]?.match?.choices ?? [];
     play.note('three numbers, one of them on the phone', [choices.length, choices.includes(phone.state().enrolment?.match)]);
@@ -336,7 +338,7 @@ const keys: Chain = {
     const next = (await play.until('another request', play.a, '/keys', (body) => Boolean(mine(body)?.pendingEnrolments[0]?.deviceName), 15)).body;
     const other = mine(next)?.pendingEnrolments[0]?.id;
     await play.send(play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/match`);
-    for (let n = 0; n < 20 && !wrong.state().enrolment?.match; n += 1) { await wrong.runtime.refresh(); await Bun.sleep(200); }
+    for (let n = 0; n < 20 && !wrong.state().enrolment?.match; n += 1) { await wrong.runtime.refresh(); await Bun.sleep(500); }
     const offered = mine((await play.until('', play.a, '/keys', (body) => mine(body)?.pendingEnrolments[0]?.match?.state === 'choose', 15)).body)?.pendingEnrolments[0]?.match?.choices ?? [];
     await play.ask('wrong number', play.a, 'POST', `${ACCOUNT}/keys/enrolments/${other}/match/confirm`, { body: { code: offered.find((item: string) => item !== wrong.state().enrolment?.match) ?? '000000' } });
     await wrong.runtime.refresh();
@@ -738,10 +740,14 @@ const machines: Chain = {
     play.service.fail(/GET \/v1\/keys/, { status: 0, delay: 1500, times: 1 });
     await page('an unknown browser, a slow service', 'device-invented-1111', 1000, 9000);
     play.service.heal();
+    // A body that is still on its way when the answer comes, and far too much of it to keep.
+    play.service.fail(/GET \/v1\/keys/, { status: 0, delay: 1500, times: 1 });
+    await play.ask('a large body meanwhile', play.a, 'PUT', '/api/config/settings', { who: 'none', raw: JSON.stringify({ showReasoningTraces: true, notes: 'x'.repeat(700_000) }), headers: { cookie: play.session(play.a, { accountId: 'acc_first', accessEpoch: epoch, browserDeviceId: other }) } });
+    play.service.heal();
     play.service.fail(/GET \/v1\/keys/, { status: 503, times: 99 });
     await page('the service refuses', 'device-invented-2222', 0, 1500);
     play.service.heal();
-    await Bun.sleep(200);
+    await Bun.sleep(500);
     await page('the service is back', 'device-invented-2222', 0, 5000);
     play.service.fail(/GET \/v1\/keys/, { status: 0, delay: 40_000, times: 99 });
     const late = page('the service hangs', 'device-invented-3333', 19_000, 55_000);
