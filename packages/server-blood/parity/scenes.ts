@@ -41,11 +41,12 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
 type Seen = { answers: Json; asked: Json; core: Json; files: Json; heard?: Json };
 export type Difference = { scene: string; place: string; old: string; now: string };
 
-// One list holds the other: the rest is what went out before the failure was known.
+// What went out before the failure was known is a race on both sides. A write never is.
 const settle = (scene: Scene, old: Seen, now: Seen): Seen => {
   if (!scene.loose || !Array.isArray(old.asked) || !Array.isArray(now.asked)) return now;
-  const within = (few: Json[], many: Json[]) => { const left = many.map(ordered); return few.every((item) => { const at = left.indexOf(ordered(item)); if (at >= 0) left.splice(at, 1); return at >= 0; }); };
-  return within(now.asked, old.asked) || within(old.asked, now.asked) ? { ...now, asked: old.asked } : now;
+  const odd = (a: Json[], b: Json[]) => { const left = b.map(ordered); return a.filter((item) => { const at = left.indexOf(ordered(item)); if (at >= 0) left.splice(at, 1); return at < 0; }); };
+  const reads = (list: Json[]) => list.every((item) => (item as { request: string }).request.startsWith('GET '));
+  return reads(odd(now.asked, old.asked)) && reads(odd(old.asked, now.asked)) ? { ...now, asked: old.asked } : now;
 };
 
 const wide = Number(process.env.WIDE ?? 220);
