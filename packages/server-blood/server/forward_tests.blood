@@ -255,7 +255,7 @@ test "forwarded addresses require login, keep hubs off nodes and config, and let
         }
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()
-        let none = http.ClientHeaders.new()
+        let _none = http.ClientHeaders.new()
         let req = forward_test_req("GET", "/api/echo", "", "", FORWARD)?
         let fields = request_headers(req) ?? { assert false; return }
         let .Reply(denied) = forward_admission(req, fields, config.clone(), BrowserSession {}) else { assert false; return }
@@ -277,7 +277,7 @@ test "forwarded addresses require login, keep hubs off nodes and config, and let
         ] {
             let req = forward_test_req("GET", target, "Authorization: Bearer $hub\r\n", "", FORWARD)?
             let fields = request_headers(req) ?? { assert false; return }
-            let verdict = forward_admission(req, fields, config.clone(), BrowserSession {})
+            let verdict = forward_admission(req, fields, config, BrowserSession {})
             if text == "Forbidden" || text == "credential_list_refused" {
                 // Said after the folder was found trusted, by the forwarding itself.
                 assert verdict is .Proceed
@@ -385,7 +385,7 @@ test "a hub reads providers and models as OpenCode answers them" {
         http.ClientStubCtrl.on_head("/api/provider/p", 200)
         for target in ["/api/provider", "/api/%70rovider", "/api/provider/p", "/api/provider/a%2Fb", "/api/model", "/api/model/default"] {
             let req = forward_test_req("GET", target, "Authorization: Bearer $hub\r\n", "", FORWARD)?
-            assert forward_pipe(move forward(req, forward_test_meta(), config.clone(), pages)).is_some()
+            assert forward_pipe(move forward(req, forward_test_meta(), config, pages)).is_some()
         }
         let denied = forward_test_req("GET", "/api/config", "Authorization: Bearer $hub\r\n", "", FORWARD)?
         let .Reply(blocked) = forward(denied, forward_test_meta(), config.clone(), pages) else { assert false; return }
@@ -416,22 +416,27 @@ priv fn tcp_accept_probe(listener: std.os.Fd) -> Option<std.os.Fd> needs { std.s
     }
 }
 
-priv fn tcp_probe_server(probe: std.sync.Shared<std.sync.Mutex<TcpProbe>>)
+priv fn tcp_probe_server(probe: std.sync.Shared<std.sync.Mutex<TcpProbe>>, ready: std.sync.Shared<std.sync.WaitFlag>)
     needs { std.sys.Net, std.sys.Clock } {
 
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 }) ?? {
             probe.with_mutex { mut p => p.failed = true }
+            std.sync.Shared.with(ready, { flag => std.sync.WaitFlag.notify_all(flag) })
             return
         }
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener) ?? 0
         probe.with_mutex { mut p => p.port = port }
+        std.sync.Shared.with(ready, { flag => std.sync.WaitFlag.notify_all(flag) })
         let .Some(fd) = tcp_accept_probe(listener) else {
             probe.with_mutex { mut p => p.failed = true }
             return
         }
         defer std.sys.Net.close_quiet(move fd)
-        std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => {} }
+        std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => {
+            probe.with_mutex { mut p => p.failed = true }
+            return
+        } }
         let raw = std.bytes.Bytes.new()
         let until = std.sys.Clock.now() + 5000000000
         let seen = false
@@ -463,12 +468,11 @@ test "a real TCP upstream is closed when the client leaves" {
         scope {
         let probe = std.sync.Shared.new_mutex(TcpProbe {})
         defer probe.release_mutex()
-        let server = fork { tcp_probe_server(probe) }
+        let ready = std.sync.Shared.new(std.sync.WaitFlag.new())
+        defer ready.release()
+        let server = fork { tcp_probe_server(probe, ready) }
         defer std.tasks.Task.join_ok<()>(move server)
-        let until = std.sys.Clock.now() + 2000000000
-        while probe.with_mutex({ mut p => p.port == 0 && !p.failed }) && std.sys.Clock.now() < until {
-            std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
-        }
+        let _ = std.sync.Shared.with(ready, { flag => std.sync.WaitFlag.wait_timeout(flag, 2000000000) })
         let port = probe.with_mutex { mut p => p.port }
         assert port != 0 && !probe.with_mutex({ mut p => p.failed })
         let base = forward_test_config("/")

@@ -289,6 +289,12 @@ priv fn helper(body: std.json.Value, question: str, nonce: str) -> std.json.Valu
     append(mut tasks,"tasks",spec)
     tasks
 }
+// What a worker wrote last, when it left no report.
+priv fn last_reply(mut a: std.json.Value, input: std.json.Value) {
+    let answer = trimmed(text(input,"answer"))
+    if answer != "" { put(mut a,"lastReply",if units(answer) > 2000 { "${trimmed(clip(answer,1999))}…" } else { answer.clone() }) }
+}
+
 priv fn settle(db: ocorchestrator.Db, mut p: std.json.Value, mut t: std.json.Value, s: Scope, input: std.json.Value) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
     let key = text(t,"key")
     let a = get(t,"attempt")
@@ -335,10 +341,7 @@ priv fn settle(db: ocorchestrator.Db, mut p: std.json.Value, mut t: std.json.Val
         if body.is_null() && has(p,"requests") && key == "coordinator" {
             let update = latest_entry(a,"updates")
             if !update.is_null() { put(mut a,"report",update) }
-            let answer = trimmed(text(input,"answer"))
-            if answer != "" {
-                put(mut a,"lastReply",if units(answer) > 2000 { "${trimmed(clip(answer,1999))}…" } else { answer.clone() })
-            }
+            last_reply(mut a,input)
             archive(mut p,mut t,a,s.now,text(input,"idleId"),"",get(input,"spend"),text(input,"context"))
             put(mut t,"state","done")
             save_task(mut p,t)
@@ -377,6 +380,7 @@ priv fn settle(db: ocorchestrator.Db, mut p: std.json.Value, mut t: std.json.Val
     t = omit(t,"outcome")
     if failure == "" && !stopping { put(mut t,"outcome",if has(body,"outcome") { text(body,"outcome") } else { "pass" }) }
     put(mut t,"accepted",false)
+    if body.is_null() { last_reply(mut a,input) }
     archive(mut p,mut t,a,s.now,text(input,"idleId"),failure,get(input,"spend"),text(input,"context"))
     forget(mut p,key,false)
     if stopping {

@@ -169,6 +169,7 @@ priv fn review_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let here = project_scoped(config,field_text(queue_value(session.row,"location"),"directory"))
     here.watch_owner = owner.clone()
     here.lead_private = true
+    here.lead_jobs = pages.with_mutex { mut p => p.lead_time.background(owner) }
     if refusal(here,here.root,false).is_some() { fail review_trouble("trust") }
     let raw = panel_checkpoint(here) ?? fail review_trouble("failed")
     let journal = result_file(here,raw) ?? fail review_trouble("failed")
@@ -266,7 +267,7 @@ priv fn brief_changed(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     if !queue_value(row,"parentID").is_null() || !queue_value(squad_link(row),"parentID").is_null() { return }
     let scope = team_scope(config,row) ?? return
     let path = "/api/experimental/session/$id/instructions/entries"
-    let held = queue_value(sleep_get(scope,path) ?? return,"data")
+    let held = sleep_get(scope,path) ?? return
     let (known,now) = (false,"")
     for i in 0..held.len() {
         let entry = held.at(i) ?? continue

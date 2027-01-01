@@ -188,19 +188,31 @@ priv fn waits_tell(mut q: QueueOwner, sessions: Vec<str>) {
     }
 }
 
+priv fn waits_read_text(file: str, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } fails { ServiceStop } {
+    let text = std.sys.Fs.read_text(file) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .Some("") }
+            std.sys.Stdio.eprintln("[extension-waits] $WAITS_FILE could not be read")
+            queue.with_mutex { mut q => q.waits.loading = false; q.waits.stuck = true }
+            fail ServiceStop { status: 500, message: "Failed to load waits" }
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("[extension-waits] $WAITS_FILE could not be read")
+            queue.with_mutex { mut q => q.waits.loading = false; q.waits.stuck = true }
+            fail ServiceStop { status: 500, message: "Failed to load waits" }
+        },
+    }
+    .Some(text)
+}
+
 priv fn waits_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
     if queue.with_mutex({ mut q => q.waits.loaded }) { return }
     let file = "${config.profile.path}/$WAITS_FILE"
     let now = machine_time()
     let found: (Vec<ocwait.Saved>, u64) = ([], 0)
-    let text: Option<str> = if std.sys.Fs.exists(file) ?? true { try std.sys.Fs.read_text(file) } else { .None }
-    if text.is_none() && (std.sys.Fs.exists(file) ?? true) {
-        std.sys.Stdio.eprintln("[extension-waits] $WAITS_FILE could not be read")
-        queue.with_mutex { mut q => q.waits.loading = false; q.waits.stuck = true }
-        fail ServiceStop { status: 500, message: "Failed to load waits" }
-    }
-    if text is .Some(raw) {
-        if ocwait.saved_read(raw, now) is .Some(read) { found = read.clone() } else {
+    let raw = waits_read_text(file, queue)?
+    if raw is .Some(text) && !(text.is_empty() && !(std.sys.Fs.exists(file) ?? true)) {
+        if ocwait.saved_read(text, now) is .Some(read) { found = read.clone() } else {
             let backup = "$file.corrupt-$now"
             std.sys.Fs.rename(file, backup) ?? ()
             std.sys.Stdio.eprintln("[extension-waits] file was unreadable and moved to $backup")
@@ -268,7 +280,9 @@ priv fn waits_drop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 // A request to OpenCode. Status 0 means that no answer came.
 priv fn waits_ask(config: Access, method: str, path: str, body: Option<str> = .None) -> (u16, std.json.Value, str) needs { http.Client } {
     let .Some(req) = signed_request(config, path, body, method == "DELETE", false) else { return (0, .Null, "fetch failed") }
-    let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout { connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000 })) ?? return (0, .Null, "fetch failed")
+    let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout { connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000 })) catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return (0, .Null, "fetch failed"),
+    }
     let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
     if reply.status >= 200 && reply.status < 300 { return (reply.status, service_data(doc), "") }
     let said = std.text.from_utf8_lossy(reply.body)

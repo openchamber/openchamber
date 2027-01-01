@@ -7,25 +7,29 @@ namespace server
 
 // Tasks of an idle server at most, with one for each pool. The process has more threads, because
 // Blood keeps those of ended tasks. The scene load-rest of parity/chat/load watches their number.
-priv const LASTING_TASKS: u64 = 126
+priv const LASTING_TASKS: u64 = 135
 priv const POOLS: u64 = 13
 // Requests each pool may always run, whatever the others do.
 priv const KEPT_JOBS: u64 = 2
 // Tasks that requests and loops start themselves: checks of goals, readers, watchers, several
 // questions at once.
-priv const INNER_TASKS: u64 = 60
+priv const INNER_TASKS: u64 = 50
 priv const LEAST_JOBS: u64 = 8
+// The largest pools. None of them may take the whole budget, so the others always have some of it.
+priv const FORWARD_WORKERS: u64 = 40
+priv const CALL_WORKERS: u64 = 40
+priv const HELPER_WORKERS: u64 = 32
 
 priv fn shared_jobs(limit: u64) -> u64 {
     let taken = LASTING_TASKS + POOLS * KEPT_JOBS + INNER_TASKS
     if limit < taken + LEAST_JOBS { LEAST_JOBS } else { limit - taken }
 }
 
-priv fn jobs_checked(limit: u64) -> std.sync.Semaphore needs { std.sys.Stdio } {
+priv fn jobs_checked(limit: u64) -> std.sync.Shared<std.sync.Semaphore> needs { std.sys.Stdio } {
     if limit < LASTING_TASKS + POOLS * KEPT_JOBS + INNER_TASKS + LEAST_JOBS {
         std.sys.Stdio.eprintln("This system allows only $limit threads here, and parts of the server may stand still. Raise the process limit of the user or the container.")
     }
-    std.sync.Semaphore.new(shared_jobs(limit))
+    std.sync.Shared.new(std.sync.Semaphore.new(shared_jobs(limit)))
 }
 
 // Blood does not say when a task cannot start. Once the loops of the server have had time to take

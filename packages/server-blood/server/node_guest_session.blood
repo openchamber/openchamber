@@ -207,7 +207,7 @@ priv fn node_guest_read(config: Access, link: NodeGuestLink, path: str) -> Resul
 
 priv fn node_guest_start(config: Access, id: str, guest: str, body: std.json.Value) -> http.Response
     needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
-    let start = node_guest_message(body) ?? return problem(400, "HOST_REJECTED")
+    let start = node_guest_message(body) ?? return json(400, r#"{"error":"HOST_REJECTED"}"#)
     let granted = node_guest_allowed(config, id, guest) ?? return problem(403, "UNSUPPORTED")
     match node_guest_begin(config, id, guest, granted, start) {
         .Ok(result) => json(200, result.encode()),

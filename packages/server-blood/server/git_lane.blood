@@ -83,7 +83,7 @@ priv fn git_stop_loop(line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: h
     }
 }
 
-priv layer GitLane(own: http.WorkerPool, part: GitPart): http.WorkerLane needs { http.WorkerLane, http.SseHub } {
+priv layer GitLane(own: http.WorkerPool, part: GitPart, jobs: std.sync.Shared<std.sync.Semaphore>): http.WorkerLane needs { http.WorkerLane, http.SseHub } {
     fn is_active() -> bool { http.WorkerLane.is_active() }
     fn is_closed() -> bool { http.WorkerLane.is_closed() }
     fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
@@ -104,6 +104,11 @@ priv layer GitLane(own: http.WorkerPool, part: GitPart): http.WorkerLane needs {
     fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
         -> Result<(), (http.Overloaded, http.Request)> {
         if git_part(meta.route_id) == .Some(part) {
+            // It waits in WaitLane, which answers it when it waits too long or the server stops.
+            if !jobs.with({ budget => own.has_seat(budget, KEPT_JOBS) }) {
+                let running = own.in_flight()
+                return .Err((http.Overloaded { in_flight: running, max_in_flight: running, retry_after_secs: .Some(1) }, move req))
+            }
             return provide { http.WorkerLane.FromPool(own) } { http.WorkerLane.try_submit(id, conn, meta, move req, move body) }
         }
         http.WorkerLane.try_submit(id, conn, meta, move req, move body)

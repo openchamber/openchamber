@@ -1,0 +1,6 @@
+namespace server
+
+test "no pool takes the whole budget of threads, and a small limit still leaves some" {
+    for size in [FORWARD_WORKERS, CALL_WORKERS, HELPER_WORKERS] { assert size - KEPT_JOBS + LEAST_JOBS <= shared_jobs(254) }
+    assert shared_jobs(98) == LEAST_JOBS
+}
