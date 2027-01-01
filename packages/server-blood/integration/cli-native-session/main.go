@@ -322,15 +322,19 @@ func parse() *command {
 
 func (c *command) connect() {
 	c.token = os.Getenv("OPENCHAMBER_LOCAL_TOKEN")
-	if len(c.token) < 32 || strings.ContainsAny(c.token, "\r\n") {
-		c.fail(1, "Local authorization required.")
+	if c.token != "" {
+		if len(c.token) < 32 || strings.ContainsAny(c.token, "\r\n") {
+			c.fail(1, "Local authorization required.")
+		}
+		c.client = local
+		if c.port == 0 {
+			target := c.managedTarget()
+			c.port = target.Port
+			c.client = target.client()
+		}
+		return
 	}
-	c.client = local
-	if c.port == 0 {
-		target := c.managedTarget()
-		c.port = target.Port
-		c.client = target.client()
-	}
+	c.connectAuto()
 }
 
 var local = &http.Client{
@@ -370,7 +374,7 @@ func (c *command) request(ctx context.Context, action string, input object) obje
 	if c.password != "" {
 		session = c.signIn()
 		ownerHeaders(req, session)
-	} else {
+	} else if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	req.Header.Set("Content-Type", "application/json")

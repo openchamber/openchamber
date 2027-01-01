@@ -38,7 +38,7 @@ if (!windows) process.umask(process.umask() | 0o022);
 const source = path.resolve(directory);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-const resources = await checkBloodResources(source, manifest);
+const resources = await checkBloodResources(source, manifest, { contents: !dev });
 const { cli, bundle } = dev ? {} : bloodCoreInput(root, source);
 if (cli !== undefined) resources.cliSha256 = await checkBloodCli(cli, resources.opencode);
 if (bundle) await checkBloodBundle(bundle, resources.opencode);
@@ -132,14 +132,7 @@ try {
     let code;
     do {
       const child = spawn(electron, [projectDir], { env, stdio: 'inherit' });
-      // On Windows kill() ends only the app's own process, at once, and its server and OpenCode stay.
-      // Ctrl+C reaches the app by itself there, so it gets time to quit before the whole tree is ended.
-      const stop = () => {
-        if (!windows) return child.kill('SIGTERM');
-        setTimeout(() => {
-          if (child.exitCode === null) spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-        }, 10_000).unref();
-      };
+      const stop = () => child.kill('SIGTERM');
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);
       try {
