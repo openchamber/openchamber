@@ -365,13 +365,13 @@ priv fn durable_started(pids: Vec<str>) -> Map<u64, i64> needs { std.sys.Process
         let words = line.split(" ").filter { word => !word.is_empty() }
         if words.len() != 2 { continue }
         let pid = std.num.parse_u64(words[0]) ?? continue
-        if windows { out[pid] = std.num.parse_i64(words[1].trim()) ?? continue; continue }
+        if windows { let _ = out.insert(pid, std.num.parse_i64(words[1].trim()) ?? continue); continue }
         // How long it runs: [[days-]hours:]minutes:seconds.
         let parts = words[1].replace("-", ":").split(":")
         let scale: [i64; 4] = [1, 60, 3600, 86400]
         let lived: i64 = 0
         for i in 0..std.num.min(parts.len(), 4) { lived += (std.num.parse_i64(parts[parts.len() - 1 - i]) ?? 0) * scale[i] }
-        out[pid] = now - lived
+        let _ = out.insert(pid, now - lived)
     }
     out
 }
