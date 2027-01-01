@@ -1,0 +1,51 @@
+namespace ocextauth
+
+pub struct Ask {
+    pub method: str,
+    pub url: str,
+    pub headers: Vec<(str, str)> = [],
+    pub body: Option<str> = .None,
+    pub timeout_ms: u64 = 20000,
+    pub max_bytes: u64 = 8000000,
+    pub follow: bool = false,
+}
+
+pub struct Got {
+    pub status: u16,
+    pub headers: Vec<(str, str)> = [],
+    pub body: Vec<u8> = [],
+}
+
+pub struct Answer {
+    pub status: u16,
+    pub body: std.json.Value = std.json.Value.Null,
+    pub html: str = "",
+    pub announce: bool = false,
+}
+
+// send: one HTTP exchange; redirects followed only when follow; Err is
+// "timeout", "too-large" or a network error text.
+//
+// host(op, provider) returns a record:
+//   available: bool, name: str, connected: bool, label: str,
+//   token: str|null, value: any, done: bool,
+//   failure: null | { stage: "lookup"|"op", message: str|null, code: str }
+// available is true when the provider has host access. For op "account" the
+// record carries connected/label, for "token" it carries token, for "start"
+// it carries the tracker's start result in value, and for "disconnect" done.
+// failure.message is null when the tracker threw something that is not an
+// Error; failure.code is the GuestOAuthError code when one was thrown.
+//
+// remember stores a record under its key for ttl_ms; a later recall removes
+// and returns it, or returns std.json.Value.Null when missing or expired. This package also
+// uses "guest:<id>" keys as an index of one guest's pending authorization.
+// hold waits until nobody else holds the key and answers whether it had to
+// wait. "store" covers one change of the file, "refresh:<id>" one refresh.
+pub shareable service Wire {
+    fn hold(key: str) -> bool;
+    fn release(key: str);
+    fn send(ask: Ask) -> Result<Got, str>;
+    fn host(op: str, provider: str) -> std.json.Value;
+    fn remember(state: str, record: std.json.Value, ttl_ms: u64);
+    fn recall(state: str) -> std.json.Value;
+}

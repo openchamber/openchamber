@@ -8,6 +8,8 @@ import "C"
 import (
 	"bufio"
 	"bytes"
+	"compress/flate"
+	"compress/gzip"
 	"compress/zlib"
 	"context"
 	"encoding/binary"
@@ -1040,6 +1042,130 @@ func guestZip(endpoint string) []byte {
 		}
 	}
 	return nil
+}
+
+type outsideRequest struct {
+	URL       string      `json:"url"`
+	Method    string      `json:"method"`
+	Headers   [][2]string `json:"headers"`
+	Body      *string     `json:"body"`
+	TimeoutMS uint64      `json:"timeout_ms"`
+	Limit     int64       `json:"limit"`
+	Follow    bool        `json:"follow"`
+	Proxy     string      `json:"proxy"`
+}
+
+type outsideReply struct {
+	Status  int         `json:"status"`
+	Headers [][2]string `json:"headers"`
+	Body    []byte      `json:"body"`
+	Error   string      `json:"error,omitempty"`
+}
+
+// A request an extension asked for, to the address it declared. It behaves as
+// JavaScript's fetch: the same default headers, encodings and redirects.
+//
+//export ocfetch_outside
+func ocfetch_outside(input unsafe.Pointer, n C.uint64_t) C.uint64_t {
+	job, raw := &modelsJob{done: make(chan struct{})}, C.GoBytes(input, C.int(n))
+	go func() {
+		defer close(job.done)
+		var q outsideRequest
+		reply := outsideReply{Error: "failed"}
+		if json.Unmarshal(raw, &q) == nil {
+			reply = outsideFetch(q)
+		}
+		job.body, _ = json.Marshal(reply)
+	}()
+	return C.uint64_t(cgo.NewHandle(job))
+}
+
+func outsideFetch(q outsideRequest) outsideReply {
+	failed := outsideReply{Error: "failed"}
+	via, ok := outboundProxyURL(q.Proxy)
+	u, err := url.Parse(q.URL)
+	if !ok || err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" || q.TimeoutMS == 0 {
+		return failed
+	}
+	ctx, cancel := context.WithTimeout(modelsLife, time.Duration(q.TimeoutMS)*time.Millisecond)
+	defer cancel()
+	var body io.Reader
+	if q.Body != nil {
+		body = strings.NewReader(*q.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, q.Method, u.String(), body)
+	if err != nil {
+		return failed
+	}
+	for name, value := range map[string]string{"Accept": "*/*", "Accept-Language": "*", "Sec-Fetch-Mode": "cors", "User-Agent": "node", "Accept-Encoding": "gzip, deflate"} {
+		req.Header.Set(name, value)
+	}
+	for _, header := range q.Headers {
+		req.Header.Set(header[0], header[1])
+	}
+	tr := &http.Transport{DisableCompression: true, MaxResponseHeaderBytes: 100 << 10}
+	if via != nil {
+		tr.Proxy = http.ProxyURL(via)
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+		if !q.Follow {
+			return http.ErrUseLastResponse
+		}
+		if len(via) > 20 {
+			return errors.New("redirect count exceeded")
+		}
+		return nil
+	}}
+	res, err := client.Do(req)
+	late := func() outsideReply {
+		if ctx.Err() == context.DeadlineExceeded {
+			return outsideReply{Error: "timeout"}
+		}
+		return failed
+	}
+	if err != nil {
+		return late()
+	}
+	defer res.Body.Close()
+	if res.ContentLength > q.Limit {
+		return outsideReply{Error: "too-large"}
+	}
+	stream := io.Reader(res.Body)
+	codings := strings.Split(strings.ToLower(res.Header.Get("Content-Encoding")), ",")
+	for i := len(codings) - 1; i >= 0; i-- {
+		switch strings.TrimSpace(codings[i]) {
+		case "gzip", "x-gzip":
+			stream, err = gzip.NewReader(stream)
+		case "deflate":
+			// Servers send it with and without the zlib header.
+			start := bufio.NewReader(stream)
+			if first, peek := start.Peek(1); peek == nil && first[0]&15 == 8 {
+				stream, err = zlib.NewReader(start)
+			} else {
+				stream = flate.NewReader(start)
+			}
+		}
+		if err == io.EOF {
+			stream, err = strings.NewReader(""), nil
+			break
+		}
+		if err != nil {
+			return late()
+		}
+	}
+	out, err := io.ReadAll(io.LimitReader(stream, q.Limit+1))
+	if err != nil {
+		return late()
+	}
+	if int64(len(out)) > q.Limit {
+		return outsideReply{Error: "too-large"}
+	}
+	reply := outsideReply{Status: res.StatusCode, Body: out}
+	for name, values := range res.Header {
+		reply.Headers = append(reply.Headers, [2]string{strings.ToLower(name), strings.Join(values, ", ")})
+	}
+	return reply
 }
 
 // Starts a download and returns at once. Ask ocfetch_models_state for its end.

@@ -30,6 +30,8 @@ priv struct ExtState {
     memory: ocext.Memory = ocext.Memory.new(),
     grants: Vec<ExtGrant> = [],
     checks: Map<str, ExtCheck> = Map.new(),
+    signins: Vec<ExtSignin> = [],
+    held: Vec<str> = [],
 }
 
 // Every ordinary release. A pinned catalogue and a supervised server answer for themselves.

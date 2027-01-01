@@ -1,0 +1,240 @@
+namespace ocextauth
+
+priv fn is_guest_request_path(value: str) -> bool {
+    if !value.starts_with("/") || value.contains("\0") || value.contains("\\") || value.contains("://") {
+        return false
+    }
+    if occonfig.js_length(value) > REQUEST_PATH_MAX { return false }
+    for segment in value.split("/") {
+        if segment == "." || segment == ".." { return false }
+    }
+    true
+}
+
+priv fn send_raw(
+    move method: str,
+    move url: str,
+    move headers: Vec<(str, str)>,
+    move body: Option<str>,
+    timeout_ms: u64,
+    max_bytes: u64,
+    follow: bool,
+) -> Result<Got, str> needs { Wire } {
+    Wire.send(Ask { method, url, headers, body, timeout_ms, max_bytes, follow })
+}
+
+priv fn join_guest_request_url(api_origin: str, path: str, query: std.json.Value) -> Option<str> {
+    if !is_guest_request_path(path) { return .None }
+    let resolved: std.url.Url = std.url.resolve("${api_origin}/", path) catch {
+        std.Malformed { .. } => return .None,
+    }
+    if resolved.origin() != api_origin { return .None }
+    let entries: Vec<str> = if query.is_object() { ocext.names(query) } else { [] }
+    if entries.is_empty() { return .Some(resolved.href()) }
+    let params = match resolved.query {
+        .Some(existing) => std.url.QueryParams.parse(existing) catch {
+            std.Malformed { .. } => return .None,
+        },
+        .None => std.url.QueryParams.new(),
+    }
+    for key in entries {
+        let item = ocext.field(query, key.clone())
+        let .Some(value) = item.as_str() else { return .None }
+        params.set(key, value)
+    }
+    let query_text = params.to_str(.Form)
+    .Some(url_with_query(resolved, query_text))
+}
+
+priv fn response_too_large_fault() -> Fault {
+    oauth_fault("RESPONSE_TOO_LARGE", "The API answered with more than ${RESPONSE_MAX} bytes. Ask for a smaller page.")
+}
+
+priv fn send_authorized(
+    url: str,
+    method: str,
+    body: Option<str>,
+    token: str,
+    authorization: str,
+) -> Got needs { Wire } fails { Fault } {
+    let headers: Vec<(str, str)> = [
+        ("Accept", "application/json"),
+        ("Authorization", guest_authorization_header(token, authorization)),
+    ]
+    if method != "GET" && body.is_some() {
+        headers.push(("Content-Type".clone(), "application/json".clone()))
+    }
+    let payload: Option<str> = if method != "GET" { body.clone() } else { .None }
+    let sent = send_raw(method.clone(), url.clone(), headers, payload, REQUEST_TIMEOUT_MS, RESPONSE_MAX, false)
+    match sent {
+        .Ok(got) => got,
+        .Err(reason) => {
+            if reason == "too-large" { fail response_too_large_fault() }
+            fail Fault.Internal
+        },
+    }
+}
+
+priv fn read_capped_body(got: Got) -> str fails { Fault } {
+    let declared: f64 = 0.0
+    let seen = false
+    for pair in got.headers {
+        if std.text.eq_ignore_ascii_case(pair.0, "content-length") {
+            let raw = occonfig.js_trim(pair.1)
+            declared = std.num.parse_f64(raw) ?? 0.0
+            seen = true
+            break
+        }
+    }
+    if seen && declared.is_finite() && declared > RESPONSE_MAX.to_f64() {
+        fail response_too_large_fault()
+    }
+    if got.body.len() > RESPONSE_MAX { fail response_too_large_fault() }
+    std.text.from_utf8_lossy(got.body.view_of())
+}
+
+priv struct RequestInput {
+    pub method: str,
+    pub path: str,
+    pub query: std.json.Value,
+    pub body: Option<str>,
+}
+
+priv fn parse_request_body(body: std.json.Value) -> Option<RequestInput> {
+    if !body.is_object() || !occonfig.has(body, "method") || !occonfig.has(body, "path") { return .None }
+    let method_item = occonfig.field(body, "method")
+    let .Some(method) = method_item.as_str() else { return .None }
+    let methods: Vec<str> = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    if !methods.contains(method) { return .None }
+    let path_item = occonfig.field(body, "path")
+    let .Some(path_raw) = path_item.as_str() else { return .None }
+    let path = occonfig.js_trim(path_raw)
+    if path.is_empty() || !is_guest_request_path(path) { return .None }
+    let query: std.json.Value = std.json.Value.Null
+    if occonfig.has(body, "query") {
+        let query_item = occonfig.field(body, "query")
+        if !query_item.is_object() { return .None }
+        let clean = std.json.object()
+        for key in occonfig.names(query_item) {
+            let key_len = occonfig.js_length(key)
+            if key_len < 1 || key_len > 128 { return .None }
+            let item = occonfig.field(query_item, key.clone())
+            let .Some(value) = item.as_str() else { return .None }
+            if occonfig.js_length(value) > 2000 { return .None }
+            clean.push(key, .Str(value.clone()))
+        }
+        query = clean.finish()
+    }
+    let request_body: Option<str> = .None
+    if occonfig.has(body, "body") {
+        let item = occonfig.field(body, "body")
+        let .Some(value) = item.as_str() else { return .None }
+        if occonfig.js_length(value) > 64000 { return .None }
+        request_body = .Some(value.clone())
+    }
+    .Some(RequestInput { method: method.clone(), path, query, body: request_body })
+}
+
+pub fn request(
+    file: str,
+    guest: std.json.Value,
+    disabled: bool,
+    body: std.json.Value,
+) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } {
+    if !occonfig.truthy(ocext.field(guest, "integration")) {
+        return answer_json(404, error_body("not-found"))
+    }
+    let name = ocext.text(guest, "name")
+    if disabled {
+        return answer_json(400, error_message_body("DISABLED", "${name} is disabled in Settings → Extensions."))
+    }
+    if !ocext.granted(guest).contains("network") {
+        return answer_json(400, error_message_body("NOT_GRANTED", "${name} has not been allowed to use external services. Review it in Settings → Extensions."))
+    }
+    let .Some(input) = parse_request_body(body) else { return answer_json(400, error_body("invalid-request")) }
+    let result: Result<std.json.Value, Fault> = try request_core(file, guest, input)
+    match result {
+        .Ok(response) => answer_json(200, response),
+        .Err(Fault.OAuth { code, message }) => {
+            let status: u16 = if code == "DISCONNECTED" { 409 } else if code == "RESPONSE_TOO_LARGE" { 502 } else { 400 }
+            answer_json(status, error_message_body(code, message))
+        },
+        .Err(Fault.Internal) => answer_json(500, error_body("Failed to proxy guest request")),
+    }
+}
+
+priv fn request_core(
+    file: str,
+    guest: std.json.Value,
+    input: RequestInput,
+) -> std.json.Value needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } fails { Fault } {
+    let integration = ocext.field(guest, "integration")
+    let .Some(api) = ocext.integration_api(integration) else {
+        fail oauth_fault("NO_INTEGRATION", "This guest does not declare an API origin.")
+    }
+    let methods: Vec<str> = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    if !methods.contains(input.method) {
+        fail oauth_fault("BAD_METHOD", "Unsupported request method.")
+    }
+    let .Some(url) = join_guest_request_url(api.origin.clone(), input.path.clone(), input.query.clone()) else {
+        fail oauth_fault("BAD_PATH", "Request path must stay on the declared apiOrigin.")
+    }
+    let host_token = host_token_for(integration)?
+    let stored: Option<std.json.Value> = if !host_token.is_empty() {
+        .None
+    } else {
+        take_usable_auth(file, guest)?
+    }
+    let access_token = if !host_token.is_empty() {
+        host_token.clone()
+    } else {
+        match stored {
+            .Some(entry) => {
+                let item = ocext.field(entry, "accessToken")
+                match item.as_str() {
+                    .Some(value) => value.clone(),
+                    .None => "".clone(),
+                }
+            },
+            .None => "".clone(),
+        }
+    }
+    if access_token.is_empty() { fail oauth_fault("DISCONNECTED", "Not connected.") }
+    let id = ocext.text(guest, "id")
+    let response = send_authorized(url.clone(), input.method.clone(), input.body.clone(), access_token.clone(), api.authorization.clone())?
+    if response.status == 401 {
+        let refreshed = if !host_token.is_empty() {
+            host_token_for(integration)?
+        } else {
+            match (try refresh_guest_access_token(file, guest, access_token)) {
+                .Ok(found) => match found {
+                    .Some(token) => token,
+                    .None => "".clone(),
+                },
+                .Err(_) => "".clone(),
+            }
+        }
+        if refreshed.is_empty() || refreshed == access_token {
+            if host_token.is_empty() {
+                let dropped = drop_guest_tokens(file, id.clone(), Guard.TokenIs(access_token.clone()))
+                if !dropped.ok { fail Fault.Internal }
+            }
+            fail oauth_fault("DISCONNECTED", "Not connected.")
+        }
+        access_token = refreshed
+        response = send_authorized(url.clone(), input.method.clone(), input.body.clone(), access_token.clone(), api.authorization.clone())?
+        if response.status == 401 {
+            if host_token.is_empty() {
+                let dropped = drop_guest_tokens(file, id.clone(), Guard.TokenIs(access_token.clone()))
+                if !dropped.ok { fail Fault.Internal }
+            }
+            fail oauth_fault("DISCONNECTED", "Not connected.")
+        }
+    }
+    let status = response.status
+    let body_text = read_capped_body(response)?
+    let out = std.json.object()
+    out.push("status", number_value(status.to_u64()))
+    out.push("body", .Str(body_text))
+    out.finish()
+}

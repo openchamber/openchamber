@@ -553,7 +553,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
         }
         if ext_route(meta.route_id) && ext_open(config) {
-            return .Reply(ext_request(req, meta, config, pages, builtins, scm_env))
+            return .Reply(ext_request(req, meta, config, pages, builtins, scm_env, linear_config))
         }
         if static_route(meta.route_id) { return .Reply(static_response(req, config)) }
         if meta.route_id >= 110 && meta.route_id <= 117 { return queue_answer(output, meta, queue_api(req, config, queue)) }
