@@ -78,6 +78,19 @@ priv fn prepend(mut pending: Vec<str>, path: str) {
     }
 }
 
+// What the link `name` in `dir`, which is the folder `current`, says.
+priv fn link_text(dir: std.os.DirFd, current: str, name: str) -> str needs { std.os.Libc } fails { std.os.Errno, Error } {
+    if std.os.target() is .Windows {
+        let link = ocdirlock.behind(std.path.join(current, name))
+        if link.is_empty() { fail std.os.Errno { code: std.os.ENOENT } }
+        return link
+    }
+    let buf = std.bytes.Bytes.zeroed(4096)
+    let n = std.os.readlinkat(dir, name, mut buf.slice_mut(0, 4096))?
+    if n == 4096 { fail .NameTooLong }
+    std.text.from_utf8_slice(buf.view_of()[0..n]) catch { std.Malformed { .. } => { fail .InvalidPath } }
+}
+
 // Resolve link components before interpreting any subsequent "..".
 priv fn walk(root: str, full: str, mut dir: std.os.DirFd) -> Target
     needs { std.os.Libc } fails { std.os.Errno, Error }
@@ -100,17 +113,10 @@ priv fn walk(root: str, full: str, mut dir: std.os.DirFd) -> Target
         let info = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?
         let kind = std.sys.stat_meta(info).kind
         if kind is .Symlink {
-            // std cannot read a link through its parent handle on Windows.
-            if std.os.target() is .Windows { fail .LinkLoop }
             hops += 1
             if hops > 40 { fail .LinkLoop }
-            let buf = std.bytes.Bytes.zeroed(4096)
-            let n = std.os.readlinkat(dir, name, mut buf.slice_mut(0, 4096))?
-            if n == 4096 { fail .NameTooLong }
-            let link = std.text.from_utf8_slice(buf.view_of()[0..n]) catch {
-                std.Malformed { .. } => { fail .InvalidPath },
-            }
-            if link.starts_with("/") {
+            let link = link_text(dir, current, name)?
+            if ocdirlock.rooted(link) {
                 prepend(mut pending, relative(root, link)?)
                 current = root.clone()
                 std.os.DirFd.close_quiet(std.mem.replace(mut dir, directory(root)?))

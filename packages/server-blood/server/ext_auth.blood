@@ -135,8 +135,17 @@ priv fn ext_release(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str) { p
 
 priv layer ExtWire(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, linear_config: str): ocextauth.Wire
     needs { occrypt.Crypto, tls.Tls, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, occapabilities.Idna } {
-    fn hold(key: str) -> bool { ext_hold(pages, key) }
-    fn release(key: str) { ext_release(pages, key) }
+    // A refresh token works once, so the other server has to wait for its answer too.
+    fn hold(key: str) -> bool {
+        let here = ext_hold(pages, key)
+        let (turn, there) = store_wait(config.profile.path, "guest-auth-${std.enc.hex_32(std.crypto.sha256(key))[0..16]}", if key == "store" { TURN_WAIT_MS } else { 60000 })
+        pages.with_mutex { mut p => p.extensions.turns.insert(key.clone(), turn) }
+        here || there
+    }
+    fn release(key: str) {
+        store_done(pages.with_mutex { mut p => p.extensions.turns.remove(key) ?? -1 })
+        ext_release(pages, key)
+    }
     fn send(ask: ocextauth.Ask) -> Result<ocextauth.Got, str> { ext_send(config, ask) }
     fn host(op: str, provider: str) -> std.json.Value {
         if provider != "linear" { return .Null }

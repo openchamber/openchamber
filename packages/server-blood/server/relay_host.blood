@@ -145,7 +145,9 @@ priv fn relay_ensure(config: Access, _turn: RelayTurn, port: u16) -> Option<str>
     let at = relay_place(config,mut state)?
     let id = relay_prepare(config,at)?
     if !at.enabled && !relay_save(config,state,true,at.url) { return .None }
-    if !relay_running(config,at,id) && !relay_start(config,at.url,id,at.revision,port) { return .None }
+    // The same identity on two connections would throw each other out, so the leader connects for both.
+    if !leads(config) { leader_poke(config) }
+    else if !relay_running(config,at,id) && !relay_start(config,at.url,id,at.revision,port) { return .None }
     relay_offer(config,at,id)
 }
 
@@ -179,6 +181,7 @@ priv fn relay_demand(config: Access) -> Option<bool>
 priv fn relay_settle(config: Access, turn: RelayTurn, port: u16)
     needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
     let needed = relay_demand(config) ?? return
+    if !leads(config) { leader_poke(config) }
     if needed && relay_open(config) {
         let _ = relay_ensure(config,turn,port)
         return
@@ -214,9 +217,12 @@ priv fn relay_loop(config: Access, stop: std.sync.Channel<u8>)
         // A file closed and opened again between two looks is another file.
         let seen = relay_seen(config)
         relay_reconcile(config,config.port)
-        for _ in 0..6 {
-            if !(stop.recv_timeout(10000000000) is .Err(.Timeout)) { return }
-            if relay_seen(config) != seen { break }
+        let (leading,called) = (leads(config),leader_called(config))
+        for at in 0..60 {
+            if !(stop.recv_timeout(1000000000) is .Err(.Timeout)) { return }
+            let now = leads(config)
+            if now != leading || now && leader_called(config) != called { break }
+            if at % 10 == 9 && relay_seen(config) != seen { break }
         }
     }
 }
@@ -336,8 +342,9 @@ priv fn relay_request(req: http.Request, config: Access, reader: std.sync.Mutex<
         if !stored { return problem(500,"Could not save the relay settings") }
     }
     let input = relay_input(url,id,revision,config.version,port)
-    if (enable || (reset && choice.enabled && !blocked)) && !relay_start(config,url,id,revision,port) { return unavailable }
+    if (enable || (reset && choice.enabled && !blocked)) && leads(config) && !relay_start(config,url,id,revision,port) { return unavailable }
     if !enable && !choice.enabled { relay_stop() }
+    if (enable || disable || reset) && !leads(config) { leader_poke(config) }
     let live = relay_call(-1,"host-status",input)
     relay_status(config,reader,field_text(live,"state"),push_yes(live,"identityConflict"),field_text(live,"lastError"),
         push_get(live,"connectedClients").as_u64() ?? 0)

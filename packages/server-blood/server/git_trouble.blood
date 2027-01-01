@@ -28,13 +28,13 @@ priv fn git_top(folder: str) -> str needs { std.sys.Fs, std.os.Libc } {
     while !at.is_empty() && at != "/" {
         let marker = std.os.lstat("$at/.git") catch { std.os.Errno { .. } => {
             if git_admin(at) { return "" }
-            at = std.path.parent(at) ?? "/"
+            at = ocdirlock.above(at)
             let next = std.os.lstat(at) ?? return ""
             if std.sys.stat_dev(next) != dev { return "" }
             continue
         } }
         if std.sys.stat_meta(marker).kind != .Dir || git_admin("$at/.git") { return at }
-        at = std.path.parent(at) ?? "/"
+        at = ocdirlock.above(at)
     }
     ""
 }
@@ -56,8 +56,8 @@ priv fn git_folder_fault(target: str) -> str needs { std.sys.Fs, std.os.Libc } {
     while true {
         if std.sys.Fs.exists("$at/.git") ?? false { return "" }
         if (std.sys.Fs.exists("$at/HEAD") ?? false) && (std.sys.Fs.exists("$at/objects") ?? false) && (std.sys.Fs.exists("$at/refs") ?? false) { return "" }
-        if at == "/" || at.is_empty() { break }
-        at = std.path.parent(at) ?? "/"
+        at = ocdirlock.above(at)
+        if at.is_empty() { break }
         let next = std.os.lstat(at) ?? break
         if std.sys.stat_dev(next) != std.sys.stat_dev(first) {
             return "fatal: not a git repository (or any parent up to mount point $at)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n"

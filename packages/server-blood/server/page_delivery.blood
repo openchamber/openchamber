@@ -57,7 +57,7 @@ priv fn page_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 priv fn page_ready(config: Access, mut owner: AnswerOwner) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Clock } {
     if !local_page_writer(config, owner) { return false }
     if !owner.runtimes.is_empty() { return true }
-    let runtime = ocanswers.Runtime.start(config.profile.path, machine_time()) catch { std.sys.IoError { .. } => {
+    let runtime = ocanswers.Runtime.start(own_root(config), machine_time()) catch { std.sys.IoError { .. } => {
         std.sys.Stdio.eprintln("[render.page] failed to load later pages")
         return false
     } }

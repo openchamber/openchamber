@@ -5,7 +5,8 @@ namespace server
 // False asks for another try.
 priv fn dispatch_import(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
     let root = config.profile.path.clone()
-    if root.is_empty() || (std.sys.Fs.exists("$root/$RESULTS") ?? return false) { return true }
+    // They belong to the first server, which has them already when another one starts beside it.
+    if root.is_empty() || !config.durable.place.is_empty() || (std.sys.Fs.exists("$root/$RESULTS") ?? return false) { return true }
     let journal = ocdispatch.Journal.new()
     for name in folder_names(root) {
         if !name.starts_with("dispatch-results.blood.") || !name.ends_with(".json") { continue }

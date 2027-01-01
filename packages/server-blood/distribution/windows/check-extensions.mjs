@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {delimiter, join, resolve} from 'node:path';
@@ -19,7 +19,8 @@ const tools = process.argv[3];
 const wine = process.argv[4];
 const drive = native ? '' : process.env.WINEPREFIX + '/drive_c';
 const win = path => (native ? path : 'C:' + path.slice(drive.length)).replaceAll('/', '\\');
-const home = mkdtempSync(native ? join(tmpdir(), 'Ext ') : drive + '/Ext ').replaceAll('\\', '/');
+const seen = path => path.startsWith(drive) ? win(path) : `Z:${path}`.replaceAll('/', '\\');
+const home = mkdtempSync(native ? join(realpathSync.native(tmpdir()), 'Ext ') : drive + '/Ext ').replaceAll('\\', '/');
 const program = native ? join(tools, 'git.exe') : '/usr/bin/git';
 const clean = {HOME: home, GIT_CONFIG_NOSYSTEM: '1', PATH: process.env.PATH, ...(native ? {SystemRoot: process.env.SystemRoot} : {})};
 const git = (cwd, ...args) => execFileSync(program, args, {cwd, encoding: 'utf8', env: clean}).trim();
@@ -80,10 +81,10 @@ const secret = randomBytes(32).toString('hex');
 const profile = `${home}/.config/openchamber`;
 const stop = async () => { if (child && child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await once(child, 'exit'); } };
 const start = async () => {
-  const folder = native ? tools : tools.startsWith(drive) ? win(tools) : tools;
+  const folder = native ? tools : seen(tools);
   const command = native ? [server, ['--port', '0']] : [wine, [server, '--port', '0']];
   child = spawn(...command, {cwd: `${home}/work`, stdio: ['ignore', 'ignore', 'pipe'], env: {
-    ...process.env, ...(native ? {PATH: `${folder}${delimiter}${process.env.PATH}`} : {WINEPATH: [folder, ...(process.env.WINE_POWERSHELL ? [process.env.WINE_POWERSHELL] : [])].join(';')}),
+    ...process.env, ...(native ? {HOME: undefined, PATH: `${folder}${delimiter}${process.env.PATH}`} : {WINEPATH: [folder, ...(process.env.WINE_POWERSHELL ? [seen(process.env.WINE_POWERSHELL)] : [])].join(';')}),
     USERPROFILE: win(home), TEMP: win(`${home}/Temp`), TMP: win(`${home}/Temp`), LOCALAPPDATA: win(`${home}/Local`), APPDATA: win(`${home}/Roaming`),
     GIT_CONFIG_GLOBAL: win(`${home}/.gitconfig`), OPENCHAMBER_LOCAL_DIRECTORY: win(`${home}/work`).replaceAll('\\', '/'), OPENCHAMBER_DATA_DIR: win(profile),
     OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_TOKEN: secret}});
@@ -126,10 +127,10 @@ const oldKey = text => {
 };
 // What the plugin itself, inside OpenCode, got as its key.
 const pluginGot = async (id, key) => {
-  const seen = `${profile}/seen-${id}`, end = Date.now() + 60000;
+  const file = `${profile}/seen-${id}`, end = Date.now() + 60000;
   for (;;) {
     await ask('GET', `/api/provider?directory=${encodeURIComponent(win(`${home}/work`).replaceAll('\\', '/'))}`).catch(() => {});
-    const now = existsSync(seen) ? readFileSync(seen, 'utf8') : 'nothing';
+    const now = existsSync(file) ? readFileSync(file, 'utf8') : 'nothing';
     if (now === hash(key)) return;
     assert.ok(Date.now() < end, `the plugin got ${now === hash('undefined') ? 'no key' : now === 'nothing' ? 'not started' : 'another key'}`);
     await new Promise(done => setTimeout(done, 1000));

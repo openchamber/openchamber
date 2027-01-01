@@ -101,7 +101,7 @@ priv fn path_under(path: str, root: str) -> bool {
 // A relative name starts in the folder the server runs in.
 priv fn path_here(path: str) -> str needs { std.sys.Fs } {
     if path_rooted(path) { return normalized_path(path) }
-    normalized_path(std.path.join(wire_path(std.sys.Fs.resolve(".") ?? "/"), path))
+    normalized_path(std.path.join(wire_path(ocdirlock.resolve(".") ?? "/"), path))
 }
 
 // main reads a body only when it is declared as JSON.

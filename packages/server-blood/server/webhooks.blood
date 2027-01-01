@@ -73,6 +73,8 @@ priv fn hook_update(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { ServiceStop } {
     trigger_hold(queue, HOOKS_FILE)
     defer { trigger_let(queue, HOOKS_FILE) }
+    let turn = store_turn(config.profile.path, HOOKS_FILE)
+    defer store_done(turn)
     let rows = hooks_list(config)?
     let at = rows.len()
     for i in 0..rows.len() { if octasks.text(rows[i], "key") == key { at = i } }

@@ -5,7 +5,7 @@ namespace server
 priv fn opencode_mark(config: Access, binary: str, plugin: ocprocess.RetryPlugin, switches: str) -> str needs { std.sys.Fs, std.os.Libc } {
     let text = std.sys.Fs.read_text(switches) ?? return ""
     let extra: Vec<str> = [config.root.clone(), text, SHELL_SOURCE.clone(), limit_source(), SECRET_PRELOAD.clone(), TEAM_PRELOAD.clone(), std.json.encode(occaller.control_actions())]
-    ocprocess.launch_mark(binary, "${config.profile.path}/opencode", plugin, switches, config.opencode_env, std.json.encode(extra))
+    ocprocess.launch_mark(binary, own_path(config,"opencode"), plugin, switches, config.opencode_env, std.json.encode(extra))
 }
 
 priv fn opencode_key(value: str, size: u64) -> bool {
@@ -39,7 +39,7 @@ priv fn opencode_keys(mut config: Access, child: ocprocess.Child) -> bool {
 priv fn opencode_recover(mut config: Access, mark: str) -> Result<Vec<ocprocess.Child>, str>
     needs { occrypt.Crypto, ocprocess.Native, DuplexIO, http.Client, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
     for _ in 0..2 {
-        let found: Option<ocprocess.Child> = ocprocess.claim("${config.profile.path}/opencode", config.durable.home.is_empty()) catch {
+        let found: Option<ocprocess.Child> = ocprocess.claim(own_path(config,"opencode"), config.durable.home.is_empty()) catch {
             ocprocess.Unowned { pid } => return .Err("Process $pid uses the OpenCode data of ${config.profile.path} and is not known to belong to this server. It was left alone. Stop it and start again."),
             e => return .Err(opencode_unstarted(config.opencode_binary, e)),
         }
@@ -48,7 +48,7 @@ priv fn opencode_recover(mut config: Access, mark: str) -> Result<Vec<ocprocess.
         probe.upstream = child.port()
         probe.upstream_auth = opencode_auth(child)
         if !mark.is_empty() && child.launch() == mark && probe.upstream != 0 && ready(probe) && opencode_keys(mut config, child) &&
-            duplex_resume("${config.profile.path}/opencode", child.pid().to_u64()) {
+            duplex_resume(own_path(config,"opencode"), child.pid().to_u64()) {
             std.sys.Stdio.eprintln("Going on with the OpenCode of an earlier server: process ${child.pid()}")
             let group = Vec.new_linear<ocprocess.Child>()
             group.push_linear(move child)

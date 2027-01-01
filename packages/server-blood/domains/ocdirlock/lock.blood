@@ -28,8 +28,10 @@ pub fn owned(fd: std.os.BorrowedFd, st: std.sys.CStat, refused: u16) -> bool {
 }
 
 // Root in a container works on the files of the person who mounted them, as the old server did.
+// Windows has no owner here to compare: the access list of the folder above, checked
+// on its own, covers what is inside.
 pub fn mine(st: std.sys.CStat) -> bool {
-    std.os.current_euid() == .Some(std.sys.stat_uid(st)) || std.os.current_euid() == .Some(0)
+    std.os.target() is .Windows || std.os.current_euid() == .Some(std.sys.stat_uid(st)) || std.os.current_euid() == .Some(0)
 }
 
 // `owned` for the folder that holds the files. The old server never asked who owns it: a container volume

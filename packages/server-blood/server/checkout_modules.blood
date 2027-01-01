@@ -102,7 +102,7 @@ priv fn checkout_module_install(config: Access, root: str, job: ModuleDownload, 
     needs { occrypt.Crypto, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, occapabilities.Idna } {
     let dest = "$root/${job.path}"
     let parent = std.path.parent(dest) ?? return "INVALID_REQUEST"
-    if ocdirlock.wire(std.sys.Fs.resolve(parent) ?? "") != parent || ocdirlock.wire(std.sys.Fs.resolve(dest) ?? "") != dest ||
+    if ocdirlock.wire(ocdirlock.resolve(parent) ?? "") != parent || ocdirlock.wire(ocdirlock.resolve(dest) ?? "") != dest ||
         !(std.sys.Fs.list(dest) ?? return "INVALID_REQUEST").is_empty() { return "INVALID_REQUEST" }
     let grant = checkout_grant(config,root,"submodule",job.link.url) ?? return "AUTHENTICATION_REQUIRED"
     let auth = checkout_module_auth(config,grant,job.link.url) ?? return "AUTHENTICATION_REQUIRED"
@@ -136,7 +136,7 @@ priv fn checkout_module_install(config: Access, root: str, job: ModuleDownload, 
     if current.endpoint != auth.endpoint || current.user != auth.user || current.secret != auth.secret ||
         checkout_head(job.parent) != .Some(job.revision.clone()) ||
         sb_command(job.parent,git,["ls-files","-s","-z","--",link.path.clone()]) != .Some("160000 ${link.oid} 0\t${link.path}\0") ||
-        ocdirlock.wire(std.sys.Fs.resolve(dest) ?? "") != dest { return "INVALID_REQUEST" }
+        ocdirlock.wire(ocdirlock.resolve(dest) ?? "") != dest { return "INVALID_REQUEST" }
     if checkout_stopped(lease) { return "CANCELLED" }
     ocdirlock.rename_at(private_dir,name,dir,dest[parent.len()+1..]) ?? return "TRANSPORT_FAILED"
     installed = true

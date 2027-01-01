@@ -57,7 +57,8 @@ if [[ $verb != lint && $# == 0 ]]; then
   # Packaging refuses these before it compiles anything.
   cmp package.lock domains/package.lock || rc=1
   bash isolated.sh bun --no-install "$PWD/distribution/route-ids.mjs" "$stage/server" || rc=1
-  if [[ $rc != 0 ]]; then echo 'FAILED step: package.lock or route-ids.mjs' >&2; [[ $verb == check ]] || exit 1; fi
+  bash distribution/host-paths.sh || rc=1
+  if [[ $rc != 0 ]]; then echo 'FAILED step: package.lock, route-ids.mjs or host-paths.sh' >&2; [[ $verb == check ]] || exit 1; fi
 fi
 if [[ $mode == off || $verb == codegen ]]; then cd "$stage"; else
   tree=$(printf '%s' "$(pwd -P)" | sha256sum | cut -c1-16)

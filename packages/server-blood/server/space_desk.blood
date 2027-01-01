@@ -140,7 +140,7 @@ priv fn space_local(hub: SpaceHub) -> Option<SpaceDocker> { space_place_named(hu
 priv fn space_dock_options(docker: SpaceDocker) -> SpaceSetupOptions needs { SpaceSide } {
     let env = std.json.object()
     for row in SpaceSide.environment() { if (try row.find("=")) is .Ok(at) { env.push(row[0..at].clone(), .Str { value: row[at + 1..row.len()].clone() }) } }
-    SpaceSetupOptions { platform: match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" }, home: SpaceSide.variable("HOME"), docker_path: docker.program.clone(), environment: env.finish() }
+    SpaceSetupOptions { platform: match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" }, home: SpaceSide.variable(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }), docker_path: docker.program.clone(), environment: env.finish() }
 }
 
 priv fn space_dock_run(program: str, args: Vec<str>, ms: u64, env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {

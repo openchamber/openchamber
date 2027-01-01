@@ -125,7 +125,7 @@ priv fn pulls_waiting(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, sessio
 
 // Writes the list down. Memory is right either way and the next write brings the file up to date.
 priv fn pulls_keep(config: Access, b: PullBoard) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
-    let done = occonfig.write_atomic("${config.profile.path}/$PULLS_FILE", ocwait.watched_text(b.rows, b.revision), true)
+    let done = occonfig.write_atomic(own_path(config, PULLS_FILE), ocwait.watched_text(b.rows, b.revision), true)
     if !done { std.sys.Stdio.eprintln("[pr-watch] failed to persist watches") }
     done
 }
@@ -141,7 +141,7 @@ priv fn pulls_commit(config: Access, mut q: QueueOwner, session: str) -> bool ne
 
 priv fn pulls_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
     if queue.with_mutex({ mut q => q.pulls.loaded }) { return }
-    let file = "${config.profile.path}/$PULLS_FILE"
+    let file = own_path(config, PULLS_FILE)
     let now = machine_time()
     let clock = task_clock()
     let found: (Vec<ocwait.Watched>, u64) = ([], 0)

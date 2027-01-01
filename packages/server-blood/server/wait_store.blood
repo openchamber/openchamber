@@ -31,9 +31,9 @@ priv fn wait_load(config: Access, scope: ocdispatch.Scope) -> Option<WaitState> 
     if !valid_profile(config) || !lead_id(scope.session) || scope.project.is_empty() { return .None }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
     defer dir.close_quiet()
-    let original = result_raw(dir, WAIT_FILE) ?? return .None
+    let original = result_raw(dir,own_name(config,WAIT_FILE)) ?? return .None
     if original.is_empty() {
-        match (try std.os.lstat("${config.profile.path}/render-later-pages.json")) {
+        match (try std.os.lstat("${own_root(config)}/render-later-pages.json")) {
             .Ok(_) => return .None,
             .Err(reason) => { if reason.code != std.os.ENOENT { return .None } },
         }
@@ -69,7 +69,7 @@ priv fn wait_commit(config: Access, mut state: WaitState, candidate: WaitFile, s
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
     defer dir.close_quiet()
     let encoded = std.json.encode(next)
-    if !dispatch_allowed(config) || !checkpoint(dir, config, WAIT_FILE, state.original, encoded) { return false }
+    if !dispatch_allowed(config) || !checkpoint(dir,config,own_name(config,WAIT_FILE), state.original, encoded) { return false }
     for pull in [true, false] {
         let event = next.journal.event(scope, pull)
         if event != state.file.journal.event(scope, pull) && event.is_some() {

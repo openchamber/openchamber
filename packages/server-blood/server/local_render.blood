@@ -187,8 +187,8 @@ priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<st
     answers.with { mut owner =>
         if !local_page_writer(config,owner) || !dispatch_allowed(config) { return denied }
         if owner.runtimes.is_empty() {
-            if !answer_readable(config.profile.path) { return denied }
-            owner.runtimes.push(ocanswers.Runtime.start(config.profile.path,machine_time()) ?? return denied)
+            if !answer_readable(own_root(config)) { return denied }
+            owner.runtimes.push(ocanswers.Runtime.start(own_root(config),machine_time()) ?? return denied)
         }
         if later {
             let source = if program { ui.clone() } else { page_excerpt(html) }
