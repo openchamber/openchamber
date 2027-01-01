@@ -141,6 +141,9 @@ priv fn server_text(job: DictationJob, config: Access, pages: std.sync.Shared<st
         provided = !key.is_empty()
         if !provided { key = "not-required" }
     }
+    if key == "\0" {
+        return voice_failed("Could not resolve authentication method. Expected either apiKey or adminAPIKey to be set. Or for one of the \"Authorization\" or \"api-key\" headers to be explicitly omitted")
+    }
     if plan.address.is_empty() { return voice_failed("Custom server URL is required") }
     if speech_wide(key) is .Some(wide) { return server_refused(provided, 0, wide) }
     let boundary = "----formdata-openchamber-${std.enc.hex_str(std.sys.Random.bytes(12) ?? [])}"
@@ -239,7 +242,11 @@ priv fn opencode_heard(job: DictationJob, config: Access, pages: std.sync.Shared
             .Err(.Response { .. }) => return voice_failed("$model: the answer was too large or broken"),
         }
         let .Ok(reply) = move sent else { return late }
-        if reply.is_ok() { return .Text(occlassify.trim(field_text(std.json.Value.parse_bytes(reply.body) ?? .Null, "text"))) }
+        if reply.is_ok() {
+            let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+            let .Some(heard) = doc.get_view("data") else { return voice_failed("Cannot read properties of undefined (reading 'text')") }
+            return .Text(occlassify.trim(field_text(heard, "text")))
+        }
         let failure = speech_refusal(config, model, reply.status, reply.body)
         if failure.status == 404 && attempt < delays.len() {
             if !voice_wait(delays[attempt], host, job.stream) { return late }

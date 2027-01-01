@@ -2,7 +2,7 @@ namespace server
 
 // One task per model, so a large download never delays another. The caller
 // cancels this at shutdown, which also ends a download from a silent server.
-priv const VOICE_DOWNLOADS: u64 = 8
+priv const VOICE_DOWNLOADS: u64 = 4
 
 priv fn voice_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
@@ -271,6 +271,7 @@ priv fn voice_pull(url: str, path: str, limit: u64, seen: (u64, u64) -> ()) -> s
     let (status, headers, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
     defer http.Client.close_body_quiet(move body)
     if status < 200 || status >= 300 { return "Failed to download $url: $status ${http.reason(status)}" }
+    if status == 204 || status == 205 { return "Failed to download $url: missing response body" }
     let total = std.num.parse_u64(headers.get("content-length") ?? "") ?? 0
     let name = std.path.file_name(path) ?? path
     let file = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { std.sys.IoError { .. } => return "$name could not be saved" }

@@ -2,7 +2,7 @@ namespace server
 
 priv fn say_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Get, "/api/tts/say/status", 1713, .Worker { max_bytes: .Some(0) })?
-    b.add_with_plan(http.Method.Post, "/api/tts/say/speak", 1714, .Worker { max_bytes: .Some(WEB_WIRE) })?
+    b.add(http.Method.Post, "/api/tts/say/speak", 1714, large_body(WEB_WIRE))?
 }
 
 @derive(std.Json)

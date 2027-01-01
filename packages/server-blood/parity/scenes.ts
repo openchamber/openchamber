@@ -134,7 +134,7 @@ async function converse(server: Server, step: Step, headers: Record<string, stri
     if (item.drop) own.socket.terminate();
   }
   await Bun.sleep(60);
-  for (const own of lines.values()) { const kept = [...own.got]; own.got.length = 0; own.socket.close(); await Bun.sleep(10); own.got.length = 0; own.got.push(...kept); }
+  for (const own of lines.values()) { own.socket.onclose = null; own.socket.onmessage = null; own.socket.close(); }
   return heard;
 }
 // A form with a file, without the random line between its parts and with the sound named by its bytes.

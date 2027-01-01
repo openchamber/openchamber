@@ -196,7 +196,8 @@ priv fn voice_plan(options: std.json.Value, config: Access, pages: std.sync.Shar
         let model = input.get("model") ?? .Null
         if !voice_truthy(model) { return voice_refused("STT model is not configured") }
         let typed = input.get("apiKey") ?? .Null
-        let key = if voice_truthy(typed) { voice_string(typed) } else { speech_keys(config).stt }
+        // The OpenAI client does not take a key that is not text.
+        let key = if voice_truthy(typed) { typed.as_str() ?? "\0" } else { speech_keys(config).stt }
         return .Plan(VoicePlan { source: .Server, model: voice_string(model), address: address.value, path, key,
             provider: if (input.get("keyProvider") ?? .Null).as_str() is .Some(name) { .Some(name) } else { .None },
             language: if voice_truthy(language) { voice_string(language) } else { "" }, prompt: occlassify.trim(field_text(input, "prompt")) })

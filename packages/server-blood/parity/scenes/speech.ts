@@ -262,7 +262,7 @@ const title = { 'GET /api/agent/title': { json: { location, data: { id: 'title',
 for (const [name, answer] of Object.entries({ good: { json: { data: { text: ' Hello, there! ' } } }, 'too long': { json: { data: { text: 'x'.repeat(40) } } }, 'too short': { json: { data: { text: 'Hi' } } }, empty: { json: { data: { text: '' } } }, 'an error': { status: 500, json: {} } }))
   add(`corrected, ${name}`, { core: { ...title, [small]: answer }, world: heardWorld, steps: [ws([start({ ...remote(), correct: true, language: 'en' }), ...talked])] });
 // Without a model the local dictation starts to fetch it.
-add('local dictation without a model', { steps: [ws([start({ provider: 'local', localModel: v2 }), { pause: 500 }, start({ provider: 'local', localModel: v2 }), chunk(0, tone(0.2)), { pause: 100 }]), status] });
+add('local dictation without a model', { steps: [ws([start({ provider: 'local', localModel: v2 }), { pause: 500 }, start({ provider: 'local', localModel: v2 }), { pause: 500 }, chunk(0, tone(0.2)), { pause: 100 }]), status] });
 add('local dictation by itself', { steps: [ws([start(), { pause: 400 }, start({}), { pause: 200 }, start('x'), { pause: 100 }]), status] });
 add('local dictation fetches', { world: { [v2url]: { base64: packed } }, steps: [ws([start({ localModel: v2 }), { pause: 900 }]), status, { method: 'DELETE', target: `/api/dictation/models/${v2}` }] });
 if (process.env.MODELS) {

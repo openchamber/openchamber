@@ -112,7 +112,7 @@ priv fn sherpa_speak(config: Access, model: SpeechModel, text: str, speaker: i64
     for (key, value) in [("op", "speech"), ("kind", model.kind.clone()), ("dir", model_home(config, model)), ("text", text.clone()), ("language", if own { kokoro_language(who) } else { "" })] { out.push(key, .Str(value.clone())) }
     let files: Vec<std.json.Value> = [.Str(if own { "model.onnx" } else { model.files[0].clone() })]
     out.push("files", .List { items: files.items })
-    out.push("speaker", .from_f64(who.to_f64()))
+    out.push("speaker", .from_i64(who))
     out.push("speed", .from_f64(speed))
     out.push("pitch", .from_f64(pitch))
     match speech_work(config, out.finish(), pages, 120000000000) {

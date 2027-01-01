@@ -172,8 +172,9 @@ priv fn voice_models(config: Access) -> Option<http.Response>
     let base = config.clone()
     base.root = config.options.global_dirs[0].clone()
     if !voice_plugins(base) { return .None }
-    let .Some(models) = voice_rows(base, "/api/model?types=speech&types=transcription", 10000) else { return .None }
+    let listed = voice_rows(base, "/api/model?types=speech&types=transcription", 10000)
     let .Some(providers) = voice_rows(base, "/api/provider", 10000) else { return .None }
+    let .Some(models) = listed else { return .None }
     let names: Map<str, str> = Map.new()
     for i in 0..providers.len() {
         let .Some(row) = providers.at_view(i) else { continue }
