@@ -229,9 +229,7 @@ fn lab_ref_number(digits: str) -> Option<u64> {
     .Some(value)
 }
 fn lab_ref_allowed(text_body: str, start: u64, len: u64) -> str {
-    let out = ""
-    for i in start..start + len { out.push_byte(text_body.byte(i)) }
-    out
+    text_body[start..start + len].clone()
 }
 fn lab_path_ok(path: str) -> bool {
     if path.is_empty() { return true }

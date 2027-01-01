@@ -361,7 +361,7 @@ pub fn lab_probe_impl(provider: str, origin: str, token: str, username: str) -> 
     let ask = Ask { url: "${origin}/api/v4/version", method: "GET", headers: [("Accept", "application/json")], ms: 10000, redirect: "error" }
     let h = Host.send(ask)
     if !h.error.is_empty() {
-        let message = if h.error == "timeout" { "This operation was aborted" } else { "GitLab instance is unreachable" }
+        let message = if h.error == "timeout" { "This operation was aborted" } else { "fetch failed" }
         fail Fail { message, kind: "unreachable" }
     }
     if h.status == 429 || h.status >= 500 { fail Fail { message: "GitLab instance is temporarily unavailable", status: h.status, kind: "temporarily-unavailable" } }

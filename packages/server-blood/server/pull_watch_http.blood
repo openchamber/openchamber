@@ -52,6 +52,7 @@ priv fn pull_watch_http(req:http.Request,meta:http.RequestMeta,config:Access,
         project:project.clone(),session:target.clone(),directory:config.root.clone(),now:machine_time() }
     if !deleting {
         let journal = local_wait_journal(dir,project) ?? return failed
+        journal.begin(pages.with_mutex { mut p => if p.pulls_since == 0 { p.pulls_since = machine_time() }; p.pulls_since })
         let open = pull_watch_open(config,pages,journal) ?? return offline
         let shown = journal.only_pulls(open)
         let reply = shown.apply(scope,.GetPulls,.Null,ocwait.Context {})

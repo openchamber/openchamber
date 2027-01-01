@@ -80,6 +80,7 @@ pub fn lab_decamel(key: str) -> str {
     let out = ""
     for i in 0..key.len() {
         let c = key.byte(i)
+        if c >= 128 { return key.clone() }
         if c >= 'A' && c <= 'Z' {
             if i > 0 {
                 let prev = key.byte(i - 1)
@@ -357,7 +358,7 @@ pub fn lab_verify_impl(provider: str, instance: str, token: str, username: str) 
     }
     let h = Host.send(ask)
     if !h.error.is_empty() {
-        let message = if h.error == "timeout" { "This operation was aborted" } else { "GitLab instance is unreachable" }
+        let message = if h.error == "timeout" { "This operation was aborted" } else { "fetch failed" }
         fail Fail { message, kind: "unreachable" }
     }
     if h.status == 401 { fail Fail { message: "GitLab token is invalid", status: 401, kind: "invalid-token" } }
@@ -467,7 +468,7 @@ priv fn lab_direct_fail(r: LabJsonReply, message: str) -> Fail {
 }
 pub fn lab_confirm_instance(origin: str) -> bool needs { Host } fails { Fail } {
     let r = lab_direct(Ask { url: "${origin}/api/v4/version", method: "GET", headers: [("Accept", "application/json")], ms: 10000, redirect: "error" })
-    if !r.error.is_empty() { fail lab_direct_fail(r, "GitLab instance is unreachable") }
+    if !r.error.is_empty() { fail lab_direct_fail(r, "fetch failed") }
     if r.status == 429 || r.status >= 500 { fail Fail { message: "GitLab instance is temporarily unavailable", status: r.status, kind: "temporarily-unavailable" } }
     let needs_auth = r.status == 401 || r.status == 403
     let marker = false
@@ -491,7 +492,7 @@ pub fn lab_probe_auth(origin: str, client_id: str, no_device: bool) -> std.json.
     let r = lab_direct(Ask { url: "${origin}/oauth/authorize_device", method: "POST",
         headers: [("Accept", "application/json"), ("Content-Type", "application/x-www-form-urlencoded")],
         body: .Some(std.bytes.of_str(form)), ms: 10000, redirect: "error" })
-    if !r.error.is_empty() { fail lab_direct_fail(r, "GitLab instance is unreachable") }
+    if !r.error.is_empty() { fail lab_direct_fail(r, "fetch failed") }
     if r.ok {
         return obj([("confirmed", b(true)), ("device", obj([("available", b(true))])), ("pat", obj([("available", b(true))])), ("cli", cli)])
     }

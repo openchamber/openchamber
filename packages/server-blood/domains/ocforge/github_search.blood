@@ -180,12 +180,13 @@ priv fn close_word(reason: str) -> str { match reason { "DUPLICATE" => "duplicat
 priv fn discussion_state(v: std.json.Value) -> str { if !flag(v, "closed") { "open" } else { match t(v, "stateReason") { "OUTDATED" => "outdated", "DUPLICATE" => "duplicate", _ => "resolved" } } }
 priv fn emoji_of(html: str) -> std.json.Value {
     let out = ""
-    let i: u64 = 0
-    while i < html.len() {
-        if html.byte(i) == '<' && spot(tail(html, i), ">") is .Some(k) { i += k + 1; continue }
-        out.push_byte(html.byte(i))
-        i += 1
+    let rest = html.clone()
+    while spot(rest, "<") is .Some(k) {
+        out.push(rest[0..k])
+        rest = tail(rest, k)
+        if spot(rest, ">") is .Some(end) { rest = tail(rest, end + 1) } else { break }
     }
+    out.push(rest)
     let word = trim(out)
     if word.is_empty() || units(word) > 16 || word.contains("<") || word.contains(">") || word.contains("&") { .Null } else { s(word) }
 }
