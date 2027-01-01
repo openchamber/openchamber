@@ -4,7 +4,7 @@ priv fn gone() -> Reply {
     error(404, "This page is no longer waiting for an answer")
 }
 
-priv fn answer_page(mut r: Runtime, key: Key, input: std.json.Value, now: u64, message: str, once: bool, sink: Effect -> ResultCode) -> Reply needs { std.sys.Fs } {
+priv fn answer_page(mut r: Runtime, key: Key, input: std.json.Value, now: u64, message: str, sink: Effect -> ResultCode) -> Reply needs { std.sys.Fs } {
     let slot = waiting(r, key)
     if flag(input, "drawn") {
         if slot is .Some(i) && r.slots[i].kind is .Draw {
@@ -39,8 +39,6 @@ priv fn answer_page(mut r: Runtime, key: Key, input: std.json.Value, now: u64, m
     rows[i].answer = move answer
     rows[i].answered = .Some(now)
     rows[i].message = message.clone()
-    rows[i].claimed = once
-    rows[i].failed = once
     if !commit(mut r, move rows, key.session) { return error(500, "OpenChamber could not save the answer, so the page stays open") }
     move success
 }
@@ -65,6 +63,6 @@ pub fn Runtime.apply(mut r: Runtime, access: Access, op: Op, input: std.json.Val
     if (op == .Secret || (op == .Answer && !flag(input, "drawn"))) && !valid(key) {
         return error(400, "sessionId and callId are required")
     }
-    if op == .Answer { return answer_page(mut r, key, input, now, message_id, false, sink) }
+    if op == .Answer { return answer_page(mut r, key, input, now, message_id, sink) }
     secret(mut r, key, op, input, sink)
 }

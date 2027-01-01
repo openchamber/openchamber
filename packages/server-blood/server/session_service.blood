@@ -1,0 +1,1084 @@
+namespace server
+
+// Creating, forking and prompting a chat as the web server did it, for the
+// person in the browser, a paired device and the command line.
+
+priv struct ServiceStop {
+    status: u16
+    message: str
+    partial: str = ""
+    session: str = ""
+    folder: str = ""
+    code: str = ""
+}
+
+priv struct ServiceModel {
+    provider: str = ""
+    id: str = ""
+}
+
+priv struct ServiceChoice {
+    model: ServiceModel = ServiceModel {}
+    agent: str = ""
+    variant: str = ""
+}
+
+priv struct ServicePlace {
+    folder: str
+    project: str = ""
+    path: str = ""
+    chats: bool = false
+}
+
+// What a selection reads. `reason` says why the folder is not ready yet.
+priv struct ServiceInputs {
+    doc: std.json.Value
+    models: std.json.Value
+    agents: std.json.Value
+    config: std.json.Value
+    reason: str = ""
+}
+
+priv struct ServiceGoal {
+    enabled: bool = false
+    budget: Option<u64> = .None
+}
+
+priv struct ServiceSent {
+    choice: ServiceChoice
+    command: bool = false
+    message: str = ""
+    error: str = ""
+}
+
+priv const CHATS_SCOPE: str = "openchamber:chats"
+priv const EMPTY_AUTO: str = "Auto cannot be selected for an empty session; provide a prompt or a specific model"
+
+priv fn service_text(value: std.json.Value, key: str) -> str { context_trim(field_text(value, key)) }
+
+priv fn service_call(config: Access, path: str, body: Option<str> = .None, patching: bool = false, removing: bool = false) -> std.json.Value
+    needs { http.Client } fails { ServiceStop } {
+    let .Some(req) = signed_request(config, path, body, removing, patching) else { fail ServiceStop { status: 500, message: "Transport" } }
+    let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: 15000, headers_ms: 120000, idle_ms: 120000, total_ms: 120000
+    })) catch { _ => fail ServiceStop { status: 500, message: "Transport" } }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+    if reply.status >= 200 && reply.status < 300 { return doc }
+    let tag = field_text(doc, "_tag")
+    if reply.status == 403 && field_text(doc, "code") == "opencode_trust_required" {
+        fail ServiceStop { status: 403, message: "OpenCode is paused for ${field_text(doc, "directory")}: its configuration runs plugins or commands the user has not trusted. Ask the user to open the folder in OpenChamber and trust it.", code: "opencode_trust_required" }
+    }
+    let message = field_text(doc, "message")
+    if tag.is_empty() || message.is_empty() || reply.status >= 500 && reply.status != 503 {
+        tag = ""
+        message = "UnexpectedStatus: ${reply.status}" }
+    fail ServiceStop { status: 500, message, code: tag }
+}
+
+priv fn service_data(doc: std.json.Value) -> std.json.Value { doc.get("data") ?? doc.clone() }
+
+priv fn service_session(config: Access, id: str) -> std.json.Value needs { http.Client } fails { ServiceStop } {
+    service_data(service_call(config, "/api/session/${service_part(id)}")?)
+}
+
+priv fn service_part(id: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, id, .Component)
+    out
+}
+
+priv fn service_scope(config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+    let scope = project_for_folder(config, folder)
+    if scope.root == folder { return scope }
+    scope = config.clone()
+    scope.root = folder.clone()
+    scope
+}
+
+priv fn service_auto(model: ServiceModel) -> bool { model.provider == "openchamber" && model.id == "auto" }
+
+priv fn service_split(raw: str) -> ServiceModel {
+    let value = context_trim(raw)
+    let slash = value.find("/") ?? return ServiceModel {}
+    if slash == 0 || slash + 1 == value.len() { return ServiceModel {} }
+    ServiceModel { provider: value[0..slash].clone(), id: value[slash + 1..value.len()].clone() }
+}
+
+priv fn service_requested(body: std.json.Value) -> ServiceModel {
+    let model = service_split(field_text(body, "model"))
+    if !model.id.is_empty() { return model }
+    let provider = service_text(body, "providerID")
+    let id = service_text(body, "modelID")
+    if provider.is_empty() || id.is_empty() { ServiceModel {} } else { ServiceModel { provider, id } }
+}
+
+priv fn service_goal(body: std.json.Value, prompt: str) -> ServiceGoal fails { ServiceStop } {
+    let enabled = (body.get("goal") ?? .Null) == .Bool(true)
+    let given = body.get_view("goalTokenBudget")
+    if given.is_some() && !enabled { fail ServiceStop { status: 400, message: "goalTokenBudget requires goal" } }
+    if enabled && prompt.is_empty() { fail ServiceStop { status: 400, message: "prompt is required when goal is enabled" } }
+    let .Some(value) = given else { return ServiceGoal { enabled } }
+    let number = value.as_f64() ?? 0.0
+    if !value.is_number() || number < 1000.0 || number > 100000000.0 || number.to_u64().to_f64() != number {
+        fail ServiceStop { status: 400, message: "goalTokenBudget must be an integer from 1000 to 100000000" }
+    }
+    ServiceGoal { enabled, budget: .Some(number.to_u64()) }
+}
+
+// The folder a request names must exist. Links are followed.
+priv fn service_folder(config: Access, given: str) -> str needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    if given.is_empty() { fail ServiceStop { status: 400, message: "Directory parameter is required" } }
+    let path = given.clone()
+    if path == "~" { path = config.options.home.clone() }
+    else if path.starts_with("~/") { path = "${config.options.home}/${path[2..path.len()]}" }
+    path = std.path.normalize(path)
+    let info = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind, .. } => {
+            let message = if kind is .NotFound { "Directory not found" } else if kind is .Denied { "Access to directory denied" } else { "Failed to validate directory" }
+            fail ServiceStop { status: 400, message }
+        },
+    }
+    if !(info.kind is .Dir) { fail ServiceStop { status: 400, message: "Specified path is not a directory" } }
+    std.sys.Fs.resolve(path) ?? path
+}
+
+priv fn service_settings(config: Access) -> std.json.Value needs { std.sys.Fs, std.os.Libc } {
+    assist_settings(config) ?? std.json.object().finish()
+}
+
+priv fn service_project(doc: std.json.Value, key: str, value: str) -> std.json.Value {
+    let rows = doc.get("projects") ?? .Null
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        if !value.is_empty() && field_text(row, key) == value && !field_text(row, "path").is_empty() { return row }
+    }
+    .Null
+}
+
+priv fn service_place(config: Access, body: std.json.Value) -> ServicePlace needs { std.sys.Fs, std.os.Libc } fails { ServiceStop } {
+    let doc = service_settings(config)
+    let project = service_text(body, "projectId")
+    if project.is_empty() { project = service_text(body, "projectID") }
+    if !project.is_empty() {
+        let row = service_project(doc, "id", project)
+        if row.is_null() { fail ServiceStop { status: 404, message: "Project not found" } }
+        let path = field_text(row, "path")
+        return ServicePlace { folder: service_folder(config, path)?, project, path }
+    }
+    let folder = service_folder(config, service_text(body, "directory"))?
+    for root in [chats_root(config), std.sys.Fs.resolve(chats_root(config)) ?? ""] {
+        if !root.is_empty() && (folder == root || folder.starts_with("$root/")) { return ServicePlace { folder, chats: true } }
+    }
+    let row = service_project(doc, "path", folder)
+    if row.is_null() {
+        if tree_common(folder) is .Some(common) { row = service_project(doc, "path", std.path.parent(common) ?? "") }
+    }
+    ServicePlace { folder, project: field_text(row, "id"), path: field_text(row, "path") }
+}
+
+priv fn service_inputs(config: Access) -> ServiceInputs needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let out = ServiceInputs { doc: service_settings(config), models: .Null, agents: .Null, config: .Null }
+    let until = std.sys.Clock.now() + 5000000000
+    loop {
+        let plugins = service_call(config, "/api/plugin") catch { ServiceStop { .. } => .Null }
+        let rows = service_data(plugins)
+        if rows.is_array() && rows.len() > 0 { break }
+        if !rows.is_array() || std.sys.Clock.now() >= until {
+            out.reason = "Location plugins did not finish activating"
+            break
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    out.models = service_data(service_call(config, "/api/model") catch {
+        ServiceStop { code, message, .. } => {
+            if out.reason.is_empty() && code == "ServiceUnavailableError" { out.reason = message }
+            .Null
+        },
+    })
+    out.agents = service_data(service_call(config, "/api/agent") catch { ServiceStop { .. } => .Null })
+    out.config = service_data(service_call(config, "/api/config") catch { ServiceStop { .. } => .Null })
+    out
+}
+
+priv fn service_model(models: std.json.Value, model: ServiceModel) -> std.json.Value {
+    for key in ["id", "modelID"] {
+        for i in 0..models.len() {
+            let row = models.at_view(i) ?? continue
+            if field_text(row, "providerID") == model.provider && field_text(row, key) == model.id { return row.to_owned() }
+        }
+    }
+    .Null
+}
+
+priv fn service_gone(models: std.json.Value, model: ServiceModel) -> bool {
+    if models.len() == 0 || service_auto(model) { return false }
+    let row = service_model(models, model)
+    row.is_null() || (row.get("enabled") ?? .Null) == .Bool(false)
+}
+
+// Only the built-in provider is listed while the others still load.
+priv fn service_loading(models: std.json.Value, provider: str) -> bool {
+    if provider == "opencode" { return false }
+    for i in 0..models.len() {
+        if field_text(models.at_view(i) ?? continue, "providerID") != "opencode" { return false }
+    }
+    true
+}
+
+// Reads the list again for up to three seconds while it lacks what is wanted.
+priv fn service_listing(config: Access, models: std.json.Value, empty: bool, lists: std.json.Value -> bool) -> std.json.Value
+    needs { http.Client, std.sys.Clock } {
+    let latest = models.clone()
+    let until = std.sys.Clock.now() + 3000000000
+    while (empty || latest.len() > 0) && std.sys.Clock.now() < until && !lists(latest) {
+        std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
+        let again = service_data(service_call(config, "/api/model") catch { ServiceStop { .. } => .Null })
+        if again.is_array() && again.len() > 0 { latest = again }
+    }
+    latest
+}
+
+priv fn service_offers(row: std.json.Value, variant: str) -> bool {
+    let rows = row.get("variants") ?? .Null
+    for i in 0..rows.len() { if field_text(rows.at_view(i) ?? continue, "id") == variant { return true } }
+    false
+}
+
+priv fn service_variant(models: std.json.Value, model: ServiceModel, variant: str) -> str {
+    let wanted = context_trim(variant)
+    let row = service_model(models, model)
+    if row.is_null() || service_offers(row, wanted) { wanted } else { "" }
+}
+
+priv fn service_lead(row: std.json.Value) -> bool {
+    let mode = field_text(row, "mode")
+    mode.is_empty() || mode == "primary" || mode == "all"
+}
+
+priv fn service_defaults(doc: std.json.Value, place: ServicePlace) -> std.json.Value {
+    if place.chats {
+        let out = std.json.object()
+        for (key, from) in [("defaultAgent", "chatsDefaultAgent"), ("defaultModel", "chatsDefaultModel"), ("defaultVariant", "chatsDefaultVariant")] {
+            out.push(key, .Str(field_text(doc, from)))
+        }
+        return out.finish()
+    }
+    if place.project.is_empty() { service_project(doc, "path", place.folder) } else { service_project(doc, "id", place.project) }
+}
+
+// OpenCode lists its configuration from the weakest to the strongest.
+priv fn service_presets(entries: std.json.Value) -> (str, ServiceModel, str) {
+    let (agent, model) = default_presets(entries)
+    (agent, ServiceModel { provider: model.provider, id: model.id }, model.variant)
+}
+
+priv fn service_bound(row: std.json.Value) -> (ServiceModel, str) {
+    let bound = row.get("model") ?? .Null
+    let model = ServiceModel { provider: service_text(bound, "providerID"), id: service_text(bound, "id") }
+    if model.provider.is_empty() || model.id.is_empty() { return (ServiceModel {}, "") }
+    (model, field_text(bound, "variant"))
+}
+
+priv fn service_default(config: Access, inputs: ServiceInputs, models: std.json.Value, project: std.json.Value, strict: bool) -> ServiceChoice
+    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } fails { ServiceStop } {
+    let doc = inputs.doc
+    let (preset, preset_model, preset_variant) = service_presets(inputs.config)
+    let own = service_text(project, "defaultAgent")
+    let shared = service_text(doc, "defaultAgent")
+    let named = if !own.is_empty() { own.clone() } else if !shared.is_empty() { shared.clone() } else { preset.clone() }
+    if strict && !named.is_empty() && agent_named(inputs.agents, named).is_null() {
+        fail ServiceStop { status: 503, message: "Configured agent '$named' is not available in this directory. Update the default agent in the project, Chats or global settings, or in OpenCode config, or pass an explicit agent." }
+    }
+    let agent = std.json.Value.Null
+    for name in [own, shared] { if agent.is_null() && !name.is_empty() { agent = agent_named(inputs.agents, name) } }
+    let first = std.json.Value.Null
+    let build = std.json.Value.Null
+    for i in 0..inputs.agents.len() {
+        let row = inputs.agents.at(i) ?? continue
+        if !service_lead(row) || (row.get("hidden") ?? .Null) == .Bool(true) { continue }
+        if field_text(row, "id") == preset && !preset.is_empty() && agent.is_null() { agent = row.clone() }
+        if first.is_null() { first = row.clone() }
+        if field_text(row, "id") == "build" { build = row.clone() }
+    }
+    if agent.is_null() { agent = if !build.is_null() { build } else if !first.is_null() { first } else { inputs.agents.at(0) ?? .Null } }
+    let (bound, bound_variant) = service_bound(agent)
+    let last = service_split(field_text(doc, "lastSelectedModel"))
+    if default_hidden(doc, last.provider, last.id) { last = ServiceModel {} }
+    let order: Vec<(ServiceModel, str)> = [
+        (service_split(field_text(project, "defaultModel")), field_text(project, "defaultVariant")),
+        (service_split(field_text(doc, "defaultModel")), field_text(doc, "defaultVariant")),
+        (bound, bound_variant), (preset_model, preset_variant),
+    ]
+    let out = ServiceChoice { agent: field_text(agent, "id") }
+    for (model, variant) in order {
+        if model.id.is_empty() || (service_gone(models, model) && !service_loading(models, model.provider)) { continue }
+        out.model = model.clone()
+        out.variant = service_variant(models, model, variant)
+        return out
+    }
+    if !last.id.is_empty() && (!service_gone(models, last) || service_loading(models, last.provider)) &&
+        (!service_auto(last) || service_auto_ready(config)) {
+        out.model = last
+        return out
+    }
+    for (model, _) in order {
+        if !model.id.is_empty() { out.model = model.clone(); return out }
+    }
+    if !last.id.is_empty() && !service_auto(last) { out.model = last; return out }
+    out.model = service_fallback(models, doc)
+    out
+}
+
+priv fn service_fallback(models: std.json.Value, doc: std.json.Value) -> ServiceModel {
+    let pickle = service_model(models, ServiceModel { provider: "opencode", id: "big-pickle" })
+    let any = ServiceModel {}
+    if !pickle.is_null() {
+        any = ServiceModel { provider: "opencode", id: field_text(pickle, "id") }
+        if !default_hidden(doc, any.provider, any.id) { return any }
+    }
+    for i in 0..models.len() {
+        let row = models.at_view(i) ?? continue
+        let model = ServiceModel { provider: service_text(row, "providerID"), id: service_text(row, "id") }
+        if model.provider.is_empty() || model.id.is_empty() { continue }
+        if !default_hidden(doc, model.provider, model.id) { return model }
+        if any.id.is_empty() { any = model }
+    }
+    any
+}
+
+priv fn service_auto_ready(config: Access) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let .Some(state) = classification_load(config) else { return false }
+    routing_auto_ready(config, state.auto()) ?? false
+}
+
+// The effort for a model nobody gave one: the agent's own, then the place it is
+// a default in, then the one last used with it. Null there means "none".
+priv fn service_effort(inputs: ServiceInputs, project: std.json.Value, agent: str, model: ServiceModel) -> str {
+    let row = service_model(inputs.models, model)
+    let rows = if row.is_null() { std.json.Value.Null } else { row.get("variants") ?? .Null }
+    if rows.len() == 0 { return "" }
+    let ref = "${model.provider}/${model.id}"
+    let bound = (if agent.is_empty() { std.json.Value.Null } else { agent_named(inputs.agents, agent) }).get("model") ?? .Null
+    let own: Option<std.json.Value> = if field_text(bound, "providerID") == model.provider && field_text(bound, "id") == model.id { try bound.get("variant") } else { .None }
+    let home = service_split(field_text(project, "defaultModel"))
+    let same = home.provider == model.provider && home.id == model.id
+    let shared = service_split(field_text(inputs.doc, "defaultModel"))
+    let common: Option<std.json.Value> = .None
+    if shared.provider == model.provider && shared.id == model.id && !(inputs.doc.get("defaultVariant") ?? .Null).is_null() { common = try inputs.doc.get("defaultVariant") }
+    let scoped: Option<std.json.Value> = .None
+    if same && !service_text(project, "defaultVariant").is_empty() { scoped = .Some(.Str(service_text(project, "defaultVariant"))) }
+    let last: Option<std.json.Value> = try (inputs.doc.get("lastUsedEfforts") ?? .Null).get(ref)
+    let order: Vec<Option<std.json.Value>> = if !same { [own, common, last] } else if scoped.is_none() { [own, last, common] } else { [own, scoped, last] }
+    for source in order {
+        let .Some(value) = source else { continue }
+        if value.is_null() { return "" }
+        let name = value.as_str() ?? ""
+        if !name.is_empty() && service_offers(row, name) { return name }
+    }
+    ""
+}
+
+priv fn service_validate(config: Access, model: ServiceModel, agent: str, variant: str, matched: bool = false, empty: bool = false) -> ServiceModel
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    if model.id.is_empty() && agent.is_empty() && variant.is_empty() { return model.clone() }
+    let inputs = service_inputs(config)
+    let models = if model.id.is_empty() { inputs.models.clone() }
+        else { service_listing(config, inputs.models, empty, { known => !service_model(known, model).is_null() }) }
+    if !agent.is_empty() && inputs.agents.len() > 0 {
+        let row = std.json.Value.Null
+        for i in 0..inputs.agents.len() {
+            let found = inputs.agents.at(i) ?? continue
+            if field_text(found, "id") == agent { row = found; break }
+        }
+        if row.is_null() {
+            if !inputs.reason.is_empty() { fail ServiceStop { status: 503, message: "Session selection is not ready: ${inputs.reason}" } }
+            fail ServiceStop { status: 400, message: "Unknown agent '$agent' for ${config.root}" }
+        }
+        if !service_lead(row) { fail ServiceStop { status: 400, message: "Agent '$agent' is a subagent and cannot receive a prompt directly" } }
+    }
+    if model.id.is_empty() { return model.clone() }
+    if models.len() == 0 {
+        if !matched { return model.clone() }
+        let reason = if inputs.reason.is_empty() { "the model catalog is unavailable" } else { inputs.reason.clone() }
+        fail ServiceStop { status: 503, message: "Session selection is not ready: $reason" }
+    }
+    let row = service_model(models, model)
+    if row.is_null() { fail ServiceStop { status: 400, message: "Unknown model '${model.provider}/${model.id}' for ${config.root}" } }
+    if !variant.is_empty() && !service_offers(row, variant) {
+        fail ServiceStop { status: 400, message: "Unknown variant '$variant' for model '${model.provider}/${model.id}'" }
+    }
+    ServiceModel { provider: field_text(row, "providerID"), id: field_text(row, "id") }
+}
+
+// `session` names the chat whose own choice comes before the defaults.
+priv fn service_select(config: Access, place: ServicePlace, asked: ServiceChoice, session: str = "") -> ServiceChoice
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } fails { ServiceStop } {
+    let out = asked.clone()
+    let reused = false
+    if !session.is_empty() && (out.model.id.is_empty() || out.agent.is_empty()) {
+        let row = service_session(config, session) catch { ServiceStop { .. } => .Null }
+        let (model, variant) = service_bound(row)
+        if out.model.id.is_empty() && !model.id.is_empty() {
+            out.model = model
+            reused = true
+            if out.variant.is_empty() { out.variant = context_trim(variant) }
+        }
+        if out.agent.is_empty() { out.agent = service_text(row, "agent") }
+    }
+    let inputs: Option<ServiceInputs> = .None
+    if out.model.id.is_empty() || out.agent.is_empty() {
+        let read = service_inputs(config)
+        if !read.reason.is_empty() { fail ServiceStop { status: 503, message: "Session selection is not ready: ${read.reason}" } }
+        if read.agents.len() == 0 || !read.config.is_array() {
+            fail ServiceStop { status: 503, message: "Session selection is not ready: agent configuration is unavailable" }
+        }
+        if !out.agent.is_empty() {
+            let row = std.json.Value.Null
+            for i in 0..read.agents.len() {
+                let found = read.agents.at(i) ?? continue
+                if field_text(found, "id") == out.agent { row = found; break }
+            }
+            if row.is_null() { fail ServiceStop { status: 503, message: "Agent '${out.agent}' is not available in this directory" } }
+            let (model, variant) = service_bound(row)
+            if out.model.id.is_empty() && !model.id.is_empty() {
+                if out.variant.is_empty() { out.variant = service_variant(read.models, model, variant) }
+                out.model = model
+            }
+        }
+        if out.model.id.is_empty() || out.agent.is_empty() {
+            let project = service_defaults(read.doc, place)
+            let strict = out.agent.is_empty()
+            if out.model.id.is_empty() {
+                read.models = service_listing(config, read.models, false, { known =>
+                    let named = service_default(config, read, known, project, false) catch { ServiceStop { .. } => ServiceChoice {} }
+                    named.model.id.is_empty() || !service_gone(known, named.model)
+                })
+            }
+            let defaults = service_default(config, read, read.models, project, strict)?
+            if out.model.id.is_empty() {
+                if !defaults.model.id.is_empty() && service_gone(read.models, defaults.model) {
+                    fail ServiceStop { status: 400, message: "Configured model '${defaults.model.provider}/${defaults.model.id}' is not available in this directory. Reconnect its provider, choose another default model, or pass an explicit model." }
+                }
+                out.model = defaults.model.clone()
+                if out.variant.is_empty() { out.variant = defaults.variant.clone() }
+            }
+            if out.agent.is_empty() { out.agent = defaults.agent.clone() }
+        }
+        inputs = .Some(read)
+    }
+    if out.model.id.is_empty() { fail ServiceStop { status: 400, message: "No model is configured or available for the requested directory" } }
+    if out.variant.is_empty() && !service_auto(out.model) && !reused {
+        let read = inputs ?? service_inputs(config)
+        out.variant = service_effort(read, service_defaults(read.doc, place), out.agent, out.model)
+    }
+    out
+}
+
+priv fn service_command(prompt: str) -> Option<(str, str)> {
+    let text = context_trim(prompt)
+    if !text.starts_with("/") { return .None }
+    let end: u64 = 1
+    for c in text[1..text.len()].chars() {
+        if std.text.is_whitespace(c) { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    if end == 1 { return .None }
+    let rest = text[end..text.len()]
+    let at: u64 = 0
+    while at < rest.len() && (rest.byte(at) == 32 || rest.byte(at) == 9) { at += 1 }
+    if at + 1 < rest.len() && rest.byte(at) == 13 && rest.byte(at + 1) == 10 { at += 2 }
+    else if at < rest.len() && rest.byte(at) == 10 { at += 1 }
+    .Some((text[1..end].clone(), rest[at..rest.len()].clone()))
+}
+
+priv fn service_expand(config: Access, prompt: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if config.options.global_dirs.is_empty() || !prompt.contains("#") { return prompt.clone() }
+    let body = std.json.object()
+    body.push("text", .Str(prompt.clone()))
+    let paths = occomposer.Paths { config: entity_config_dir(config), directory: config.root.clone(), custom: config.options.config_path.clone() }
+    let reply = occomposer.apply(paths, .Expand(body.finish()))
+    let doc = std.json.Value.parse(reply.json) ?? return prompt.clone()
+    if reply.status != 200 { return prompt.clone() }
+    (doc.get("text") ?? .Null).as_str() ?? prompt.clone()
+}
+
+priv fn service_json(status: u16, body: std.json.Value) -> http.Response {
+    http.Response { status, content_type: "application/json; charset=utf-8", headers: "", body: .Text(body.encode()) }
+}
+
+priv fn service_remove(config: Access, id: str) needs { http.Client } fails { ServiceStop } {
+    let _ = service_call(config, "/api/session/${service_part(id)}", .None, false, true)?
+}
+
+priv fn service_mark(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, patch: std.json.Value)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let _ = marks_change(config, pages, id, config.root, false, { _current => patch.clone() })?
+}
+
+priv fn service_goal_id() -> str needs { std.sys.Random, std.sys.Clock } {
+    let uuid = std.Uuid.v4() ?? return "goal${machine_time()}"
+    uuid.text().replace("-", "")[0..16].clone()
+}
+
+priv fn service_goal_record(goal: ocgoals.Goal) -> std.json.Value {
+    let record = goal_metadata(std.json.object().finish(), goal)
+    std.json.Value.parse("{\"openchamber\":${(record.get("openchamber") ?? .Null).encode()}}") ?? .Null
+}
+
+// Chooses, saves the goal, sets the chat's model and agent, then sends.
+priv fn service_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, place: ServicePlace,
+    id: str, prompt: str, goal: ServiceGoal, asked: ServiceChoice, existing: bool, restyle: bool, sender: str, mut marked: bool) -> ServiceSent
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    fails { ServiceStop } {
+    let choice = service_select(config, place, asked, if existing { id.clone() } else { "" })?
+    let text = service_expand(config, prompt)
+    let routed = service_auto(choice.model)
+    if routed {
+        let router = ocrouting.Router.new()
+        let model = std.json.object()
+        model.push("providerID", .Str("openchamber"))
+        model.push("id", .Str("auto"))
+        let _ = try router.note(id, "{\"model\":${model.finish().encode()}}")
+        let selected: Option<ocrouting.Model> = .None
+        let stop = select_auto(config, mut router, id, "{\"text\":${std.json.encode(text)}}", mut selected, pages, { => call_live(pages, meta) })
+        if stop is .Some(.Reply(answer)) {
+            let doc = std.json.Value.parse_bytes(answer.body.as_bytes()) ?? .Null
+            fail ServiceStop { status: answer.status, message: field_text(doc, "error") }
+        }
+        let row = service_session(config, id)?
+        let (model, variant) = service_bound(row)
+        choice.model = model
+        choice.variant = variant
+        if !service_text(row, "agent").is_empty() { choice.agent = service_text(row, "agent") }
+    }
+    if goal.enabled {
+        let model = std.json.object()
+        model.push("providerID", .Str(choice.model.provider.clone()))
+        model.push("id", .Str(choice.model.id.clone()))
+        let objective = goal_fit(config, context_trim(text), model.finish())
+        let created = ocgoals.Store.new(config.profile.path).create(id, service_goal_id(), objective, goal.budget, machine_time())
+        let .Some(saved) = created else { fail ServiceStop { status: 500, message: "goal objective is required" } }
+        service_mark(config, pages, id, service_goal_record(saved))?
+        marked = true
+    }
+    let base = "/api/session/${service_part(id)}"
+    if !routed {
+        let model = ControlSelection { provider: choice.model.provider.clone(), model: choice.model.id.clone(), agent: "", variant: choice.variant.clone() }
+        let _ = service_call(config, "$base/model", .Some("{\"model\":${control_model(model).encode()}}"))?
+        if !choice.agent.is_empty() { let _ = service_call(config, "$base/agent", .Some("{\"agent\":${std.json.encode(choice.agent)}}"))? }
+    }
+    let row = service_session(config, id) catch { ServiceStop { .. } => .Null }
+    let home = service_text(queue_value(row, "location"), "directory")
+    if !home.is_empty() {
+        let style: Option<str> = if restyle { .Some("") } else { .None }
+        let _ = instructions_sync(service_scope(config, home), pages, id, style)
+    }
+    let out = ServiceSent { choice }
+    if service_command(prompt) is .Some((name, rest)) {
+        let body = std.json.object()
+        body.push("name", .Str(name))
+        body.push("text", .Str(rest))
+        let missing = false
+        let _ = service_call(config, "$base/command", .Some(body.finish().encode())) catch {
+            ServiceStop { status, message, code, .. } => {
+                if code != "CommandNotFoundError" { fail ServiceStop { status, message, code } }
+                missing = true
+                .Null
+            },
+        }
+        if !missing { out.command = true; return out }
+    }
+    let body = std.json.object()
+    body.push("text", .Str(text))
+    if !sender.is_empty() {
+        let origin = std.json.object()
+        origin.push("sessionID", .Str(sender.clone()))
+        let title = service_text(service_session(config, sender) catch { ServiceStop { .. } => .Null }, "title")
+        if !title.is_empty() { origin.push("title", .Str(title)) }
+        body.push("metadata", std.json.Value.parse("{\"openchamber\":{\"promptedBy\":${origin.finish().encode()}}}") ?? .Null)
+    }
+    out.message = service_text(service_data(service_call(config, "$base/prompt", .Some(body.finish().encode()))?), "id")
+    if out.message.is_empty() {
+        out.error = "OpenCode accepted the prompt but returned no queued message"
+        return out
+    }
+    if goal.enabled { let _ = service_call(config, "$base/synthetic", .Some(goal_intro(goal.budget))) catch { ServiceStop { .. } => .Null } }
+    out
+}
+
+priv fn service_receipt(mut out: std.json.ObjectBuilder, sent: ServiceSent, goal: ServiceGoal) {
+    out.push("promptDispatched", .Bool(sent.error.is_empty()))
+    out.push("dispatchedAsCommand", .Bool(sent.command))
+    if !sent.message.is_empty() { out.push("assignmentId", .Str(sent.message.clone())) }
+    if !sent.choice.model.id.is_empty() {
+        let model = std.json.object()
+        model.push("providerID", .Str(sent.choice.model.provider.clone()))
+        model.push("modelID", .Str(sent.choice.model.id.clone()))
+        out.push("model", model.finish())
+    }
+    if !sent.choice.agent.is_empty() { out.push("agent", .Str(sent.choice.agent.clone())) }
+    if !sent.choice.variant.is_empty() { out.push("variant", .Str(sent.choice.variant.clone())) }
+    if !sent.error.is_empty() { out.push("promptError", .Str(sent.error.clone())) }
+    if goal.enabled { out.push("goalEnabled", .Bool(true)) }
+    if goal.budget is .Some(n) { out.push("goalTokenBudget", std.json.Value.from_u64(n)) }
+}
+
+priv fn service_asked(body: std.json.Value) -> ServiceChoice {
+    ServiceChoice { model: service_requested(body), agent: service_text(body, "agent"), variant: service_text(body, "variant") }
+}
+
+// The date on this computer's clock, such as 2026-03-09.
+priv fn service_day() -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let zone = std.sys.Clock.zone_offset(now) ?? 0
+    let z = (now.ns / 1000000000 + zone) / 86400 + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+    "$year-${if month < 10 { "0" } else { "" }}$month-${if day < 10 { "0" } else { "" }}$day"
+}
+
+priv fn service_chat_folder(config: Access) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { ServiceStop } {
+    let uuid = std.Uuid.v4() ?? fail ServiceStop { status: 500, message: "Failed to create session" }
+    let day = service_day()
+    let folder = "${chats_root(config)}/$day/session-${uuid.text()}"
+    std.sys.Fs.make_dir_all(folder) ?? fail ServiceStop { status: 500, message: "Failed to create session" }
+    folder
+}
+
+priv fn service_create(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool, remote: Option<RemoteWork> = .None) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    fails { ServiceStop } {
+    let project = service_text(body, "projectId")
+    if project.is_empty() { project = service_text(body, "projectID") }
+    if project != CHATS_SCOPE { return service_create_in(config, meta, pages, body, by_user, "", remote)? }
+    if !service_text(body, "directory").is_empty() { fail ServiceStop { status: 400, message: "Provide only one of projectId or directory" } }
+    if body.get_view("worktree").is_some() || body.get_view("pullRequest").is_some() {
+        fail ServiceStop { status: 400, message: "Chats cannot create a worktree; choose a project" }
+    }
+    service_create_in(config, meta, pages, body, by_user, service_chat_folder(config)?, remote)?
+}
+
+priv fn service_create_in(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, by_user: bool, chat: str, remote: Option<RemoteWork> = .None) -> std.json.Value
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    fails { ServiceStop } {
+    let id = ""
+    // A chat folder nothing was created in goes away again.
+    defer { if !chat.is_empty() && id.is_empty() { let _ = try std.sys.Fs.remove(chat) } }
+    let title = service_text(body, "title")
+    let prompt = service_text(body, "prompt")
+    let goal = service_goal(body, prompt)?
+    let asked = service_asked(body)
+    if prompt.is_empty() {
+        if asked.model.id.is_empty() {
+            for key in ["model", "providerID", "modelID"] {
+                let value = body.get(key) ?? .Null
+                if !value.is_null() && value != .Str("") {
+                    fail ServiceStop { status: 400, message: "model must be a 'provider/model' reference, or providerID with modelID" }
+                }
+            }
+        }
+        if service_auto(asked.model) { fail ServiceStop { status: 400, message: EMPTY_AUTO.clone() } }
+    }
+    let place = if chat.is_empty() { service_place(config, body)? } else { ServicePlace { folder: service_folder(config, chat)?, chats: true } }
+    service_tree_check(body)?
+    let asks = trees_input(body)
+    let scope = service_scope(config, place.folder)
+    if refusal(scope, place.folder, false) is .Some(answer) { fail service_refused(answer) }
+    let exact = !prompt.is_empty() && !asked.model.id.is_empty() && !service_auto(asked.model)
+    let choice = ServiceChoice { model: if prompt.is_empty() { ServiceModel {} } else { asked.model.clone() }, agent: asked.agent.clone(), variant: asked.variant.clone() }
+    if (!prompt.is_empty() || !asked.model.id.is_empty()) && (!exact || asks.is_some()) {
+        let checked = service_validate(scope, asked.model, if prompt.is_empty() { "" } else { asked.agent.clone() }, asked.variant, prompt.is_empty())?
+        if prompt.is_empty() { choice.model = checked }
+    }
+    if body.get_view("pullRequest").is_some() { service_pull_refused(place.folder)? }
+    let made = std.json.Value.Null
+    let setup = TreesSetup { skipped: .Null }
+    if asks is .Some(tree) {
+        setup = trees_setup(config, place.folder)
+        let existing = service_text(tree, "existingBranch")
+        if !existing.is_empty() { trees_branch_here(place.folder, existing)? }
+        made = trees_create(place.folder, tree, setup)?
+    }
+    let moved = ""
+    let fallback = ""
+    try {
+        let root = if made.is_null() { trees_top(place.folder) } else { field_text(made, "path") }
+        if !made.is_null() { moved = root.clone() }
+        let running = trees_ready(pages, root)?
+        if !made.is_null() {
+            let (folder, why) = trees_start(config, if place.path.is_empty() { place.folder.clone() } else { place.path.clone() }, root)
+            moved = folder
+            fallback = why
+        }
+        if running { fail ServiceStop { status: 503, message: "The project's setup commands are still running in $root, so no session started there. Retry in that folder once they finish" } }
+        if !moved.is_empty() {
+            place.folder = moved.clone()
+            scope = service_scope(config, moved)
+            if refusal(scope, moved, false) is .Some(answer) { fail service_refused(answer) }
+        }
+        choice = service_choose(scope, place, asked, choice, exact, !made.is_null(), prompt.is_empty())?
+    } catch { ServiceStop { status, message, code, .. } => {
+        if made.is_null() { fail ServiceStop { status, message, code } }
+        fail ServiceStop { status, message: if message.is_empty() { "Session creation prerequisites failed" } else { message }, code, partial: "worktree-created", folder: moved.clone() }
+    } }
+    let input = std.json.object()
+    let location = std.json.object()
+    location.push("directory", .Str(place.folder.clone()))
+    input.push("location", location.finish())
+    if prompt.is_empty() && !choice.model.id.is_empty() {
+        input.push("model", control_model(ControlSelection { provider: choice.model.provider.clone(), model: choice.model.id.clone(), agent: "", variant: choice.variant.clone() }))
+    }
+    // Only an agent or the command line starts a lead. The app's own form has no such field.
+    let lead = !by_user && queue_value(body, "lead") == .Bool(true)
+    if !title.is_empty() {
+        input.push("title", .Str(title.clone()))
+    }
+    let notes = std.json.object()
+    let away = if remote is .Some(work) { work.own } else { false }
+    if remote is .Some(work) && away {
+        notes.push("kind", .Str("operator-child"))
+        notes.push("remoteOwner", if work.auto { fork_replace(work.owner.metadata(), "chosenByAuto", .Bool(true)) } else { work.owner.metadata() })
+    }
+    if !title.is_empty() && by_user { notes.push("workTitle", std.json.Value.parse("{\"title\":${std.json.encode(title)},\"by\":\"user\"}") ?? .Null) }
+    if remote is .Some(work) && away && !work.authority.is_empty() { notes.push("authority", .Str(work.authority.clone())) }
+    if lead { notes.push("lead", std.json.Value.parse("{\"at\":${machine_time()}}") ?? .Null) }
+    let noted = notes.finish()
+    if noted.len() > 0 {
+        let metadata = std.json.object()
+        metadata.push("openchamber", noted)
+        input.push("metadata", metadata.finish())
+    }
+    if away { input.push("permissions", std.json.Value.parse(OPERATOR_RULES) ?? .Null) }
+    id = service_text(service_data(service_call(scope, "/api/session", .Some(input.finish().encode()))?), "id")
+    if id.is_empty() { fail ServiceStop { status: 500, message: "failed to create session" } }
+    let sent = ServiceSent { choice: choice.clone(), error: "-" }
+    if remote is .Some(work) {
+        // A hub's chat exists by now, so a prompt that fails is told beside it.
+        provide { AnswerGate(meta, pages) } { remote_note(scope, work, id) }
+        try {
+            provide { AnswerGate(meta, pages) } { peer_prepare(scope, work, id)? }
+            if !prompt.is_empty() {
+                let marked = false
+                sent = service_dispatch(scope, meta, pages, place, id, prompt, goal, choice, false, true, service_text(body, "promptedBySessionId"), mut marked)?
+            }
+        } catch { ServiceStop { message, .. } => {
+            sent.error = if message.is_empty() { "Could not start the prompt" } else { message }
+        } }
+        if !sent.error.is_empty() { provide { AnswerGate(meta, pages) } { peer_unfollow(scope, work, id) } }
+    } else if !prompt.is_empty() {
+        let marked = false
+        sent = service_dispatch(scope, meta, pages, place, id, prompt, goal, choice, false, true, service_text(body, "promptedBySessionId"), mut marked)?
+    }
+    let out = std.json.object()
+    out.push("sessionId", .Str(id.clone()))
+    out.push("directory", .Str(place.folder.clone()))
+    if !place.project.is_empty() { out.push("projectId", .Str(place.project.clone())) }
+    if !title.is_empty() { out.push("title", .Str(title)) }
+    if !made.is_null() { out.push("worktree", made) }
+    if !fallback.is_empty() { out.push("startDirectoryFallback", .Str(fallback)) }
+    if setup.skipped.len() > 0 { out.push("untrustedSetupCommandsSkipped", setup.skipped) }
+    if prompt.is_empty() {
+        sent.choice.agent = ""
+        sent.error = ""
+        service_receipt(mut out, sent, goal)
+        if lead { out.push("lead", .Bool(true)) }
+        return fork_replace(out.finish(), "promptDispatched", .Bool(false))
+    }
+    service_receipt(mut out, sent, goal)
+    if lead { out.push("lead", .Bool(true)) }
+    out.finish()
+}
+
+// The model, agent and variant a new chat starts with, checked in the folder it starts in.
+priv fn service_choose(scope: Access, place: ServicePlace, asked: ServiceChoice, first: ServiceChoice, exact: bool, tree: bool, empty: bool) -> ServiceChoice
+    needs { occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let choice = first.clone()
+    if exact { choice.model = service_validate(scope, asked.model, if tree { "" } else { asked.agent.clone() }, asked.variant, true, true)? }
+    if !empty || (!asked.variant.is_empty() && asked.model.id.is_empty()) {
+        choice = service_select(scope, place, ServiceChoice { model: if exact { choice.model.clone() } else { asked.model.clone() }, agent: asked.agent.clone(), variant: asked.variant.clone() })?
+    }
+    if empty && service_auto(choice.model) { fail ServiceStop { status: 400, message: EMPTY_AUTO.clone() } }
+    if empty && !choice.model.id.is_empty() && (tree || asked.model.id.is_empty()) {
+        choice.model = service_validate(scope, if asked.model.id.is_empty() { choice.model.clone() } else { asked.model.clone() }, "", asked.variant, true)?
+    }
+    choice
+}
+
+priv fn service_pull_refused(folder: str) needs { SessionTrees } fails { ServiceStop } {
+    if SessionTrees.git(folder, ["remote"]).out.trim().is_empty() {
+        fail ServiceStop { status: 409, message: "No connected GitHub, GitLab, Gitea, Gerrit or Forgejo account can read this project" }
+    }
+    fail ServiceStop { status: 501, message: "Worktrees from pull requests are not available here" }
+}
+
+priv fn service_refused(answer: http.Response) -> ServiceStop {
+    let doc = std.json.Value.parse_bytes(answer.body.as_bytes()) ?? .Null
+    ServiceStop { status: answer.status, message: field_text(doc, "error"), code: field_text(doc, "code") }
+}
+
+// What the fields of a new worktree may say.
+priv fn service_tree_check(body: std.json.Value) fails { ServiceStop } {
+    let tree = body.get("worktree") ?? .Null
+    if body.get_view("pullRequest") is .Some(number) {
+        let n = number.as_f64() ?? 0.0
+        if !number.is_number() || n < 1.0 || n.to_u64().to_f64() != n { fail ServiceStop { status: 400, message: "pullRequest must be a pull or merge request number, such as 42" } }
+        if tree.get_view("startRef").is_some() || body.get_view("setUpstream").is_some() {
+            fail ServiceStop { status: 400, message: "pullRequest checks out the pull request's own branch; do not combine it with startRef or setUpstream" }
+        }
+        if tree.get_view("existingBranch").is_some() { fail ServiceStop { status: 400, message: "pullRequest checks out the pull request's own branch; do not combine it with existingBranch" } }
+        return
+    }
+    if tree.is_null() || tree == .Bool(false) || tree == .Str("") { return }
+    let name = service_text(tree, "name")
+    let existing = service_text(tree, "existingBranch")
+    if tree.is_object() {
+        if tree.get_view("existingBranch").is_some() && existing.is_empty() { fail ServiceStop { status: 400, message: "worktree.existingBranch must be a non-empty branch name" } }
+        if name.is_empty() && !existing.is_empty() {
+            fail ServiceStop { status: 400, message: "worktree.existingBranch needs worktree.name: pass the folder name for the worktree that checks the branch out" }
+        }
+        if !existing.is_empty() && (!service_text(tree, "branchName").is_empty() || !service_text(tree, "startRef").is_empty()) {
+            fail ServiceStop { status: 400, message: "existingBranch checks out that branch as it is; do not combine it with branch or startRef" }
+        }
+    }
+    if name.is_empty() { fail ServiceStop { status: 400, message: "worktree.name is required when worktree is provided" } }
+}
+
+// The last finished answer and the last "turn ended" record of a chat.
+priv fn service_baseline(config: Access, id: str) -> (str, Option<str>) needs { http.Client } {
+    let page = service_call(config, "/api/session/${service_part(id)}/message?limit=100&order=desc") catch { ServiceStop { .. } => return ("", .None) }
+    let rows = page.get("data") ?? .Null
+    let answer = ""
+    let idle = ""
+    let times: (f64, f64) = (-1.0, -1.0)
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? continue
+        let time = row.get("time") ?? .Null
+        let created = (time.get("created") ?? .Null).as_f64() ?? 0.0
+        if field_text(row, "type") == "assistant" && (time.get("completed") ?? .Null).is_number() && created >= times.0 {
+            answer = field_text(row, "id")
+            times = (created, times.1)
+        }
+        if field_text(row, "type") == "idle" && !field_text(row, "id").is_empty() && created >= times.1 {
+            idle = field_text(row, "id")
+            times = (times.0, created)
+        }
+    }
+    (answer, .Some(idle))
+}
+
+// What belongs to the source alone. An active goal pauses in the copy.
+priv fn service_links(metadata: std.json.Value) -> std.json.Value {
+    let oc = metadata.get("openchamber") ?? .Null
+    let patch = std.json.object()
+    for key in ["btwSessionID", "reviewSessionID", "lead", "report", "movedTo", "chosenByAuto", "turnSigns"] {
+        if oc.get_view(key).is_some() { patch.push(key, .Null) }
+    }
+    let kind = field_text(oc, "kind")
+    if kind == "btw" { for key in ["kind", "originalSessionID", "btwBoundaryMessageID"] { if oc.get_view(key).is_some() { patch.push(key, .Null) } } }
+    if kind == "scheduled" { patch.push("kind", .Null) }
+    if kind == "operator-child" {
+        patch.push("kind", .Null)
+        patch.push("parentID", .Null)
+        for key in ["authority", "remoteOwner"] { if oc.get_view(key).is_some() { patch.push(key, .Null) } }
+    }
+    if field_text(oc.get("goal") ?? .Null, "status") == "active" {
+        patch.push("goal", std.json.Value.parse("{\"status\":\"paused\",\"statusReason\":\"paused in fork\"}") ?? .Null)
+    }
+    patch.finish()
+}
+
+priv fn service_inherit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, source: str, row: std.json.Value)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = field_text(row, "id")
+    let metadata = queue_value(row, "metadata")
+    let oc = queue_value(metadata, "openchamber")
+    service_pins(config, pages, source, id, oc)
+    if queue_value(queue_value(oc, "goal"), "objectiveFile") == .Bool(true) {
+        let store = ocgoals.Store.new(config.profile.path)
+        if store.read(source) is .Some(text) { let _ = store.keep(id, text) }
+    }
+    if field_text(oc, "kind") == "operator-child" {
+        let rules: Vec<std.json.Value> = []
+        let held = queue_value(row, "permissions")
+        for i in 0..held.len() {
+            let rule = held.at(i) ?? continue
+            let action = field_text(rule, "action")
+            let own = field_text(rule, "resource") == "*" && ((field_text(rule, "effect") == "deny" && (action == "question" || action == "openchamber_secret")) ||
+                (field_text(rule, "effect") == "allow" && action == "openchamber_report"))
+            if !own { rules.push(rule) }
+        }
+        let _ = service_call(config, "/api/session/${service_part(id)}", .Some("{\"permissions\":${std.json.encode(rules)}}"), true) catch { ServiceStop { .. } => .Null }
+    }
+    let patch = service_links(metadata)
+    if patch.len() == 0 { return }
+    service_mark(config, pages, id, std.json.Value.parse("{\"openchamber\":${patch.encode()}}") ?? .Null) catch { ServiceStop { .. } => {} }
+}
+
+priv fn service_rows(config: Access, id: str) -> Vec<(str, str)> needs { http.Client, std.sys.Clock } fails { ServiceStop } {
+    let out: Vec<(str, str)> = []
+    let seen: Set<str> = Set.new()
+    let query = "limit=100&order=asc"
+    loop {
+        let path = "/api/session/${service_part(id)}/message?$query"
+        let page = service_call(config, path)?
+        let rows = page.get("data") ?? .Null
+        for i in 0..rows.len() {
+            let row = rows.at_view(i) ?? continue
+            let created = ((row.get("time") ?? .Null).get("created") ?? .Null).encode()
+            out.push((field_text(row, "id"), "${field_text(row, "type")}:$created"))
+        }
+        let cursor = field_text(page.get("cursor") ?? .Null, "next")
+        if rows.len() < 100 || cursor.is_empty() { return out }
+        if !seen.insert(cursor.clone()) { fail ServiceStop { status: 500, message: "repeated message cursor" } }
+        query = "limit=100&cursor=${service_part(cursor)}"
+    }
+}
+
+// Pinned messages of the copy name the copied messages.
+priv fn service_pins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, source: str, id: str, oc: std.json.Value)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let pins = queue_value(oc, "context_obligatory_messages")
+    let named: Vec<str> = []
+    for i in 0..pins.len() {
+        let pin = pins.at_view(i) ?? continue
+        let role = field_text(pin, "role")
+        let of = field_text(pin, "sessionID")
+        if !field_text(pin, "id").is_empty() && queue_value(pin, "createdAt").is_number() && (role == "user" || role == "assistant") && (of.is_empty() || of == source) {
+            named.push(field_text(pin, "id"))
+        }
+    }
+    if named.is_empty() { return }
+    let old = service_rows(config, source) catch { ServiceStop { .. } => return }
+    let new = service_rows(config, id) catch { ServiceStop { .. } => return }
+    let change: Map<str, str> = Map.new()
+    for name in named {
+        let key = ""
+        for (at, what) in old { if at == name { key = what.clone() } }
+        if key.is_empty() { continue }
+        let same: u64 = 0
+        let copies: Vec<str> = []
+        for (_, what) in old { if what == key { same += 1 } }
+        for (at, what) in new { if what == key { copies.push(at.clone()) } }
+        if same == 1 && copies.len() <= 1 { change.insert(name.clone(), copies.get_cloned(0) ?? "") }
+    }
+    if change.len() == 0 { return }
+    let held: Set<str> = Set.new()
+    for i in 0..pins.len() { held.insert(field_text(pins.at_view(i) ?? continue, "id")) }
+    let out: Vec<std.json.Value> = []
+    for i in 0..pins.len() {
+        let pin = pins.at(i) ?? continue
+        let .Some(next) = change.lookup(field_text(pin, "id")) else { out.push(pin); continue }
+        if next.is_empty() || held.contains(next) { continue }
+        out.push(fork_replace(fork_replace(pin, "id", .Str(next)), "sessionID", .Str(id.clone())))
+    }
+    service_mark(config, pages, id, std.json.Value.parse("{\"openchamber\":{\"context_obligatory_messages\":${std.json.encode(out)}}}") ?? .Null) catch { ServiceStop { .. } => {} }
+}
+
+// An archived chat comes back when someone writes to it, with its subsessions.
+priv fn service_restore(config: Access, id: str) needs { http.Client } {
+    let row = service_session(config, id) catch { ServiceStop { .. } => return }
+    let oc = queue_value(queue_value(row, "metadata"), "openchamber")
+    if !field_text(row, "parentID").is_empty() || !field_text(oc, "parentID").is_empty() { return }
+    if !queue_value(queue_value(row, "time"), "archived").is_number() { return }
+    let open: Set<str> = Set.new()
+    open.insert(id.clone())
+    let rows: Vec<(str, str)> = []
+    let query = "archived=true&limit=200"
+    let seen: Set<str> = Set.new()
+    loop {
+        let page = service_call(config, "/api/session?$query") catch { ServiceStop { .. } => return }
+        let list = page.get("data") ?? .Null
+        for i in 0..list.len() {
+            let item = list.at_view(i) ?? continue
+            let parent = field_text(item, "parentID")
+            if parent.is_empty() { parent = field_text(queue_value(queue_value(item, "metadata"), "openchamber"), "parentID") }
+            if !parent.is_empty() && queue_value(queue_value(item, "time"), "archived").is_number() { rows.push((field_text(item, "id"), parent)) }
+        }
+        let cursor = field_text(page.get("cursor") ?? .Null, "next")
+        if list.len() == 0 || cursor.is_empty() || !seen.insert(cursor.clone()) { break }
+        query = "cursor=${service_part(cursor)}"
+    }
+    let all: Vec<str> = [id.clone()]
+    let at: u64 = 0
+    while at < all.len() {
+        let parent = all[at].clone()
+        for (child, of) in rows { if of == parent && open.insert(child.clone()) { all.push(child.clone()) } }
+        at += 1
+    }
+    for i in 0..all.len() {
+        let one = all[i].clone()
+        let done = true
+        let _ = service_call(config, "/api/session/${service_part(one)}", .Some("{\"archived\":false}"), true) catch { ServiceStop { .. } => { done = false; .Null } }
+        if i == 0 && !done { return }
+    }
+}
+
+priv fn service_existing(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, source: str, body: std.json.Value, fork: bool) -> std.json.Value
+    needs { ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots }
+    fails { ServiceStop } {
+    let prompt = service_text(body, "prompt")
+    if context_trim(source).is_empty() { fail ServiceStop { status: 400, message: "sessionId is required" } }
+    if prompt.is_empty() { fail ServiceStop { status: 400, message: "prompt is required" } }
+    let goal = service_goal(body, prompt)?
+    let id = source.clone()
+    let marked = false
+    let folder = ""
+    try {
+        let place = service_place(config, body)?
+        folder = place.folder.clone()
+        let scope = service_scope(config, place.folder)
+        if refusal(scope, place.folder, false) is .Some(answer) { fail service_refused(answer) }
+        let asked = service_asked(body)
+        let _ = service_validate(scope, asked.model, asked.agent, asked.variant)?
+        let title = ""
+        if fork {
+            let before = service_text(body, "messageId")
+            let copy = service_data(service_call(scope, "/api/session/${service_part(source)}/fork",
+                .Some(if before.is_empty() { "{}" } else { "{\"before\":${std.json.encode(before)}}" }))?)
+            if service_text(copy, "id").is_empty() { fail ServiceStop { status: 500, message: "failed to fork session" } }
+            id = service_text(copy, "id")
+            title = service_text(copy, "title")
+            service_inherit(scope, pages, source, copy)
+        }
+        let (answer, idle) = service_baseline(scope, id)
+        let sent = service_dispatch(scope, meta, pages, place, id, prompt, goal, asked, true, fork, service_text(body, "promptedBySessionId"), mut marked)?
+        let out = std.json.object()
+        out.push("action", .Str(if fork { "fork" } else { "send" }))
+        out.push("sessionId", .Str(id.clone()))
+        out.push("directory", .Str(place.folder.clone()))
+        if fork { out.push("sourceSessionId", .Str(source.clone())) }
+        else {
+            if sent.error.is_empty() { service_restore(scope, id) }
+            title = service_text(service_session(scope, id) catch { ServiceStop { .. } => .Null }, "title")
+        }
+        if !title.is_empty() { out.push("title", .Str(title)) }
+        if !answer.is_empty() { out.push("baselineAssistantMessageId", .Str(answer)) }
+        if idle is .Some(record) { out.push("baselineIdleRecordId", if record.is_empty() { .Null } else { .Str(record.clone()) }) }
+        service_receipt(mut out, sent, goal)
+        return out.finish()
+    } catch {
+        ServiceStop { status, message, code, .. } => {
+            let partial = if id != source { "fork-created" } else if marked { "goal-configured" } else { "" }
+            fail ServiceStop { status, message, code, partial, session: id.clone(), folder: folder.clone() }
+        },
+    }
+}
+
+priv fn service_error(stop: ServiceStop, control: bool = false) -> http.Response {
+    let out = std.json.object()
+    out.push("error", .Str(stop.message.clone()))
+    if control && !stop.code.is_empty() && !stop.code.contains("Error") { out.push("code", .Str(stop.code.clone())) }
+    if !stop.partial.is_empty() {
+        out.push("partial", .Bool(true))
+        out.push("partialAction", .Str(stop.partial.clone()))
+        if !stop.session.is_empty() { out.push("sessionId", .Str(stop.session.clone())) }
+        out.push("directory", if stop.folder.is_empty() { .Null } else { .Str(stop.folder.clone()) })
+    }
+    service_json(stop.status, out.finish())
+}

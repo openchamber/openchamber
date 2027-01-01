@@ -2,15 +2,34 @@ namespace ocsession
 
 // Host resolves source-control and tracker URLs against its live registry.
 priv fn normalized_link(move p: Pending, normalized: std.json.Value) -> Step {
-    let current = field(field(p.live, "openchamber"), "linked_issues")
-    let added = p.kind == .Link
+    let change = change_links(p.live, p.input.id, normalized, p.kind == .Link)
+    p.result = change.body.clone()
+    if change.status != 200 { return .Done(Reply { status: change.status, body: change.body.clone() }) }
+    if change.patch.is_null() { return done(p.result) }
+    let merged = merge(p.live, change.patch)
+    call(move p, .Update, "{\"metadata\":${merged.encode()}}")
+}
+
+/// What linking or unlinking does to a chat. `patch` is null without a change.
+pub struct LinkChange {
+    pub status: u16
+    pub body: str
+    pub patch: std.json.Value
+}
+
+priv fn refused(status: u16, message: str) -> LinkChange {
+    LinkChange { status, body: "{\"error\":${std.json.encode(message)}}", patch: .Null }
+}
+
+pub fn change_links(metadata: std.json.Value, id: str, normalized: std.json.Value, added: bool) -> LinkChange {
+    let current = field(field(metadata, "openchamber"), "linked_issues")
     let entry = field(normalized, "entry")
     let wanted = std.text.ascii_lower_str(text(normalized, "identifier"))
     let url = text(normalized, "url")
     if added && (text(entry, "id") == "" || text(entry, "url") == "" || text(entry, "title") == "" || entry.get_view("extensionLinkOwner").is_some()) {
-        return error(502, "Invalid normalized link")
+        return refused(502, "Invalid normalized link")
     }
-    if !added && url == "" && wanted == "" { return error(502, "Invalid unlink target") }
+    if !added && url == "" && wanted == "" { return refused(502, "Invalid unlink target") }
     let next: Vec<std.json.Value> = []
     let matches: Vec<std.json.Value> = []
     let addresses: Vec<str> = []
@@ -59,18 +78,16 @@ priv fn normalized_link(move p: Pending, normalized: std.json.Value) -> Step {
     if !added && matches.is_empty() {
         let name = text(normalized, "name")
         let linked = if addresses.is_empty() { "nothing" } else { std.text.join(addresses, ", ") }
-        return error(404, "No link on this session matches $name. Linked: $linked")
+        return refused(404, "No link on this session matches $name. Linked: $linked")
     }
     if !added && url == "" && matches.len() > 1 {
         let name = text(normalized, "name")
         let links = std.text.join(selected, ", ")
-        return error(409, "$name names ${matches.len()} links: $links. Pass url to pick one; nothing was removed")
+        return refused(409, "$name names ${matches.len()} links: $links. Pass url to pick one; nothing was removed")
     }
     let key = if added { "linked" } else { "unlinked" }
     let entries = if added { entry.encode() } else { std.json.encode(matches) }
-    p.result = "{\"sessionId\":${std.json.encode(p.input.id)},\"$key\":$entries,\"changed\":$changed}"
-    if !changed { return done(p.result) }
+    let body = "{\"sessionId\":${std.json.encode(id)},\"$key\":$entries,\"changed\":$changed}"
     let patch = std.json.Value.parse("{\"openchamber\":{\"linked_issues\":${std.json.encode(next)}}}") ?? .Null
-    let merged = merge(p.live, patch)
-    call(move p, .Update, "{\"metadata\":${merged.encode()}}")
+    LinkChange { status: 200, body, patch: if changed { patch } else { .Null } }
 }

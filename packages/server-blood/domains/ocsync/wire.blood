@@ -89,7 +89,7 @@ priv fn Directory.record_context(mut d: Directory, id: str, kind: str, data: std
 pub fn Directory.wire(mut d: Directory, stream: Stream, payload: std.json.Value, now_ms: u64) -> bool {
     if stream != d.source { return false }
     let directory = text(field(payload, "location"), "directory")
-    if !directory.is_empty() && directory != stream.directory && !d.others.contains(directory) { return false }
+    if !directory.is_empty() && directory != stream.directory && !d.any && !d.others.contains(directory) { return false }
     let kind = text(payload, "type")
     let data = field(payload, "data")
     let id = if kind == "form.created" { text(field(data, "form"), "sessionID") } else { text(data, "sessionID") }

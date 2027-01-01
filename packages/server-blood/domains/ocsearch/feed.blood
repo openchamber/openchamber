@@ -5,7 +5,6 @@ pub struct Request {
     pub directory_header: str
     pub generation: u64
     priv ticket: u64
-    priv root: str
 }
 
 pub struct Progress {
@@ -45,8 +44,8 @@ priv fn reading(id: str) -> Reading {
 
 priv enum Change { Delete(str), Remove(str, str), Metadata(str) }
 
+/// Reads the chats of every folder into the one index of this server.
 pub struct Feed {
-    priv root: str
     priv generation: u64
     priv ticket: u64 = 0
     priv stopped: bool = false
@@ -60,10 +59,12 @@ pub struct Feed {
     priv list_retry: Option<u64> = .None
     priv live: Map<str, u64>
     priv deleted: Set<str>
-    priv moved: Set<str>
+    // The folder a chat was last named with.
+    priv homes: Map<str, str>
     priv partial: bool = false
     priv removed: Map<str, Set<str>>
     priv titles: Map<str, str>
+    priv folders: Map<str, str>
     priv archives: Map<str, Option<i64>>
     priv list_cursor: str = ""
     priv cursors: Set<str>
@@ -76,36 +77,36 @@ pub struct Feed {
     priv pause: u64 = 0
 }
 
-pub fn Feed.new(root: str, generation: u64) -> Feed {
+pub fn Feed.new(generation: u64) -> Feed {
     Feed {
-        root: root.clone(), generation, stopped: !ocdirlock.accepted(root) || root.contains("\0"),
-        live: Map.new(), deleted: Set.new(), moved: Set.new(), removed: Map.new(), titles: Map.new(), archives: Map.new(),
+        generation,
+        live: Map.new(), deleted: Set.new(), homes: Map.new(), removed: Map.new(), titles: Map.new(), folders: Map.new(), archives: Map.new(),
         cursors: Set.new(), listed: Map.new(), active: reading(""),
     }
 }
 
 pub fn Feed.stop(mut f: Feed) {
     let ticket = f.ticket
-    f = Feed.new(f.root, f.generation)
+    f = Feed.new(f.generation)
     f.stopped = true
     f.ticket = ticket
 }
 
 pub fn Feed.reconnect(mut f: Feed) {
     let ticket = f.ticket
-    f = Feed.new(f.root, f.generation)
+    f = Feed.new(f.generation)
     f.ticket = ticket
 }
 
 pub fn Feed.current(f: Feed, req: Request) -> bool {
-    !f.stopped && f.waiting && req.generation == f.generation && req.root == f.root && req.ticket == f.ticket
+    !f.stopped && f.waiting && req.generation == f.generation && req.ticket == f.ticket
 }
 
 priv fn Feed.ask(mut f: Feed, path: str) -> Step {
     f.ticket += 1
     f.waiting = true
-    let header = if f.stage == .List { "" } else { escaped(f.root, false) }
-    .Fetch(Request { path: path.clone(), directory_header: header, generation: f.generation, root: f.root.clone(), ticket: f.ticket })
+    let header = if f.stage == .List { "" } else { escaped(f.homes.lookup(f.active.id) ?? "", false) }
+    .Fetch(Request { path: path.clone(), directory_header: header, generation: f.generation, ticket: f.ticket })
 }
 
 priv fn Feed.offer(mut f: Feed, move update: Update) -> Step {
@@ -161,6 +162,7 @@ priv fn Feed.overlay(f: Feed, mut s: Session) {
         s.lifecycle_known = true
     }
     if f.titles.lookup(s.id) is .Some(title) { s.title = title.clone() }
+    if f.folders.lookup(s.id) is .Some(folder) { s.directory = folder.clone() }
 }
 
 priv fn Feed.snapshot(mut f: Feed, store: Store, now: u64) -> Step needs { Native } {
@@ -283,7 +285,6 @@ priv fn Feed.change(mut f: Feed, store: Store, change: Change, now: u64) -> Opti
                 return .Some(.Idle)
             }
             let .Some(session) = old else { return .None }
-            if session.directory != f.root { return .None }
             f.overlay(mut session)
             .Some(f.offer(.Sync(move session, Batch {})))
         },
@@ -364,8 +365,9 @@ priv fn Feed.list_page(mut f: Feed, doc: std.json.DocNode) -> bool {
             f.partial = true
             continue
         }
-        if listed.session.directory != f.root || f.deleted.contains(listed.session.id) || f.moved.contains(listed.session.id) { continue }
+        if f.deleted.contains(listed.session.id) { continue }
         let id = listed.session.id.clone()
+        f.homes.insert(id.clone(), listed.session.directory.clone())
         f.listed.insert(move id, move listed)
     }
     // The upstream may cap a page below the requested limit.
@@ -385,12 +387,7 @@ priv fn Feed.info(mut f: Feed, doc: std.json.DocNode) -> bool {
         return true
     }
     let .Some(row) = session_row(doc) else { return false }
-    if row.session.directory != f.root {
-        f.stage = .Drop
-        return true
-    }
     f.overlay(mut row.session)
-    let _ = f.moved.remove(f.active.id)
     f.active.row = .Some(move row)
     f.stage = .Prepare
     true
@@ -489,13 +486,15 @@ priv fn Feed.erase(mut f: Feed, id: str, now: u64) {
     let _ = f.live.remove(id)
     let _ = f.archives.remove(id)
     let _ = f.titles.remove(id)
+    let _ = f.folders.remove(id)
+    let _ = f.homes.remove(id)
     let _ = f.removed.remove(id)
     let _ = f.listed.remove(id)
     if f.deleted.insert(id.clone()) { f.changes.push(.Delete(id.clone())) }
 }
 
 pub fn Feed.event(mut f: Feed, directory: str, payload: std.json.Value, now_ms: u64) {
-    if f.stopped || directory != f.root { return }
+    if f.stopped { return }
     let kind = event_field(payload, "type")
     let raw_archive = kind == "session.archived"
     let .Some(props) = payload.get_view(if raw_archive { "data" } else { "properties" }) else { return }
@@ -504,25 +503,21 @@ pub fn Feed.event(mut f: Feed, directory: str, payload: std.json.Value, now_ms: 
     let info = props.get("info") ?? .Null
     let target = event_field(info, "directory")
     if kind == "session.deleted" {
-        let _ = f.moved.remove(id)
         f.erase(id, now_ms)
         return
     }
-    if kind == "session.updated" && !target.is_empty() && target != f.root {
-        if !f.deleted.contains(id) { let _ = f.moved.insert(id.clone()) }
-        f.erase(id, now_ms)
-        return
-    }
-    if kind == "session.created" || (kind == "session.updated" && target == f.root && f.moved.contains(id)) {
+    if !directory.is_empty() { f.homes.insert(id.clone(), directory.clone()) }
+    if kind == "session.created" {
         let _ = f.deleted.remove(id)
         f.live.insert(id.clone(), now_ms)
     }
     if f.deleted.contains(id) { return }
     if raw_archive || kind == "session.unarchived" || kind == "session.updated" {
         if kind == "session.updated" {
-            let .Some(title) = info.get_view("title") else { return }
-            let .Some(value) = title.as_str() else { return }
-            f.titles.insert(id.clone(), value.clone())
+            let title = (info.get("title") ?? .Null).as_str()
+            if title.is_none() && target.is_empty() { return }
+            if title is .Some(value) { f.titles.insert(id.clone(), value.clone()) }
+            if !target.is_empty() { f.folders.insert(id.clone(), target) }
         } else {
             let time: Option<i64> = if raw_archive { (payload.get("created") ?? .Null).as_i64() } else { .None }
             f.archives.insert(id.clone(), time)

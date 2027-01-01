@@ -2,15 +2,7 @@ namespace server
 
 priv fn index_route(id: u32) -> bool { id >= 70 && id <= 73 }
 
-// Queries can be scoped by directory, but status and deletion cover the entire
-// SQLite file. Never adopt an existing unlabelled index or share it across roots.
-priv fn index_scope(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    if !valid_profile(config) || config.root.is_empty() { return false }
-    let profile = search_folder(config)
-    let runtime = if config.managed { "managed" } else { "local:${config.upstream}" }
-    let identity: Vec<str> = [runtime, config.root.clone()]
-    bind_database(profile, "message-search", std.json.encode(identity))
-}
+priv fn index_scope(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } { valid_profile(config) && !config.root.is_empty() }
 
 priv fn bind_database(profile: str, name: str, key: str) -> bool needs { std.os.Libc } {
     let marker = "$profile/$name.owner"

@@ -1,0 +1,110 @@
+namespace ocknowledge
+
+priv fn entries_owner() -> Scope {
+    Scope { runtime: "runtime", project: "project", directory: "/a", session: "s" }
+}
+
+priv fn entries_value(entries: Vec<Entry>, key: str) -> str {
+    for entry in entries {
+        if entry.key == key { return entry.value.clone() }
+    }
+    ""
+}
+
+priv fn entries_has(entries: Vec<Entry>, key: str) -> bool {
+    for entry in entries {
+        if entry.key == key { return true }
+    }
+    false
+}
+
+priv fn entries_shown(entries: Vec<Entry>) -> str {
+    let out: Vec<str> = []
+    for entry in entries { out.push("${entry.key[12..entry.key.len()]}=${entry.value}") }
+    std.text.join(out, "|")
+}
+
+priv fn entries_writes_for(move tools: Tools, move entries: Vec<Entry>, move held: Vec<Entry>) -> Vec<Write> fails { Error } {
+    let s = begin("s", "/a", .Some(r#"{"agent":"plan"}"#))?
+    let scope = entries_owner()
+    s.writes(scope, Knowledge { scope: entries_owner(), agent: "plan", tools, entries }, .Some(Current { scope: entries_owner(), entries: held }))?
+}
+
+priv fn entries_remaining(held: Vec<Entry>, writes: Vec<Write>) -> str {
+    let state: Map<str, str> = Map.new()
+    for entry in held { state.insert(entry.key.clone(), entry.value.clone()) }
+    for op in writes {
+        match op {
+            .Put(entry) => state.insert(entry.key.clone(), entry.value.clone()),
+            .Remove(key) => { let _ = state.remove(key) },
+        }
+    }
+    let out: Vec<str> = []
+    for key in state.keys_view() { out.push("$key=${state.lookup(key) ?? ""}") }
+    out.sort()
+    std.text.join(out, "|")
+}
+
+priv fn ordinary() fails { Error } {
+    let built = build(Input { linking: true, lead: LeadState { active: false }, entries: [] })
+    assert(built.tools is .Available)
+    assert(entries_shown(built.entries) == "lead=|lead-brief=|lead-decisions=")
+    let held: Vec<Entry> = [Entry { key: "openchamber.lead", value: "lead" }, Entry { key: "openchamber.lead-brief", value: "brief" },
+        Entry { key: "openchamber.lead-decisions", value: "decisions" }, Entry { key: "external", value: "keep" }]
+    let writes = entries_writes_for(move built.tools, move built.entries, held.clone())?
+    assert(writes.len() == 3)
+    assert(entries_remaining(held, writes) == "external=keep")
+}
+
+test "an ordinary chat clears its lead entries and keeps other plugins" {
+    assert((try ordinary()).is_ok())
+}
+
+priv fn lead() fails { Error } {
+    let on = build(Input { linking: true, lead: LeadState { active: true, brief: .Some("Ship it"), model_approval: true }, entries: [] })
+    assert(on.entries.len() == 2)
+    assert(entries_value(on.entries, "openchamber.lead") == lead_guidance(true))
+    assert(entries_value(on.entries, "openchamber.lead").contains("You run the work"))
+    assert(entries_value(on.entries, "openchamber.lead").contains("## Models and spend"))
+    assert(entries_value(on.entries, "openchamber.lead-brief") == "Ship it")
+    assert(!entries_has(on.entries, "openchamber.lead-decisions"))
+    let off = build(Input { linking: true, lead: LeadState { active: true, brief: .None, model_approval: false }, entries: [] })
+    assert(off.entries.len() == 1)
+    assert(entries_value(off.entries, "openchamber.lead") == lead_guidance(false))
+    assert(!entries_value(off.entries, "openchamber.lead").contains("## Models and spend"))
+    assert(!entries_has(off.entries, "openchamber.lead-brief"))
+    let brief = lead_brief_text("/p/leads/ses_a.md", "# Goal\nShip it")
+    assert(brief.starts_with("Your brief: /p/leads/ses_a.md.") && brief.contains("Team rules: /p/leads/ses_a.team.md."))
+    assert(brief.ends_with("Current brief:\n# Goal\nShip it"))
+    assert(lead_brief_text("/p/leads/ses_a.md", "").ends_with("No brief yet."))
+}
+
+test "a lead gets its guidance with or without model approval and its brief text" {
+    assert((try lead()).is_ok())
+}
+
+priv fn worker() fails { Error } {
+    let tools = render_entries(true, false)
+    let built = build(Input { linking: true, lead: LeadState { active: false }, worker: true, entries: tools })
+    let guidance = match built.tools {
+        .Worker(text) => text.clone(),
+        _ => "",
+    }
+    assert(guidance == WORKER_GUIDANCE)
+    let held: Vec<Entry> = [
+        Entry { key: "openchamber.render", value: "old" }, Entry { key: "openchamber.secrets", value: "old" },
+        Entry { key: "openchamber.cards", value: "old" }, Entry { key: "openchamber.guidance", value: "old" },
+        Entry { key: "openchamber.naming", value: "old" }, Entry { key: "openchamber.memory", value: "keep memory" },
+        Entry { key: "openchamber.actions", value: "keep actions" }, Entry { key: "openchamber.checkout", value: "keep checkout" },
+        Entry { key: "openchamber.lead", value: "old" }, Entry { key: "openchamber.lead-brief", value: "old" },
+        Entry { key: "openchamber.lead-decisions", value: "old" }, Entry { key: "external", value: "keep" },
+    ]
+    let writes = entries_writes_for(move built.tools, move built.entries, held.clone())?
+    let expected = "external=keep|openchamber.actions=keep actions|openchamber.checkout=keep checkout|"
+    expected.push("openchamber.guidance=$WORKER_GUIDANCE|openchamber.memory=keep memory")
+    assert(entries_remaining(held, writes) == expected)
+}
+
+test "a worker gets the worker guidance and clears every other tool entry" {
+    assert((try worker()).is_ok())
+}

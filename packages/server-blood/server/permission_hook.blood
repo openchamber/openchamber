@@ -1,0 +1,154 @@
+namespace server
+
+// The modes Auto and Safety act inside OpenCode: this plugin answers its
+// permission requests. Without it both modes would only be a label.
+
+priv const PERMISSION_PLUGIN: str = "openchamber-permission-hook"
+priv const BROKEN_POLICY: str = "broken-policy.json"
+
+priv fn permission_limit_files(config: Access) -> Vec<str> {
+    let files: Vec<str> = []
+    match std.os.target() {
+        .MacOs => files.push("/Library/Application Support/OpenChamber/policy.json"),
+        .Windows => {
+            files.push("C:\\ProgramData\\OpenChamber\\policy.json")
+            let named = ocdirlock.program_data().replace("/", "\\")
+            if !named.is_empty() && !"$named\\OpenChamber\\policy.json".eq_ignore_ascii_case(files[0]) { files.push("$named\\OpenChamber\\policy.json") }
+        },
+        _ => files.push("/etc/openchamber/policy.json"),
+    }
+    files.push("${config.profile.path}/$PERMISSION_PLUGIN/$BROKEN_POLICY")
+    files
+}
+
+priv fn permission_source(config: Access) -> str {
+    PERMISSION_SOURCE.replace("__LIMIT_FILES__", std.json.encode(permission_limit_files(config)))
+}
+
+// An unreadable policy allows Ask only, as the whole enterprise mode does.
+priv fn permission_plugin(config: Access) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if !plugin_folder(config, PERMISSION_PLUGIN, permission_source(config)) { return false }
+    let broken = if config.policy is .Some(env) { env.policy().policyError.is_some() } else { false }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let folder = dir.open_dir_at_nofollow(PERMISSION_PLUGIN) ?? return false
+    defer folder.close_quiet()
+    checkpoint(folder, config, BROKEN_POLICY, result_raw(folder, BROKEN_POLICY) ?? return false,
+        if broken { "{\"permissionModes\":[\"ask\"]}\n" } else { "{}\n" })
+}
+
+priv const PERMISSION_SOURCE: str = r###"import { readFileSync as readPermissionLimitFile } from "node:fs"
+
+const PERMISSION_EVALUATE_ROUTE = "/api/openchamber/permission-evaluate"
+const PERMISSION_HOOK_TIMEOUT_MS = 6000
+const PERMISSION_MODES = new Set(["ask", "safety", "auto"])
+const PERMISSION_LIMIT_FILES = __LIMIT_FILES__
+
+// permissionModes of one limits file: undefined when the file or the key is absent; a file that
+// cannot be read or parsed, or a key that is not a list of modes, throws.
+const permissionModesIn = (file) => {
+  let text
+  try {
+    text = readPermissionLimitFile(file, "utf8")
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return undefined
+    throw error
+  }
+  const limits = JSON.parse(text.replace(/^\uFEFF/, ""))
+  if (!limits || typeof limits !== "object" || Array.isArray(limits)) throw new TypeError("limits must be an object")
+  const modes = limits.permissionModes
+  if (modes === undefined) return undefined
+  if (!Array.isArray(modes) || modes.length === 0 || !modes.every((mode) => PERMISSION_MODES.has(mode))) throw new TypeError("permissionModes must list modes")
+  return modes
+}
+
+// The modes every limits file allows, Ask always among them; null when none sets any. A broken file allows Ask only.
+const allowedPermissionModes = () => {
+  let allowed = null
+  try {
+    for (const file of PERMISSION_LIMIT_FILES) {
+      const modes = permissionModesIn(file)
+      if (modes) allowed = (allowed ?? [...PERMISSION_MODES]).filter((mode) => mode === "ask" || modes.includes(mode))
+    }
+  } catch {
+    return ["ask"]
+  }
+  return allowed
+}
+
+const limitPermissionMode = (mode) => {
+  if (!mode) return mode
+  const allowed = allowedPermissionModes()
+  return !allowed || allowed.includes(mode) ? mode : "ask"
+}
+
+// The session's own mode, else the nearest ancestor's; null when no session in the chain has one.
+const permissionModeOf = async (ctx, sessionID) => {
+  const seen = new Set()
+  let current = sessionID
+  while (current && !seen.has(current)) {
+    seen.add(current)
+    const response = await ctx.session.get({ sessionID: current })
+    const info = response?.data ?? response
+    const mode = info?.metadata?.permissions?.mode
+    if (PERMISSION_MODES.has(mode)) return mode
+    const linked = info?.metadata?.openchamber?.parentID
+    current = typeof info?.parentID === "string" ? info.parentID : typeof linked === "string" ? linked : null
+  }
+  return null
+}
+
+const askSafetyNet = async (target, event) => {
+  const response = await fetch(target.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
+    body: JSON.stringify({
+      sessionID: event.sessionID,
+      agent: event.agent,
+      action: event.action,
+      resources: event.resources,
+      metadata: event.metadata,
+      source: event.source,
+      effect: event.effect,
+    }),
+    signal: AbortSignal.timeout(PERMISSION_HOOK_TIMEOUT_MS),
+  })
+  if (!response.ok) return null
+  return await response.json()
+}
+
+// OpenCode starts before this server has a port, so the port comes from a file that names this very launch.
+const permissionCallback = () => {
+  const { port, generation } = JSON.parse(readPermissionLimitFile(process.env.OPENCHAMBER_LIMIT_BINDING, "utf8"))
+  const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
+  if (!token || !generation || generation !== process.env.OPENCHAMBER_LIMIT_GENERATION || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  return { url: "http://127.0.0.1:" + port + PERMISSION_EVALUATE_ROUTE, token }
+}
+
+export default {
+  id: "openchamber-permission-hook",
+  setup: async (ctx) => {
+    await ctx.permission.hook("evaluate", async (event) => {
+      if (event.effect !== "ask") return
+      // A chain that cannot be read leaves the request to the rules: it asks.
+      const mode = await permissionModeOf(ctx, event.sessionID).then(limitPermissionMode, () => null)
+      if (mode === "auto") {
+        event.effect = "allow"
+        return
+      }
+      if (mode !== "safety") return
+      let answer = null
+      try {
+        const target = permissionCallback()
+        if (target) answer = await askSafetyNet(target, event)
+      } catch {}
+      if (answer?.effect === "allow") {
+        event.effect = "allow"
+        return
+      }
+      event.effect = "ask"
+      if (typeof answer?.message === "string" && answer.message) event.message = answer.message
+    })
+  },
+}
+"###

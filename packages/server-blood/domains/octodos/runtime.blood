@@ -86,8 +86,13 @@ priv fn Runtime.save(mut r: Runtime) needs { std.sys.Fs } fails { std.sys.IoErro
     r.dirty = .None
 }
 
+/// Whether a change has waited long enough to be written.
+pub fn Runtime.due(r: Runtime, now_ms: u64) -> bool {
+    r.dirty is .Some(at) && now_ms >= at && now_ms - at >= 1000
+}
+
 pub fn Runtime.flush(mut r: Runtime, now_ms: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if r.dirty is .Some(at) && now_ms >= at && now_ms - at >= 1000 { r.save()? }
+    if r.due(now_ms) { r.save()? }
 }
 
 pub fn Runtime.stop(mut r: Runtime) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -142,7 +147,7 @@ priv fn write_record(mut r: Runtime, id: str, dir: str, todos: Vec<Todo>, at: f6
     let previous: Option<f64> = .None
     if r.records.get_view(id) is .Some(old) {
         if directory.is_empty() { directory = old.directory.clone() }
-        if directory == old.directory { previous = old.checkedThrough }
+        previous = old.checkedThrough
     }
     r.records.insert(id.clone(), Record {
         directory: directory.clone(), todos: todos.clone(), updatedAt: now.to_f64(),
@@ -157,11 +162,6 @@ priv fn write_record(mut r: Runtime, id: str, dir: str, todos: Vec<Todo>, at: f6
 
 priv fn Runtime.invalidate(mut r: Runtime, id: str, deleted: bool, now: u64) {
     if r.pending is .Some(w) && w.id == id { r.pending = .None }
-    let ids: Vec<str> = []
-    for key in r.calls.keys_view() {
-        if r.calls.get_view(key) is .Some(call) && call.session == id { ids.push(key.clone()) }
-    }
-    for key in ids { let _ = r.calls.shift_remove(key) }
     let _ = r.verified.remove(id)
     let .Some(record) = r.records.lookup(id) else { return }
     schedule(mut r, now)
@@ -218,7 +218,6 @@ priv fn Runtime.process(mut r: Runtime, payload: std.json.Value, now_ms: u64, ra
     let id = trimmed(text(data, "sessionID"))
     if call_event {
         let .Some(call) = r.calls.lookup(key) else { return }
-        if (!id.is_empty() && id != call.session) || (!dir.is_empty() && !call.directory.is_empty() && dir != call.directory) { return }
         if kind == "session.tool.called" {
             call.todos = event_list(data, "input", raw)
             r.calls.insert(key, move call)
@@ -231,12 +230,10 @@ priv fn Runtime.process(mut r: Runtime, payload: std.json.Value, now_ms: u64, ra
         let .Some(todos) = (if metadata.is_some() { metadata } else { fallback }) else { return }
         let at = field(payload, "created").as_f64() ?? now_ms.to_f64()
         let directory = if call.directory.is_empty() { dir } else { call.directory }
-        if r.records.get_view(call.session) is .Some(old) && !directory.is_empty() && !old.directory.is_empty() && old.directory != directory { return }
         write_record(mut r, call.session, directory, todos, at, now_ms)?
         return
     }
     if !valid(id) { return }
-    if r.records.get_view(id) is .Some(old) && !dir.is_empty() && !old.directory.is_empty() && dir != old.directory { return }
     if revert || kind == "session.deleted" {
         r.invalidate(id, !revert, now_ms)
         return

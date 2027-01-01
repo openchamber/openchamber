@@ -1,0 +1,83 @@
+namespace ocsession
+
+priv fn ext_test_entry(extra: str = "") -> std.json.Value {
+    std.json.Value.parse("{\"id\":\"guest:board:TASK-1\",\"providerId\":\"board\",\"identifier\":\"TASK-1\",\"kind\":\"guest\",\"title\":\"Task\",\"url\":\" https://board.example/tasks/1 \",\"linkedAt\":1$extra}") ?? .Null
+}
+
+priv fn ext_test_body(entry: std.json.Value) -> std.json.Value {
+    let body = std.json.object()
+    body.push("operation", .Str("link"))
+    let extension = std.json.object()
+    extension.push("id", .Str("board"))
+    extension.push("storageId", .Str("storage-1"))
+    body.push("extension", extension.finish())
+    body.push("entry", entry)
+    body.finish()
+}
+
+test "extension link operation trims URLs and validates like zod" {
+    let op = ext_link_operation(ext_test_body(ext_test_entry(",\"extra\":{\"x\":1}"))) ?? return assert(false)
+    assert(!op.unlink && op.guest_id == "board" && op.storage_id == "storage-1" && op.frame_directory.is_none())
+    assert(op.url == "https://board.example/tasks/1" && field(op.entry, "extra").is_object())
+    assert(ext_link_address(" app://open/board?x=1 ") == .Some("app://open/board?x=1"))
+    assert(ext_link_address("mailto:a@b.c").is_none())
+    let bad = std.json.Value.parse(r#"{"operation":"unlink","extension":{"id":"board","storageId":"storage-1"},"url":"javascript:alert(1)"}"#)?
+    assert(ext_link_operation(bad).is_none())
+    let no_kind = ext_test_body(std.json.Value.parse(r#"{"id":"x","title":"T","url":"https://x.test/1"}"#)?)
+    assert(ext_link_operation(no_kind).is_none())
+    let frame = std.json.Value.parse(r#"{"operation":"unlink","extension":{"id":"board","storageId":"s","frameDirectory":" /repo "},"url":"https://x.test/1"}"#)?
+    let parsed = ext_link_operation(frame) ?? return assert(false)
+    assert(parsed.frame_directory == .Some("/repo"))
+}
+
+test "link adds an owner, refreshes one, and reports unchanged links" {
+    let op = ext_link_operation(ext_test_body(ext_test_entry())) ?? return assert(false)
+    let metadata = std.json.Value.parse(r#"{"openchamber":{"linked_issues":[]}}"#)?
+    let added = match ext_link_patch(metadata, op.clone(), "ses_a", "storage-1") {
+        .Patch(value) => value,
+        _ => return assert(false),
+    }
+    let items = field(field(added, "openchamber"), "linked_issues")
+    assert(items.len() == 1)
+    let entry = items.at(0) ?? .Null
+    assert(text(entry, "url") == "https://board.example/tasks/1" && text(entry, "providerId") == "board")
+    assert(text(field(entry, "extensionLinkOwner"), "sessionId") == "ses_a")
+    assert(ext_link_patch(added, op, "ses_a", "storage-1") is .Unchanged)
+    let other = ext_link_patch(added, op, "ses_a", "other")
+    assert(other is .Unchanged)
+}
+
+test "unlink removes only matching owned links and names no match" {
+    let metadata = std.json.Value.parse(r#"{"openchamber":{"linked_issues":[{"id":"guest:board:TASK-1","kind":"guest","url":"https://board.example/tasks/1","title":"Task","extensionLinkOwner":{"sessionId":"ses_a","storageId":"storage-1"}},{"id":"other","kind":"external","title":"Other","url":"https://board.example/tasks/1"}]}}"#)?
+    let body = std.json.Value.parse(r#"{"operation":"unlink","extension":{"id":"board","storageId":"storage-1"},"url":"https://board.example/tasks/1"}"#)?
+    let op = ext_link_operation(body) ?? return assert(false)
+    let patched = match ext_link_patch(metadata, op.clone(), "ses_a", "storage-1") {
+        .Patch(value) => value,
+        _ => return assert(false),
+    }
+    assert(field(field(patched, "openchamber"), "linked_issues").len() == 1)
+    assert(ext_link_patch(patched, op, "ses_a", "storage-1") is .NoMatch)
+}
+
+test "a legacy ID from the same owner is refreshed in place and keeps its data" {
+    let legacy = std.json.Value.parse(r#"{"id":"guest:board:TASK-1","kind":"guest","url":"https://board.example/tasks/1","title":"Old","providerId":"board","extensionLinkOwner":{"sessionId":"ses_a","storageId":"storage-1"},"linkedAt":5}"#)?
+    let metadata = std.json.Value.parse("{\"openchamber\":{\"linked_issues\":[${legacy.encode()}]}}")?
+    let entry = ext_test_entry(",\"title\":\"New\",\"data\":{\"state\":\"done\"}")
+    let op = ext_link_operation(ext_test_body(entry)) ?? return assert(false)
+    let patched = match ext_link_patch(metadata, op, "ses_a", "storage-1") {
+        .Patch(value) => value,
+        _ => return assert(false),
+    }
+    let item = field(field(patched, "openchamber"), "linked_issues").at(0) ?? .Null
+    assert(text(item, "title") == "New" && field(item, "linkedAt").as_u64() == .Some(5))
+}
+
+test "manifest capabilities and frames follow the SDK projection" {
+    let manifest = std.json.Value.parse(r#"{"version":"1.0.0","openchamber":{"apiVersion":1,"id":"board","name":"Board","icon":"window","contributes":{"panel":{"entry":"index.html"},"capabilities":["notify","files"],"marks":true,"links":{"action":"attach"}}}}"#)?
+    let guest = ext_manifest(manifest) ?? return assert(false)
+    assert(guest.id == "board" && guest.frame)
+    assert(guest.requested == ["files","notify","links","marks"])
+    let no_frame = std.json.Value.parse(r#"{"apiVersion":1,"id":"plain","name":"Plain","icon":"window","contributes":{"panel":{"id":"plain"}}}"#)?
+    let plain = ext_manifest(no_frame) ?? return assert(false)
+    assert(plain.id == "plain" && !plain.frame && plain.requested.is_empty())
+}

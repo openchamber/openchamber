@@ -36,6 +36,11 @@ priv struct Standing {
     held: Option<u64>
     watching: bool
     empty_since: Option<u64> = .None
+    // The turn that ended without a status, and the reminder not sent yet.
+    reminded: str = ""
+    reminder: str = ""
+    // A second turn without a status went out as it was. No more reminders until a status.
+    unreported: bool = false
 }
 
 priv fn new_standing() -> Standing {
@@ -144,6 +149,66 @@ priv fn nothing_left() -> str {
     "Its background work ended without waking it, and nothing it runs is left to wake it."
 }
 
+// A session that works for another one and ends without a status is asked for
+// it once. Its answer waits for the next turn. True while it waits.
+priv fn remind(mut state: Standing, live: Live, outcome: str, status: str) -> bool {
+    if status != "" || outcome != "completed" {
+        state.reminded = ""
+        state.reminder = ""
+        if status != "" { state.unreported = false }
+        return false
+    }
+    // The owner asked this turn something, so its answer goes out as it is.
+    if state.unreported || (state.waiting.is_some() && state.held.is_none() && live.asked) { return false }
+    if state.waiting is .Some(wait) && state.held.is_none() {
+        if !live.work_known || still_runs(wait,live) { return true }
+    }
+    // Nobody answers a reminder that started no turn. The held answer goes by time.
+    if state.reminded == live.turn { return state.reminder != "" }
+    if state.reminded != "" {
+        state.reminded = ""
+        state.reminder = ""
+        state.unreported = true
+        state.aside()
+        return false
+    }
+    state.reminded = live.turn.clone()
+    state.reminder = live.message.clone()
+    state.held = .Some(state.held ?? live.now)
+    state.watching = false
+    true
+}
+
+// Whether what a waiting session waits for can still wake it.
+priv fn still_runs(wait: Measure, live: Live) -> bool {
+    let items = wait.on ?? return !live.running.is_empty()
+    if items.is_empty() { return !live.running.is_empty() }
+    for item in items {
+        // A wait or a workflow wakes its session itself and is not listed here.
+        if !item.ended && (live.running_ids.contains(item.id) || item.kind == "wait" || item.kind == "workflow") { return true }
+    }
+    false
+}
+
+/// The reminder a session still has to get.
+pub fn Journal.reminder(journal: Journal, parent: str, child: str) -> Option<str> {
+    for row in journal.entries {
+        if row.parent == parent && row.child == child && row.follow && row.standing is .Some(state) && state.reminder != "" { return .Some(state.reminder.clone()) }
+    }
+    .None
+}
+
+pub fn Journal.reminder_sent(mut journal: Journal, parent: str, child: str, id: str) {
+    for row in mut journal.entries {
+        if row.parent != parent || row.child != child { continue }
+        let .Some(before) = row.standing else { continue }
+        if before.reminder != id { continue }
+        let next = before.clone()
+        next.reminder = ""
+        row.standing = .Some(move next)
+    }
+}
+
 // The cursor stays before a held turn. The host can recover the answer from
 // that exact history boundary without storing a second private copy.
 priv fn transition(mut state: Standing, live: Live, outcome: str, status: str, mut notice: str) -> bool {
@@ -157,8 +222,8 @@ priv fn transition(mut state: Standing, live: Live, outcome: str, status: str, m
     } else if status == "done" || status == "failed" {
         state.waiting = .None
         state.episode = .None
-    } else if !live.asked && !live.blocked && state.waiting.is_none() {
-        if state.held.is_some() && live.running.is_empty() && !live.folded {
+    } else if !live.asked && !live.blocked && (state.waiting.is_none() || state.held.is_some()) {
+        if state.held.is_some() && live.running.is_empty() && (!live.folded || state.reminded == live.turn) {
             if !grace_elapsed(mut state,live) { return false }
             notice = nothing_left()
         }

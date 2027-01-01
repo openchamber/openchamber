@@ -283,10 +283,10 @@ priv fn Index.settled(mut x: Index, now: u64) -> bool {
     false
 }
 
-// The first managed request starts the feed. A failed walk or a gap still
+// The first request starts the feed. A long walk answers that it still builds, and a failed walk or a gap still
 // reports stale immediately, even if a retry is already scheduled.
 pub fn Index.discovering(x: Index, started: u64, now: u64) -> bool {
-    (x.state == .Empty || x.state == .Building) && now >= started && now - started < 10000
+    (x.state == .Empty || x.state == .Building) && now >= started && now - started < 2000
 }
 
 // A dirty batch and the response it supersedes are never visible.
@@ -304,19 +304,7 @@ pub fn Index.entries(mut x: Index, started: u64, now: u64) -> Entries {
     .Ready(move rows)
 }
 
-pub fn Index.link_folders(x: Index) -> Vec<str> {
-    let paths: Set<str> = Set.new()
-    for link in x.walk.links.values_view() {
-        let _ = paths.insert(link.directory.clone())
-        if x.walk.entries.get_view(link.parentID) is .Some(parent) { let _ = paths.insert(parent.directory.clone()) }
-    }
-    let result: Vec<str> = []
-    for path in paths.items_view() { result.push(path.clone()) }
-    result
-}
-
-pub fn Index.children(mut x: Index, hidden_ids: Set<str>, started: u64, now: u64,
-    roots: Vec<str> = [], excluded: Set<str> = Set.new()) -> Response {
+pub fn Index.children(mut x: Index, hidden_ids: Set<str>, started: u64, now: u64) -> Response {
     let state = match x.state {
         .Empty => "empty",
         .Building => "building",
@@ -328,14 +316,6 @@ pub fn Index.children(mut x: Index, hidden_ids: Set<str>, started: u64, now: u64
             let children: Map<str, Link> = Map.new()
             for id in x.walk.links.keys_view() {
                 if !hidden_ids.contains(id) && x.walk.links.get_view(id) is .Some(link) {
-                    if !roots.is_empty() {
-                        if !roots.contains(link.directory) || hidden_ids.contains(link.parentID) { continue }
-                        let .Some(child) = x.walk.entries.get_view(id) else { continue }
-                        if !child.valid { continue }
-                        if x.walk.entries.get_view(link.parentID) is .Some(parent) {
-                            if !parent.valid || !roots.contains(parent.directory) { continue }
-                        } else if excluded.contains(link.parentID) { continue }
-                    }
                     children.insert(id.clone(), link.to_owned())
                 }
             }
@@ -375,10 +355,7 @@ priv fn Index.record(mut x: Index, row: std.json.DocNode, expected: str) -> bool
         }
         if meta.get("openchamber") is .Some(link) {
             kind = text(link, "kind")
-            let remote = kind == .Some("operator-child") && link.get("remoteOwner") is .Some(owner) &&
-                !(text(owner, "hub") ?? "").is_empty() && !(text(owner, "sessionId") ?? "").is_empty() &&
-                text(owner, "hubLabel").is_some()
-            if parent.is_empty() && !remote && (kind == .Some("workflow-agent") || kind == .Some("operator-child")) {
+            if parent.is_empty() && (kind == .Some("workflow-agent") || kind == .Some("operator-child")) {
                 parent = text(link, "parentID") ?? ""
             }
         }

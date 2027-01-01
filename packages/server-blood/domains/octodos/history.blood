@@ -21,16 +21,15 @@ priv fn Runtime.ask(mut r: Runtime, move w: Walk, phase: Phase, path: str) -> St
     .Get(Request { token: r.token, path: path.clone(), directory_header: header })
 }
 
-priv fn Runtime.ready(r: Runtime, id: str, dir: str) -> Step fails { Error } {
+priv fn Runtime.ready(r: Runtime, id: str) -> Step fails { Error } {
     let .Some(rec) = r.records.get_view(id) else { fail .Unavailable }
-    if !rec.directory.is_empty() && rec.directory != dir { fail .Unavailable }
     .Ready { revision: r.revision, todos: rec.todos.clone() }
 }
 
 priv fn Runtime.enabled(mut r: Runtime, move w: Walk, flag: bool) -> Step fails { Error } {
     r.flags.insert(w.dir.clone(), flag)
     if !flag && !r.observed.contains(w.dir) { return .Off(r.revision) }
-    if r.verified.contains(w.id) { return r.ready(w.id, w.dir)? }
+    if r.verified.contains(w.id) { return r.ready(w.id)? }
     if r.records.get_view(w.id) is .Some(old) { w.through = old.checkedThrough }
     let path = "/api/session/${w.id}"
     r.ask(move w, .Session, path)
@@ -41,7 +40,6 @@ pub fn Runtime.begin(mut r: Runtime, id: str, directory: str, space: bool, overr
     let dir = trimmed(directory)
     if !valid(id) || dir.is_empty() { fail .Invalid }
     if space { return .Off(r.revision) }
-    if r.records.get_view(id) is .Some(old) && !old.directory.is_empty() && old.directory != dir { fail .Unavailable }
     let w = Walk { id: id.clone(), dir: dir.clone(), seen: Set.new() }
     let flag: Option<bool> = if r.observed.contains(dir) { .Some(true) } else { r.flags.lookup(dir) }
     if flag.is_none() { flag = override_flag(overrides) }
@@ -87,7 +85,7 @@ priv fn Runtime.finish(mut r: Runtime, w: Walk, todos: Option<Vec<Todo>>, now: u
         let _ = r.verified.insert(w.id.clone())
         schedule(mut r, now)
     }
-    r.ready(w.id, w.dir)?
+    r.ready(w.id)?
 }
 
 priv fn Runtime.scan(mut r: Runtime, move w: Walk, doc: std.json.DocNode, now: u64) -> Step fails { Error } {
@@ -118,12 +116,15 @@ priv fn Runtime.scan(mut r: Runtime, move w: Walk, doc: std.json.DocNode, now: u
     r.page(move w, key)
 }
 
+/// Whether an event ended this read.
+pub fn Runtime.overtaken(r: Runtime, token: u64) -> bool { r.token != token || r.pending.is_none() }
+
 pub fn Runtime.reply(mut r: Runtime, token: u64, body: Option<str>, now_ms: u64) -> Step fails { Error } {
     if r.stopped { fail .Stopped }
     if token != r.token { fail .Stale }
     let .Some(w) = std.mem.replace(mut r.pending, .None) else { fail .Stale }
     if r.verified.contains(w.id) && (w.phase == .Session || w.phase == .Boundary || w.phase == .Page) {
-        return r.ready(w.id, w.dir)?
+        return r.ready(w.id)?
     }
     let .Some(raw) = body else { fail .Unavailable }
     let parsed = document(raw) ?? fail .Unavailable
@@ -146,9 +147,6 @@ pub fn Runtime.reply(mut r: Runtime, token: u64, body: Option<str>, now_ms: u64)
         .Session => {
             let doc = node.to_value()
             if !doc.is_object() { fail .Unavailable }
-            let directory = trimmed(text(field(doc, "location"), "directory"))
-            if !directory.is_empty() && directory != w.dir { fail .Unavailable }
-            if doc.get_view("id").is_some() && text(doc, "id") != w.id { fail .Unavailable }
             let revert = field(doc, "revert")
             if !revert.is_null() {
                 let id = field(revert, "messageID").as_str() ?? fail .Unavailable

@@ -18,10 +18,10 @@ test "mixed queues reconcile compact by ID and keep scheduled provenance private
     let queue = ocqueue.Queue.new("one", 1)
     assert queue_import(mut queue, "/work", doc) == .Some(true)
     let (snapshot, shared) = queue.portable()
-    assert shared.len() == 0
+    assert shared.len() == 1 && shared.get_view("ses_other").is_some()
     let again = ocqueue.Queue.restore(snapshot, "two", 2)?
     assert again.ids("ses_work") == ["compact1", "task1", "tail"]
-    assert again.take("ses_other", "file1")?.payload.contains("YWJj")
+    assert queue.take("ses_other", "file1")?.payload.contains("YWJj")
     let .Some(probe) = again.probe("ses_work") else { assert false; return }
     let gate = ocqueue.Gate { now_ms: 500, connected: true, held: false, activity: .Idle }
     let .Save(ticket) = again.reserve(probe, gate)? else { assert false; return }
@@ -56,50 +56,18 @@ test "mixed queues reconcile compact by ID and keep scheduled provenance private
     assert run.run_id.starts_with("web_") && run.session == "ses_work" && run.payload.contains("private name")
 }
 
-test "an unchanged native compact protects its file tail through restart and rollback" {
-    let doc = std.json.Value.parse(r#"{"sessions":{"ses_work":{"directory":"/work","compactBarrier":true,"items":[{"id":"compact1","action":"compact","sendConfig":{}},{"id":"file1","attachments":[{"filename":"queue.txt","mimeType":"text/plain","dataUrl":"data:text/plain;base64,YWJj"}],"sendConfig":{"providerID":"p","modelID":"m"}}]}}}"#)?
-    let guards = queue_guards(queue_value(doc, "sessions"))
-    assert guards.len() == 1
-    let queue = ocqueue.Queue.new("one", 1)
-    assert queue_import(mut queue, "/work", doc, guards) == .Some(true)
-    let (_, rollback) = queue.portable()
-    assert queue_flag(queue_value(rollback, "ses_work"), "compactBarrier")
-    assert queue_value(queue_value(rollback, "ses_work"), "items").len() == 2
-    let .Some(probe) = queue.probe("ses_work") else { assert false; return }
-    let gate = ocqueue.Gate { now_ms: 500, connected: true, held: false, activity: .Idle }
-    let .Save(ticket) = queue.reserve(probe, gate)? else { assert false; return }
-    assert queue.saved(ticket, 500)? is .Post(_)
-    assert queue.finish(ticket, .Accepted, 501)? is .Delivered
-    let .Some(next) = queue.probe("ses_work") else { assert false; return }
-    assert next.id == "file1"
-    let changed = ocqueue.Queue.new("two", 2)
-    let altered = std.json.Value.parse(std.json.encode(doc).replace("queue.txt", "other.txt"))?
-    assert queue_import(mut changed, "/work", altered, guards) == .Some(true)
-    changed.remove("ses_work", "compact1")?
-    assert changed.probe("ses_work").is_none()
-    let legacy = std.json.Value.parse(std.json.encode(doc).replace("\"compactBarrier\":true,", ""))?
-    let prior = ocqueue.Queue.new("prior", 3)
-    assert queue_import(mut prior, "/work", legacy, [], queue_digest(legacy)) == .Some(true)
-    prior.remove("ses_work", "compact1")?
-    assert prior.probe("ses_work").is_some()
-    let rewritten = ocqueue.Queue.new("main", 4)
-    assert queue_import(mut rewritten, "/work", legacy, guards, queue_digest(doc)) == .Some(true)
-    rewritten.remove("ses_work", "compact1")?
-    assert rewritten.probe("ses_work").is_none()
-}
-
 test "legacy queue survives a crash and a manual take with all attachment bytes" {
     let doc = std.json.Value.parse(r#"{"version":1,"revision":43,"sessions":{"ses_work":{"directory":"/work","items":[{"id":"queued-first","clientKey":"main-772386-file","text":"same","attachments":[{"filename":"queue.txt","mimeType":"text/plain","dataUrl":"data:text/plain;base64,YWJj","original":{"mimeType":"text/plain","dataUrl":"data:text/plain;base64,YWJj","saveOnSend":true}}],"sendConfig":{"providerID":"fixture","modelID":"mock"}}]},"ses_other":{"directory":"/other","items":[{"id":"queued-second"}]}}}"#)?
     assert durable_receipts(doc).is_some()
     let queue = ocqueue.Queue.new("one", 1)
     assert queue_import(mut queue, "/work", doc) == .Some(true)
-    assert queue.probe("ses_work").is_none()
-    let (snapshot, public) = queue.portable()
+    // The next server sends what the last one left, as it always did.
+    assert queue.probe("ses_work").is_some()
+    let (_, public) = queue.portable()
     let next = merge_shared_queue(doc, "/work", public) ?? .Null
-    assert queue_value(next, "sessions").len() == 1
-    assert queue_value(next, "sessions").get_view("ses_other").is_some()
-    let again = ocqueue.Queue.restore(snapshot, "two", 2)?
-    assert again.probe("ses_work").is_none()
+    assert queue_value(next, "sessions").len() == 2
+    let again = ocqueue.Queue.new("two", 2)
+    assert queue_import(mut again, "/work", next) == .Some(true)
     let taken = again.take("ses_work", "queued-first")?
     assert taken.payload.contains("data:text/plain;base64,YWJj")
     assert taken.payload.contains("saveOnSend")

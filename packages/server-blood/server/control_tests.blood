@@ -1,32 +1,5 @@
 namespace server
 
-test "only unscoped CLI owners list saved destinations and Chats" {
-    let doc = std.json.Value.parse(r#"{"projects":[{"path":"/a","label":" A "},{"path":"/b"}]}"#)?
-    let config = Access { root:"/other", port:4321, token:"", upstream:0, upstream_auth:"",
-        cli_ui:true, profile:Profile { path:"/profile" }, options:octrust.Options { home:"/home", global_dirs:[] } }
-    let call = occaller.Call { caller:.Human("local"), action:"projects.list", input:.Null, directory:"" }
-    assert owner_project_list(call,config,true)
-    assert !owner_project_list(call,config,false)
-    call.caller = .Cli("local")
-    assert owner_project_list(call,config,false)
-    let rows = project_rows(doc,config.root,chats_root(config))
-    assert rows.encode() == r#"[{"id":"path_L2E","path":"/a","label":"A"},{"id":"path_L2I","path":"/b","label":"b"},{"id":"openchamber:chats","path":"/profile/chats","label":"Chats"}]"#
-    assert call_projects(doc,config.root).len() == 0
-    assert call_projects(doc,"/a").len() == 1
-    config.cli_ui = false
-    assert !owner_project_list(call,config,false)
-    config.cli_ui = true
-    call.directory = "/other"
-    assert !owner_project_list(call,config,false)
-    call.directory = ""
-    call.caller = .Hub("peer")
-    assert !owner_project_list(call,config,true)
-    call.caller = .Agent
-    assert !owner_project_list(call,config,true)
-    call.caller = .Worker
-    assert !owner_project_list(call,config,true)
-}
-
 test "a partial send or a receipt from another session never confirms the prompt" {
     let raw = r#"{"data":{"id":"msg_ok","sessionID":"ses_here"}}"#
     assert control_ack(std.json.Value.parse(raw)?,"ses_here") == .Some("msg_ok")

@@ -78,6 +78,7 @@ test "a remote follower survives a restart, keeps its owner after a delivery, an
     assert saved.pending().len() == 1 && saved.pending()[0].remote == .Some(owner.clone())
     let live = Live { child:"ses_c",parent:owner.key(),owner:owner.key(),allowed:true,idle:true,previous:"",turn:"idle_1",
         outcome:"succeeded",answer:"done",message:"msg_00000001",work_known:true }
+    reminded_before(mut saved)
     let post = saved.tick(live) ?? fail std.NotFound {}
     let restarted = Journal.decode(saved.encode()) ?? fail std.NotFound {}
     assert (restarted.minted(owner.key(),"ses_c") ?? fail std.NotFound {}).message == "msg_00000001"

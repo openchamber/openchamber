@@ -28,7 +28,7 @@ priv fn event_mark(config:Access,profile:std.os.DirFd,id:str,activation:str,inde
 // The plugin preflights this grant and rechecks under the writer lock.
 // Neither a project history row nor the script fingerprint is a run grant.
 priv fn event_continuation(config:Access,id:str,history:bool = false,expected:Option<str> = .None) -> Option<std.json.Value> needs { std.os.Libc } {
-    if id.len() != 35 || !workflow_file_id(id) || !work_clean(config.profile.path) { return .None }
+    if id.len() != 35 || !workflow_file_id(id) { return .None }
     let profile = std.os.DirFd.open_dir(config.profile.path) ?? return .None
     defer profile.close_quiet()
     if !writer_dir(config,profile) { return .None }

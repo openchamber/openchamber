@@ -97,3 +97,16 @@ priv fn listing(p: Pending, snapshot: std.json.Value) -> Step {
     let archived = if include { "included" } else { "excluded" }
     done("{\"sessions\":${std.json.encode(sessions)},\"directory\":$directory,\"limit\":$limit,\"archived\":\"$archived\"}")
 }
+
+/// What Done and Track change. Null when the chat is already so.
+pub fn mark_work(metadata: std.json.Value, open: bool, now: u64, pinned_in_work: bool) -> std.json.Value {
+    let oc = field(metadata, "openchamber")
+    if state(oc) == (if open { "open" } else { "done" }) { return .Null }
+    if open && !pinned_in_work && field(field(oc, "pinned"), "at").is_number() { return .Null }
+    let work = if open { "{\"state\":\"open\",\"openedAt\":$now,\"openedBy\":\"user\",\"doneAt\":null,\"suggestDoneAt\":null}" }
+        else { "{\"state\":\"done\",\"doneAt\":$now,\"suggestDoneAt\":null}" }
+    let signs = field(oc, "turnSigns")
+    let waits = field(signs, "forMessageID").is_str() && field(signs, "at").is_number() && field(signs, "waits_reader") == .Bool(true)
+    let more = if !open && waits { ",\"turnSigns\":null" } else { "" }
+    std.json.Value.parse("{\"openchamber\":{\"work\":$work$more}}") ?? .Null
+}
