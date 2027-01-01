@@ -44,6 +44,7 @@ priv const VOICE_TEST_ENGINE: str = r#"#!/bin/sh
 echo $$ > pid
 while read -r line; do
   if [ "$line" = slow ]; then sleep 60; fi
+  if [ "$line" = die ]; then echo "no library" >&2; exit 3; fi
   if [ "$line" = no ]; then echo; continue; fi
   printf '%08d' $$ | base64
 done
@@ -90,7 +91,16 @@ test "an engine speaks again without a restart and ends with its request" {
         assert voice_said(launch, "five", pages) == second
         voice_engines_rest(pages, std.sys.Clock.now() + 301000000000)
         assert voice_said(launch, "six", pages) != second
+        assert voice_said(launch, "die", pages) == VOICE_STOPPED
+        assert voice_said(launch, "seven", pages).len() == 8
     }
+}
+
+test "the reason an engine stopped keeps the spoken text to itself" {
+    let line = "[\"Secret words here\",0]"
+    assert voice_reason("Traceback\n  File \"<string>\", line 4\nImportError: DLL load failed\n", line) == "Traceback | File \"<string>\", line 4 | ImportError: DLL load failed"
+    assert voice_reason("bad text: Secret\nbad \\u0441\nlast", line) == "(hidden) | (hidden) | last"
+    assert voice_reason("", line) == "no stderr"
 }
 
 priv fn voice_waiting(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u64 {
