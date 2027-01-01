@@ -80,6 +80,10 @@ if [[ $group == extensions ]]; then
   # a stand-in for GitHub, npm and OpenCode. There is no list of accepted differences.
   #   PARITY_RECORD=<old checkout> daily.sh extensions   compares both servers and writes the answers again
   #   PARITY_ONLY=<regexp>                               plays some scenes
+  # With PARITY_STAND a stand of another kind, so record into PARITY_CASES, a file of its own:
+  #   --managed --env=OPENCODE_CONFIG=/p/home/own.json   a person's own config file, plugins wait for a restart
+  #   --env=OPENCODE_HOST=http://127.0.0.2:9             OpenCode on another computer
+  #   --env=OPENCHAMBER_GUEST_UPLOAD_MAX_BYTES=70000000  uploads above 50 MB
   export PARITY_VERSION=2.12.1
   out=$(mktemp -d); stand=
   trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
@@ -90,9 +94,10 @@ if [[ $group == extensions ]]; then
   # The mask of a person's shell, so that a secret left readable for others shows.
   export PARITY_PERSON=1
   limits=(--env=OPENCHAMBER_PLUGIN_KEY_FILE=/p/home/plugin-key --env=OPENCHAMBER_GUEST_UPLOAD_MAX_BYTES=70000)
+  read -ra more <<< "${PARITY_STAND:-}"; limits+=("${more[@]}")
   bun stand.ts "$out/state.json" "$place" --world "${limits[@]}" "${servers[@]}" "blood=$server" > "$out/log" 2>&1 < /dev/null & stand=$!
   for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
-  rc=0; bun extensions/run.ts "$out/state.json" blood "${PARITY_OUT:-$out/result.json}" "$mode" cases/extensions.jsonl ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
+  rc=0; bun extensions/run.ts "$out/state.json" blood "${PARITY_OUT:-$out/result.json}" "$mode" "${PARITY_CASES:-cases/extensions.jsonl}" ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
   exit "$rc"
 fi
 if [[ $group == machines ]]; then

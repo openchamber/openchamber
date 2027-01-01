@@ -487,7 +487,11 @@ priv fn ext_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     loop {
         let task = ready.recv() ?? return
         ext_task(config, pages, queue, reports, env, bells, task)
-        pages.with_mutex { mut p => p.extensions.panels.running -= 1 }
+        let more = pages.with_mutex { mut p =>
+            p.extensions.panels.running -= 1
+            !p.extensions.room.arrived.is_empty() || !p.extensions.room.readying.is_empty() || !p.extensions.duties.tasks.is_empty()
+        }
+        if more { bells_ring(bells, .Panels) }
     }
 }
 
@@ -496,15 +500,15 @@ priv fn ext_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 priv const EXT_CREW: u64 = 24
 
 // Hands out what is to be asked of the services.
-priv fn ext_workers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
-    needs { occrypt.Crypto, std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+priv fn ext_workers(config: Access, rules: WebRules, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
+    needs { occrypt.Crypto, std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna, ocsqueeze.Native } {
     let ready = std.sync.Channel.unbounded<ExtTask>()
     defer ready.release()
     scope {
         let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         let turns: Vec<ExtTurn> = []
         loop {
-            let waiting = ext_room(pages, bells, mut turns)
+            let waiting = ext_room(pages, bells, rules, mut turns)
             let now = std.sys.Clock.now()
             let (closed, work, running, none) = pages.with_mutex { mut p =>
                 for id in p.extensions.panels.panels.keys() {
@@ -525,7 +529,7 @@ priv fn ext_workers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             if closed { break }
             bells_rest(bells, .Panels, true, 1000000, if waiting { EXT_ROOM_NS } else if none { BELL_NS } else { 50000000 })
         }
-        ext_room_shut(pages, bells, mut turns)
+        ext_room_shut(pages, bells, rules, mut turns)
         ready.close()
         workers.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
     }

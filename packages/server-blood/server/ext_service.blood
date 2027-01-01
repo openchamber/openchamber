@@ -78,7 +78,7 @@ priv fn ExtServices.drop(mut s: ExtServices, id: str) -> Option<u64> {
     .Some(seq)
 }
 
-priv fn ExtServices.arm(mut s: ExtServices, id: str, ms: u64, now: u64) {
+fn ExtServices.arm(mut s: ExtServices, id: str, ms: u64, now: u64) {
     let inflight = if s.idle.lookup(id) is .Some(row) { row.inflight } else { 0 }
     s.idle.insert(id.clone(), ExtIdle { ms, due: now + ms * 1000000, inflight })
 }
@@ -569,7 +569,7 @@ priv fn ext_service_route(req: http.Request, meta: http.RequestMeta, config: Acc
             let sent: Option<Vec<u8>> = if input.body is .Some(text) { .Some(ext_bytes(text)) } else { .None }
             let ask = ExtAsk { method: input.method.clone(), path: input.path.clone(), query: input.query.clone(), body: sent, idle_ms: ext_panel_idle(guest),
                 headers: ext_viewer_headers(pages, id, viewer), locale: ext_query(req, "locale") }
-            ext_park(config, pages, guest, ask, meta, false)
+            ext_park(config, pages, guest, ask, meta.conn_id, web_ask(meta, req), false)
         },
         376 => ext_transfer(req, meta, config, pages, env, guest),
         _ => ext_socket_path(config, pages, guest, body),
@@ -594,7 +594,7 @@ priv fn ext_transfer(req: http.Request, meta: http.RequestMeta, config: Access, 
     let ask = ExtAsk { method: input.method.clone(), path: input.path.clone(), query: input.query.clone(), body: sent, binary: marked, idle_ms: ext_panel_idle(guest),
         accept: if wants { "*/*" } else { "application/json" }, timeout_ms: 300000, max: if wants { EXT_BYTES_MAX } else { EXT_ANSWER_MAX },
         headers: ext_viewer_headers(pages, ocext.text(guest, "id"), viewer), locale: ext_query(req, "locale") }
-    ext_park(config, pages, guest, ask, meta, true)
+    ext_park(config, pages, guest, ask, meta.conn_id, web_ask(meta, req), true)
 }
 
 priv fn ext_socket_path(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, body: std.json.Value) -> http.Response

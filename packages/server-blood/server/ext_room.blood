@@ -9,7 +9,7 @@ priv const EXT_PARKED: str = "openchamber/parked"
 // What to do with the answer.
 priv enum ExtThen {
     // A request of a browser. `frame` is the form of /service/transfer.
-    Reply { conn: http.ConnId, request: u64, frame: bool },
+    Reply { conn: http.ConnId, ask: WebAsk, frame: bool },
     Event { id: str, delivery: ocextevents.Delivery },
     Keep { id: str },
     Scheduled { id: str, entry: str },
@@ -38,8 +38,8 @@ priv fn ext_enroll(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 // The answer of a request that waits in the room. ExtParking holds it back and sends the real one later.
-priv fn ext_park(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, ask: ExtAsk, meta: http.RequestMeta, frame: bool) -> http.Response needs { std.sys.Fs, std.os.Libc } {
-    if ext_enroll(config, pages, guest, ask, .Reply { conn: meta.conn_id, request: meta.request_id, frame }) is .Some((code, message)) { return ext_service_fault(code, message, EXT_PROXY_FAILED) }
+priv fn ext_park(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, guest: std.json.Value, ask: ExtAsk, conn: http.ConnId, web: WebAsk, frame: bool) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if ext_enroll(config, pages, guest, ask, .Reply { conn, ask: web.clone(), frame }) is .Some((code, message)) { return ext_service_fault(code, message, EXT_PROXY_FAILED) }
     http.Response { status: 500, content_type: EXT_PARKED, headers: "", body: .Text("") }
 }
 
@@ -65,7 +65,7 @@ priv fn ext_reply(frame: bool, said: Result<ocextauth.Got, (str, str)>) -> http.
 // Nobody waits for this answer any more.
 priv fn ext_turn_left(pages: std.sync.Shared<std.sync.Mutex<Pages>>, then: ExtThen) -> bool {
     match then {
-        .Reply { conn, request, frame } => frame && ext_call_left(pages, conn, request),
+        .Reply { conn, ask, frame } => frame && ext_call_left(pages, conn, ask.id),
         .Frame { work, .. } => !ext_surface_turn(pages, work),
         _ => false,
     }
@@ -104,7 +104,7 @@ priv fn ext_turn_look(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut turn: E
 }
 
 // One look at everything that waits. True while something does.
-priv fn ext_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, mut turns: Vec<ExtTurn>) -> bool needs { FetchNative, std.sys.Clock } {
+priv fn ext_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, rules: WebRules, mut turns: Vec<ExtTurn>) -> bool needs { FetchNative, std.sys.Clock, ocsqueeze.Native } {
     let (arrived, readying) = pages.with_mutex { mut p => (std.mem.replace(mut p.extensions.room.arrived, []), std.mem.replace(mut p.extensions.room.readying, [])) }
     for turn in arrived { turns.push(turn.clone()) }
     for row in readying {
@@ -117,8 +117,8 @@ priv fn ext_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.
     while at < turns.len() {
         let .Some(said) = ext_turn_look(pages, mut turns[at]) else { at += 1; continue }
         let turn = turns.swap_remove(at) ?? break
-        if turn.then is .Reply { conn, frame, .. } {
-            let reply = ext_reply(frame, said)
+        if turn.then is .Reply { conn, ask, frame } {
+            let reply = web_reply(rules, ask, ext_reply(frame, said))
             pages.with_mutex { mut p => p.extensions.room.replies.push((conn, reply)) }
             replied = true
         } else { pages.with_mutex { mut p => p.extensions.duties.tasks.push(.Said { then: turn.then.clone(), said }) } }
@@ -128,7 +128,7 @@ priv fn ext_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.
 }
 
 // The server ends, and so do the services. Whoever waits for one gets an answer, and every request its end.
-priv fn ext_room_shut(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, mut turns: Vec<ExtTurn>) needs { FetchNative, std.sys.Clock } {
+priv fn ext_room_shut(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, rules: WebRules, mut turns: Vec<ExtTurn>) needs { FetchNative, std.sys.Clock, ocsqueeze.Native } {
     let end = std.sys.Clock.now() + 1000000000
     loop {
         for row in std.mem.replace(mut turns, []) {
@@ -136,7 +136,7 @@ priv fn ext_room_shut(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.
             if turn.fetch != 0 && !turn.left && std.sys.Clock.now() >= end { turn.left = true; FetchNative.outside_cancel(turn.fetch) }
             turns.push(turn)
         }
-        if !ext_room(pages, bells, mut turns) { return }
+        if !ext_room(pages, bells, rules, mut turns) { return }
         std.sys.Clock.sleep(EXT_LOOK)
     }
 }

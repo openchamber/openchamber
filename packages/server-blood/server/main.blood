@@ -165,7 +165,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
             let asked_env = worker_env()
             let panel_env = worker_env()
-            let panels = fork { if ext_open(config) { ext_workers(config, pages, queue, reports, panel_env, bells) } }
+            let panels = fork { if ext_open(config) { ext_workers(config, upload_rules, pages, queue, reports, panel_env, bells) } }
             let duty_zone = report_zone(reports)
             let duties = fork { if ext_open(config) { ext_duties(config, pages, queue, reports, panel_env, duty_zone, bells) } }
             let events = fork { if ext_open(config) { ext_events(config, pages, queue, panel_env, bells) } }

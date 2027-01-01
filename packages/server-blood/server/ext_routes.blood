@@ -261,6 +261,12 @@ priv fn ext_clone(url: str, name: str, identity: str, staging: str) -> str needs
     "clone-failed"
 }
 
+// A file whose announced size is over the limit is refused in the words of the old server before it is sent.
+priv fn ext_upload_refused(req: http.Request, config: Access) -> bool {
+    std.text.ascii_lower_str(req.header("content-type") ?? "").starts_with("application/octet-stream") &&
+        (std.num.parse_u64(req.header("content-length") ?? "") ?? 0) > config.extensions.upload_max
+}
+
 priv fn ext_upload(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let wanted = ocext.Wanted { source: "zip", replace: query_values(req, "replace") == ["true"] }
@@ -494,6 +500,28 @@ priv fn ext_storage(req: http.Request, config: Access, pages: std.sync.Shared<st
 
 // ---- Pages of an extension
 
+priv const EXT_GRANT_MS: u64 = 43200000
+
+// A page may read the files of its extension for twelve hours after its last read.
+priv fn ext_grant_new(mut grants: Vec<ExtGrant>, grant: str, id: str, now: u64) -> u64 {
+    grants.retain { row => row.until > now }
+    while grants.len() >= 512 { let _ = try grants.remove(0) }
+    grants.push(ExtGrant { grant: grant.clone(), id: id.clone(), until: now + EXT_GRANT_MS })
+    now + EXT_GRANT_MS
+}
+
+// The extension a grant belongs to, "" when it is over.
+priv fn ext_grant_use(mut grants: Vec<ExtGrant>, grant: str, now: u64) -> str {
+    let found = ""
+    for row in mut grants {
+        if row.grant == grant && row.until > now {
+            row.until = now + EXT_GRANT_MS
+            found = row.id.clone()
+        }
+    }
+    found
+}
+
 priv fn ext_frame(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> http.Response
     needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let broken = ext_failed("Failed to grant extension frame")
@@ -502,12 +530,7 @@ priv fn ext_frame(req: http.Request, config: Access, pages: std.sync.Shared<std.
     if config.extensions.inline && query_values(req, "inline") == ["1"] { return json(200, r#"{"inline":true}"#) }
     let grant = std.enc.base64_str(std.sys.Random.bytes(24) ?? return broken, .UrlNoPad)
     let now = machine_time()
-    let until = now + 43200000
-    pages.with_mutex { mut p =>
-        p.extensions.grants.retain { row => row.until > now }
-        while p.extensions.grants.len() >= 512 { let _ = try p.extensions.grants.remove(0) }
-        p.extensions.grants.push(ExtGrant { grant: grant.clone(), id: id.clone(), until })
-    }
+    let until = pages.with_mutex { mut p => ext_grant_new(mut p.extensions.grants, grant, id, now) }
     json(200, "{\"grant\":\"$grant\",\"expiresAt\":$until}")
 }
 
@@ -522,16 +545,7 @@ priv fn ext_plain(status: u16) -> http.Response { http.Response { status, conten
 priv fn ext_granted_file(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, grant: str) -> http.Response
     needs { ImageData, ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
     let now = machine_time()
-    let id = pages.with_mutex { mut p =>
-        let found = ""
-        for row in mut p.extensions.grants {
-            if row.grant == grant && row.until > now {
-                row.until = now + 43200000
-                found = row.id.clone()
-            }
-        }
-        found
-    }
+    let id = pages.with_mutex { mut p => ext_grant_use(mut p.extensions.grants, grant, now) }
     if id.is_empty() { return ext_plain(403) }
     let .Some(guest) = ext_find(config, pages, id) else { return ext_plain(500) }
     if guest.is_null() { return ext_plain(404) }
