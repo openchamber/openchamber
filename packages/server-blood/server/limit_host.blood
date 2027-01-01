@@ -145,8 +145,9 @@ priv layer LimitLane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
             match p.limits.runtime.receive(request,config.limit_token,limit_clock()) {
                 .Queued(pending) => {
                     let slot = pending.slot
+                    // Every report ahead may hold the accounts for 20 seconds. A caller that hangs up leaves the line.
                     p.limits.waiting.insert(slot,LimitWait {
-                        conn, request: meta.request_id, pending, deadline: std.sys.Clock.now() + 10000000000,
+                        conn, request: meta.request_id, pending, deadline: std.sys.Clock.now() + 1800000000000,
                     })
                 },
                 .Immediate(reply) => p.limits.replies.push(http.OffloadResult { conn, value: .Reply(limit_status(reply)) }),

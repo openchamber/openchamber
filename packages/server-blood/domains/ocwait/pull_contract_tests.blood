@@ -15,7 +15,7 @@ test "composer snapshot preserves PR and MR references and every check status" {
     let snapshot = j.apply(human,.GetPulls,.Null,Context {})
     let body = std.json.Value.parse(snapshot.json)?
     let .List(cards) = body.get("watches")? else { assert false; return }
-    assert cards.len() == 2 && num(body,"revision") == .Some(102)
+    assert cards.len() == 2 && num(body,"revision") == .Some(2)
     for i in 0..cards.len() {
         let card = cards[i]
         assert text(card,"sessionID") == "ses_card" && text(card,"directory") == "/repo"
@@ -32,7 +32,7 @@ test "composer snapshot preserves PR and MR references and every check status" {
         assert text(event,"type") == "openchamber:pr-watch.updated"
         let props = event.get("properties")?
         let .List(rows) = props.get("watches")? else { assert false; return }
-        assert rows.len() == 2 && text(props,"sessionID") == s.session && num(props,"revision") == .Some(103)
+        assert rows.len() == 2 && text(props,"sessionID") == s.session && num(props,"revision") == .Some(3)
         assert text(rows[0],"status") == status && text(rows[0],"title") == "PR"
         assert props.get("watch")?.encode() == cards[1].encode()
         let current = next.apply(human,.GetPulls,.Null,Context {})
@@ -65,12 +65,12 @@ test "stopping one card and acknowledging the last wake clear only that session"
     let saved = Journal.decode("repo",j.encode()) ?? fail std.NotFound {}
     let waking_event = saved.event(s,true) ?? fail std.NotFound {}
     let props = std.json.Value.parse(waking_event)?.get("properties")?
-    assert num(props,"revision") == .Some(105) && text(props.get("watch")?,"status") == "waking"
+    assert num(props,"revision") == .Some(5) && text(props.get("watch")?,"status") == "waking"
     let post = saved.tick(s,"gl","msg_closed",true) ?? fail std.NotFound {}
     assert saved.ack(s,post,200)
     let cleared = saved.event(s,true) ?? fail std.NotFound {}
     let empty = std.json.Value.parse(cleared)?.get("properties")?
-    assert num(empty,"revision") == .Some(106) && empty.get("watch")? is .Null && empty.get("watches")?.encode() == "[]"
+    assert num(empty,"revision") == .Some(6) && empty.get("watch")? is .Null && empty.get("watches")?.encode() == "[]"
     let remaining = saved.apply(human,.GetPulls,.Null,Context {})
     let .List(rows) = std.json.Value.parse(remaining.json)?.get("watches")? else { assert false; return }
     assert rows.len() == 1 && text(rows[0],"sessionID") == other.session && text(rows[0],"url") == text(gh,"url")
