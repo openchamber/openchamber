@@ -319,7 +319,7 @@ priv fn duplex_serve(config:Access,children:std.sync.Mutex<Vec<ocprocess.Child>>
         let text = std.text.from_utf8_slice(raw[0..end-1]) ?? ""
         line.clear()
         if !greeted {
-            greeted = duplex_reply(epoch,duplex_hello("${config.profile.path}/opencode",pid.to_u64(),text))
+            greeted = duplex_reply(epoch,duplex_hello(own_path(config,"opencode"),pid.to_u64(),text))
             if !greeted { DuplexIO.close(epoch) }
             continue
         }

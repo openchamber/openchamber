@@ -10,7 +10,7 @@ pub fn below(root: str, name: str) -> str { ocdirlock.joined(root, ocdirlock.wir
 
 pub fn real(path: str) -> Option<str> needs { std.sys.Fs } {
     if path.is_empty() { return .None }
-    .Some(ocdirlock.wire(std.sys.Fs.resolve(path) ?? return .None))
+    .Some(ocdirlock.wire(ocdirlock.resolve(path) ?? return .None))
 }
 
 // What stands at a path after its links are followed.

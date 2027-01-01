@@ -146,6 +146,13 @@ pub fn Journal.import_old(mut journal: Journal, rows: std.json.Value) {
 }
 
 /// Takes over every entry this journal does not have yet.
+/// Whether `adopt` would take every entry.
+pub fn Journal.fits(journal: Journal, other: Journal) -> bool {
+    let count = journal.entries.len()
+    for entry in other.entries { if !journal.entries.any({ mine => mine.parent == entry.parent && mine.child == entry.child }) { count += 1 } }
+    count <= 200
+}
+
 pub fn Journal.adopt(mut journal: Journal, other: Journal) {
     for entry in other.entries {
         let known = false

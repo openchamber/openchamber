@@ -1,11 +1,12 @@
 // Extensions on Windows, with a profile the previous server left behind.
 // node check-extensions.mjs <openchamber-server.exe> <folder with git.exe> [wine]
+// WINE_POWERSHELL names a folder whose powershell.exe does DPAPI, since Wine has none.
 // On Linux it needs a private Wine prefix and loopback-only network namespace.
 import assert from 'node:assert/strict';
-import {execFileSync, spawn} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
+import {execFileSync, spawn, spawnSync} from 'node:child_process';
+import {createHash, randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {delimiter, join, resolve} from 'node:path';
@@ -18,7 +19,8 @@ const tools = process.argv[3];
 const wine = process.argv[4];
 const drive = native ? '' : process.env.WINEPREFIX + '/drive_c';
 const win = path => (native ? path : 'C:' + path.slice(drive.length)).replaceAll('/', '\\');
-const home = mkdtempSync(native ? join(tmpdir(), 'Ext ') : drive + '/Ext ').replaceAll('\\', '/');
+const seen = path => path.startsWith(drive) ? win(path) : `Z:${path}`.replaceAll('/', '\\');
+const home = mkdtempSync(native ? join(realpathSync.native(tmpdir()), 'Ext ') : drive + '/Ext ').replaceAll('\\', '/');
 const program = native ? join(tools, 'git.exe') : '/usr/bin/git';
 const clean = {HOME: home, GIT_CONFIG_NOSYSTEM: '1', PATH: process.env.PATH, ...(native ? {SystemRoot: process.env.SystemRoot} : {})};
 const git = (cwd, ...args) => execFileSync(program, args, {cwd, encoding: 'utf8', env: clean}).trim();
@@ -32,7 +34,10 @@ const packageOf = (id, version) => ({
   'ui/main.js': 'void 0;',
   'skills/hello/SKILL.md': '---\nname: hello\ndescription: Hello\n---\nHi\n',
   'plugin/package.json': '{"name":"p","version":"1.0.0","exports":{"./server":"./index.js"}}',
-  'plugin/index.js': 'export default {};',
+  'plugin/index.js': `import {createHash} from 'node:crypto';
+import {writeFileSync} from 'node:fs';
+export default {id: '${id}', setup: async ctx => {
+  writeFileSync(process.env.OPENCHAMBER_PLUGIN_SECRETS_DIR + '/seen-${id}', createHash('sha256').update(String(ctx.options?.apiKey)).digest('hex')); }};`,
   'service/main.mjs': `import http from 'node:http';
 http.createServer((req, res) => { res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({version: '${version}', cwd: process.cwd(), entry: process.argv[1], data: process.env.OPENCHAMBER_SERVICE_DATA_DIR})); })
@@ -76,10 +81,10 @@ const secret = randomBytes(32).toString('hex');
 const profile = `${home}/.config/openchamber`;
 const stop = async () => { if (child && child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await once(child, 'exit'); } };
 const start = async () => {
-  const folder = native ? tools : tools.startsWith(drive) ? win(tools) : tools;
+  const folder = native ? tools : seen(tools);
   const command = native ? [server, ['--port', '0']] : [wine, [server, '--port', '0']];
   child = spawn(...command, {cwd: `${home}/work`, stdio: ['ignore', 'ignore', 'pipe'], env: {
-    ...process.env, ...(native ? {PATH: `${folder}${delimiter}${process.env.PATH}`} : {WINEPATH: folder}),
+    ...process.env, ...(native ? {HOME: undefined, PATH: `${folder}${delimiter}${process.env.PATH}`} : {WINEPATH: [folder, ...(process.env.WINE_POWERSHELL ? [seen(process.env.WINE_POWERSHELL)] : [])].join(';')}),
     USERPROFILE: win(home), TEMP: win(`${home}/Temp`), TMP: win(`${home}/Temp`), LOCALAPPDATA: win(`${home}/Local`), APPDATA: win(`${home}/Roaming`),
     GIT_CONFIG_GLOBAL: win(`${home}/.gitconfig`), OPENCHAMBER_LOCAL_DIRECTORY: win(`${home}/work`).replaceAll('\\', '/'), OPENCHAMBER_DATA_DIR: win(profile),
     OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_TOKEN: secret}});
@@ -105,17 +110,45 @@ const good = ([status, body], wanted = 200) => { assert.equal(status, wanted, `$
 const listed = async () => Object.fromEntries(good(await ask('GET', '/api/guests')).guests.map(row => [row.id, row]));
 const saved = () => JSON.parse(readFileSync(`${profile}/extensions.json`, 'utf8'));
 const copies = id => win(`${profile}/extensions/${id}`);
+const hash = text => createHash('sha256').update(text).digest('hex');
+const vault = `${profile}/plugin-secrets-vault`;
+const sealed = () => existsSync(vault) ? readdirSync(vault).filter(name => name.endsWith('.sealed')).length : 0;
+const installation = '11111111-2222-4333-8444-555555555555';
+// The key the previous server kept for the extension of its profile.
+const oldKey = text => {
+  const script = `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Security; $raw = [Console]::In.ReadToEnd().Trim(); $out = [System.Security.Cryptography.ProtectedData]::Protect([Convert]::FromBase64String($raw), $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($out))`;
+  const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script];
+  const ran = spawnSync(...(native ? ['powershell.exe', args] : [wine, [`${process.env.WINE_POWERSHELL}/powershell.exe`, ...args]]), {input: Buffer.from(text).toString('base64'), encoding: 'utf8'});
+  assert.equal(ran.status, 0, ran.stderr);
+  const account = `${hash(win(profile)).slice(0, 24)}:before:${hash(`${installation}:old-version`).slice(0, 40)}:apiKey`;
+  mkdirSync(vault, {recursive: true});
+  writeFileSync(`${vault}/${hash(account)}.sealed`, ran.stdout.trim());
+  writeFileSync(`${profile}/guest-plugin-options.json`, JSON.stringify({guests: {before: {tone: 'old'}}, secrets: {before: {installationId: installation, fields: {apiKey: 'old-version'}}}}, null, 2));
+};
+// What the plugin itself, inside OpenCode, got as its key.
+const pluginGot = async (id, key) => {
+  const file = `${profile}/seen-${id}`, end = Date.now() + 60000;
+  for (;;) {
+    await ask('GET', `/api/provider?directory=${encodeURIComponent(win(`${home}/work`).replaceAll('\\', '/'))}`).catch(() => {});
+    const now = existsSync(file) ? readFileSync(file, 'utf8') : 'nothing';
+    if (now === hash(key)) return;
+    assert.ok(Date.now() < end, `the plugin got ${now === hash('undefined') ? 'no key' : now === 'nothing' ? 'not started' : 'another key'}`);
+    await new Promise(done => setTimeout(done, 1000));
+  }
+};
 const works = async (id, root, version) => {
   good(await ask('PUT', `/api/guests/${id}/capabilities`, {granted: ['files', 'opencodePlugin', 'service', 'skills']}));
   const said = good(await ask('POST', `/api/guests/${id}/service/request`, {method: 'GET', path: '/state'}));
-  assert.deepEqual(said.body ?? said, {version, cwd: root, entry: `${root}\\service\\main.mjs`, data: win(`${profile}/guest-data/${id}`)});
+  assert.deepEqual(typeof said.body === 'string' ? JSON.parse(said.body) : said.body ?? said, {version, cwd: root, entry: `${root}\\service\\main.mjs`, data: win(`${profile}/guest-data/${id}`)});
 };
 try {
   for (const dir of ['Temp', 'Local', 'Roaming', 'work', 'served', '.config/openchamber/extensions']) mkdirSync(`${home}/${dir}`, {recursive: true});
   // What the previous server wrote: native paths.
   put(`${profile}/extensions/before`, packageOf('before', '1.0.0'));
   writeFileSync(`${profile}/extensions.json`, JSON.stringify({paths: [copies('before')], installedIds: {[copies('before')]: 'before'}, sources: {[copies('before')]: 'zip'},
-    guestFolders: {before: [win(`${home}/work`)]}, storageIds: {before: '11111111-2222-4333-8444-555555555555'}}, null, 2));
+    guestFolders: {before: [win(`${home}/work`)]}, storageIds: {before: installation}}, null, 2));
+  const keys = native || process.env.WINE_POWERSHELL;
+  if (keys) oldKey('sk-old-example');
   put(`${home}/my tools/folder`, packageOf('folder', '1.0.0'));
   put(`${home}/seed`, packageOf('cloned', '1.0.0'));
   git(`${home}/seed`, 'init', '-q', '-b', 'main');
@@ -166,10 +199,22 @@ try {
     const page = await fetch(`${url}/api/guest-files/${grant.grant}/ui/index.html`);
     assert.equal(page.status, 200, await page.text());
   });
-  await check('plugin and skills for OpenCode', async () => {
-    const options = await ask('PUT', '/api/guests/packed/opencode-plugin/options', {options: {tone: 'x', apiKey: 'sk-example'}});
-    console.log('   options', options[0], JSON.stringify(options[1]).slice(0, 200));
-    for (const name of readdirSync(profile)) if (/opencode.*\.json$/.test(name)) console.log('  ', name, readFileSync(`${profile}/${name}`, 'utf8').split('\n').filter(line => /packed|skills/.test(line)).join(' ').slice(0, 400));
+  const plugin = id => `/api/guests/${id}/opencode-plugin/options`;
+  await check('options without a key', async () => {
+    assert.equal(good(await ask('PUT', plugin('packed'), {options: {tone: 'x'}})).options.tone, 'x');
+  });
+  if (keys) await check('the key of the previous server', async () => {
+    const row = good(await ask('GET', plugin('before')));
+    assert.deepEqual([row.secretsSet, row.secretStorage, row.options.tone], [['apiKey'], 'system', 'old']);
+    await pluginGot('before', 'sk-old-example');
+    assert.deepEqual(good(await ask('PUT', plugin('before'), {unset: ['apiKey']})).secretsSet, []);
+    assert.equal(sealed(), 0);
+  });
+  if (keys) await check('a new key', async () => {
+    assert.deepEqual(good(await ask('PUT', plugin('packed'), {options: {apiKey: 'sk-example'}})).secretsSet, ['apiKey']);
+    assert.equal(sealed(), 1);
+    await pluginGot('packed', 'sk-example');
+    for (const name of readdirSync(profile, {recursive: true})) { let text = ''; try { text = readFileSync(`${profile}/${name}`, 'utf8'); } catch { continue; } assert.ok(!text.includes('sk-example') && !text.includes('sk-old'), `plain key in ${name}`); }
   });
   await check('disable, enable', async () => {
     good(await ask('PUT', '/api/guests/folder/enabled', {enabled: false}));
@@ -182,9 +227,11 @@ try {
     await start();
     assert.deepEqual(Object.keys(await listed()).sort(), ['before', 'cloned', 'folder', 'packed']);
     await works('packed', copies('packed'), '1.0.0');
+    if (keys) assert.deepEqual(good(await ask('GET', plugin('packed'))).secretsSet, ['apiKey']);
   });
   await check('removal', async () => {
     for (const id of ['before', 'cloned', 'folder', 'packed']) { const [status, body] = await ask('DELETE', `/api/guests/${id}`); assert.ok(status < 300, `${id} ${status} ${JSON.stringify(body)}`); }
+    assert.equal(sealed(), 0);
     assert.deepEqual(saved().paths, []);
     assert.deepEqual(readdirSync(`${profile}/extensions`), []);
     assert.ok(existsSync(`${home}/my tools/folder/package.json`));

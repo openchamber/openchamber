@@ -355,7 +355,7 @@ priv fn queue_projection(item: ocqueue.Item) -> Option<std.json.Value> {
     try queue_item(raw, item.id, item.created_ms, item.client_key, true, item.task, item.scheduled.is_some())
 }
 
-priv fn queue_path(config: Access) -> str { "${config.profile.path}/${project_state(config, queue_home(config), "message-queue.blood.json")}" }
+priv fn queue_path(config: Access) -> str { own_path(config, project_state(config, queue_home(config), "message-queue.blood.json")) }
 
 priv fn queue_project(scope: Access) -> Access {
     let config = scope.clone()
@@ -395,7 +395,7 @@ priv fn queue_authorized(config: Access) -> bool needs { ocrepo.Native, std.sys.
 priv fn queue_init(config: Access) -> QueueOwner needs { ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let owner = queue_load(config)
     if !config.durable.home.is_empty() {
-        let .Object { keys: _, values } = queue_value(shared_queue(config.profile.path) ?? .Null, "sessions") else { return owner }
+        let .Object { keys: _, values } = queue_value(shared_queue(own_path(config, SHARED_QUEUE)) ?? .Null, "sessions") else { return owner }
         for i in 0..values.len() {
             let root = ocknowledge.clean(field_text(values[i], "directory"))
             if root != config.root && queue_folder(config, root) { let _ = queue_open(mut owner, queue_scoped(config, root)) }
@@ -411,7 +411,7 @@ priv fn queue_restore_chats(mut owner: QueueOwner, config: Access) needs { std.s
     if !valid_profile(config) { return }
     let profile = config.profile.path
     for entry in std.sys.Fs.list(profile) ?? [] {
-        if !entry.name.starts_with("message-queue.blood.") || !entry.name.ends_with(".json") { continue }
+        if !entry.name.starts_with(own_name(config, "message-queue.blood.")) || !entry.name.ends_with(".json") { continue }
         let path = "$profile/${entry.name}"
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912) ?? continue
         let file: QueueFile = std.json.decode(bytes.to_str() ?? continue) ?? continue
@@ -451,7 +451,7 @@ priv fn queue_load(config: Access) -> QueueOwner needs { std.sys.Fs, std.os.Libc
     if !valid_profile(config) { return owner }
     let shared = std.json.Value.Null
     if !config.durable.home.is_empty() {
-        shared = shared_queue(config.profile.path) ?? return owner
+        shared = shared_queue(own_path(config, SHARED_QUEUE)) ?? return owner
         owner.web_receipts = durable_receipts(shared) ?? return owner
         if !queue_recover(queue_path(config), shared) { return owner }
     }

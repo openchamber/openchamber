@@ -90,7 +90,7 @@ const world = Bun.serve({ hostname: '127.0.0.1', port: OUTSIDE, fetch(request) {
   return new Response(`${request.method} ${url.pathname}${url.search}`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 } });
 const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
-const calmText = (text: string, server: Server) => text.replaceAll(server.url, '<server>').replaceAll(new URL(server.url).port, '<port>')
+const calmText = (text: string, server: Server) => text.replaceAll(server.url, '<server>').replaceAll(new RegExp(`(?<![\\da-z])${new URL(server.url).port}(?![\\da-z])`, 'g'), '<port>')
   .replaceAll(/[^"\s]*\/opencode-server(?=["/])/g, '<bundled>')
   .replaceAll(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => (near(Date.parse(at)) ? '<now>' : at)).replaceAll(/\b1\d{12}(\.\d+)?\b/g, (at) => (near(Number(at)) ? '<now ms>' : at))
   .replaceAll(/(callback_port\\*": ?)(?!45871)\d+/g, '$1<free port>').replaceAll(/"(?!45871)\d+(": \{\s*"name": "docs")/g, '"<free port>$1')

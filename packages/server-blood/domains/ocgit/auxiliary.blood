@@ -5,7 +5,7 @@ namespace ocgit
 priv fn auxiliary_object(dir: str, oid: git.Oid, kind: git.ObjectKind) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let hex = oid.to_hex()
     let folder = "$dir/objects/${hex[0..2]}"
-    if !ocdirlock.absolute(folder) || ocdirlock.wire(std.sys.Fs.resolve(folder) ?? "") != folder { return .None }
+    if !ocdirlock.absolute(folder) || ocdirlock.wire(ocdirlock.resolve(folder) ?? "") != folder { return .None }
     let data = std.sys.Fs.read_regular_bounded_nofollow("$folder/${hex[2..]}",262144) ?? return .None
     let obj = git.object.parse_loose(data.view_of(),262144) ?? return .None
     if obj.kind != kind || git.Oid.hash_object(.Sha1,kind,obj.data) != oid { return .None }

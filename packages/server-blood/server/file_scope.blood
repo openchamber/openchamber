@@ -73,7 +73,7 @@ priv fn node_realpath(path: str) -> str needs { std.sys.Fs, std.os.Libc } fails 
     // The old server's runtime finds nothing under a name longer than the system takes.
     if path.len() >= 4096 { fail node_fault(std.os.ENOENT, "realpath", path) }
     let _ = node_stat(path, "realpath")?
-    let found = std.sys.Fs.resolve(path) catch {
+    let found = ocdirlock.resolve(path) catch {
         std.sys.IoError { kind, .. } => { fail node_fault(io_code(kind), "realpath", path) },
     }
     wire_path(found)

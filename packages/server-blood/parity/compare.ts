@@ -14,6 +14,7 @@ export const quietHeaders: Record<string, string> = {
 export const quietFiles: [RegExp, string][] = [
   [/\.sqlite(-shm|-wal)?$|^message-search/, 'databases of other groups'], [/^logs\/|^run\/|^bin\/|^plugins\/|^runtime-bridge\.json$/, 'files of the running process'],
   [/\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp-|\.tmp$/, 'locks, sockets, backups and unfinished writes'],
+  [/^opencode-trust\.open$/, 'which folders OpenCode has open: the old server knew it in memory'],
 ];
 export type Reply = { status: number; headers: Record<string, string>; body: Json; text: boolean };
 export type Seen = { reply: Reply; files: Record<string, Json>; modes: Record<string, number>; sent: string[]; raw?: Json; rawHeaders?: Record<string, string> };

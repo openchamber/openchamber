@@ -123,7 +123,7 @@ priv fn guest_write(dir: std.os.DirFd, a: Access, raw: str, next: str) -> bool
     } else if old != std.json.encode(GuestCursor { scope: guest_scope(a), current: hash.clone() }) { return false }
     if !guest_current(dir,a) || !guest_advance(a,state,old,hash,digest) { return false }
     let intent = std.json.encode(GuestCursor { scope: guest_scope(a), current: hash.clone(), pending: digest.clone() })
-    guest_current(dir,a) && guest_cursor(a,state) == .Some(intent.clone()) && checkpoint(dir,a,COMBINED,raw,next) &&
+    guest_current(dir,a) && guest_cursor(a,state) == .Some(intent.clone()) && checkpoint(dir,a,own_name(a,COMBINED),raw,next) &&
         guest_current(dir,a) && guest_advance(a,state,intent,digest,"")
 }
 
@@ -184,11 +184,11 @@ priv fn guest_restore(mut c: LocalCatalog, a: Access, dir: std.os.DirFd, raw: st
     let stable = std.json.encode(GuestCursor { scope: guest_scope(a), current: if known { hash.clone() } else { digest.clone() } })
     if observed != stable && (!checkpoint(state,a,name,observed,stable) || guest_cursor(a,state) != .Some(stable.clone())) { return false }
     if known { return next == raw || guest_write(dir,a,raw,next) }
-    guest_current(dir,a) && checkpoint(dir,a,COMBINED,raw,next)
+    guest_current(dir,a) && checkpoint(dir,a,own_name(a,COMBINED),raw,next)
 }
 
 priv fn guest_state(config: Access) -> Option<Profile> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
-    let base = if config.durable.home.is_empty() { std.sys.Env.var("XDG_STATE_HOME") ?? (std.sys.Env.var("HOME") ?? return .None) }
+    let base = if config.durable.home.is_empty() { std.sys.Env.var("XDG_STATE_HOME") ?? host_home() }
         else { config.durable.state.clone() }
     if !config.durable.home.is_empty() {
         if std.os.target() is .Windows {
@@ -215,7 +215,7 @@ priv fn guest_state(config: Access) -> Option<Profile> needs { std.sys.Fs, std.s
 priv fn guest_boot(mut config: Access, dir: std.os.DirFd) -> Option<LocalCatalog>
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc, occapabilities.Idna } {
     if !guest_policy(config) { return .None }
-    config.socket_home = std.sys.Env.var("HOME") ?? ""
+    config.socket_home = host_home()
     if config.managed && !config.options.global_dirs.is_empty() {
         let location = config.options.global_dirs[0]
         if location == "${config.profile.path}/opencode/config/opencode" || !config.durable.home.is_empty() {
@@ -225,7 +225,7 @@ priv fn guest_boot(mut config: Access, dir: std.os.DirFd) -> Option<LocalCatalog
     config.guest_project = fork_root(config.root)
     config.guest_state = guest_state(config)?
     let pins = guest_packages(config)?
-    let raw = result_raw(dir,COMBINED)?
+    let raw = result_raw(dir,own_name(config,COMBINED))?
     if !config.image.adapter.is_empty() && !raw.is_empty() {
         let state = std.os.DirFd.open_dir(config.guest_state.path) ?? return .None
         defer state.close_quiet()
@@ -297,7 +297,7 @@ priv fn guest_boot(mut config: Access, dir: std.os.DirFd) -> Option<LocalCatalog
         let file = combined(raw,config,lease)?
         catalog.seal = local_hash(file.registry)
         if !local_decode(mut catalog,file.registry) || !guest_current(dir,config) ||
-            result_raw(dir,COMBINED) != .Some(raw.clone()) { return .None }
+            result_raw(dir,own_name(config,COMBINED)) != .Some(raw.clone()) { return .None }
     }
     dir.mkdir_at_bytes(std.bytes.of_str("guest-data"),0o700) catch {
         std.os.Errno { code } => { if code != std.os.EEXIST { return .None } }
