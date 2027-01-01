@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { answerHostCalls, launchBloodChild } from '../../server-blood/host/controller.mjs';
 import { bloodPlatform } from '../blood-platform.mjs';
 
@@ -136,6 +138,65 @@ export function desktopEnvironment({ directory, root, profile, version, windowCh
   return env;
 }
 
+const run = promisify(execFile);
+const readJson = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+// Background servers of `openchamber serve` that do not sign their place in the profile: the Node version and builds
+// that held the profile alone. This version cannot work next to them, so they go on as this version, on the same port
+// with the same password. One in a terminal or under a service manager stays, and the start names it.
+export async function restartOlderServers({ root, profile, env, platform = process.platform, settleMs = 1000, log = () => {} }) {
+  const command = path.join(root, 'bin', 'openchamber');
+  // Windows cannot replace a program that runs from the app's folder. An AppImage's folder ends with the app.
+  if (platform === 'win32' || env.APPDIR || !fs.existsSync(command)) return [];
+  const names = (folder) => {
+    try {
+      return fs.readdirSync(folder);
+    } catch {
+      return [];
+    }
+  };
+  if (!names(path.join(profile, 'run')).some((name) => /^openchamber-\d+\.(pid|json)$/.test(name))) return [];
+  const folder = (pid) => {
+    try {
+      return fs.realpathSync(`/proc/${pid}/cwd`);
+    } catch {
+      return os.homedir();
+    }
+  };
+  const ask = async (args, timeout, cwd = os.homedir()) => JSON.parse((await run(command, [...args, '--json'],
+    { cwd, env: { ...env, OPENCHAMBER_DATA_DIR: profile }, timeout, maxBuffer: 1 << 20 })).stdout);
+  const older = async () => {
+    const { instances = [] } = await ask(['status'], 10_000);
+    const signed = new Set(names(profile).filter((name) => /^(server-\d+\.)?server\.json$/.test(name))
+      .map((name) => readJson(path.join(profile, name))?.pid));
+    return instances.filter((one) => one.launchMode === 'daemon' && !signed.has(one.pid));
+  };
+  const done = [];
+  try {
+    if (!(await older()).length) return done;
+    // A server that starts right now signs a moment later.
+    await new Promise((resolve) => { setTimeout(resolve, settleMs); });
+    for (const { port, pid } of await older()) {
+      log(`Restarting an older server on port ${port} (process ${pid}) with this version`);
+      const { results = [] } = await ask(['restart', '--port', String(port)], 40_000, folder(pid));
+      if (results.some((one) => one.ok)) done.push(port);
+      else log(`The older server on port ${port} could not be restarted`);
+    }
+  } catch (error) {
+    log(`Older servers were not restarted: ${[error?.stdout, error?.stderr, error?.message].find((text) => text?.trim())?.trim()}`);
+  }
+  return done;
+}
+
+// What the server says when it may not share the profile.
+export const profileTaken = (error) => /Another server already uses [^\n]*/.exec(String(error?.message ?? error))?.[0] ?? null;
+
 // The app waits 60 seconds for its service. The reason of a failure has to fit in before that.
 const START_TIMEOUT_MS = 55_000;
 // A server busy with its first work, as on a cold disk, answers the window late.
@@ -269,6 +330,13 @@ export async function startDesktopBlood(launch, options) {
     windowChannel: options.service || options.onDesktopNotification ? (socket) => windowChannel(socket, options) : undefined,
   };
   if (config.windowChannel) config.hostCalls = desktopHostCalls(options);
+  const began = Date.now();
+  await restartOlderServers({ root, profile: config.profile, log: options.onLine, env: {
+    ...desktopShellEnvironment(process.env, process.platform, launch.loginShellEnv), HOME: os.homedir(),
+    ...(process.env.APPDIR && { APPDIR: process.env.APPDIR }),
+    ...(bundled && { OPENCHAMBER_LOCAL_OPENCODE_BINARY: bundled }),
+  } });
+  config.startTimeoutMs = Math.max(10_000, START_TIMEOUT_MS - (Date.now() - began));
   const child = await launchBloodChild(config, options, desktopEnvironment);
   return withDesktopWork(child, options.desktopClientToken, options.signal);
 }

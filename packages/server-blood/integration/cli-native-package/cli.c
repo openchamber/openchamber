@@ -174,7 +174,7 @@ static void check_exposure(const char *host, const Password *password, const cha
     oc_error(4, message);
 }
 
-static void validate_launch(int port, int previous) {
+static void validate_launch(int port) {
     // Keep explicit browser ports aligned with web/bin/lib/cli-network.ts.
     static const int unsafe[] = {
         1,7,9,11,13,15,17,19,20,21,22,23,25,37,42,43,53,69,77,79,87,95,101,102,103,104,
@@ -207,7 +207,6 @@ static void validate_launch(int port, int previous) {
         if (!getenv("OPENCHAMBER_LOCAL_PERSISTENT")) validate_dist();
     }
     if (chdir(dir)) fail("Cannot enter project directory");
-    if (previous > 0 && !original_directory(previous)) fail("Restart requires the original project directory");
 }
 
 static void ensure_empty(int port) {
@@ -448,7 +447,7 @@ int main(int argc, char **argv) {
         if (!protected_ui() || getenv("OPENCHAMBER_LOCAL_PERSISTENT"))
             fail("Development requires a disposable profile and a local UI password");
         paths();
-        validate_launch(port, 0);
+        validate_launch(port);
         char number[16];
         snprintf(number, sizeof number, "%d", port);
         execl(launcher, launcher, "--port", number, NULL);
@@ -583,10 +582,20 @@ int main(int argc, char **argv) {
     if (start) {
         Password selected = prepare_password(file, password, fallback, NULL, generated);
         int port = target < 0 ? 3000 : target;
-        validate_launch(port, 0);
+        validate_launch(port);
         int existing = 0;
         for (size_t i = 0; i < n; ++i)
             if (instances[i].record.port == port) existing = instances[i].record.pid;
+        // Of the older Node version. The server refuses to share the data with it, and its log says so to nobody.
+        for (size_t i = 0; i < n; ++i) {
+            if (!instances[i].web || (target >= 0 && existing)) continue;
+            char error[256];
+            snprintf(error, sizeof error, "An older OpenChamber server still runs on port %d (PID: %d) and this version cannot share its data. %s",
+                     instances[i].record.port, instances[i].record.pid, instances[i].foreground
+                         ? "Stop it where it was started, then try again."
+                         : "Run \"openchamber restart\" to go on with this version.");
+            fail(error);
+        }
         if (existing || (target >= 0 ? !available_port(bind_host, port) : !default_port_free(bind_host, port))) {
             if (target >= 0) {
                 char error[128];
@@ -630,7 +639,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < n; ++i) {
         Record *rec = &instances[i].record;
         items[i] = (OcInstance){.port=rec->port, .pid=rec->pid, .to_port=rec->port, .host=rec->host,
-                                .password=rec->version >= protected_launch};
+                                .password=rec->version >= protected_launch, .foreground=instances[i].foreground};
         // Its service manager starts a foreground server again, as it did for web.
         if (restart && !instances[i].foreground) {
             const char *known = instances[i].web_password ? instances[i].web_password : fallback;
@@ -638,7 +647,7 @@ int main(int argc, char **argv) {
                                                      password, known, instances[i].web ? NULL : rec, generated);
             items[i].password = protected_ui();
             check_exposure(rec->host, &instances[i].password, known);
-            validate_launch(rec->port, instances[i].web ? 0 : rec->pid);
+            validate_launch(rec->port);
             if (rec->version == 1 || (instances[i].web && !instances[i].web_env)) capture_local(&rec->env);
         }
     }

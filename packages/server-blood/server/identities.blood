@@ -216,8 +216,24 @@ priv fn identity_used(folders: Vec<str>, except: u64, folder: str) -> bool {
     false
 }
 
+priv fn identities_saved(config: Access) -> Vec<ocknowledge.IdentityRecord> needs { std.sys.Fs } {
+    ocknowledge.registry_read(std.sys.Fs.read_text("${config.profile.path}/project-identities.json") ?? "") ?? []
+}
+
+// Resolved already, and the repository's settings are the same since.
+priv fn identity_known(records: Vec<ocknowledge.IdentityRecord>, id: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let .Some(i) = records.find_index { r => r.project == id } else { return false }
+    let .Some(stamp) = records[i].git else { return false }
+    git_stamp(stamp.path) == .Some(stamp.clone())
+}
+
 priv fn identities_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, rows: std.json.Value)
     needs { ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let listed = listed_projects(rows)
+    // Git may be slow, as on a network folder, so it answers before the turn is taken.
+    let looks: Vec<Option<Looked>> = []
+    let before_turn = identities_saved(config)
+    for project in listed { looks.push(if identity_known(before_turn, project.id) { .None } else { .Some(identity_look(config, project)) }) }
     let turn = store_turn(config.profile.path, "project-identities", 60000)
     defer store_done(turn)
     let file = "${config.profile.path}/project-identities.json"
@@ -235,16 +251,13 @@ priv fn identities_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         std.sys.Fs.rename(file, "$file.unreadable-${machine_time()}") ?? ()
     }
     let before = ocknowledge.registry_text(records) ?? ""
-    let listed = listed_projects(rows)
     let kept: Vec<ocknowledge.IdentityRecord> = []
     for record in records { if (listed.find_index { project => project.id == record.project }) is .Some(_) { kept.push(record.clone()) } }
     records = kept
-    let looks: Vec<Option<Looked>> = []
-    for project in listed {
-        if (records.find_index { r => r.project == project.id }) is .Some(i) {
-            if records[i].git is .Some(stamp) && git_stamp(stamp.path) == .Some(stamp.clone()) { looks.push(.None); continue }
-        }
-        looks.push(.Some(identity_look(config, project)))
+    // Another server resolved the rest meanwhile, or the record it relied on is gone.
+    for i in 0..listed.len() {
+        if identity_known(records, listed[i].id) { looks[i] = .None }
+        else if looks[i].is_none() { looks[i] = .Some(identity_look(config, listed[i])) }
     }
     let first = identity_plan(listed, looks, records)
     for i in 0..listed.len() {

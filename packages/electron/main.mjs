@@ -41,7 +41,7 @@ import { createQuitRisk } from './quit-risk.mjs';
 import { createUnsavedPageGuard } from './unsaved-page-guard.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serverServiceSwitch, serviceAnswers, resolveServiceEntry, serviceBuildId, stopRunningService } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
-import { checkBloodConfig, desktopBloodRoot, startDesktopBlood } from './server-service/blood.mjs';
+import { checkBloodConfig, desktopBloodRoot, profileTaken, startDesktopBlood } from './server-service/blood.mjs';
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
 import { createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
 import { createHelperNotifications } from './helper-notifications.mjs';
@@ -5154,5 +5154,10 @@ app.whenReady().then(async () => {
 }).catch((error) => {
   if (state.quitInProgress || state.updateInstallPending || state.installingUpdate) return;
   log.error('[electron] startup failed:', error);
+  const taken = profileTaken(error);
+  if (taken) {
+    const locale = normalizeMenuLocale(readPreferredLocale());
+    dialog.showErrorBox(serverServiceLabel(locale, 'olderServerTitle'), `${serverServiceLabel(locale, 'olderServerBody')}\n\n${taken}`);
+  }
   app.exit(1);
 });

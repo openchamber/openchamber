@@ -262,23 +262,14 @@ static unsigned long long start_ticks(int pid) {
     return field ? strtoull(field, NULL, 10) : 0;
 }
 
+// The record names one process: its start, log and folder. Its program may be of another build, as the one an update
+// replaced or the one the desktop app brings.
 static bool matches(const Record *rec) {
-    char exe[64], output[64], cwd[64];
-    snprintf(exe, sizeof exe, "/proc/%d/exe", rec->pid);
+    char output[64], cwd[64];
     snprintf(output, sizeof output, "/proc/%d/fd/2", rec->pid);
     snprintf(cwd, sizeof cwd, "/proc/%d/cwd", rec->pid);
-    struct stat s;
     return rec->ticks && start_ticks(rec->pid) == rec->ticks &&
-        same_path(AT_FDCWD, output, rec->log) && same_path(AT_FDCWD, cwd, rec->project) &&
-        ((owner && oc_owner_exe(bindir, exe)) ||
-         (!stat(server, &s) && same_path(AT_FDCWD, exe, (FileId){s.st_dev, s.st_ino})));
-}
-
-static bool original_directory(int pid) {
-    char path[64];
-    struct stat s;
-    snprintf(path, sizeof path, "/proc/%d/cwd", pid);
-    return !stat(".", &s) && same_path(AT_FDCWD, path, (FileId){s.st_dev, s.st_ino});
+        same_path(AT_FDCWD, output, rec->log) && same_path(AT_FDCWD, cwd, rec->project);
 }
 #endif
 

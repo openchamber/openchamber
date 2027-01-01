@@ -9,7 +9,7 @@
 
 typedef struct {
     int port, pid, to_port;
-    bool password;
+    bool password, foreground;
     const char *host, *error;
 } OcInstance;
 
@@ -258,17 +258,20 @@ static inline void oc_status(const OcInstance *items, size_t count) {
     else if (oc.human) oc_intro("OpenChamber Status");
     for (size_t i = 0; i < count; ++i) {
         int port = items[i].port, pid = items[i].pid;
+        const char *mode = items[i].foreground ? "foreground" : "daemon";
         if (oc.json) {
             printf("%s\n    {\n      \"runtime\": \"cli\",\n      \"port\": %d,\n      \"pid\": %d,\n"
-                            "      \"launchMode\": \"daemon\",\n      \"passwordProtected\": %s,\n"
-                            "      \"bindHost\": ", i ? "," : "", port, pid, items[i].password ? "true" : "false");
+                            "      \"launchMode\": \"%s\",\n      \"passwordProtected\": %s,\n"
+                            "      \"bindHost\": ", i ? "," : "", port, pid, mode, items[i].password ? "true" : "false");
             oc_quote(items[i].host, strlen(items[i].host));
             fputs("\n    }", stdout);
         }
-        else if (oc.quiet) printf("port %d mode:daemon pass:%s\n", port, items[i].password ? "yes" : "no");
+        else if (oc.quiet) printf("port %d mode:%s pass:%s\n", port, mode, items[i].password ? "yes" : "no");
         else {
             snprintf(text, sizeof text, "port %d (PID: %d)", port, pid);
-            oc_log(32, text, items[i].password ? "mode: daemon; password: yes" : "mode: daemon; password: no");
+            char detail[64];
+            snprintf(detail, sizeof detail, "mode: %s; password: %s", mode, items[i].password ? "yes" : "no");
+            oc_log(32, text, detail);
         }
     }
     if (oc.json) puts(count ? "\n  ]\n}" : "]\n}");
@@ -348,7 +351,7 @@ static inline void oc_finish(bool restart, const OcInstance *items, size_t count
         OcInstance item = items[i];
         if (i) putchar(',');
         if (restart) printf("\n    {\n      \"fromPort\": %d,\n      \"toPort\": %d,\n"
-                            "      \"launchMode\": \"daemon\",\n      \"ok\": true\n    }", item.port, item.to_port);
+                            "      \"launchMode\": \"%s\",\n      \"ok\": true\n    }", item.port, item.to_port, item.foreground ? "foreground" : "daemon");
         else {
             printf("\n    {\n      \"port\": %d,\n      \"pid\": %d,\n      \"stopped\": ", item.port, item.pid);
             if (item.error) {
