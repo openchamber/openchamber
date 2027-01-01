@@ -145,7 +145,7 @@ priv fn task_tree_create(folder: str, base: str) -> (str, str) needs { SessionTr
 
 priv fn task_tree_remove(project: str, folder: str, branch: str, whole: bool = true) needs { SessionTrees } fails { ServiceStop } {
     if whole {
-        let _ = trees_answer(SessionTrees.ask(285, project, octasks.fields([("directory", .Str(folder.clone())), ("deleteLocalBranch", .Bool(false))])), "Failed to remove worktree")?
+        let _ = trees_answer(SessionTrees.ask(285, project, octasks.fields([("directory", .Str(folder.clone())), ("deleteLocalBranch", .Bool(false)), ("discardChanges", .Bool(true))])), "Failed to remove worktree")?
     }
     if branch.is_empty() || SessionTrees.git(project, ["show-ref", "--verify", "--quiet", "refs/heads/$branch"]).code != 0 { return }
     let ran = SessionTrees.git(project, ["branch", "-D", branch.clone()])

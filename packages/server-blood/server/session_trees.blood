@@ -18,6 +18,7 @@ priv layer LiveTrees(config: Access, home: str, env: std.sys.EnvMap, meta: http.
     fn ask(id: u32, folder: str, body: std.json.Value) -> http.Response {
         provide { std.sys.Env.Fixed(env.clone()) } {
             if id == 274 { return tree_title_set(config, folder, field_text(body, "title"), field_text(body, "by"), field_text(body, "session"), home, meta, pages, repo) }
+            if worktree_git_route(id) { return worktree_git(id, folder, body, config, pages) }
             tree_ask(id, config, folder, body, home, meta, pages, repo)
         }
     }

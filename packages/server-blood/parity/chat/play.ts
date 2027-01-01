@@ -124,6 +124,7 @@ export class Names {
     // Random names of worktrees and their branches, and which process ran a task.
     if (this.timeline) value = value
       .replace(/(?<=\/worktree\/[0-9a-f]{40}\/|\bopenchamber\/)[a-z]+-[a-z]+(-\d+)?\b/g, '<tree>')
+      .replace(/(?<=%2Fworktree%2F[0-9a-f]{40}%2F)[a-z]+-[a-z]+(-\d+)?\b/g, '<tree>')
       .replace(/\bproject-[a-z]+-[a-z]+\b/g, 'project-<tree>')
       .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>');
     return value
@@ -306,6 +307,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken() : kept.get(name) ?? `missing-${name}`);
   const marks = new Map<string, string>();
   const filesNow = () => {
+    // A file that is being written has its lock beside it. Look when the writer is done.
+    const tasks = path.join(root, 'data/projects');
+    for (let i = 0; timeline && i < 50 && existsSync(tasks) && readdirSync(tasks).some((name) => name.endsWith('.lock')); i += 1) Bun.sleepSync(20);
     const out: Record<string, Json> = {};
     const now = new Set<string>();
     const watched = (scene.watch ?? []).map((item) => new RegExp(item));
@@ -368,7 +372,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const waiting = new Map<string, Promise<Took>>();
   // The new server names its prompts itself, so that a repeated request cannot arrive twice.
   const plain = (item: { path: string; body?: unknown }) => { const { id: _id, ...rest } = item.body as Record<string, Json>; return rest; };
-  const sent = () => writes().map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
+  const sent = () => writes().filter((item) => !(timeline && /\/generate\/text$/.test(item.path))).map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
   try {
     await start();
     // Both servers rewrite the profile of a new start. Scenes begin after that.
@@ -402,7 +406,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         let missed = '';
         for (let n = 0; n < (until.times ?? 1); n += 1) for (const end = Date.now() + (step.within ?? 6000); !ready();) { if (Date.now() > end) { missed = `${until.sent ?? ''}${until.event ?? ''} never came`; break; } await Bun.sleep(10); }
         await settle();
-        took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: filesNow() });
+        // A run writes its file while the request goes out. The next step compares it.
+        took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow() });
       } else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
@@ -452,7 +457,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });
     const note = /^PATCH \/api\/session\/[^/ ]+ \{"metadata"/;
     return { scene: scene.id, took, events: gather.raw.filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: gather.raw.filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: gather.raw.filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
-      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort() } : {}) };
+      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:session-assist"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort() } : {}) };
   } finally {
     await halt('SIGKILL').catch(() => {});
     stub.stop();

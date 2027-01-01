@@ -241,6 +241,9 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
       return answer(200, { data: automations.get(id) });
     }
     if (method !== 'GET') return answer(204);
+    // Real OpenCode lists the folders it holds as a bare array.
+    if (path === '/api/debug/location' && method === 'GET') return answer(200, []);
+    if (path === '/api/debug/location' && method === 'DELETE') return answer(204);
     if (path.startsWith('/api/agent/')) { const agent = agents.find((item) => item.id === decodeURIComponent(path.slice(11))); return agent ? wrapped(agent) : answer(404, { _tag: 'AgentNotFoundError', message: 'Agent not found' }); }
     switch (path) {
       case '/api/config': return answer(200, [{ type: 'directory', path: '/p/project' }, { type: 'document', path: '/p/project/opencode.json', info: { model: 'stub/alpha', default_agent: 'build' } }]);

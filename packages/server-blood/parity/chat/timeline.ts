@@ -8,10 +8,12 @@ const DAY = 1440 * MINUTE;
 
 export class Timeline {
   shift: number;
-  constructor(start: string, private file: string) { this.shift = Date.parse(start) - Date.now(); writeFileSync(file, Buffer.alloc(8), { mode: 0o600 }); this.write(); }
+  // When each stretch of the wall clock began.
+  private starts: number[] = [];
+  constructor(start: string, private file: string) { this.starts.push(Date.parse(start)); this.shift = Date.parse(start) - Date.now(); writeFileSync(file, Buffer.alloc(8), { mode: 0o600 }); this.write(); }
   // In place: the servers have the file mapped.
   private write() { const cell = Buffer.alloc(8); cell.writeBigInt64LE(BigInt(this.shift)); const file = openSync(this.file, 'r+'); writeSync(file, cell, 0, 8, 0); closeSync(file); }
-  set(at: string) { this.shift = Date.parse(at) - Date.now(); this.write(); }
+  set(at: string) { this.starts.push(Date.parse(at)); this.shift = Date.parse(at) - Date.now(); this.write(); }
   // A whole minute was chosen by a schedule and has to be the same on both servers. Any other moment is when something happened.
   number(value: number): string {
     const away = value - Date.now() - this.shift;
@@ -19,9 +21,13 @@ export class Timeline {
     if (value % MINUTE === 0) return `<${new Date(value).toISOString()}>`;
     if (Math.abs(away) > 40 * DAY) return String(value);
     const minutes = Math.round(away / MINUTE);
-    return minutes === 0 || minutes === -1 ? '<now>' : `<now ${minutes > 0 ? '+' : ''}${minutes} min>`;
+    if (minutes === 0 || minutes === -1) return '<now>';
+    // Between two stretches the exact distance hangs on how long the steps took.
+    const stretch = this.starts.slice(0, -1).findLastIndex((start) => value >= start && value < start + 3 * MINUTE);
+    if (stretch >= 0) return `<clock ${stretch}>`;
+    return `<now ${minutes > 0 ? '+' : ''}${minutes} min>`;
   }
-  iso(text: string): string { const shown = this.number(Date.parse(text)); return shown.startsWith('<now') ? `${shown.slice(0, -1)} iso>` : text; }
+  iso(text: string): string { const shown = this.number(Date.parse(text)); return /^<(now|clock)/.test(shown) ? `${shown.slice(0, -1)} iso>` : text; }
 }
 
 let library = '';
