@@ -640,6 +640,12 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     let due: u64 = 0
     let pulse = OpencodePulse {}
     // The first start happens here, so that the page opens without waiting for OpenCode.
+    // Before it takes its first request the server looks like one that is stopping. A start that early gave up
+    // and waited for the first pause of a retry.
+    while !server.is_ready() {
+        if pages.with_mutex({ mut p => p.opencode.stopped }) { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 2000000 })
+    }
     let first = pages.with_mutex { mut p => p.opencode.port == 0 && p.opencode.again }
     if first { due = std.sys.Clock.now() }
     loop {
