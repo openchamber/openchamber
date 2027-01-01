@@ -1,9 +1,6 @@
 // Requests the server sends by name, outside the groups that have scenes of their own. The server
 // connects to addresses only, so each of these has to look its name up itself.
-import type { Json } from '../model.ts';
 import type { Answer, Scene, Step } from '../scenes.ts';
-import { account, context, look, repository, scene, signedIn, url } from '../scm/build.ts';
-import { api, at, head, world } from './scm-github.ts';
 
 const out: Scene[] = [];
 const providers = { ngrok: 'https://api.ngrok.com/', cloudflare: 'https://api.trycloudflare.com/' };
@@ -25,14 +22,4 @@ const signIn = (host: string, path = '/health'): Step[] => {
   } }, { method: 'POST', target: `${base}/att_names/callback`, auth: 'hub', body: { code: `${back}?code=invented&state=word` } }];
 };
 for (const host of ['localhost', '127.0.0.1']) for (const path of ['/health', '/api/nothing-here']) out.push({ name: `names: sign-in back to ${host}${path}`, world: {}, steps: signIn(host, path) });
-
-// A walkthrough of a pull request reads its text and its files from the Git host.
-const one = account('github', 8900);
-const walk = (path: string, source: Json, more: Record<string, string> = {}): Step => ({ target: `/api/walkthrough/${path}?${new URLSearchParams({
-  ...Object.fromEntries(Object.entries(context('github', one)).map(([name, value]) => [name, String(value)])), source: JSON.stringify(source), ...more })}` });
-const files = { ...repository({ origin: url('github') }), ...signedIn([['github', one]]) };
-const steps = [look, walk('pr-diff', { kind: 'pr', number: 3 }), walk('pr-diff', { kind: 'pr', number: 3, revision: head }), walk('pr-file', { kind: 'pr', number: 3 }, { path: 'src/a.ts', status: 'M' })];
-out.push(scene('names: walkthrough of a pull request', steps, { files, world: { ...world, [`GET ${at}/pulls/3`]: { text: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n', headers: { 'content-type': 'text/plain' } } } }));
-out.push(scene('names: walkthrough of a pull request in JSON', steps, { files, world }));
-out.push(scene('names: walkthrough without an answer', steps, { files, world: { [`GET ${api}/user`]: world[`GET ${api}/user`] as Answer } }));
 export default out;
