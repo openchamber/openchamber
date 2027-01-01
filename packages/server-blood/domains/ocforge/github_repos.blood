@@ -6,7 +6,7 @@ priv const HUB_PULLS_MS: u64 = 45000
 
 priv fn hub_kept(key: str, ms: u64) -> Option<std.json.Value> needs { Host } {
     let held = std.json.Value.parse(Host.recall(key) ?? return .None) ?? return .None
-    if Host.now() - count(held, "at") < ms { .Some(g(held, "value")) } else { .None }
+    if since(Host.now(), count(held, "at")) < ms { .Some(g(held, "value")) } else { .None }
 }
 priv fn hub_keep(family: str, key: str, value: std.json.Value, limit: u64) needs { Host } { remember(family, key, dump(obj([("at", n(Host.now())), ("value", nul(value))])), limit) }
 priv fn same_repo(a: std.json.Value, other: std.json.Value) -> bool { lower(t(a, "owner")) == lower(t(other, "owner")) && lower(t(a, "repo")) == lower(t(other, "repo")) }
@@ -233,7 +233,7 @@ priv fn branch_pulls(h: Hub, target: Near, branch: str, sources: Vec<Near>, forc
     let key = "hub:history:${host_key(target.repo)}::$branch::${std.text.join([lower(x) for x in owners], ",")}::${h.mark()}"
     if history && !force && complete {
         let held = std.json.Value.parse(Host.recall(key) ?? "") ?? std.json.Value.Null
-        if held.is_object() && Host.now() - count(held, "at") < (if g(held, "value").is_null() { 600000 } else { 21600000 }) { return (undef(), if g(held, "value").is_null() { undef() } else { g(held, "value") }) }
+        if held.is_object() && since(Host.now(), count(held, "at")) < (if g(held, "value").is_null() { 600000 } else { 21600000 }) { return (undef(), if g(held, "value").is_null() { undef() } else { g(held, "value") }) }
     }
     let age = hub_age()
     let past = undef()
