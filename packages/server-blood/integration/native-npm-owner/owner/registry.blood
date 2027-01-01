@@ -95,7 +95,7 @@ priv fn registry(pkg:str, profile:str, port:u64) -> u8 needs { Linux, std.sys.Fs
     o.port = probe(pkg,o.version,port,4)
     if o.port == 0 { return 1 }
     defer { Linux.stop(); Linux.finish() }
-    std.sys.Stdio.eprintln("Listening on http://127.0.0.1:${o.port}")
+    say_listening(o.port)
     let buf = std.bytes.Bytes.zeroed(128)
     let pin = Release {}
     while Linux.live() == 1 {

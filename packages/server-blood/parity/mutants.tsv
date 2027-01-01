@@ -104,6 +104,7 @@ secret_card_for_machines	machines	server/node_secret.blood	    if hub(req, confi
 move_without_push	machines	server/move_work.blood	if (input.get("push") ?? .Null) != .Bool(true) { fail project_refusal("push_required"	if false { fail project_refusal("push_required"
 move_forgets_an_ended_one	machines	server/move_work.blood	let over = next == "released" || next == "discarded"	let over = next == "released"
 kept_project_no_folder	machines	server/satellite.blood	    satellite_publish(dir, stage, leaf) ?? return .Some(failed)	    ocdirlock.rename_new_at(dir, stage, dir, leaf) ?? return .Some(failed)
+extension_late_untagged	extensions	server/ext_room.blood	let reply = web_reply(rules, ask, ext_reply(frame, said))	let reply = ext_reply(frame, said)
 lead_background_unheard	leads	domains/oclead/clock.blood	if key.starts_with("job:") { t.work.push((owner.clone(),.Started)) }	if key == "job:" { t.work.push((owner.clone(),.Started)) }
 lead_foreign_report	leads	server/team_host.blood	["complete", "snapshot", "waits", "lead"]	["complete", "snapshot", "waits"]
 held_answer_lost_on_delete	leads	domains/ocdispatch/journal.blood	if deleted || last.turn == "" { for body in before.kept	if false { for body in before.kept

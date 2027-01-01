@@ -221,7 +221,7 @@ priv fn space_intercept(meta: http.RequestMeta, req: http.Request, config: Acces
     else if body { wire.push("Content-Length: ${req.head.content_length}\r\n") }
     wire.push("\r\n")
     let secret = req.method() == .Post && (inner == "/api/openchamber/secret/answer" || inner == "/api/openchamber/secret/answer/") &&
-        !secret_channel(fields,config,pages.with_mutex { mut p => peer_of(p.peers,meta.conn_id) })
+        !secret_channel(fields,config,route_peer(pages,meta.conn_id))
     let head = SpaceHead { id: aim.id.clone(), serial: meta.request_id, browser, wire, ws, body, expect: fields.get("expect").is_some(), secret,
         extra: if ws { [] } else { space_extra(rules,web_ask(meta,req)) },
         squeeze: !ws && web_squeezes(rules,web_ask(meta,req),"application/json","",false) }

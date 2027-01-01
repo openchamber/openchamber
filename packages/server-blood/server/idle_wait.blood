@@ -84,6 +84,9 @@ priv fn bells_ring(bells: std.sync.Shared<Bells>, at: Bell) {
     bells.with { b => let _ = b.rings[bell_index(at)].try_send(1) }
 }
 
+// An answer is ready that no worker carries to the reactor.
+priv fn bells_wake(bells: std.sync.Shared<Bells>) { bells.with { b => if b.server is .Some(handle) { handle.wake() } } }
+
 priv fn bells_ring_all(bells: std.sync.Shared<Bells>) {
     bells.with { b => for i in 0..BELL_COUNT { let _ = b.rings[i].try_send(1) } }
 }

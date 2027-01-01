@@ -155,6 +155,8 @@ try {
   mkdirSync(join(web, 'bin'));
   copyFileSync(join(import.meta.dirname, 'launch.cjs'), join(web, 'bin/openchamber.exe'));
   writeFileSync(join(web, 'bin/package.json'), '{ "type": "commonjs" }\n');
+  mkdirSync(join(web, 'build/bin'), { recursive: true });
+  copyFileSync(join(import.meta.dirname, 'legacy-cli.js'), join(web, 'build/bin/cli.js'));
   pack(web, {
     name: '@openchamber/web', version, type: 'module', exports,
     description: 'Self-hosted workspace for AI coding agents. Work with one agent or coordinate dozens from your browser or phone.',
