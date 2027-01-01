@@ -9,10 +9,7 @@ priv fn sc_cli_token(config: Access, provider: str, origin: str) -> Option<str>
     let lab = provider == "gitlab"
     if !lab && provider != "gitea" { return .None }
     let name = if lab { "glab" } else { "gt" }
-    let program = ""
-    for folder in path.split(":") {
-        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/$name") ?? false) { program = "$folder/$name"; break }
-    }
+    let program = path_program(path, name)
     if program.is_empty() { return .None }
     let env: Vec<str> = ["PATH=$path","HOME=$home","NO_COLOR=1"]
     for key in ["XDG_CONFIG_HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","GLAB_CONFIG_DIR","GT_CONFIG_DIR"] {

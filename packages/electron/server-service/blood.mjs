@@ -81,7 +81,7 @@ export function desktopShellEnvironment(source, platform = process.platform, log
   const shellPath = shell.find(([name]) => name === 'PATH' || (windows && name.toUpperCase() === 'PATH'))?.[1];
   if (shellPath) env.PATH = [...new Set(`${shellPath}${paths.delimiter}${env.PATH ?? ''}`.split(paths.delimiter))].join(paths.delimiter);
   if (platform === 'linux') stripAppImage(env);
-  const entries = (env.PATH || '').split(paths.delimiter).filter((entry) => paths.isAbsolute(entry));
+  const entries = (env.PATH || '').split(paths.delimiter).filter((entry) => paths.isAbsolute(windows ? entry.replace(/^"/, '') : entry));
   if (entries.length) {
     env.PATH = entries.join(paths.delimiter);
     env.OPENCHAMBER_TERMINAL_PATH = env.PATH;

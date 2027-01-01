@@ -69,11 +69,15 @@ priv fn external_origin() -> str needs { std.sys.Env, std.sys.Stdio } {
     if why.is_empty() {
         let rest = raw[from..raw.len()].clone()
         let end = rest.find("/") ?? rest.len()
-        let host = rest[0..end].clone()
+        let named = rest[0..end].clone()
+        // A login in the address is not used, as in the old server. OPENCODE_PASSWORD signs in.
+        let signs = named.split("@")
+        let host = signs[signs.len() - 1].clone()
         let colon = host.rfind(":") ?? 0
         let port = std.num.parse_u64(if colon == 0 { "" } else { host[colon + 1..host.len()].clone() }) ?? 0
         if port == 0 || port > 65535 { why = "must include an explicit port (example: http://hostname:4096)" }
         else if rest.contains("?") || rest.contains("#") || (end < rest.len() && rest[end..rest.len()] != "/") { why = "must not include path, query, or hash" }
+        else if host.contains(" ") || host.contains("\\") || host.contains("%") { why = "not a valid URL" }
         else { return "${lower[0..from]}$host" }
     }
     std.sys.Stdio.eprintln("[config] Ignoring OPENCODE_HOST=${std.json.encode(raw)}: $why")

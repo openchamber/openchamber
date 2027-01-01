@@ -60,9 +60,7 @@ priv fn gh_host(instance: str, home: str) -> GhHost needs { std.sys.Env, std.sys
         if std.sys.Env.var(key) is .Some(value) { host.env.push("$key=$value") }
     }
     if dir.starts_with("/") { gh_names(mut host,instance,std.sys.Fs.read_text("$dir/hosts.yml") ?? "") }
-    for folder in path.split(":") {
-        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/gh") ?? false) { host.program = "$folder/gh"; break }
-    }
+    host.program = path_program(path, "gh")
     host
 }
 

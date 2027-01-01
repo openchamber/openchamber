@@ -27,6 +27,18 @@ priv fn durable_plain(path: str) -> bool {
     path.starts_with("/") && path != "/" && !path.contains("\0") && std.path.normalize(path) == path
 }
 
+// Whether a person named a full path in any spelling: a slash at the end, `..`, a share.
+priv fn full_path(path: str) -> bool {
+    if path.contains("\0") { return false }
+    let plain = if std.os.target() is .Windows { path.replace("\\", "/") } else { path.clone() }
+    plain.starts_with("/") || ((std.os.target() is .Windows) && plain.len() > 2 && plain[1..3] == ":/")
+}
+
+// A full path as a person may write it, such as `/data/` or `/data/../other`.
+priv fn durable_spelled(path: str) -> str {
+    if std.os.target() is .Windows || !path.starts_with("/") || path.contains("\0") { path.clone() } else { std.path.normalize(path) }
+}
+
 // Nobody else may be able to replace a folder on the way to the profile.
 priv fn durable_owned(st: std.sys.CStat) -> bool needs { std.os.Libc } {
     let uid = std.sys.stat_uid(st)
@@ -89,7 +101,8 @@ priv fn durable_tree(path: str, create: bool, installed: bool) -> Option<str> ne
 priv fn durable_folder(name: str, fallback: str) -> str needs { std.sys.Env } {
     let value = path_env(name) ?? ""
     // The XDG rule: a relative value is ignored.
-    if durable_plain(value) { value } else { fallback.clone() }
+    let plain = durable_spelled(value)
+    if durable_plain(plain) { plain } else { fallback.clone() }
 }
 
 // The reason is for the person who started the server.
@@ -103,8 +116,8 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
         else { std.sys.Fs.resolve(std.sys.Env.var("HOME") ?? "") ?? "" }
     if !durable_plain(home) { return .Err("HOME is not a folder") }
     let named = path_env("OPENCHAMBER_DATA_DIR") ?? ""
-    let path = if named.is_empty() { "$home/.config/openchamber" } else { named }
-    if !durable_plain(path) { return .Err("OPENCHAMBER_DATA_DIR must be a full path without a trailing slash") }
+    let path = if named.is_empty() { "$home/.config/openchamber" } else { durable_spelled(named) }
+    if !durable_plain(path) { return .Err("OPENCHAMBER_DATA_DIR must be a full path") }
     let asked = path_env("OPENCHAMBER_LOCAL_PROFILE") ?? ""
     if !asked.is_empty() && asked != path { return .Err("OPENCHAMBER_LOCAL_PROFILE names another folder than $path") }
     // Disposable and supervised profiles live here and may be removed after a run.
@@ -398,26 +411,16 @@ priv fn durable_variables(home: str, inherited: Vec<(str, str)>) -> Vec<(str, st
             (upper.starts_with("OPENCODE_") && !durable_choice(name)) { continue }
         if windows {
             if name.is_empty() || name.contains("=") || name == "NODE_OPTIONS" || name == "NODE_PATH" { continue }
-            if name.starts_with("XDG_") && name.ends_with("_HOME") {
-                let path = ocdirlock.admitted(value)
-                if durable_plain(path) { out.push((name.clone(), path)) }
-                continue
-            }
-            if name == "PATH" {
-                let parts: Vec<str> = []
-                for part in value.split(";") {
-                    if ocdirlock.absolute(ocdirlock.wire(part)) { parts.push(part.clone()) }
-                }
-                if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ";"))) }
-                continue
-            }
         }
-        if name.starts_with("XDG_") && name.ends_with("_HOME") && !durable_plain(value) { continue }
-        if name != "PATH" { out.push((name.clone(), value.clone())); continue }
-        // An empty or relative entry would run programs out of the project.
-        let parts: Vec<str> = []
-        for part in value.split(":") { if part.starts_with("/") { parts.push(part.clone()) } }
-        if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ":"))) }
+        // The XDG rule: a relative value is ignored. Any other keeps the spelling of the person.
+        if name.starts_with("XDG_") && name.ends_with("_HOME") {
+            let path = ocdirlock.admitted(value)
+            if windows && durable_plain(path) { out.push((name.clone(), path)) }
+            else if full_path(value) { out.push((name.clone(), value.clone())) }
+            continue
+        }
+        if name == "PATH" && value.is_empty() { continue }
+        out.push((name.clone(), value.clone()))
     }
     let libraries = octerminal.library_path(inherited)
     if !libraries.is_empty() && !windows { out.push(("LD_LIBRARY_PATH", libraries)) }
