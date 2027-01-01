@@ -2,14 +2,13 @@
 .	^GET /API/Credential$	.	The address in capitals gives the page, which holds no keys. The old server said 403.
 .	^GET /health	lastOpenCodeLaunchDiagnostics|nodeBinaryResolved|openCodeProxy	Blood has no Node and no proxy process of its own to describe.
 .	^(GET|POST) /api/openchamber/workflows	Workflow access denied	A request without the fields it needs is refused by who asks before what it says.
-policy, webhooks	/api/hooks/none	.	An address no hook can have: 404 or 401 without the old body.
-policy, webhooks/(?!on)	/api/hooks/A	.	Workflows are off in this profile: an unknown hook answers 403 instead of 404.
 policy, permissions	^PUT /api/permission-auto-accept	.	The old server needs an answer the stand-in of OpenCode does not give.
-policy, pairing	^POST /api/client-auth/pairing/sessions as (phone|hub)	.	A blocked device that makes a link is refused as a stranger, 401, before the policy is named.
+(policy|launch), .*pairing	^POST /api/client-auth/pairing/sessions as (phone|hub)	.	A blocked device that makes a link is refused as a stranger, 401, before the policy is named.
 policy, updates	^asked outside$	opencode%2Fcli|registry.npmjs.org/npm	Blood asks for the latest OpenCode only when it could install it.
-^without a password$	^(the list|revoke)$	lastUsedAt|lastTransport	Blood also writes down the last use of a device where no password is set.
-.	^streams of 	open => .*ended	A stream ends with the key that opened it. The old server left it open.
-^profile, dates of other kinds$	.	.	An end of a key that is no ISO date keeps the key closed. The old server never wrote such a date.
-^profile, (only the first fields|unknown fields|capital kinds|odd types)	^the file$	.	Blood keeps the fields of a row as they were and the old server rewrites them all.
-^the organization closes the relay$	^(the relay lost the server|status)$	.	Blood leaves the relay when policy closes it. The old server stayed connected until its next start.
-^listen on the address of a variable	.	.	The command on Linux does not read OPENCHAMBER_HOST yet. Another group adds it: remove this line then.
+^launch, .*/webhooks	^POST /api/hooks/none as hub$	.	The key of a machine under a policy without machines: the policy is named, 403, where the old server said 401.
+^policy, relay	^POST /api/openchamber/relay/enable	lastError	The field is left out where the old server wrote null.
+^what a connected phone hears$	^types on control events$	session-todos	One more word to read the tasks again after OpenCode connected. The old server sends it too, before the phone listens.
+policy, |launch, 	^(GET|POST|PATCH|DELETE) /api/openchamber/(nodes|workflows)	^\.(cache-control|status 400|status 404)	The refusal says no-store, and who asks is judged before what is asked.
+^policy, (pairing|providers)	^POST /api/(client-auth|integration)/	^\.cache-control \(nothing\)	The refusal says no-store. The old one left it out.
+^policy, extensions	^GET /api/config/skills/catalog/source	Cloning into	The words of git about its own folder.
+^the key ends while connected$	^its streams$	open => .*ended	A stream ends with the key that opened it. The old server left it open.

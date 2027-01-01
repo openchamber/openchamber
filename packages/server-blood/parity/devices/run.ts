@@ -96,7 +96,8 @@ const rules = option('--accepted') ? readFileSync(option('--accepted') as string
   const [scene = '', label = '', values = ''] = line.split('\t');
   return { line, scene: new RegExp(scene), label: new RegExp(label), values: new RegExp(values, 's'), used: 0 };
 }) : [];
-const decided = (row: Found) => { const rule = rules.find((item) => item.scene.test(row.scene) && item.label.test(row.label) && item.values.test(`${row.old} => ${row.now}`)); if (rule) rule.used += 1; return rule !== undefined; };
+const decided = (row: Found) => { const [first = '', ...more] = row.label.split(': '); const [where, step] = more.length > 0 ? [`${row.scene}/${first}`, more.join(': ')] : [row.scene, row.label];
+  const rule = rules.find((item) => item.scene.test(where) && item.label.test(step) && item.values.test(`${row.old} => ${row.now}`)); if (rule) rule.used += 1; return rule !== undefined; };
 found.splice(0, found.length, ...found.filter((row) => !decided(row)));
 if (!option('--only')) for (const rule of rules) if (rule.used === 0) found.push({ scene: 'the list of decisions', label: rule.line, old: 'found nothing', now: 'remove the line' });
 rmSync(work, { recursive: true, force: true });
