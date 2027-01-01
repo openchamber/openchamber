@@ -56,9 +56,15 @@ priv fn follow_heard(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     follow_turn(pages)
     defer follow_release(pages)
+    let news = follow_heard_saved(config, pages, heard)
+    for one in news { follow_tell(config, pages, one) }
+}
+
+priv fn follow_heard_saved(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, heard: Vec<octracked.Heard>) -> Vec<ocforge.FollowNews>
+    needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let turn = store_turn(config.profile.path, "github-merge-follow")
     defer store_done(turn)
-    let entries = follow_read(config) catch { ocforge.Fail { message, .. } => { std.sys.Stdio.eprintln("[merge-follow] load failed: $message"); return } }
+    let entries = follow_read(config) catch { ocforge.Fail { message, .. } => { std.sys.Stdio.eprintln("[merge-follow] load failed: $message"); return [] } }
     let changed = false
     let news: Vec<ocforge.FollowNews> = []
     for one in heard {
@@ -70,10 +76,10 @@ priv fn follow_heard(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
         entries = [x.clone() for x in step.entries]
         for x in more { news.push(ocforge.FollowNews { item: x.item.clone(), event: x.event.clone(), directory: x.directory.clone() }) }
     }
-    if !changed || !forge_save(config, FOLLOW_FILE, ocforge.follow_text(entries)) { return }
+    if !changed || !forge_save(config, FOLLOW_FILE, ocforge.follow_text(entries)) { return [] }
     let items = follow_items(entries)
     pages.with_mutex { mut p => p.forge.follows = .Some(items.clone()) }
-    for one in news { follow_tell(config, pages, one) }
+    news
 }
 priv fn follow_about(key: str, item: std.json.Value) -> bool {
     let held = std.json.Value.parse(key) ?? return false

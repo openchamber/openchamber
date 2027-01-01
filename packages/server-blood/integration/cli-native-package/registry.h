@@ -262,6 +262,12 @@ static bool same_path(int dir, const char *path, FileId id) {
     return !fstatat(dir, path, &s, 0) && equal_id(id, (FileId){s.st_dev, s.st_ino});
 }
 
+static bool process_folder(int pid, char out[PATH_MAX]) {
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/cwd", pid);
+    return realpath(path, out) && !access(out, X_OK);
+}
+
 // The program file is not compared: an update replaces it while the server of the release before keeps running,
 // and the person stops or restarts that one with the new command.
 static bool matches(const Record *rec) {
@@ -273,6 +279,37 @@ static bool matches(const Record *rec) {
 }
 
 #endif
+
+// Servers that can share the profile sign their place in it. The Node version and the builds that held it alone do not.
+static bool signs_place(int pid) {
+    for (int at = 1; at <= 32; ++at) {
+        char name[64], text[512];
+        if (at == 1) strcpy(name, "server.json");
+        else snprintf(name, sizeof name, "server-%d.server.json", at);
+        int fd = openat(profile, name, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+        ssize_t n = fd < 0 ? -1 : read(fd, text, sizeof text - 1);
+        if (fd >= 0) close(fd);
+        if (n <= 0) continue;
+        text[n] = 0;
+        const char *field = strstr(text, "\"pid\":");
+        int signer = field ? atoi(field + 6) : 0;
+        if (signer == pid) return true;
+#ifndef __APPLE__
+        // A global npm install registers its supervisor, and the server is its child.
+        char line[4096];
+        snprintf(name, sizeof name, "/proc/%d/stat", signer);
+        fd = signer > 1 ? open(name, O_RDONLY|O_CLOEXEC) : -1;
+        n = fd < 0 ? -1 : read(fd, line, sizeof line - 1);
+        if (fd >= 0) close(fd);
+        if (n <= 0) continue;
+        line[n] = 0;
+        int parent = 0;
+        char *end = strrchr(line, ')');
+        if (end && sscanf(end + 1, " %*c %d", &parent) == 1 && parent == pid) return true;
+#endif
+    }
+    return false;
+}
 
 static bool exited(int fd, int timeout) {
 #ifdef __APPLE__
