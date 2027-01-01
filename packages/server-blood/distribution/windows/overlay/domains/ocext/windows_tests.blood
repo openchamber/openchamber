@@ -13,8 +13,8 @@ test "the store of the old server keeps its folders" {
     if !there() { return }
     let store = parse_store(saved("c:\\data\\extensions\\demo")) ?? std.json.Value.Null
     let root = "C:/data/extensions/demo"
-    assert strings(field(store, "paths")) == [root]
-    for key in ["installedIds", "sources"] { assert names(field(store, key)) == [root] }
+    assert strings(field(store, "paths")) == [root.clone()]
+    for key in ["installedIds", "sources"] { assert names(field(store, key)) == [root.clone()] }
     assert strings(field(field(store, "guestFolders"), "demo")) == ["C:/work/a b"]
     assert text(field(field(store, "serviceSocketOverrides"), "demo"), "x") == "C:\\run\\x.sock"
     let doc = std.json.Value.parse(store_text(store)) ?? std.json.Value.Null
@@ -35,11 +35,11 @@ test "a package on Windows is read by its stored name" {
         let tmp = std.r#test.TempDir.with_prefix("ocext-windows")?
         defer tmp.close_quiet()
         let root = real(folder_of(ocdirlock.wire(tmp.join("x")?))) ?? ""
-        assert ocdirlock.absolute(root) && is_dir(root) && is_dir(native(root)) && package_root(native(root)) == .Some(root)
+        assert ocdirlock.absolute(root) && is_dir(root) && is_dir(native(root)) && package_root(native(root)) == .Some(root.clone())
         std.sys.Fs.make_dir_all("$root/ui")?
-        std.sys.Fs.write_text("$root/ui/index.html", "<p>")?
+        assert put_new("$root/ui/index.html", "<p>", 0o600)
         assert asset_path(native(root), "ui/index.html") == .Some("$root/ui/index.html")
-        for path in ["ui\\index.html", "../index.html", "C:/Windows/win.ini", "ui"] { assert asset_path(root, path).is_none() }
-        assert expand_home("~\\ui\\index.html", root) == "$root/ui/index.html" && expand_home("~/ui", root) == "$root/ui"
+        for path in ["ui\\index.html", "../index.html", "C:/Windows/win.ini", "ui"] { assert asset_path(root.clone(), path).is_none() }
+        assert expand_home("~\\ui\\index.html", root.clone()) == "$root/ui/index.html" && expand_home("~/ui", root.clone()) == "$root/ui"
     }
 }
