@@ -175,12 +175,14 @@ priv fn relax(mut s: Service, keys: Vec<str>) {
 pub fn Service.tick(mut s: Service, now: u64) -> Vec<Event> needs { Reader } {
     let work = s.plan(now)
     for w in mut work {
-        for batch in w.batches {
+        let answers: Vec<Response> = []
+        for batch in w.batches.clone() {
             let answer = Reader.read(batch)
             let more = answer is .Ok(_)
-            w.answers.push(move answer)
+            answers.push(move answer)
             if !more { break }
         }
+        w.answers = move answers
     }
     s.settle(work,now)
 }

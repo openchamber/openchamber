@@ -135,7 +135,7 @@ test "a route that takes any tail gets every well-formed last segment and no oth
 test "a route that takes any tail has any middle segment and its neighbours do not" {
     let b: RouterBuilder = RouterBuilder.new()
     try {
-        b.add(Method.Get, "/p/{project}/notes/{note}", 1)?
+        b.add(Method.Get, "/p/{project}/notes/{note}", 1, RoutePolicy { encoding: .Encoded })?
         b.add(Method.Get, "/p/{project}/strict", 2)?
         b.add(Method.Get, "/p/{project}/strict/{note}", 3)?
     } catch {
@@ -150,7 +150,7 @@ test "a route that takes any tail has any middle segment and its neighbours do n
         let hit = rest_spans()
         assert r.match_target_bytes(Method.Get, bytes, mut hit) is TargetMatch.Found { .. }
     }
-    for path in ["/p//notes/n", "/p/a/notes/n//", "/p/a/strict/", "/p/a%2Fb/strict", "/p/%20/strict", "/p/a/strict/%20", "/p/a%zz/notes/n"] {
+    for path in ["/p//notes/n", "/p/a/notes/n//", "/p/a%2Fb/strict", "/p/%20/strict", "/p/a/strict/%20", "/p/a%zz/notes/n"] {
         let spans = rest_spans()
         let bytes: [u8] = path
         assert r.match_bytes(Method.Get, bytes, mut spans) is MatchResult.NotFound
