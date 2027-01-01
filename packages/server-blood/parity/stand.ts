@@ -1,5 +1,6 @@
-// Starts every server of a comparison once and keeps them until Ctrl+C.
-//   bun stand.ts <state.json> <old checkout> [name=server binary ...]
+// Starts every server of a comparison once and keeps them until Ctrl+C, or until nobody used them
+// for 15 minutes: three servers hold over 1 GB of memory.
+//   bun stand.ts <state.json> <old checkout> [--world] [--env=NAME=value ...] [name=server binary ...]
 // `a` and `b` are the old server twice, what differs between them is noise.
 // Each server sees the same paths, because bwrap mounts its own folders at /p.
 import { spawn, type Subprocess } from 'bun';
@@ -50,6 +51,7 @@ async function start(name: string, binary: string): Promise<Server> {
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_SKIP_START: 'true', OPENCODE_PORT: String(stub.port),
     // The Blood server takes a running OpenCode only in its Docker mode, so both run in it.
     OPENCHAMBER_DOCKER: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1',
+    ...Object.fromEntries(given.filter((item) => item.startsWith('--env=')).map((item) => { const [key = '', ...value] = item.slice(6).split('='); return [key, value.join('=')]; })),
   };
   const number = names.indexOf(name);
   if (outside) env.NODE_EXTRA_CA_CERTS = outside.ca;
@@ -97,7 +99,9 @@ async function start(name: string, binary: string): Promise<Server> {
 
 // What each server asked OpenCode, for the comparison process.
 const names: string[] = [];
+let used = Date.now();
 const control = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+  used = Date.now();
   const [name, verb] = new URL(request.url).pathname.slice(1).split('/');
   const stub = stubs[names.indexOf(name ?? '')];
   // PUT sets the answers of a scene, POST .../events sends events to whoever listens.
@@ -115,6 +119,7 @@ const stop = async () => {
   rmSync(statePath, { force: true });
 };
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop().then(() => process.exit(0)));
+setInterval(() => { if (Date.now() - used > 15 * 60_000) { console.log('nobody used the servers for 15 minutes, stopped'); void stop().then(() => process.exit(0)); } }, 30_000);
 try {
   const began = performance.now();
   const servers: Server[] = [];

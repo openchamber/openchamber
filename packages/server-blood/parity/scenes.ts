@@ -4,24 +4,28 @@
 // home hold, and the requests. Random requests hardly ever meet a login, a provider and its answer at
 // once, so these groups list them. The requests go to the two old servers too: what they disagree
 // about is noise. Needs a stand started with --world.
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { calm, parse, quietFiles, quietHeaders } from './compare.ts';
 import type { Json } from './model.ts';
 import type { Server } from './stand.ts';
 import type { Scene as Core } from './stub.ts';
+import { stamps, unseal } from './unseal.ts';
 
 export type Answer = { status?: number; json?: Json; text?: string; base64?: string; headers?: Record<string, string>; wait?: number; drop?: boolean };
 export type Step = { method?: string; target: string; auth?: 'owner' | 'none' | 'device' | 'hub'; headers?: Record<string, string>; body?: Json; raw?: string;
   // Events OpenCode sends before the request, and how long to let the server work afterwards.
-  events?: Json[]; settle?: number; core?: Core; world?: Record<string, Answer | Answer[]>;
+  events?: Json[]; settle?: number; blind?: boolean; core?: Core; world?: Record<string, Answer | Answer[]>;
   // Several requests at once. They are one step, compared in the order given.
   together?: Step[] };
 export type Scene = { name: string; core?: Core; world?: Record<string, Answer | Answer[]>; files?: Record<string, Json>; steps: Step[];
   // What a neighbour of this group does meanwhile: requests to OpenCode and files by this pattern.
   skip?: string;
   // Listens to /api/notifications/stream meanwhile.
-  listen?: boolean };
+  listen?: boolean;
+  // The sessions of this scene. What a server still does about the sessions of the last one is not compared.
+  mine?: string };
 type Seen = { answers: Json; asked: Json; core: Json; files: Json; heard?: Json };
 export type Difference = { scene: string; place: string; old: string; now: string };
 
@@ -62,6 +66,30 @@ const walk = (root: string, at = '', out: Record<string, string> = {}) => {
 };
 const quietCore = (line: string) => /^GET \/api\/(info|event|plugin|location|session|session\/active|health|experimental\/automation|project)(\?|$)/.test(line);
 
+// A paired phone and a paired computer, issued once on each server.
+const clients = new Map<string, Promise<string>>();
+const ids = new Map<string, string>();
+const ordered = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => (item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([x], [y]) => (x < y ? -1 : 1))) : item));
+// A push names its phones in any order.
+const phones = (item: Json) => { const body = (item as { body?: { tokens?: string[] } }).body; if (Array.isArray(body?.tokens)) body.tokens.sort(); return item; };
+const marks: [string, string][] = [];
+// A plugin notice without a tag of its own gets a random one.
+const pluginTags = ['deploy', 'one', 'stay', 'x', 'x'.repeat(128)].map((tag) => createHash('sha256').update(tag).digest('hex').slice(0, 16));
+const client = (server: Server, kind: 'device' | 'hub') => {
+  const key = `${server.url} ${kind}`;
+  const known = clients.get(key) ?? fetch(`${server.url}/api/client-auth/clients`, { method: 'POST', headers: { cookie: server.cookie, origin: server.url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+    body: JSON.stringify({ label: kind, clientKind: kind === 'hub' ? 'hub' : 'mobile', ...(kind === 'hub' ? { hubServerId: 'srv_0123456789abcdef' } : {}) }) }).then(async (answer) => {
+    const body = await answer.json() as { token?: string; client?: { id: string } };
+    if (!body.token) throw new Error(`${server.name} did not issue a ${kind}: ${answer.status} ${JSON.stringify(body)}`);
+    const id = body.client?.id ?? '';
+    ids.set(key, id);
+    marks.push([createHash('sha256').update(`client:${id}`).digest('hex'), `<${kind}>`], [id, `<${kind}>`]);
+    return body.token;
+  });
+  clients.set(key, known);
+  return known;
+};
+
 export async function play(server: Server, scene: Scene): Promise<Seen> {
   const data = path.join(server.dir, 'data');
   for (const [name, content] of Object.entries(scene.files ?? {})) {
@@ -84,7 +112,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
         text += decoder.decode(chunk, { stream: true });
         const parts = text.split('\n\n');
         text = parts.pop() ?? '';
-        for (const part of parts) heard.push(calm(parse(part.replace(/^data: /, '')).value, server));
+        for (const part of parts) if (!/settings-changed|session-statuses-ready/.test(part)) heard.push(calm(parse(part.replace(/^data: /, '')).value, server));
       }
     })().catch(() => {});
     await Bun.sleep(150);
@@ -98,17 +126,19 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     if (step.events) await fetch(`${server.stub}/events`, { method: 'POST', body: JSON.stringify(step.events) });
     if (!step.target) { await Bun.sleep(step.settle ?? 0); return null; }
     const headers: Record<string, string> = { origin: server.url, 'sec-fetch-site': 'same-origin', 'accept-encoding': 'identity', ...step.headers };
-    if (step.auth !== 'none') headers.cookie = server.cookie;
+    if (step.auth === 'device' || step.auth === 'hub') headers.authorization = `Bearer ${await client(server, step.auth)}`;
+    else if (step.auth !== 'none') headers.cookie = server.cookie;
     const init: RequestInit = { method: step.method ?? 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(40_000) };
     if (step.body !== undefined) { init.body = JSON.stringify(step.body).replace('<account>', account); headers['content-type'] ??= 'application/json'; }
     if (step.raw !== undefined) init.body = step.raw;
     let reply: Json;
     try {
-      const answer = await fetch(server.url + step.target, init);
+      const answer = await fetch(server.url + step.target.replace('<device>', ids.get(`${server.url} device`) ?? ''), init);
       const shown: Record<string, Json> = {};
       for (const [name, value] of answer.headers) if (!(name in quietHeaders)) shown[name] = name === 'etag' ? '<etag>' : calm(value, server);
       reply = { status: answer.status, headers: shown, body: calm(parse(pages(await answer.text()).replace(/("account":")([0-9a-f]{32,64})"/, (_, head, mark) => { account = mark as string; return `${head}<account>"`; })).value, server) };
     } catch (error) { reply = `no answer: ${error instanceof Error ? error.name : 'unknown'}`; }
+    if (step.blind) reply = (reply as { status: number }).status;
     if (step.settle) await Bun.sleep(step.settle);
     return reply;
   };
@@ -120,17 +150,24 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const cut = JSON.stringify([scene.world, scene.steps]).includes('"drop":true');
   const core = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
   const skip = scene.skip ? new RegExp(scene.skip) : null;
+  const ours = (text: string) => !scene.mine || !text.includes('ses_') || text.includes(scene.mine);
   const files: Record<string, Json> = {};
   const after = walk(data);
   for (const [name, mark] of Object.entries(after)) if (before[name] !== mark && !skip?.test(name)) files[name] = { mode: mark.split(':')[3] ?? '', content: calm(parse(readFileSync(path.join(data, name), 'utf8')).value, server) };
   for (const name of Object.keys(before)) if (!(name in after)) files[name] = 'removed';
-  const plain = (value: Json) => JSON.parse(JSON.stringify(value).replaceAll(uuid, '<uuid>').replace(moment, (text) => (Math.abs(Number(text) - Date.now()) < 300_000 ? '<now>' : text))) as Json;
-  return { answers: plain(answers), asked: plain(asked.map(({ method, url, headers, body }) => ({ request: `${method} ${url}`, headers, body: parse(body).value }))
+  // The session of the browser is a secret of each server. Push registrations go by its hash.
+  const token = server.cookie.slice(server.cookie.indexOf('=') + 1).split(';')[0] ?? '';
+  const key = createHash('sha256').update(token).digest('hex');
+  const hide = (text: string) => marks.reduce((all, [mark, name]) => all.replaceAll(mark, name), text)
+    .replace(/(\\"at\\":)\d{13}/g, '$1\\"<now ms>\\"')
+    .replace(/plugin-([0-9a-f]{16})/g, (whole, tag) => (pluginTags.includes(tag as string) ? whole : 'plugin-<random>'));
+  const plain = (value: Json) => JSON.parse(hide(JSON.stringify(value)).replaceAll(token, '<session>').replaceAll(key, '<session hash>').replaceAll(uuid, '<uuid>').replace(moment, (text) => (Math.abs(Number(text) - Date.now()) < 300_000 ? '<now>' : text))) as Json;
+  return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body)).map(unseal).map(phones)
       .filter((item, i, all) => !cut || item.request.startsWith('POST') || all.findIndex((one) => one.request === item.request) === i)
       // Requests that run at once arrive in any order.
-      .sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1))),
+      .sort((x, y) => (ordered(x) < ordered(y) ? -1 : 1))),
     // Blood reads the logins again after an answer, to be sure it still belongs to them.
-    core: plain(core.filter((item, i) => item.path !== '/api/credential' || item.method !== 'GET' || core.findIndex((one) => one.path === item.path && one.method === 'GET') === i).map((item) => `${item.method} ${item.path}${item.body && ` ${item.body}`}`).filter((line) => !quietCore(line) && !skip?.test(line)).sort()), files: plain(files), ...(scene.listen ? { heard: plain(heard) } : {}) };
+    core: plain(core.filter((item, i) => item.path !== '/api/credential' || item.method !== 'GET' || core.findIndex((one) => one.path === item.path && one.method === 'GET') === i).map((item) => `${item.method} ${item.path}${item.body && ` ${item.body}`}`).filter((line) => !quietCore(line) && !skip?.test(line) && ours(line)).sort()), files: plain(stamps(files)), ...(scene.listen ? { heard: plain(heard.filter((item) => ours(JSON.stringify(item)))) } : {}) };
 }
 
 // Several differences of a scene with one shape are one place: indexes say nothing.

@@ -16,7 +16,7 @@ const serve = (world) => async (req, res) => {
   const chunks = [];
   try { for await (const chunk of req) chunks.push(chunk); } catch { return; }
   const body = Buffer.concat(chunks);
-  const host = String(req.headers[':authority'] ?? req.headers.host ?? '');
+  const host = String(req.headers[':authority'] ?? req.headers.host ?? '').replace(/:443$/, '');
   const url = `https://${host}${req.url}`;
   const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => !name.startsWith(':') && !quiet.has(name)).sort(([a], [b]) => (a < b ? -1 : 1)));
   const text = body.toString('utf8');

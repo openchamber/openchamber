@@ -32,12 +32,8 @@ priv fn page_announce(config: Access, mut host: OwnedHost, now: u64)
     if owned_unlocked_revision() != .Some(batch.unlocked) || LaunchImage.check(0) != 1 { return }
     LaunchImage.account_event(frame)
     if host.pushes.is_empty() { return }
-    let dir = push_profile_lock(config)
-    if dir < 0 { return }
-    defer PushDisk.unlock(dir)
-    let doc = push_load(dir,false) ?? return
     let clients = host.queue.with_mutex { mut q => queue_list(q.push_clients) }
-    push_deliver(config,dir,doc,job,.Null,clients,host.queue) { id,_phone =>
+    push_deliver(config,job,clients,host.queue) { id,_phone =>
         for row in host.pushes {
             if row.identity == id && row.unlocked == batch.unlocked && row.after > 0 {
                 if !owned_push_live(config,row) { return false }

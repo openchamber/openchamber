@@ -13,6 +13,8 @@ priv struct AssistJob {
     priv recap: bool = true
     priv suggestion: bool = true
     priv classified: str = ""
+    // Windows were told a recap or suggestion may come.
+    priv told: bool = false
 }
 
 // What the classifier said about one completed answer. Kept so a repeated event
@@ -24,6 +26,9 @@ priv struct AssistVerdict {
     priv suggestion: bool
     // Only a yes to `waits_reader`. False again once the sign was dealt with.
     priv waits: bool = false
+    // The answers as they were: the agent waits for the user, or its work looks done.
+    priv waiting: bool = false
+    priv done: bool = false
 }
 
 priv struct AssistState {
@@ -41,7 +46,7 @@ priv struct AssistState {
 // context recovery read session_work_root, which stays empty there.
 priv fn assist_pin(config: Access) -> Profile needs { std.sys.Fs, std.os.Libc } {
     if !config.session_work_root.path.is_empty() { return config.session_work_root.clone() }
-    if !config.managed || config.token.is_empty() || !config.satellite.is_empty() || !config.move_session.is_empty() ||
+    if config.token.is_empty() || !config.satellite.is_empty() || !config.move_session.is_empty() ||
         !valid_profile(config) { return Profile {} }
     fork_root(config.root)
 }
@@ -52,12 +57,12 @@ priv fn assist_pending(mut q: QueueOwner, id: str, pending: bool) {
 }
 
 priv fn assist_cancel(mut q: QueueOwner, id: str) {
-    if q.assist.jobs.remove(id).is_some() { assist_pending(mut q, id, false) }
+    if q.assist.jobs.remove(id) is .Some(job) && job.told { assist_pending(mut q, id, false) }
 }
 
 priv fn assist_disconnect(mut q: QueueOwner) {
     let jobs = std.mem.replace(mut q.assist.jobs, Map.new())
-    for id in jobs.keys_view() { assist_pending(mut q, id, false) }
+    for id in jobs.keys_view() { if jobs.get_view(id) is .Some(job) && job.told { assist_pending(mut q, id, false) } }
 }
 
 priv fn assist_settings(config: Access) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
@@ -114,15 +119,18 @@ priv fn assist_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
                 assist_cancel(mut q, id)
                 return
             }
+            let _ = q.agent.verdicts.remove(id)
+            let told = if q.assist.jobs.get_view(id) is .Some(job) { job.told } else { false }
             if !q.assist.jobs.contains(id) {
                 if q.assist.jobs.len() >= 1024 { return }
                 if assist_enabled(settings, "sessionRecapEnabled") || assist_enabled(settings, "sessionSuggestionEnabled") {
                     assist_pending(mut q, id, true)
+                    told = true
                 }
             }
             q.assist.serial += 1
             let serial = q.assist.serial
-            q.assist.jobs.insert(id.clone(), AssistJob { id: id.clone(), serial, armed, due: 0, quiet })
+            q.assist.jobs.insert(id.clone(), AssistJob { id: id.clone(), serial, armed, due: 0, quiet, told })
             return
         }
         if status == "user" {
@@ -282,6 +290,7 @@ priv fn assist_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
             let allowed = provide { AssistGate(config, queue, job) } { assist_classify(config, queue, job) }
             queue.with_mutex { mut q =>
                 if !assist_current(q, job) { return }
+                if !q.agent.verdicts.contains(job.id) { notice_verdict(mut q, job.id, "", "") }
                 if allowed is .Some(updated) && (updated.recap || updated.suggestion) {
                     q.assist.jobs.insert(job.id.clone(), updated.clone())
                 } else { assist_cancel(mut q, job.id) }

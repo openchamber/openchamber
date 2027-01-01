@@ -1,17 +1,16 @@
 namespace server
 
 priv shareable extern service PushWire {
-    fn post(request: std.ffi.CStr) -> i32 = "ocpush_post"
+    fn send(messages: std.ffi.CStr, mut results: [u8]) -> i32 = "ocpush_send"
 }
 
-@derive(Copy, std.Json)
-priv struct PushResult {
-    pub sent: bool = false,
-    pub native_sent: bool = false,
-    pub accepted: u64 = 0,
-    pub failed: u64 = 0,
-    pub expired: u64 = 0,
-    pub dropped: u64 = 0,
+// One finished message. `address` is the browser endpoint or phone token it
+// goes to. The relay names its tokens in the request instead.
+priv struct PushMessage {
+    priv frame: std.json.Value,
+    priv address: str = "",
+    priv phone: bool = false,
+    priv relay: Option<AndroidRequest> = .None,
 }
 
 priv fn push_get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
@@ -29,7 +28,7 @@ priv fn push_title(kind: str) -> str {
         "permission" => "Agent needs permission",
         "goal_complete" => "Goal complete",
         "goal_blocked" => "Goal blocked",
-        "goal_budget" => "Goal budget reached",
+        "goal_budget" => "Goal reached its token budget",
         "review" => "Review finished",
         "pull-request" => "Pull request update",
         "share-answer" => "A shared page was answered",
@@ -160,63 +159,143 @@ priv fn push_content(payload: std.json.Value, plan: PushPlan, phone: bool, seale
     out.finish()
 }
 
-priv fn push_channel(dir: i32, owner: std.json.Value, payload: std.json.Value, plan: PushPlan, phone: bool,
-    mut result: PushResult, current: (str,bool) -> bool) -> Set<str> needs { PushDisk, PushWire, std.sys.Clock } {
-    let records = push_get(owner,if phone { "tokensBySession" } else { "subscriptionsBySession" })
-    let seen = if phone { push_confirmed(records,push_get(owner,"accountBySession"),plan) } else { Set.new<str>() }
-    let dead = Set.new<str>()
-    if records is .Object { keys, .. } {
+// Everything one notice sends. The profile lock is held only for the keys that
+// sign it, never while a service answers.
+priv fn push_messages(config: Access, dir: i32, doc: std.json.Value, about: std.json.Value, content: std.json.Value,
+    current: (str,bool) -> bool) -> Vec<PushMessage> needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let owner = about.clone()
+    let payload = content.clone()
+    let out: Vec<PushMessage> = []
+    let plan = push_plan(owner)
+    let clearing = push_yes(owner,"background")
+    let seen = Set.new<str>()
+    let records = push_get(doc,"subscriptionsBySession")
+    if !clearing && records is .Object { keys, .. } {
+        let vapid = push_keys(config,doc)
+        let body = push_content(payload,plan,false,false)
         for i in 0..keys.len() {
-            let session = keys.get(i)
-            if plan.invalid.contains(session) { continue }
-            let rows = push_get(records,session)
+            if !current(keys.get(i),false) { continue }
+            let rows = push_get(records,keys.get(i))
             for j in 0..rows.len() {
                 let row = rows.at(j) ?? continue
-                let id = push_text(row,if phone { "deviceToken" } else { "endpoint" }).trim()
-                if id.is_empty() || (!phone && (push_get(row,"p256dh").as_str().is_none() || push_get(row,"auth").as_str().is_none())) { continue }
-                if !current(session,phone) || !seen.insert(id.clone()) { continue }
-                let mobile = push_mobile(push_text(row,"platform"))
-                let mode = if phone { relay_call(dir,"mode",.Null) } else { std.json.Value.Null }
-                let relay = phone && !push_yes(mode,"direct")
-                if phone && !relay && push_text(row,"platform") == "android" { continue }
-                if !phone && plan.require_quiet && ((mobile && plan.interactive) || (!mobile && plan.visible)) { continue }
-                let status = if relay {
-                    relay_send(dir,mode,row,owner,payload,plan) { => current(session,true) }
-                } else {
-                    let req = std.json.object()
-                    req.push("phone",.Bool(phone))
-                    req.push("target",row)
-                    req.push("config",push_get(owner,if phone { "apnsConfig" } else { "vapidKeys" }))
-                    req.push("deadlineAt",push_get(owner,"deadlineAt"))
-                    if phone && push_yes(owner,"background") {
-                        req.push("background",.Bool(true))
-                        req.push("body",push_clear_body(payload))
-                    } else {
-                        req.push("body",push_content(payload,plan,phone,phone && !push_text(row,"pushKey").is_empty()))
-                    }
-                    provide { std.mem.Arena } {
-                        let frame = std.ffi.CStr.from_str(req.finish().encode()) ?? continue
-                        if !current(session,phone) { continue }
-                        PushWire.post(frame)
-                    }
-                }
-                match status {
-                    1 => { result.sent = true
-                        if phone { result.native_sent = true }
-                        result.accepted += 1 },
-                    2 => { let _ = dead.insert(id)
-                        result.dropped += 1 },
-                    3 => { result.expired += 1 },
-                    4 => {},
-                    _ => { result.failed += 1 },
-                }
+                let id = push_text(row,"endpoint")
+                if push_get(row,"p256dh").as_str().is_none() || push_get(row,"auth").as_str().is_none() || !seen.insert(id.clone()) { continue }
+                let quiet = if push_mobile(push_text(row,"platform")) { plan.interactive } else { plan.visible }
+                if quiet && plan.require_quiet { continue }
+                let target = std.json.object()
+                for key in ["endpoint","p256dh","auth"] { target.push(key,push_get(row,key)) }
+                let frame = std.json.object()
+                frame.push("target",target.finish())
+                frame.push("config",vapid.clone())
+                frame.push("body",body.clone())
+                out.push(PushMessage { frame: frame.finish(), address: id })
             }
         }
     }
-    dead
+    if !clearing && plan.interactive { return out }
+    let phones = push_current(push_get(doc,"tokensBySession"),current)
+    if phones.len() == 0 { return out }
+    let mode = relay_call(dir,"mode",.Null)
+    let server = relay_server(dir)
+    if !clearing && !server.is_empty() {
+        payload = push_change(payload,"data",push_change(push_get(payload,"data"),"serverId",.Str(server.clone())))
+    }
+    owner = push_change(push_change(owner,"tokensBySession",phones.clone()),"relayEnvironment",push_get(mode,"env"))
+    if !push_yes(mode,"direct") {
+        let requests = provide { NativePushRelay(dir,server) } { android_requests(owner,payload,clearing,machine_time()) }
+        for request in requests {
+            let frame = std.json.object()
+            frame.push("path",.Str(request.path.clone()))
+            frame.push("body",request.body.clone())
+            out.push(PushMessage { frame: frame.finish(), phone: true, relay: .Some(request.clone()) })
+        }
+        return out
+    }
+    let saved = push_get(push_file(dir,"settings.json"),"apnsConfig")
+    let apple = std.json.object()
+    for key in ["keyId","teamId","bundleId","environment","p8"] { apple.push(key,.Str(push_text(saved,key))) }
+    let keys = apple.finish()
+    let skip = if clearing { Set.new<str>() } else { push_confirmed(phones,push_get(owner,"accountBySession"),plan) }
+    let clear = push_list(payload,"clear")
+    for row in push_devices(phones) {
+        let id = push_text(row,"deviceToken")
+        if !skip.insert(id.clone()) { continue }
+        let offset: u64 = 0
+        loop {
+            let end = std.num.min(offset+20,clear.len())
+            let frame = std.json.object()
+            frame.push("phone",.Bool(true))
+            frame.push("target",row)
+            frame.push("config",keys.clone())
+            frame.push("background",.Bool(clearing))
+            frame.push("body",if clearing { push_clear_body(clear.slice(offset,end),push_get(payload,"badge")) }
+                else { push_content(payload,plan,true,!push_text(row,"pushKey").is_empty()) })
+            out.push(PushMessage { frame: frame.finish(), address: id.clone(), phone: true })
+            if !clearing || end == clear.len() { break }
+            offset = end
+        }
+    }
+    out
 }
 
-// Return the pruned snapshots only to the serialized profile writer.
+priv fn push_current(records: std.json.Value, current: (str,bool) -> bool) -> std.json.Value {
+    let out = std.json.object()
+    if records is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if current(key,true) { out.push(key,push_phones(push_get(records,key))) }
+        }
+    }
+    out.finish()
+}
+
+priv fn push_devices(records: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if records is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let rows = push_get(records,keys.get(i))
+            for j in 0..rows.len() { out.push(rows.at(j) ?? continue) }
+        }
+    }
+    out
+}
+
+// Sends at once and forgets the addresses that no longer exist.
+priv fn push_send(config: Access, messages: Vec<PushMessage>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { PushDisk, PushWire } {
+    if messages.is_empty() { return }
+    let results = push_wire(messages)
+    let browsers = Set.new<str>()
+    let phones = Set.new<str>()
+    for i in 0..messages.len() {
+        let result = results.at(i) ?? continue
+        if messages[i].relay is .Some(request) { let _ = android_response(request,200,push_get(result,"reply"),mut phones) }
+        else if push_get(result,"code").as_u64() == .Some(2) {
+            if messages[i].phone { let _ = phones.insert(messages[i].address.clone()) } else { let _ = browsers.insert(messages[i].address.clone()) }
+        }
+    }
+    if browsers.len() == 0 && phones.len() == 0 { return }
+    let dir = push_profile_lock(config)
+    if dir < 0 { return }
+    defer PushDisk.unlock(dir)
+    let doc = push_load(dir)
+    let left = push_change(doc,"subscriptionsBySession",push_prune(push_get(doc,"subscriptionsBySession"),browsers,"endpoint"))
+    left = push_change(left,"tokensBySession",push_prune(push_get(doc,"tokensBySession"),phones,"deviceToken"))
+    let _ = push_put(dir,doc,left)
+}
+
+priv fn push_wire(messages: Vec<PushMessage>) -> std.json.Value needs { PushWire } {
+    let frames: Vec<std.json.Value> = []
+    for message in messages { frames.push(message.frame.clone()) }
+    let size = 65600 * (messages.len() + 1)
+    let bytes = std.bytes.Bytes.zeroed(size)
+    let count = provide { std.mem.Arena } {
+        let frame = std.ffi.CStr.from_str(queue_list(frames).encode()) ?? return .Null
+        PushWire.send(frame,mut bytes.slice_mut(0,size))
+    }
+    if count <= 0 { return .Null }
+    std.json.Value.parse_bytes(bytes.view_of()[0..count.to_u64()]) ?? .Null
+}
+
 priv fn push_prune(records: std.json.Value, dead: Set<str>, field: str) -> std.json.Value {
     if dead.len() == 0 { return records.clone() }
     let next = std.json.object()
@@ -233,28 +312,4 @@ priv fn push_prune(records: std.json.Value, dead: Set<str>, field: str) -> std.j
         }
     }
     next.finish()
-}
-
-priv struct PushBatch { priv result: PushResult, priv web: std.json.Value, priv phones: std.json.Value }
-
-priv fn push_fanout(config: Access, dir: i32, doc: std.json.Value, owner: std.json.Value, payload: std.json.Value) -> PushBatch
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, ocuisecret.Native, std.sys.Clock, ocpairing.Native, occapabilities.Idna } {
-    push_fanout_guarded(dir,owner,payload) { id,phone => push_authorized(config,doc,id,machine_time(),phone) }
-}
-
-priv fn push_fanout_guarded(dir: i32, owner: std.json.Value, payload: std.json.Value, current: (str,bool) -> bool) -> PushBatch
-    needs { PushDisk, PushWire, std.sys.Clock } {
-    let plan = push_plan(owner)
-    let result = PushResult {}
-    let dead_web = Set.new<str>()
-    let dead_phone = Set.new<str>()
-    if push_yes(owner,"currentClaim") {
-        dead_web = push_channel(dir,owner,payload,plan,false,mut result,current)
-        if !plan.interactive {
-            if !plan.delivered.is_empty() { result.sent = true }
-            dead_phone = push_channel(dir,owner,payload,plan,true,mut result,current)
-        }
-    }
-    PushBatch { result, web: push_prune(push_get(owner,"subscriptionsBySession"),dead_web,"endpoint"),
-        phones: push_prune(push_get(owner,"tokensBySession"),dead_phone,"deviceToken") }
 }

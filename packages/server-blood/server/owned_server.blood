@@ -233,7 +233,7 @@ priv layer OwnedRoutes(config: Access,
 priv layer OwnedWorker(config: Access,
     pages:std.sync.Shared<std.sync.Mutex<Pages>>, changed:std.sync.Shared<std.sync.Mutex<bool>>, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>): http.WorkerHandler
-    needs { Sherpa, KokoroPcm, VoiceProcs, std.sys.Process, FetchNative, ManagedZip, PushDisk, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { Sherpa, KokoroPcm, VoiceProcs, std.sys.Process, FetchNative, ManagedZip, PushDisk, PushWire, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.cancelled || !wait_live(line, meta) { return .Abort }
         if !owned_live(gate) || !gate.with_mutex({ mut g => host_enter(mut g) }) {

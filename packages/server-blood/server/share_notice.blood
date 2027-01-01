@@ -128,7 +128,7 @@ priv fn page_answer_notice(answers: Vec<PageAnswer>, settings: std.json.Value, d
         ("kind",.Str("share-answer")),("sessionId",.Str(session.clone())),("directory",.Str(directory.clone())),
         ("requireHidden",.Bool(away)),("showWhenFocused",.Bool(true)),("toastOnly",.Bool(toast)),
         ("desktopNotificationDelivered",.Bool(false)),("desktopStdoutActive",.Bool(false))])
-    let notice = PushNotice { title,body,tag,session:session.clone(),url:"/?session=$session" }
+    let notice = PushNotice { title,body,tag,session:session.clone(),url:"/?session=$session", stays: true }
     let job = PushJob { kind:"share-answer",event:"share-answer:${newest.message}",session:session.clone(),notice:.Some(notice) }
     .Some(("{\"type\":\"openchamber:notification\",\"properties\":${payload.encode()}}\n",job))
 }

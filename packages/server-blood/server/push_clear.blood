@@ -1,55 +1,93 @@
 namespace server
 
-// Ready and error alerts name their session in the tag. A plugin notice
-// keeps it in `session`, empty in rows saved before plugin push. Keep the last
-// accepted phone id across a replacement accepted only by a browser.
-@derive(std.Json)
+// A notice that may still be on a screen. Keep the last accepted phone id
+// across a replacement accepted only by a browser.
 priv struct PushTag {
     priv tag: str,
-    priv nid: u64,
-    priv phone: u64,
+    priv nid: u64 = 0,
+    priv phone: u64 = 0,
     // The request a question or permission notice asked about.
     priv cause: str = "",
     priv session: str = "",
+    // The answer behind it starts a turn itself, so the first start keeps it.
+    priv stays: bool = false,
 }
 
 priv const CLEARED_TAGS: u64 = 20
 priv const CLEARED_PLUGIN_TAGS: u64 = 10
 
-// `recent` holds every cleared tag in memory. On disk plugin tags sit in
-// `plugins`: an older server refuses a ledger with more than 20 in `recent`.
-@derive(std.Json)
 priv struct PushLedger {
     priv last: u64 = 0,
     priv open: Vec<PushTag> = [],
     priv recent: Vec<str> = [],
-    priv plugins: Vec<str> = [],
 }
 
-priv fn push_ledger(doc: std.json.Value) -> Option<PushLedger> {
-    let value = push_get(doc,"ledger")
-    if value.is_null() { return .Some(PushLedger {}) }
-    let ledger = std.json.decode<PushLedger>(value.encode()) ?? return .None
-    if ledger.last >= 9007199254740991 || ledger.open.len() > 500 || ledger.recent.len() > CLEARED_TAGS || ledger.plugins.len() > CLEARED_PLUGIN_TAGS { return .None }
-    for entry in ledger.plugins { ledger.recent.push(entry.clone()) }
-    ledger.plugins = []
-    .Some(ledger)
+priv fn push_number(value: std.json.Value) -> u64 { std.num.parse_u64(value.as_str() ?? "") ?? 0 }
+
+priv fn push_ledger(doc: std.json.Value) -> PushLedger {
+    let file = push_get(doc,"tags")
+    let ledger = PushLedger {}
+    let open = push_get(file,"open")
+    for i in 0..open.len() {
+        let pair = open.at(i) ?? continue
+        let tag = (pair.at(0) ?? .Null).as_str() ?? ""
+        let row = pair.at(1) ?? .Null
+        let session = push_text(row,"sessionId")
+        if tag.is_empty() || session.is_empty() { continue }
+        let nid = push_number(push_get(row,"nid"))
+        let phone = if !push_yes(row,"native") { 0 } else if push_text(row,"nativeNid").is_empty() { nid } else { push_number(push_get(row,"nativeNid")) }
+        ledger.last = std.num.max(ledger.last,std.num.max(nid,phone))
+        ledger.open.push(PushTag { tag, nid, phone, session, cause: push_text(row,"cause"), stays: push_yes(row,"skipTurnStart") })
+    }
+    let cleared = push_get(file,"cleared")
+    for i in 0..cleared.len() {
+        let entry = ((cleared.at(i) ?? continue).at(1) ?? .Null).as_str() ?? ""
+        if !entry.is_empty() { ledger.recent.push(entry) }
+    }
+    ledger
 }
 
-priv fn push_save_ledger(doc: std.json.Value, ledger: PushLedger) -> Option<std.json.Value> {
-    let saved = ledger.clone()
-    saved.recent = push_newest(ledger.recent,false,CLEARED_TAGS)
-    saved.plugins = push_newest(ledger.recent,true,CLEARED_PLUGIN_TAGS)
-    .Some(push_change(doc,"ledger",std.json.Value.parse(std.json.encode(saved)) ?? return .None))
+priv fn push_save_ledger(doc: std.json.Value, ledger: PushLedger) -> std.json.Value {
+    let open: Vec<std.json.Value> = []
+    for row in ledger.open {
+        let claim = std.json.object()
+        claim.push("sessionId",.Str(row.session.clone()))
+        claim.push("cause",if row.cause.is_empty() { std.json.Value.Null } else { .Str(row.cause.clone()) })
+        claim.push("native",.Bool(row.phone > 0))
+        claim.push("nid",if row.nid == 0 { std.json.Value.Null } else { .Str("${row.nid}") })
+        if row.phone > 0 && row.phone != row.nid { claim.push("nativeNid",.Str("${row.phone}")) }
+        if row.tag.starts_with("share-") { claim.push("skipTurnStart",.Bool(row.stays)) }
+        open.push(queue_list([.Str(row.tag.clone()),claim.finish()]))
+    }
+    let cleared: Vec<std.json.Value> = []
+    for entry in push_trim(ledger.recent) {
+        let at = entry.rfind("@") ?? entry.len()
+        cleared.push(queue_list([.Str(entry[0..at].clone()),.Str(entry.clone())]))
+    }
+    let file = std.json.object()
+    file.push("version",std.json.Value.from_u64(1))
+    file.push("open",queue_list(open))
+    file.push("cleared",queue_list(cleared))
+    push_change(doc,"tags",file.finish())
 }
 
 // Plugin notices have their own limit, so they never push out ready and error tags.
-priv fn push_newest(entries: Vec<str>, plugin: bool, limit: u64) -> Vec<str> {
+priv fn push_trim(entries: Vec<str>) -> Vec<str> {
+    let plugins: u64 = 0
+    let others: u64 = 0
     let kept: Vec<str> = []
-    for entry in entries {
-        if entry.starts_with("plugin-") == plugin { kept.push(entry.clone()) }
+    for i in 0..entries.len() {
+        let entry = entries[entries.len()-1-i].clone()
+        if entry.starts_with("plugin-") {
+            plugins += 1
+            if plugins <= CLEARED_PLUGIN_TAGS { kept.push(entry) }
+        } else {
+            others += 1
+            if others <= CLEARED_TAGS { kept.push(entry) }
+        }
     }
-    if kept.len() > limit { kept.slice(kept.len()-limit,kept.len()) } else { kept }
+    kept.reverse()
+    kept
 }
 
 priv fn push_cleared(mut ledger: PushLedger, tag: str, nid: u64) {
@@ -65,7 +103,7 @@ priv fn push_except(entries: Vec<str>, tag: str) -> Vec<str> {
     kept
 }
 
-priv fn push_record(mut ledger: PushLedger, tag: str, phone: bool, session: str = "", cause: str = "") {
+priv fn push_record(mut ledger: PushLedger, tag: str, phone: bool, session: str, cause: str = "", stays: bool = false) {
     let keep: Vec<PushTag> = []
     let prior: u64 = 0
     for row in ledger.open {
@@ -73,25 +111,85 @@ priv fn push_record(mut ledger: PushLedger, tag: str, phone: bool, session: str 
         else { keep.push(row.clone()) }
     }
     if phone { ledger.recent = push_except(ledger.recent,tag) }
-    keep.push(PushTag { tag: tag.clone(), nid: ledger.last, phone: if phone { ledger.last } else { prior }, cause: cause.clone(), session: session.clone() })
+    keep.push(PushTag { tag: tag.clone(), nid: ledger.last, phone: if phone { ledger.last } else { prior }, cause: cause.clone(), session: session.clone(), stays })
     if keep.len() > 500 { keep = keep.slice(1,keep.len()) }
     ledger.open = move keep
 }
 
-priv fn push_clear_payload(tags: Vec<str>, badge: u64) -> std.json.Value {
+// Removes notices from the phones. Browsers learn of it with their next push.
+priv fn push_clear(config: Access, wanted: Vec<PushTag>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, turn: bool = false)
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocpairing.Native, occapabilities.Idna } {
+    if wanted.is_empty() { return }
+    let invalid = push_invalid(config)
+    let dir = push_profile_lock(config)
+    if dir < 0 { return }
+    let messages = push_clear_open(config,dir,wanted,queue,turn) { id,_phone => !invalid.contains(id) }
+    PushDisk.unlock(dir)
+    push_send(config,messages,queue)
+}
+
+priv fn push_clear_open(config: Access, dir: i32, wanted: Vec<PushTag>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    turn: bool, current: (str,bool) -> bool) -> Vec<PushMessage> needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let doc = push_load(dir)
+    let ledger = push_ledger(doc)
+    let keep: Vec<PushTag> = []
+    let gone: Vec<PushTag> = []
+    let changed = false
+    for entry in ledger.open {
+        let row = entry.clone()
+        let hit = false
+        for pick in wanted {
+            // A pick without a tag means every notice of its session. A newer
+            // notice under the same tag stays.
+            let named = if pick.tag.is_empty() { row.session == pick.session } else { pick.tag == row.tag }
+            if named && (pick.nid == 0 || pick.nid == row.nid) &&
+                (pick.cause.is_empty() || row.cause.is_empty() || pick.cause == row.cause) { hit = true }
+        }
+        // A turn start leaves plugin notices. Viewing or writing clears them.
+        if hit && turn && row.tag.starts_with("plugin-") { hit = false }
+        if hit && turn && row.stays {
+            row.stays = false
+            hit = false
+            changed = true
+        }
+        if hit { gone.push(row.clone()) } else { keep.push(row.clone()) }
+    }
+    if gone.is_empty() && !changed { return [] }
+    let tags: Vec<str> = []
+    for row in gone {
+        push_cleared(mut ledger,row.tag,if row.nid > 0 { row.nid } else { row.phone })
+        let entry = "${row.tag}@${row.phone}"
+        if row.phone > 0 && notice_units(entry) <= 100 { tags.push(entry) }
+    }
+    ledger.open = move keep
+    let badge = queue.with_mutex { mut q =>
+        let left: Vec<str> = []
+        for tag in q.push_badges {
+            let cleared = false
+            for row in gone { if row.tag == tag { cleared = true } }
+            if !cleared { left.push(tag.clone()) }
+        }
+        q.push_badges = move left
+        q.push_badges.len()
+    }
+    let _ = push_put(dir,doc,push_save_ledger(doc,ledger))
+    if tags.is_empty() || queue.with_mutex({ mut q => q.stopped }) { return [] }
     let payload = std.json.object()
     payload.push("clear",std.json.Value.parse(std.json.encode(tags)) ?? .Null)
     payload.push("badge",std.json.Value.from_u64(badge))
-    payload.finish()
+    let owner = std.json.object()
+    owner.push("currentClaim",.Bool(true))
+    owner.push("background",.Bool(true))
+    push_messages(config,dir,doc,owner.finish(),payload.finish(),current)
 }
 
-priv fn push_clear_body(payload: std.json.Value) -> std.json.Value {
+priv fn push_clear_body(tags: Vec<str>, badge: std.json.Value) -> std.json.Value {
     let body = std.json.object()
     let aps = std.json.object()
     aps.push("content-available",std.json.Value.from_u64(1))
     body.push("aps",aps.finish())
-    body.push("clear",.Str(std.text.join(push_list(payload,"clear"),",")))
-    body.push("badge",push_get(payload,"badge"))
+    body.push("clear",.Str(std.text.join(tags,",")))
+    body.push("badge",badge)
     body.finish()
 }
 
@@ -100,67 +198,9 @@ priv fn push_clear_queue(mut q: QueueOwner, id: str, viewed: bool = false) -> bo
     if q.stopped { return false }
     local_share_read(mut q.agent.shared,id)
     notice_cleared(mut q,id)
+    q.push_badges.clear()
     if q.push_jobs.len() >= 128 { return false }
     q.push_jobs.push(PushJob { session: id.clone(), kind: "read", event: if viewed { "view" } else { "" } })
     true
 }
 
-priv fn push_clear(config: Access, job: PushJob, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> PushResult
-    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
-    let none = PushResult {}
-    let dir = push_lock(config)
-    if dir < 0 { return none }
-    defer PushDisk.unlock(dir)
-    let doc = push_load(dir,false) ?? return none
-    let ledger = push_ledger(doc) ?? return none
-    if job.kind == "turn" {
-        let claims = push_list(doc,"claims")
-        let key = std.enc.hex_32(std.crypto.sha256("${config.root}\0${job.event}"))
-        if claims.contains(key) { return none }
-        claims.push(key)
-        if claims.len() > 256 { claims = claims.slice(claims.len()-256,claims.len()) }
-        doc = push_change(doc,"claims",std.json.Value.parse(std.json.encode(claims)) ?? return none)
-    }
-    let tags: Vec<str> = []
-    let keep: Vec<PushTag> = []
-    let ready = "ready-${job.session}"
-    let error = "error-${job.session}"
-    for row in ledger.open {
-        // A turn start leaves plugin notices. Viewing or writing clears them.
-        let viewed = job.kind == "read" && !row.session.is_empty() && row.session == job.session
-        if row.tag != ready && row.tag != error && !viewed {
-            keep.push(row.clone())
-            continue
-        }
-        push_cleared(mut ledger,row.tag,row.nid)
-        let entry = "${row.tag}@${row.phone}"
-        if row.phone > 0 && entry.len() <= 100 { tags.push(entry) }
-    }
-    let badge = queue.with_mutex { mut q =>
-        let pending: Vec<str> = []
-        if job.kind == "turn" {
-            for tag in q.push_badges {
-                if tag != ready && tag != error { pending.push(tag.clone()) }
-            }
-        }
-        q.push_badges = move pending
-        q.push_badges.len()
-    }
-    if keep.len() == ledger.open.len() && job.kind != "turn" { return none }
-    ledger.open = move keep
-    let updated = push_save_ledger(doc,ledger) ?? return none
-    if !push_put(dir,updated) || tags.is_empty() || queue.with_mutex({ mut q => q.stopped }) { return none }
-    let phones = push_current(config,updated,machine_time(),true)
-    let owner = std.json.object()
-    owner.push("currentClaim",.Bool(true))
-    owner.push("background",.Bool(true))
-    owner.push("tokensBySession",phones)
-    owner.push("deadlineAt",std.json.Value.from_u64(machine_time()+5000))
-    let batch = push_fanout(config,dir,updated,owner.finish(),push_clear_payload(tags,badge))
-    if batch.result.dropped > 0 {
-        let pruned = push_cleanup(updated,.Null,phones,batch)
-        let wanted = push_wanted(pruned)
-        if push_put(dir,pruned) { queue.with_mutex { mut q => q.push_wanted = wanted } }
-    }
-    batch.result
-}

@@ -511,10 +511,10 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/openchamber/message-search/sessions", 71, read)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/message-search/status", 72, read)?
         b.add_with_plan(http.Method.Delete, "/api/openchamber/message-search/index", 73, read)?
-        let push_write = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+        let push_write = http.BodyPlan.Worker { max_bytes: .Some(52428800) }
         b.add(http.Method.Get, "/api/notifications/stream", 1760)?
         b.add_with_plan(http.Method.Post, "/api/notifications/emit", 1761, push_write)?
-        b.add_with_plan(http.Method.Post, "/api/notifications/auto-accept", 1762, write)?
+        b.add_with_plan(http.Method.Post, "/api/notifications/auto-accept", 1762, push_write)?
         b.add_with_plan(http.Method.Put, "/api/notifications/channels/{id}/account", 1763, push_write)?
         b.add_with_plan(http.Method.Delete, "/api/notifications/channels/{id}/account", 1764, push_write)?
         b.add_with_plan(http.Method.Get, "/api/push/vapid-public-key", 1540, read)?
@@ -709,12 +709,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             notices.push(r#"{"type":"openchamber:themes-changed","properties":{}}"#)
         }
         let watched = pages.with_mutex { mut p => p.desktop_notices.enabled || !p.browser_commands.beats.is_empty() || !p.notice_streams.is_empty() }
-        let online = events.with { mut feeds =>
-            for feed in mut feeds { if !feed.sockets.is_empty() { return true } }
-            false
-        }
         let (queued,scheduled,agent,visible) = queue.with_mutex { mut owner =>
-            owner.agent.watched = watched || online
             let focused = !merges.is_empty() && notice_visible(owner,machine_time())
             (queue_drain(mut owner, config),std.mem.take(mut owner.schedule_notices),std.mem.take(mut owner.agent.frames),focused)
         }
@@ -728,6 +723,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         for notice in notices { changes.push(notice.clone()) }
         for frame in pages.with_mutex({ mut p => std.mem.take(mut p.space_frames) }) { changes.push(frame.clone()) }
+        pages.with_mutex { mut p =>
+            for frame in activity_news(mut p) { changes.push(frame.clone()) }
+            if p.activity.cooling() { lively = true }
+            notice_share(mut p,changes)
+            notice_share(mut p,queued)
+        }
         // Global replay already gets these through queued.
         for frame in control_frames(queued) { notices.push(frame.clone()) }
         // A scheduled run can create or remove its worktree.
@@ -1112,7 +1113,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if meta.route_id == 3 && config.open_ui {
             return session.with { mut current => http.Outcome.Reply(issue_session(req, config, mut current)) }
         }
-        if meta.route_id == 1760 { return notice_open(meta,pages) }
+        if meta.route_id == 1760 { return notice_open(meta,req,config,pages) }
         if meta.route_id == 407 || meta.route_id == 650 {
             return browser_callbacks(meta,req,config,pages)
         }

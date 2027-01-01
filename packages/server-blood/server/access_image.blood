@@ -292,6 +292,12 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
     true
 }
 
+// Quota, usage, notices and session status answer a paired computer like any device.
+priv fn machine_open(id: u32) -> bool {
+    push_route(id) || (notice_route(id) && id != 1760) || (id >= 193 && id <= 195) || id == 1748 || (id >= 1294 && id <= 1299) || id == 1825 ||
+        id == 58 || id == 59 || id == 174
+}
+
 priv fn admission(req: http.Request, config: Access, session: BrowserSession, owned: bool = false) -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(fields) = request_headers(req) else { return .Reply(problem(400, "Invalid headers")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
@@ -436,6 +442,10 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     let valid = authorized(fields, config.token) || browser_authorized(fields, session, req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442)
+    if !valid && machine_open(req.route_id) && hub(req, config) is .Some(peer) {
+        peer.guard(path, [request_folder(req)]) ?? return .Reply(transit())
+        valid = true
+    }
     if config.checkout_pin.is_some() && !valid { return .Reply(problem(403,"Owner access required")) }
     if SETTINGS_SAVE && req.route_id == 851 {
         if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() ||
@@ -505,9 +515,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if !push_enabled(config) { return .Reply(problem(503,"Push unavailable")) }
         if !valid || (fields.get("cookie").is_some() && (!config.web_session || fields.get("authorization").is_some())) {
             return .Reply(problem(401,"Authentication required"))
-        }
-        if req.route_id < 1548 && req.method() != .Get && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return .Reply(problem(415,"Expected application/json"))
         }
         if !valid_profile(config) { return .Reply(problem(403,"Profile unavailable")) }
         return .Proceed

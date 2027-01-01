@@ -163,6 +163,10 @@ priv fn queue_calls(q: QueueOwner, now: u64) -> bool {
 
 priv fn notice_calls(q: QueueOwner, now: u64) -> bool {
     if !q.agent.turns.is_empty() { return true }
+    for event in q.agent.held {
+        if event.header == "workDone" { if now >= event.at + NOTICE_WORK_DELAY { return true } }
+        else if q.agent.verdicts.contains(event.session) || (now >= event.at + 300 && (!q.assist.jobs.contains(event.session) || now >= event.at + NOTICE_VERDICT_WAIT)) { return true }
+    }
     for tag in q.agent.asks.keys_view() {
         let ask = q.agent.asks.get_view(tag) ?? continue
         if now < ask.at || now - ask.at >= NOTICE_ASK_DELAY { return true }

@@ -54,7 +54,12 @@ priv fn assist_hints(settings: std.json.Value) -> bool {
 
 priv fn assist_wanted(settings: std.json.Value) -> bool {
     assist_enabled(settings, "sessionRecapEnabled") || assist_enabled(settings, "sessionSuggestionEnabled") ||
-        context_field(settings, "notifyOnWaitingOnYou") == .Bool(true) || assist_hints(settings)
+        assist_notices(settings) || assist_hints(settings)
+}
+
+// The user chose to hear only of work that looks done, or of an agent that waits.
+priv fn assist_notices(settings: std.json.Value) -> bool {
+    context_field(settings, "notifyOnWaitingOnYou") == .Bool(true) || context_field(settings, "notifyOnWorkDone") == .Bool(true)
 }
 
 // Reads the session again for every try, so another writer's edit is kept.

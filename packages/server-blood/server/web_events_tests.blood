@@ -225,7 +225,7 @@ test "windows read the statuses again once the server has them after a reconnect
 
 test "every window hears a retry and its end, a closed project's retry stays out" {
     if !(std.os.target() is .Linux) { return }
-    provide { tls.Unaudited, std.sys.Host, std.os.Libc } {
+    provide { tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
         move_bench() { bench =>
             let config = bench.config.clone()
             let core = http.ClientReactorCore.open(http.ClientReactorConfig.default())?
@@ -271,11 +271,12 @@ test "every window hears a retry and its end, a closed project's retry stays out
                 if peer.browser == 1 { owner = raw } else { assert !raw.contains("openchamber:session-status") }
             }
             let parts = owner.split("openchamber:session-status")
-            // Started and finished turns are already in OpenCode's own events.
-            assert parts.len() == 3 && !owner.contains("ses_shut")
-            assert parts[1].contains("\"sessionID\":\"ses_open\",\"status\":\"retry\"") && parts[1].contains("\"turnStartedAt\":5") &&
-                parts[1].contains("\"metadata\":{\"attempt\":2,\"message\":\"Overloaded\",\"next\":9000}")
-            assert parts[2].contains("\"sessionID\":\"ses_open\",\"status\":\"busy\"")
+            assert parts.len() == 5 && !owner.contains("ses_shut")
+            assert parts[1].contains("\"sessionID\":\"ses_open\",\"status\":\"busy\"") && parts[1].contains("\"turnStartedAt\":5")
+            assert parts[2].contains("\"sessionID\":\"ses_open\",\"status\":\"retry\"") && parts[2].contains("\"turnStartedAt\":5") &&
+                parts[2].contains("\"metadata\":{\"attempt\":2,\"message\":\"Overloaded\",\"next\":9000}")
+            assert parts[3].contains("\"sessionID\":\"ses_open\",\"status\":\"busy\"")
+            assert parts[4].contains("\"sessionID\":\"ses_open\",\"status\":\"idle\"")
         }?
     }
 }

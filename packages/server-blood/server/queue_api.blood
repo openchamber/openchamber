@@ -12,6 +12,7 @@ priv struct QueueOwner {
     priv push_jobs: Vec<PushJob> = []
     priv push_clients: Vec<std.json.Value> = []
     priv push_badges: Vec<str> = []
+    priv push_claims: Vec<str> = []
     priv agent: AgentNotices = AgentNotices {}
     priv assist: AssistState
     priv notices: Vec<std.json.Value> = []
