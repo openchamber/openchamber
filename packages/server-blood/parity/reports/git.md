@@ -133,3 +133,4 @@ The daily check plays requests one by one, in memory and without OpenCode or an 
 
 - A key written on the line of its section header (`[remote "origin"] url = …`) is written twice by libgit2 when an identity is set or cleared. Git itself never writes a file that way.
 - Messages about a damaged index, the worktree list of a folder that is itself a `.git` folder, `commit-files?hash=HEAD` in a bare repository and `primary-root` of a folder inside `.git` can differ.
+- Importing an SSH key with a passphrase needs OpenCode, which keeps the phrase. In the first second after a start, before OpenCode answers, both servers have nowhere to put it and ours answers 500. The app then says "Something went wrong with SSH keys. Try again." and the same import passes once OpenCode runs (run on 2027-01-01 with OpenCode 2.7.0). The server log names the reason.
