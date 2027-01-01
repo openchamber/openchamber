@@ -218,7 +218,9 @@ priv fn team(db: ocorchestrator.Db, s: Scope, io: Request -> Reply) -> Reply nee
             }
             pos += 1
         }
-        members.push(member(db,s,item,below,rows(field(v,"waits")),flag(v,"snapshot"))?)
+        // What a lead was told is in its own records. The copy a chat keeps counts only for other owners.
+        let seen_by = if flag(v,"lead") { put(item,"report",.Null) } else { item.clone() }
+        members.push(member(db,s,seen_by,below,rows(field(v,"waits")),flag(v,"snapshot"))?)
     }
     let totals = std.json.object()
     totals.push("members",number(members.len()))

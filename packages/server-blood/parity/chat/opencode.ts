@@ -19,6 +19,8 @@ export type Control =
   | { do: 'set'; path: string; body: Json }
   // What a script automation has come to. `null` deletes it.
   | { do: 'automation'; id: string; change: Json }
+  // An instruction entry a chat already has.
+  | { do: 'entry'; id: string; key: string; value: string }
   // Background work OpenCode lists. A shell nobody lists is gone.
   | { do: 'jobs'; jobs: { id: string; kind: string; sessionID: string; status?: string; command?: string; title?: string; childSessionID?: string }[] }
   | { do: 'stream'; open: boolean };
@@ -312,6 +314,7 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
       case 'answer': rules.push({ ...act, left: act.times ?? 1 }); return;
       case 'automation': if (act.change === null) automations.delete(act.id); else automations.set(act.id, { ...automations.get(act.id), ...act.change as Doc, id: act.id }); return;
       case 'set': fixed.set(act.path, act.body); return;
+      case 'entry': entries.set(act.id, (entries.get(act.id) ?? new Map<string, Json>()).set(act.key, act.value)); return;
       case 'jobs': jobs = act.jobs.map((job) => ({ status: 'running', time: { started: clock() }, ...job })); emit('experimental.job.updated', {}); return;
       case 'stream': streaming = act.open; if (!act.open) for (const reader of readers) { readers.delete(reader); try { reader.close(); } catch { /* gone */ } } return;
     }

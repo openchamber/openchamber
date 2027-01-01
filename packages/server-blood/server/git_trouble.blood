@@ -26,7 +26,7 @@ priv fn git_top(folder: str) -> str needs { std.sys.Fs, std.os.Libc } {
     let at = folder.clone()
     let dev = std.sys.stat_dev(std.os.lstat(at) ?? return "")
     while !at.is_empty() && at != "/" {
-        let marker = std.os.lstat("$at/.git") catch { _ => {
+        let marker = std.os.lstat("$at/.git") catch { std.os.Errno { .. } => {
             if git_admin(at) { return "" }
             at = std.path.parent(at) ?? "/"
             let next = std.os.lstat(at) ?? return ""
@@ -50,7 +50,7 @@ priv fn git_treeless(folder: str) -> bool needs { std.sys.Fs, std.os.Libc, ocrep
 // What Git says about a folder outside any repository. Empty inside one.
 priv fn git_folder_fault(target: str) -> str needs { std.sys.Fs, std.os.Libc } {
     let real = resolved_path(target)
-    let first = std.os.lstat(if real.is_empty() { target.clone() } else { real.clone() }) catch { _ => return "fatal: cannot change to '$target': No such file or directory\n" }
+    let first = std.os.lstat(if real.is_empty() { target.clone() } else { real.clone() }) catch { std.os.Errno { .. } => return "fatal: cannot change to '$target': No such file or directory\n" }
     if std.sys.stat_meta(first).kind != .Dir { return "fatal: cannot change to '$target': Not a directory\n" }
     let at = real
     while true {

@@ -367,7 +367,7 @@ priv fn net_inspect_one(turn: NetTurn, dir: str, parent: str, remote: str, prefi
     for i in 0..links.len() {
         let link = links[i]
         let path = net_scoped(link.path, prefix)
-        let (_, owns) = net_module_place(dir, link.path) catch { _ => continue }
+        let (_, owns) = net_module_place(dir, link.path) catch { NetStop { .. } => continue }
         if !owns {
             if !urls[i].is_empty() { scan.needs.push(net_need("submodule", path, urls[i])) }
         } else {

@@ -189,7 +189,7 @@ priv fn squad_remote_attend(host:SquadHost,db:std.sync.Mutex<Vec<ocorchestrator.
             let tokens = team_tokens(queue_value(usage,"tokens"))
             let spend = squad_fields([("missing",.Bool(tokens.is_null())),("tokens",tokens),("cost",queue_value(usage,"cost"))])
             let extra = squad_fields([("spend",spend)])
-            if !queue_flag(a,"reportRequired") || queue_flag(ticket,"coordinator") {
+            if !queue_value(a,"report").is_object() {
                 extra = push_change(extra,"answer",.Str(ocsquad.legacy_answer(turn,field_text(ticket,"afterIdleId"))))
             }
             if queue_value(a,"report").is_object() && !queue_flag(ticket,"stopping") {

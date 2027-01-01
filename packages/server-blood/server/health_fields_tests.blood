@@ -158,7 +158,7 @@ test "public health hides launch details and summarizes the startup error" {
         let root = std.sys.Fs.resolve(folder.path())?
         let bundled = "/app/libexec/opencode-server/serve.mjs"
         let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 5000, managed: true,
-            opencode_binary: bundled.clone(), desktop_notify: true, runtime: "web",
+            opencode_binary: bundled, desktop_notify: true, runtime: "web",
             server_id: "server-public-health", policy: .Some(occapabilities.PolicyEnv.capture()) }
         let pages = std.sync.Shared.new_mutex(pages_new())
         defer pages.release_mutex()

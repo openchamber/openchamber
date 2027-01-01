@@ -12,7 +12,7 @@ priv fn batch_delivery() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native 
         let entries: Vec<ocwatch.Assignment> = [ocwatch.Assignment { key:"#1",choice:json(r#"{"note":"Read first"}"#) },ocwatch.Assignment { key:"#2",choice:obj() }]
         assert(ocwatch.started(db,ctx.owner,"squad_release",entries,"start")? == "")
         batch_wakes(db,mut p,1)?
-        assert(get(p,"outbox").len() == 1 && text(get(p,"outbox").at(0) ?? .Null,"kind") == "question")
+        assert(get(p,"outbox").len() == 2)
     }
     let db = ocorchestrator.open(dir)?
     defer db.close()
@@ -90,7 +90,7 @@ priv fn lead_assignment() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native
     assert(apply(db,scheduler,"end",claim)?.body == .Bool(true))
     let messages = ocwatch.deliveries(db,ctx,"")?
     assert(messages.len() == 1 && text(messages[0],"text").contains("Squad squad_release#1: Audit\nmet: Audit complete"))
-    assert(get(apply(db,scheduler,"reconnect",obj())?.body,"notes").len() == 0)
+    assert(get(apply(db,scheduler,"reconnect",obj())?.body,"notes").len() == 1)
     assert(ocwatch.enabled_wakes(db,owner.session)?.is_empty())
     assert(apply(db,owner,"squad.stop",input)?.status == 200)
     let foreign = owner.clone()
@@ -109,4 +109,16 @@ test "a fenced coordinator finishes one Lead request after idle without waking t
         let result: Option<()> = try lead_assignment()
         assert(result.is_some())
     }
+}
+
+test "a finished squad leaves one note with the ending of every task" {
+    let p = json(r#"{"poolId":"pool_release","owner":"ses_owner","state":"stopping","batchWakes":true,"outbox":[],"tasks":[
+        {"key":"a","state":"done","outcome":"pass","accepted":false,"summary":"Works","history":[{"context":"Context: 1/2k"}]},
+        {"key":"b","state":"done","outcome":"fail"},{"key":"c","state":"cancelled","closed":"No need"}]}"#)
+    finish(mut p,Scope { enabled:true,lead:true,session:"ses_owner",scheduler:false,directory:"/p",pid:1,now:100,nonce:"n",receipt:"",fence:.None,machine:.None,temp:"/p" })
+    let notes = items(p,"outbox")
+    assert(text(p,"state") == "stopped" && notes.len() == 1 && text(notes[0],"kind") == "result")
+    let said = text(notes[0],"text")
+    assert(said.starts_with("Squad squad_release stopped. Read full reports"))
+    assert(said.ends_with("Task keys: a, b, c\na (pass, unaccepted): Works\nContext: 1/2k\nb (completed, negative verdict): done\nc (cancelled, closed by the owner): cancelled"))
 }

@@ -356,6 +356,7 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
             parent_archived: parent.archived, parent_busy: active.get_view(entry.parent).is_some(),
             report: child.report.clone(), title: child.title.clone(), message: "msg_${std.enc.hex_str(random)}" }
         let found = oclead.read_turn(mut live, rows, true, entry.saved_turn)
+        if found && entry.follow && boundary == entry.cursor && !entry.held && entry.saved_turn.is_empty() { live.late_report(rows) }
         live.reply = live.answer.clone()
         if found && entry.follow && boundary == entry.cursor && (entry.held || !entry.saved_turn.is_empty()) {
             live.fold(rows,entry.saved_turn)

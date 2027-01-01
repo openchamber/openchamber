@@ -15,7 +15,7 @@ pub fn report(db: ocorchestrator.Db, watch: ocorchestrator.Db, ctx: ocwatch.Cont
     record.push("at",number(ctx.now))
     record.push("source",.Str("session"))
     record.push("state",if text(meta,"status") == "" { field(meta,"state") } else { field(meta,"status") })
-    for key in ["title","assignment","wait"] { if has(meta,key) { record.push(key,field(meta,key)) } }
+    for key in ["title","assignment","lastReply","wait"] { if has(meta,key) { record.push(key,field(meta,key)) } }
     let origin = field(meta,"origin")
     if has(origin,"id") { record.push("machineId",field(origin,"id")) }
     if has(origin,"name") { record.push("machine",field(origin,"name")) }

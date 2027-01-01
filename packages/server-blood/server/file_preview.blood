@@ -172,7 +172,7 @@ priv fn file_preview_read(req: http.Request, meta: http.RequestMeta, config: Acc
         defer std.os.close_quiet(move fd)
         let bytes = ocfiles.read_descriptor(fd, PREVIEW_BYTES) catch {
             std.os.Errno { .. } => return .Reply(problem(500, failed)),
-            _ => return .Reply(problem(500, failed)),
+            ocfiles.Error.InvalidPath | ocfiles.Error.OutsideRoot | ocfiles.Error.Missing | ocfiles.Error.NotDirectory | ocfiles.Error.NotFile | ocfiles.Error.Permission | ocfiles.Error.LinkLoop | ocfiles.Error.NameTooLong | ocfiles.Error.TooLarge | ocfiles.Error.Io => return .Reply(problem(500, failed)),
         }
         return .Reply(http.Response { status: 200, content_type: content_type(kind), headers: preview_headers(), body: .Bytes(file_preview_page(bytes)) })
     }

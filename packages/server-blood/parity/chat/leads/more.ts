@@ -1,6 +1,6 @@
 // What happens to a lead by itself: compaction at work, files changed by hand,
 // another project, and background work of its agents.
-import { A, AT, B, BRIEF, L, callback, chat, end, lead, report, scene, sent, start, tool, user, worker } from './kit.ts';
+import { A, AT, B, BRIEF, L, callback, chat, end, lead, member, report, scene, sent, start, tool, user, worker } from './kit.ts';
 import type { Json } from '../../model.ts';
 import type { Step } from '../play.ts';
 
@@ -20,12 +20,15 @@ export const scenes = [
   scene('grows-large-at-end', [start(L), { opencode: { do: 'end', id: L, text: 'First', input: 170_000 } }, pause(2500), start(L), { opencode: { do: 'end', id: L, text: 'Second', input: 170_000 } }, pause(2500)], { files }),
   scene('grows-large-refused', [{ opencode: { do: 'answer', match: 'POST /api/session/[^/]+/compact', status: 500 } }, start(L), step(L, 170_000), pause(2500), step(L, 170_000), pause(2000), end(L, 'Done'), pause(1000)], { files }),
   scene('grows-large-off', [start(L), step(L, 170_000), pause(2500)], { files, settings: { leadsAutoCompact: false } }),
+  // A lead that already has its instructions hears a new brief, and its agents new team rules.
+  scene('brief-told', [pause(500), { opencode: { do: 'entry', id: L, key: 'openchamber.lead', value: 'You lead' } }, { file: `leads/${L}.md`, text: '# Goal\n\nShip the lexer first.\n' }, pause(2500),
+    { file: `leads/${L}.md`, text: '' }, pause(2500), callback('lead-compaction', { sessionID: L })], { files }),
   scene('brief-by-hand', [pause(500), { file: `leads/${L}.md`, text: '# Goal\n\nShip the lexer first.\n' }, pause(1500), tool(L, 'lead.brief'), { file: `leads/${L}.team.md`, text: 'Write tests first.\n' }, pause(1500),
     create(), pause(1000), { file: `leads/${L}.team.md`, text: 'Write tests first. Ask about names.\n' }, pause(1500), { put: `data/leads/${L}.md`, text: null }, pause(1500), tool(L, 'lead.brief'), overview], { files }),
   scene('other-project', [tool(L, 'lead.board'), create(), report(N, 'done'), end(N, 'Written'), sent(`/api/session/${L}/`), tool(L, 'lead.board'), tool(L, 'lead.digest', { suggestions: ['Write docs'] }), overview,
     user('lead.answer', { sessionId: L, messageId: 'msg_scene0010', reply: { suggestions: ['Write docs'], text: 'Yes' } }), pause(1000), overview, user('lead.answer', { sessionId: L, confirm: true, messageId: 'msg_scene0010' })],
   { chats: [lead({}, { directory: '/p/other' })], files }),
-  scene('job-at-work', [start(A), { pass: 20 }, job('sh_scene1', A, 'running'), end(A, 'Started the build'), pause(1500), overview, { pass: 30 }, overview, tool(L, 'lead.board'), job('sh_scene1', A, 'completed'), pause(1500), { pass: 30 }, overview],
+  scene('job-at-work', [start(A), { pass: 20 }, { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: A, command: 'make' }] } }, job('sh_scene1', A, 'running'), end(A, 'Started the build'), pause(1500), overview, { pass: 30 }, overview, tool(L, 'lead.board'), { opencode: { do: 'jobs', jobs: [] } }, job('sh_scene1', A, 'completed'), pause(1500), { pass: 30 }, overview],
     { chats: [lead(), worker()], files, clock: true }),
   scene('held-by-work', [create(), { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: N, command: 'make' }] } }, end(N, 'Building'), pause(4000), tool(L, 'lead.board', { item: N }),
     { opencode: { do: 'jobs', jobs: [] } }, start(N), report(N, 'done'), end(N, 'Built'), sent(`/api/session/${L}/`), tool(L, 'lead.board')], { files }),
@@ -34,4 +37,25 @@ export const scenes = [
   scene('elsewhere', [user('lead.overview', { sessionId: L, target: 'node_missing' }), tool(L, 'lead.overview', { sessionId: L, target: 'node_missing' }), { path: '/api/openchamber/node/agent-action' }, { path: '/api/openchamber/node/agent-action', as: 'hub' },
     { method: 'PUT', path: '/api/openchamber/node/agent-action', as: 'hub', body: {} }, { method: 'POST', path: '/api/openchamber/node/agent-action', as: 'hub', body: {} }, { method: 'POST', path: '/api/openchamber/node/agent-action', as: 'device', body: {} },
     { method: 'POST', path: '/api/openchamber/node/agent-action', as: 'hub', body: { action: 'lead.overview', input: { sessionId: L } } }, callback('lead-review', {})], { files }),
+  // A squad of a lead whose project is not the one the server opened.
+  scene('squad-elsewhere', [tool(L, 'squad.create', { title: 'Parser squad', approvedModels: ['stub/alpha'], squad: { goal: 'Ship the parser', roles: [{ name: 'execute', model: 'stub/alpha' }], tasks: [{ key: 'a', title: 'Task a', outcome: 'It reads files', authority: 'You choose the library', role: 'execute' }] } }, { keep: { squad: 'data.squadId' } }),
+    pause(1500), tool(L, 'squad.list'), member(N, 'report.send', { state: 'done', summary: 'Parsed', outcome: 'pass', evidence: ['It parses'] }), end(N, 'Parsed'), pause(3000), tool(L, 'squad.result', { squadId: '{{squad}}' }), tool(L, 'lead.board')],
+  { chats: [lead({}, { directory: '/p/other' })], files, settings: { approvedModels: ['stub/alpha'] } }),
+  // An agent waits on what it started: refused without anything running, bound to a job, and told when the job is gone.
+  scene('waits-on-job', [create(), report(N, 'waiting', { waitingFor: 'the build' }), { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: N, command: 'make' }, { id: 'sh_scene2', kind: 'shell', sessionID: N, command: 'make docs' }] } },
+    report(N, 'waiting', { waitingFor: 'the build', waitingOn: ['sh_other'] }), report(N, 'waiting', { waitingFor: 'the build', waitingOn: ['sh_scene1'] }), end(N, 'Waiting'), pause(3000), tool(L, 'lead.board'), tool(L, 'lead.board', { item: N }),
+    { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene2', kind: 'shell', sessionID: N, command: 'make docs' }] } }, pause(4000), tool(L, 'lead.board'), tool(L, 'lead.board', { item: N })], { files }),
+  // Work handed over by a chat that leads nobody: results come to it one by one.
+  scene('no-lead', [tool(L, 'session.create', { title: 'Parser', prompt: 'Write the parser', outcome: 'A parser with tests', authority: 'You choose the library', ownWork: true, returnResult: true }), tool(L, 'session.create', { title: 'Docs', prompt: 'Write docs', returnResult: true }),
+    tool(L, 'session.list', { mine: true }), report(N, 'done'), end(N, 'Parsed'), sent(`/api/session/${L}/`), end('ses_stub00000002', 'Docs are in'), pause(4000), tool(L, 'session.list', { mine: true }), tool(L, 'lead.board')],
+  { chats: [chat(L, { title: 'Plain' })] }),
+  // The same chat asks again before the first answer came, and takes the second one.
+  scene('asked-twice', [create(), tool(L, 'session.send', { sessionId: N, prompt: 'Use the new grammar', returnResult: true }), pause(500), end(N, 'First answer'), pause(3000), start(N), report(N, 'done'), end(N, 'Second answer'), sent(`/api/session/${L}/`), pause(1500), tool(L, 'lead.board')], { files }),
+  // The user keeps the agents of a paired computer away: only the user of that computer may still look.
+  scene('agents-off', [{ path: '/api/openchamber/node/agent-action', as: 'hub' }, { path: '/api/client-auth/clients', keep: { hub: 'clients.0.id' } }, { method: 'PATCH', path: '/api/client-auth/clients/{{hub}}', body: { agentsOff: true } },
+    { path: '/api/openchamber/node/agent-action', as: 'hub' }, { method: 'PUT', path: '/api/openchamber/node/agent-action', as: 'hub', body: {} }, { method: 'POST', path: '/api/openchamber/node/agent-action', as: 'hub', body: { action: 'session.list', input: {} } },
+    { path: '/api/openchamber/control', as: 'hub' }, { method: 'POST', path: '/api/openchamber/control/', as: 'hub', body: { action: 'lead.overview', input: { sessionId: L } } }, { method: 'POST', path: '/api/openchamber/control', as: 'hub', body: { action: 'lead.overview', input: { sessionId: L } } },
+    { method: 'POST', path: '/api/openchamber/control', as: 'hub', body: { action: 'lead.handover', input: { sessionId: A, leadId: L } } }, { method: 'POST', path: '/api/openchamber/control', as: 'hub', body: { action: 'session.list', input: {} } }], { files }),
+  // The user hands the lead over while an agent is silent.
+  scene('handover-silent', [create(), tool(L, 'session.create', { title: 'Next lead', prompt: 'Lead on' }), end(N, 'Thinking'), pause(1000), user('lead.handover', { sessionId: 'ses_stub00000002', leadId: L }), pause(4500), tool('ses_stub00000002', 'lead.board'), tool(L, 'lead.board')], { files }),
 ];

@@ -159,7 +159,7 @@ priv fn git_net_audit_transport(snapshot: std.json.Value, target: std.json.Value
             let entry = std.json.object()
             entry.push("kind", .Str(kind))
             entry.push("endpointFingerprint", .Str(fingerprint))
-            entry.push("transport", part.clone())
+            entry.push("transport", part)
             entries.push(entry.finish())
         }
         if entries.len() == 0 { return .Null }
