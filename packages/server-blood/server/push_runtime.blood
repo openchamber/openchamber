@@ -425,15 +425,15 @@ priv fn push_restore(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
     queue.with_mutex { mut q => q.push_wanted = wanted }
 }
 
-priv fn push_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
-    needs { AccountOffers, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native, ocrepo.Native, std.tasks.Tasks } {
+priv fn push_loop(config: Access, hub: SpaceHub, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Stdio, std.sys.Process, SpaceIO, AccountOffers, PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native, ocrepo.Native, std.tasks.Tasks } {
     if !push_enabled(config) { return }
     push_restore(config,queue)
     let line = push_line(queue)
     defer push_line_release(move line)
     scope {
         // Its own task: a slow push service must not delay the open windows.
-        let notices = fork { notice_loop(config,queue,bells) }
+        let notices = fork { notice_loop(config,hub,queue,bells) }
         let senders = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
         for _ in 0..PUSH_SENDERS { senders.push_linear(fork { push_sender(config,line) { gate => push_marked(queue,gate) } }) }
         let checked = machine_time()

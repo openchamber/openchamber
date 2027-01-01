@@ -49,6 +49,7 @@ priv struct NodePage {
     records: Vec<Vec<std.json.Value>>,
     limit: u64,
     machine: bool,
+    spaces: Vec<SpacePage> = [],
 }
 
 priv fn node_index_forget(mut p: Pages, known: Set<str>) needs { std.sys.Clock } {

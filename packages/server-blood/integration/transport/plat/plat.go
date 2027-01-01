@@ -131,7 +131,9 @@ func RelayOwner(f *os.File, info os.FileInfo, identity bool) bool {
 	return st.Nlink == 1 && st.Uid == uint32(os.Geteuid()) && (!identity || info.Mode().Perm() == 0600)
 }
 
-func Bridge(cmd *Cmd) (net.Conn, error) {
+// Bridge starts cmd and joins its input and output into one stream. `ended`
+// hears how it ended, before the stream says so.
+func Bridge(cmd *Cmd, ended func(error)) (net.Conn, error) {
 	pair, err := Pair()
 	if err != nil {
 		return nil, err
@@ -149,7 +151,7 @@ func Bridge(cmd *Cmd) (net.Conn, error) {
 		conn.Close()
 		return nil, err
 	}
-	go cmd.Wait()
+	go func() { ended(cmd.Wait()) }()
 	return conn, nil
 }
 

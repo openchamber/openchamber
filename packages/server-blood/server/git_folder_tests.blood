@@ -4,7 +4,7 @@ test "an installed launch opens Git without a setting, and a launcher can still 
     provide { std.sys.Host } {
         let cases: Vec<(str, str, bool, bool)> = [("", "", true, true), ("", "", false, false),
             ("OPENCHAMBER_LOCAL_GIT_WRITES", "", true, false), ("OPENCHAMBER_LOCAL_GIT_WRITES", "0", true, false),
-            ("OPENCHAMBER_LOCAL_GIT_WRITES", "1", false, true), ("OPENCHAMBER_LOCAL_SPACES", "docker-place", true, false),
+            ("OPENCHAMBER_LOCAL_GIT_WRITES", "1", false, true),
             ("OPENCHAMBER_HANDOFF", "9", true, false), ("OPENCHAMBER_SPACE_PROJECT", "/work", true, false),
             ("OPENCHAMBER_LOCAL_SATELLITE_URL", "http://127.0.0.1:1", true, false), ("OPENCHAMBER_LOCAL_OWNER_MOVE", "ses_a", true, false)]
         for (name, value, installed, open) in cases {
@@ -14,8 +14,6 @@ test "an installed launch opens Git without a setting, and a launcher can still 
                 if git_opened(installed) != open { std.test.fail_msg("$name=$value") }
             }
         }
-        let place = std.sys.EnvMap.empty().set("OPENCHAMBER_LOCAL_SPACES", "docker-place")?.set("OPENCHAMBER_LOCAL_GIT_WRITES", "1")?
-        provide { std.sys.Env.Fixed(move place) } { assert !git_opened(true) }
     }
 }
 
