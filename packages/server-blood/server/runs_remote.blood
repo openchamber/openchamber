@@ -5,6 +5,7 @@ namespace server
 
 priv const REMOTE_RETRY: u64 = 10000
 priv const REMOTE_POLL: u64 = 3000
+priv const REMOTE_REARM: u64 = 60000
 
 priv layer RunGate(): DispatchGate { fn current() -> bool { true } }
 
@@ -81,30 +82,45 @@ priv fn run_folder(a: ocrun.Agent) -> (str, str) {
     (node.clone(), node_local_path(node, octasks.text(a.node ?? .Null, "directory")) ?? "")
 }
 
-// A machine with an older server leaves the answer in its outbox instead.
-priv fn runs_outbox(config: Access, folder: str, node: str, run: str, key: str, turn: str) -> Option<std.json.Value>
+// The machine leaves the end of a turn in its outbox. The run keeps it before the
+// machine may forget it.
+priv fn runs_outbox(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, run: ocrun.Run, a: ocrun.Agent, node: str, turn: str)
     needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna, DesktopChannel, PushDisk, std.sys.Clock } {
-    let scope = service_scope(config, folder)
+    let scope = service_scope(config, run.directory)
     provide { RunGate() } {
-        let book = machine_book(scope)?
-        let peer = workflow_peer(scope, book, node)?
+        let book = machine_book(scope) ?? return
+        let peer = workflow_peer(scope, book, node) ?? return
         let after = ""
         for _ in 0..20 {
-            let page = workflow_send(scope, book, peer, if after.is_empty() { OUTBOX_PATH.clone() } else { "$OUTBOX_PATH?after=$after" }, .None)?
-            if page.status != 200 { return .None }
+            let page = workflow_send(scope, book, peer, if after.is_empty() { OUTBOX_PATH.clone() } else { "$OUTBOX_PATH?after=$after" }, .None) ?? return
+            if page.status != 200 { return }
             for entry in octasks.rows(queue_value(page.data, "entries")) {
                 let to = queue_value(entry, "recipient")
-                if field_text(to, "kind") != "workflow-agent" || field_text(to, "runId") != run || field_text(to, "agentKey") != key { continue }
+                if field_text(to, "kind") != "workflow-agent" || field_text(to, "runId") != run.id || field_text(to, "agentKey") != a.key { continue }
                 let told = queue_value(queue_value(entry, "metadata"), "outcome")
+                let found = field_text(told, "turn") == turn
+                if found {
+                    let outcome = octasks.fields([("state", queue_value(queue_value(entry, "metadata"), "state")), ("text", queue_value(entry, "text")), ("errorMessage", queue_value(told, "errorMessage"))])
+                    for name in ["answer", "idleId", "context", "leftRunning"] { if told.get_view(name).is_some() { octasks.set(mut outcome, name, queue_value(told, name)) } }
+                    let delivered = octasks.fields([("turn", .Str(turn.clone())), ("outcome", outcome)])
+                    octasks.set_null(mut delivered, "usage", queue_value(told, "usage"))
+                    let _ = runs_agent(queue, run.id, a.key, { one => let next = one.clone(); next.delivered = .Some(delivered.clone()); next })
+                    if (try runs_save(config, queue, run.id)) is .Err(_) { return }
+                }
                 let _ = workflow_send(scope, book, peer, "$OUTBOX_PATH/ack", .Some("{\"ids\":[${std.json.encode(field_text(entry, "id"))}]}"))
-                if field_text(told, "turn") == turn { return .Some(entry.clone()) }
+                if found { return }
             }
             let next = field_text(page.data, "next")
-            if next.is_empty() || next == after { return .None }
+            if next.is_empty() || next == after { return }
             after = next
         }
-        .None
     }
+}
+
+// The end of this turn, when the run has it already.
+priv fn runs_delivered(a: ocrun.Agent, turn: str) -> Option<std.json.Value> {
+    let .Some(kept) = a.delivered else { return .None }
+    if octasks.text(kept, "turn") == turn { .Some(octasks.get(kept, "outcome")) } else { .None }
 }
 
 priv fn runs_remote_wait(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, key: str, ms: u64) needs { std.sys.Clock } {
@@ -167,6 +183,7 @@ priv fn runs_remote(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
                     let i = q.flows.at(id) ?? return
                     if q.flows.open[i].job(w.key) is .Some(n) {
                         q.flows.open[i].work[n].next_text = ""
+                        q.flows.open[i].work[n].rearm = task_clock() + REMOTE_REARM
                         if start && !q.flows.open[i].work[n].counted { q.flows.open[i].work[n].counted = true; q.flows.open[i].run.counted = .Some((q.flows.open[i].run.counted ?? 0) + 1) }
                     }
                 }
@@ -186,29 +203,30 @@ priv fn runs_remote(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
         return
     }
     let after = a.after ?? .Null
-    let input = run_address(run, a, folder, run_request(run, a.key, turn), w.options.schema)
-    octasks.set(mut input, "sessionId", .Str(a.session.clone()))
-    octasks.set_null(mut input, "afterIdleId", after.clone())
-    let end = ocrun.Outcome { state: "completed" }
-    let given: Option<std.json.Value> = .None
-    match runs_machine_ask(config, run.directory, node, "attach", input) {
-        .Said(said) => {
-            let result = queue_value(said, "result")
-            if result.is_object() {
-                let wrong = field_text(result, "errorMessage")
-                if !wrong.is_empty() { end = ocrun.Outcome { state: "error", error: wrong } }
-                else if ocrun.outcome(octasks.rows(queue_value(result, "records")), after) is .Some(own) { end = own }
-                else { runs_remote_wait(queue, id, w.key, REMOTE_POLL); return }
-            } else {
-                let turn_key = "${a.session}:${after.as_str() ?? ""}"
-                let .Some(entry) = runs_outbox(config, run.directory, node, id, a.key, turn_key) else { runs_remote_wait(queue, id, w.key, REMOTE_POLL); return }
-                let told = queue_value(queue_value(entry, "metadata"), "outcome")
-                end = ocrun.Outcome { state: field_text(queue_value(entry, "metadata"), "state"), text: field_text(entry, "text"), error: field_text(told, "errorMessage") }
-                if queue_value(told, "answer").is_object() { given = .Some(queue_value(queue_value(told, "answer"), "value")) }
-            }
-        },
-        _ => { runs_remote_wait(queue, id, w.key, REMOTE_RETRY); return },
+    let turn_key = "${a.session}:${after.as_str() ?? ""}"
+    let kept = runs_delivered(a, turn_key)
+    if kept.is_none() {
+        // The machine is reminded now and then, in case it restarted.
+        let clock = task_clock()
+        let remind = queue.with_mutex { mut q =>
+            let i = q.flows.at(id) ?? return false
+            let n = q.flows.open[i].job(w.key) ?? return false
+            if q.flows.open[i].work[n].rearm > clock { return false }
+            q.flows.open[i].work[n].rearm = clock + REMOTE_REARM
+            true
+        }
+        if remind {
+            let input = run_address(run, a, folder, run_request(run, a.key, turn), w.options.schema)
+            octasks.set(mut input, "sessionId", .Str(a.session.clone()))
+            octasks.set_null(mut input, "afterIdleId", after.clone())
+            let _ = runs_machine_ask(config, run.directory, node, "attach", input)
+        }
+        runs_outbox(config, queue, run, a, node, turn_key)
+        kept = queue.with_mutex { mut q => let i = q.flows.at(id) ?? return .None; if q.flows.open[i].run.find(w.key) is .Some(now) { runs_delivered(now, turn_key) } else { .None } }
     }
+    let .Some(told) = kept else { runs_remote_wait(queue, id, w.key, REMOTE_POLL); return }
+    let end = ocrun.Outcome { state: octasks.text(told, "state"), text: field_text(told, "text"), error: field_text(told, "errorMessage") }
+    let given: Option<std.json.Value> = if octasks.get(told, "answer").is_object() { .Some(octasks.get(octasks.get(told, "answer"), "value")) } else { .None }
     if !runs_going(queue, id) { return }
     let tried = w.clone()
     tried.attempt = turn

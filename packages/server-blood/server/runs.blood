@@ -45,6 +45,8 @@ priv struct RunWork {
     next: u64 = 0
     // What a chat on another machine is asked next.
     next_text: str = ""
+    // When that machine is reminded of the turn again.
+    rearm: u64 = 0
 }
 
 priv struct RunEnd {

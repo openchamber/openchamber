@@ -227,7 +227,12 @@ priv fn runs_finish(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     let .Some((agent, folder)) = found else { return }
     if !agent.session.is_empty() {
         let cost: (str, Option<std.json.Value>) = ("", .None)
-        if agent.node.is_some() { if runs_remote_usage(config, folder, agent) is .Some((_, model, usage)) { cost = (model.clone(), usage.clone()) } }
+        if agent.node.is_some() { if runs_remote_usage(config, folder, agent) is .Some((_, model, usage)) { cost = (model.clone(), usage.clone()) }
+            if cost.1.is_none() && agent.delivered is .Some(told) {
+                let read = octasks.get(told, "usage")
+                if octasks.get(read, "usage").is_object() { cost = (octasks.text(read, "model"), .Some(octasks.get(read, "usage"))) }
+            }
+        }
         else if (try service_session(service_scope(config, folder), agent.session)) is .Ok(row) { cost = ocrun.usage_of(row) }
         if cost.1.is_some() {
             let (model, usage) = cost
