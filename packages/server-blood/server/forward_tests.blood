@@ -388,8 +388,7 @@ test "a hub reads providers and models as OpenCode answers them" {
             assert forward_pipe(move forward(req, forward_test_meta(), config.clone(), pages)).is_some()
         }
         let denied = forward_test_req("GET", "/api/config", "Authorization: Bearer $hub\r\n", "", FORWARD)?
-        let fields = request_headers(denied) ?? { assert false; return }
-        let .Reply(blocked) = forward_admission(denied, fields, config, BrowserSession {}) else { assert false; return }
+        let .Reply(blocked) = forward(denied, forward_test_meta(), config.clone(), pages) else { assert false; return }
         assert blocked.status == 403 && std.text.from_utf8_lossy(blocked.body.as_bytes()).contains("Forbidden")
     }
 }

@@ -57,6 +57,8 @@ priv fn node_path_session(path: str) -> str {
 
 priv fn node_aim(req: http.Request, path: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> NodeAim {
     if !std.text.ascii_lower_str(path).starts_with("/api/") { return .Here }
+    // The old server answered about its own plugin bridge before it looked at the folder.
+    if req.route_id == 1723 || req.route_id == 1877 || req.route_id == 1878 { return .Here }
     let folders = node_named_folders(req)
     let id = ""
     let named: u64 = 0
@@ -160,8 +162,6 @@ priv fn node_control_refusal(body: std.json.Value, files: bool) -> Option<NodeRe
 
 // Event streams, sockets and previews of a machine have their own ways.
 priv fn node_dispatched(req: http.Request) -> bool {
-    // The old server answered about its own plugin bridge before it looked at the folder.
-    if req.route_id == 1723 || req.route_id == 1877 || req.route_id == 1878 { return false }
     req.route_id != FORWARD_OPTIONS && !node_event_request(req) && !event_socket(req.route_id) && !ws_route(req.route_id) && !node_preview_away(req) && node_addressed(req)
 }
 
