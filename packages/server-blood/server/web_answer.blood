@@ -343,7 +343,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 priv fn web_json(route: u32) -> bool {
     route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 ||
         route == 42 || route == 43 || route == 47 || route == 50 || (route >= 202 && route <= 205) || route == 207 || route == 1800 ||
-        route == 1806 || route == 1808 || route == 1901 || route == 1908 || route == 1931 || route == 1910
+        route == 1806 || route == 1808 || route == 1901 || route == 1908 || route == 1931 || route == 1910 || route == 1929
 }
 
 priv fn web_json_typed(kind: str) -> bool { kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") }
@@ -393,6 +393,10 @@ priv fn web_put_body(mut req: http.Request, text: str) {
     req.body_span = std.bytes.Span { off: at.to_u32(), len: text.len().to_u32() }
 }
 
+// The connection reads its next request from the same buffer and closes when a
+// handler left it longer than it came.
+priv fn web_restore(mut req: http.Request, received: u64) { if req.rx.len() > received { req.rx.truncate(received) } }
+
 // Express sendStatus: the reason phrase is the body, and its hash the ETag.
 priv fn web_send_status(status: u16) -> http.Response {
     http.Response { status, content_type: if status == 204 { "" } else { "text/plain; charset=utf-8" }, headers: "",
@@ -403,7 +407,7 @@ priv fn web_send_status(status: u16) -> http.Response {
 // server, which is not repeated.
 priv fn web_broken(status: u16) -> http.Response {
     http.Response { status, content_type: "text/html; charset=utf-8",
-        headers: "Content-Security-Policy: default-src 'none'\r\nX-Content-Type-Options: nosniff\r\nX-Oc-No-Etag: 1\r\n",
+        headers: "Content-Security-Policy: default-src 'none'\r\nX-Content-Type-Options: nosniff\r\nX-Oc-No-Etag: 1\r\nX-Oc-Frame: 1\r\n",
         body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>${http.reason(status)}</pre>\n</body>\n</html>\n") }
 }
 
@@ -481,8 +485,11 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange } {
         let ask = web_ask(meta, req)
         asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
         if req.method() == http.Method.Options { if web_options(rules, ask) is .Some(answer) { return .Reply(move answer) } }
-        if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer, WEB_INLINE_GZIP)) }
+        let received = req.rx.len()
+        let broken = web_body(mut req)
+        if broken is .Some(answer) { web_restore(mut req, received); return .Reply(web_reply(rules, ask, answer, WEB_INLINE_GZIP)) }
         let out = http.Exchange.handle(meta, mut req, body)
+        web_restore(mut req, received)
         match move out {
             .Reply(answer) => .Reply(web_reply(rules, ask, move answer, WEB_INLINE_GZIP)),
             other => other,

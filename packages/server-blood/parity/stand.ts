@@ -78,7 +78,7 @@ exec sleep 3600
     writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>');
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, {
-      LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1',
+      LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DICTATION: 'native',
       OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_SERVER_ID: SERVER_ID, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project',
       OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist`,
     });

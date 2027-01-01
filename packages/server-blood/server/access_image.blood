@@ -979,6 +979,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     let pairing = req.route_id == 167 || (req.route_id >= 42 && req.route_id <= 46 && (!config.server_id.is_empty() || req.route_id == 43) && !config.token.is_empty())
     if !proxy_request && !pairing && !(req.route_id >= 1520 && req.route_id <= 1526) && !(req.route_id >= 174 && req.route_id <= 180) && !(req.route_id >= 49 && req.route_id <= 59) && !trust_route(req.route_id) && !git_route(req.route_id) && !(req.route_id >= 5 && req.route_id <= 9) && !(req.route_id >= 11 && req.route_id <= 18) && !(req.route_id >= 840 && req.route_id <= 842) &&
         !index_route(req.route_id) && req.route_id != 100 && !permission_route(req.route_id) && !(req.route_id >= 110 && req.route_id <= 117) && req.route_id != 130 && !(req.route_id >= 140 && req.route_id <= 142) && req.route_id != 148 && req.route_id != 809 && !composer_route(req.route_id) && !skill_route(req.route_id) && !file_route(req.route_id) && !file_open_route(req.route_id) {
+        if !path.starts_with("/api/") { return .Reply(express_missing(http.method_name(req.method()), path)) }
         return .Reply(problem(404, "Not found"))
     }
     if pairing && req.route_id == 43 { return .Proceed }

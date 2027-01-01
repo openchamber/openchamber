@@ -74,8 +74,8 @@ priv fn machine_action_admit(req: http.Request, config: Access, fields: http.Cli
         return .Reply(problem(401, "Authentication required"))
     }
     if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
-    if (req.route_id == 1907 || req.route_id == 1908 || req.route_id == 1910) && !session_project_json(req) { return .Reply(problem(415,"Expected application/json")) }
-    if req.method() == .Post && req.route_id != 1903 && req.route_id != 2651 && req.route_id != 2671 && req.route_id != 2672 && !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
+    if (req.route_id == 1907 || req.route_id == 1908 || req.route_id == 1910) && !web_json_request(req.route_id, req.header("content-type") ?? "") { return .Reply(problem(415,"Expected application/json")) }
+    if req.method() == .Post && req.route_id != 1903 && req.route_id != 2651 && req.route_id != 2671 && req.route_id != 2672 && !web_json_request(req.route_id, req.header("content-type") ?? "") { return .Reply(problem(415, "Expected application/json")) }
     .Proceed
 }
 

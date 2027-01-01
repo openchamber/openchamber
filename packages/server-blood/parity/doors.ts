@@ -33,9 +33,11 @@ const calm = (text: string, server: Server) => text.replaceAll(new RegExp(`:${ne
   .replaceAll(/<!doctype html><title>\w+<\/title>\s*/g, '<page>')
   .replaceAll(/connect\?t=[\w-]+/g, 'connect?t=<token>').replaceAll(/oc_tunnel_session=[^;]{8,}/g, 'oc_tunnel_session=<session>')
   .replaceAll(/oc_ui_session_<port>=[^;]{8,}/g, 'oc_ui_session_<port>=<session>')
-  .replaceAll(/"timestamp":"[^"]+"/g, '"timestamp":"<now>"').replaceAll(/\b1[789]\d{11}\b/g, '<ms>').replaceAll(/oc_url_[\w-]+/g, '<url token>')
+  .replaceAll(/"timestamp":"[^"]+"/g, '"timestamp":"<now>"').replaceAll(/\b1[789]\d{11}\b/g, '0').replaceAll(/oc_url_[\w-]+/g, '<url token>')
   .replaceAll(/"(challenge|requestId|id|secret|fingerprint|token|pairingId)":"[^"]{9,}"/g, '"$1":"<random>"')
-  .replaceAll(/<!doctype html>[\s\S]*<pre>(.*)<\/pre>[\s\S]*/gi, 'error page: $1').replaceAll(/"(bootstrapExpiresAt|expiresInMs|remainingMs)":\d+/g, '"$1":0')
+  .replaceAll(/<!doctype html>[\s\S]*<pre>(.*)<\/pre>[\s\S]*/gi, 'error page: $1')
+  // The old page quotes the parser, which names the engine.
+  .replaceAll(/error page: (SyntaxError: .*|Bad Request)/g, 'error page: broken body').replaceAll(/"(bootstrapExpiresAt|expiresInMs|remainingMs)":\d+/g, '"$1":0')
   .replaceAll(/(Expires|expires)=[^;]+GMT/g, 'Expires=<date>').replaceAll(/"sessionId":"[^"]+"/g, '"sessionId":"<id>"')
   .replaceAll(/"(cpuLoad|memoryAvailable|diskFree|pid|port|openCodePort)":[\d.]+/g, '"$1":0').replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<iso>');
 const shown = ['content-type', 'set-cookie', 'location', 'cache-control', 'access-control-allow-origin', 'vary', 'referrer-policy', 'x-robots-tag', 'retry-after', 'sec-websocket-protocol'];
@@ -74,7 +76,8 @@ const visits: [string, string, string?][] = [
   ['GET', '/'], ['GET', '/health'], ['GET', '/auth/session'], ['POST', '/auth/session', '{"password":"wrong"}'], ['DELETE', '/auth/session'],
   ['GET', '/auth/passkey/status'], ['POST', '/auth/passkey/authenticate/options', '{}'], ['POST', '/auth/passkey/register/options', '{}'],
   ['GET', '/api/passkeys'], ['POST', '/auth/url-token', '{}'], ['POST', '/api/auth/reset', '{"password":"wrong"}'],
-  ['GET', '/api/version'], ['GET', '/api/session'], ['GET', '/api/client-auth/clients'], ['POST', '/api/client-auth/pairing/redeem', '{}'],
+  ['GET', '/api/version'], ['GET', '/api/session'], ['GET', '/api/client-auth/clients'], ['GET', '/api/client-auth/pairing/transports'], ['GET', '/api/client-auth/connection/candidates'],
+  ['POST', '/api/client-auth/pairing/sessions', '{"serverUrl":"HTTP://192.0.2.7:80/x/?q#h"}'], ['POST', '/api/client-auth/pairing/redeem', '{}'],
   ['POST', '/api/client-auth/pairing/sessions', '{}'], ['GET', '/api/system/info'], ['GET', '/api/system/free-port'], ['GET', '/api/diagnostics/local-files'],
   ['GET', '/api/openchamber/tunnel/status'], ['GET', '/api/openchamber/node/status'], ['GET', '/api/config/settings'], ['GET', '/api/unknown-address'],
 ];
