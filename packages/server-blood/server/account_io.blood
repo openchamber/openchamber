@@ -4,6 +4,13 @@ priv shareable extern service LoginIO {
     fn call(input: [u8], mut output: [u8]) -> u64 = "oc_login_io"
     fn prepare(input: [u8]) -> () = "oc_login_prepare"
     fn machines(input: [u8], mut output: [u8]) -> u64 = "oc_account_machines"
+    // The accounts of a server without a supervisor, see account_host.blood.
+    fn host_start(input: [u8]) -> i32 = "oc_account_start"
+    fn host_update(input: [u8]) -> () = "oc_account_update"
+    fn host_call(input: [u8]) -> u64 = "oc_account_call"
+    fn host_next(wait_ms: u64) -> u64 = "oc_account_next"
+    fn host_take(id: u64, mut output: [u8]) -> u64 = "oc_account_take"
+    fn host_stop() -> () = "oc_account_stop"
 }
 
 // Sign-in to this server with its owner's account. Neither call waits for a

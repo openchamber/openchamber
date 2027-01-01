@@ -238,3 +238,34 @@ test "a sleeping lead waits for its cache and compacts earlier in a small window
     assert(sleep_lifetime(.Some(sleep_model_of("p", "t", models, .Null))) == 7200000)
     assert(sleep_lifetime(.Some(sleep_model_of("claude-agent", "gone", models, .Null))) == 300000 && sleep_lifetime(.None) == 3600000)
 }
+
+priv fn sleep_step(pages: std.sync.Shared<std.sync.Mutex<Pages>>, read: u64, finish: str) {
+    let said = "{\"type\":\"session.step.ended\",\"data\":{\"sessionID\":\"ses_lead\",\"finish\":\"$finish\",\"tokens\":{\"input\":$read,\"cache\":{\"read\":0,\"write\":0}}}}"
+    pages.with_mutex { mut p => lead_sleep_event(mut p.lead_sleep, std.json.Value.parse(said) ?? .Null, 1) }
+}
+
+test "a lead at work is compacted after a large step, once, and not for its first large end" {
+    provide { std.sys.Host, std.os.Libc, ocorchestrator.Native, SleepOpen } {
+        return_pair() { base, _node =>
+            let hub = sleep_ready(base)?
+            defer cleanup_path(hub.root.clone())
+            let none: Vec<(str, str)> = []
+            let writes = std.sync.Shared.new_mutex(move none)
+            defer writes.release_mutex()
+            provide { http.Client.Stub(sleep_stub(hub.root, SleepWorld { context: "[]" })) } { provide { SleepCore(writes) } {
+                sleep_boot(hub) { pages =>
+                    let sizes: Vec<(u64, str, u64)> = [(160000, "tool-calls", 0), (160001, "stop", 0), (160001, "stop", 1), (170000, "tool-calls", 1)]
+                    for (read, finish, total) in sizes {
+                        sleep_step(pages, read, finish)
+                        lead_sleep_pass(hub, pages)
+                        assert(sleep_sent(writes, "/compact").len() == total)
+                    }
+                    pages.with_mutex { mut p => sleep_say(mut p.lead_sleep, "session.compaction.ended", 1) }
+                    sleep_step(pages, 170000, "tool-calls")
+                    lead_sleep_pass(hub, pages)
+                    assert(sleep_sent(writes, "/compact") == ["{\"delivery\":\"steer\"}", "{\"delivery\":\"steer\"}"])
+                }
+            } }
+        }?
+    }
+}

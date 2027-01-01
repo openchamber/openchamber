@@ -1,0 +1,25 @@
+namespace ocprojectstore
+
+test "a deletion is on disk before the project changes, and a failed one is forgotten" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("task-deleted")?
+        defer temp.close_quiet()
+        let path = std.sys.Fs.resolve(temp.path())?
+        let src = Source { projects:path.clone(),id:"path_A",home:path.clone(),worktree:path.clone(),machine:path.clone(),timezone:"UTC" }
+        let file = "$path/.account-sync/$DELETED_FILE"
+        assert record_deleted(src,"git_1",["one","two"],.Begun,1)
+        assert kept(file,"pending").encode() == r#"[["path_A","git_1","one"],["path_A","git_1","two"]]"#
+        assert record_deleted(src,"git_1",["one"],.Done,1) && record_deleted(src,"git_1",["two"],.Failed,1)
+        assert kept(file,"pending").encode() == "[]" && kept(file,"deleted").encode() == r#"[["git_1","one"]]"#
+        assert record_deleted(src,"git_1",["one"],.Begun,1)
+        assert kept(file,"deleted").encode() == "[]"
+        std.sys.write_text(file,"{\"version\":2,\"deleted\":[]}")?
+        assert !record_deleted(src,"git_1",["one"],.Begun,1)
+    }
+}
+
+priv fn kept(file: str, key: str) -> std.json.Value needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(file,65536) ?? return .Null
+    let value = std.json.Value.parse(raw.to_str() ?? "") ?? return .Null
+    value.get(key) ?? .Null
+}

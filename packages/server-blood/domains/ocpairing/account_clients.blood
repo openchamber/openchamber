@@ -208,3 +208,46 @@ pub fn revoke_device(profile: str, dev: u64, inode: u64, id: str, actor: str) ->
     }
     Map.new()
 }
+
+pub enum AccountEnd {
+    // The account lists only these devices now. An empty list means signed out.
+    Devices,
+    // Only these devices still hold the account's keys.
+    Members,
+    // The lease ran out: streams close, the clients stay.
+    Streams,
+}
+
+/// Ends the clients an account let in. Answers with the ones whose streams
+/// have to close.
+pub fn end_account(profile: str, dev: u64, inode: u64, account: str, live: Vec<str>, ends: AccountEnd) -> Vec<str>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno } {
+    let ids: Vec<str> = []
+    if account.is_empty() { return ids }
+    let dir = locked(profile)?
+    defer dir.close_quiet()
+    check_registry_dir(dir.dir,dev,inode)?
+    let rows = load(dir,CLIENTS)?
+    let changed = false
+    let at = now()
+    for row in mut rows {
+        if text(row,"accountId") != account { continue }
+        let field = match ends { .Streams => "", .Devices => "accountDeviceId", .Members => "proofDeviceId" }
+        if field.is_empty() { ids.push(text(row,"id")); continue }
+        let device = text(row,field)
+        if !absent(row,"revokedAt") || (!device.is_empty() && live.contains(device)) { continue }
+        row.insert("revokedAt",.Str(iso(at)))
+        ids.push(text(row,"id"))
+        changed = true
+    }
+    if changed {
+        // What one of them issued ends with it.
+        for row in mut rows {
+            if !absent(row,"revokedAt") || !ids.contains(text(row,"issuedBy")) { continue }
+            row.insert("revokedAt",.Str(iso(at)))
+            ids.push(text(row,"id"))
+        }
+        save(dir,CLIENTS,rows)?
+    }
+    ids
+}

@@ -215,7 +215,8 @@ priv fn review_look(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     review_run(config,pages,queue,links,db,owner,before.pending,mut asked) catch {
         ReviewStop.Failed { error, silent } => wrong = .Some((error,silent)),
         ReviewStop.Over => return review_rest(pages),
-        _ => wrong = .Some(("failed",false)),
+        ocorchestrator.Error.Open | ocorchestrator.Error.Busy | ocorchestrator.Error.Database | ocorchestrator.Error.Invalid |
+            ocorchestrator.Error.Unsupported | ocorchestrator.Error.Cancelled => wrong = .Some(("failed",false)),
     }
     let over = !review_going(pages,owner)
     review_rest(pages)

@@ -228,6 +228,7 @@ priv fn lead_handed(config: Access, input: std.json.Value, queue: std.sync.Share
     }
     queue.with_mutex { mut q => q.team_due = 0 }
     if reply.status != 200 { fail lead_stop(reply.status,reply.body.as_str() ?? "Lead unavailable") }
+    if dispatch_session(config,child) is .Some(saved) { metadata_told(queue,saved.row) }
     reply.body
 }
 

@@ -95,6 +95,9 @@ pub fn Team.owner(t: Team, id: str) -> str {
     }
 }
 
+/// Whether an agent started this chat.
+pub fn Team.child(t: Team, id: str) -> bool { (t.kin.get_view(id) ?? return false).parent != "" }
+
 pub fn Team.leads(t: Team) -> Vec<str> {
     let out: Vec<str> = []
     for (id,kin) in t.kin.entries() { if kin.lead { out.push(id.clone()) } }
