@@ -174,9 +174,9 @@ Time until OpenCode is ready, median. Linux is one machine with 3 runs of each o
 ## Not compared
 
 - A real OpenCode program, a real installation or upgrade of it, and anything that needs the internet: a successful plugin lookup, GitHub stars.
-- The request table and the process scenes on Windows and macOS. On macOS a chat after the start and after a reload, the time above and the empty process list after a stop were checked by hand, on Windows also through `openchamber` and a restart of the server.
+- The request table and the process scenes on Windows and macOS. On macOS a chat after the start and after a reload, the time above and the empty process list after a stop were checked by hand, on Windows also through `openchamber` and a restart of the server. On Windows both servers also answered a chat through an OpenCode that already ran and left it running, and Blood named the reason when its own was missing, had no Node or ended at once.
 - Chats of OpenCode 1 on Windows and macOS.
-- `OPENCODE_HOST` and `OPENCHAMBER_OPENCODE_HOSTNAME` on Windows and macOS: the code is the one Linux runs, nobody ran it there.
+- `OPENCODE_HOST` on macOS and `OPENCHAMBER_OPENCODE_HOSTNAME` on Windows and macOS: the code is the one Linux runs, nobody ran it there.
 - Signing in to a provider with a client certificate. Blood answers `client_certificate`.
 - Names with an unfinished escape such as `broken%`. The HTTP library refuses them first.
 - Redirects of the plugin registry and proxied answers over 2 MB. Blood does not follow the first and refuses the second.
