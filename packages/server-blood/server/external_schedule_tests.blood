@@ -3,7 +3,7 @@ namespace server
 // Real admission and handlers. Only the listener is absent.
 priv layer TimerApp(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>): http.Exchange
-    needs { occrypt.Crypto, ocrepo.Native,http.Client,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native,
+    needs { std.sys.Stdio, occrypt.Crypto, ocrepo.Native,http.Client,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native,
         std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
     fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get,"/api/extension-waits",310)?
@@ -22,7 +22,7 @@ priv layer TimerApp(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
         verdict
     }
     fn handle(meta:http.RequestMeta,mut req:http.Request,_body:http.CompletedBody) -> http.Outcome {
-        if meta.route_id < 400 { return provide { NoGuestWait } { .Reply(local_wait_http(req,meta,config,pages)) } }
+        if meta.route_id < 400 { return .Reply(waits_request(req,config,queue)) }
         .Reply(local_timer_http(req,meta,config,pages,queue))
     }
 }
@@ -90,19 +90,19 @@ test "a connected external OpenCode keeps tasks and waits, and other callers sta
                 let (_,left) = timer_call(http.TestReq.get("/api/extension-waits"))?
                 assert queue_value(left,"waits").len() == 0
                 let app = http.TestServer.new() ?? fail std.NotFound {}
-                for url in [tasks.clone(),"/api/extension-waits"] {
+                for (url, status) in [(tasks.clone(),200u16),("/api/extension-waits",403u16)] {
                     assert app.call(http.TestReq.get(url).host("localhost:4321")).status == 401
-                    assert app.call(http.TestReq.get(url).host("localhost:4321").bearer("owner")).status == 403
+                    assert app.call(http.TestReq.get(url).host("localhost:4321").bearer("owner")).status == status
                 }
                 // Tool views come from the plugin of a managed OpenCode.
                 assert timer_call(http.TestReq.get("/api/openchamber/sessions/ses_one/tool-events"))?.0 == 404
             }
-            // An address without a connected OpenCode grants nothing.
+            // Without a connected OpenCode the tasks are still listed, as they always were.
             let bare = config.clone()
             bare.external_core = false
             provide { TimerGate(bare,pages) } { assert !dispatch_allowed(bare) }
             provide { TimerApp(bare,pages,queue) } {
-                assert timer_call(http.TestReq.get(tasks))?.0 == 404
+                assert timer_call(http.TestReq.get(tasks))?.0 == 200
                 assert timer_call(http.TestReq.get("/api/extension-waits"))?.0 == 404
             }
         }

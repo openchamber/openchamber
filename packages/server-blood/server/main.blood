@@ -58,6 +58,12 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer quota_ready.release()
     let agent_quota = std.sync.Mutex.new(ocquota.Registry.new())
     defer { let _ = agent_quota.into_inner() }
+    let task_ready = std.sync.Channel.new<u8>(16)
+    defer task_ready.release()
+    let task_sweep = std.sync.Channel.new<u8>(4)
+    defer task_sweep.release()
+    let waits_ready = std.sync.Channel.new<u8>(8)
+    defer waits_ready.release()
     let machines_ready = std.sync.Channel.new<u8>(1)
     defer machines_ready.release()
     // Taken before any request can start a run. A later time would make the
@@ -301,12 +307,17 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     local_squad_tick(config,pages,queue,mut squads)
                 }
             }
+            let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
+            let waits = fork { waits_lanes(config, pages, queue, waits_ready) }
             let dispatch = fork {
                 let next = boot
                 let away:Vec<str> = []
                 if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
+                    let (results, trees_left) = queue.with_mutex { mut q => (queue_has_results(q), q.tasks.sweepable(task_clock())) }
+                    if results { let _ = task_ready.try_send(1) }
+                    if trees_left { let _ = task_sweep.try_send(1) }
                     let hurry = queue.with_mutex { mut q => std.mem.replace(mut q.hurry,false) }
                     if config.writer_pin.path == "schedule.lock" && (hurry || machine_time() >= next) {
                         if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) ||
@@ -315,7 +326,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         }
                         let _ = pull_ready.try_send(1)
                         if config.local_guests { let _ = guest_ready.try_send(1) }
-                        local_timer_pass(config,pages,queue,boot,mut away)
+                        local_timer_pass(config,pages,queue)
+                        task_tick(config, queue, task_ready, task_sweep)
                         if queue.with_mutex({ mut q => q.team_due <= machine_time() }) {
                             let _ = quota_ready.try_send(1)
                         }
@@ -326,9 +338,10 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         }
                         next = machine_time() + 1000
                     }
-                    let quiet = queue.with_mutex { mut q => !queue_calls(q,queue_now()) }
+                    let quiet = queue.with_mutex { mut q => !queue_calls(q,queue_now()) && !lanes_call(q,task_clock()) }
                     let clock = machine_time()
                     let left = if config.writer_pin.path != "schedule.lock" { BELL_NS } else if next > clock { (next - clock) * 1000000 } else { 1000000 }
+                    left = std.num.min(left, std.num.max(waits_tick(config, queue, waits_ready), 1) * 1000000)
                     bells_rest(bells,.Queue,quiet,50000000,left)
                 }
             }
@@ -358,6 +371,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 links.with_mutex { mut owner => children_stop(mut owner) }
                 queue.with_mutex { mut q => queue_stop(mut q) }
                 cron_ready.close()
+                task_ready.close()
+                task_sweep.close()
+                waits_ready.close()
                 pull_ready.close()
                 guest_ready.close()
                 squad_ready.close()
@@ -436,6 +452,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move trees)
                 std.tasks.Task.join_ok<()>(move inside)
                 std.tasks.Task.join_ok<()>(move renames)
+                std.tasks.Task.join_ok<()>(move scheduled)
+                std.tasks.Task.join_ok<()>(move waits)
                 std.tasks.Task.join_ok<()>(move workers)
                 std.tasks.Task.join_ok<()>(move downloads)
                 std.tasks.Task.join_ok<()>(move running)

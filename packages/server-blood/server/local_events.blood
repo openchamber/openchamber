@@ -16,7 +16,7 @@ priv fn open_local_events(pages:std.sync.Shared<std.sync.Mutex<Pages>>,meta:http
         if name == "heartbeat" { interval = std.num.clamp(std.num.parse_u64(value.trim()) ?? 25000,15000,30000) }
     }
     // browser=1 never registers a browser driver on the managed owner.
-    let id = (std.Uuid.v4() ?? return .Abort).text()
+    let id = memory_uuid()
     let ready = "{\"type\":\"openchamber:event-stream-ready\",\"properties\":{\"connectionId\":\"$id\",\"connectedAt\":${machine_time()}}}"
     let ns = interval * 1000000
     pages.with_mutex { mut p =>

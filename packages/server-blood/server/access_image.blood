@@ -306,7 +306,7 @@ priv fn old_signin(req: http.Request, config: Access) -> bool {
 // Quota, usage, notices and session status answer a paired computer like any device.
 priv fn machine_open(id: u32) -> bool {
     push_route(id) || (notice_route(id) && id != 1760) || (id >= 193 && id <= 195) || id == 1748 || (id >= 1294 && id <= 1299) || id == 1825 ||
-        id == 58 || id == 59 || id == 174
+        id == 58 || id == 59 || id == 174 || task_route(id)
 }
 
 priv fn tunnel_required(fields: http.ClientHeaders) -> http.Response {
@@ -464,6 +464,9 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     if relay_route(req.route_id) && !relay_owner_host(config) && req.route_id != 1740 { return .Reply(problem(404,"Not found")) }
     if node_dispatched(req) || session.space || space_route(req.route_id) || relay_route(req.route_id) { return node_admission(req,fields,config,session) }
+    if path.contains("/scheduled-tasks") && task_blank(req.method(), path) is .Some(answer) {
+        if !(forward_admission(req, fields, config, session) is .Reply(_)) { return .Reply(move answer) }
+    }
     if old_signin(req, config) &&
         (forward_route(req.route_id) || req.route_id == 1708 || !request_folder(req).starts_with("/nodes/")) {
         return forward_admission(req, fields, config, session)
@@ -808,6 +811,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
+    // Scheduled tasks ask only for a sign-in. Their handlers answer the rest.
+    if task_route(req.route_id) || (req.route_id == 310 || req.route_id == 311) && task_runs_here(config) { return if valid { .Proceed } else { .Reply(problem(401, "Authentication required")) } }
     if local_timer_route(req.route_id) {
         if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id)))) || config.supervised.is_some() ||
             !config.satellite.is_empty() || !config.move_session.is_empty() {
