@@ -305,7 +305,7 @@ priv fn legacy_project_files(req: http.Request, config: Access, reader: std.sync
 }
 
 priv fn node_projects_local(config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, ocsatellite.Native } {
     let .Some(settings) = machine_settings(config, reader) else { return problem(503, "Settings unavailable") }
     let rows = settings.get("projects") ?? .Null
     let projects: Vec<str> = []
@@ -315,14 +315,15 @@ priv fn node_projects_local(config: Access, reader: std.sync.Mutex<ocsettings.Re
         if path.is_empty() { continue }
         let name = field_text(row, "label").trim()
         if name.is_empty() {
-            let parts = path.split("/")
+            let trimmed_path = path.clone()
+            while trimmed_path.len() > 1 && trimmed_path.ends_with("/") {
+                trimmed_path = trimmed_path[0..trimmed_path.len() - 1].clone()
+            }
+            let parts = trimmed_path.split("/")
             name = parts[parts.len() - 1].clone()
+            if name.is_empty() { name = path.clone() }
         }
         let id = field_text(row, "id")
-        let has_git = match (try std.os.lstat("$path/.git")) {
-            .Ok(_) => true,
-            .Err(_) => false,
-        }
         let item = std.json.object()
         item.push("directory", .Str(path.clone()))
         if !id.is_empty() { item.push("projectId", .Str(id.clone())) }
@@ -331,10 +332,46 @@ priv fn node_projects_local(config: Access, reader: std.sync.Mutex<ocsettings.Re
         if !icon.is_empty() { item.push("icon", .Str(icon.clone())) }
         let color = field_text(row, "color")
         if !color.is_empty() { item.push("color", .Str(color.clone())) }
-        item.push("identity", .Null)
-        item.push("identityUnread", .Bool(!has_git))
-        item.push("defaultBranch", .Null)
-        item.push("worktrees", std.json.Value.parse("[]") ?? .Null)
+        let remote = ocworktrees.node_remote(path.clone())
+        let identity: Option<str> = if remote.unread || remote.url.is_empty() {
+            .None
+        } else {
+            ocsatellite.repository_identity(remote.url.clone())
+        }
+        item.push("identity", match identity {
+            .Some(value) => .Str(value.clone()),
+            .None => .Null,
+        })
+        item.push("identityUnread", .Bool(remote.unread))
+        if ocworktrees.prefix_of(path.clone()) is .Some(prefix) {
+            item.push("prefix", .Str(prefix.clone()))
+        }
+        let default_branch = ocworktrees.default_branch_of(path.clone())
+        item.push("defaultBranch", match default_branch {
+            .Some(branch) => .Str(branch.clone()),
+            .None => .Null,
+        })
+        let worktrees: Vec<ocworktrees.Worktree> = []
+        let worktrees_unread = false
+        match (try ocworktrees.list_containing(path.clone())) {
+            .Ok(listing) => worktrees = listing.rows,
+            .Err(_) => worktrees_unread = true,
+        }
+        if worktrees_unread { item.push("worktreesUnread", .Bool(true)) }
+        let listed: Vec<str> = []
+        for tree in worktrees {
+            if tree.path.is_empty() { continue }
+            let directory = tree.path.replace("\\", "/")
+            if directory == path { continue }
+            let entry = std.json.object()
+            entry.push("directory", .Str(directory))
+            entry.push("branch", if tree.branch.is_empty() { .Null } else { .Str(tree.branch.clone()) })
+            if !tree.title.is_empty() { entry.push("title", .Str(tree.title.clone())) }
+            if tree.pinned_at > 0 { entry.push("pinnedAt", std.json.Value.from_u64(tree.pinned_at)) }
+            if !tree.pin_list.is_empty() { entry.push("pinList", .Str(tree.pin_list.clone())) }
+            listed.push(entry.finish().encode())
+        }
+        item.push("worktrees", std.json.Value.parse("[${std.text.join(listed, ",")}]") ?? .Null)
         projects.push(item.finish().encode())
     }
     let sections = settings.get("sidebarSections") ?? .Null
@@ -361,7 +398,7 @@ priv fn node_projects_local(config: Access, reader: std.sync.Mutex<ocsettings.Re
 
 priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, http.Client } {
+    needs { DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
     let .Some(launch) = writes.with({ mut state => state.root.clone() }) else { return problem(403, "Project unavailable") }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     if machine_action_guard(req, access) is .Some(answer) { return answer }

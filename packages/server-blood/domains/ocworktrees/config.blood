@@ -3,6 +3,42 @@ namespace ocworktrees
 @derive(Copy)
 pub enum Error { InvalidRoot, Read, Config }
 
+// The old server trims the folder and expands a leading ~ before running Git.
+priv fn normalize_dir(value: str) -> str needs { std.sys.Env } {
+    let trimmed = value.trim()
+    if trimmed == "~" || trimmed == "~/" || trimmed == "~\\" {
+        return ocdirlock.wire(std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? "")
+    }
+    if trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
+        let home = ocdirlock.wire(std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? "")
+        let tail = trimmed[2..trimmed.len()].clone().replace("\\", "/")
+        return ocdirlock.wire("$home/$tail")
+    }
+    let path = ocdirlock.wire(trimmed)
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    path[0..end].clone()
+}
+
+// A folder inside a checkout belongs to its repository, as `git rev-parse`
+// finds it. Returns nothing for a missing folder, a non-repository folder or a
+// bare repository; a damaged repository fails the read.
+priv fn containing(root: str) -> Option<git.Repo> needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let dir = normalize_dir(root)
+    if !ocdirlock.absolute(dir) { return .None }
+    if !exists(dir)? { return .None }
+    let repo = git.discover(dir) catch {
+        git.Error.NotARepo => return .None,
+        _ => { fail .Read },
+    }
+    repo.root = ocdirlock.wire(repo.root)
+    repo.git_dir = ocdirlock.wire(repo.git_dir)
+    repo.common_dir = ocdirlock.wire(repo.common_dir)
+    if repo.bare { return .None }
+    if !exists("${repo.common_dir}/objects")? || !exists("${repo.common_dir}/refs")? { fail .Read }
+    .Some(repo)
+}
+
 priv fn repository(root: str) -> Option<git.Repo> needs { std.sys.Fs, std.sys.Env } fails { Error } {
     if !ocdirlock.absolute(root) { fail .InvalidRoot }
     if !ocdirlock.below_root(root) || root == ocdirlock.wire(std.sys.Env.var("HOME") ?? "") { return .None }

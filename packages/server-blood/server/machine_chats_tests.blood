@@ -214,7 +214,7 @@ test "a machine without projects is known, and only a whole report replaces its 
 
 test "node projects lists the local settings projects and sidebar" {
     if !(std.os.target() is .Linux) { return }
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocsatellite.Native } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-local-projects")? }
