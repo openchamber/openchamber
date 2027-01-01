@@ -189,8 +189,12 @@ type loginChannel struct {
 
 // The status is 0 when the service did not answer.
 func loginDial(parent context.Context, api, token string) (*loginChannel, int) {
+	return loginDialWithin(parent, api, token, 5*time.Second)
+}
+
+func loginDialWithin(parent context.Context, api, token string, limit time.Duration) (*loginChannel, int) {
 	ctx, cancel := context.WithCancel(parent)
-	timeout := time.AfterFunc(5*time.Second, cancel)
+	timeout := time.AfterFunc(limit, cancel)
 	defer timeout.Stop()
 	req, err := http.NewRequestWithContext(ctx, "GET", api+"/v1/account/channel", nil)
 	if err != nil {
@@ -199,6 +203,7 @@ func loginDial(parent context.Context, api, token string) (*loginChannel, int) {
 	}
 	key := base64.StdEncoding.EncodeToString(pageRandom(16))
 	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("User-Agent", "") // ws names none
 	req.Header.Set("Upgrade", "websocket")
 	req.Header.Set("Sec-WebSocket-Version", "13")
 	req.Header.Set("Sec-WebSocket-Key", key)
@@ -208,7 +213,11 @@ func loginDial(parent context.Context, api, token string) (*loginChannel, int) {
 		cancel()
 		return nil, 0
 	}
-	res, err := client.Do(req)
+	// A whole-request limit would wrap the body, and the socket could not be
+	// written to. The dial above has its own.
+	lasting := *client
+	lasting.Timeout = 0
+	res, err := lasting.Do(req)
 	if err != nil {
 		cancel()
 		return nil, 0
@@ -298,8 +307,10 @@ var loginClient = &http.Client{Timeout: 15 * time.Second, Transport: &http.Trans
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // A proxy that cannot be used returns false and never connects directly.
-func loginClientFor() (*http.Client, bool) {
-	via, ok := outboundProxyURL(currentLoginProxy())
+func loginClientFor() (*http.Client, bool) { return loginClientVia(currentLoginProxy()) }
+
+func loginClientVia(proxy string) (*http.Client, bool) {
+	via, ok := outboundProxyURL(proxy)
 	if !ok {
 		return nil, false
 	}

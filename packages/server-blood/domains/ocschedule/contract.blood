@@ -7,6 +7,8 @@ pub struct Scope {
     pub hub: str = "",
     /// Account device ID of this host, when it is signed in.
     pub device: str = "",
+    /// The same for a host that keeps web's ownership rules.
+    pub account: str = "",
 }
 
 pub struct Project {
@@ -19,6 +21,9 @@ pub struct Project {
 pub struct Loop {
     pub path: str,
     pub personal: bool,
+    /// Account sync wrote the file, and a person has to turn it on here first.
+    pub synced: bool = false,
+    pub held: bool = false,
     pub markdown: str,
     pub fingerprint: str = "",
 }
@@ -51,6 +56,10 @@ pub struct Context {
     /// This host has no account device ID. Tasks synced from other devices
     /// follow web's rules for that state instead of excluding the project.
     pub signed_out: bool = false,
+    /// With `signed_out` rules: the account device of this host now, and every
+    /// one it has been since it started.
+    pub device: str = "",
+    pub devices: Vec<str> = [],
     pub run_id: str = "",
     // Only the local host can execute a check or prepare a worktree.
     pub local_execution: bool = false,

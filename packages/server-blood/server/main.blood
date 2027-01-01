@@ -915,6 +915,8 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     defer { let _ = answers.into_inner() }
                     let account_turn: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
                     defer { let _ = account_turn.into_inner() }
+                    let writes: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+                    defer { let _ = writes.into_inner() }
                     let later = config.managed && start_fault.is_some()
                     scope {
                         // What a start of OpenCode has to finish from an earlier run.
@@ -935,7 +937,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                             pages.with_mutex { mut p => p.opencode.stopped = true }
                             std.tasks.Task.join_ok<()>(move recovery)
                         }
-                        if !serve_with_store(walks, pending, wake, db, timer, account_turn, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
+                        if !serve_with_store(walks, pending, wake, db, timer, account_turn, writes, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
                     }
                 }
             }
@@ -958,7 +960,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
 }
 
 priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>, wake: std.sync.Mutex<http.OffloadWake>,
-    db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>, account_turn: std.sync.Mutex<u64>,
+    db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>, account_turn: std.sync.Mutex<u64>, writes: std.sync.Mutex<u64>,
     port: u16, config: Access, home: str, children: std.sync.Mutex<Vec<ocprocess.Child>>, answers: std.sync.Mutex<AnswerOwner>,
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
@@ -986,7 +988,7 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
     defer refreshes.release()
     let lists = std.sync.Channel.new<u8>(64)
     defer lists.release()
-    provide { WatchDatabase(db, timer), ReadWorker(spaces_hub, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
+    provide { WatchDatabase(db, timer), ReadWorker(spaces_hub, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, writes, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), worker_env()) } {
         scope {
             let chooser = fork { draft_loop(config,pages,drafts,checks) }
             let preferred = fork { draft_checks(config,pages,checks) }
@@ -1008,9 +1010,10 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
                 std.tasks.Task.join_ok<()>(move second_lists)
                 std.tasks.Task.join_ok<()>(move third_lists)
             }
+            let account_env = worker_env()
             let account_stop = std.sync.Channel.new<u8>(1)
             defer account_stop.release()
-            let account = fork { local_account_loop(config,pages,account_turn,account_stop) }
+            let account = fork { local_account_loop(config,pages,queue,writes,account_env.clone(),account_stop) }
             defer {
                 account_stop.close()
                 std.tasks.Task.join_ok<()>(move account)

@@ -135,6 +135,14 @@ priv fn flagged(matcher: regex.Matcher, input: str) -> bool {
     regex.find_at(matcher, normalized, 0).is_some()
 }
 
+/// Whether each text reads like an instruction to an agent. None when the check cannot run.
+pub fn flags(texts: Vec<str>) -> Option<Vec<bool>> {
+    let matcher = detector() ?? return .None
+    let out: Vec<bool> = []
+    for text in texts { out.push(flagged(matcher, text)) }
+    .Some(move out)
+}
+
 priv fn entry_json(e: Entry, matcher: regex.Matcher) -> str {
     let out = "{\"id\":${std.json.encode(e.id)},\"title\":${std.json.encode(e.title)},\"body\":${std.json.encode(e.body)}"
     out.push(",\"type\":${std.json.encode(e.kind)},\"createdAt\":${std.json.encode(e.created)},\"updatedAt\":${std.json.encode(e.updated)}")
