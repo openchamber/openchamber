@@ -162,7 +162,7 @@ priv fn callback_worker(config: Access, call: occaller.Call) -> Option<occaller.
 priv fn squad_claim(config: Access, body: std.json.Value) -> (str, str) needs { http.Client } {
     let id = field_text(body, "sessionID").trim()
     if field_text(body, "poolFence").is_empty() || id.is_empty() { return ("", "") }
-    let row = control_exists(config, id) catch { _ => return ("", "") }
+    let row = control_exists(config, id) catch { ServiceStop { .. } => return ("", "") }
     let link = squad_link(row)
     let pool = field_text(link, "poolId")
     if field_text(link, "kind") != "workflow-agent" || !pool.starts_with("pool_") || !queue_value(row, "parentID").is_null() { return ("", "") }
@@ -266,7 +266,7 @@ priv fn permission_evaluate(body: std.json.Value, config: Access, pages: std.syn
         pages.with_mutex { mut p =>
             let rows: Vec<SafetySeen> = []
             for row in p.safety_seen { if row.key != key && now - row.at < SAFETY_KEEP_NS { rows.push(row.clone()) } }
-            if rows.len() >= SAFETY_KEPT { try { let _ = rows.remove(0)? } catch { std.NotFound { .. } => () } }
+            if rows.len() >= SAFETY_KEPT { rows = rows.slice(1, rows.len()) }
             rows.push(SafetySeen { key: key.clone(), at: now, answer: answer.clone() })
             p.safety_seen = rows
         }
