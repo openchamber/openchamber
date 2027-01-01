@@ -110,12 +110,13 @@ try {
     clearTimeout(timeout);
   }
   await checkCli(root, version, env);
-  const name = libs[0];
+  // Only the package has this one, so the system cannot stand in for it.
+  const name = 'libonnxruntime.so';
   const file = join(root, 'lib', name);
   renameSync(file, `${file}.missing`);
   const failure = spawnSync(binary, command.slice(1), { cwd, env, timeout: 5000, encoding: 'utf8' });
   assert.ifError(failure.error);
-  assert.ok(failure.status > 0 && failure.stderr.includes(`lib/${name}`));
+  assert.ok(failure.status > 0 && failure.stderr.includes(name));
   assert.doesNotMatch(failure.stderr, /Listening on/);
   console.log(`Missing ${name} refused before ready`);
   renameSync(`${file}.missing`, file);
