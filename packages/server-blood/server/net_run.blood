@@ -111,7 +111,7 @@ priv fn net_spawn(turn: NetTurn, args: Vec<str>, env: Vec<str>, free: bool = fal
     cmd.env = .Some(env.clone())
     let options = std.sys.SpawnOptions.piped()
     options.own_group = true
-    let child = std.sys.spawn_io(cmd, options) ?? fail broken
+    let child = std.sys.spawn_io(host_ready(cmd), options) ?? fail broken
     defer std.sys.IoChild.abort(move child)
     if !input.is_empty() { let _ = try child.write_all(input) }
     child.close_stdin()

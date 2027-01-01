@@ -343,8 +343,12 @@ priv fn environment_git(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
     needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let out = std.bytes.Bytes.new()
     let own: Vec<occapabilities.Variable> = [occapabilities.Variable { name: "PATH", value: "/usr/bin:/bin" }]
+    let vars = ocdirlock.windows_variables()
+    if std.os.target() is .Windows { own = config.shell_env.clone() }
     for (name, value) in environment_pairs(environment_sealed(occapabilities.overlay(own, environment_variables(config, pages, dir)))) {
-        if !environment_git_refused(name) { out.push_str("$name=$value\0") }
+        if environment_git_refused(name) { continue }
+        let text = if !vars.is_empty() && std.text.ascii_upper_str(name) == "PATH" { host_path(value, vars) } else { value }
+        out.push_str("$name=$text\0")
     }
     out
 }

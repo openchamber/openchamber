@@ -26,7 +26,7 @@ priv fn sb_run(cmd: std.sys.Command, no_match: bool, input: str, timeout: u64) -
     if input.is_empty() { options.stdin = .Null }
     options.stderr = .Null
     let started = std.sys.Clock.now()
-    let child = std.sys.spawn_io(cmd,options) ?? return .None
+    let child = std.sys.spawn_io(host_ready(cmd),options) ?? return .None
     defer std.sys.IoChild.abort(move child)
     if !input.is_empty() {
         child.write_all(input) ?? return .None
