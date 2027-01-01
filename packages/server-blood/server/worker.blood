@@ -146,9 +146,11 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         }
         if meta.route_id == NODE_VERSION { return .Reply(problem(404,"Not found")) }
         if view_route(meta.route_id) && meta.route_id != 290 { return view_here(req,meta,config,pages) }
-        if meta.route_id == 828 {
+        // These were asked about the trust of a folder before they did anything.
+        if meta.route_id == 828 || meta.route_id == 35 || (meta.route_id == 33 && hub(req, config).is_some()) || meta.route_id == 1720 ||
+            meta.route_id == 1721 || (meta.route_id >= 1750 && meta.route_id <= 1753) {
             for folder in forward_folder_names(req) {
-                if folder_trust(config, folder, false, "") is .Some(answer) { return .Reply(answer) }
+                if folder_trust(config, folder, false, "") is .Some(answer) { return .Reply(settings_plain(answer, true)) }
             }
         }
         if meta.route_id == 828 { return .Reply(limit_activate(req,meta,config,pages)) }

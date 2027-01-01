@@ -30,6 +30,8 @@ priv struct Access {
     durable: Durable = Durable {},
     // Read once at the start, a worker cannot list variables.
     opencode_env: Vec<(str, str)> = [],
+    // The PATH the login shell of the user gave, which stays in front of the folders of a chosen program.
+    login_path: str = "",
     writer_pin: Profile = Profile {},
     writer_generation: str = "",
     watch_owner: str = "",

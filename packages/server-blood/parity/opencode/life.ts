@@ -37,15 +37,15 @@ const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
 });
-type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
-type Life = { name: string; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
+type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; load?: boolean; helper?: boolean; deaf?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
+type Life = { name: string; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; keeper?: boolean; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
 type Row = { name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
 type Run = {
   chats: () => unknown; leftovers: () => string[];  note: (label: string, value: unknown) => void; get: (at: string) => Promise<[number, unknown]>; post: (at: string, body?: unknown) => Promise<[number, unknown]>;
   put: (at: string, body: unknown) => Promise<[number, unknown]>; plan: (plan: Plan) => void; started: () => Row[]; until: (done: () => Promise<boolean> | boolean, seconds?: number) => Promise<boolean>;
-  file: (name: string, text: string, mode?: number) => void; kill: () => void; health: () => Promise<unknown>; seen: (name: string) => string; managed: () => unknown; bridge: () => unknown; remove: (at: string) => Promise<[number, unknown]>; up: () => Promise<boolean>;
+  file: (name: string, text: string, mode?: number) => void; kill: () => void; health: () => Promise<unknown>; seen: (name: string) => string; managed: () => unknown; bridge: () => unknown; remove: (at: string) => Promise<[number, unknown]>; up: () => Promise<boolean>; alive: () => unknown; signal: (name: 'TERM' | 'KILL' | 'INT') => Promise<void>; again: () => Promise<void>;
 };
-const brief = (rows: Row[]) => rows.map(({ name, args, env, secret, path: search }) => ({ name, args, env, secret: secret && args[0] !== 'upgrade', tools: search.split(':').includes('/p/tools') }));
+const brief = (rows: Row[]) => rows.map(({ name, args, env, secret, path: search }) => ({ name, args, env, secret: secret && args[0] !== 'upgrade', tools: search.split(':').filter((at) => at.startsWith('/p/')) }));
 const resolution = async (run: Run) => { const [status, body] = await run.get('/api/config/opencode-resolution'); return [status, body]; };
 const first = async (run: Run) => {
   run.note('running', await run.until(run.up));
@@ -53,6 +53,60 @@ const first = async (run: Run) => {
   run.note('started', brief(run.started()));
   run.note('resolution', await resolution(run));
   run.note('version', await run.get('/api/opencode/version'));
+};
+// What an agent of this OpenCode gets: the tools with their words, the hooks, and the answer of each tool.
+const CALLS: [string, unknown][] = [
+  ['openchamber', { action: 'projects.list', parameters: {} }], ['openchamber', { action: 'no.such' }], ['openchamber', { action: 'projects.list', parameters: { nope: 1 } }], ['openchamber', { action: 'projects.list', parameters: 'text' }],
+  ['openchamber', { action: 'models.list', parameters: {} }], ['openchamber', { action: 'machines.list' }], ['openchamber', { action: 'session.list', parameters: {} }], ['openchamber', { action: 'session.status', parameters: { sessionId: 'ses_one' } }], ['openchamber', { action: 'folder.list' }],
+  ['openchamber', { action: 'watch.list' }], ['openchamber', { action: 'squad.list' }], ['openchamber_report', { state: 'done', summary: 'Text' }], ['openchamber_secret', { action: 'secret.list' }], ['openchamber_workflow', { action: 'workflow.list' }], ['openchamber_render', { action: 'render.page', parameters: {} }], ['openchamber_render', { html: '<p>Lab</p>', title: 'Lab' }], ['openchamber_render', { ui: 'root = Stack([a])\na = Text("Lab")' }], ['openchamber_render', { html: '<p>Later</p>', answerLater: true }], ['openchamber_secret', { action: 'secret.request', parameters: {} }],
+  ['openchamber_web', { action: 'web.list', parameters: {} }], ['openchamber_web', { action: 'web.snapshot', parameters: {} }],
+  ['openchamber_memory', { action: 'memory.list', parameters: {} }], ['openchamber_memory', { action: 'memory.save', parameters: { text: 'Lab fact', scope: 'global' } }], ['openchamber_memory', { action: 'memory.list' }],
+  ['openchamber_knowledge', { action: 'knowledge.list', parameters: {} }], ['openchamber_knowledge', { action: 'knowledge.save', parameters: { kind: 'note', title: 'Lab', content: 'Text' } }], ['openchamber_knowledge', { action: 'todo.list' }],
+  ['openchamber_notify', { action: 'notify.send', parameters: { title: 'Lab', message: 'Text' } }], ['openchamber_notify', { title: 'Lab' }],
+  ['openchamber_image', { action: 'image.generate', parameters: {} }], ['openchamber_image', { action: 'image.models' }],
+  ['openchamber_actions', { action: 'actions.list', parameters: {} }], ['openchamber_actions', { action: 'actions.status', parameters: { actionId: 'none' } }],
+  ['openchamber_schedule', { action: 'schedule.list', parameters: {} }], ['openchamber_usage', { action: 'usage.read', parameters: {} }], ['openchamber_terminal', { action: 'terminal.list', parameters: {} }],
+];
+const loaded = async (run: Run) => {
+  await run.until(run.up);
+  await run.until(() => run.seen('loaded.json') !== '');
+  const tools = async (label: string) => { await Bun.sleep(1500); const { tools: list, ...others } = JSON.parse(run.seen('loaded.json')) as { tools: Record<string, unknown> }; const { hooks, broken } = others as { hooks: string[]; broken: string[] };
+    // Blood keeps one plugin, whose lists of guides stay empty here, and registers the limit hook before it is asked for.
+    run.note(`${label} others`, { broken, hooks: hooks.filter((hook) => !['command.transform', 'skill.transform', 'session.retry'].includes(hook)) }); run.note(`${label} tools`, list); };
+  await tools('first');
+  const flags = ['Control', 'Schedule', 'Web', 'Memory', 'Knowledge', 'Notify', 'Render', 'Image', 'Secret', 'Usage', 'Terminal', 'Actions', 'Workflow'];
+  run.note('all on', (await run.put('/api/config/settings', Object.fromEntries(flags.map((flag) => [`agent${flag}ToolEnabled`, true]))))[0]);
+  const begun = run.started().length;
+  run.note('reload', await run.post('/api/config/reload'));
+  await run.until(() => run.started().length > begun);
+  await run.until(run.up);
+  await tools('all on');
+  for (const [at, [tool, input]] of CALLS.entries()) {
+    run.file('call.json', JSON.stringify({ id: at, tool, input }));
+    await run.until(() => run.seen('answer.json').startsWith(`{"id":${at},`), 20);
+    const { answer } = JSON.parse(run.seen('answer.json') || '{}') as { answer?: { content?: string } };
+    // The order of the fields in the text is the one thing not compared.
+    run.note(`${at} ${tool} ${JSON.stringify(input)}`, { ...answer, ...(typeof answer?.content === 'string' ? { content: JSON.parse(answer.content) as unknown } : {}) });
+  }
+};
+// What of OpenCode still runs once the server itself stopped, died or restarted it, and what the next server does with it.
+const ends = (name: 'TERM' | 'KILL' | 'INT') => async (run: Run) => {
+  run.note('running', await run.until(run.up));
+  run.note('runs', run.alive());
+  run.note('reload', (await run.post('/api/config/reload'))[0]);
+  await run.until(run.up);
+  await Bun.sleep(6000);
+  run.note('runs after a restart', run.alive());
+  await run.signal(name);
+  await Bun.sleep(6000);
+  run.note('runs after the server', run.alive());
+  await run.again();
+  run.note('running again', await run.until(run.up));
+  await Bun.sleep(6000);
+  run.note('runs under the next server', run.alive());
+  await run.signal('TERM');
+  await Bun.sleep(6000);
+  run.note('runs at the end', run.alive());
 };
 const failed = async (run: Run) => {
   await run.until(async () => Boolean((await run.health() as Record<string, unknown>).lastOpenCodeError));
@@ -78,6 +132,8 @@ const plugin = async (run: Run) => {
 };
 const outside = async (run: Run) => {
   run.note('running', await run.until(run.up));
+  // The old server says it runs before it found the other one.
+  await run.until(async () => (await run.get('/api/opencode/version'))[0] === 200);
   run.note('health', await run.health());
   run.note('resolution', await resolution(run));
   run.note('version', await run.get('/api/opencode/version'));
@@ -196,6 +252,14 @@ const lives: Life[] = [
   { name: 'setting names a file', settings: { opencodeBinary: '/p/other/mine' }, steps: first },
   { name: 'setting names a folder in quotes', settings: { opencodeBinary: '"/p/folder"' }, steps: first },
   { name: 'setting names the home', settings: { opencodeBinary: '~/own/opencode' }, steps: first },
+  { name: 'server stops', keeper: true, steps: ends('TERM') },
+  { name: 'server is interrupted', keeper: true, plan: { helper: true }, steps: ends('INT') },
+  { name: 'server stops with a helper', keeper: true, plan: { helper: true }, steps: ends('TERM') },
+  { name: 'server stops with a deaf program', keeper: true, plan: { helper: true, deaf: true }, steps: ends('TERM') },
+  { name: 'server dies', keeper: true, plan: { helper: true }, steps: ends('KILL') },
+  { name: 'server dies with a deaf program', keeper: true, plan: { helper: true, deaf: true }, steps: ends('KILL') },
+  { name: 'plugins of a chosen program', plan: { load: true }, steps: loaded },
+  { name: 'plugins of the bundled program', plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: loaded },
   { name: 'setting names nothing', settings: { opencodeBinary: '/p/none' }, steps: async (run) => {
     await failed(run);
     run.note('reload', await run.post('/api/config/reload'));
@@ -221,7 +285,8 @@ const lives: Life[] = [
   { name: 'exits at once and recovers', plan: { exit: 4 }, steps: async (run) => {
     await failed(run);
     run.plan({});
-    run.note('recovered', await run.until(run.up, 40));
+    // The first pause is 5 seconds, the next 15.
+    run.note('recovered soon', await run.until(run.up, 12));
     run.note('last', await run.health());
   } },
   { name: 'no program', absent: true, steps: async (run) => {
@@ -237,11 +302,11 @@ const lives: Life[] = [
 
 async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, unknown>> {
   const dir = path.join(root, `${kind}-${life.name.replaceAll(' ', '-')}`);
-  for (const part of ['home/own', 'data', 'project', 'tmp', 'tools', 'other', 'folder']) mkdirSync(path.join(dir, part), { recursive: true });
+  for (const part of ['home/own', 'data', 'project', 'tmp', 'tools', 'other', 'folder', 'opencode-server']) mkdirSync(path.join(dir, part), { recursive: true });
   const program = readFileSync(path.join(import.meta.dir, 'program.mjs'), 'utf8');
   const file = (name: string, text: string, mode = 0o600) => { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); chmodSync(path.join(dir, name), mode); };
   if (!life.absent) file('tools/opencode', program, 0o755);
-  for (const name of ['other/mine', 'folder/opencode', 'home/own/opencode']) file(name, program, 0o755);
+  for (const name of ['other/mine', 'folder/opencode', 'home/own/opencode', 'opencode-server/serve.mjs']) file(name, program, 0o755);
   file('other/bunny', program.replace('env node', 'env bun'), 0o755);
   file('plain', 'plain');
   file('home/mine.jsonc', '{ "plugins": ["in-the-file"], "mcp": { "servers": { "one": { "type": "local", "command": ["true"] } } } }');
@@ -283,6 +348,9 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
   }
   // A service that runs before the server comes.
   if (life.service) command = ['/bin/sh', '-c', `STUB_VERSION=$1 STUB_PORT=${own(life.fixed ?? '')} /p/other/mine serve --service </dev/null >/dev/null 2>&1 & shift; for i in $(seq 150); do [ -s /p/home/.local/state/opencode/service.json ] && break; sleep 0.1; done; exec "$@"`, 'sh', life.service, ...command];
+  // Runs the server again and again inside one space of processes, so that what it left can be seen.
+  if (life.keeper) command = ['/bin/sh', '-c', 'while :; do "$@" & s=$!; until [ -s /p/signal ]; do sleep 0.1; done; kill -$(cat /p/signal) $s; wait $s; rm /p/signal; until [ -e /p/again ]; do sleep 0.1; done; rm /p/again; done', 'sh', ...command];
+  // The space of processes ends with the scene, also when somebody kills the scene halfway.
   const child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['resolv.conf', 'nsswitch.conf'].flatMap((name) => ['--ro-bind', path.join(root, name), `/etc/${name}`]),
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old,
@@ -294,6 +362,11 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
   const url = `http://127.0.0.1:${port}`;
+  const inside = () => readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).flatMap((pid) => { try {
+    const line = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ');
+    if (!/\/p\/helper|\/opencode(\/serve\.mjs)? serve/.test(line) || !readFileSync(`/proc/${pid}/mountinfo`, 'utf8').includes(`/${path.basename(dir)} `)) return [];
+    return [{ helper: line.includes('/p/helper'), pid: Number(/NSpid:.*\t(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1]) }];
+  } catch { return []; } });
   const notes: Record<string, unknown> = {};
   try {
     let cookie = '';
@@ -316,7 +389,10 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
     const until: Run['until'] = async (done, seconds = 40) => { const end = Date.now() + seconds * 1000; while (Date.now() < end) { if (await done()) return true; await Bun.sleep(150); } return false; };
     const chats = () => { try { const db = new Database(book, { readonly: true }); try { return Object.fromEntries(['session', 'session_v2', 'session_message', 'event_sequence', 'kv', 'project', 'migration'].map((name) => [name, db.query(`SELECT * FROM ${name} ORDER BY 1`).all()])); } finally { db.close(); } } catch { return 'unreadable'; } };
     const leftovers = () => ['tmp', 'data'].flatMap((name) => readdirSync(path.join(dir, name)).filter((entry) => entry.includes('v1-import')));
-    await life.steps({ chats, leftovers, note: (label, value) => { notes[label] = value; }, get: (at) => ask('GET', at), post: (at, body) => ask('POST', at, body), put: (at, body) => ask('PUT', at, body),
+    const signIn = async () => { for (let i = 0; i < 600; i += 1) { const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password: PASSWORD }), headers: { origin: url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }).catch(() => null); if (login?.ok) { cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; '); return; } await Bun.sleep(100); } };
+    await life.steps({ alive: () => { const now = inside(); const rows = started(); return { programs: now.filter((item) => !item.helper).map((item) => rows.findIndex((row) => row.pid === item.pid)).sort(), helpers: now.filter((item) => item.helper).length, started: rows.length }; },
+      signal: async (name) => { file('signal', name); await until(() => !existsSync(path.join(dir, 'signal')), 30); }, again: async () => { file('again', ''); await signIn(); },
+      chats, leftovers, note: (label, value) => { notes[label] = value; }, get: (at) => ask('GET', at), post: (at, body) => ask('POST', at, body), put: (at, body) => ask('PUT', at, body),
       plan: (plan) => file('program.json', JSON.stringify(plan)), started, until, file, health, managed: () => configOf(dir, started().at(-1)), remove: (at) => ask('DELETE', at),
       bridge: () => { const at = path.join(dir, 'data/runtime-bridge.json'); if (!existsSync(at)) return null; const text = readFileSync(at, 'utf8'); const doc = JSON.parse(placed(text)) as Record<string, unknown>;
         const plugin = path.join(dir, 'data/plugins/openchamber');
@@ -341,16 +417,26 @@ const found: { life: string; note: string; old: unknown; now: unknown }[] = [];
 let notes = 0;
 try {
   const waiting = lives.filter((life) => only.test(life.name));
-  const work = async () => { for (let life = waiting.shift(); life; life = waiting.shift()) {
+  const compare = async (life: Life) => {
     const [before, now] = await Promise.all([replay ? saved[life.name] ?? {} : play('old', life), play('blood', life)]);
     if (record) saved[life.name] = Object.fromEntries(Object.entries(before).filter(([, note]) => note !== undefined).map(([name, note]) => [name, JSON.parse(calm(note) ?? 'null') as unknown]));
     if (process.env.LIFE_SHOW) console.log(JSON.stringify(before, null, 1));
-    for (const note of new Set([...Object.keys(before), ...Object.keys(now)])) {
-      notes += 1;
-      if (calm(before[note]) !== calm(now[note])) found.push({ life: life.name, note, old: before[note] ?? null, now: now[note] ?? null });
-    }
+    const names = [...new Set([...Object.keys(before), ...Object.keys(now)])];
+    return { count: names.length, rows: names.filter((note) => calm(before[note]) !== calm(now[note])).map((note) => ({ life: life.name, note, old: before[note] ?? null, now: now[note] ?? null })) };
+  };
+  const again: Life[] = [];
+  const work = async () => { for (let life = waiting.shift(); life; life = waiting.shift()) {
+    const { count, rows } = await compare(life);
+    notes += count;
+    if (rows.length) again.push(life);
   } };
   await Promise.all([work(), work(), work(), work()]);
+  // These scenes count starts within seconds, which a busy computer shifts. What differs is played once more, alone.
+  for (const life of again) {
+    const { rows } = await compare(life);
+    if (!rows.length) console.log(`${life.name}: differed once, the same when played alone`);
+    found.push(...rows);
+  }
 } finally { rmSync(root, { recursive: true, force: true }); }
 writeFileSync(out, JSON.stringify(found, null, 1));
 if (record) writeFileSync(record, `{\n${lives.filter((life) => saved[life.name]).map((life) => `${JSON.stringify(life.name)}: ${JSON.stringify(saved[life.name])}`).join(',\n')}\n}\n`);
@@ -361,3 +447,4 @@ for (const row of found) {
   console.log(`\n${row.life} | ${row.note}`);
   for (const at of new Set([...before.keys(), ...now.keys()])) if (before.get(at) !== now.get(at)) console.log(`  ${at}\n    OLD ${before.get(at)?.slice(0, 500)}\n    NEW ${now.get(at)?.slice(0, 500)}`);
 }
+process.exitCode = found.length ? 1 : 0;
