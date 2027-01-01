@@ -321,7 +321,7 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             _ => return,
         }
         let now = machine_time()
-        let (ended,fresh) = pages.with_mutex { mut p => remote_ready(mut p.remote_ended,now) }
+        let (ended,fresh) = pages.with_mutex { mut p => chats_settled(mut p.remote_ended,now) }
         if now < full && ended.is_empty() { continue }
         full = now + 1000
         provide { TimerGate(config,pages) } {

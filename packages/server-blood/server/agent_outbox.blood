@@ -154,7 +154,7 @@ priv fn outbox_hubs(config: Access) -> Vec<(str,str)> needs { std.sys.Fs,std.os.
 priv const REMOTE_QUIET_MS: u64 = 500
 
 // Chats that have been quiet long enough, and those that have not.
-priv fn remote_ready(mut ended: Map<str, u64>, now: u64) -> (Set<str>, Set<str>) {
+priv fn chats_settled(mut ended: Map<str, u64>, now: u64) -> (Set<str>, Set<str>) {
     let ready: Set<str> = Set.new()
     let fresh: Set<str> = Set.new()
     for (chat,at) in ended.entries() { let _ = if at + REMOTE_QUIET_MS <= now { ready.insert(chat.clone()) } else { fresh.insert(chat.clone()) } }
