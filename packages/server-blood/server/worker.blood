@@ -264,7 +264,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id == 608 {
             if !call_live(pages,meta) { return .Abort }
             provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-                return .Reply(publication_http(req,config,reader,writes))
+                return .Reply(publication_http(mut req,config,pages))
             }
         }
         if walk_route(meta.route_id) {
@@ -277,7 +277,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if push_route(meta.route_id) { return .Reply(push_http(config,req,meta,queue,pages)) }
         if (meta.route_id >= 601 && meta.route_id <= 607) || (meta.route_id >= 1360 && meta.route_id <= 1371) ||
             (meta.route_id >= 630 && meta.route_id <= 646) || (meta.route_id >= 2660 && meta.route_id <= 2665) {
-            if image_request(req, meta, config, pages, account_turn, reader) is .Some(answer) { return answer }
+            if image_request(mut req, meta, config, pages, account_turn, reader) is .Some(answer) { return answer }
         }
         if meta.route_id == 413 { return .Reply(local_manual(req,meta,config,pages,queue)) }
         if meta.route_id == NODE_PREVIEW { return .Reply(node_preview_request(req,meta,config,pages)) }

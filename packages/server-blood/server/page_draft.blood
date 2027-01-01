@@ -1,0 +1,190 @@
+namespace server
+
+// A page an agent shares with people. It waits here until the chat's card
+// sends its document, or until the person presses Send on a message.
+
+priv struct ShareAsk {
+    people: Vec<(str, str)>,
+    summary: str,
+    wants: bool,
+    hours: Option<f64>,
+    message: Option<str>,
+    plan: Option<std.json.Value>,
+}
+
+priv fn share_email(text: str) -> bool {
+    let at = text.find("@") ?? return false
+    let host = text[at + 1..text.len()].clone()
+    for c in text.chars() { if c <= 32 || c == 60 || c == 62 || c == 34 { return false } }
+    if at == 0 || host.contains("@") { return false }
+    for i in 1..host.len() { if host.byte(i) == '.' && i + 1 < host.len() { return true } }
+    false
+}
+
+priv fn share_names(value: std.json.Value) -> Option<Vec<str>> {
+    let list: Vec<str> = []
+    let rows = value.clone()
+    if value.as_str() is .Some(text) {
+        if !text.trim().starts_with("[") {
+            for line in text.split("\n") { if !line.trim().is_empty() { list.push(line.trim()) } }
+            return if list.is_empty() { .None } else { .Some(list) }
+        }
+        rows = std.json.Value.parse(text) ?? return .None
+    }
+    if !rows.is_array() || rows.len() == 0 { return .None }
+    for i in 0..rows.len() { list.push(((rows.at(i) ?? .Null).as_str()?).trim()) }
+    .Some(list)
+}
+
+priv fn share_plan(raw: std.json.Value) -> Option<std.json.Value> {
+    let steps = page_maybe(raw, "steps")?
+    if !steps.is_array() || steps.len() == 0 || steps.len() > 60 { return .None }
+    let list: Vec<std.json.Value> = []
+    for i in 0..steps.len() {
+        let step = steps.at(i) ?? .Null
+        let title = queue_value(step, "title").as_str()?.trim()
+        let (id, detail) = ((step.get("id") ?? .Str("s${i + 1}")).as_str()?.trim(), (step.get("detail") ?? .Str("")).as_str()?.trim())
+        if title.is_empty() || action_units(title) > 300 || action_units(detail) > 4000 || id.is_empty() || id.len() > 40 || !page_token(id, id.len()) { return .None }
+        list.push(squad_fields([("id", .Str(id)), ("title", .Str(title)), ("detail", if detail.is_empty() { .Null } else { .Str(detail) })]))
+    }
+    .Some(queue_list(list))
+}
+
+priv fn share_person(raw: str) -> Result<(str, str), str> {
+    if raw.ends_with(">") && page_at(raw, "<") is .Some(at) {
+        let mail = std.text.ascii_lower_str(raw[at + 1..raw.len() - 1].trim())
+        if !mail.is_empty() && !mail.contains("<") && !mail.contains(">") {
+            if !share_email(mail) || action_units(mail) > 254 { return .Err("share.recipients: \"${model_prefix(raw, 40)}\" has no valid email") }
+            let name = raw[0..at].trim()
+            if name.len() > 1 && name.starts_with("\"") && name.ends_with("\"") { name = name[1..name.len() - 1].trim() }
+            return .Ok((if name.is_empty() { mail.clone() } else { name }, mail))
+        }
+    }
+    if !share_email(raw) { return .Ok((raw.clone(), "")) }
+    if action_units(raw) > 254 { return .Err("share.recipients: an email is longer than 254 characters") }
+    let mail = std.text.ascii_lower_str(raw)
+    .Ok((mail.clone(), mail))
+}
+
+priv fn share_ask(raw: std.json.Value) -> Result<ShareAsk, str> {
+    let value = raw.clone()
+    if raw.as_str() is .Some(text) { if text.trim().starts_with("{") { value = std.json.Value.parse(text) ?? .Null } }
+    if !value.is_object() { return .Err("share must be an object: { recipients: [\"Name\"] }") }
+    let names = share_names(queue_value(value, "recipients")) ?? return .Err("share.recipients is required: one name per person, as the user named them")
+    let summary = (value.get("summary") ?? .Str("")).as_str() ?? return .Err("share.summary must be text")
+    let wants = match page_maybe(value, "expectAnswer") {
+        .None | .Some(.Bool(true)) => true, .Some(.Bool(false)) => false,
+        .Some(other) => match other.as_str() ?? "" { "true" => true, "false" => false, _ => return .Err("share.expectAnswer must be a boolean") },
+    }
+    let hours: Option<f64> = .None
+    if page_maybe(value, "expiresInHours") is .Some(asked) {
+        let count = asked.as_f64() ?? std.num.parse_f64((asked.as_str() ?? "").trim()) ?? 0.0
+        if count < 1.0 || !count.is_finite() { return .Err("share.expiresInHours must be a number of at least 1") }
+        hours = .Some(count)
+    }
+    let message: Option<str> = .None
+    if page_maybe(value, "message") is .Some(text) {
+        let said = text.as_str() ?? "\0"
+        if said == "\0" || action_units(said) > 20000 { return .Err("share.message must be markdown text of at most 20000 characters") }
+        message = .Some(said.trim())
+    }
+    let plan: Option<std.json.Value> = .None
+    if page_maybe(value, "plan") is .Some(steps) {
+        plan = .Some(share_plan(steps) ?? return .Err("share.plan must be { steps: [{ id?, title, detail? }] } with 1 to 60 steps; an id is letters, digits, - or _"))
+    }
+    if names.len() > 10 { return .Err("share.recipients names ${names.len()} people; the limit is 10") }
+    if names.contains("") { return .Err("share.recipients must be non-empty names") }
+    for name in names { if action_units(name) > 317 { return .Err("share.recipients: \"${model_prefix(name, 20)}…\" is too long") } }
+    let people: Vec<(str, str)> = []
+    for name in names { match share_person(name) { .Ok(person) => people.push(person.clone()), .Err(text) => return .Err(text.clone()) } }
+    for (label, mail) in people { if label != mail && action_units(label) > 60 { return .Err("share.recipients: \"${model_prefix(label, 20)}…\" is longer than 60 characters") } }
+    let seen: Set<str> = Set.new()
+    for (label, mail) in people {
+        if !seen.insert(if mail.is_empty() { std.text.ascii_lower_str(label) } else { mail.clone() }) { return .Err("share.recipients names someone twice; each person gets one link") }
+    }
+    let words: Vec<str> = []
+    for word in summary.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") { if !word.is_empty() { words.push(word.clone()) } }
+    let short = std.text.join(words, " ")
+    if action_units(short) > 200 { return .Err("share.summary is ${action_units(short)} characters; the limit is 200") }
+    if plan is .Some(steps) {
+        let ids: Set<str> = Set.new()
+        for i in 0..steps.len() { if !ids.insert(field_text(steps.at(i) ?? .Null, "id")) { return .Err("share.plan names a step id twice; each step needs its own") } }
+        if message.is_some() { return .Err("Send share.message or share.plan, not both") }
+    }
+    if message == .Some("") { return .Err("share.message is empty") }
+    .Ok(ShareAsk { people, summary: short, wants, hours, message, plan })
+}
+
+priv fn share_result(title: str, group: std.json.Value) -> std.json.ObjectBuilder {
+    let rows = queue_value(group, "recipients")
+    let list: Vec<std.json.Value> = []
+    let note = "The chat card shows the current status. Report only the status shown for each recipient at the time of this call. Sent means the relay accepted the page; receipt is unconfirmed."
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let status = field_text(row, "status")
+        if "open locked answered".split(" ").contains(status) { status = if field_text(row, "url").is_empty() { "preparing" } else { "link-ready" } }
+        if status == "no-account" { status = "failed" }
+        list.push(squad_fields([("label", queue_value(row, "label")), ("status", .Str(status.clone()))]))
+        let said = match status {
+            "confirm" => "not sent; use the link and PIN option in the card",
+            "draft" => "draft: nothing is sent until you press Send in the card",
+            "preparing" => "being prepared; the card shows when it's sent or if it needs you to act",
+            "link-ready" => "link ready: copy the link and PIN from the card and send them yourself",
+            "expired" => "expired; see the card",
+            "cancelled" => "withdrawn",
+            _ => "failed; see the card",
+        }
+        note.push("\n${field_text(row, "label")}: $said")
+    }
+    note.push("\nEach answer arrives later in this session as an <openchamber-share-answer> message. End your turn or go on with other work; don't wait, poll or ask the user to paste the answer.")
+    let out = std.json.object()
+    out.push("title", .Str(title.clone()))
+    out.push("shared", squad_fields([("recipients", queue_list(list)), ("expiresAt", .Str(context_iso(page_time(queue_value(group, "expiresAt"))) ?? ""))]))
+    out.push("note", .Str(note))
+    move out
+}
+
+priv fn share_refuse(call: occaller.Call, status: u16, text: str, code: str = "") -> occaller.Reply {
+    occaller.finish(call, .Error(occaller.Failure { status, message: text.clone(), code: code.clone() }))
+}
+
+priv fn share_draft(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, call: occaller.Call, title: str, html: str, ask: ShareAsk) -> occaller.Reply
+    needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let side = page_side(config)
+    if !side.open() { return share_refuse(call, 403, SEND_OFF, "enterprise_mode") }
+    for (_, mail) in ask.people { if !mail.is_empty() { return share_refuse(call, 403, ACCOUNT_LATER, "account_delivery_unavailable") } }
+    let id = page_id("sp_", call.session, call.call_id)
+    page_wait(pages, id)
+    defer page_done(pages, id)
+    let rows = match page_load(config, false) { .Ok(list) => list, .Err(text) => return share_refuse(call, 500, text, "") }
+    let group = page_find(rows, id) ?? .Null
+    if group.is_null() {
+        let now = queue_now()
+        let people: Vec<std.json.Value> = []
+        for (label, _) in ask.people {
+            let (key, pin) = page_new_key() ?? return share_refuse(call, 500, "Could not save the shared page", "")
+            people.push(page_fresh(squad_fields([("recipientId", .Str("r${people.len() + 1}")), ("label", .Str(label.clone())), ("pin", .Str(pin)), ("linkKey", .Str(key)),
+                ("status", .Str(if ask.message.is_some() { "draft" } else { "preparing" }))])))
+        }
+        let kind = if ask.plan.is_some() { "plan" } else if ask.message.is_some() { "message" } else if ask.wants { "questionnaire" } else { "page" }
+        group = squad_fields([("version", page_stamp(1)), ("id", .Str(id.clone())), ("sessionId", .Str(call.session.clone())), ("callId", .Str(call.call_id.clone())),
+            ("title", .Str(title.clone())), ("kind", .Str(kind)), ("expectAnswer", .Bool(ask.wants)), ("summary", if ask.summary.is_empty() { .Null } else { .Str(ask.summary.clone()) }),
+            ("createdAt", page_stamp(now)), ("expiresAt", page_stamp(page_deadline(now, ask.hours))), ("relayBase", .Str(side.base.clone())), ("documentState", .Str("preparing")),
+            ("message", if ask.message is .Some(text) { .Str(text.clone()) } else { .Null }), ("plan", ask.plan.clone() ?? .Null), ("recipients", queue_list(people))])
+        if !dispatch_allowed(config) || !page_keep(config, pages, false, group) { return share_refuse(call, 500, "Could not save the shared page", "") }
+    }
+    let out = share_result(title, group)
+    if !html.is_empty() {
+        let plain = out.finish()
+        let note = field_text(plain, "note")
+        let lower = std.text.ascii_lower_str(html).replace(" ", "").replace("\"", "").replace("'", "")
+        for mark in ["src=https://", "src=http://", "url(https://", "url(http://"] {
+            if lower.contains(mark) { note.push("\nThe page names https images: they show here but not on the shared page, which loads only data: and the local images the chat inlines."); break }
+        }
+        let shown = std.json.object()
+        page_pick(mut shown, plain, "title shared")
+        occhatassets.describe_page(config.root, html, mut shown, note)
+        return occaller.finish(call, .Success(shown.finish()))
+    }
+    occaller.finish(call, .Success(out.finish()))
+}

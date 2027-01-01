@@ -621,9 +621,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(json(403,r#"{"error":"A paired device is a local way in; add it after signing in with the password","code":"account_session"}"#))
     }
     if device_route(req.route_id) && config.supervised.is_none() { return device_admit(req, fields, config, valid) }
-    if (req.route_id >= 601 && req.route_id <= 608) || req.route_id == 1740 || (req.route_id >= 1795 && req.route_id <= 1797) {
-        // A paired device reads and answers pages sent to this owner. Publishing and the relay stay with the owner.
-        if (device && !(req.route_id >= 601 && req.route_id <= 604)) || session.keyed.is_some() { return .Reply(problem(403,"Owner access required")) }
+    if req.route_id == 1740 || (req.route_id >= 1795 && req.route_id <= 1797) {
+        if device || session.keyed.is_some() { return .Reply(problem(403,"Owner access required")) }
         if req.route_id != 1740 && !relay_owner_host(config) { return .Reply(problem(404,"Not found")) }
         return relay_admit(req, fields, config, valid)
     }

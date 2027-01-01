@@ -1,7 +1,7 @@
 namespace server
 
 priv fn managed_account_request(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
-    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, req: http.Request) -> http.Response
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, mut req: http.Request) -> http.Response
     needs { PushDisk, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     writer.with_mutex { mut _host =>
         if !owned_live(gate) || LaunchImage.check(0) != 1 { return problem(503,"Server stopping") }
@@ -12,7 +12,12 @@ priv fn managed_account_request(config: Access, gate: std.sync.Shared<std.sync.M
             if fields.get("content-type").is_none() { return problem(415,"Expected application/json") }
         }
         let response = if req.route_id >= 471 {
-            native_account_pages(req,config,mut event)
+            // Nothing else changes pages while the writer is held.
+            let own = std.sync.Shared.new(std.sync.Mutex.new(pages_new()))
+            let reply = page_http(mut req,req.route_id + 130,config,own)
+            for told in own.with_mutex({ mut p => std.mem.take(mut p.routing_events) }) { event.push(told) }
+            std.sync.Shared.release_mutex(move own)
+            move reply
         } else if path.starts_with("/api/openchamber-account/sync/") || path == "/api/openchamber-account/sign-ins" ||
             path == "/api/openchamber-account/sign-ins/" {
             managed_account_sync(req,config,mut _host,mut event)
@@ -80,16 +85,16 @@ priv fn account_worker_route(id: u32) -> bool needs { ochandoff.Channel } {
 
 priv fn image_bound_request(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, book: std.sync.Shared<std.sync.Mutex<PromptBook>>,
-    meta: http.RequestMeta, req: http.Request) -> http.Outcome
+    meta: http.RequestMeta, mut req: http.Request) -> http.Outcome
     needs { FetchNative, PushDisk, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel,
         AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna,
         ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire,
         std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if (req.route_id >= 461 && req.route_id <= 464) || (req.route_id >= 471 && req.route_id <= 477) {
         if req.route_id <= 464 && LaunchImage.check(0) == 1 { login_prepare_request(req,config) }
-        let reply = managed_account_request(config,gate,writer,req)
+        let reply = managed_account_request(config,gate,writer,mut req)
         if !sync_skill_round(req,reply) || !managed_skill_installs(config,gate,writer) { return .Reply(reply) }
-        let next = managed_account_request(config,gate,writer,req)
+        let next = managed_account_request(config,gate,writer,mut req)
         return .Reply(if next.status == 200 { next } else { reply })
     }
     if req.route_id == 645 || req.route_id == 646 {
@@ -324,13 +329,7 @@ priv fn image_owned_routes(config: Access, mut b: http.RouterBuilder) fails { ht
     b.add_with_plan(http.Method.Put, path, 464, .Worker { max_bytes: .Some(1048576) })?
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
     let write = http.BodyPlan.Worker { max_bytes: .Some(32768) }
-    b.add_with_plan(http.Method.Get, "/api/openchamber/received-pages", 471, read)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/received-pages", 472, write)?
-    b.add_with_plan(http.Method.Get, "/api/openchamber/received-pages/*path", 473, read)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/received-pages/*path", 474, write)?
-    b.add_with_plan(http.Method.Get, "/api/openchamber/share-pages/*path", 475, read)?
-    b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/share-pages/*path", 476, read)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/share-pages/*path", 477, write)?
+    local_page_routes(mut b, 471)?
     if !config.image.api.is_empty() {
         b.add_with_plan(http.Method.Post, "/api/session/{id}/prompt", 28, write)?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/interrupt", 647, .Worker { max_bytes: .Some(64) })?

@@ -1,0 +1,399 @@
+namespace server
+
+// Actions on a page the owner shared. The links of its recipients live on the
+// relay, which holds the sealed page until it is answered or withdrawn.
+
+priv fn page_sent(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, input: std.json.Value) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, LaunchImage, PushDisk } {
+    let side = page_side(config)
+    let now = queue_now()
+    let step = page_step(req)
+    if route == 605 {
+        if !side.open() { return page_send_off(false) }
+        let groups = match page_load(config, false) { .Ok(list) => list, .Err(text) => return page_error(500, text) }
+        let list = page_native_list(config, pages, step)
+        for group in groups {
+            if !side.takes(field_text(group, "relayBase")) { continue }
+            if step == "sent" { list.push((page_time(queue_value(group, "createdAt")), page_view(group, false))) }
+            else if page_waiting_view(group, now) is .Some(row) { list.push(row) }
+        }
+        return page_list(mut list)
+    }
+    if step == "archive" && page_archived(req).is_none() { return page_error(400, "archived must be a boolean") }
+    if step == "contact" && field_text(input, "action") != "use-link" { return page_error(400, "action must be use-link") }
+    let (session, call) = (page_param(req, 0) ?? return web_broken(400), page_param(req, 1) ?? return web_broken(400))
+    let id = page_id("sp_", session, call)
+    let person = "cancel dismiss resend contact".split(" ").contains(step) && route == 607
+    let recipient = if person { page_param(req, 2) ?? return web_broken(400) } else { "" }
+    if route == 607 { page_wait(pages, id) }
+    defer { if route == 607 { page_done(pages, id) } }
+    let groups = match page_load(config, false) { .Ok(list) => list, .Err(text) => return page_error(500, text) }
+    let found = page_find(groups, id)
+    if found is .Some(group) { if field_text(group, "sessionId") != session || field_text(group, "callId") != call { found = .None } }
+    if !side.open() { return page_send_off(if found is .Some(group) { page_was_sent(group) } else { false }) }
+    let .Some(group) = found else { return page_error(404, "No shared page for this call") }
+    if !side.takes(field_text(group, "relayBase")) { return page_send_off(page_was_sent(group)) }
+    if route == 606 {
+        if step != "preview" || req.param(1) == .Some("preview") && !page_path_preview(req) { return json(200, page_view(group, true).encode()) }
+        return match page_read("${page_folder(config, false)}/$id.html") {
+            .Ok(.Some(text)) => json(200, squad_fields([("html", .Str(text.clone()))]).encode()),
+            .Ok(.None) => page_error(404, "The page has not been prepared yet"),
+            .Err(text) => page_error(500, text),
+        }
+    }
+    let work = PageJob { config: config.clone(), pages: pages.share(), side: side.clone(), group: group.clone() }
+    defer page_over(move work)
+    if !person {
+        return match step {
+            "archive" => {
+                let wanted = page_archived(req) ?? false
+                if queue_value(group, "archivedAt").is_null() == wanted {
+                    if !page_keep(config, pages, false, page_put(group, "archivedAt", if wanted { page_stamp(now) } else { .Null })) { return page_unsaved(config, false) }
+                }
+                json(200, squad_fields([("archived", .Bool(wanted))]).encode())
+            },
+            "document" => work.upload(input, ["preparing", "failed"]),
+            _ => work.message(input),
+        }
+    }
+    let rows = queue_value(group, "recipients")
+    for i in 0..rows.len() {
+        if field_text(rows.at(i) ?? .Null, "recipientId") != recipient { continue }
+        return match step {
+            "cancel" => work.cancel(i),
+            "dismiss" => work.dismiss(i),
+            "resend" => work.resend(i),
+            _ => work.contact(i),
+        }
+    }
+    page_error(404, "No such recipient")
+}
+
+// A call can itself be named `preview`.
+priv fn page_path_preview(req: http.Request) -> bool {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    path.split("/").len() == 8
+}
+
+pub struct PageJob {
+    config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    side: PageSide,
+    group: std.json.Value,
+}
+
+priv fn page_over(move job: PageJob) {
+    let PageJob { pages, .. } = move job
+    std.sync.Shared.release_mutex(move pages)
+}
+
+pub fn PageJob.row(job: PageJob, index: u64) -> std.json.Value { queue_value(job.group, "recipients").at(index) ?? .Null }
+
+pub fn PageJob.save(mut job: PageJob, group: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !page_keep(job.config, job.pages, false, group) { return false }
+    job.group = page_shape(group, "group") ?? group.clone()
+    true
+}
+
+pub fn PageJob.show(job: PageJob) -> http.Response { json(200, page_view(job.group, true).encode()) }
+
+pub fn PageJob.ask(job: PageJob, action: str, row: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.os.Libc, PushDisk } {
+    let id = queue_value(row, "shareId")
+    page_relay(job.config, job.side, field_text(job.group, "relayBase"), squad_fields([("action", .Str(action.clone())), ("id", id.clone()),
+        ("ids", queue_list([id])), ("access", .Str("pin")), ("key", queue_value(row, "linkKey")), ("pin", queue_value(row, "pin"))]))
+}
+
+// The link leaves the relay, unless its answer came first.
+pub fn PageJob.withdraw(mut job: PageJob, index: u64) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    let row = job.row(index)
+    if page_by_account(row) {
+        // No account of this server can take such a page back.
+        if !page_account_sent(row) || queue_flag(row, "relayClosed") { return .None }
+        if job.side.enterprise { return .Some(page_error(403, ACCOUNT_OFF, "enterprise_mode")) }
+        return .Some(page_error(403, ACCOUNT_LATER, "account_delivery_unavailable"))
+    }
+    if field_text(row, "shareId").is_empty() || queue_flag(row, "relayClosed") { return .None }
+    let late = page_error(409, "They answered before the link was withdrawn")
+    let states = job.ask("states", row)
+    if !page_failure(states).is_empty() { return .Some(page_error(502, "Could not reach the relay: ${page_failure(states)}")) }
+    let state = page_states(states)
+    if !state.is_empty() && field_text(state[0], "status") == "answered" {
+        if page_live(row) {
+            let next = page_merged(job.config, job.side, job.group, row, state[0])
+            if next != row && !job.save(page_row(job.group, index, next)) { return .Some(page_unsaved(job.config, false)) }
+        }
+        return .Some(late)
+    }
+    let closed = job.ask("revoke", row)
+    if !page_failure(closed).is_empty() {
+        if page_gone(closed) { return .None }
+        return .Some(page_error(502, "Could not reach the relay: ${page_failure(closed)}"))
+    }
+    let .Some(last) = page_shape(closed, "state") else { return .None }
+    if field_text(last, "status") != "answered" { return .None }
+    let next = page_closed(job.config, job.side, row, last)
+    if field_text(last, "answer").is_empty() {
+        next = page_all(next, [("status", .Str("answered")), ("answeredAt", page_answered_at(last)), ("error", .Str("The relay no longer holds the answer"))])
+    }
+    if next != row && !job.save(page_row(job.group, index, next)) { return .Some(page_unsaved(job.config, false)) }
+    .Some(late)
+}
+
+priv fn page_states(reply: std.json.Value) -> Vec<std.json.Value> {
+    let rows = queue_value(reply, "states")
+    let list: Vec<std.json.Value> = []
+    if !rows.is_array() { return list }
+    for i in 0..rows.len() { if page_shape(rows.at(i) ?? .Null, "state") is .Some(state) { list.push(state) } }
+    list
+}
+
+priv fn page_answered_at(state: std.json.Value) -> std.json.Value needs { std.sys.Clock } {
+    let at = queue_value(state, "answeredAt")
+    if at.is_null() { page_stamp(queue_now()) } else { at }
+}
+
+priv fn page_recorded(config: Access, side: PageSide, row: std.json.Value, state: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    let next = page_put(row, "answeredAt", page_answered_at(state))
+    let bad = page_all(next, [("status", .Str("failed")), ("error", .Str("The answer could not be decrypted"))])
+    let reply = page_relay(config, side, "", squad_fields([("action", .Str("unseal")), ("access", .Str("pin")), ("key", queue_value(row, "linkKey")),
+        ("pin", queue_value(row, "pin")), ("answer", queue_value(state, "answer"))]))
+    let answer = queue_value(reply, "answer")
+    let (summary, sent) = (answer.get("summary") ?? .Str(""), answer.get("submittedAt") ?? .Null)
+    if queue_value(answer, "v").as_f64() != .Some(1.0) || !summary.is_str() || (answer.get_view("submittedAt").is_some() && sent.as_f64().is_none()) { return bad }
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return bad)
+    page_all(next, [("answer", squad_fields([("summary", .Str(model_prefix((summary.as_str() ?? "").trim(), 500))), ("data", queue_value(answer, "data")), ("submittedAt", sent)])),
+        ("status", .Str("answered")), ("error", .Null), ("delivery", squad_fields([("messageId", .Str("msg_$id")), ("delivered", .Bool(false))]))])
+}
+
+// What the relay says about a link that was open until now.
+priv fn page_merged(config: Access, side: PageSide, group: std.json.Value, row: std.json.Value, state: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    let next = if page_maybe(state, "opens") is .Some(opens) { page_put(row, "opens", opens) } else { row.clone() }
+    let closed: std.json.Value = .Bool(queue_flag(state, "closed"))
+    match field_text(state, "status") {
+        "open" | "locked" | "expired" => page_put(next, "status", queue_value(state, "status")),
+        "cancelled" => page_all(next, [("status", .Str("cancelled")), ("relayClosed", closed)]),
+        "missing" => if queue_now().to_f64() >= page_time(page_or(row, "expiresAt", queue_value(group, "expiresAt"))) { page_put(next, "status", .Str("expired")) }
+            else { page_all(next, [("status", .Str("failed")), ("relayClosed", .Bool(true)), ("error", .Str("The relay no longer has this link"))]) },
+        "answered" => if field_text(state, "answer").is_empty() {
+            page_all(next, [("status", .Str("answered")), ("answeredAt", page_answered_at(state)), ("relayClosed", closed), ("error", .Str("The relay no longer holds the answer"))])
+        } else { page_recorded(config, side, next, state) },
+        _ => next,
+    }
+}
+
+priv fn page_closed(config: Access, side: PageSide, row: std.json.Value, state: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    let next = page_put(row, "relayClosed", .Bool(true))
+    if field_text(state, "answer").is_empty() || queue_value(row, "answer").is_object() || field_text(row, "status") == "failed" { return next }
+    page_recorded(config, side, next, state)
+}
+
+// Keys of a page that never reached an account.
+pub fn PageJob.discard(job: PageJob, row: std.json.Value) -> std.json.Value needs { std.sys.Fs } {
+    if !page_by_account(row) { return row.clone() }
+    std.sys.Fs.remove(page_sealed(page_folder(job.config, false), field_text(job.group, "id"), row)) ?? ()
+    page_put(row, "account", page_all(queue_value(row, "account"), [("shareId", .Null), ("pageKey", .Null), ("context", .Null), ("manifest", .Null),
+        ("wrappedDeviceIds", queue_list([])), ("wraps", std.json.object().finish()), ("signature", .Null), ("posted", .Bool(false)),
+        ("attempted", .Bool(false)), ("sealedOnDisk", .Bool(false))]))
+}
+
+pub fn PageJob.cancel(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    match field_text(job.row(index), "status") {
+        "cancelled" => return job.show(),
+        "answered" => return page_error(409, "They already answered"),
+        "expired" => return page_error(409, "The link already expired"),
+        _ => (),
+    }
+    if job.withdraw(index) is .Some(refusal) { return refusal }
+    let row = page_all(job.discard(job.row(index)), [("status", .Str("cancelled")), ("relayClosed", .Bool(true)), ("error", .Null)])
+    if !job.save(page_row(job.group, index, row)) { return page_unsaved(job.config, false) }
+    job.show()
+}
+
+pub fn PageJob.dismiss(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let row = job.row(index)
+    if field_text(row, "status") != "expired" { return page_error(409, "Only an expired link can leave the waiting list") }
+    if !queue_flag(row, "dismissed") && !job.save(page_row(job.group, index, page_put(row, "dismissed", .Bool(true)))) { return page_unsaved(job.config, false) }
+    job.show()
+}
+
+priv fn page_fresh(row: std.json.Value) -> std.json.Value {
+    page_all(row, [("shareId", .Null), ("url", .Null), ("opens", queue_list([])), ("answeredAt", .Null), ("answer", .Null), ("delivery", .Null),
+        ("relayClosed", .Bool(false)), ("error", .Null)])
+}
+
+priv fn page_new_key() -> Option<(str, str)> needs { std.sys.Random } {
+    let key = std.enc.base64_str(std.sys.Random.bytes(32) ?? return .None, .UrlNoPad)
+    loop {
+        let raw = std.sys.Random.bytes(4) ?? return .None
+        let n = raw[0].to_u64() * 16777216 + raw[1].to_u64() * 65536 + raw[2].to_u64() * 256 + raw[3].to_u64()
+        if n >= 4294000000 { continue }
+        let digits = "000000${n % 1000000}"
+        return .Some((key, digits[digits.len() - 6..digits.len()].clone()))
+    }
+}
+
+pub fn PageJob.resend(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    let row = job.row(index)
+    match field_text(row, "status") {
+        "answered" => return page_error(409, "They already answered"),
+        "cancelled" => return page_error(409, "The link was cancelled"),
+        "draft" => return page_error(409, "The message is still a draft"),
+        _ => (),
+    }
+    if field_text(job.group, "documentState") != "ready" { return page_error(409, "The page is still being prepared") }
+    if page_live(row) || page_by_account(row) { if job.withdraw(index) is .Some(refusal) { return refusal } }
+    else if !field_text(row, "shareId").is_empty() && !queue_flag(row, "relayClosed") { let _ = job.ask("revoke", row) }
+    let (key, pin) = page_new_key() ?? return page_error(500, "No random numbers")
+    let now = queue_now()
+    let next = page_all(page_fresh(job.discard(job.row(index))), [("pin", .Str(pin)), ("linkKey", .Str(key)), ("status", .Str("preparing")),
+        ("sentAt", page_stamp(now)), ("expiresAt", page_stamp(page_deadline(now, .None)))])
+    if !job.save(page_row(job.group, index, service_replace(next, "dismissed", .None))) { return page_unsaved(job.config, false) }
+    job.upload(.Null, ["preparing"])
+}
+
+pub fn PageJob.contact(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    let row = job.row(index)
+    if !page_by_account(row) { return page_error(409, "This person gets a link, not a page in their account") }
+    if !"draft preparing confirm no-account failed".split(" ").contains(field_text(row, "status")) {
+        return page_error(409, "The page is already in their account; withdraw it first")
+    }
+    if job.withdraw(index) is .Some(refusal) { return refusal }
+    let status = if field_text(row, "status") == "draft" { "draft" } else { "preparing" }
+    let next = page_all(page_fresh(job.discard(job.row(index))), [("via", .Str("link")), ("account", .Null), ("status", .Str(status.clone()))])
+    if !job.save(page_row(job.group, index, next)) { return page_unsaved(job.config, false) }
+    if status == "preparing" && field_text(job.group, "documentState") == "ready" { return job.upload(.Null, ["preparing"]) }
+    job.show()
+}
+
+pub fn PageJob.message(mut job: PageJob, input: std.json.Value) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let rows = queue_value(job.group, "recipients")
+    let drafts = 0u64
+    for i in 0..rows.len() { if field_text(rows.at(i) ?? .Null, "status") == "draft" { drafts += 1 } }
+    if field_text(job.group, "kind") != "message" || drafts == 0 { return page_error(409, "No draft waits to be sent") }
+    let group = job.group.clone()
+    if input.get_view("message").is_some() {
+        let text = field_text(input, "message").trim()
+        if text.is_empty() { return page_error(400, "message must be non-empty text") }
+        let size = action_units(text)
+        if size > 20000 { return page_error(400, "message is $size characters; the limit is 20000") }
+        group = page_put(group, "message", .Str(text))
+    }
+    let now = queue_now()
+    let span = page_time(queue_value(group, "expiresAt")) - page_time(queue_value(group, "createdAt"))
+    let (longest, chosen) = (page_deadline(now, .None).to_f64(), now.to_f64() + span)
+    let end = std.json.Value.from_f64(if chosen < longest { chosen } else { longest })
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, "status") != "draft" { continue }
+        group = page_row(group, i, page_all(row, [("status", .Str("preparing")), ("sentAt", page_stamp(now)), ("expiresAt", end.clone())]))
+    }
+    if !job.save(group) { return page_unsaved(job.config, false) }
+    job.show()
+}
+
+priv fn page_source(job: PageJob, title: str, raw: std.json.Value) -> std.json.Value {
+    let group = job.group
+    if field_text(group, "kind") == "message" && !field_text(group, "message").is_empty() {
+        return squad_fields([("format", .Str("message")), ("text", queue_value(group, "message")), ("summary", .Null)])
+    }
+    if field_text(group, "kind") == "plan" && queue_value(group, "plan").is_array() {
+        return squad_fields([("format", .Str("plan")), ("text", .Str(title.clone())), ("summary", queue_value(group, "summary")), ("steps", queue_value(group, "plan"))])
+    }
+    let summary = queue_value(raw, "summary")
+    if !"ui html".split(" ").contains(field_text(raw, "format")) || field_text(raw, "text").is_empty() || !(summary.is_null() || summary.is_str()) { return .Null }
+    let short = model_prefix(field_text(raw, "summary"), 200)
+    squad_fields([("format", queue_value(raw, "format")), ("text", .Str(model_prefix(field_text(raw, "text"), 200000))), ("summary", if short.is_empty() { .Null } else { .Str(short) })])
+}
+
+// Seals the page for everyone who still waits for it and hands it to the relay.
+pub fn PageJob.upload(mut job: PageJob, input: std.json.Value, statuses: Vec<str>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, PushDisk } {
+    let waiting: Vec<u64> = []
+    let draft = false
+    let rows = queue_value(job.group, "recipients")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        draft = draft || field_text(row, "status") == "draft"
+        if field_text(row, "shareId").is_empty() && statuses.contains(field_text(row, "status")) { waiting.push(i) }
+    }
+    if waiting.is_empty() {
+        return page_error(409, if draft { "The message is still a draft; it goes out when the user sends it from the card" } else { "Every recipient already has this page" })
+    }
+    let pending: Vec<u64> = []
+    let group = job.group.clone()
+    let now = queue_now().to_f64()
+    for i in waiting {
+        let row = job.row(i)
+        if now > page_time(page_or(row, "expiresAt", queue_value(group, "expiresAt"))) - 300000.0 {
+            group = page_row(group, i, page_all(row, [("status", .Str("expired")), ("error", .Null)]))
+        } else { pending.push(i) }
+    }
+    if pending.len() != waiting.len() && !job.save(group) { return page_unsaved(job.config, false) }
+    if pending.is_empty() { return page_error(409, "The share expired before its page was uploaded") }
+    let path = "${page_folder(job.config, false)}/${field_text(job.group, "id")}.html"
+    let saved: Option<str> = .None
+    if field_text(job.group, "documentState") == "ready" {
+        match page_read(path) { .Ok(found) => saved = found.clone(), .Err(text) => return page_error(500, text) }
+    }
+    let first = saved.is_none()
+    let html = saved ?? field_text(input, "html")
+    if first && html.trim().is_empty() { return page_error(400, "html is required") }
+    let named = field_text(input, "title").trim()
+    let title = if first && !named.is_empty() { named } else { field_text(job.group, "title") }
+    let source = if first { page_source(job, title, queue_value(input, "source")) } else { queue_value(job.group, "documentSource") }
+    let document = squad_fields([("v", page_stamp(1)), ("title", .Str(title.clone())), ("html", .Str(html.clone()))])
+    if source.is_object() {
+        document = page_set(document, "source", source.clone())
+        if page_maybe(source, "steps") is .Some(steps) { document = page_set(document, "steps", steps) }
+    }
+    if document.encode().len() + 29 > 33554432 { return page_error(413, "The page is larger than the 32 MB a shared page can be") }
+    if first {
+        if !page_write(path, html) { return page_unsaved(job.config, false) }
+        if !job.save(page_all(job.group, [("title", .Str(title)), ("documentState", .Str("ready")), ("documentSource", source)])) { return page_unsaved(job.config, false) }
+    }
+    for i in pending {
+        let row = job.row(i)
+        let next = if page_by_account(row) {
+            page_all(row, [("status", .Str("failed")), ("error", .Str("Could not send: ${if job.side.enterprise { ACCOUNT_OFF } else { ACCOUNT_LATER }}"))])
+        } else {
+            let want = queue_flag(job.group, "expectAnswer")
+            let reply = page_relay(job.config, job.side, field_text(job.group, "relayBase"), squad_fields([("action", .Str("create")), ("access", .Str("pin")),
+                ("key", queue_value(row, "linkKey")), ("pin", queue_value(row, "pin")), ("kind", .Str(if want { "questionnaire" } else { "page" })),
+                ("expiresAt", page_or(row, "expiresAt", queue_value(job.group, "expiresAt"))), ("document", document.clone())]))
+            let (id, url) = (queue_value(reply, "id"), queue_value(reply, "url"))
+            let problem = if !page_failure(reply).is_empty() { page_failure(reply) } else if !id.is_str() || !url.is_str() { "The relay answered without a share id" } else { "" }
+            if problem.is_empty() {
+                page_all(row, [("shareId", id), ("url", url), ("status", .Str("open")), ("error", .Null), ("reached", .Bool(true)), ("sentAt", page_stamp(queue_now()))])
+            } else { page_all(row, [("status", .Str("failed")), ("error", .Str("Could not upload: $problem"))]) }
+        }
+        if !job.save(page_row(job.group, i, next)) { return page_unsaved(job.config, false) }
+    }
+    job.show()
+}
+
+// Two working days of this machine's calendar, or less when asked.
+priv fn page_deadline(start: u64, hours: Option<f64>) -> u64 needs { std.sys.Clock } {
+    let (at, left) = (start, 172800000u64)
+    while left > 0 {
+        let local = (at.to_i64() + page_zone(at)).to_u64()
+        let next = 86400000 - local % 86400000
+        // A day with a clock change is an hour longer or shorter.
+        let shift = page_zone(at) - page_zone(at + next)
+        let day = (next.to_i64() + shift).to_u64()
+        let week = (local / 86400000 + 4) % 7
+        if week == 0 || week == 6 { at += day; continue }
+        let step = std.num.min(left, day)
+        at += step
+        left -= step
+    }
+    let .Some(n) = hours else { return at }
+    std.num.min(at, start + (n * 3600000.0 + 0.5).floor().to_u64())
+}
+
+priv fn page_zone(ms: u64) -> i64 needs { std.sys.Clock } {
+    (std.sys.Clock.zone_offset(std.time.Timestamp { ns: ms.to_i64() * 1000000 }) ?? 0) * 1000
+}
