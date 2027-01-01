@@ -63,7 +63,7 @@ priv fn project(ctx: Context) -> Target fails { Fault } {
     if key.is_empty() { fail .Unavailable }
     check_id(key)?
     let stem = if key.len() <= 200 { key.clone() } else { "path_sha256_${std.enc.hex_32(std.crypto.sha256(key))}" }
-    Target { dir: std.path.normalize("${ctx.profile}/projects/$stem"), limit: 200, now: ctx.now_ms.to_f64() }
+    Target { dir: ocdirlock.clean("${ctx.profile}/projects/$stem"), limit: 200, now: ctx.now_ms.to_f64() }
 }
 
 priv fn memory_path(t: Target) -> str {

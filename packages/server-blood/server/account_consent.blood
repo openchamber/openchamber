@@ -135,7 +135,7 @@ priv fn consent_hub_request(req: http.Request, peer: ocpairing.Hub, pages: std.s
         let named: Option<str> = if json_fields(req) is .Some(doc) { consent_email(doc) } else { .None }
         let .Some(text) = named else { return invalid_request("Name the account by its email") }
         email = move text
-        id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503, "Could not ask"))
+        id = (std.Uuid.v4() ?? return problem(503, "Could not ask")).text()
     }
     let now = machine_time()
     let view = pages.with_mutex { mut p =>
@@ -231,7 +231,7 @@ priv fn image_guard(req: http.Request, config: Access, pages: std.sync.Shared<st
     if !own {
         let .Some(from) = peer else { return .None }
         if pages.with_mutex({ mut p => account_consent_allows(p.consent, from, machine_time()) }) { return .None }
-        return .Some(.Reply(json(403, r#"{"error":"Nobody on this computer has allowed setting it up with an account","code":"consent_required"}"#)))
+        return .Some(.Reply(json_plain(403, r#"{"error":"Nobody on this computer has allowed setting it up with an account","code":"consent_required"}"#)))
     }
     if id >= 2642 && id <= 2644 {
         let .Some(from) = peer else { return .Some(.Reply(json(403, r#"{"error":"Only a hub asks for this","code":"hub_only"}"#))) }

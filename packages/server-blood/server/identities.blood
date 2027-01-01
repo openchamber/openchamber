@@ -31,7 +31,7 @@ priv fn listed_projects(rows: std.json.Value) -> Vec<ListedProject> needs { std.
         let id = field_text(row, "id").trim()
         let named = field_text(row, "path").trim()
         if id.is_empty() || named.is_empty() { continue }
-        let path = std.path.normalize(named)
+        let path = ocdirlock.clean(named)
         if (out.find_index { kept => kept.id == id || kept.path == path }) is .Some(_) { continue }
         out.push(ListedProject { id, path })
     }
@@ -216,10 +216,28 @@ priv fn identity_used(folders: Vec<str>, except: u64, folder: str) -> bool {
     false
 }
 
+priv fn identities_saved(config: Access) -> Vec<ocknowledge.IdentityRecord> needs { std.sys.Fs } {
+    ocknowledge.registry_read(std.sys.Fs.read_text("${config.profile.path}/project-identities.json") ?? "") ?? []
+}
+
+// Resolved already, and the repository's settings are the same since.
+priv fn identity_known(records: Vec<ocknowledge.IdentityRecord>, id: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let .Some(i) = records.find_index { r => r.project == id } else { return false }
+    let .Some(stamp) = records[i].git else { return false }
+    git_stamp(stamp.path) == .Some(stamp.clone())
+}
+
 priv fn identities_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, rows: std.json.Value)
     needs { ProjectFiles, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let listed = listed_projects(rows)
+    // Git may be slow, as on a network folder, so it answers before the turn is taken.
+    let looks: Vec<Option<Looked>> = []
+    let before_turn = identities_saved(config)
+    for project in listed { looks.push(if identity_known(before_turn, project.id) { .None } else { .Some(identity_look(config, project)) }) }
     let turn = store_turn(config.profile.path, "project-identities", 60000)
     defer store_done(turn)
+    // Another server changed the list meanwhile. What it saved for it must stay, and the next pass takes the new one.
+    if (limit_settings(config).get("projects") ?? .Null).encode() != rows.encode() { return }
     let file = "${config.profile.path}/project-identities.json"
     let saved = std.sys.Fs.exists(file) ?? return
     let raw = ""
@@ -235,16 +253,13 @@ priv fn identities_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         std.sys.Fs.rename(file, "$file.unreadable-${machine_time()}") ?? ()
     }
     let before = ocknowledge.registry_text(records) ?? ""
-    let listed = listed_projects(rows)
     let kept: Vec<ocknowledge.IdentityRecord> = []
     for record in records { if (listed.find_index { project => project.id == record.project }) is .Some(_) { kept.push(record.clone()) } }
     records = kept
-    let looks: Vec<Option<Looked>> = []
-    for project in listed {
-        if (records.find_index { r => r.project == project.id }) is .Some(i) {
-            if records[i].git is .Some(stamp) && git_stamp(stamp.path) == .Some(stamp.clone()) { looks.push(.None); continue }
-        }
-        looks.push(.Some(identity_look(config, project)))
+    // Another server resolved the rest meanwhile, or the record it relied on is gone.
+    for i in 0..listed.len() {
+        if identity_known(records, listed[i].id) { looks[i] = .None }
+        else if looks[i].is_none() { looks[i] = .Some(identity_look(config, listed[i])) }
     }
     let first = identity_plan(listed, looks, records)
     for i in 0..listed.len() {
@@ -282,11 +297,13 @@ priv fn identities_follow(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         std.sys.Clock.sleep(std.time.millis(5))
     }
     defer pages.with_mutex { mut p => p.identities.busy = false }
-    let rows = limit_settings(config).get("projects") ?? .Null
-    let text = rows.encode()
-    if pages.with_mutex({ mut p => p.identities.seen == text }) { return }
-    identities_pass(config, pages, rows)
-    pages.with_mutex { mut p => p.identities.seen = text.clone() }
+    loop {
+        let rows = limit_settings(config).get("projects") ?? .Null
+        let text = rows.encode()
+        if pages.with_mutex({ mut p => p.identities.seen == text }) { return }
+        identities_pass(config, pages, rows)
+        pages.with_mutex { mut p => p.identities.seen = text.clone() }
+    }
 }
 
 // A chat that added its folder does not start a pass, the next change of the list does.

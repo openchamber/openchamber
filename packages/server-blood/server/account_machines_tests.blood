@@ -29,7 +29,7 @@ priv fn offered(server: str, fields: str = "\"online\":true,\"current\":false,\"
 }
 
 priv fn offer_state(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, wanted: str = "") -> str
-    needs { AccountOffers, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { AccountOffers, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, std.sys.Stdio } {
     match account_machines(config,pages,.None,wanted,false) {
         .Ok(rows) => {
             let out: Vec<str> = []
@@ -119,7 +119,7 @@ test "account machines are offered, connected on request and never lost to a fai
             let before = log.with_mutex { mut l => l.grants }
             list.with_mutex { mut l => l = "[${offered("server-peer-e-identity")}]" }
             let bridged = Access { machine_stub:0, ..config.clone() }
-            assert offer_state(bridged,pages,"server-peer-e-identity").starts_with("failedNo route") && log.with_mutex({ mut l => l.grants }) == before
+            assert offer_state(bridged,pages,"server-peer-e-identity").starts_with("failedThe machine could not be reached: ") && log.with_mutex({ mut l => l.grants }) == before
             }
         }
     } } }

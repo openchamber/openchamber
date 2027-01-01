@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { createHmac } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { hubIdentity, peerIdentity, startServer, stopAll, type Server } from '../machines/world.ts';
+import { hubIdentity, peerIdentity, startRelay, startServer, stopAll, type Server } from '../machines/world.ts';
 import { PASSWORD } from '../fixtures.ts';
 import type { Json } from '../model.ts';
 import { API, startService, type Logged, type Service } from './service.ts';
@@ -88,11 +88,12 @@ export class Play {
         .replace(/<pre>[\s\S]*<\/pre>/g, '<pre><an error page></pre>')
         .replace(/oc_ui_session_\d+=[^;]*/g, 'oc_ui_session=<session>')
         .replace(/OCK1(-[0-9A-Z]{4,5})+|(?:[0-9A-Z]{4,5}-){6,}[0-9A-Z]{1,5}/g, (found) => this.name('kit', found))
+        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (found) => this.name('uuid', found))
         .replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, (found) => this.name('code', found))
         .replace(/\b[0-9A-HJKMNP-TV-Z]{12}\b/g, (found) => this.name('code', `${found.slice(0, 4)}-${found.slice(4, 8)}-${found.slice(8)}`))
         .replace(/(?<![\w-])(?=[\w-]*[A-Z])(?=[\w-]*[a-z])[\w-]{20,}(?![\w-])/g, (found) => (/^(device|cred|oc)[-_]/.test(found) || found.startsWith('OpenChamber') || /^[a-z]+([A-Z][a-z]+)+$/.test(found) ? found : this.name('value', found)))
-        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (found) => this.name('uuid', found))
         .replace(/\b[0-9a-f]{32,64}\b/g, (found) => this.name('hash', found))
+        .replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{12}\b/g, (found) => this.name('node', found))
         .replace(/\b127\.0\.0\.1:\d+\b/g, '127.0.0.1:<port>').replace(/localhost:\d+/g, 'localhost:<port>');
     }
     // Tasks of another machine arrive in the order of their sealed names, which are random.
@@ -166,6 +167,12 @@ export class Play {
   async drained(at: Machine) { await this.told('', at); this.records.pop(); this.lastTold.delete(at); }
   async told(step: string, at: Machine, type = /^openchamber:account/, brief = false) {
     await Bun.sleep(300);
+    // Both servers tell the state of sync at most once a second, so an early look finds kinds
+    // they had not come to yet. The event that says what the server answers by now is the last.
+    if (String(type).includes('sync-changed')) {
+      const states = (status: any) => JSON.stringify(Object.entries(status?.namespaces ?? {}).map(([name, kind]: any) => [name, kind.state]).sort());
+      await this.until('', at, '/sync/status', (body) => !body.configured || states(body.status) === states((at.events as any[]).findLast((event) => type.test(event?.type ?? ''))?.properties?.status), 5);
+    }
     const list = at.events.slice(at.from).filter((event: any) => type.test(event?.type ?? event?.payload?.type ?? ''));
     at.from = at.events.length;
     const shown: string[] = [];
@@ -262,6 +269,9 @@ if (import.meta.main) {
   if (!scenes || !/^(old|blood)-(old|blood)$/.test(pair) || !out) throw new Error('Usage: play.ts <chain> <kind-kind> <old checkout> <blood binary> <out.json> [regexp]');
   const service = startService();
   const outside = await startOutside();
+  // One computer reaches another one through a relay there. The other chains leave it dead.
+  const relay = chain === 'brought' ? await startRelay() : null;
+  if (relay) process.env.ACCOUNT_ENV = `${process.env.ACCOUNT_ENV ?? ''} OPENCHAMBER_RELAY_URL=${relay.url}`;
   let play: Play | null = null;
   try {
     const [first, second] = pair.split('-') as [Kind, Kind];
@@ -280,6 +290,7 @@ if (import.meta.main) {
     if (process.env.ACCOUNT_LOGS && play) for (const at of [play.a, play.b]) for (const name of ['log.txt', 'err.txt']) writeFileSync(`${out}.${at.server.name}.${name}`, readFileSync(path.join(at.server.dir, name)));
     await stopAll();
     outside.stop();
+    relay?.stop();
     service.stop();
   }
   process.exit(0);

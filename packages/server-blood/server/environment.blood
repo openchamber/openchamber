@@ -88,7 +88,7 @@ priv fn environment_projects(config: Access, folders: Vec<str>) -> Vec<str> need
     let list: Vec<str> = [folders[0].clone()]
     let rows = limit_settings(config).get("projects") ?? return list
     for i in 0..rows.len() {
-        let path = std.path.normalize(field_text(rows.at(i) ?? continue, "path"))
+        let path = ocdirlock.clean(field_text(rows.at(i) ?? continue, "path"))
         if !list.contains(path) && (folders.find_index { root => environment_inside(path, root) }).is_some() { list.push(path) }
     }
     list
@@ -119,11 +119,11 @@ priv fn environment_primary(checkout: str) -> Option<str> needs { std.sys.Fs } {
     }
     if git.is_empty() { return .None }
     if !ocdirlock.rooted(git) { git = "$checkout/$git" }
-    git = std.path.normalize(git)
+    git = ocdirlock.clean(git)
     let back = environment_line("$git/gitdir").trim()
     if back.is_empty() { return .None }
     if !ocdirlock.rooted(back) { back = "$git/$back" }
-    let linked = ocdirlock.wire(ocdirlock.resolve(std.path.normalize(back)) ?? return .None)
+    let linked = ocdirlock.wire(ocdirlock.resolve(ocdirlock.clean(back)) ?? return .None)
     let real = ocdirlock.wire(ocdirlock.resolve(checkout) ?? return .None)
     if linked != "$real/.git" || !(std.sys.Fs.exists(linked) ?? false) { return .None }
     let at = git.find("/.git/worktrees/") ?? return .None
@@ -188,8 +188,14 @@ priv fn environment_failed(reason: str, now: u64, code: str = "") -> str {
 // Nothing of the output is logged or returned to a client, only the outcome.
 priv fn environment_spawn(root: str, command: str, base: Vec<occapabilities.Variable>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> (str, Vec<occapabilities.Variable>) needs { std.sys.Process, std.sys.Clock } {
-    let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", command.clone()]
+    let cmd = if std.os.target() is .Windows {
+        let comspec = host_variable(ocdirlock.windows_variables(), "ComSpec")
+        std.sys.Command.win_shell(if comspec.is_empty() { "cmd.exe" } else { comspec }, command.clone())
+    } else {
+        let cmd = std.sys.command("/bin/sh")
+        cmd.args = ["-c", command.clone()]
+        cmd
+    }
     let env: Vec<str> = []
     for (name, value) in environment_pairs(base) { env.push("$name=$value") }
     cmd.env = .Some(env)
@@ -198,7 +204,7 @@ priv fn environment_spawn(root: str, command: str, base: Vec<occapabilities.Vari
     options.stdin = .Null
     options.stderr = .Null
     let started = std.sys.Clock.now()
-    let child = std.sys.spawn_io(cmd, options) ?? return (environment_failed("spawn", environment_now()), [])
+    let child = std.sys.spawn_io(host_ready(cmd), options) ?? return (environment_failed("spawn", environment_now()), [])
     defer std.sys.IoChild.abort(move child)
     let data = std.bytes.Bytes.new()
     loop {

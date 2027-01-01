@@ -250,10 +250,21 @@ so chats, sign-ins and settings are shared with the user's other OpenCode.
   chats name the process that works on them, and trigger claims are files.
 - A server of a build before places signs no `server.json` and takes no turns,
   so a start beside it is refused with "Another server already uses".
+- After an update such a server, or the old web one, may still run. The desktop
+  app restarts the ones `openchamber serve` put in the background with its own
+  command before it starts (`restartOlderServers`), on their port and with their
+  password. One in a terminal stays, and the app names it in a dialog. On
+  Windows and in an AppImage the app only names them. In a terminal
+  `openchamber serve` names the server and `openchamber restart` replaces it.
+- A shared file turn covers reading and writing that file. Git, requests and
+  waits belong before or after it: another server goes on without the turn after
+  five seconds. Only the single use of an extension's refresh token is waited
+  for under its own turn.
 - On Linux web takes the same exclusive
   `server.lock` with `/usr/bin/flock` when the file exists. Before first use web publishes
   `run/instances/PID-*` and checks again for the lock. Blood checks those
-  instances after taking the lock. Older web builds only publish the instance,
+  instances after taking the lock, on macOS and Windows by the start time of
+  the process. Older web builds only publish the instance,
   so they must stay stopped while Blood runs.
 - An OpenCode that a killed web server left is ended before a new one starts. Web
   writes down its boot and start time in `managed-opencode`. Linux web refuses

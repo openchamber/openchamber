@@ -12,7 +12,8 @@ import { scenes as base } from './twins-scenes.ts';
 import { stores } from './twins-stores.ts';
 import { workflows } from './twins-workflows.ts';
 import { left } from './twins-left.ts';
-const scenes = [...base, ...stores, ...workflows, ...left];
+import { heirs } from './twins-heirs.ts';
+const scenes = [...base, ...stores, ...workflows, ...left, ...heirs];
 
 process.umask(0o077);
 const [checkout = '', blood = '', out = '', ...rest] = process.argv.slice(2);

@@ -463,7 +463,7 @@ priv fn machine_shown(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 }
 
 priv fn machine_manage(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, refreshes: std.sync.Channel<u8>)
-    -> http.Response needs { LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    -> http.Response needs { std.sys.Stdio, LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     let id = req.param(0) ?? return machine_nowhere()
     if !ph_hex(id,12) { return machine_nowhere() }
     let book = machine_book(config) ?? return machine_nowhere()
@@ -560,7 +560,7 @@ priv fn machine_spread(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 priv fn machine_watch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ready: std.sync.Channel<u8>)
-    needs { std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    needs { std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     let seeded = false
     let icon = ""
     while !queue.with_mutex({ mut q => q.stopped }) {

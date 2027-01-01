@@ -1,0 +1,6 @@
+namespace occli
+
+// build.sh replaces this file in its build copy with the release version.
+pub fn version() -> str needs { std.sys.Env } {
+    std.sys.Env.var("OPENCHAMBER_VERSION") ?? "0.0.0-dev"
+}

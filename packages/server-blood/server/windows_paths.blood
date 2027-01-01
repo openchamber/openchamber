@@ -17,12 +17,6 @@ priv fn agent_mine(path: str, st: std.sys.CStat) -> bool needs { std.os.Libc } {
     ocdirlock.numbered(now) && ocdirlock.same(st, now) && ocdirlock.named(fd.borrow(), path) && ocdirlock.owned(fd.borrow(), now, 0)
 }
 
-// The owner and the mode of something inside a folder that was checked already.
-// Modes on Windows are made up.
-priv fn own_mode(st: std.sys.CStat, mask: u16, mode: u16 = 0) -> bool {
-    std.os.target() is .Windows || (ocdirlock.mine(st) && (std.sys.stat_mode(st) & mask) == mode)
-}
-
 // Looking up a Windows share would contact another machine with this user's
 // credentials. Such a path is only shown.
 priv fn plugin_config_local(path: str) -> bool {

@@ -296,7 +296,8 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const ours = (text: string) => !text.includes('ses_') || (scene.mine ? text.includes(scene.mine) : !/ses_\w+n\d+[a-z]?\b/.test(text));
   const files: Record<string, Json> = {};
   const after = walk(data);
-  for (const [name, mark] of Object.entries(after)) if (before[name] !== mark && !skip?.test(name)) {
+  // Empty locks by which Blood servers on one profile take turns, see DOCUMENTATION.md. One with text in it counts.
+  for (const [name, mark] of Object.entries(after)) if (before[name] !== mark && !skip?.test(name) && !(name.startsWith('turns/') && mark.split(':')[1] === '0')) {
     // A lock may be gone by the time it is read.
     try { files[name] = { mode: mark.split(':')[3] ?? '', content: calm(parse(name === 'voice-keys.json' ? approvals(readFileSync(path.join(data, name), 'utf8')) : sound(readFileSync(path.join(data, name)))).value, server) }; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
@@ -308,6 +309,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const key = createHash('sha256').update(token).digest('hex');
   const hide = (text: string) => marks.reduce((all, [mark, name]) => all.replaceAll(mark, name), text)
     .replace(/(\\"at\\":)\d{13}/g, '$1\\"<now ms>\\"')
+    .replace(/"git\/\d[\w.]*"/g, '"git/<version>"')
     .replace(/\bidentity-\d{13}-[a-z0-9]+/g, 'identity-<id>')
     // Both hold the random id of the repository.
     .replace(/worktree_[\w-]{43}(?![\w-])/g, 'worktree_<id>')

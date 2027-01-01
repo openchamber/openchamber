@@ -88,7 +88,7 @@ priv fn program_named(config: Access, raw: str) -> str needs { std.sys.Fs, std.o
     }
     if program_file(text) is .Some(st) {
         if std.sys.stat_meta(st).kind == .Dir {
-            return std.path.normalize("$text/${if std.os.target() is .Windows { "opencode.exe" } else { "opencode" }}")
+            return ocdirlock.clean("$text/${if std.os.target() is .Windows { "opencode.exe" } else { "opencode" }}")
         }
     }
     text
@@ -105,7 +105,7 @@ priv fn program_search(config: Access, name: str) -> str needs { std.sys.Fs, std
     for dir in (occapabilities.found(config.shell_env, "PATH") ?? "").split(if windows { ";" } else { ":" }) {
         if dir.is_empty() { continue }
         for file in names {
-            let path = std.path.normalize("$dir/$file")
+            let path = ocdirlock.clean("$dir/$file")
             if program_runs(path) { return path }
         }
     }

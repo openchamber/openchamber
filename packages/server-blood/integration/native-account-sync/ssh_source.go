@@ -35,7 +35,7 @@ func (s managedSSHSource) SyncSSH(b accountBinding) (string, string, func(string
 		}
 		defer f.Close()
 		var st syscall.Stat_t
-		if syscall.Fstat(int(f.Fd()), &st) != nil || path == s.DataDir && st.Mode&07777 != 0700 {
+		if syscall.Fstat(int(f.Fd()), &st) != nil {
 			return 0, 0, false
 		}
 		return uint64(st.Dev), st.Ino, true

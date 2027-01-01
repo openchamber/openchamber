@@ -372,7 +372,7 @@ priv fn service_files(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
     cmd: ocguestservice.Command, body: std.json.Value) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let bad = problem(400, "BAD_PATH")
     if cmd.path.starts_with("/") || cmd.path.starts_with("~") { return bad }
-    let path = std.path.normalize(std.path.join(config.root,cmd.path))
+    let path = ocdirlock.clean(std.path.join(config.root,cmd.path))
     if (path != config.root && !path.starts_with("${config.root}/")) || !agent_parent(path) { return bad }
     let action = field_text(body,"op")
     if action == "stat" || action == "list" {

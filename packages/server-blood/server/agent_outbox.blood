@@ -109,7 +109,7 @@ priv fn remote_taken(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
         }
     }
     let at = machine_time()
-    let entry = ocdispatch.taken_over(remote,id,server_label(),queue_flag(old,"chosenByAuto"),at,ocnodes.stamp(at)) ?? return
+    let entry = ocdispatch.taken_over(remote,id,server_label(config),queue_flag(old,"chosenByAuto"),at,ocnodes.stamp(at)) ?? return
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
     defer dir.close_quiet()
     let _ = outbox_put(config,dir,entry,at)

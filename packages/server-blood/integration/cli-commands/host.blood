@@ -1,0 +1,1060 @@
+namespace occli
+
+// host command, port of commands-host.ts and machine-work/provision.ts.
+
+const ACCOUNT_BASE: str = "/api/openchamber-account"
+const HOST_INVITE_PATTERN_LEN_MIN: u64 = 12
+const HOST_INVITE_PATTERN_LEN_MAX: u64 = 20
+
+struct HostServer {
+    port: u64,
+    started: bool,
+    startup: str,
+    startup_message: Option<str>,
+}
+
+struct AccountInfo {
+    id: str,
+    email: str,
+}
+
+struct SignInFlow {
+    user_code: str,
+    verification_uri: str,
+    verification_uri_complete: Option<str>,
+    expires_at: f64,
+    state: str,
+}
+
+struct AccountStatus {
+    available: bool,
+    reason: str,
+    accounts: Vec<AccountInfo>,
+    sign_in: Option<SignInFlow>,
+}
+
+struct EnrolmentInfo {
+    code: str,
+    expires_at: f64,
+    link: str,
+    check: Option<str>,
+    match_code: Option<str>,
+    match_confirmed: bool,
+}
+
+struct KeysEntry {
+    account_id: str,
+    keys: str,
+    syncs: bool,
+    enrolment: Option<EnrolmentInfo>,
+    enrolment_ended: Option<str>,
+    error: Option<str>,
+}
+
+struct SyncNamespace {
+    state: str,
+    last_synced_at: Option<f64>,
+    deferred_count: u64,
+    error: std.json.Value,
+}
+
+struct SyncStatusBody {
+    configured: bool,
+    account_sync: bool,
+    kinds: Vec<(str, bool)>,
+    has_status: bool,
+    namespaces: Vec<(str, SyncNamespace)>,
+}
+
+struct HostLogin {
+    provider: str,
+    account: str,
+    label: str,
+    instance: Option<str>,
+}
+
+struct HostResult {
+    account_id: str,
+    email: str,
+    logins: Vec<HostLogin>,
+    sync_off: bool,
+}
+
+priv fn host_accounts_enabled() -> bool needs { std.sys.Env } {
+    let raw = std.sys.Env.var("OPENCHAMBER_ACCOUNT_API_URL") ?? ""
+    let override = raw.trim()
+    if override.is_empty() { return false }
+    let https = override.starts_with("https://")
+    let http = override.starts_with("http://")
+    if !https && !http { return false }
+    let prefix = if https { 8 } else { 7 }
+    let rest = override[prefix..override.len()]
+    let end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' { end = i; break }
+    }
+    let authority = rest[0..end]
+    if authority.is_empty() || authority.contains("@") { return false }
+    let hostname = if authority.starts_with("[") {
+        let close = authority.find("]") catch { NotFound { .. } => return false }
+        authority[0..close + 1].clone()
+    } else {
+        let colon = authority.find(":") catch { NotFound { .. } => authority.len() }
+        authority[0..colon].clone()
+    }
+    if hostname.is_empty() { return false }
+    if https { return true }
+    hostname == "localhost" || hostname == "127.0.0.1" || hostname == "[::1]" || hostname.ends_with(".localhost")
+}
+
+priv fn invite_code_of(value: Option<str>) -> Option<str> fails { CliError } {
+    let raw_input = match value {
+        .Some(text) => text,
+        .None => return .None,
+    }
+    let raw = raw_input.trim()
+    if raw.is_empty() { return .None }
+    if raw.starts_with("openchamber://") {
+        if !raw.starts_with("openchamber://join-account") {
+            fail CliError { message: "Use a link from \"Add a device to this account\" on the Account page.", exit_code: 2 }
+        }
+        let rest = raw["openchamber://join-account".len()..raw.len()].clone()
+        if !rest.is_empty() {
+            let first = rest.byte(0)
+            if first != '/' && first != '?' && first != '#' {
+                fail CliError { message: "Use a link from \"Add a device to this account\" on the Account page.", exit_code: 2 }
+            }
+        }
+        let hash_at = rest.find("#") catch { NotFound { .. } => rest.len() }
+        let before_hash = rest[0..hash_at].clone()
+        let q_at = before_hash.find("?") catch {
+            NotFound { .. } => return fail CliError { message: "Use a link from \"Add a device to this account\" on the Account page.", exit_code: 2 },
+        }
+        let query = before_hash[q_at + 1..before_hash.len()].clone()
+        let saw_c = false
+        let mut_code: Option<str> = .None
+        for pair in query.split("&") {
+            let eq = pair.find("=") catch { NotFound { .. } => continue }
+            let key = pair[0..eq]
+            if key == "c" && !saw_c {
+                saw_c = true
+                let raw_values = pair[eq + 1..pair.len()].clone()
+                let decoded = oc_percent_decode_form_str(raw_values)
+                if !decoded.is_empty() { mut_code = .Some(decoded) }
+            }
+        }
+        match mut_code {
+            .Some(code) => return .Some(code),
+            .None => return fail CliError { message: "Use a link from \"Add a device to this account\" on the Account page.", exit_code: 2 },
+        }
+    }
+    let valid = raw.len() >= HOST_INVITE_PATTERN_LEN_MIN && raw.len() <= HOST_INVITE_PATTERN_LEN_MAX
+    if valid {
+        for i in 0..raw.len() {
+            let c = raw.byte(i)
+            let ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == ' ' || c == '-'
+            if !ok { fail CliError { message: "The invitation is 12 letters and digits, or the link shown with it.", exit_code: 2 } }
+        }
+    }
+    if !valid { fail CliError { message: "The invitation is 12 letters and digits, or the link shown with it.", exit_code: 2 } }
+    .Some(raw.clone())
+}
+
+priv fn oc_percent_decode_form_str(input: str) -> str {
+    let bytes = std.enc.percent_decode_form_bytes(std.bytes.of_str(input)) catch {
+        std.Malformed { .. } => return input.clone(),
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn oc_display_width(text: str) -> u64 {
+    let width: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if (b & 0xC0) != 0x80 { width += 1 }
+    }
+    width
+}
+
+priv fn oc_char_byte_at(text: str, char_index: u64) -> u64 {
+    let chars: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if (b & 0xC0) != 0x80 {
+            if chars == char_index { return i }
+            chars += 1
+        }
+    }
+    text.len()
+}
+
+priv fn oc_wrap_note_line(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = text.clone()
+    while oc_display_width(rest) > 74 {
+        let byte74 = oc_char_byte_at(rest.clone(), 74)
+        let break_at = byte74
+        let i = byte74
+        let found = false
+        while i > 0 {
+            if rest.byte(i - 1) == ' ' { break_at = i; found = true; break }
+            i -= 1
+        }
+        if !found { break_at = byte74 }
+        if break_at == 0 { break_at = byte74 }
+        out.push(rest[0..break_at].clone())
+        rest = rest[break_at..rest.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
+priv fn host_note(out: Output, message: str, title: str) needs { std.sys.Stdio } {
+    let lines: Vec<str> = []
+    for raw_line in message.split("\n") {
+        for wrapped_line in oc_wrap_note_line(raw_line.clone()) { lines.push(wrapped_line.clone()) }
+    }
+    let wrapped: Vec<str> = []
+    wrapped.push("".clone())
+    for line in lines { wrapped.push(line.clone()) }
+    wrapped.push("".clone())
+    let max_width: u64 = oc_display_width(title.clone())
+    for line in wrapped.clone() {
+        let w = oc_display_width(line)
+        if w > max_width { max_width = w }
+    }
+    let width = max_width + 2
+    let bar = if out.unicode { "│" } else { "|" }
+    let connect_left = if out.unicode { "├" } else { "+" }
+    let corner_top = if out.unicode { "╮" } else { "+" }
+    let corner_bottom_right = if out.unicode { "╯" } else { "+" }
+    let corner_bottom_left = if out.unicode { "╰" } else { "+" }
+    let horizontal = if out.unicode { "─" } else { "-" }
+    let submit = if out.unicode { "◇" } else { "o" }
+    let color = out.color
+    let bar_colored = if color { "\x1b[90m${bar}\x1b[39m" } else { bar.clone() }
+    let submit_colored = if color { "\x1b[32m${submit}\x1b[39m" } else { submit.clone() }
+    let out_text = "${bar_colored}\n"
+    let title_width = oc_display_width(title.clone())
+    let dash_count = if width > title_width + 1 { width - title_width - 1 } else { 1 }
+    let top_rule = ""
+    for _ in 0..dash_count { top_rule.push(horizontal.clone()) }
+    top_rule.push(corner_top.clone())
+    let top_rule_colored = if color { "\x1b[90m${top_rule}\x1b[39m" } else { top_rule.clone() }
+    let title_colored = if color { "\x1b[0m${title}\x1b[0m" } else { title.clone() }
+    out_text.push("${submit_colored}  ${title_colored} ${top_rule_colored}\n")
+    for i in 0..wrapped.len() {
+        let line = wrapped[i].clone()
+        let line_width = oc_display_width(line.clone())
+        let pad = if width > line_width { width - line_width } else { 0 }
+        let spaces = ""
+        for _ in 0..pad { spaces.push(" ") }
+        out_text.push("${bar_colored}  ${line}${spaces}${bar_colored}\n")
+    }
+    let bottom = connect_left.clone()
+    for _ in 0..(width + 2) { bottom.push(horizontal.clone()) }
+    bottom.push(corner_bottom_right)
+    let bottom_colored = if color { "\x1b[90m${bottom}\x1b[39m" } else { bottom.clone() }
+    out_text.push("${bottom_colored}\n")
+    let _ = corner_bottom_left
+    write_out(out_text)
+}
+
+priv fn emit_json_line(text: str) needs { std.sys.Stdio } {
+    write_out("${text}\n")
+}
+
+priv fn json_field_text(value: std.json.Value, key: str) -> Option<str> {
+    let field = value.get_view(key) ?? return .None
+    let text = field.as_str() ?? return .None
+    .Some(text.clone())
+}
+
+priv fn json_field_bool_required(value: std.json.Value, key: str) -> Option<bool> {
+    let field = value.get_view(key) ?? return .None
+    field.as_bool()
+}
+
+priv fn json_field_number_opt(value: std.json.Value, key: str) -> Option<f64> {
+    let field = value.get_view(key) ?? return .None
+    field.as_f64()
+}
+
+priv fn json_field_is_nullable_type(value: std.json.Value, key: str, wanted_str: bool) -> Option<bool> {
+    let field = value.get_view(key) ?? return .None
+    if field.is_null() { return .Some(true) }
+    if wanted_str { .Some(field.is_str()) } else { .Some(field.is_bool()) }
+}
+
+priv fn error_field_text(body: std.json.Value, key: str) -> Option<str> {
+    if !body.is_object() { return .None }
+    json_field_text(body, key)
+}
+
+priv fn host_error_text(body: std.json.Value) -> str {
+    match error_field_text(body.clone(), "error") {
+        .Some(value) => return ": ${value}",
+        .None => {}
+    }
+    match error_field_text(body, "message") {
+        .Some(value) => return ": ${value}",
+        .None => {}
+    }
+    ""
+}
+
+priv fn host_call(port: u64, method: str, path: str, body: Option<str>, options: Options) -> JsonResponse needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let timeout_ms: u64 = if path.ends_with("/sync/now") { 600_000 } else { 30_000 }
+    let req_options = RequestOptions {
+        explicit_ui_password: false,
+        ui_password: options.ui_password.clone(),
+        timeout_ms: .Some(timeout_ms),
+        method: .Some(method.clone()),
+        body: body.clone(),
+    }
+    request_json(port, path, req_options)?
+}
+
+priv fn host_read(port: u64, method: str, path: str, body: Option<str>, options: Options) -> std.json.Value needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process } fails { CliError } {
+    let answer = host_call(port, method.clone(), path.clone(), body, options)?
+    let status = answer.status
+    let response_body = answer.body
+    let code = error_field_text(response_body.clone(), "code") ?? ""
+    if status == 403 && code == "enterprise_mode" {
+        fail CliError { message: "Enterprise mode turns accounts off on this machine.", exit_code: 1 }
+    }
+    if status == 404 && code == "not_launched" {
+        fail CliError { message: "This OpenChamber has no account service. Start it with OPENCHAMBER_ACCOUNT_API_URL set.", exit_code: 1 }
+    }
+    if status == 502 && code == "unreachable" {
+        fail CliError { message: "The account service could not be reached from this machine.", exit_code: 1 }
+    }
+    if status == 403 && code == "consent_required" {
+        fail CliError { message: "Nobody on that computer allowed setting it up with this account. Start again and choose Allow there.", exit_code: 1 }
+    }
+    if status < 200 || status >= 300 {
+        fail CliError {
+            message: "${method} ${path} answered ${status}${host_error_text(response_body)}",
+            exit_code: 1,
+        }
+    }
+    response_body
+}
+
+priv fn schema_fail(method: str, path: str) -> CliError {
+    CliError { message: "${method} ${path} gave an answer this version does not read", exit_code: 1 }
+}
+
+priv fn parse_sign_in_schema(value: std.json.Value) -> Option<SignInFlow> {
+    if !value.is_object() { return .None }
+    let user_code = json_field_text(value.clone(), "userCode") ?? return .None
+    let verification_uri = json_field_text(value.clone(), "verificationUri") ?? return .None
+    if json_field_is_nullable_type(value.clone(), "verificationUriComplete", true) != .Some(true) { return .None }
+    let verification_uri_complete: Option<str> = match value.get_view("verificationUriComplete") {
+        .Some(field) => if field.is_null() { Option.None } else { Option.Some(field.as_str() ?? return .None) },
+        .None => return .None,
+    }
+    let expires_at = json_field_number_opt(value.clone(), "expiresAt") ?? return .None
+    let state = json_field_text(value.clone(), "state") ?? return .None
+    if state != "waiting" && state != "denied" && state != "expired" && state != "failed" { return .None }
+    .Some(SignInFlow { user_code, verification_uri, verification_uri_complete, expires_at, state })
+}
+
+priv fn parse_account_status(value: std.json.Value) -> Option<AccountStatus> {
+    if !value.is_object() { return .None }
+    let available = json_field_bool_required(value.clone(), "available") ?? return .None
+    if !available {
+        let reason = json_field_text(value, "reason") ?? return .None
+        return .Some(AccountStatus { available: false, reason, accounts: [], sign_in: .None })
+    }
+    let accounts_field = value.get_view("accounts") ?? return .None
+    if !accounts_field.is_array() { return .None }
+    let accounts: Vec<AccountInfo> = []
+    for i in 0..accounts_field.len() {
+        let item = accounts_field.at(i) catch { NotFound { .. } => return .None }
+        if !item.is_object() { return .None }
+        let id = json_field_text(item.clone(), "id") ?? return .None
+        let email = json_field_text(item, "email") ?? return .None
+        accounts.push(AccountInfo { id, email })
+    }
+    let sign_in_field = match value.get_view("signIn") {
+        .Some(field) => field.to_owned(),
+        .None => return .None,
+    }
+    let sign_in: Option<SignInFlow> = if sign_in_field.is_null() { .None } else {
+        .Some(parse_sign_in_schema(sign_in_field)?)
+    }
+    if json_field_bool_required(value.clone(), "reachable") == .None { return .None }
+    .Some(AccountStatus { available: true, reason: "", accounts, sign_in })
+}
+
+priv fn parse_enrolment(value: std.json.Value) -> Option<EnrolmentInfo> {
+    if !value.is_object() { return .None }
+    let code = json_field_text(value.clone(), "code") ?? return .None
+    let expires_at = json_field_number_opt(value.clone(), "expiresAt") ?? return .None
+    let link = json_field_text(value.clone(), "link") ?? return .None
+    let check: Option<str> = match value.get_view("check") {
+        .Some(field) => if field.is_str() { .Some(field.as_str() ?? return .None) } else { .None },
+        .None => .None,
+    }
+    let match_field = match value.get_view("match") {
+        .Some(field) => field.to_owned(),
+        .None => return .None,
+    }
+    let match_text: Option<str> = if match_field.is_null() { .None } else { .Some(match_field.as_str() ?? return .None) }
+    let match_confirmed = json_field_bool_required(value, "matchConfirmed") ?? return .None
+    .Some(EnrolmentInfo { code, expires_at, link, check, match_code: match_text, match_confirmed })
+}
+
+priv fn parse_keys_entry(value: std.json.Value) -> Option<KeysEntry> {
+    if !value.is_object() { return .None }
+    let account_id = json_field_text(value.clone(), "accountId") ?? return .None
+    let keys = json_field_text(value.clone(), "keys") ?? return .None
+    let syncs = json_field_bool_required(value.clone(), "syncs") ?? return .None
+    let enrolment_field = match value.get_view("enrolment") {
+        .Some(field) => field.to_owned(),
+        .None => return .None,
+    }
+    let enrolment: Option<EnrolmentInfo> = if enrolment_field.is_null() { .None } else { .Some(parse_enrolment(enrolment_field)?) }
+    let ended_field = match value.get_view("enrolmentEnded") {
+        .Some(field) => field.to_owned(),
+        .None => return .None,
+    }
+    let enrolment_ended: Option<str> = if ended_field.is_null() { .None } else { .Some(ended_field.as_str() ?? return .None) }
+    let error_field = match value.get_view("error") {
+        .Some(field) => field.to_owned(),
+        .None => return .None,
+    }
+    let error: Option<str> = if error_field.is_null() { .None } else { .Some(error_field.as_str() ?? return .None) }
+    .Some(KeysEntry { account_id, keys, syncs, enrolment, enrolment_ended, error })
+}
+
+priv fn parse_keys_list(value: std.json.Value) -> Option<Vec<KeysEntry>> {
+    if !value.is_object() { return .None }
+    let accounts = value.get_view("accounts") ?? return .None
+    if !accounts.is_array() { return .None }
+    let out: Vec<KeysEntry> = []
+    for i in 0..accounts.len() {
+        let item = accounts.at(i) catch { NotFound { .. } => return .None }
+        out.push(parse_keys_entry(item)?)
+    }
+    .Some(out)
+}
+
+priv fn parse_sync_namespace(value: std.json.Value) -> Option<SyncNamespace> {
+    if !value.is_object() { return .None }
+    let state = json_field_text(value.clone(), "state") ?? return .None
+    let last_field = match value.get_view("lastSyncedAt") {
+        .Some(field) => field.to_owned(),
+        .None => return .None,
+    }
+    let last_synced_at: Option<f64> = if last_field.is_null() { .None } else { .Some(last_field.as_f64() ?? return .None) }
+    let deferred = value.get_view("deferred") ?? return .None
+    if !deferred.is_array() { return .None }
+    let skipped = value.get_view("skipped") ?? return .None
+    if !skipped.is_array() { return .None }
+    let error_value: std.json.Value = match value.get_view("error") { .Some(field) => field.to_owned(), .None => std.json.Value.Null }
+    .Some(SyncNamespace { state, last_synced_at, deferred_count: deferred.len(), error: error_value })
+}
+
+priv fn parse_sync_status(value: std.json.Value) -> Option<SyncStatusBody> {
+    if !value.is_object() { return .None }
+    let configured = json_field_bool_required(value.clone(), "configured") ?? return .None
+    let policy = value.get_view("policy") ?? return .None
+    if !policy.is_object() { return .None }
+    let account_sync = json_field_bool_required(policy.clone(), "accountSync") ?? return .None
+    if json_field_bool_required(policy, "accountSyncSecrets") == .None { return .None }
+    let kinds_field = value.get_view("kinds") ?? return .None
+    if !kinds_field.is_object() { return .None }
+    let kinds: Vec<(str, bool)> = []
+    match kinds_field.clone() {
+        .Object { keys, values } => {
+            let count = std.num.min(keys.len(), values.len())
+            for i in 0..count {
+                let item = values.get(i).clone()
+                if !item.is_object() { return .None }
+                let enabled = json_field_bool_required(item, "enabled") ?? return .None
+                kinds.push((keys.get(i).clone(), enabled))
+            }
+        }
+        _ => return .None,
+    }
+    let status_field = match value.get_view("status") {
+        .Some(field) => field.to_owned(),
+        .None => return .None,
+    }
+    let has_status = !status_field.is_null()
+    let namespaces: Vec<(str, SyncNamespace)> = []
+    if has_status {
+        if !status_field.is_object() { return .None }
+        let ns_field = status_field.get_view("namespaces") ?? return .None
+        if !ns_field.is_object() { return .None }
+        match ns_field.clone() {
+            .Object { keys, values } => {
+                let count = std.num.min(keys.len(), values.len())
+                for i in 0..count {
+                    let entry = parse_sync_namespace(values.get(i).clone())?
+                    namespaces.push((keys.get(i).clone(), entry))
+                }
+            }
+            _ => return .None,
+        }
+    }
+    .Some(SyncStatusBody { configured, account_sync, kinds, has_status, namespaces })
+}
+
+priv fn parse_host_logins(value: std.json.Value) -> Option<Vec<HostLogin>> {
+    if !value.is_object() { return .None }
+    let logins_field = value.get_view("logins") ?? return .None
+    if !logins_field.is_array() { return .None }
+    let out: Vec<HostLogin> = []
+    for i in 0..logins_field.len() {
+        let item = logins_field.at(i) catch { NotFound { .. } => return .None }
+        if !item.is_object() { return .None }
+        let provider = json_field_text(item.clone(), "provider") ?? return .None
+        let account = json_field_text(item.clone(), "account") ?? return .None
+        let label = json_field_text(item.clone(), "label") ?? return .None
+        let instance_field = match item.get_view("instance") {
+            .Some(field) => field.to_owned(),
+            .None => return .None,
+        }
+        let instance: Option<str> = if instance_field.is_null() { .None } else { .Some(instance_field.as_str() ?? return .None) }
+        out.push(HostLogin { provider, account, label, instance })
+    }
+    .Some(out)
+}
+
+priv fn login_name(provider: str) -> str {
+    if provider == "github" { return "GitHub" }
+    if provider == "gitlab" { return "GitLab" }
+    if provider == "gitea" { return "Gitea" }
+    if provider == "forgejo" { return "Forgejo" }
+    if provider == "linear" { return "Linear" }
+    if provider == "chatgpt" { return "ChatGPT" }
+    if provider == "openai" { return "OpenAI" }
+    if provider == "xai" { return "xAI" }
+    if provider == "opencode" { return "OpenCode" }
+    if provider == "claude-code" { return "Claude" }
+    provider.clone()
+}
+
+priv fn host_login_json(login: HostLogin) -> str {
+    "{\"provider\":${json_quote(login.provider)},\"account\":${json_quote(login.account)},\"label\":${json_quote(login.label)},\"instance\":${oc_json_optional_str(login.instance)}}"
+}
+
+priv fn emit_progress(options: Options, out: Output, line: str) needs { std.sys.Stdio } {
+    if options.json { emit_json_line(line) }
+}
+
+priv fn progress_sign_in(options: Options, out: Output, flow: SignInFlow) needs { std.sys.Stdio } {
+    let uri_complete = match flow.verification_uri_complete { .Some(v) => "null", .None => "null" }
+    let uri_json = match flow.verification_uri_complete.clone() {
+        .Some(v) => json_quote(v),
+        .None => "null",
+    }
+    let expires = format_number(flow.expires_at)
+    let _ = uri_complete
+    let line = "{\"step\":\"sign-in\",\"userCode\":${json_quote(flow.user_code)},\"verificationUri\":${json_quote(flow.verification_uri)},\"verificationUriComplete\":${uri_json},\"expiresAt\":${expires},\"event\":\"sign-in\"}"
+    if options.json { emit_json_line(line) }
+    if options.quiet {
+        let url = match flow.verification_uri_complete { .Some(v) => v, .None => flow.verification_uri.clone() }
+        write_out("sign-in ${url} ${flow.user_code}\n")
+        return
+    }
+    if options.json { return }
+    let shown_url = match flow.verification_uri_complete { .Some(v) => v, .None => flow.verification_uri.clone() }
+    let message = "Open ${shown_url}\nand confirm the code ${flow.user_code}.\nAny browser works, a phone too: scan the code below."
+    host_note(out, message, "Sign in to your account")
+    write_out("${qr_small_text(shown_url)}\n")
+}
+
+priv fn progress_signed_in(options: Options, out: Output, info: AccountInfo) needs { std.sys.Stdio } {
+    let line = "{\"step\":\"signed-in\",\"accountId\":${json_quote(info.id)},\"email\":${json_quote(info.email)},\"event\":\"signed-in\"}"
+    if options.json { emit_json_line(line) }
+    if options.json || options.quiet { return }
+    log_status(out, .Success, "Signed in as ${info.email}", .None)
+}
+
+priv fn progress_storage_not_set_up(options: Options, out: Output) needs { std.sys.Stdio } {
+    if options.json { emit_json_line("{\"step\":\"storage-not-set-up\",\"event\":\"storage-not-set-up\"}") }
+    if options.json || options.quiet { return }
+    log_status(out, .Warning, "[STORAGE]", .Some("Sync is not set up for this account yet. Set it up in Settings › Account on a computer you use. This command will wait."))
+}
+
+priv fn slice3(value: str) -> str {
+    let end = std.num.min(3, value.len())
+    value[0..end].clone()
+}
+
+priv fn slice_from3(value: str) -> str {
+    if value.len() <= 3 { "" } else { value[3..value.len()].clone() }
+}
+
+priv fn host_can_prompt(options: Options, out: Output) -> bool needs { std.sys.Stdio } {
+    out.human && out.tty && !options.json && !options.quiet && std.sys.Stdio.is_tty(0)
+}
+
+priv fn progress_enrolment(options: Options, out: Output, code: str, link: str, check: Option<str>, expires_at: f64, match_value: Option<str>, invite: Option<str>) needs { std.sys.Stdio } {
+    let match_text = match match_value.clone() { .Some(v) => json_quote(v), .None => "null" }
+    let check_text = match check.clone() { .Some(v) => json_quote(v), .None => "null" }
+    let expires = format_number(expires_at)
+    let line = "{\"step\":\"enrolment\",\"code\":${json_quote(code)},\"link\":${json_quote(link)},\"check\":${check_text},\"expiresAt\":${expires},\"match\":${match_text},\"event\":\"enrolment\"}"
+    if options.json { emit_json_line(line) }
+    if options.quiet {
+        match match_value {
+            .Some(value) => write_out("match ${value}\n"),
+            .None => {
+                let check_part = match check { .Some(v) => " ${v}", .None => "" }
+                write_out("enrol ${code} ${link}${check_part}\n")
+            }
+        }
+        return
+    }
+    if options.json { return }
+    let can_prompt = host_can_prompt(options.clone(), out)
+    match match_value {
+        .Some(value) => {
+            log_status(out, .Info, "Pick ${slice3(value)} ${slice_from3(value)} on the other device.", .None)
+            if !can_prompt {
+                log_status(out, .Info, "Then confirm it here: open this machine's OpenChamber › Settings › Account and choose \"I picked this code there\", or run `openchamber host` in an interactive terminal to confirm in the terminal.", .None)
+            }
+        }
+        .None => {
+            match invite {
+                .Some(_) => log_status(out, .Info, "Asked to join with the invitation; the device that made it approves on its own.", .None),
+                .None => {
+                    let lines = "Approve it on a device already in your account:\n  on a computer, paste ${code} into its request in Settings › Account;\n  on a phone, scan the code below with the camera or the OpenChamber app."
+                    let check_text2 = match check {
+                        .Some(value) => "\nA phone that opens the scan shows ${slice3(value)} ${slice_from3(value)}, the same as here.",
+                        .None => "",
+                    }
+                    host_note(out, "${lines}${check_text2}", "Give this machine access to your account's synced data")
+                    write_out("${qr_small_text(link)}\n")
+                }
+            }
+        }
+    }
+}
+
+priv fn progress_keys_ready(options: Options, out: Output) needs { std.sys.Stdio } {
+    if options.json { emit_json_line("{\"step\":\"keys-ready\",\"event\":\"keys-ready\"}") }
+    if options.json || options.quiet { return }
+    log_status(out, .Success, "This machine can read your synced data", .None)
+}
+
+priv fn progress_syncing(options: Options, out: Output, waiting: [str]) needs { std.sys.Stdio } {
+    let list = oc_json_str_array(waiting)
+    if options.json { emit_json_line("{\"step\":\"syncing\",\"waiting\":${list},\"event\":\"syncing\"}") }
+}
+
+priv fn progress_synced(options: Options, out: Output, kinds: [str], held: u64) needs { std.sys.Stdio } {
+    let list = oc_json_str_array(kinds)
+    if options.json { emit_json_line("{\"step\":\"synced\",\"kinds\":${list},\"held\":${held},\"event\":\"synced\"}") }
+    if options.json || options.quiet { return }
+    let summary = if kinds.len() > 0 { "Synced your settings, library and keys" } else { "Nothing was synced to this machine" }
+    let full = if held > 0 { "${summary}; ${held} items wait for a project or a sign-in here" } else { summary }
+    log_status(out, .Success, full, .None)
+}
+
+priv fn host_sleep() needs { std.sys.Clock } {
+    std.time.sleep(std.time.millis(1500))
+}
+
+priv fn provision_with_account(port: u64, options: Options, out: Output, invite: Option<str>, first_sync: str) -> HostResult needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } fails { CliError } {
+    // sign in
+    let started = false
+    let shown: Option<str> = .None
+    let account = AccountInfo { id: "", email: "" }
+    let have_account = false
+    while !have_account {
+        let body = host_read(port, "GET", "${ACCOUNT_BASE}/status", .None, options.clone())?
+        let status = parse_account_status(body) ?? fail schema_fail("GET", "${ACCOUNT_BASE}/status")
+        if !status.available {
+            if status.reason == "enterprise_mode" {
+                fail CliError { message: "Enterprise mode turns accounts off on this machine.", exit_code: 1 }
+            }
+            fail CliError { message: "This OpenChamber has no account service. Start it with OPENCHAMBER_ACCOUNT_API_URL set.", exit_code: 1 }
+        }
+        if status.accounts.len() > 0 {
+            account = status.accounts[0].clone()
+            have_account = true
+            break
+        }
+        let flow = status.sign_in
+        match flow.clone() {
+            .Some(value) => {
+                if value.state == "waiting" {
+                    match shown {
+                        .Some(code) => if code == value.user_code {} else { shown = .Some(value.user_code.clone()); progress_sign_in(options.clone(), out, value.clone()) },
+                        .None => { shown = .Some(value.user_code.clone()); progress_sign_in(options.clone(), out, value.clone()) }
+                    }
+                } else if started {
+                    let msg = if value.state == "denied" { "The sign-in was declined." }
+                        else if value.state == "expired" { "The sign-in code expired before it was approved." }
+                        else { "The sign-in failed." }
+                    fail CliError { message: msg, exit_code: 1 }
+                } else {
+                    host_read(port, "POST", "${ACCOUNT_BASE}/sign-in", .Some("{}"), options.clone())?
+                    started = true
+                    continue
+                }
+            }
+            .None => {
+                if started {
+                    // flow is null after it started and not waiting: TS throws sign_in_ended only when flow truthy; else POST again
+                }
+                host_read(port, "POST", "${ACCOUNT_BASE}/sign-in", .Some("{}"), options.clone())?
+                started = true
+                continue
+            }
+        }
+        host_sleep()
+    }
+    progress_signed_in(options.clone(), out, account.clone())
+    // enrol
+    let requested = false
+    let shown_code: Option<str> = .None
+    let shown_match: Option<str> = .None
+    let told_no_storage = false
+    let refreshed_at: i64 = 0
+    let syncs_here = false
+    let enrol_ready = false
+    while !enrol_ready {
+        let body = host_read(port, "GET", "${ACCOUNT_BASE}/keys", .None, options.clone())?
+        let accounts = parse_keys_list(body) ?? fail schema_fail("GET", "${ACCOUNT_BASE}/keys")
+        let mut_entry: Option<KeysEntry> = .None
+        for entry in accounts {
+            if entry.account_id == account.id { mut_entry = .Some(entry.clone()); break }
+        }
+        let has_entry = mut_entry.is_some()
+        let entry = match mut_entry.clone() { .Some(v) => v, .None => KeysEntry { account_id: "", keys: "checking", syncs: false, enrolment: .None, enrolment_ended: .None, error: .None } }
+        if has_entry && !entry.syncs {
+            fail CliError { message: "Another account already syncs on this machine.", exit_code: 1 }
+        }
+        let state = if has_entry { entry.keys.clone() } else { "checking" }
+        if state == "ready" { enrol_ready = true; break }
+        if state == "keys-unreadable" { fail CliError { message: "This machine cannot read its account keys. Sign out of the account here and run this again.", exit_code: 1 } }
+        if state == "revoked" { fail CliError { message: "This machine was removed from the account. Sign out here and run this again.", exit_code: 1 } }
+        if state == "fork-detected" { fail CliError { message: "The account storage history does not match what this machine saw. Sign out here and run this again.", exit_code: 1 } }
+        if state == "incarnation-changed" { fail CliError { message: "The account storage was reset on the website. Join it again from the Account page.", exit_code: 1 } }
+        if state == "unsupported-format" { fail CliError { message: "This OpenChamber is too old for the account storage. Update it and run this again.", exit_code: 1 } }
+        let ended = entry.enrolment_ended.clone()
+        if requested && ended.is_some() && state == "needs-enrolment" {
+            let value = ended ?? ""
+            let msg = if value == "denied" { "The request to join the account storage was declined on the other device. Start the setup again to try once more." }
+                else { "The request to join the account storage ended (${value}).".clone() }
+            fail CliError { message: msg, exit_code: 1 }
+        }
+        if state == "needs-setup" {
+            if !told_no_storage {
+                told_no_storage = true
+                progress_storage_not_set_up(options.clone(), out)
+            }
+            if oc_now_ms() - refreshed_at > 10_000 {
+                refreshed_at = oc_now_ms()
+                host_read(port, "POST", "${ACCOUNT_BASE}/keys/refresh", .Some("{}"), options.clone())?
+            }
+        } else if state == "needs-enrolment" && !requested {
+            let encoded = percent_encode_path_segment(account.id.clone())
+            let path = "${ACCOUNT_BASE}/accounts/${encoded}/keys/enrol"
+            let body_text = match invite.clone() {
+                .Some(code) => "{\"code\":${json_quote(code)}}",
+                .None => "{}",
+            }
+            host_read(port, "POST", path, .Some(body_text), options.clone())?
+            requested = true
+            continue
+        } else if state == "waiting-approval" {
+            match entry.enrolment.clone() {
+                .Some(enrolment) => {
+                    let changed = match shown_code {
+                        .Some(v) => v != enrolment.code || match shown_match { .Some(m2) => m2 != (enrolment.match_code ?? ""), .None => enrolment.match_code.is_some() },
+                        .None => true,
+                    }
+                    if changed {
+                        shown_code = .Some(enrolment.code.clone())
+                        shown_match = enrolment.match_code.clone()
+                        progress_enrolment(options.clone(), out, enrolment.code.clone(), enrolment.link.clone(), enrolment.check.clone(), enrolment.expires_at, enrolment.match_code.clone(), invite.clone())
+                    }
+                    if enrolment.match_code is .Some(match_value) && !enrolment.match_confirmed && host_can_prompt(options.clone(), out) {
+                        let picked = confirm("Did you pick ${slice3(match_value.clone())} ${slice_from3(match_value.clone())} on the other device?")
+                        match picked {
+                            .Some(true) => {}
+                            _ => return fail CliError { message: "Cancelled", exit_code: 1 },
+                        }
+                        let encoded = percent_encode_path_segment(account.id.clone())
+                        let path = "${ACCOUNT_BASE}/accounts/${encoded}/keys/enrol/match-seen"
+                        host_read(port, "POST", path, .Some("{}"), options.clone())?
+                        continue
+                    }
+                }
+                .None => {}
+            }
+        }
+        host_sleep()
+    }
+    syncs_here = true
+    if !syncs_here {
+        return HostResult { account_id: account.id.clone(), email: account.email.clone(), logins: [], sync_off: true }
+    }
+    progress_keys_ready(options.clone(), out)
+    // settle sync
+    let chose = false
+    let kicked = false
+    let last_waiting = ""
+    let sync_off = false
+    let sync_done = false
+    while !sync_done {
+        let body = host_read(port, "GET", "${ACCOUNT_BASE}/sync/status", .None, options.clone())?
+        let sync = parse_sync_status(body) ?? fail schema_fail("GET", "${ACCOUNT_BASE}/sync/status")
+        if !sync.account_sync {
+            sync_off = true
+            sync_done = true
+            break
+        }
+        if sync.configured && sync.has_status {
+            let enabled: Vec<(str, SyncNamespace)> = []
+            for (ns, status) in sync.namespaces.clone() {
+                let mut_kind_enabled = true
+                for (kind, is_enabled) in sync.kinds.clone() {
+                    if kind == ns && !is_enabled { mut_kind_enabled = false; break }
+                }
+                if mut_kind_enabled { enabled.push((ns.clone(), status.clone())) }
+            }
+            let has_needs_choice = false
+            for (_, status) in enabled.clone() {
+                if status.state == "needs-choice" { has_needs_choice = true; break }
+            }
+            if !chose && has_needs_choice {
+                host_read(port, "POST", "${ACCOUNT_BASE}/sync/first-sync", .Some("{\"choice\":${json_quote(first_sync.clone())}}"), options.clone())?
+                chose = true
+                continue
+            }
+            if !kicked {
+                kicked = true
+                let _ = host_call(port, "POST", "${ACCOUNT_BASE}/sync/now", .Some("{}"), options.clone()) ?? JsonResponse { status: 0, headers: http.ClientHeaders.new(), body: std.json.Value.Null }
+            }
+            for (ns, status) in enabled.clone() {
+                if status.state == "error" && status.last_synced_at.is_none() {
+                    fail CliError { message: "Syncing ${ns} failed${host_error_text(status.error.clone())}", exit_code: 1 }
+                }
+            }
+            let waiting: Vec<str> = []
+            for (ns, status) in enabled.clone() {
+                let not_here = status.state == "disabled" || status.state == "blocked-by-policy" || status.state == "retired" || status.state == "needs-update"
+                let settled = (status.state == "idle" || status.state == "conflict" || status.state == "needs-confirmation" || status.state == "error") && status.last_synced_at.is_some()
+                if !not_here && !settled { waiting.push(ns.clone()) }
+            }
+            if waiting.len() == 0 {
+                let kinds: Vec<str> = []
+                let mut_held: u64 = 0
+                for (ns, status) in enabled.clone() {
+                    let not_here = status.state == "disabled" || status.state == "blocked-by-policy" || status.state == "retired" || status.state == "needs-update"
+                    if !not_here { kinds.push(ns.clone()) }
+                    mut_held += status.deferred_count
+                }
+                progress_synced(options.clone(), out, kinds, mut_held)
+                sync_off = false
+                sync_done = true
+                break
+            }
+            let key = std.text.join(waiting.clone(), ",")
+            if key != last_waiting {
+                last_waiting = key
+                progress_syncing(options.clone(), out, waiting)
+            }
+        }
+        host_sleep()
+    }
+    let logins: Vec<HostLogin> = []
+    if !sync_off {
+        let body = host_read(port, "GET", "${ACCOUNT_BASE}/sign-ins", .None, options.clone())?
+        let found = parse_host_logins(body) ?? fail schema_fail("GET", "${ACCOUNT_BASE}/sign-ins")
+        for login in found { logins.push(login.clone()) }
+    }
+    HostResult { account_id: account.id.clone(), email: account.email.clone(), logins, sync_off }
+}
+
+priv fn percent_encode_path_segment(value: str) -> str {
+    std.enc.percent_encode(std.bytes.of_str(value), .Component)
+}
+
+priv fn check_open_code() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    match std.sys.Env.var("OPENCODE_BINARY") {
+        .Some(raw) => {
+            if !raw.is_empty() {
+                let resolved = if raw.starts_with("/") { raw.clone() } else {
+                    let cwd = std.path.resolve(".") catch { std.sys.IoError { .. } => "." }
+                    std.path.resolve(std.path.join(cwd, raw.clone())) catch { std.sys.IoError { .. } => raw.clone() }
+                }
+                if is_executable(resolved) { return true }
+                write_err_line("Warning: OPENCODE_BINARY=\"${raw}\" is not an executable file. Falling back to default OpenCode lookup.")
+            }
+        }
+        .None => {}
+    }
+    match search_path_for("opencode") {
+        .Some(path) => { let _ = path; true }
+        .None => false,
+    }
+}
+
+priv fn startup_tip() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let status = get_startup_status() catch { CliError { .. } => return .None }
+    if status.supported && !status.enabled { .Some("Run `openchamber startup enable` so this machine comes back after a restart.") } else { .None }
+}
+
+priv fn ensure_host_server(options: Options, out: Output) -> HostServer needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { CliError } {
+    let port = options.port
+    let running = discover_running_instances(.None, false)
+    let mut_existing: Option<Instance> = .None
+    if options.explicit_port {
+        for entry in running.clone() {
+            if entry.port == port { mut_existing = .Some(entry.clone()); break }
+        }
+    } else if running.len() > 0 {
+        mut_existing = .Some(running[0].clone())
+    }
+    match mut_existing {
+        .Some(existing) => {
+            if is_server_health_ready(existing.port, 2000) {
+                return HostServer { port: existing.port, started: false, startup: "off", startup_message: startup_tip() }
+            }
+        }
+        .None => {}
+    }
+    if !check_open_code() {
+        fail CliError { message: "OpenCode is required on this machine. Install it and run `openchamber host` again; if it is installed, set OPENCODE_BINARY to its full path.", exit_code: 1 }
+    }
+    if options.startup != .Some(false) {
+        let enabled_ok = enable_host_startup(port, options.clone(), out)?
+        if enabled_ok {
+            if wait_for_server_health(port, 60_000, 250) {
+                let status = get_startup_status() catch { CliError { .. } => StartupStatus { platform: "other", supported: false, enabled: false, active: .None, active_state: .None, service_path: .None, has_linger: false, linger_enabled: .None, linger_user: .None } }
+                let mut_linger: Option<str> = .None
+                if status.has_linger && status.linger_enabled == .Some(false) {
+                    let user = match status.linger_user { .Some(v) => if v.is_empty() { "\"$$USER\"" } else { v }, .None => "\"$$USER\"" }
+                    mut_linger = .Some("User lingering is off; the service stops after logout. Run `sudo loginctl enable-linger ${user}` to keep it running.".clone())
+                }
+                return HostServer { port, started: true, startup: "enabled", startup_message: mut_linger }
+            }
+        }
+    }
+    let serve_opts = Options {
+        port,
+        explicit_port: true,
+        host: options.host.clone(),
+        ui_password: options.ui_password.clone(),
+        explicit_ui_password: options.explicit_ui_password,
+        api_only: false,
+    }
+    let _ = auto_start_server(serve_opts)?
+    if !wait_for_server_health(port, 60_000, 250) {
+        fail CliError { message: "OpenChamber did not answer on port ${port}. See `openchamber logs`.".clone(), exit_code: 1 }
+    }
+    HostServer {
+        port,
+        started: true,
+        startup: "off",
+        startup_message: if options.startup == .Some(false) { .None } else { startup_tip() },
+    }
+}
+
+priv fn enable_host_startup(port: u64, options: Options, out: Output) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CliError } {
+    let status = get_startup_status() catch {
+        CliError { message, .. } => {
+            if !options.json && !options.quiet {
+                log_status(out, .Warning, "OpenChamber could not be set to start with this machine, so it runs now but won't come back after a restart (${message}).", .None)
+            }
+            return false
+        }
+    }
+    if !status.supported || status.enabled { return false }
+    let startup_options = StartupOptions {
+        port,
+        host: options.host.clone(),
+        api_only: false,
+        ui_password: options.ui_password.clone(),
+        env_snapshot: true,
+    }
+    let program = installed_program()
+    let _ = enable_startup_service(startup_options, program) catch {
+        CliError { message, .. } => {
+            if !options.json && !options.quiet {
+                log_status(out, .Warning, "OpenChamber could not be set to start with this machine, so it runs now but won't come back after a restart (${message}).", .None)
+            }
+            return false
+        }
+    }
+    true
+}
+
+pub fn host_command(options: Options, out: Output) -> u8 needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { CliError } {
+    if !host_accounts_enabled() {
+        return fail CliError { message: "Unknown command 'host'.", exit_code: 2 }
+    }
+    if is_enterprise_mode() {
+        return fail CliError { message: "Your organization's policy turns off OpenChamber accounts on this computer, so it can't join an account as a machine.", exit_code: 2 }
+    }
+    let invite = invite_code_of(options.invite.clone())?
+    let first_sync = options.first_sync.clone() ?? "account"
+    let human = !options.json && !options.quiet
+    if human { intro(out, "OpenChamber host") }
+    let server = ensure_host_server(options.clone(), out)?
+    if options.json {
+        emit_json_line("{\"event\":\"server\",\"port\":${server.port},\"started\":${if server.started { "true" } else { "false" }},\"startup\":${json_quote(server.startup)}}")
+    } else if options.quiet {
+        write_out("port ${server.port}\n")
+    }
+    if human {
+        if server.startup == "enabled" {
+            log_status(out, .Success, "OpenChamber runs on port ${server.port} and starts with this computer", .None)
+        } else if server.started {
+            log_status(out, .Success, "Started OpenChamber on port ${server.port}", .None)
+        } else {
+            log_status(out, .Info, "Using the OpenChamber already running on port ${server.port}", .None)
+        }
+        match server.startup_message {
+            .Some(message) => log_status(out, .Warning, "[STARTUP]", .Some(message)),
+            .None => {}
+        }
+    }
+    let result = provision_with_account(server.port, options.clone(), out, invite, first_sync)?
+    if options.json {
+        let logins_json = "["
+        for i in 0..result.logins.len() {
+            if i > 0 { logins_json.push(", ") }
+            logins_json.push(host_login_json(result.logins[i].clone()))
+        }
+        logins_json.push("]")
+        let text = "{\"status\":\"ok\",\"port\":${server.port},\"accountId\":${json_quote(result.account_id)},\"email\":${json_quote(result.email)},\"logins\":${logins_json},\"syncOff\":${if result.sync_off { "true" } else { "false" }}}"
+        let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => std.json.Value.Null }
+        write_out("${json_pretty(parsed, 0)}\n")
+        return 0
+    }
+    if options.quiet {
+        for login in result.logins.clone() {
+            write_out("sign-in-here ${login.provider} ${login.label}\n")
+        }
+        write_out("ready ${result.email}\n")
+        return 0
+    }
+    if result.sync_off {
+        log_status(out, .Warning, "[SYNC_OFF]", .Some("Account sync is turned off on this machine; nothing was copied."))
+    }
+    if result.logins.len() > 0 {
+        let lines = "These logins are not copied between machines. Sign in to them here too:"
+        for login in result.logins.clone() {
+            lines.push("\n  ${login_name(login.provider.clone())}: ${login.label}")
+        }
+        lines.push("\nOpen this machine's OpenChamber › Settings, or use My machines on another device.")
+        host_note(out, lines, "Sign in here too")
+    }
+    if server.startup == "off" && server.started {
+        outro(out, "Ready. This machine shows in My machines on your other devices. OpenChamber is running now but won't start by itself after a restart.")
+    } else {
+        outro(out, "Ready. This machine shows in My machines on your other devices.")
+    }
+    0
+}

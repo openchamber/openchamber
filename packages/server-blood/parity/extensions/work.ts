@@ -245,6 +245,24 @@ export const work = (): Scene[] => {
     ],
   },
   {
+    id: 'mentions of several extensions at once',
+    files: seeds(['one', 'two', 'three'].map((id) => ({ id, options: { name: id, mentions: true, service: true } }))),
+    steps: [
+      ...['one', 'two', 'three'].map((id) => put(`/api/guests/${id}/capabilities`, { granted: ['service'] })),
+      post('/api/guests/mentions/search', { query: 'ready' }),
+      post('/api/guests/mentions/search', { query: 'meet' }),
+    ],
+  },
+  {
+    id: 'widgets in the language of the page',
+    files: fullSeed(),
+    steps: [
+      approveFull,
+      get('/api/guests', { keep: { rev: 'guests.0.revision|0' } }),
+      ...['?locale=es', '', '?locale=', '?locale=es&locale=uk', '?locale=xx'].map((query) => post(`/api/guests/full/inline-widgets/content${query}`, { name: 'RunCard', args: { id: 'locale' }, installation: installOf() })),
+    ],
+  },
+  {
     id: 'work inline widgets',
     files: fullSeed(),
     steps: [

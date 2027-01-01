@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { answerHostCalls, launchBloodChild } from '../../server-blood/host/controller.mjs';
 import { bloodPlatform } from '../blood-platform.mjs';
 
@@ -136,6 +138,49 @@ export function desktopEnvironment({ directory, root, profile, version, windowCh
   return env;
 }
 
+const run = promisify(execFile);
+// Background servers of `openchamber serve` of a version that cannot share the profile: the Node one and builds that
+// held it alone. They go on as this version, on the same port with the same password. All or none: beside one that
+// stays, as in a terminal or under a service manager, neither they nor this app could start.
+export async function restartOlderServers({ root, profile, env, platform = process.platform, settleMs = 1000, log = () => {} }) {
+  const command = path.join(root, 'bin', 'openchamber');
+  // Windows cannot replace a program that runs from the app's folder. An AppImage's folder ends with the app.
+  if (platform === 'win32' || env.APPDIR || !fs.existsSync(command)) return [];
+  let records = [];
+  try {
+    records = fs.readdirSync(path.join(profile, 'run'));
+  } catch {
+  }
+  if (!records.some((name) => /^openchamber-\d+\.(pid|json)$/.test(name))) return [];
+  const ask = async (action, timeout, cwd = os.homedir()) => JSON.parse((await run(command, [action, '--json'],
+    { cwd, env: { ...env, OPENCHAMBER_DATA_DIR: profile }, timeout, maxBuffer: 1 << 20 })).stdout);
+  const older = async () => {
+    const instances = ((await ask('status', 10_000)).instances ?? []).filter((one) => one.runtime === 'cli');
+    return instances.every((one) => one.olderVersion && one.launchMode === 'daemon') ? instances : [];
+  };
+  try {
+    if (!(await older()).length) return [];
+    // A server that starts right now signs its place a moment later.
+    await new Promise((resolve) => { setTimeout(resolve, settleMs); });
+    const found = await older();
+    if (!found.length) return [];
+    log(`Restarting older servers with this version: ${found.map(({ port, pid }) => `port ${port} (process ${pid})`).join(', ')}`);
+    let folder;
+    try {
+      folder = fs.realpathSync(`/proc/${found[0].pid}/cwd`);
+    } catch {
+    }
+    const { results = [] } = await ask('restart', 45_000, folder);
+    return results.filter((one) => one.ok).map((one) => one.toPort);
+  } catch (error) {
+    log(`Older servers were not restarted: ${[error?.stdout, error?.stderr, error?.message].find((text) => text?.trim())?.trim()}`);
+    return [];
+  }
+}
+
+// What the server says when it may not share the profile.
+export const profileTaken = (error) => /Another server already uses [^\n]*/.exec(String(error?.message ?? error))?.[0] ?? null;
+
 // The app waits 60 seconds for its service. The reason of a failure has to fit in before that.
 const START_TIMEOUT_MS = 55_000;
 // A server busy with its first work, as on a cold disk, answers the window late.
@@ -269,6 +314,13 @@ export async function startDesktopBlood(launch, options) {
     windowChannel: options.service || options.onDesktopNotification ? (socket) => windowChannel(socket, options) : undefined,
   };
   if (config.windowChannel) config.hostCalls = desktopHostCalls(options);
+  const began = Date.now();
+  await restartOlderServers({ root, profile: config.profile, log: options.onLine, env: {
+    ...desktopShellEnvironment(process.env, process.platform, launch.loginShellEnv), HOME: os.homedir(),
+    ...(process.env.APPDIR && { APPDIR: process.env.APPDIR }),
+    ...(bundled && { OPENCHAMBER_LOCAL_OPENCODE_BINARY: bundled }),
+  } });
+  config.startTimeoutMs = Math.max(10_000, START_TIMEOUT_MS - (Date.now() - began));
   const child = await launchBloodChild(config, options, desktopEnvironment);
   return withDesktopWork(child, options.desktopClientToken, options.signal);
 }

@@ -147,7 +147,7 @@ priv fn cl_counted_tail(text: str) -> bool {
 }
 
 priv fn cl_relative_chat(root: str, path: str) -> str {
-    let rel = std.path.relative(std.path.normalize(root), std.path.normalize(path))
+    let rel = std.path.relative(ocdirlock.clean(root), ocdirlock.clean(path))
     if rel.is_empty() { return "" }
     let parts = rel.split("/")
     if parts.len() < 2 { return "" }
@@ -163,7 +163,7 @@ priv fn cl_relative_chat(root: str, path: str) -> str {
 }
 
 priv fn cl_canonical_directory(directory: str) -> str needs { std.sys.Fs } {
-    let ancestor = std.path.normalize(directory)
+    let ancestor = ocdirlock.clean(directory)
     let missing: Vec<str> = []
     loop {
         let found = ocdirlock.resolve(ancestor) catch { std.sys.IoError { .. } => {
@@ -334,12 +334,12 @@ priv fn cl_referenced(capture: ChatCapture, refs: Vec<str>) -> bool {
 priv fn cl_roots(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec<str> needs { std.sys.Fs } {
     let roots: Vec<str> = []
     let first = chats_root(config)
-    if !first.is_empty() && !roots.contains(first.clone()) { roots.push(std.path.normalize(first)) }
+    if !first.is_empty() && !roots.contains(first.clone()) { roots.push(ocdirlock.clean(first)) }
     let second = "${config.profile.path}/chats"
-    if !config.profile.path.is_empty() && !roots.contains(second.clone()) { roots.push(std.path.normalize(second)) }
+    if !config.profile.path.is_empty() && !roots.contains(second.clone()) { roots.push(ocdirlock.clean(second)) }
     let home = config.options.home.clone()
     if !home.is_empty() {
-        let legacy = std.path.normalize("$home/.config/openchamber/chats")
+        let legacy = ocdirlock.clean("$home/.config/openchamber/chats")
         if !roots.contains(legacy.clone()) { roots.push(legacy) }
     }
     roots
@@ -366,7 +366,7 @@ priv fn cl_list_sessions(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
             let location = row.get("location") ?? .Null
             let directory = field_text(location, "directory")
             if id.is_empty() || directory.is_empty() || !directory.starts_with("/") && !(std.os.target() is .Windows) { return .None }
-            sessions.insert(id.clone(), std.path.normalize(directory))
+            sessions.insert(id.clone(), ocdirlock.clean(directory))
         }
         let next = field_text(doc.get("cursor") ?? .Null, "next")
         if next.is_empty() { break }
@@ -387,7 +387,7 @@ priv fn cl_read_fork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     if !row.is_object() || field_text(row, "id") != id { return .None }
     let directory = field_text(row.get("location") ?? .Null, "directory")
     if directory.is_empty() || !directory.starts_with("/") && !(std.os.target() is .Windows) { return .None }
-    .Some(std.path.normalize(directory))
+    .Some(ocdirlock.clean(directory))
 }
 
 priv fn cl_pending_add(mut state: ChatState, directory: str) {
@@ -543,7 +543,7 @@ priv fn chat_cleanup_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         let deleted = false
         for event in events {
             if event.kind == "seen" {
-                state.dirs.insert(event.id.clone(), std.path.normalize(event.directory))
+                state.dirs.insert(event.id.clone(), ocdirlock.clean(event.directory))
             } else if event.kind == "deleted" {
                 let directory = state.dirs.lookup(event.id.clone()) ?? ""
                 let _ = state.dirs.remove(event.id.clone())

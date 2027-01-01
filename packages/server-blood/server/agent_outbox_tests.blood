@@ -205,7 +205,8 @@ test "the first result of a new profile is announced to the computer that waits"
             assert(outbox_news(node,mut watch).is_empty())
             let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" } }
             assert(remote_start(node,work))
-            follow_remote(node,remote_core(remote_row(node.root,work.owner.metadata().encode()),REMOTE_TURN))
+            let row = remote_row(node.root,work.owner.metadata().encode()).replace("\"time\":{}","\"time\":{\"archived\":5}")
+            follow_remote(node,remote_core(row,REMOTE_TURN))
             assert(outbox_news(node,mut watch) == [RETURN_HUB.clone()] && outbox_news(node,mut watch).is_empty())
         }?
     }

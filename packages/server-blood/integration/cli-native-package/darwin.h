@@ -1,4 +1,5 @@
 #define OC_CLI_CLIENT
+#include <sys/sysctl.h>
 #include "darwin-control.h"
 #include "darwin_code.h"
 
@@ -20,22 +21,13 @@ static bool current_directory(int pid, FileId id) {
         equal_id(id, (FileId){s->vst_dev, s->vst_ino});
 }
 
-static bool original_directory(int pid) {
-    struct stat s;
-    return !stat(".", &s) && current_directory(pid, (FileId){s.st_dev, s.st_ino});
-}
-
+// See registry.h: the program file can be a newer one by now, so the signed image the process runs is compared.
 static bool matches(const Record *rec) {
-    char exe[PROC_PIDPATHINFO_MAXSIZE];
     struct vnode_fdinfo log;
     struct vinfo_stat *s = &log.pvi.vi_stat;
-    struct stat image;
     return rec->ticks && start_ticks(rec->pid) == rec->ticks &&
         proc_pidfdinfo(rec->pid, STDERR_FILENO, PROC_PIDFDVNODEINFO, &log, sizeof log) == sizeof log &&
         equal_id(rec->log, (FileId){s->vst_dev, s->vst_ino}) && current_directory(rec->pid, rec->project) &&
-        proc_pidpath(rec->pid, exe, sizeof exe) > 0 &&
-        ((owner && oc_owner_exe(bindir, exe)) ||
-         (!stat(server, &image) && same_path(AT_FDCWD, exe, (FileId){image.st_dev, image.st_ino}))) &&
         ocode_matches(rec->pid, rec->cdhash) && start_ticks(rec->pid) == rec->ticks;
 }
 

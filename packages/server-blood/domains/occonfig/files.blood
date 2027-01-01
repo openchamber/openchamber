@@ -28,8 +28,8 @@ pub fn is_file(path: str) -> bool needs { std.sys.Fs } { kind(path) is .Some(.Fi
 
 // The path with links resolved, or as it is when nothing is there.
 pub fn real(path: str) -> str needs { std.sys.Fs } {
-    if !exists(path) { return std.path.normalize(path) }
-    wire_path(std.sys.Fs.resolve(path) ?? std.path.normalize(path))
+    if !exists(path) { return ocdirlock.clean(path) }
+    wire_path(std.sys.Fs.resolve(path) ?? ocdirlock.clean(path))
 }
 
 // Node's words for the codes a caller can meet.
@@ -81,7 +81,7 @@ priv fn write_target(path: str) -> str needs { std.sys.Fs, std.os.Libc } fails {
     if st.kind != .Symlink { return path.clone() }
     if exists(path) { return std.sys.Fs.resolve(path)? }
     let link = std.sys.Fs.read_link(path)?
-    let target = std.path.normalize(if rooted_path(link) { link } else { "${folder_of(path)}/$link" })
+    let target = ocdirlock.clean(if rooted_path(link) { link } else { "${folder_of(path)}/$link" })
     std.sys.Fs.make_dir_all(folder_of(target))?
     target
 }
@@ -164,7 +164,7 @@ pub fn prompt_file(value: str, config_dir: str) -> str {
     if target.is_empty() { return "" }
     if target.starts_with("./") { target = target[2..target.len()].clone() }
     else if rooted_path(target) { return wire_path(target) }
-    std.path.normalize(wire_path("$config_dir/$target"))
+    ocdirlock.clean(wire_path("$config_dir/$target"))
 }
 
 pub fn write_prompt(path: str, text: str) needs { std.sys.Fs, std.os.Libc } fails { Failure } {

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 )
@@ -348,6 +349,7 @@ func (a *machineAccount) verify(ctx context.Context, q machineAsk) map[string]an
 	if !registryProof(accountBinding{Keyspace: a.keyspace, Incarnation: a.incarnat, Device: a.device}, req, key, a.instance) {
 		return refused("bad_proof")
 	}
+	browserVouched(a.account, v.Device.ID)
 	answer := map[string]any{"status": "ok", "account": v.Account.ID, "device": v.Device.ID, "kind": v.Device.Kind, "access": v.Access, "name": "", "platform": ""}
 	if v.Device.Name != nil {
 		answer["name"] = *v.Device.Name
@@ -356,6 +358,26 @@ func (a *machineAccount) verify(ctx context.Context, q machineAsk) map[string]an
 		answer["platform"] = *v.Device.Platform
 	}
 	return answer
+}
+
+// Which instance of the account a server is, as the last lists said.
+var machineCalls = struct {
+	sync.Mutex
+	ask       machineAsk
+	instances map[string]string
+}{instances: make(map[string]string)}
+
+func init() { callMachine = machineWake }
+
+func machineWake(server string) {
+	machineCalls.Lock()
+	q, instance := machineCalls.ask, machineCalls.instances[server]
+	machineCalls.Unlock()
+	if instance == "" {
+		return
+	}
+	q.Op, q.Instance = "wake", instance
+	machineExchange(q)
 }
 
 func machineExchange(q machineAsk) any {
@@ -374,6 +396,14 @@ func machineExchange(q machineAsk) any {
 	switch q.Op {
 	case "machines":
 		entries, status := a.list(ctx)
+		machineCalls.Lock()
+		machineCalls.ask = machineAsk{loginWire: q.loginWire}
+		for _, entry := range entries {
+			if entry.Server != nil && entry.Instance != nil {
+				machineCalls.instances[*entry.Server] = *entry.Instance
+			}
+		}
+		machineCalls.Unlock()
 		answer = map[string]any{"status": status, "account": a.account, "ready": a.session != nil, "machines": entries}
 	case "connect":
 		// The account a machine was listed for, not whichever is signed in now.

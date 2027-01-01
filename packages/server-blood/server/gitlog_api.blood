@@ -116,7 +116,7 @@ priv fn gitlog_inside(root: str, path: str) -> Result<str, str> {
     if path.is_empty() { return .Ok("") }
     let named = ocdirlock.wire(path)
     let rooted = ocdirlock.rooted(named)
-    let full = std.path.normalize(if rooted { named } else { "$root/$named" })
+    let full = ocdirlock.clean(if rooted { named } else { "$root/$named" })
     if full == root { return .Ok(if rooted { "." } else { path.clone() }) }
     if full.starts_with("$root/") { return .Ok(if rooted { full[root.len() + 1..full.len()].clone() } else { path.clone() }) }
     .Err("fatal: :(literal)$path: '$path' is outside repository at '$root'\n")

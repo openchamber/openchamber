@@ -38,7 +38,7 @@ if (pair.includes('blood')) {
   const made = spawnSync(['bash', path.join(here, '../integration/cli-native-package/build.sh'), path.join(blood, 'bin')]);
   if (made.exitCode !== 0) throw new Error(made.stderr.toString());
   spawnSync(['mv', path.join(blood, 'bin/openchamber-native'), path.join(blood, 'bin/openchamber')]);
-  spawnSync(['mv', path.join(blood, 'bin/oc-session-cli'), path.join(blood, 'libexec/oc-session-cli')]);
+  spawnSync(['mv', path.join(blood, 'bin/oc-cli-commands'), path.join(blood, 'libexec/oc-cli-commands')]);
   const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
   writeFileSync(path.join(blood, 'bin/openchamber-server'), `#!/bin/sh\nset -eu\nbase=/opt/openchamber\nmachine_policy=/etc/openchamber/policy.json\n${readFileSync(path.join(here, '../integration/startup-discovery/discover.sh'), 'utf8')}
 LD_LIBRARY_PATH="$base/lib:${kit}" exec "$base/libexec/server" "$@"\n`, { mode: 0o755 });
