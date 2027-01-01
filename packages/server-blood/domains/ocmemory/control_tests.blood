@@ -40,3 +40,21 @@ test "control separates project writes, replaces by overlap, keeps the healthy s
         assert(control(ctx,"memory.save",create,"other","",mut passes).status == 403)
     }
 }
+
+test "unknown or disabled memory settings refuse every operation and keep the files" {
+    provide { std.sys.MemFs } {
+        let saved = r#"{"version":1,"entries":[]}"#
+        std.sys.Fs.create_dir("/private") ?? return assert(false)
+        std.sys.write_text("/private/memory.json",saved) ?? return assert(false)
+        let ctx = Context { profile: "/private",enabled: .None,now_ms: 10,scope: "global" }
+        let operations: Vec<Operation> = [.Read,.All,.Edit("a",r#"{"body":"x"}"#),.Delete("a"),.Undo]
+        for op in operations {
+            ctx.enabled = .None
+            let unknown = apply(ctx,op)
+            assert(unknown.status == 503 && unknown.body.contains("Agent memory availability is unknown"))
+            ctx.enabled = .Some(false)
+            assert(apply(ctx,op).status == 404)
+        }
+        assert((std.sys.Fs.read_text("/private/memory.json") ?? "") == saved)
+    }
+}

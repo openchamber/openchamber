@@ -1,6 +1,6 @@
 # OpenCode configuration and lifecycle
 
-137 addresses, 11891 requests in 980 scenes. Written by `opencode/report.ts`.
+137 addresses, 11931 requests in 981 scenes. Written by `opencode/report.ts`.
 
 | Method | Address | Requests | Asked by | Old answers | Differences |
 |---|---|---|---|---|---|
@@ -74,10 +74,10 @@
 | GET | `/api/config/skill-mcp` | 54 | owner, device, hub, none | 200 ×47, 401 ×4, 404 ×3 | none |
 | PUT | `/api/config/skill-mcp` | 19 | owner, device, hub, none | 200 ×5, 400 ×13, 401 ×1 | none |
 | PUT | `/api/config/skill-switch` | 42 | owner, device, hub, none | 200 ×14, 400 ×27, 401 ×1 | none |
-| GET | `/api/config/skills` | 92 | owner, device, hub, none | 200 ×73, 400 ×11, 401 ×5, 404 ×3 | none |
+| GET | `/api/config/skills` | 94 | owner, device, hub, none | 200 ×75, 400 ×11, 401 ×5, 404 ×3 | none |
 | GET | `/api/config/skills-catalog-settings` | 14 | owner, device, hub | 200 ×14 | none |
-| PUT | `/api/config/skills-catalog-settings` | 24 | owner, hub | 204 ×6, 400 ×18 | none |
-| DELETE | `/api/config/skills/{}` | 48 | owner, device, hub, none | 200 ×15, 400 ×10, 401 ×1, 404 ×3, 500 ×19 | none |
+| PUT | `/api/config/skills-catalog-settings` | 25 | owner, hub | 204 ×7, 400 ×18 | none |
+| DELETE | `/api/config/skills/{}` | 49 | owner, device, hub, none | 200 ×16, 400 ×10, 401 ×1, 404 ×3, 500 ×19 | none |
 | GET | `/api/config/skills/{}` | 135 | owner, device, hub, none | 200 ×132, 400 ×1, 401 ×2 | none |
 | PATCH | `/api/config/skills/{}` | 52 | owner, device, hub, none | 200 ×19, 400 ×5, 401 ×1, 404 ×1, 500 ×26 | none |
 | POST | `/api/config/skills/{}` | 54 | owner, device, hub, none | 200 ×13, 400 ×7, 401 ×1, 404 ×3, 500 ×30 | none |
@@ -86,9 +86,9 @@
 | PUT | `/api/config/skills/{}/files/{}` | 30 | owner, device, hub, none | 200 ×8, 400 ×4, 401 ×1, 404 ×16, 500 ×1 | none |
 | GET | `/api/config/skills/catalog` | 52 | owner, device, hub, none | 200 ×37, 400 ×9, 401 ×3, 404 ×3 | none |
 | GET | `/api/config/skills/catalog/identities` | 11 | owner, hub, none | 200 ×9, 401 ×1, 500 ×1 | none |
-| GET | `/api/config/skills/catalog/source` | 19 | owner, hub | 400 ×12, 401 ×3, 404 ×1, 500 ×3 | none |
-| POST | `/api/config/skills/install` | 38 | owner, hub | 400 ×34, 401 ×2, 409 ×2 | none |
-| POST | `/api/config/skills/scan` | 42 | owner, device, hub, none | 400 ×34, 401 ×6, 500 ×2 | none |
+| GET | `/api/config/skills/catalog/source` | 24 | owner, hub | 200 ×5, 400 ×12, 401 ×3, 404 ×1, 500 ×3 | none |
+| POST | `/api/config/skills/install` | 56 | owner, hub | 200 ×15, 400 ×35, 401 ×2, 409 ×4 | none |
+| POST | `/api/config/skills/scan` | 55 | owner, device, hub, none | 200 ×12, 400 ×35, 401 ×6, 500 ×2 | none |
 | GET | `/api/config/snippets` | 192 | owner, device, hub, none | 200 ×177, 400 ×8, 401 ×4, 404 ×3 | none |
 | DELETE | `/api/config/snippets/{}` | 95 | owner, device, hub, none | 200 ×14, 400 ×47, 401 ×1, 404 ×33 | none |
 | GET | `/api/config/snippets/{}` | 65 | owner, device, hub, none | 200 ×24, 400 ×24, 401 ×1, 404 ×16 | none |
@@ -162,7 +162,7 @@ After a stop, an interrupt or a restart neither server leaves an OpenCode behind
 
 ## Not compared
 
-- A real OpenCode program, a real installation or upgrade of it, and anything that needs the internet: a successful plugin lookup, a successful scan, listing or installation of skills from a repository, GitHub stars.
+- A real OpenCode program, a real installation or upgrade of it, and anything that needs the internet: a successful plugin lookup, GitHub stars.
 - Windows and macOS.
 - Signing in to a provider with a client certificate. Blood answers `client_certificate`.
 - Names with an unfinished escape such as `broken%`. The HTTP library refuses them first.
