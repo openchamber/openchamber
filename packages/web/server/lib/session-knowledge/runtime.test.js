@@ -392,7 +392,10 @@ describe('when to link', () => {
     expect(WORKFLOW_GUIDANCE).toContain('models.list via tools.openchamber inside execute');
     expect(DISPATCH_GUIDANCE).toContain('session.send');
     expect(DISPATCH_GUIDANCE).toContain('outcome and authority to delegate. An optional prompt adds context.');
+    expect(DISPATCH_GUIDANCE).toContain('For your own result (even if the user requested the chat), nested ownership comes only from openchamber session.create; outcome and authority set ownWork.');
+    expect(DISPATCH_GUIDANCE).toContain('In execute call tools.openchamber({action:"session.create",parameters:{outcome:"...",authority:"..."}}); tools.opencode.session.create cannot create an owned child.');
     expect(DISPATCH_GUIDANCE).toContain('returnResult:true with session.send to someone else’s session or session.fork');
+    expect(MACHINES_GUIDANCE).toContain('(openchamber session.create, models.search)');
     expect(DISPATCH_GUIDANCE).toContain('subagent tool');
   });
 

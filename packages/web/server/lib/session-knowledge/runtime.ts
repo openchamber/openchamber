@@ -117,7 +117,7 @@ export const WAIT_GUIDANCE = 'Code Mode: refusals throw. Use wait.start only for
   + ' A background subagent or a wake already arranged at handoff needs no timer.'
   + ' wait.start {args:{when}} wakes once on one condition or the first of a list. wait.list shows examples. For custom conditions use {source:"script",args:{code,minutes,hours}}. End your turn when ready. No polling or recurring model calls. A recurring check for a duty the user gave you: schedule.create with a check command, which wakes you only on a finding.';
 
-export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. session.create: prompt alone for a user chat, outcome and authority to delegate. An optional prompt adds context.'
+export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. session.create: prompt alone for a user chat, outcome and authority to delegate. An optional prompt adds context. For your own result (even if the user requested the chat), nested ownership comes only from openchamber session.create; outcome and authority set ownWork. In execute call tools.openchamber({action:"session.create",parameters:{outcome:"...",authority:"..."}}); tools.opencode.session.create cannot create an owned child.'
   + ' Find existing sessions by title via session.list. Use returnResult:true with session.send to someone else’s session or session.fork for a reply.'
   + ' Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, minutes; watch.read for detail). Many similar tasks or a standing group sharing resources: weigh squad.create within the approved models, verify squad.result evidence.';
 
@@ -216,7 +216,7 @@ export const SECRET_REQUEST_GUIDANCE = 'Always request API keys, tokens, passwor
 
 export const PROJECT_ACTIONS_GUIDANCE = 'Start this app via saved actions.list then actions.run (tools.openchamber_actions in execute or direct if unavailable). Avoid duplicate shell runs.';
 
-export const MACHINES_GUIDANCE = 'machines.list: names, reach, versions and project folders. Run here unless the user requested a specific machine. For that machine use target {kind:"node",node:"id or name"} (session.create, models.search). Use project-relative prompts. Missing project: project menu → Use on a machine….';
+export const MACHINES_GUIDANCE = 'machines.list: names, reach, versions and project folders. Run here unless the user requested a specific machine. For that machine use target {kind:"node",node:"id or name"} (openchamber session.create, models.search). Use project-relative prompts. Missing project: project menu → Use on a machine….';
 
 export const WORKFLOW_MACHINES_GUIDANCE = 'For a machine the user requested, use workflow agent target {kind:"node",node:"name"}; omit with forkFrom. Remote uses host default model, needs project there and relative paths.';
 
