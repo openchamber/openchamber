@@ -139,59 +139,43 @@ export function desktopEnvironment({ directory, root, profile, version, windowCh
 }
 
 const run = promisify(execFile);
-const readJson = (file) => {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-};
-
-// Background servers of `openchamber serve` that do not sign their place in the profile: the Node version and builds
-// that held the profile alone. This version cannot work next to them, so they go on as this version, on the same port
-// with the same password. One in a terminal or under a service manager stays, and the start names it.
+// Background servers of `openchamber serve` of a version that cannot share the profile: the Node one and builds that
+// held it alone. They go on as this version, on the same port with the same password. All or none: beside one that
+// stays, as in a terminal or under a service manager, neither they nor this app could start.
 export async function restartOlderServers({ root, profile, env, platform = process.platform, settleMs = 1000, log = () => {} }) {
   const command = path.join(root, 'bin', 'openchamber');
   // Windows cannot replace a program that runs from the app's folder. An AppImage's folder ends with the app.
   if (platform === 'win32' || env.APPDIR || !fs.existsSync(command)) return [];
-  const names = (folder) => {
-    try {
-      return fs.readdirSync(folder);
-    } catch {
-      return [];
-    }
-  };
-  if (!names(path.join(profile, 'run')).some((name) => /^openchamber-\d+\.(pid|json)$/.test(name))) return [];
-  const folder = (pid) => {
-    try {
-      return fs.realpathSync(`/proc/${pid}/cwd`);
-    } catch {
-      return os.homedir();
-    }
-  };
-  const ask = async (args, timeout, cwd = os.homedir()) => JSON.parse((await run(command, [...args, '--json'],
+  let records = [];
+  try {
+    records = fs.readdirSync(path.join(profile, 'run'));
+  } catch {
+  }
+  if (!records.some((name) => /^openchamber-\d+\.(pid|json)$/.test(name))) return [];
+  const ask = async (action, timeout, cwd = os.homedir()) => JSON.parse((await run(command, [action, '--json'],
     { cwd, env: { ...env, OPENCHAMBER_DATA_DIR: profile }, timeout, maxBuffer: 1 << 20 })).stdout);
   const older = async () => {
-    const { instances = [] } = await ask(['status'], 10_000);
-    const signed = new Set(names(profile).filter((name) => /^(server-\d+\.)?server\.json$/.test(name))
-      .map((name) => readJson(path.join(profile, name))?.pid));
-    return instances.filter((one) => one.launchMode === 'daemon' && !signed.has(one.pid));
+    const { instances = [] } = await ask('status', 10_000);
+    return instances.every((one) => one.olderVersion && one.launchMode === 'daemon') ? instances : [];
   };
-  const done = [];
   try {
-    if (!(await older()).length) return done;
-    // A server that starts right now signs a moment later.
+    if (!(await older()).length) return [];
+    // A server that starts right now signs its place a moment later.
     await new Promise((resolve) => { setTimeout(resolve, settleMs); });
-    for (const { port, pid } of await older()) {
-      log(`Restarting an older server on port ${port} (process ${pid}) with this version`);
-      const { results = [] } = await ask(['restart', '--port', String(port)], 40_000, folder(pid));
-      if (results.some((one) => one.ok)) done.push(port);
-      else log(`The older server on port ${port} could not be restarted`);
+    const found = await older();
+    if (!found.length) return [];
+    log(`Restarting older servers with this version: ${found.map(({ port, pid }) => `port ${port} (process ${pid})`).join(', ')}`);
+    let folder;
+    try {
+      folder = fs.realpathSync(`/proc/${found[0].pid}/cwd`);
+    } catch {
     }
+    const { results = [] } = await ask('restart', 45_000, folder);
+    return results.filter((one) => one.ok).map((one) => one.toPort);
   } catch (error) {
     log(`Older servers were not restarted: ${[error?.stdout, error?.stderr, error?.message].find((text) => text?.trim())?.trim()}`);
+    return [];
   }
-  return done;
 }
 
 // What the server says when it may not share the profile.

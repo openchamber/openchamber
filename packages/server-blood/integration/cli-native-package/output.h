@@ -9,7 +9,7 @@
 
 typedef struct {
     int port, pid, to_port;
-    bool password, foreground;
+    bool password, foreground, older;
     const char *host, *error;
 } OcInstance;
 
@@ -264,6 +264,7 @@ static inline void oc_status(const OcInstance *items, size_t count) {
                             "      \"launchMode\": \"%s\",\n      \"passwordProtected\": %s,\n"
                             "      \"bindHost\": ", i ? "," : "", port, pid, mode, items[i].password ? "true" : "false");
             oc_quote(items[i].host, strlen(items[i].host));
+            if (items[i].older) fputs(",\n      \"olderVersion\": true", stdout);
             fputs("\n    }", stdout);
         }
         else if (oc.quiet) printf("port %d mode:%s pass:%s\n", port, mode, items[i].password ? "yes" : "no");

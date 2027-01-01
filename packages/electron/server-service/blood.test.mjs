@@ -128,25 +128,31 @@ test('a server that leaves before it is ready says why, without the key of the w
   assert.deepEqual(lines, ['first', 'Profile unavailable: ***']);
 });
 
-test('the app restarts background servers that hold the profile alone and leaves the others', { skip: process.platform === 'win32' }, async (t) => {
+test('the app restarts older background servers, unless one stays that it cannot replace', { skip: process.platform === 'win32' }, async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'older-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const profile = path.join(root, 'profile');
   fs.mkdirSync(path.join(root, 'bin'));
   fs.mkdirSync(path.join(profile, 'run'), { recursive: true });
   const calls = path.join(root, 'calls');
-  const instances = [[4801, 11, 'daemon'], [4802, 12, 'daemon'], [4803, 13, 'foreground']].map(([port, pid, launchMode]) => ({ port, pid, launchMode }));
-  fs.writeFileSync(path.join(root, 'bin/openchamber'), `#!/bin/sh
+  const write = (...instances) => fs.writeFileSync(path.join(root, 'bin/openchamber'), `#!/bin/sh
 echo "$OPENCHAMBER_DATA_DIR $*" >> '${calls}'
-case $1 in status) echo '${JSON.stringify({ instances })}';; *) echo '{"results":[{"ok":true}]}';; esac
+case $1 in status) echo '${JSON.stringify({ instances })}';; *) echo '{"results":[{"ok":true,"toPort":4801}]}';; esac
 `, { mode: 0o755 });
   const start = () => restartOlderServers({ root, profile, env: { PATH: '/usr/bin:/bin' }, platform: 'linux', settleMs: 1 });
+  const old = { port: 4801, pid: 11, launchMode: 'daemon', olderVersion: true };
+  write(old);
   assert.deepEqual(await start(), []);
   assert.equal(fs.existsSync(calls), false);
   fs.writeFileSync(path.join(profile, 'run/openchamber-4801.pid'), '11');
-  fs.writeFileSync(path.join(profile, 'server-2.server.json'), '{"pid":12}');
+  for (const other of [{ ...old, launchMode: 'foreground' }, { port: 4802, pid: 12, launchMode: 'daemon' }]) {
+    write(old, other);
+    assert.deepEqual(await start(), []);
+  }
+  assert.doesNotMatch(fs.readFileSync(calls, 'utf8'), /restart/);
+  write(old);
   assert.deepEqual(await start(), [4801]);
-  assert.match(fs.readFileSync(calls, 'utf8'), new RegExp(`${profile} restart --port 4801 --json\\n$`));
+  assert.match(fs.readFileSync(calls, 'utf8'), new RegExp(`${profile} restart --json\\n$`));
   assert.equal(profileTaken(new Error('Blood exited (code 78): Another server already uses /p: why\nmore')), 'Another server already uses /p: why');
   assert.equal(profileTaken(new Error('port is busy')), null);
 });

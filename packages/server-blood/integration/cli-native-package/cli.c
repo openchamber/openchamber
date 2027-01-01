@@ -586,9 +586,9 @@ int main(int argc, char **argv) {
         int existing = 0;
         for (size_t i = 0; i < n; ++i)
             if (instances[i].record.port == port) existing = instances[i].record.pid;
-        // Of the older Node version. The server refuses to share the data with it, and its log says so to nobody.
+        // The server refuses to share the data with one of an older version. Its own words name no port and no way on.
         for (size_t i = 0; i < n; ++i) {
-            if (!instances[i].web || (target >= 0 && existing)) continue;
+            if ((target >= 0 && existing) || signs_place(instances[i].record.pid)) continue;
             char error[256];
             snprintf(error, sizeof error, "An older OpenChamber server still runs on port %d (PID: %d) and this version cannot share its data. %s",
                      instances[i].record.port, instances[i].record.pid, instances[i].foreground
@@ -636,10 +636,13 @@ int main(int argc, char **argv) {
     }
     OcInstance *items = calloc(n ? n : 1, sizeof *items);
     if (!items) fail("Cannot prepare local instance list");
+    bool older = false;
     for (size_t i = 0; i < n; ++i) {
         Record *rec = &instances[i].record;
         items[i] = (OcInstance){.port=rec->port, .pid=rec->pid, .to_port=rec->port, .host=rec->host,
-                                .password=rec->version >= protected_launch, .foreground=instances[i].foreground};
+                                .password=rec->version >= protected_launch, .foreground=instances[i].foreground,
+                                .older=!show_logs && !signs_place(rec->pid)};
+        older |= items[i].older;
         // Its service manager starts a foreground server again, as it did for web.
         if (restart && !instances[i].foreground) {
             const char *known = instances[i].web_password ? instances[i].web_password : fallback;
@@ -658,11 +661,14 @@ int main(int argc, char **argv) {
     } else if (!strcmp(cmd, "status")) oc_status(items, n);
     else {
         oc_begin(restart);
+        // This version starts beside no older server, so all of them have to be gone before the first comes back.
+        for (size_t i = 0; restart && older && i < n; ++i)
+            if (!stop(&instances[i])) items[i].error = "Could not stop local server";
         for (size_t i = 0; i < n; ++i) {
             oc_progress(restart, items[i].port, items[i].pid);
             if (restart && !instances[i].foreground) select_password(instances[i].password.value);
-            if (!stop(&instances[i])) items[i].error = "Could not stop local server";
-            else if (restart && !instances[i].foreground && !launch(items[i].port, instances[i].record.host, instances[i].record.api_only, &instances[i].record.env, &instances[i].password))
+            if (!(restart && older) && !stop(&instances[i])) items[i].error = "Could not stop local server";
+            if (!items[i].error && restart && !instances[i].foreground && !launch(items[i].port, instances[i].record.host, instances[i].record.api_only, &instances[i].record.env, &instances[i].password))
                 items[i].error = "Could not restart local server";
             oc_result(restart, items[i]);
         }
