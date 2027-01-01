@@ -94,7 +94,7 @@ priv fn accounts_open(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
 
 /// Runs until the server stops.
 priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, stop: std.sync.Channel<u8>)
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, writes: std.sync.Mutex<u64>, env: std.sys.EnvMap, stop: std.sync.Channel<u8>)
     needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
     if !account_hosted(config) || !accounts_open(config, pages) { return }
     defer LoginIO.host_stop()
@@ -102,12 +102,20 @@ priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex
         let machines = fork { provision_loop(config, pages, stop) }
         let jobs = std.sync.Channel.new<str>(16)
         defer jobs.release()
-        let asks = fork { account_asks(config, pages, queue, jobs, stop) }
+        let turns = std.sync.Channel.new<u64>(16)
+        defer turns.release()
+        let freed = std.sync.Channel.new<u64>(16)
+        defer freed.release()
+        let turned = fork { account_turns(config, pages, writes, turns, freed) }
+        let asks = fork { account_asks(config, pages, queue, jobs, turns, freed, stop) }
         let extensions = fork { account_extensions(config, pages, env, jobs) }
         defer {
             std.tasks.Task.join_ok<()>(move machines)
             std.tasks.Task.join_ok<()>(move asks)
             jobs.close()
+            turns.close()
+            freed.close()
+            std.tasks.Task.join_ok<()>(move turned)
             std.tasks.Task.join_ok<()>(move extensions)
         }
         let sent = ""
@@ -124,7 +132,7 @@ priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex
     }
 }
 
-priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, jobs: std.sync.Channel<str>, stop: std.sync.Channel<u8>)
+priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, jobs: std.sync.Channel<str>, turns: std.sync.Channel<u64>, freed: std.sync.Channel<u64>, stop: std.sync.Channel<u8>)
     needs { std.sys.Stdio, LoginIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     loop {
         match move stop.recv_timeout(1000000) {
@@ -137,19 +145,37 @@ priv fn account_asks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
             edit.push("ns", .Str(name.clone()))
             let _ = account_inner(config, pages, "edited", edit.finish())
         }
-        let gone = queue.with_mutex { mut q => std.mem.replace(mut q.tasks_gone, []) }
-        for (project, id) in gone {
-            let task = std.json.object()
-            task.push("project", .Str(project.clone()))
-            task.push("id", .Str(id.clone()))
-            let _ = account_inner(config, pages, "task-deleted", task.finish())
-        }
         let raw = account_taken(LoginIO.host_next(500))
         for line in (std.text.from_utf8_slice(raw.view_of()) ?? "").split("\n") {
             if line.is_empty() { continue }
             if line.starts_with("{\"call\":\"ask\"") && line.contains("\"op\":\"extension") { let _ = jobs.send(line.clone()); continue }
+            if line.starts_with("{\"call\":\"writes-") {
+                let turn = (std.json.Value.parse(line) ?? continue).get("id") ?? .Null
+                let _ = if line.starts_with("{\"call\":\"writes-turn") { turns.send(turn.as_u64() ?? 0) } else { freed.send(turn.as_u64() ?? 0) }
+                continue
+            }
             if !line.starts_with("{\"type\":") { account_asked(config, pages, queue, std.json.Value.parse(line) ?? continue); continue }
             pages.with_mutex { mut p => let _ = queue_window_event(mut p, line, true) }
+        }
+    }
+}
+
+// Sync changes files that requests change too. It does so while this task
+// holds the lock such requests take, so neither loses what the other saved.
+priv fn account_turns(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, turns: std.sync.Channel<u64>, freed: std.sync.Channel<u64>)
+    needs { LoginIO, std.sys.Fs, occapabilities.Idna } {
+    loop {
+        let turn = turns.recv() catch { std.sync.ChannelClosed { .. } => return }
+        writes.with { mut _guard =>
+            let given = std.json.object()
+            given.push("turn", std.json.Value.from_u64(turn))
+            let _ = account_inner(config, pages, "writes-given", given.finish())
+            loop {
+                match move freed.recv_timeout(60000000000) {
+                    .Ok(done) => if done >= turn { break },
+                    _ => break,
+                }
+            }
         }
     }
 }
@@ -211,6 +237,10 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
                 "session-drafts.json" => {
                     page_wait(pages, DRAFTS_TURN)
                     let done = account_swap(config, value)
+                    let gone = field_text(value, "gone")
+                    if done && !gone.is_empty() && !gone.contains("/") && !gone.starts_with(".") {
+                        let _ = try std.sys.Fs.remove_tree("${config.profile.path}/session-drafts/$gone")
+                    }
                     page_done(pages, DRAFTS_TURN)
                     done
                 },

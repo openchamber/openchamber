@@ -72,6 +72,8 @@ type acctRuntime struct {
 	asked      int
 	asks       map[int]chan any
 	memoryGate chan struct{}
+	turns      map[int]chan struct{}
+	turn       int
 	// What other machines said about their chats, drafts somebody has open and
 	// how many chat changes this server saw.
 	folders   acctReports

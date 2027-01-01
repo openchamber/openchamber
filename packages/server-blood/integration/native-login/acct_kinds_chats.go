@@ -85,11 +85,17 @@ func (r *acctRuntime) checkouts(ns string) (out acctMap[acctCheckout]) {
 
 // Writes a file this server also writes, unless it changed meanwhile.
 func (r *acctRuntime) swapFile(name string, before []byte, next any, notice any) bool {
+	return r.swapFileOf(name, before, next, notice, "")
+}
+
+// The files of a removed draft go in the same turn, or they would take along
+// what a window saved under its name right after.
+func (r *acctRuntime) swapFileOf(name string, before []byte, next any, notice any, gone string) bool {
 	var old any
 	if before != nil {
 		old = string(before)
 	}
-	return r.consult("swap", acctJSONMap{"name": name, "before": old, "next": string(bytes.TrimSpace(acctPretty(next))), "notice": notice}) == true
+	return r.consult("swap", acctJSONMap{"gone": gone, "name": name, "before": old, "next": string(bytes.TrimSpace(acctPretty(next))), "notice": notice}) == true
 }
 
 const acctSwaps = 20
@@ -1309,11 +1315,11 @@ func (r *acctRuntime) draftStore() (raw []byte, drafts []acctJSONMap) {
 	return raw, drafts
 }
 
-func (r *acctRuntime) saveDrafts(before []byte, drafts []acctJSONMap) bool {
+func (r *acctRuntime) saveDrafts(before []byte, drafts []acctJSONMap, gone string) bool {
 	if len(drafts) > 200 {
 		acctMissing("Session draft limit reached")
 	}
-	return r.swapFile(acctDraftsFile, before, acctJSONMap{"version": 1, "drafts": acctRowList(drafts)}, nil)
+	return r.swapFileOf(acctDraftsFile, before, acctJSONMap{"version": 1, "drafts": acctRowList(drafts)}, nil, gone)
 }
 
 func (r *acctRuntime) attachmentFile(draft, id any) string {
@@ -1413,7 +1419,7 @@ func (r *acctRuntime) draftsForSync() []acctJSONMap {
 			}
 			next = append(next, draft)
 		}
-		if !changed || r.saveDrafts(raw, next) {
+		if !changed || r.saveDrafts(raw, next, "") {
 			return next
 		}
 	}
@@ -1741,7 +1747,11 @@ func (r *acctRuntime) draftsKind() *acctAdapter {
 			}
 			next = append(next, draft)
 		}
-		return r.saveDrafts(raw, next)
+		gone := id
+		if draft != nil {
+			gone = ""
+		}
+		return r.saveDrafts(raw, next, gone)
 	}
 	one := func(op acctOp) acctResult {
 		at := parseKey(op.key)
@@ -1784,7 +1794,6 @@ func (r *acctRuntime) draftsKind() *acctAdapter {
 					if !save(raw, drafts, at.id, nil) {
 						continue
 					}
-					os.RemoveAll(filepath.Join(r.dir, "session-drafts", at.id))
 					return told()
 				}
 				next, result, reason := manifest(op, *at, project, current, seen)

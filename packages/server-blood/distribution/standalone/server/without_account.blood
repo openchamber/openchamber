@@ -17,7 +17,7 @@ priv fn run_account_guests(_guests: std.sync.Mutex<GuestOwner>, _state: std.sync
     _db: std.sync.Mutex<Vec<ocservicehost.Host>>) {}
 priv fn close_account_guests() {}
 priv fn local_account_loop(_config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    _queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, _env: std.sys.EnvMap, _stop: std.sync.Channel<u8>) {}
+    _queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, _writes: std.sync.Mutex<u64>, _env: std.sys.EnvMap, _stop: std.sync.Channel<u8>) {}
 
 priv fn configure_session_tree(mut config: Access) {}
 priv fn session_tree_profile(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } { valid_profile(config) }

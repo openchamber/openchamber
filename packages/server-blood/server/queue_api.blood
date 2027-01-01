@@ -10,8 +10,6 @@ priv struct QueueOwner {
     priv projects: Vec<QueueOwner> = []
     priv visible_revision: u64 = 0
     priv schedule_notices: Vec<ScheduleNotice> = []
-    // Deleted tasks that account sync has not recorded yet, as project and task.
-    priv tasks_gone: Vec<(str,str)> = []
     priv push_wanted: bool = false
     priv push_jobs: Vec<PushJob> = []
     priv push_senders: bool = false

@@ -51,7 +51,7 @@ func acctFileLock(file string, run func()) {
 		}
 		if !tried {
 			tried = true
-			if acctAbandoned(lock, host) && os.Remove(lock) == nil {
+			if acctReclaim(lock, host, until) {
 				continue
 			}
 		}
@@ -60,18 +60,47 @@ func acctFileLock(file string, run func()) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	defer os.Remove(lock)
+	if own, err := os.Lstat(lock); err == nil {
+		defer func() {
+			if now, err := os.Lstat(lock); err == nil && os.SameFile(now, own) {
+				os.Remove(lock)
+			}
+		}()
+	}
 	run()
 }
 
-func acctAbandoned(lock, host string) bool {
+// Removes the lock of an owner that is gone. Everybody does it under the guard,
+// so a lock somebody took meanwhile stays.
+func acctReclaim(lock, host string, until time.Time) bool {
 	guard := lock + ".guard"
-	out, err := os.OpenFile(guard, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
+	for {
+		out, err := os.OpenFile(guard, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err == nil {
+			out.Close()
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return false
+		}
+		if stat, err := os.Lstat(guard); err != nil || time.Since(stat.ModTime()) > 10*time.Second && os.Remove(guard) == nil {
+			continue
+		}
+		if time.Now().After(until) {
+			return false
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	defer os.Remove(guard)
+	seen, err := os.Lstat(lock)
+	if err != nil || !seen.Mode().IsRegular() || !acctAbandoned(lock, host) {
 		return false
 	}
-	out.Close()
-	defer os.Remove(guard)
+	now, err := os.Lstat(lock)
+	return err == nil && os.SameFile(now, seen) && os.Remove(lock) == nil
+}
+
+func acctAbandoned(lock, host string) bool {
 	raw, err := os.ReadFile(lock)
 	stat, failed := os.Stat(lock)
 	if err != nil || failed != nil {
@@ -317,7 +346,13 @@ func acctVariableValue(v any) any {
 	return m
 }
 
-func (r *acctRuntime) importVariable(op acctOp, identity, name string) acctResult {
+// importVariable changes a file requests change too.
+func (r *acctRuntime) importVariable(op acctOp, identity, name string) (result acctResult) {
+	r.withWrites(func() { result = r.saveVariable(op, identity, name) })
+	return result
+}
+
+func (r *acctRuntime) saveVariable(op acctOp, identity, name string) acctResult {
 	absent := acctResultOf(op.key, "deferred", "Project is absent on this device")
 	if identity != "" && !slices.Contains(r.identities(), identity) {
 		return absent
@@ -750,6 +785,9 @@ func acctSolid(v any) bool {
 func acctExtensionOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" || u.User != nil || origin != u.Scheme+"://"+strings.ToLower(u.Host) {
+		return false
+	}
+	if u.Port() == "" && strings.HasSuffix(u.Host, ":") || u.Scheme == "https" && u.Port() == "443" || u.Scheme == "http" && u.Port() == "80" {
 		return false
 	}
 	host := u.Hostname()

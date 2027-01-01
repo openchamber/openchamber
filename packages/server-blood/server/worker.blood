@@ -78,7 +78,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
 priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, review_wake: std.sync.Channel<u8>,
     drafts: std.sync.Channel<DraftJob>, checks: std.sync.Channel<DraftCheck>, refreshes: std.sync.Channel<u8>, lists: std.sync.Channel<u8>,
-    account_turn: std.sync.Mutex<u64>,
+    account_turn: std.sync.Mutex<u64>, writes: std.sync.Mutex<u64>,
     config: Access, home: str, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>,
     search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
@@ -96,7 +96,6 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
     let routing: std.sync.Mutex<Routing> = std.sync.Mutex.new(new_routing())
     let rewind: std.sync.Mutex<RewindProbe> = std.sync.Mutex.new(RewindProbe {})
     let attempts: std.sync.Mutex<ocoauth.Registry> = std.sync.Mutex.new(ocoauth.Registry.new())
-    let writes: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let metadata: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let file_owner: std.sync.Mutex<FileWrites> = file_writes(config)
     let session_work: std.sync.Mutex<SessionWorkOwner> = std.sync.Mutex.new(SessionWorkOwner {})

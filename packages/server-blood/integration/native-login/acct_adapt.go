@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
@@ -319,13 +320,17 @@ func acctReplace(file string, raw []byte, mode os.FileMode) {
 	if real, err := filepath.EvalSymlinks(file); err == nil {
 		target = real
 	}
-	if stat, err := os.Stat(target); err == nil {
+	// A file keeps its mode. A new one gets what the umask leaves.
+	stat, err := os.Stat(target)
+	if err == nil {
 		mode = stat.Mode().Perm()
 	}
-	acctWriteUser(target, raw, mode)
+	acctWriteFile(target, raw, mode, err == nil)
 }
 
-func acctWriteUser(file string, raw []byte, mode os.FileMode) {
+func acctWriteUser(file string, raw []byte, mode os.FileMode) { acctWriteFile(file, raw, mode, false) }
+
+func acctWriteFile(file string, raw []byte, mode os.FileMode, exact bool) {
 	if err := os.MkdirAll(filepath.Dir(file), 0777); err != nil {
 		panic(err)
 	}
@@ -336,7 +341,10 @@ func acctWriteUser(file string, raw []byte, mode os.FileMode) {
 	}
 	defer os.Remove(temp)
 	_, err = out.Write(raw)
-	err = errors.Join(err, out.Chmod(mode), out.Sync(), out.Close())
+	if exact {
+		err = errors.Join(err, out.Chmod(mode))
+	}
+	err = errors.Join(err, out.Sync(), out.Close())
 	if err == nil {
 		err = os.Rename(temp, file)
 	}
@@ -477,7 +485,7 @@ func (t acctTree) scan() (items []acctLocal, complete bool) {
 }
 
 func acctFileSnapshot(target acctTarget) (*syncItem, string) {
-	file := acctMust(os.Open(target.file))
+	file := acctMust(os.OpenFile(target.file, os.O_RDONLY|syscall.O_NOFOLLOW, 0))
 	defer file.Close()
 	raw := acctMust(io.ReadAll(io.LimitReader(file, acctItemLimit+1)))
 	meta := map[string]any{}
@@ -539,7 +547,7 @@ func (t acctTree) put(op acctOp) acctResult {
 			mode = targets[0].stat.Mode()&0777 | 0100
 		}
 	}
-	acctWriteUser(file, op.item.Body, mode)
+	acctWriteFile(file, op.item.Body, mode, len(targets) > 0)
 	return acctApplied(op.key, acctText(acctFileRevision(op.item.Body, executable)))
 }
 

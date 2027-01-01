@@ -81,10 +81,29 @@ func (a *acctAnswer) private() *acctAnswer {
 	return a
 }
 
-// A body express.json reads. Blood has already answered a broken one.
+// A body express.json or express.urlencoded reads. Blood has already answered a broken one.
 func (c acctCall) parsed() any {
 	kind := strings.ToLower(strings.TrimSpace(strings.Split(c.Kind, ";")[0]))
-	if kind != "application/json" || c.Body == "" {
+	if c.Body == "" {
+		return nil
+	}
+	if kind == "application/x-www-form-urlencoded" {
+		fields, _ := url.ParseQuery(c.Body)
+		out := map[string]any{}
+		for name, values := range fields {
+			if len(values) == 1 {
+				out[name] = values[0]
+				continue
+			}
+			list := []any{}
+			for _, value := range values {
+				list = append(list, value)
+			}
+			out[name] = list
+		}
+		return out
+	}
+	if kind != "application/json" {
 		return nil
 	}
 	v, _ := acctParse([]byte(c.Body))

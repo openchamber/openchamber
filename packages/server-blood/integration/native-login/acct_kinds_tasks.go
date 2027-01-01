@@ -299,15 +299,6 @@ func (r *acctRuntime) forgetPresent(project string, task acctTaskKey) {
 	})
 }
 
-// The schedule of this server deleted a task.
-func (r *acctRuntime) taskDeleted(project, id string) {
-	task := acctTaskKey{r.identityOf(project), id}
-	r.changeDeleted(func(d *acctDeleted) bool {
-		d.without(task)
-		return d.add(task)
-	})
-}
-
 // personal-loop-files.ts.
 func acctLoopName(name string) bool {
 	return !strings.HasPrefix(name, ".") && name == norm.NFC.String(name) && strings.HasSuffix(name, ".md") && len(name) > 3 &&

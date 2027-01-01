@@ -826,7 +826,12 @@ func (e *acctEngine) round(a *acctAdapter, full bool) (again bool) {
 			e.states.saveJournal(ns, j)
 		}
 		note()
-		results := a.apply(ops)
+		var results []acctResult
+		if acctSharedFiles[ns] {
+			e.r.withWrites(func() { results = a.apply(ops) })
+		} else {
+			results = a.apply(ops)
+		}
 		again := false
 		for _, res := range results {
 			if p := plans[res.key]; p.item != nil && res.result == "applied" && imports.has(res.key) {
