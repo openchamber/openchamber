@@ -1,0 +1,52 @@
+namespace server
+
+priv fn some_run(id: str, agents: Vec<ocrun.Agent> = []) -> ocrun.Run {
+    ocrun.Run { id: id.clone(), directory: "/p", name: "flow", description: "One sentence", script: "", created: 1, state: "running", agents: agents.clone() }
+}
+
+test "a prompt that was taken back is not sent by its repeat" {
+    let b = RunBoard {}
+    assert b.admit("one", false) && !b.admit("one", false) && !b.admit("one", true)
+    b.take_back("one")
+    b.admitted("one")
+    assert b.admit("one", true)
+    let .Some(now) = b.admitting.lookup("one") else { assert false; return }
+    assert now.stopped && now.waiting == 0
+    b.admitted("one")
+    assert !b.admitting.contains("one") && b.admit("one", false)
+    let .Some(fresh) = b.admitting.lookup("one") else { assert false; return }
+    assert !fresh.stopped
+}
+
+test "a machine that sleeps leaves lanes for the other runs" {
+    let q = notice_probe()
+    q.flows.loaded = true
+    let far = LiveRun { run: some_run("wf_far"), active: true }
+    for key in ["a", "b", "c"] { far.work.push(RunWork { key: key.clone(), stage: .Remote }) }
+    q.flows.open.push(move far)
+    let near = LiveRun { run: some_run("wf_near"), active: true }
+    near.work.push(RunWork { key: "d", stage: .Watch })
+    q.flows.open.push(move near)
+    let seen: Vec<str> = []
+    for _ in 0..4 { if runs_take(mut q, 1000) is .Work(_, key) { seen.push(key.clone()) } }
+    assert seen == ["a", "b", "d"]
+}
+
+test "a result counts as kept only when it is on disk" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        sign_profile() { config, queue =>
+            let agent = ocrun.Agent { key: "k", label: "k", prompt: "go", state: "running", session: "ses_a", node: .Some(octasks.fields([("nodeId", .Str("far")), ("directory", .Str("/p"))])) }
+            queue.with_mutex { mut q => q.flows.open.push(LiveRun { run: some_run("wf_0123456789abcdef", [agent.clone()]), active: true }) }
+            let entry = std.json.Value.parse(r#"{"text":"done","recipient":{"kind":"workflow-agent","runId":"wf_0123456789abcdef","agentKey":"k"},"metadata":{"state":"completed","outcome":{"turn":"ses_a:","errorMessage":""}}}"#) ?? .Null
+            // The files of runs were not read yet.
+            assert !runs_receive(config, queue, "far", entry)
+            queue.with_mutex { mut q => q.flows.loaded = true }
+            // A file where the folder of runs belongs.
+            let folder = "${config.profile.path}/$RUNS_DIR"
+            std.sys.write_text(folder, "")?
+            assert !runs_receive(config, queue, "far", entry) && !runs_receive(config, queue, "far", entry)
+            std.sys.Fs.remove(folder)?
+            assert runs_receive(config, queue, "far", entry) && runs_receive(config, queue, "far", entry)
+        }?
+    }
+}

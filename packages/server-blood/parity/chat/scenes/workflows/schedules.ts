@@ -51,6 +51,8 @@ export const scenes: Scene[] = [
   scene('once-due-right-after-start', [save('Once', once('10:15')), { restart: 'kill', clock: '2026-03-02T10:14:42Z' }, fires, wait(1500), all]),
   // Half an hour of sleep, and the timer finds out within a minute.
   scene('computer-slept', [at('2026-03-02T10:14:40Z'), save('Daily', daily()), at('2026-03-02T10:44:30Z'), sent('POST /api/session/[^/]+/prompt', 70_000), wait(1500), all]),
+  // The chat is in the archive when the only run is due: the run is kept and tried again.
+  scene('once-and-chat-archived', [soon, save('Once', once(), { targetSessionId: S }), { opencode: chat(S, { time: { created: 1, updated: 2, archived: 3 } }) }, wait(12_500), all, { opencode: chat(S) }, sent('/prompt', 30_000), wait(1500), all]),
   scene('once-is-used-up', [soon, save('Once', once()), fires, end('Done.', 'ses_stub00000001'), all, { method: 'PUT', path: base, body: { task: { id: '{{once}}', name: 'Once', enabled: true, schedule: once(), execution } } }, { method: 'PUT', path: base, body: { task: { id: '{{once}}', name: 'Once', enabled: true, schedule: once('10:40'), execution } } }, all]),
   scene('run-now', [save('Daily', daily('18:00')), run('daily'), sent('/prompt'), all, run('daily'), end('Done.', 'ses_stub00000001'), { method: 'PUT', path: base, body: { task: { id: '{{daily}}', name: 'Daily', enabled: false, schedule: daily('18:00'), execution } } }, run('daily'), all, status]),
   scene('run-while-running', [save('Daily', daily('18:00')), { opencode: { do: 'answer', match: 'POST .*/prompt', delay: 2500, times: 1 } }, { ...run('daily'), later: 'first' }, sent('/prompt'), status, run('daily'), remove('daily'), { answer: 'first' }, all, status]),

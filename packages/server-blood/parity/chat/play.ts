@@ -41,6 +41,8 @@ export type Step = Ask
   // Minutes that pass for the server and OpenCode at once. Timers keep their real pace.
   | { pass: number }
   | { answer: string }
+  // Whether a request sent with `later` still waits for its answer.
+  | { pending: string }
   | { together: Ask[] }
   // All of `load` at once. `meanwhile` is asked one by one before the first of them ends.
   | { load: Ask[]; meanwhile?: Ask[] }
@@ -129,7 +131,8 @@ const freePort = async (): Promise<number> => {
 };
 // Headers and files that say nothing about this group.
 const quietHeaders = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag']);
-const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^(runtime|openchamber-tools)-bridge/, /^managed-opencode/,
+const quietFiles = [// Who of several servers on one profile does what. The old server allowed one.
+  /^(leader\.id|server\.json|turns\/.*)$/, /\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^(runtime|openchamber-tools)-bridge/, /^managed-opencode/,
   /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^pinned-context-v1\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
 // Who of several at once got which ID is chance.
@@ -467,6 +470,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const reads: string[] = [];
   const took: Took[] = [];
   const waiting = new Map<string, Promise<Took>>();
+  const answered = new Set<string>();
   // The new server names its prompts and the chats of squad workers itself, so that a repeated request cannot arrive twice.
   const plain = (item: { path: string; body?: unknown }) => { const { id: _id, ...rest } = item.body as Record<string, Json>; return rest; };
   const sent = () => writes().filter((item) => !(timeline && /\/generate\/text$/.test(item.path))).map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)|^\/api\/session$/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
@@ -489,7 +493,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     for (const step of scene.steps) {
       if ('world' in step) { await gatherWorld(); await setWorld(step.world); continue; }
       if ('path' in step && !('socket' in step) && !('stream' in step)) {
-        if (step.later) { waiting.set(step.later, ask(step)); await Bun.sleep(60); continue; }
+        if (step.later) { const later = step.later; waiting.set(later, ask(step).finally(() => answered.add(later))); await Bun.sleep(60); continue; }
         const one = await ask(step);
         await settle();
         if (!step.aside) took.push({ ...one, files: filesNow(false) });
@@ -536,6 +540,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow(false) });
       } else if ('pass' in step) { setClock(step.pass); continue; }
       else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: { ...begun, ...filesNow() } as never }); for (const name of Object.keys(begun)) delete begun[name]; }
+      else if ('pending' in step) took.push({ at: step.pending, body: answered.has(step.pending) ? 'has its answer' : 'still waits', files: {} });
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
       else if ('load' in step) {

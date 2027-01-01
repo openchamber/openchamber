@@ -95,6 +95,9 @@ export const scenes: Scene[] = [
   scene('two-in-turn', [...go(TWO), sent('/prompt'), end('One.', A1), { until: { sent: '/prompt', times: 2 } }, detail, end('Two.', A2), sent(`${S}/prompt`), quiet, detail, result]),
   scene('two-at-once', [...go(BOTH), { until: { sent: '/prompt', times: 2 } }, quiet, end('Second.', A2), quiet, detail, end('First.', A1), sent(`${S}/prompt`), quiet, detail, result], { order: ['Left', 'Right'] }),
   scene('schema', [...go(SHAPE), sent('/prompt'), tool('workflow.answer', { answer: { n: 'x' } }, { from: A1 }), tool('workflow.answer', {}, { from: A1 }), tool('workflow.answer', { answer: { n: 4 } }, { from: A1 }), tool('workflow.answer', { answer: { n: 4 } }), end('Told.', A1), sent(`${S}/prompt`), quiet, result]),
+  // An answer may miss its shape twice, a third miss fails the agent.
+  scene('schema-third-try', [...go(SHAPE), sent('/prompt'), end('No idea.', A1), sent('/prompt'), end('{"n":"x"}', A1), sent('/prompt'), end('{"n":5}', A1), quiet, detail, result]),
+  scene('schema-never-fits', [...go(SHAPE), sent('/prompt'), end('No idea.', A1), sent('/prompt'), end('Still none.', A1), sent('/prompt'), end('{}', A1), quiet, detail, result]),
   scene('agent-fails', [...go(ONE), sent('/prompt'), { opencode: { do: 'end', id: A1, outcome: 'failed', reason: 'The model is gone' } }, sent(`${S}/prompt`), quiet, detail, result, act('resume'), quiet, detail]),
   scene('script-throws', [...go(THROWS), sent(`${S}/prompt`), quiet, detail, result, act('resume'), quiet, detail]),
   scene('stopped-and-resumed', [...go(TWO), sent('/prompt'), end('One.', A1), { until: { sent: '/prompt', times: 2 } }, act('stop'), quiet, detail, act('stop'), act('resume'), quiet, detail, act('resume'), end('Two.', 'ses_stub00000003'), quiet, detail, result]),

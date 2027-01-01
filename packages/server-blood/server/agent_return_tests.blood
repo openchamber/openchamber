@@ -112,7 +112,7 @@ priv layer ReturnNode(node: Access, lost: bool): ReturnPeer needs { std.sys.Fs,s
 }
 
 priv fn return_collect(hub: Access, node: Access, lost: bool) -> bool
-    needs { ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
+    needs { std.sys.Process, ocrepo.Native, DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
     // Each collection opens its own database handle, as after a restart.
     let db = orchestrator(hub)
     let timer = std.sync.Mutex.new(WatchTimer {})

@@ -58,7 +58,7 @@ priv fn hosted_drop(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: s
 }
 
 priv fn hosted_stopped(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str) -> bool {
-    queue.with_mutex { mut q => q.stopped || (q.flows.admitting.lookup(key) ?? false) }
+    queue.with_mutex { mut q => q.stopped || (if q.flows.admitting.lookup(key) is .Some(one) { one.stopped } else { false }) }
 }
 
 priv fn hosted_gone(scope: Access, session: str) -> bool needs { http.Client } {
@@ -152,7 +152,7 @@ priv fn hosted_note(scope: Access, session: str, folder: str, label: str) needs 
 }
 
 /// The chat of a new agent. Another try with the same request finds the same one.
-priv fn hosted_make(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str, key: str, input: std.json.Value, prior: std.json.Value) -> str
+priv fn hosted_make(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str, key: str, input: std.json.Value, prior: std.json.Value, mut placed: str) -> str
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
     let folder = octasks.text(input, "directory")
     let run = octasks.text(input, "runId")
@@ -177,6 +177,7 @@ priv fn hosted_make(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         let known = octasks.text(prior, "sessionId")
         let made = if known.is_empty() { service_data(service_call(scope, "/api/session/${service_part(from)}/fork", .Some("{}"))?) } else { service_session(scope, known)? }
         let session = octasks.text(made, "id")
+        placed = session.clone()
         if slot { workflow_load(pages, session, true) }
         if known != session { hosted_keep(config, key, octasks.fields([("sessionId", .Str(session.clone()))]))? }
         if hosted_stopped(queue, key) { fail hosted_cancelled() }
@@ -197,6 +198,7 @@ priv fn hosted_make(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         return session
     }
     let id = "ses_$key"
+    placed = id.clone()
     if slot { workflow_load(pages, id, true) }
     let place = runs_place(config, folder)
     let body = octasks.fields([("title", .Str(title)), ("metadata", link), ("location", octasks.fields([("directory", .Str(place.clone()))])), ("id", .Str(id))])
@@ -252,8 +254,9 @@ priv fn hosted_admit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     }
     if !start { h.session = octasks.text(input, "sessionId") }
     let bound = false
+    let counted = h.session.clone()
     try {
-        if start { h.session = hosted_make(config, pages, queue, hub, label, key, input, prior)? }
+        if start { h.session = hosted_make(config, pages, queue, hub, label, key, input, prior, mut counted)? }
         if !placed { h.after = ocrun.last_idle(runs_records(scope, h.session, .None)?) }
         if hosted_stopped(queue, key) { fail hosted_cancelled() }
         if !placed {
@@ -275,7 +278,7 @@ priv fn hosted_admit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     } catch {
         stop => {
             if bound { hosted_drop(queue, h.entry()) }
-            workflow_load(pages, h.session, false)
+            workflow_load(pages, counted, false)
             if hosted_stopped(queue, key) { fail hosted_cancelled() }
             if !start && stop.code == "SessionNotFoundError" { fail hosted_fault(404, "workflow_session_gone", "Session ${h.session} no longer exists on the machine") }
             fail stop
@@ -303,10 +306,13 @@ priv fn hosted_act(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     match action {
         "workflow-agent.start" | "workflow-agent.follow-up" => {
             // The same request again waits for the first one and gets its receipt.
-            while !queue.with_mutex({ mut q => if q.flows.admitting.contains(key) { false } else { q.flows.admitting.insert(key.clone(), false); true } }) {
+            let again = false
+            while !queue.with_mutex({ mut q => q.flows.admit(key, again) }) {
+                again = true
                 std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
             }
-            defer { queue.with_mutex { mut q => let _ = q.flows.admitting.remove(key) } }
+            defer { queue.with_mutex { mut q => q.flows.admitted(key) } }
+            if hosted_stopped(queue, key) { fail hosted_cancelled() }
             let receipt = hosted_admit(config, pages, queue, hub, label, key, input, action == "workflow-agent.start")?
             if action == "workflow-agent.start" { return receipt }
             let out = octasks.fields([])
@@ -331,7 +337,7 @@ priv fn hosted_act(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
             octasks.fields([("interrupted", .Bool(true))])
         },
         "workflow-agent.cancel-admission" => {
-            queue.with_mutex { mut q => if q.flows.admitting.contains(key) { q.flows.admitting.insert(key.clone(), true) } }
+            queue.with_mutex { mut q => q.flows.take_back(key) }
             let known = octasks.text(hosted_saved(config, key), "sessionId")
             if !known.is_empty() { let _ = waits_ask(scope, "POST", "/api/session/${service_part(known)}/interrupt", .Some("")) }
             octasks.fields([("cancelled", .Bool(true))])
