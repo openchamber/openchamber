@@ -1,5 +1,6 @@
 // What people do with isolated spaces. Docker is a stand-in, the commands inside a space and Git are real.
 import { createHash } from 'node:crypto';
+import http from 'node:http';
 import type { Json } from '../model.ts';
 import { startDocker, dockerTool, type Docker } from './docker.ts';
 import type { Play } from './play.ts';
@@ -29,6 +30,21 @@ const daemon = async (play: Play) => {
   allow(play.hub, 'docker', dockerTool(docker.port));
   return docker;
 };
+// Opens a socket, says two things and writes down what came back, or why it was refused.
+const socket = (play: Play, target: string, more: { [name: string]: string }) => new Promise<Json>((done) => {
+  const url = new URL(play.hub.url + target);
+  const request = http.request({ host: url.hostname, port: url.port, path: target, headers: { cookie: play.hub.cookie, origin: play.hub.url, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', ...more } });
+  const frame = (text: string) => Buffer.concat([Buffer.from([0x81, 0x80 | text.length, 0, 0, 0, 0]), Buffer.from(text)]);
+  request.on('response', (reply) => { let text = ''; reply.on('data', (part) => { text += String(part); }); reply.on('end', () => done({ status: reply.statusCode ?? 0, text })); });
+  request.on('upgrade', (reply, line, head) => {
+    const parts = [head]; line.on('data', (part: Buffer) => parts.push(part)); line.on('error', () => undefined);
+    setTimeout(() => line.write(Buffer.concat([frame('one'), frame('bye')])), 300);
+    const end = () => done({ status: reply.statusCode ?? 0, accept: reply.headers['sec-websocket-accept'] ?? '', heard: Buffer.concat(parts).toString('latin1') });
+    line.on('close', end); setTimeout(() => { line.destroy(); end(); }, 4000);
+  });
+  request.on('error', (error) => done(String(error.message)));
+  request.end();
+});
 const settled = (id: string) => (body: any) => { const row = body?.spaces?.find((one: any) => one.id === id); return Boolean(row) && !['creating', 'starting', 'stopping', 'removing'].includes(row.state) && !row.step; };
 const make = async (play: Play, tools: Tools, body: { [name: string]: Json } = {}): Promise<Made> => {
   const docker = await daemon(play);
@@ -141,6 +157,7 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     const events = await play.listen(play.hub, '/api/event');
     await Bun.sleep(4000);
     const into = { 'x-opencode-directory': folder };
+    await play.send(play.hub, 'PUT', '/api/config/settings', { body: { nativeNotificationsEnabled: true, notificationMode: 'always' } });
     const asks: [string, string, { [name: string]: string }, Json?][] = [
       ['GET', '/api/echo/one?a=1', into], ['GET', `/api/echo/query?directory=${encodeURIComponent(folder)}`, {}], ['GET', `/api/echo/location?location%5Bdirectory%5D=${encodeURIComponent(folder)}`, {}], ['POST', '/api/echo/body', into, { a: [1, 'ї'] }],
       ['DELETE', '/api/echo/delete', into], ['GET', '/api/echo/missing', into], ['GET', '/api/echo/large', into], ['GET', '/api/echo/escape', { 'x-opencode-directory': `/spaces/${id}/../x` }], ['GET', '/api/echo/other', { 'x-opencode-directory': '/spaces/bbbbbbbbbbbb/app' }],
@@ -157,17 +174,22 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     docker.say(id, '/api/openchamber/events', { type: 'openchamber:session-status', properties: { sessionId: 'ses_inside_1', status: 'busy', timestamp: 1700000000000, metadata: {}, needsAttention: false } });
     docker.say(id, '/api/openchamber/events', { type: 'openchamber:message-queue.updated', properties: { revision: 3, session: { sessionId: 'ses_inside_1', directory: folder, items: [], sendingId: null } } });
     docker.say(id, '/api/openchamber/events', { type: 'openchamber:invented', properties: { a: 1 } });
+    for (const [n, type, data] of [[4, 'session.execution.started', {}], [5, 'session.step.started', { assistantMessageID: 'msg_inside', agent: 'build', model: { id: 'big-model', providerID: 'stub' } }], [6, 'session.execution.succeeded', {}],
+      [7, 'permission.asked', { id: 'per_1', action: 'edit', resources: ['src/a.txt'] }], [8, 'form.created', { form: { id: 'frm_1', sessionID: 'ses_inside_1', title: 'Which one', fields: [{ id: 'a', label: 'Pick a colour', type: 'text' }] } }]] as [number, string, { [name: string]: Json }][]) {
+      docker.say(id, '/api/event', { id: `e${n}`, type, data: { ...chat, ...data }, location: { directory: folder } });
+      await Bun.sleep(300);
+    }
+    await Bun.sleep(5000);
+    docker.say(id, '/api/event', { id: 'e9', type: 'session.execution.failed', data: { ...chat, error: { message: 'It broke' } }, location: { directory: folder } });
     await Bun.sleep(3000);
     const mine = (list: Json[]) => list.filter((item) => /inside|foreign|space|invented/.test(JSON.stringify(item))) as Json;
     play.note('window events', mine(windows.events));
     play.note('chat events', mine(events.events));
-    const socket = new WebSocket(`${play.hub.url.replace('http', 'ws')}/api/echo/socket?directory=${encodeURIComponent(folder)}`, { headers: { cookie: play.hub.cookie, origin: play.hub.url } } as never);
-    const heard: Json[] = [];
-    await new Promise<void>((done) => { socket.onopen = () => { socket.send('one'); socket.send('bye'); }; socket.onmessage = (event) => { heard.push(String(event.data)); }; socket.onclose = (event) => { heard.push({ code: event.code, reason: event.reason }); done(); }; socket.onerror = () => { heard.push('error'); }; setTimeout(done, 8000); });
-    play.note('socket', heard);
-    docker.down.server = true;
+    for (const [name, target, more] of [['terminal', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, {}], ['signed out', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, { cookie: '' }], ['unknown', `/api/echo/socket?directory=${encodeURIComponent(folder)}`, {}],
+      ['other page', `/api/terminal/ws?directory=${encodeURIComponent(folder)}`, { origin: 'https://example.com' }], ['no such space', '/api/terminal/ws?directory=%2Fspaces%2Fbbbbbbbbbbbb%2Fapp', {}], ['by path', `/api/spaces/${id}/terminal/ws`, {}]] as const) play.note(`socket ${name}`, await socket(play, target, more));
+    docker.down.server = true; await docker.cut();
     await play.ask('server away', play.hub, 'GET', '/api/echo/one', { headers: into });
-    docker.down.server = false; docker.down.all = true;
+    docker.down.server = false; docker.down.all = true; await docker.cut();
     await Bun.sleep(2500);
     await play.ask('docker away', play.hub, 'GET', '/api/echo/one', { headers: into });
     docker.down.all = false;

@@ -9,7 +9,7 @@ type Result = { code: number; stdout: string; stderr: string };
 type Fake = { runCommand(file: string, args: string[], options?: { stdin?: string }): Promise<Result> };
 type Mount = { Name: string; Destination: string; RW: boolean };
 export type Inside = { space: string; method: string; path: string; headers: { [name: string]: string }; body: string };
-export type Docker = { port: number; calls: { args: string[]; stdin: string }[]; inside: Inside[]; say(space: string, stream: string, event: Json): void; chats: Map<string, Json[]>; down: { all: boolean; server: boolean }; bind(dir: string): void; stop(): void };
+export type Docker = { port: number; calls: { args: string[]; stdin: string }[]; inside: Inside[]; say(space: string, stream: string, event: Json): void; chats: Map<string, Json[]>; down: { all: boolean; server: boolean }; cut(): Promise<void>; bind(dir: string): void; stop(): void };
 
 // Goes on the server's PATH. Ask first what to do, because a bridge must not wait for the end of its input.
 export const dockerTool = (port: number) => `#!/usr/bin/node
@@ -48,7 +48,7 @@ export async function startDocker(old: string): Promise<Docker> {
   const space = (id: string) => {
     let server = servers.get(id);
     if (server) return server;
-    const rows = () => chats.get(id) ?? [{ id: `ses_inside_${servers.size}`, title: 'Inside', location: { directory: `/spaces/${id}/app` }, time: { created: 1700000000000, updated: 1700000000000 } }];
+    const rows = () => chats.get(id) ?? [{ id: `ses_inside_${servers.size + 1}`, title: 'Inside', location: { directory: `/spaces/${id}/app` }, time: { created: 1700000000000, updated: 1700000000000 } }];
     chats.set(id, rows());
     server = Bun.serve({
       hostname: '127.0.0.1', port: 0, idleTimeout: 0,
@@ -67,6 +67,14 @@ export async function startDocker(old: string): Promise<Docker> {
         }
         if (url.pathname === '/api/session' && request.method === 'GET') return Response.json({ data: rows(), cursor: {} });
         if (url.pathname === '/api/sessions/status') return Response.json({ sessions: {}, serverTime: 1700000000000 });
+        if (url.pathname === '/api/config/reload') return Response.json({ success: true, requiresReload: true });
+        const chat = /^\/api\/(experimental\/)?session\/([^/]+)(\/message|\/export)?$/.exec(url.pathname);
+        const row = (rows() as { id: string }[]).find((item) => item.id === chat?.[2]);
+        if (chat && row && request.method === 'GET') {
+          const reply = { id: 'msg_inside', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'Inside it is **done**.' }], time: { created: 1700000000001 } };
+          if (chat[3] === '/message') return Response.json({ data: [reply], cursor: {} });
+          return Response.json({ data: chat[3] ? { info: row, messages: [reply], location: (row as { location?: Json }).location } : row });
+        }
         if (url.pathname === '/api/echo/missing') return Response.json({ error: 'Nothing here' }, { status: 404, headers: { 'x-inside': 'yes' } });
         if (url.pathname === '/api/echo/large') return new Response('x'.repeat(300_000), { headers: { 'content-type': 'text/plain' } });
         return Response.json({ inside: `${request.method} ${url.pathname}${url.search}` }, { headers: { 'x-inside': 'yes', 'set-cookie': 'inside=1' } });
@@ -82,7 +90,7 @@ export async function startDocker(old: string): Promise<Docker> {
     const name = args[at + 2] ?? ''; const argv = args.slice(at + 3);
     const own = await entry(name);
     if (!own?.State.Running || own.Config.Labels['openchamber.space.role'] === 'gatekeeper') return {};
-    if (argv[0] === '/usr/local/bin/node') return down.server ? {} : { bridge: space(own.Config.Labels['openchamber.space.id'] ?? name).port };
+    if (argv[0] === '/usr/local/bin/node') return down.server ? { bridge: 1 } : { bridge: space(own.Config.Labels['openchamber.space.id'] ?? name).port };
     if (argv[0] === '/usr/bin/curl') return {};
     // The fake keeps the token, everything else is a real command in the real folders.
     if (argv.join(' ').includes('.openchamber-space/token')) return {};
@@ -120,7 +128,8 @@ export async function startDocker(old: string): Promise<Docker> {
       return Response.json(said);
     },
   });
-  return { port: host.port ?? 0, calls, inside, chats, down, bind(value) { dir = value; },
+  const cut = async () => { const all = [...servers.values()]; servers.clear(); listeners.clear(); for (const one of all) await one.stop(true); };
+  return { port: host.port ?? 0, cut, calls, inside, chats, down, bind(value) { dir = value; },
     say(id, stream, event) { for (const one of listeners.get(`${id} ${stream}`) ?? []) one.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); },
     stop() { void host.stop(true); for (const one of servers.values()) void one.stop(true); } };
 }
