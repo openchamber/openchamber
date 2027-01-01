@@ -672,7 +672,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             if !ended.is_empty() { pages.with_mutex { mut p => for id in ended { p.ended_clients.push(id.clone()) } } }
             return .Reply(move reply)
         }
-        if meta.route_id == 22 && (owner_request(req, config) || device_request(req, config) || paired_create(req,config)) {
+        // Another machine starts a session wherever it asks, except through this one on a third.
+        if meta.route_id == 22 && (owner_request(req, config) || device_request(req, config) || (hub(req, config).is_some() && !machine_transit(req))) {
             if durable_parent(req, config) is .Some(answer) { return .Reply(answer) }
             return forward(req, meta, config, pages, home)
         }
