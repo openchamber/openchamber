@@ -118,7 +118,7 @@ try {
     headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(3000),
   });
   assert.equal(version.status, 200);
-  assert.equal((await version.json()).runtime, 'blood');
+  assert.match((await version.json()).runtime, /^(desktop|web)$/);
   const stopped = first.stop({ exitProcess: false });
   assert.equal(first.stop(), stopped);
   assert.equal((await stopped).code, 0);

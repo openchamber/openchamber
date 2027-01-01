@@ -81,6 +81,7 @@ This group is about what happens over time: a queue that waits for a turn, event
 
 ```sh
 parity/daily.sh sessions                          # recorded old answers against a new build, needs the old checkout for its OpenCode stand-in rules
+parity/daily.sh knowledge                         # projects, notes, memory, shared pages and walkthroughs, in the same way
 parity/chat.sh twice --only '^queue-'             # old against old: what differs is noise
 parity/chat.sh record --only '^queue-slow-send$'  # after you changed a scene
 ```

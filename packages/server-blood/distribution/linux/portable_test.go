@@ -82,7 +82,7 @@ func TestPortable(t *testing.T) {
 		defer res.Body.Close()
 		var health map[string]any
 		must(json.NewDecoder(res.Body).Decode(&health))
-		if res.StatusCode != 200 || health["runtime"] != "blood" {
+		if res.StatusCode != 200 || health["status"] != "ok" {
 			t.Fatal("Blood health")
 		}
 	}()

@@ -3,6 +3,7 @@
 //   bun opencode/run.ts <state.json> <old|server name> <out.json> [--only <regexp>] [--record <cases.jsonl>] [--replay <cases.jsonl>]
 // `--record` keeps what the old server did, `--replay` plays one server against that. `old` compares the old server with its second copy and must find nothing.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { quietHeaders } from '../compare.ts';
@@ -26,6 +27,21 @@ if (!other) throw new Error(`No server ${target}`);
 const quiet = [/^data\/(logs|run|bin|plugins|backups|chats|worktrees)\//, /^data\/(runtime-bridge|projects|session-|sessions|message-|queue|notif|push|update|usage|models|skills-catalog-cache|dispatch|relay|jwt|ui-|remote|client|cloudflare|satellites)/,
   /\.sqlite(-shm|-wal)?$|guest-plugin-secret-bindings\.json$|\.usage-claim-\d+$|\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp\b/, /^home\/\.(cache|npm|local\/state)\//, /^tmp\//, /^home\/\.claude/];
 type Entry = { mode: number; text?: string; link?: string };
+// A repository that Git on the stand takes for https://github.com/<name>.git. Both copies get the same commits.
+const repo = (root: string, name: string, files: Record<string, string>) => {
+  const dir = path.join(root, 'tmp/github', `${name}.git`);
+  rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  const git = (...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=Lab', '-c', 'user.email=lab@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+    { stdio: 'pipe', env: { PATH: process.env.PATH, HOME: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_DATE: '2026-01-02T03:04:05Z', GIT_COMMITTER_DATE: '2026-01-02T03:04:05Z' } });
+  git('init', '-q', '-b', 'main'); git('config', 'uploadpack.allowFilter', 'true'); git('config', 'uploadpack.allowAnySHA1InWant', 'true');
+  for (const [file, text] of Object.entries(files)) {
+    const full = path.join(dir, file); mkdirSync(path.dirname(full), { recursive: true });
+    if (text.startsWith('-> ')) symlinkSync(text.slice(3), full); else writeFileSync(full, text);
+    if (file.endsWith('.sh')) chmodSync(full, 0o755);
+  }
+  git('add', '-A'); git('commit', '-q', '-m', 'Skills'); git('branch', 'next'); git('tag', 'v1');
+  writeFileSync(path.join(root, 'home/.gitconfig'), '[url "file:///p/tmp/github/"]\n\tinsteadOf = https://github.com/\n');
+};
 const look = (root: string, at = '', into = new Map<string, Entry>()) => {
   for (const entry of readdirSync(path.join(root, at), { withFileTypes: true })) {
     const name = at ? `${at}/${entry.name}` : entry.name;
@@ -79,6 +95,8 @@ const calmText = (text: string, server: Server) => text.replaceAll(server.url, '
   .replaceAll(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => (near(Date.parse(at)) ? '<now>' : at)).replaceAll(/\b1\d{12}(\.\d+)?\b/g, (at) => (near(Number(at)) ? '<now ms>' : at))
   .replaceAll(/(callback_port\\*": ?)(?!45871)\d+/g, '$1<free port>').replaceAll(/"(?!45871)\d+(": \{\s*"name": "docs")/g, '"<free port>$1')
   .replaceAll(/\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, '<uuid>')
+  // The digest covers the random ID of the installation.
+  .replaceAll(/(contentDigest\\?"\s*:\s*\\?")[0-9a-f]{64}/g, '$1<digest>')
   .replaceAll(/"ms":\d+/g, '"ms":<took>')
   // A download of skills runs git in the old server and a library in Blood, each with words of its own.
   .replaceAll(/"kind":"networkError","message":"(?:Cloning into [^"\\]*(?:\\.[^"\\]*)*|Failed to clone repository)"/g, '"kind":"networkError","message":"<clone failed>"');
@@ -185,6 +203,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       mkdirSync(path.dirname(full), { recursive: true });
       if (text.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(text.slice(3), full); } else writeFileSync(full, text, name.startsWith('data/') ? { mode: 0o600 } : {});
     }
+    for (const [name, files] of Object.entries(scene.repos ?? {})) repo(server.dir, name, files);
     await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, ...scene.opencode }) });
     if (scene.wait) await Bun.sleep(scene.wait);
     await fetch(server.stub);
