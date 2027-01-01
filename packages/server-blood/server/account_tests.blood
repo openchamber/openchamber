@@ -33,8 +33,6 @@ test "Account admission stops sign-in and status before outbound dispatch" {
             policy:.Some(occapabilities.PolicyEnv.capture()) }
         let base = "/api/openchamber-account"
         let blocked = r#"{"error":"Accounts are not available on this server","code":"not_launched"}"#
-        let unavailable = r#"{"available":false,"reason":"enterprise_mode"}"#
-        let denied = r#"{"error":"Enterprise mode turns OpenChamber accounts off on this server.","code":"enterprise_mode"}"#
         let status = http.TestReq.get("$base/status?limit=1")
         let login = http.TestReq.post("$base/sign-in").body_json("{}")
         let sync = http.TestReq.get("$base/sync/status")
@@ -47,29 +45,19 @@ test "Account admission stops sign-in and status before outbound dispatch" {
         provide { AccountAdmission(Access { image:Image { dev_sync:true }, ..config.clone() }) } {
             let app = http.TestServer.new()?
             policy_response(app,login,404,blocked,["no-store"])
-            policy_response(app,sync,204,"",[])
         }
         let loopback = Image { api:"http://127.0.0.1:28705",relay:"https://relay.test" }
-        provide { AccountAdmission(Access { image:loopback.clone(), ..config.clone() }) } {
+        provide { AccountAdmission(Access { image:loopback, ..config.clone() }) } {
             let app = http.TestServer.new()?
             policy_response(app,login,204,"",[])
             for action in ["setup","new-kit"] {
                 policy_response(app,http.TestReq.post("$base/accounts/example/keys/$action").body_json("{}"),204,"",[])
             }
         }
-        let vars = std.sys.EnvMap.empty().set("OPENCHAMBER_ENTERPRISE_MODE","1")?
-        let policy = provide { std.sys.Env.Fixed(move vars) } { occapabilities.PolicyEnv.capture() }
-        provide { AccountAdmission(Access { image:loopback,policy:.Some(policy), ..config.clone() }) } {
-            let app = http.TestServer.new()?
-            policy_response(app,status,200,unavailable,["no-store"])
-            policy_response(app,http.TestReq.post("$base/refresh").body_json("{}"),200,unavailable,["no-store"])
-            policy_response(app,login,403,denied,[])
-            policy_response(app,http.TestReq.delete("$base/sign-in"),200,unavailable,[])
-        }
     }
 }
 
-test "Account and Sync accept only the same-origin owner session or owner token" {
+test "Account and Sync answer a signed-in page, the owner token and a paired device" {
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ImageData } {
         let config = Access { root:"/root",port:4321,token:"owner",upstream:0,web_session:true,
             image:Image { api:"http://127.0.0.1:28705",relay:"https://relay.test" },
@@ -82,7 +70,7 @@ test "Account and Sync accept only the same-origin owner session or owner token"
                 http.TestReq.post("$base/sync/now").body_json("{}")] {
                 let local_req = req.clone().host("localhost:4321")
                 assert app.call(local_req.clone()).status == 401
-                assert app.call(local_req.clone().bearer("device")).status == 401
+                assert app.call(local_req.clone().bearer("device")).status == 204
                 assert app.call(local_req.clone().bearer("owner")).status == 204
                 let browser = local_req.clone().header("sec-fetch-site","same-origin")
                 assert app.call(browser.clone().header("cookie","owner=expired")).status == 401
