@@ -3,7 +3,7 @@ namespace ocforge
 // Sends each question to the service that knows it.
 priv fn cannot() -> Fail { err("This source control provider does not support this operation", "SOURCE_CONTROL_CAPABILITY_UNSUPPORTED", 501) }
 pub fn intent_of(provider: str, route: str, input: std.json.Value, context: Context) -> Intent needs { Host } fails { Fail } {
-    match provider { "gitlab" => lab_intent(provider, route, input, context)?, "gerrit" => gerrit_intent(provider, route, input, context)?, "github" => hub_intent(provider, route, input, context)?, _ => gitea_intent(provider, route, input, context)? }
+    match provider { "gitlab" => lab_intent(provider, route, input, context)?, "gerrit" => gerrit_intent(provider, route, input, context)?, "github" => hub_intent(provider, route, input, context)?, _ => if provider.starts_with("ext-") { standard_intent(provider, route, input, context)? } else { gitea_intent(provider, route, input, context)? } }
 }
 pub fn writes(provider: str, route: str) -> bool needs { Host } {
     if provider == "github" { return !hub_operation(route).is_empty() }
@@ -26,13 +26,13 @@ pub fn after_write(work: Work, target: std.json.Value) needs { Host } {
 }
 
 pub fn read_status(session: Session, context: Context, branch: str, force: bool) -> std.json.Value needs { Host } fails { Fail } {
-    match session.provider { "gitlab" => lab_status(session, context, branch, force)?, "gerrit" => gerrit_status(session, context, branch, force)?, "github" => hub_status(session, context, branch, force)?, _ => if session.provider.starts_with("ext-") { ext_forge_status(session, context.directory, branch, context.remote)? } else { gitea_status(session, context.directory, branch, context.remote)? } }
+    match session.provider { "gitlab" => lab_status(session, context, branch, force)?, "gerrit" => gerrit_status(session, context, branch, force)?, "github" => hub_status(session, context, branch, force)?, _ => if session.provider.starts_with("ext-") { ext_forge_status(session, context, branch, force)? } else { gitea_status(session, context.directory, branch, context.remote)? } }
 }
 pub fn read_pulls(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
-    match session.provider { "gitlab" => lab_pulls(session, context, ask)?, "gerrit" => gerrit_pulls(session, context, ask)?, "github" => hub_pulls(session, context, ask)?, _ => if session.provider.starts_with("ext-") { ext_forge_pulls(session, context.directory, context.remote, ask)? } else { gitea_pulls(session, context.directory, context.remote, ask)? } }
+    match session.provider { "gitlab" => lab_pulls(session, context, ask)?, "gerrit" => gerrit_pulls(session, context, ask)?, "github" => hub_pulls(session, context, ask)?, _ => if session.provider.starts_with("ext-") { ext_forge_pulls(session, context.directory, context.remote, ask, context.linked)? } else { gitea_pulls(session, context.directory, context.remote, ask)? } }
 }
 pub fn read_issues(session: Session, context: Context, ask: Listing) -> std.json.Value needs { Host } fails { Fail } {
-    match session.provider { "gitlab" => lab_issues(session, context, ask)?, "gerrit" => gerrit_issues(session, context, ask)?, "github" => hub_issues(session, context, ask)?, _ => if session.provider.starts_with("ext-") { ext_forge_issues(session, context.directory, context.remote, ask)? } else { gitea_issues(session, context.directory, context.remote, ask)? } }
+    match session.provider { "gitlab" => lab_issues(session, context, ask)?, "gerrit" => gerrit_issues(session, context, ask)?, "github" => hub_issues(session, context, ask)?, _ => if session.provider.starts_with("ext-") { ext_forge_issues(session, context.directory, context.remote, ask, context.linked)? } else { gitea_issues(session, context.directory, context.remote, ask)? } }
 }
 pub fn read_pull(session: Session, context: Context, ask: ContextAsk) -> std.json.Value needs { Host } fails { Fail } {
     match session.provider { "gitlab" => lab_pull(session, context, ask)?, "gerrit" => gerrit_pull(session, context, ask)?, "github" => hub_pull(session, context, ask)?, _ => if session.provider.starts_with("ext-") { ext_forge_context(session, context, ask)? } else { gitea_context(session, context, ask)? } }
@@ -44,16 +44,16 @@ pub fn read_issue_comments(session: Session, context: Context, number: u64, proj
     match session.provider { "gitlab" => lab_issue_comments(session, context, number, project)?, "gerrit" => gerrit_issue_comments(session, context, number, project)?, "github" => hub_issue_comments(session, context, number, project)?, _ => if session.provider.starts_with("ext-") { ext_forge_issue_comments(session, context, number, project)? } else { gitea_issue_comments(session, context, number, project)? } }
 }
 pub fn read_upstream(session: Session, context: Context) -> std.json.Value needs { Host } fails { Fail } {
-    match session.provider { "gitlab" => lab_upstream(session, context)?, "gerrit" => gerrit_upstream(session, context)?, "github" => hub_upstream(session, context)?, _ => if session.provider.starts_with("ext-") { ext_forge_upstream(session, context.directory, context.remote)? } else { gitea_upstream(session, context.directory, context.remote)? } }
+    match session.provider { "gitlab" => lab_upstream(session, context)?, "gerrit" => gerrit_upstream(session, context)?, "github" => hub_upstream(session, context)?, _ => if session.provider.starts_with("ext-") { ext_forge_upstream(session, context.directory, context.remote, context.linked)? } else { gitea_upstream(session, context.directory, context.remote)? } }
 }
 pub fn read_branches(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
-    match session.provider { "gitlab" => lab_branches(session, context, project)?, "gerrit" => gerrit_branches(session, context, project)?, "github" => hub_branches(session, context, project)?, _ => if session.provider.starts_with("ext-") { ext_forge_branches(session, context.directory, project, context.remote)? } else { gitea_branches(session, context.directory, project, context.remote)? } }
+    match session.provider { "gitlab" => lab_branches(session, context, project)?, "gerrit" => gerrit_branches(session, context, project)?, "github" => hub_branches(session, context, project)?, _ => if session.provider.starts_with("ext-") { ext_forge_branches(session, context.directory, project, context.remote, context.linked)? } else { gitea_branches(session, context.directory, project, context.remote)? } }
 }
 pub fn read_labels(session: Session, context: Context, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
-    match session.provider { "gitlab" => lab_labels(session, context, project)?, "gerrit" => gerrit_labels(session, context, project)?, "github" => hub_labels(session, context, project)?, _ => if session.provider.starts_with("ext-") { ext_forge_label_list(session, context.directory, project, context.remote)? } else { gitea_label_list(session, context.directory, project, context.remote)? } }
+    match session.provider { "gitlab" => lab_labels(session, context, project)?, "gerrit" => gerrit_labels(session, context, project)?, "github" => hub_labels(session, context, project)?, _ => if session.provider.starts_with("ext-") { ext_forge_label_list(session, context.directory, project, context.remote, context.linked)? } else { gitea_label_list(session, context.directory, project, context.remote)? } }
 }
 pub fn read_people(session: Session, context: Context, project: std.json.Value, role: str) -> std.json.Value needs { Host } fails { Fail } {
-    match session.provider { "gitlab" => lab_people(session, context, project, role)?, "gerrit" => gerrit_people(session, context, project, role)?, "github" => hub_people(session, context, project, role)?, _ => if session.provider.starts_with("ext-") { ext_forge_people(session, context.directory, project, context.remote, role)? } else { gitea_people(session, context.directory, project, context.remote, role)? } }
+    match session.provider { "gitlab" => lab_people(session, context, project, role)?, "gerrit" => gerrit_people(session, context, project, role)?, "github" => hub_people(session, context, project, role)?, _ => if session.provider.starts_with("ext-") { ext_forge_people(session, context.directory, project, context.remote, role, context.linked)? } else { gitea_people(session, context.directory, project, context.remote, role)? } }
 }
 pub fn read_review_state(session: Session, context: Context, number: u64, project: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
     match session.provider { "gitlab" => lab_review_state(session, context, number, project)?, "gerrit" => gerrit_review_state(session, context, number, project)?, "github" => hub_review_state(session, context, number, project)?, _ => if session.provider.starts_with("ext-") { ext_forge_review_state(session, context, number, project)? } else { gitea_review_state(session, context, number, project)? } }

@@ -24,7 +24,8 @@ if [[ $group == quota || $group == scm || $group == speech ]]; then
     own=(--managed --env=OPENCHAMBER_ALLOW_REMOTE_OPENAI_COMPAT_URLS=true --env=INVENTED_KEY=invented-from-environment)
   fi
   # SCENE=<pattern> plays only the scenes of this name.
-  [[ $group != scm ]] || scenes=scm-daily
+  # The mask of a person's shell, so that a token left readable for others shows.
+  [[ $group != scm ]] || { scenes=scm-daily; export PARITY_PERSON=1; }
   if [[ $group == scm && -z ${PARITY_RECORD:-} && -z ${PARITY_PART:-} ]]; then
     # Most of the time here is waiting, so shares of the scenes run side by side, each with a server of its own.
     server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}

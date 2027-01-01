@@ -27,6 +27,7 @@ layer Host.Fake(files: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): Host {
     fn sleep(ms: u64) {}
     fn random(n: u64) -> Vec<u8> { [7 for _ in 0..n] }
     fn sha256(text: str) -> Vec<u8> { [] }
+    fn place(name: str) -> str { name.clone() }
     fn load(name: str) -> Option<str> fails { Fail } { files.with_mutex { mut m => (try m.get(name)).ok() } }
     fn save(name: str, text: str) fails { Fail } { files.with_mutex { mut m => m.insert(name.clone(), text.clone()); () } }
     fn exists(path: str) -> bool { false }

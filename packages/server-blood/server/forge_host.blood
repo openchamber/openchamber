@@ -351,6 +351,7 @@ priv layer ForgeHost(config: Access, home: str, pages: std.sync.Shared<std.sync.
         for c in std.crypto.sha256(text) { out.push(c) }
         out
     }
+    fn place(name: str) -> str { "${config.profile.path}/$name" }
     fn load(name: str) -> Option<str> fails { ocforge.Fail } {
         let path = "${config.profile.path}/$name"
         if repo_missing(path) { return .None }

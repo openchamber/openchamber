@@ -308,7 +308,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
       // Requests that run at once arrive in any order.
       .sort((x, y) => (ordered(x) < ordered(y) ? -1 : 1))),
     // Blood reads the logins again after an answer, to be sure it still belongs to them.
-    core: plain(core.filter((item, i) => item.path !== '/api/credential' || item.method !== 'GET' || core.findIndex((one) => one.path === item.path && one.method === 'GET') === i).map((item) => `${item.method} ${item.path}${item.body && ` ${item.body}`}`).filter((line) => !quietCore(line) && !skip?.test(line) && ours(line)).sort()), files: plain(stamps(files)), ...(scene.listen ? { heard: plain(heard.filter((item) => ours(JSON.stringify(item)))) } : {}) };
+    core: plain(core.filter((item, i) => item.path !== '/api/credential' || item.method !== 'GET' || core.findIndex((one) => one.path === item.path && one.method === 'GET') === i).map((item) => `${item.method} ${item.path}${item.body && ` ${item.path.endsWith('/synthetic') ? item.body.replace(/"id":"msg_\w+"/, '"id":"<message>"') : item.body}`}`).filter((line) => !quietCore(line) && !skip?.test(line) && ours(line)).sort()), files: plain(stamps(files)), ...(scene.listen ? { heard: plain(heard.filter((item) => ours(JSON.stringify(item)))) } : {}) };
 }
 
 // Several differences of a scene with one shape are one place: indexes say nothing.
@@ -342,7 +342,8 @@ async function daily(files: string[], mode: string, cases: string, state: string
   const blood = servers.at(-1) as Server;
   let known = 0, wrong = 0, played = 0;
   for (const [i, { key, scene }] of list.entries()) {
-    if (i % parts !== part || only && !only.test(key)) continue;
+    // Worktree scenes share one repository, so each sees the branches of those before it.
+    if ((/^worktree /.test(scene.name) ? 0 : i % parts) !== part || only && !only.test(key)) continue;
     const want = kept.get(key);
     if (!want) { wrong += 1; console.log(`DIFFERENT\t${key}\tnot recorded, record again`); continue; }
     const began = Date.now();
