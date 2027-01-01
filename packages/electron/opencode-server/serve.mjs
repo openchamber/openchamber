@@ -3,6 +3,7 @@ import { applyConnectAttemptTimeout } from '../../host-shared/lib/network-defaul
 import { guardOpenCodeWatcher } from '../../host-shared/lib/inotify.js';
 import { applySystemCertificates } from '../../host-shared/lib/system-ca.js';
 import { parseArgs, usage } from './args.mjs';
+import { enableCoreCompileCache } from './compile-cache.mjs';
 import { useHttp1ForFetch } from './http1-fetch.mjs';
 import { installChatMcpPoolCwd } from './mcp-pool-cwd.mjs';
 import { fixWindowsFolderWatches } from './windows-folder-watch.mjs';
@@ -64,6 +65,7 @@ const main = async () => {
     process.exit(2);
   }
 
+  const settleCompileCache = enableCoreCompileCache(OPENCODE_VERSION);
   applySystemCertificates();
   applyConnectAttemptTimeout();
   await useHttp1ForFetch();
@@ -78,6 +80,7 @@ const main = async () => {
   }
   const releaseWatcher = guardOpenCodeWatcher(watchesFiles() ? process.env.OPENCODE_PARCEL_WATCHER_PATH : undefined);
   run({ ...options, version: OPENCODE_VERSION, releaseWatcher });
+  settleCompileCache();
 };
 
 await main();

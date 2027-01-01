@@ -333,3 +333,27 @@ int64_t ocdl_temporary(uint8_t *out, uint64_t capacity) {
     ReleaseSRWLockExclusive(&lock);
     return size;
 }
+
+// The last good looks at a folder, each for a second. `keep` records one, otherwise the answer says whether it still counts.
+int32_t ocdl_look(const uint8_t *key, uint64_t length, int32_t keep) {
+    enum { LOOKS = 8, LOOK_KEY = 2048, LOOK_MS = 1000 };
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static struct { uint64_t until, length; uint8_t key[LOOK_KEY]; } looks[LOOKS];
+    static unsigned next;
+    if (!length || length > LOOK_KEY) return 0;
+    uint64_t now = GetTickCount64();
+    int32_t good = 0;
+    AcquireSRWLockExclusive(&lock);
+    unsigned i = 0;
+    while (i < LOOKS && (looks[i].length != length || memcmp(looks[i].key, key, (size_t)length))) i++;
+    if (keep) {
+        if (i == LOOKS) {
+            i = next++ % LOOKS;
+            looks[i].length = length;
+            memcpy(looks[i].key, key, (size_t)length);
+        }
+        looks[i].until = now + LOOK_MS;
+    } else good = i < LOOKS && now < looks[i].until;
+    ReleaseSRWLockExclusive(&lock);
+    return good;
+}

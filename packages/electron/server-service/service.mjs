@@ -22,10 +22,12 @@ startIdleHeapTrim();
 
 const settingsRootSchema = z.looseObject({});
 const launch = readServiceLaunch(process.env);
+const stamp = () => new Date().toISOString();
 const log = {
-  info: (...args) => console.log(...args),
-  warn: (...args) => console.warn(...args),
+  info: (...args) => console.log(stamp(), ...args),
+  warn: (...args) => console.warn(stamp(), ...args),
 };
+log.info(`[service] started ${Math.round(performance.now())} ms after its process`);
 
 if (!process.resourcesPath && launch.resourcesPath) process.resourcesPath = launch.resourcesPath;
 enableMainProcessCompileCache({ packaged: launch.packaged, userDataDir: launch.userDataDir });
@@ -154,7 +156,9 @@ const activateBlood = async (token, main) => {
       windowToken = token;
       return true;
     }
+    log.info('[service] the app asked for the server');
     const chosenPort = await chooseLocalServerPort(config.storedPort, config.bindHost);
+    log.info(`[service] starting the server on port ${chosenPort}`);
     handle = await startDesktopBlood(launch, {
       port: chosenPort, host: config.bindHost, uiPassword: config.uiPassword, lanActive: config.lanActive,
       lanBlockedReason: config.lanBlockedReason,
