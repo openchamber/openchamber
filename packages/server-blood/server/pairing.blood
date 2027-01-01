@@ -244,6 +244,7 @@ priv fn device_request_handle(req: http.Request, config: Access, mut ended: Vec<
     }
     if route == 1807 {
         if !owner { return json_plain(403, r#"{"purged":0,"error":"Client tokens cannot purge revoked devices"}"#) }
+        for client in store.clients() ?? [] { if !client_text(client,"revokedAt").is_empty() { ended.push(client_text(client,"id")) } }
         return json_plain(200, "{\"purged\":${store.purge() ?? return failed}}")
     }
     if route == 1808 {

@@ -384,7 +384,6 @@ test "each end of a goal gives one notice in the user's language, and each setti
             goal_bench(settings,goal_fixture(extra).replace("\"other\":2","\"other\":2$link"),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
                 core.with { mut s => s.verdict = done.clone() }
                 queue.with_mutex { mut q =>
-                    q.push_wanted = true
                     if visible { q.push_clients = [std.json.Value.parse("{\"visible\":true,\"updatedAt\":${machine_time()}}") ?? .Null] }
                 }
                 let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])

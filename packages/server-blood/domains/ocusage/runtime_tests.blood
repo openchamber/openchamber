@@ -49,8 +49,8 @@ priv fn repeat_case(dir: str) needs { std.sys.Fs, Native } fails { Failure, std.
     let next = Runtime.new(dir, "Asia/Tokyo", now)
     sync(mut next, 3, false)?
     let h = load(dir, "UTC", .None)?.history
-    assert(h.sessionProjects.lookup("s") == .Some("a"))
-    assert(h.sessionBounds.lookup("s") is .Some(b) && b.through.is_none() && b.from == .Some(123))
+    assert(known_owners(h).lookup("s") == .Some("a"))
+    assert(known_bounds(h).lookup("s") is .Some(b) && b.through.is_none() && b.from == .Some(123))
     let .Some(state) = h.projects.get_view("a") else { fail .Invalid }
     assert(state.read is .Some(read) && read.answeredAt.lookup("2026-11-03") == .Some(now))
     let .Some(rows) = h.days.get_view("2026-11-03") else { fail .Invalid }
@@ -113,16 +113,16 @@ priv fn failure_case(dir: str) needs { std.sys.Fs, Native } fails { Failure, std
     assert(!std.sys.Fs.exists("$dir/usage-history.lock")?)
     assert(r.advance(interrupted.ticket, .Json("[]"), now) is .Idle)
     assert(r.read(Range {}, [], Map.new()).body.contains("2026-11-03"))
-    r.event("session.deleted", now)
+    r.event("session.deleted", "s", now)
     assert(r.tick(now + 2999) is .Idle)
     let due = request(r.tick(now + 3000))?
-    r.event("session.execution.failed", now + 3000)
+    r.event("session.execution.failed", "s", now + 3000)
     assert(r.tick(now + 6000) is .Idle)
     let missing = request(r.advance(due.ticket, .Json("[]"), now + 6000))?
     assert(missing.source is .Owner(id) && id == "s")
     assert(r.advance(missing.ticket, .Missing, now + 6000) is .Done(_))
     let saved = load(dir,"UTC",.None)?.history
-    assert(!saved.sessionProjects.contains("s") && saved.days.contains("2026-11-03"))
+    assert(!known_owners(saved).contains("s") && saved.days.contains("2026-11-03"))
     let pending = request(r.tick(now + 6001))?
     r.stop()
     assert(r.advance(pending.ticket, .Json("[]"), now + 6002) is .Idle)

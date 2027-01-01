@@ -1,7 +1,7 @@
 namespace server
 
 // Returns what windows should hear after the event itself.
-priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> ocsync.Notices needs { std.sys.Clock } {
+priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> ocsync.Notices needs { std.sys.Clock, http.SseHub } {
     let id = field_text(payload.get("data") ?? .Null,"sessionID")
     pages.with_mutex { mut p =>
         let now = machine_time()
@@ -9,7 +9,10 @@ priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: st
         let stream = p.activity.stream()
         let before = p.activity.live(id, now)
         if p.activity.wire(stream, payload, now) { warming_event(mut p.warming, payload, p.activity) }
-        p.activity.announce(payload, before, now)
+        let heard = p.activity.announce(payload, before, now)
+        notice_share(mut p, heard.each)
+        notice_share(mut p, heard.changed)
+        heard
     }
 }
 

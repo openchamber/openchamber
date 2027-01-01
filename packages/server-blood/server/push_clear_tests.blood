@@ -1,11 +1,7 @@
 namespace server
 
-@derive(std.Json)
-priv struct OldPushLedger { priv last: u64 = 0, priv open: Vec<PushTag> = [], priv recent: Vec<str> = [] }
-
 priv fn cleared_again(ledger: PushLedger) -> PushLedger {
-    let doc = push_save_ledger(std.json.object().finish(),ledger) ?? .Null
-    push_ledger(std.json.Value.parse(doc.encode()) ?? .Null) ?? PushLedger {}
+    push_ledger(std.json.Value.parse(push_save_ledger(.Null,ledger).encode()) ?? .Null)
 }
 
 test "25 cleared plugin tags leave ready and error tags in place" {
@@ -29,24 +25,14 @@ test "25 cleared session tags keep the newest 20 and every plugin tag" {
     push_cleared(mut ledger,"ready-ses_5",90)
     ledger = cleared_again(ledger)
     assert ledger.recent.len() == 30
-    assert ledger.recent[0] == "ready-ses_6@26" && ledger.recent[19] == "ready-ses_5@90"
-    assert ledger.recent[20] == "plugin-0@1" && ledger.recent[29] == "plugin-9@10"
+    assert ledger.recent[0] == "plugin-0@1" && ledger.recent[9] == "plugin-9@10"
+    assert ledger.recent[10] == "ready-ses_6@26" && ledger.recent[29] == "ready-ses_5@90"
 }
 
-test "full cleared lists stay readable for an older server, and its rows load" {
-    let ledger = PushLedger {}
-    for i in 0..25 {
-        push_cleared(mut ledger,"plugin-$i",1+i)
-        push_cleared(mut ledger,"error-ses_$i",50+i)
-    }
-    let doc = push_save_ledger(std.json.object().finish(),ledger) ?? .Null
-    let old = std.json.decode<OldPushLedger>(push_get(doc,"ledger").encode()) ?? OldPushLedger {}
-    assert old.recent.len() == 20 && old.recent[19] == "error-ses_24@74"
-    let before = std.json.Value.parse(r#"{"ledger":{"last":5,"open":[],"recent":["plugin-x@3","ready-ses_a@4"]}}"#) ?? .Null
-    let .Some(loaded) = push_ledger(before) else {
-        assert false
-        return
-    }
-    let next = cleared_again(loaded)
-    assert next.recent.len() == 2 && next.recent.contains("plugin-x@3") && next.recent.contains("ready-ses_a@4")
+test "the open notices keep the shape of the web server's file" {
+    let raw = r#"{"version":1,"open":[["ready-ses_a",{"sessionId":"ses_a","cause":null,"native":true,"nid":"7","nativeNid":"5"}],["permission-ses_b",{"sessionId":"ses_b","cause":"ses_b:per_1","native":false,"nid":"9"}],["share-ses_c",{"sessionId":"ses_c","cause":null,"native":true,"nid":"8","skipTurnStart":true}]],"cleared":[["error-ses_a","error-ses_a@4"]]}"#
+    let file = std.json.Value.parse(raw) ?? .Null
+    let ledger = push_ledger(push_change(.Null,"tags",file.clone()))
+    assert ledger.last == 9 && ledger.open[0].phone == 5 && ledger.open[1].phone == 0 && ledger.open[2].stays
+    assert push_get(push_save_ledger(.Null,ledger),"tags") == file
 }

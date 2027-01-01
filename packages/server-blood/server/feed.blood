@@ -64,7 +64,7 @@ priv fn Events.end_read(mut e: Events, now: u64) needs { std.sys.Net, std.sys.Po
 
 priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, now: u64) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls, ocrepo.Native } {
+    needs { ocrepo.Native, http.SseHub, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     let socket = std.sync.Atomic.new(e.socket)
     e.fed = false
     if !feed_poll(mut e.core, socket) { return false }
@@ -98,6 +98,7 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                         p.connected = true
                         p.page_work.line += 1
                         p.page_work.touched = true
+                        if e.retry != 0 { p.usage_events.push(("", "")) }
                         warming_connected(mut p.warming)
                         lead_sleep_connected(mut p.lead_sleep)
                         p.quiet.reset()
@@ -131,7 +132,7 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
 priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry,
     todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, wanted: bool, now: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls, ocrepo.Native } {
+    needs { ocrepo.Native, http.SseHub, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, tls.Tls } {
     if !e.waiting.is_empty() {
         let expired: Vec<u64> = []
         e.waiting.for_each { id, sub => if now >= sub.expires { expired.push(id) } }

@@ -251,7 +251,7 @@ test "Cursor distinguishes an inactive subscription from an unavailable billing 
     assert(text(inactive, "error") == "No active Cursor subscription" && pick(inactive, "usage").is_null())
     let unavailable = run_reads("cursor", .Key, [status_read(503)])
     assert(text(unavailable, "error") == "API error: 503" && pick(unavailable, "configured") == .Bool(true))
-    assert(text(run_reads("cursor", .Key, [.Failed]), "error") == "Request failed")
+    assert(text(run_reads("cursor", .Key, [.Failed]), "error") == "fetch failed")
 }
 
 test "refusals use each provider's web wording" {

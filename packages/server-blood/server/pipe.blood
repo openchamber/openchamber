@@ -67,7 +67,8 @@ priv struct Pages {
     priv linear_events: Vec<str> = [],
     priv card_job: Option<CardJob> = .None,
     priv cards_changed: bool = false,
-    priv usage_moves: u64 = 0,
+    // What a chat did that may have cost something, with its session. An empty kind is a new connection.
+    priv usage_events: Vec<(str, str)> = [],
     priv limits: Limits = Limits {},
     priv environment: EnvironmentRuns = EnvironmentRuns {},
     priv browser_commands: BrowserCommands = BrowserCommands {},

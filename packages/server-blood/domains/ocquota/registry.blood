@@ -47,7 +47,7 @@ pub fn organization(id: str) -> bool {
 }
 
 pub fn discovery(entries: std.json.Value, environment: Vec<str>, local: Local) -> Discovery {
-    if !entries.is_array() { return .Failed("") }
+    if !entries.is_array() { return .Failed(entries.as_str() ?? "") }
     let rows: Vec<Presence> = []
     for id in environment { rows.push(Presence { id: id.clone(), key: true, trimmed: true }) }
     for i in 0..entries.len() {
@@ -170,6 +170,8 @@ pub struct Registry {
     priv reading: Map<str, bool> = Map.new(),
     priv claiming: Vec<str> = [],
     priv unsettled: Vec<Unsettled> = [],
+    // The last list of Claude resets, for the time Anthropic refuses to repeat it.
+    priv resets: Option<(str, std.json.Value)> = .None,
     priv adapters: Vec<Adapter>,
     priv pending: Map<u64, Request>,
     // Requests that joined a running read, and the reply they are owed.

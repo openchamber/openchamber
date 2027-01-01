@@ -9,7 +9,7 @@ const NO_DATA: str = "No quota data in response"
 priv fn no_data() -> Result<Sample, Response> { .Err(failed(NO_DATA)) }
 
 priv fn expired(name: str, forbidden: bool = true) -> Speech {
-    Speech { refused: "Session expired — please re-authenticate with ${name}", forbidden }
+    Speech { refused: "Session expired — please re-authenticate with ${name}", forbidden, garbage: "Invalid response from provider" }
 }
 
 priv fn code_error(code: std.json.Value) -> str {
@@ -660,7 +660,7 @@ priv fn mistral(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
         404 => return .Err(failed("Mistral does not report usage for this account")),
         _ => {},
     }
-    let doc = opened(reads, 0, Speech {})?
+    let doc = opened(reads, 0, Speech { garbage: "Invalid response from provider" })?
     if !doc.is_object() && !doc.is_array() { return .Err(failed("Invalid response from provider")) }
     let subscription = extra(reads, 1)
     let vibe = pick(doc, "vibe_budget")
@@ -686,11 +686,13 @@ priv fn codex(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
             }
         }
     }
-    let doc = opened(reads, 0, expired("OpenAI", false))?
+    let words = expired("OpenAI", false)
+    words.garbage = ""
+    let doc = opened(reads, 0, words)?
     let rows: Vec<Row> = []
     for key in ["primary_window", "secondary_window"] {
         let limit = pick(pick(doc, "rate_limit"), key)
-        if !limit.is_object() { continue }
+        if limit.is_null() { continue }
         let window = Window {
             used: number(pick(limit, "used_percent")), seconds: number(pick(limit, "limit_window_seconds")),
             reset: epoch(pick(limit, "reset_at"), at)
@@ -698,7 +700,7 @@ priv fn codex(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
         put_window(mut rows, window_name(window.seconds), move window)
     }
     let credits = pick(doc, "credits")
-    if credits.is_object() {
+    if !credits.is_null() {
         let window = Window {}
         if truthy(pick(credits, "unlimited")) { window.label = "Unlimited" }
         else if number(pick(credits, "balance")) is .Some(n) { window.label = credit_text(n) }
@@ -820,7 +822,7 @@ pub fn normalize(a: Adapter, grant: Grant, reads: Vec<Read>, at: At) -> Response
         "cline-pass" => cline(reads, at),
         "github-copilot" | "github-copilot-addon" => copilot(reads, at),
         "kilo" => credit_balance(reads, at, expired(a.name), false),
-        "zenmux" => credit_balance(reads, at, Speech { refused: "Invalid ZenMux Platform API key" }, true),
+        "zenmux" => credit_balance(reads, at, Speech { refused: "Invalid ZenMux Platform API key", garbage: "Invalid response from provider" }, true),
         "exe-dev" => exe_dev(reads, at),
         "ollama-cloud" => ollama(reads, at),
         "mistral" => mistral(reads, at),

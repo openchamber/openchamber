@@ -20,8 +20,6 @@ queue-chat-moves-while-sending	queue event 4 lost: {"directory":"global","payloa
 queue-refused-by-opencode	3 wait for /agent file message-queue.json: nothing -> {"revision":"<now>","sessions":{"ses_scene0001":{"directory":"/p/project","items":[{"attachments":[],"content":"Try me","context":[],"createdAt":"<now>","id":"<queued 1>","sendConfig":{"agent":"build","modelID":"alpha","providerID":"stub"},"text":"Try me"}]}},"version":1}
 # queue-retries-after-a-failure: a prompt on its way is taken out of the shared queue file, so an old server after a crash does not send it twice
 queue-retries-after-a-failure	3 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
-# queue-sends-everything-it-holds: the same
-queue-sends-everything-it-holds	21 OpenCode: end file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
 # queue-slow-send: the same
 queue-slow-send	4 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
 # review-holds-the-queue: the review names its message itself, so a repeated request cannot arrive twice

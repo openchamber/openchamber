@@ -21,7 +21,7 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   // Only prepares the scene. Another group compares this address.
   aside?: boolean };
 export type Step = Ask
-  | { opencode: Control }
+  | { opencode: Control; aside?: boolean }
   // Waits for a write to OpenCode or an event. The text is a regular expression over `METHOD path body` or the event.
   | { until: { sent?: string; event?: string; times?: number }; within?: number }
   | { sleep: number }
@@ -311,7 +311,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
       } else if ('opencode' in step) {
         // The old server needs a moment to put the chat in work, and a real turn is never this short.
         if (step.opencode.do === 'end') await Bun.sleep(200);
-        stub.control(JSON.parse(fill(JSON.stringify(step.opencode))) as Control); await settle(); took.push({ at: `OpenCode: ${step.opencode.do}`, files: filesNow() }); }
+        stub.control(JSON.parse(fill(JSON.stringify(step.opencode))) as Control); if (!step.aside) { await settle(); took.push({ at: `OpenCode: ${step.opencode.do}`, files: filesNow() }); } }
       else if ('until' in step) {
         const { until } = step;
         const sentLike = until.sent && new RegExp(fill(until.sent)); const eventLike = until.event && new RegExp(fill(until.event));
