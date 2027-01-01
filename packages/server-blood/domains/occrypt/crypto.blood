@@ -51,8 +51,8 @@ pub fn p256_shared(key: [u8], peer: [u8]) -> Option<[u8; 32]> needs { Crypto } {
 
 /// HKDF with SHA-256 for one key of 32 bytes.
 pub fn hkdf_sha256(secret: [u8], salt: [u8], info: str) -> [u8; 32] needs { Crypto } {
-    let data = std.bytes.Bytes.with_capacity(info.len() + 1)
-    data.push_str(info)
+    let data: Vec<u8> = []
+    for b in std.bytes.of_str(info) { data.push(b) }
     data.push(1)
-    hmac_sha256(hmac_sha256(salt, secret), data.view_of())
+    hmac_sha256(hmac_sha256(salt, secret), data)
 }

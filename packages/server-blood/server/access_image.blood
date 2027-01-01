@@ -812,17 +812,9 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     if (req.route_id >= 290 && req.route_id <= 294) || req.route_id == 298 { return answer_admit(req, fields, config, valid) }
     if flow_route(req.route_id) || hook_route(req.route_id) {
-        if !config.managed || config.automation_root.path.is_empty() || config.supervised.is_some() { return .Reply(problem(404, "Not found")) }
-        if req.route_id == 331 {
-            if fields.get("origin").is_some() || fields.get("sec-fetch-site").is_some() ||
-                fields.get("x-opencode-directory-encoding").is_some() { return .Reply(problem(404, "Not found")) }
-            return hook_admit(req, fields, config, config.satellite.is_empty() && config.move_session.is_empty())
-        }
-        if device || (config.web_session && valid && fields.get("authorization").is_none()) { return .Proceed }
-        if hook_route(req.route_id) { return hook_admit(req, fields, config) }
-        if !authorized(fields, config.token) { return .Reply(problem(401, "Authentication required")) }
-        if fields.get("cookie").is_some() { return .Reply(problem(403, "Owner required")) }
-        return .Proceed
+        if !task_runs_here(config) { return .Reply(problem(404, "Not found")) }
+        // Other services sign what they send, the handler checks it.
+        return if req.route_id == 331 || valid { .Proceed } else { .Reply(problem(401, "Authentication required")) }
     }
     if extension_route(req.route_id) { return .Reply(problem(404, "Not found")) }
     if git_net_route(req.route_id) && req.route_id != 391 {

@@ -202,7 +202,7 @@ priv fn hook_script_event(mail: HookMail, body: std.json.Value, rows: Vec<(str, 
         let name = std.text.ascii_lower_str(h.name)
         let secret = false
         for word in ["signature", "token", "secret", "authorization", "cookie", "api-key", "password"] { if name.contains(word) { secret = true } }
-        if !secret { shown.push((name, .Str(h.value.clone()))) }
+        if !secret { shown.push((name, .Str(std.text.from_utf8_lossy(h.value)))) }
     }
     let out = octasks.fields(rows)
     octasks.set(mut out, "headers", octasks.fields(shown))
@@ -382,7 +382,7 @@ priv fn hook_secret_set(config: Access, queue: std.sync.Shared<std.sync.Mutex<Qu
 
 /// The old address and secret stop working at once.
 priv fn hook_rotate(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, folder: str, name: str) -> std.json.Value
-    needs { AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
+    needs { occrypt.Crypto, FetchNative, PushDisk, std.sys.Process, ocforge.Host, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
     let key = octasks.text(hook_of(config, folder, name)?, "key")
     let rule = hook_rule_of(folder, name) ?? .Null
     let id = hook_id()?
@@ -442,7 +442,7 @@ priv fn hooks_open(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 priv fn hooks_soon(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) { queue.with_mutex { mut q => q.triggers.poll = 1; q.flows.rang = true } }
 
 priv fn hooks_request(req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { occrypt.Crypto, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
+    needs { FetchNative, PushDisk, ocforge.Host, occrypt.Crypto, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
     if req.route_id == 331 {
         let bytes = req.body_bytes()
         if bytes.len > HOOK_BODY { return json(413, octasks.fields([("ok", .Bool(false)), ("outcome", .Str("too-large")), ("limit", .from_u64(HOOK_BODY))]).encode()) }
@@ -455,7 +455,7 @@ priv fn hooks_request(req: http.Request, config: Access, queue: std.sync.Shared<
 }
 
 priv fn hooks_route(req: http.Request, config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
-    needs { AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
+    needs { occrypt.Crypto, FetchNative, PushDisk, ocforge.Host, AutomationVM, http.Client, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } fails { ServiceStop } {
     if req.route_id == 330 {
         let places = query_values(req, "directory")
         let folder = if places.len() == 1 { octasks.trim(places[0]) } else { "" }
@@ -483,4 +483,11 @@ priv fn hooks_route(req: http.Request, config: Access, queue: std.sync.Shared<st
             hook_secret_set(config, queue, folder, name, secret)?
         },
     }
+}
+
+priv fn hooks_http(req: http.Request, config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, whole: std.sys.EnvMap) -> http.Response
+    needs { occrypt.Crypto, AutomationVM, PushDisk, FetchNative, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
+    let turn = std.sync.Shared.new_mutex(ForgeTurn {})
+    defer turn.release_mutex()
+    provide { ForgeHost(config, home, pages, turn, whole) } { hooks_request(req, config, queue) }
 }

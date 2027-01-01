@@ -84,7 +84,7 @@ priv fn trigger_whole(v: std.json.Value, key: str) -> bool { if octasks.get(v, k
 priv fn trigger_read_fire(v: std.json.Value) -> bool {
     let reason = v.get_view("reason").is_none() || octasks.get(v, "reason").is_str()
     let run = v.get_view("runId").is_none() || octasks.get(v, "runId").is_str()
-    octasks.get(v, "at").as_f64().is_some() && trigger_whole(v, "index") && ["started", "skipped", "failed", "queued"].contains(octasks.get(v, "outcome").as_str() ?? "") && reason && run
+    octasks.get(v, "at").as_f64().is_some() && trigger_whole(v, "index") && (match octasks.get(v, "outcome").as_str() ?? "" { "started" | "skipped" | "failed" | "queued" => true, _ => false }) && reason && run
 }
 
 priv fn trigger_entry(row: std.json.Value) -> Option<std.json.Value> {
@@ -539,7 +539,7 @@ priv fn trigger_describe(config: Access, queue: std.sync.Shared<std.sync.Mutex<Q
     let hooks = hooks_shown(config, queue, folder)?
     let out: Vec<std.json.Value> = []
     for (name, script, parsed, wrong) in runs_saved_all(folder) {
-        let hook = hooks.lookup(name) ?? .Null
+        let hook = hooks.lookup(name) ?? std.json.Value.Null
         if !wrong.is_empty() { out.push(octasks.fields([("name", .Str(name.clone())), ("error", .Str(wrong.clone())), ("webhook", hook)])); continue }
         let key = trigger_key(folder, name)
         let entry = trigger_get(config, key)?
@@ -552,18 +552,18 @@ priv fn trigger_describe(config: Access, queue: std.sync.Shared<std.sync.Mutex<Q
         let index: u64 = 0
         for rule in runs_rules(parsed) {
             let row = rule.clone()
-            let next = if approval == "on" && octasks.get(rule, "cron").is_str() { trigger_next(config, rule, now) } else { .None }
+            let next: Option<u64> = if approval == "on" && octasks.get(rule, "cron").is_str() { trigger_next(config, rule, now) } else { .None }
             octasks.set(mut row, "nextFireAt", octasks.time(next))
             let owner = trigger_owner(key, index, approved)
             let why = if approval != "on" { "" } else { queue.with_mutex { mut q => for armed in q.triggers.armed { for event in armed.events { if event.owner == owner { return event.error.clone() } } }; "" } }
-            octasks.set(mut row, "error", if why.is_empty() { .Null } else { .Str(why) })
+            octasks.set(mut row, "error", if why.is_empty() { std.json.Value.Null } else { std.json.Value.Str(why) })
             rules.push(row)
             index += 1
         }
-        let fire = if entry is .Some(e) { octasks.get(e, "lastFire") } else { .Null }
-        let queued = if entry is .Some(e) { octasks.rows(octasks.get(e, "queue")).len() } else { 0 }
+        let fire = if entry is .Some(e) { octasks.get(e, "lastFire") } else { std.json.Value.Null }
+        let queued: u64 = if entry is .Some(e) { octasks.rows(octasks.get(e, "queue")).len() } else { 0 }
         out.push(octasks.fields([("name", .Str(name.clone())), ("description", octasks.get(parsed, "description")), ("phases", octasks.get(parsed, "phases")), ("args", octasks.get(parsed, "declared")), ("triggers", octasks.list(rules)),
-            ("concurrency", octasks.get(parsed, "concurrency")), ("approval", .Str(approval)), ("fingerprint", .Str(mark)), ("lastFire", fire), ("queued", .from_u64(queued)), ("webhook", hook)]))
+            ("concurrency", octasks.get(parsed, "concurrency")), ("approval", .Str(approval)), ("fingerprint", .Str(mark)), ("lastFire", fire), ("queued", std.json.Value.from_u64(queued)), ("webhook", hook)]))
     }
     octasks.fields([("workflows", octasks.list(out))])
 }
@@ -604,24 +604,23 @@ priv fn triggers_due(mut q: QueueOwner, wall: u64, clock: u64) -> u64 {
     if !q.flows.loaded { return 1000 }
     if q.online && !q.triggers.joined && !q.triggers.starting { q.triggers.starting = true; q.triggers.ready = true; q.triggers.turns.push(.Start) }
     q.triggers.joined = q.online
-    for key in std.mem.replace(mut q.flows.drained, []) { if !key.is_empty() { q.triggers.turns.push(.Drain(key)) } }
+    for key in std.mem.replace(mut q.flows.drained, []) { if !key.is_empty() { q.triggers.turns.push(.Drain(key.clone())) } }
     if !q.triggers.ready || !q.online { return 1000 }
-    let next = TRIGGERS_CHECK
+    let next: u64 = 60000
     let turns: Vec<TriggerTurn> = []
-    for armed in mut q.triggers.armed {
-        for cron in mut armed.crons {
-            if cron.due > wall { next = std.num.min(next, cron.due - wall); continue }
-            turns.push(.Fire(armed.key.clone(), cron.clone()))
-            cron.due = 0
-        }
+    for i in 0..q.triggers.armed.len() {
+        let key = q.triggers.armed[i].key.clone()
         let left: Vec<TriggerCron> = []
-        for cron in armed.crons { if cron.due != 0 { left.push(cron.clone()) } }
-        armed.crons = left
-        for event in mut armed.events {
-            if event.at == 0 { continue }
-            if event.at > clock { next = std.num.min(next, event.at - clock); continue }
-            event.at = 0
-            turns.push(.Event(armed.key.clone(), event.owner.clone()))
+        for cron in q.triggers.armed[i].crons.clone() {
+            if cron.due > wall { next = std.num.min(next, cron.due - wall); left.push(cron.clone()) } else { turns.push(.Fire(key.clone(), cron.clone())) }
+        }
+        q.triggers.armed[i].crons = left
+        for n in 0..q.triggers.armed[i].events.len() {
+            let at = q.triggers.armed[i].events[n].at
+            if at == 0 { continue }
+            if at > clock { next = std.num.min(next, at - clock); continue }
+            q.triggers.armed[i].events[n].at = 0
+            turns.push(.Event(key.clone(), q.triggers.armed[i].events[n].owner.clone()))
         }
     }
     if q.triggers.poll != 0 { if q.triggers.poll <= clock { q.triggers.poll = 0; turns.push(.Poll) } else { next = std.num.min(next, q.triggers.poll - clock) } }
@@ -633,7 +632,7 @@ priv fn triggers_due(mut q: QueueOwner, wall: u64, clock: u64) -> u64 {
 }
 
 priv fn triggers_work(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, turn: TriggerTurn)
-    needs { AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna, ocorchestrator.Native } {
+    needs { occrypt.Crypto, FetchNative, PushDisk, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna, ocorchestrator.Native } {
     match turn {
         .Start => {
             let entries = triggers_list(config) catch { ServiceStop { .. } => [] }
@@ -658,6 +657,6 @@ priv fn triggers_work(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
         .Arm(key, resume) => if (trigger_get(config, key) catch { ServiceStop { .. } => .None }) is .Some(entry) { trigger_arm(config, queue, entry, resume); trigger_drain(config, queue, key) },
         .Poll => hooks_poll(config, queue),
         .Event(key, owner) => trigger_listen(config, queue, key, owner),
-        .Stop(owner, _) => if (try waits_stop(config, queue, owner, "", false)) is .Err(stop) { if stop.status != 404 { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } },
+        .Stop(owner, _) => if (try waits_stop(config, queue, owner, "")) is .Err(stop) { if stop.status != 404 { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } },
     }
 }

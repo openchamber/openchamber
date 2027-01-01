@@ -29,7 +29,7 @@ priv fn hook_relay_call(config: Access, at: HookRelay, path: str, body: std.json
     PushDisk.unlock(dir)
     if proof.is_null() { fail run_fault(500, "The relay key is not available") }
     let pk = std.enc.base64_str("{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${octasks.text(proof, "x")}\",\"y\":\"${octasks.text(proof, "y")}\"}", .UrlNoPad)
-    let heard = forge_send(config, [ocforge.Ask { url: "${at.base}$path", method: "POST", body: .Some(std.bytes.of_str(text).to_vec()), ms: 30000, redirect: "error",
+    let heard = forge_send(config, [ocforge.Ask { url: "${at.base}$path", method: "POST", body: .Some(std.bytes.of_str(text)), ms: 30000, redirect: "error",
         headers: [("content-type", "application/json"), ("x-openchamber-ts", "$now"), ("x-openchamber-sig", octasks.text(proof, "sig")), ("x-openchamber-pk", pk)] }], 0)[0]
     if !heard.error.is_empty() { fail run_fault(0, if heard.error == "timeout" { "The operation was aborted due to timeout" } else { "fetch failed" }) }
     let said = std.text.from_utf8_lossy(heard.body)
@@ -55,7 +55,7 @@ priv fn hook_unseal(config: Access, at: HookRelay, hook: str, id: str, blob: str
     let head = std.json.Value.parse_bytes(plain[4..4 + size]) ?? fail broken
     if octasks.get(head, "v").as_u64() != .Some(1) || !octasks.get(head, "headers").is_object() { fail broken }
     let headers = http.ClientHeaders.new()
-    if octasks.get(head, "headers") is .Object { keys, values } { for i in 0..keys.len() { headers.append(keys[i], values[i].as_str() ?? "") } }
+    if octasks.get(head, "headers") is .Object { keys, values } { for i in 0..keys.len() { headers.append(keys[i], values[i].as_str() ?? "") ?? () } }
     HookMail { headers, body: plain[4 + size..].to_vec(), at: octasks.get(head, "receivedAt").as_u64() ?? 0, via: "relay", relay: id.clone() }
 }
 
@@ -70,7 +70,7 @@ priv fn hooks_poll(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
     let clock = task_clock()
     queue.with_mutex { mut q =>
         q.triggers.relay_error = why.clone()
-        if q.triggers.poll == 0 && any != .Ok(false) { q.triggers.poll = clock + TRIGGERS_CHECK }
+        if q.triggers.poll == 0 && !(any is .Ok(false)) { q.triggers.poll = clock + TRIGGERS_CHECK }
         q.flows.rang = true
     }
 }

@@ -37,7 +37,7 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/rerun", 326, program)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/start", 327, program)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/saved", 330, read)?
-    b.add_with_plan(http.Method.Post, "/api/hooks/{id}", 331, write)?
+    b.add_with_plan(http.Method.Post, "/api/hooks/{id}", 331, .Worker { max_bytes: .Some(4194304) })?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/triggers", 332, small_flow)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/github", 333, small_flow)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/rotate", 334, small_flow)?

@@ -280,7 +280,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 loop {
                     let _ = cron_ready.recv() ?? break
                     if queue.with_mutex({ mut q => q.stopped }) { break }
-                    automation_clock_pass(config,pages,children)
                     workflow_pass(config,pages)
                 }
             }
@@ -300,7 +299,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     provide { TimerGate(config,pages) } {
                         local_pull_pass(config,pages,queue,mut retry,boot)
                     }
-                    provide { StartupLease(config,children) } { automation_event_pass(config,pages) }
                 }
             } }
             // A worker history read must not hold up the prompt queue.
@@ -314,7 +312,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             }
             let scheduled = fork { task_lanes(config, tree_env, pages, queue, task_ready, task_sweep) }
             let waits = fork { waits_lanes(config, pages, queue, waits_ready) }
-            let flows_done = fork { runs_lanes(config, queue, runs_due_now) }
+            let flows_done = fork { provide { std.sys.Env.Fixed(tree_env.clone()) } { runs_lanes(config, tree_env, pages, queue, runs_due_now) } }
             let dispatch = fork {
                 let next = boot
                 if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
@@ -903,8 +901,6 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     } else {
                         pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"managed ready",0,"") }
                         agent_moves_ready(config,queue,children)
-                        automation_ready(config,children)
-                        automation_clock_restore(config,pages,children,report_zone(reports))
                     }
                 }
                 provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveClient(config) } {
@@ -927,8 +923,6 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                                 if stopped { break }
                                 if up {
                                     agent_moves_ready(config,queue,children)
-                                    automation_ready(config,children)
-                                    automation_clock_restore(config,pages,children,report_zone(reports))
                                     break
                                 }
                                 std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
