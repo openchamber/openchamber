@@ -71,7 +71,7 @@ priv fn engine(base: str, move python: Vec<u8>, move module: Vec<u8>) -> SpeechT
     tree
 }
 
-priv fn good_engine(base: str) -> SpeechTree needs { std.sys.Fs } fails { std.sys.IoError, SpeechTreeError } {
+priv fn good_engine(base: str) -> SpeechTree needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, SpeechTreeError } {
     let tree = engine(base, python_archive(python_members()), wheel("numpy/__init__.py", "numpy numpy numpy"))?
     std.sys.Fs.make_dir_all("$base/probe")?
     speech_unpack(tree, "$base/dl", "$base/probe")?
@@ -99,7 +99,7 @@ priv fn sh(script: str, dir: str) needs { std.sys.Process, std.test.Asserts } {
 }
 
 test "a verified engine installs, replaces the old one and leaves nothing behind" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("speech-tree")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let base = temp.path().clone()
@@ -156,7 +156,7 @@ test "every change to an installed engine is refused" {
         ("cd ..; mv engine moved; ln -s moved engine", "."),
         ("cd ..; mv engine moved; touch engine", "."),
     ]
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         for (script, path) in cases {
             let temp = std.r#test.TempDir.with_prefix("speech-tree")?
             defer std.r#test.TempDir.close_quiet(move temp)
@@ -185,7 +185,7 @@ test "a bad download keeps the installed engine and leaves no staging folder" {
         ("mv onnx/model.onnx kept; ln -s ../kept onnx/model.onnx", "asset onnx/model.onnx"),
         ("rm config.json", "asset config.json"),
     ]
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         for (script, want) in cases {
             let temp = std.r#test.TempDir.with_prefix("speech-tree")?
             defer std.r#test.TempDir.close_quiet(move temp)
@@ -224,7 +224,7 @@ test "archive members cannot leave the engine folder" {
         (Member { name: "python/ok", data: "x" }, wheel("a.data/platlib/../../../escaped", "x"), "asset numpy.whl"),
         (Member { name: "python/ok", data: "x" }, wheel("a.data/platlib//escaped", "x"), "asset numpy.whl"),
     ]
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         for (member, module, want) in cases {
             let temp = std.r#test.TempDir.with_prefix("speech-tree")?
             defer std.r#test.TempDir.close_quiet(move temp)
@@ -250,7 +250,7 @@ priv fn speech_hosts() -> Vec<(str, str, str)> {
 }
 
 test "a library kept in the data folder of a wheel lands beside its package, also in an engine installed earlier" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         for (name, place) in [("trie-1.data/platlib/cpp.dll", "cpp.dll"), ("trie-1.data/purelib/trie/a.py", "trie/a.py"),
             ("trie-1.data/scripts/run", "trie-1.data/scripts/run"), ("trie/x.data/platlib/b", "trie/x.data/platlib/b")] {
             let temp = std.r#test.TempDir.with_prefix("speech-tree")?
@@ -294,7 +294,7 @@ test "only an engine with a known digest is offered" {
 @timeout(ms: 600000)
 test "the pinned archives unpack to the known digests" {
     assert SPEECH_TREE_DIGESTS.lines().len() == speech_hosts().len()
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         let .Some(store) = std.sys.Env.var("OC_SPEECH_ARCHIVES") else { std.test.skip("OC_SPEECH_ARCHIVES is not set"); return }
         for (model, platform, backend) in speech_hosts() {
             let temp = std.r#test.TempDir.new_in(store, "speech-tree")?

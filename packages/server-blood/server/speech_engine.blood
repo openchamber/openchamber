@@ -77,10 +77,13 @@ priv fn voice_launch(config: Access, model: SpeechModel) -> Option<VoiceLaunch> 
 // The engine and its weights are compared with the digest built into the
 // server before every start. An engine changed earlier never runs. Neither the
 // project, PATH nor the request chooses the interpreter or its environment.
-priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply> needs { VoiceProcs, std.sys.Fs, std.sys.Process } {
+priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply> needs { std.sys.Clock, VoiceProcs, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if launch.tree is .Some(tree) {
-        if (try speech_tree_verify(tree, launch.dir)).is_err() { speech_tree_repair(launch.dir) }
+        let began = std.sys.Clock.now()
+        speech_tree_repair(launch.dir)
         try { speech_tree_verify(tree, launch.dir)? } catch { e => return .Err(.Changed(speech_tree_message(e))) }
+        let took = (std.sys.Clock.now() - began) / 1000000
+        if took > 5000 { VoiceProcs.note("${launch.id}: checking its files took $took ms") }
     }
     let cmd = std.sys.command("${launch.dir}/${launch.python}")
     let program = if launch.id == HOLOS { holos_program() } else { multilingual_program() }
@@ -104,7 +107,7 @@ priv fn voice_engine_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply
 // Without `launch` it is the speech worker. Who left before the turn came gives
 // up the place.
 priv fn voice_ask(id: str, launch: Option<VoiceLaunch>, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, room: u64, limit: u64, live: () -> bool) -> VoiceReply
-    needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let queued = pages.with_mutex { mut p =>
         let slot = p.voice_files.engines.remove(id) ?? VoiceEngine {}
         let free = slot.waiting < room
@@ -148,7 +151,7 @@ priv fn voice_ask(id: str, launch: Option<VoiceLaunch>, line: str, pages: std.sy
 }
 
 // A resting process may have died since the last sentence.
-priv fn voice_child(launch: Option<VoiceLaunch>, move kept: Option<VoiceChild>) -> Result<VoiceChild, VoiceReply> needs { VoiceProcs, std.os.Libc, std.sys.Fs, std.sys.Process } {
+priv fn voice_child(launch: Option<VoiceLaunch>, move kept: Option<VoiceChild>) -> Result<VoiceChild, VoiceReply> needs { std.sys.Clock, VoiceProcs, std.os.Libc, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if move kept is .Some(old) {
         if (try old.child.try_wait()) is .Ok(.None) { return .Ok(move old) }
         voice_kill(move old)
@@ -165,13 +168,18 @@ priv fn voice_answer(mut child: std.sys.IoChild, line: str, pages: std.sync.Shar
     if (try child.write_all("$line\n")).is_err() { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { voice_ended(mut child, mut said, id, line, fresh) }) }
     let start = std.sys.Clock.now()
     let out = std.bytes.Bytes.new()
+    let ended = false
     while std.sys.Clock.now() - start < limit {
         if pages.with_mutex({ mut p => p.dispatch_closed }) { return .Gone }
         // Warnings of the engine must not fill the pipe.
         let _ = child.read_stderr_within(mut said, 1) ?? 0
         if said.len() > 65536 { said.copy_within(0, said.len() - 4096, 4096); said.truncate(4096) }
         let count = child.read_stdout_within(mut out, 100000000) catch {
-            std.sys.IoError { kind: .TimedOut, .. } => continue,
+            // Somebody else may still hold the pipe of a process that ended.
+            std.sys.IoError { kind: .TimedOut, .. } => {
+                if !ended { ended = (try child.try_wait()) is .Ok(.Some(_)); continue }
+                0
+            }
             std.sys.IoError { .. } => 0,
         }
         if count == 0 { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { voice_ended(mut child, mut said, id, line, fresh) }) }
@@ -298,7 +306,7 @@ priv fn voice_limit(root: str, path: str, unified: bool, read: (str) -> str) -> 
 // A voice with its own engine. `language` is the language found in the text.
 priv fn voice_speak_http(config: Access, model: SpeechModel, text: str, speaker: i64, language: str, speed: f64, pitch: f64,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, live: () -> bool) -> Result<Vec<u8>, http.Response>
-    needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock, KokoroPcm } {
+    needs { std.os.Libc, VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock, KokoroPcm, std.tasks.Tasks } {
     let .Some(launch) = voice_launch(config, model) else { return .Err(problem(500, "Missing speech runtime")) }
     let spoken = text.clone()
     if model.id == HOLOS && holos_latin(text) {

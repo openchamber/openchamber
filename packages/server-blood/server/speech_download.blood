@@ -4,7 +4,7 @@ namespace server
 // cancels this at shutdown, which also ends a download from a silent server.
 priv const VOICE_DOWNLOADS: u64 = 4
 
-priv fn voice_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+priv fn voice_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
     needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.tasks.Tasks } {
     model_sweep(config)
     let ready = std.sync.Channel.new<str>(VOICE_DOWNLOADS)
@@ -12,7 +12,11 @@ priv fn voice_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     scope {
         let lanes = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
         for _ in 0..VOICE_DOWNLOADS { lanes.push_linear(fork { voice_loop(config, pages, ready) }) }
-        while (try std.tasks.sleep(std.time.Duration { ns: 200000000 })).is_ok() { voice_files_tick(pages, ready) }
+        while !std.tasks.scope_cancelled() {
+            voice_files_tick(pages, ready)
+            // What is still waiting found every download lane busy.
+            bells_rest(bells, .Voices, !pages.with_mutex({ mut p => voices_called(p) }), 10000000)
+        }
         ready.close()
         lanes.drain_with { move lane => std.tasks.Task.cancel(move lane) }
     }
@@ -45,6 +49,8 @@ priv fn voice_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     }
 }
 
+priv fn voices_called(p: Pages) -> bool { !p.voice_files.waiting.is_empty() }
+
 priv fn voice_seen(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, done: u64, total: u64) {
     let percent: Option<u64> = if total == 0 { .None } else { .Some(std.num.min(100, (done * 200 + total) / (total * 2))) }
     pages.with_mutex { mut p =>
@@ -66,7 +72,7 @@ priv fn voice_files_tick(pages: std.sync.Shared<std.sync.Mutex<Pages>>, ready: s
 // Returns the message for Voice settings, empty when the model is installed.
 // `seen` gets the bytes that arrived and how many there will be, or 0.
 priv fn model_install(config: Access, model: SpeechModel, seen: (u64, u64) -> ()) -> str
-    needs { http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks } {
     let _ = std.sys.Fs.make_dir_all(voice_root(config)) ?? ()
     let root = model_root(config)
     if model_files("$root/${model.dir}", model.files) { return "" }
@@ -255,7 +261,7 @@ priv fn onnx_size(mut out: std.bytes.Bytes, tag: u8, size: u64) { out.push_bytes
 // checks it again and renames it into place in one step, so a download cut
 // short at any point leaves no half of a voice behind.
 priv fn voice_install(root: str, tree: SpeechTree, seen: (u64, u64) -> ()) -> str
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks } {
     let stage = ".staging-${tree.dir}-${std.sys.Clock.wall().ns / 1000000}"
     let refused = voice_private(root, stage)
     if !refused.is_empty() { return refused }

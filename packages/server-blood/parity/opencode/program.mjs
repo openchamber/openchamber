@@ -53,7 +53,8 @@ const server = createServer((request, response) => {
   if (plan.forward) {
     const headers = { ...request.headers };
     delete headers.authorization;
-    const ask = askHttp({ host: '127.0.0.1', port: plan.forward, method: request.method, path: request.url, headers }, (answer) => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); });
+    // A connection kept from the last question may close just as the next one goes out.
+    const ask = askHttp({ agent: false, host: '127.0.0.1', port: plan.forward, method: request.method, path: request.url, headers }, (answer) => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); });
     ask.on('error', () => response.destroy());
     response.on('close', () => ask.destroy());
     request.pipe(ask);

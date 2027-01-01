@@ -8,7 +8,7 @@ priv const SPEECH_WORKER: str = "speech-worker"
 
 // The server's side. Returns the answer, or the reason there is none.
 priv fn speech_work(config: Access, request: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64, live: () -> bool) -> Result<std.json.Value, str>
-    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     match voice_ask(SPEECH_WORKER, .None, request.encode(), pages, std.u64.MAX, limit, live) {
         .Line(bytes) => {
             let answer = std.json.Value.parse_bytes(bytes) ?? return .Err("Dictation worker sent a malformed response")
