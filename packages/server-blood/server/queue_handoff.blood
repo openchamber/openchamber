@@ -15,6 +15,50 @@ priv fn shared_queue(profile: str) -> Option<std.json.Value> needs { std.sys.Fs 
     .Some(move doc)
 }
 
+// What an earlier server left is repaired the way web did at every start: an
+// unreadable file is put aside, an entry it cannot use is dropped.
+priv fn queue_tidy(profile: str) needs { std.sys.Fs, std.sys.Clock } {
+    let path = "$profile/message-queue.json"
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912) ?? return
+    let parsed = try std.json.Value.parse_bytes(raw.view_of())
+    let .Ok(doc) = parsed else {
+        let _ = try std.sys.Fs.rename(path, "$path.corrupt-${queue_now()}")
+        return
+    }
+    let sessions = std.json.object()
+    let dropped = false
+    if queue_value(doc, "sessions") is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let rows = queue_value(values[i], "items")
+            let kept: Vec<std.json.Value> = []
+            for j in 0..rows.len() {
+                let row = rows.at(j) ?? .Null
+                if row.get_view("promptId").is_some() || queue_usable(row) { kept.push(row) } else { dropped = true }
+            }
+            if !safe_id(keys[i]) || keys[i].len() < 4 || keys[i].len() > 128 || kept.is_empty() ||
+                field_text(values[i], "directory").trim().is_empty() { dropped = true; continue }
+            sessions.push(keys[i], fork_replace(values[i], "items", queue_list(kept)))
+        }
+    } else { dropped = true }
+    if !dropped && durable_number(doc, "version") == 1 && queue_value(doc, "revision").as_u64().is_some() { return }
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    out.push("revision", std.json.Value.from_u64(durable_number(doc, "revision")))
+    out.push("sessions", sessions.finish())
+    if queue_value(doc, "receipts").is_array() { out.push("receipts", queue_value(doc, "receipts")) }
+    let _ = try std.sys.Fs.write_atomic(path, std.json.encode(out.finish()))
+}
+
+priv fn queue_usable(row: std.json.Value) -> bool {
+    let id = field_text(row, "id")
+    if id.trim().is_empty() { return false }
+    let task: Option<ocqueue.Task> = .None
+    if row.get_view("scheduledTask") is .Some(origin) {
+        task = .Some(ocqueue.Task { project: field_text(origin, "projectId"), id: field_text(origin, "taskId") })
+    }
+    (try queue_item(row, id, durable_number(row, "createdAt"), queue_value(row, "clientKey").as_str(), false, task)).is_ok()
+}
+
 priv fn queue_digest(doc: std.json.Value) -> str {
     std.enc.hex_32(std.crypto.sha256(std.json.encode(doc)))
 }
@@ -29,12 +73,16 @@ priv fn queue_recover(path: str, doc: std.json.Value) -> bool needs { std.sys.Fs
     staged.before == observed && (try std.sys.Fs.remove("$path.pending")).is_ok()
 }
 
-priv fn merge_shared_queue(doc: std.json.Value, root: str, portable: std.json.Value) -> Option<std.json.Value> {
+priv fn merge_shared_queue(doc: std.json.Value, root: str, portable: std.json.Value, least: u64 = 0, from: str = "") -> Option<std.json.Value> {
     let sessions = std.json.object()
     let .Object { keys, values } = queue_value(doc, "sessions") else { return .None }
     for i in 0..keys.len() {
         if field_text(values[i], "directory") == root { continue }
-        if portable.get_view(keys[i]).is_some() { return .None }
+        if portable.get_view(keys[i]).is_some() {
+            // A chat that moved brings its row from the folder it left.
+            if !from.is_empty() && field_text(values[i], "directory") == from { continue }
+            return .None
+        }
         sessions.push(keys[i], values[i].clone())
     }
     let .Object { keys: ids, values: entries } = portable else { return .None }
@@ -43,7 +91,7 @@ priv fn merge_shared_queue(doc: std.json.Value, root: str, portable: std.json.Va
     if revision >= 9007199254740991 { return .None }
     let out = std.json.object()
     out.push("version", std.json.Value.from_u64(1))
-    out.push("revision", std.json.Value.from_u64(revision + 1))
+    out.push("revision", std.json.Value.from_u64(std.num.max(revision + 1, least)))
     out.push("sessions", sessions.finish())
     if doc.get_view("receipts").is_some() { out.push("receipts", queue_value(doc, "receipts")) }
     let next = out.finish()
@@ -73,28 +121,7 @@ priv fn queue_write(config: Access, path: str, data: str) -> bool needs { std.sy
     (try dir.sync()).is_ok()
 }
 
-// Main must persist actionId before the first compact can reach Core.
-// Only an unchanged session behind that barrier is proof of an unsent
-// tail. An ordinary head alone can be accepted without any disk change.
-priv fn queue_guard(session: str, entry: std.json.Value) -> str {
-    let rows = queue_value(entry, "items")
-    let .Some(head) = rows.at_view(0) else { return "" }
-    if field_text(head, "action") != "compact" || head.get_view("actionId").is_some() { return "" }
-    std.enc.hex_32(std.crypto.sha256("$session:${std.json.encode(entry)}"))
-}
-
-priv fn queue_guards(portable: std.json.Value) -> Vec<str> {
-    let guarded: Vec<str> = []
-    if portable is .Object { keys, values } {
-        for i in 0..keys.len() {
-            let digest = queue_guard(keys[i], values[i])
-            if !digest.is_empty() { guarded.push(move digest) }
-        }
-    }
-    guarded
-}
-
-priv fn queue_publish(config: Access, queue: ocqueue.Queue) -> bool needs { std.sys.Fs, std.os.Libc } {
+priv fn queue_publish(config: Access, queue: ocqueue.Queue, from: str = "") -> bool needs { std.sys.Fs, std.os.Libc } {
     let path = queue_path(config)
     let profile = config.profile.path
     let doc = shared_queue(profile) ?? return false
@@ -105,13 +132,12 @@ priv fn queue_publish(config: Access, queue: ocqueue.Queue) -> bool needs { std.
     let (snapshot, portable) = if managed_chat_name(config, root) {
         (queue.checkpoint(), std.json.object().finish())
     } else { queue.portable() }
-    let guarded = queue_guards(portable)
-    let next = merge_shared_queue(doc, root, portable) ?? return false
+    let next = merge_shared_queue(doc, root, portable, queue.revision(), from) ?? return false
     if queue_value(doc, "sessions") == queue_value(next, "sessions") {
-        let raw = std.json.encode(QueueFile { root, snapshot, guarded })
+        let raw = std.json.encode(QueueFile { root, snapshot })
         return raw.len() <= 536870912 && queue_write(config, path, raw)
     }
-    let file = QueueFile { root, snapshot, guarded, before: queue_digest(doc), after: queue_digest(next) }
+    let file = QueueFile { root, snapshot, before: queue_digest(doc), after: queue_digest(next) }
     let raw = std.json.encode(file)
     let shared = std.json.encode(next)
     if raw.len() > 536870912 || shared.len() > 536870912 { return false }
@@ -144,16 +170,12 @@ priv fn queue_imported_slot(run: QueueRun, due: u64, now: u64) -> bool {
     at != 0 && at <= now + 60000 && due <= at + 5000 && queue_flag(queue_value(row, "scheduledTask"), "scheduled")
 }
 
-priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value, guarded: Vec<str> = [], after: str = "") -> Option<bool> {
+priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value) -> Option<bool> {
     let .Object { keys, values } = queue_value(doc, "sessions") else { return .None }
-    // Older checkpoints have only the whole-file digest, including revision.
-    let unchanged = guarded.is_empty() && !after.is_empty() && after == queue_digest(doc)
     let changed = false
     for i in 0..keys.len() {
         if field_text(values[i], "directory") != root { continue }
         let rows = queue_value(values[i], "items")
-        let barrier = queue_guard(keys[i], values[i])
-        let unsent = !barrier.is_empty() && (unchanged || queue_flag(values[i], "compactBarrier") && guarded.contains(barrier))
         for j in 0..rows.len() {
             let .Some(row) = rows.at_view(j) else { return .None }
             let id = field_text(row, "id")
@@ -173,7 +195,7 @@ priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value, g
             if row.get_view("actionId").is_some() && !reserved { return .None }
             let digest = std.enc.hex_32(std.crypto.sha256("${keys[i]}:$id"))
             queue.import_shared(keys[i], root, ocqueue.Item {
-                id, created_ms: created, client_key: key, manual: !compact && (!unsent || task.is_some()), compact, task,
+                id, created_ms: created, client_key: key, manual: !compact && task.is_some(), compact, task,
                 command: !compact && field_text(payload, "text").starts_with("/"),
                 message_id: if reserved { action } else { "msg_$digest" },
                 payload: if task.is_some() || compact { std.json.encode(row) } else { std.json.encode(payload) }

@@ -15,7 +15,7 @@ priv fn schedule_route(route:u32) -> bool {
 
 priv fn timer_project(config:Access) -> Option<str> needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if !valid_profile(config) || config.automation_root.path.is_empty() || fork_root(config.root) != config.automation_root ||
-        refusal(config,config.root,false).is_some() || !work_clean(config.profile.path) { return .None }
+        refusal(config,config.root,false).is_some() { return .None }
     let policy = config.policy?
     if policy.policy().policyError.is_some() { return .None }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/settings.json",8388608) ?? return .None

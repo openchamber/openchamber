@@ -78,60 +78,40 @@ may sleep. `working` keeps the desktop app from treating an open goal as idle.
 
 ## Automatic review
 
-The UI creates or reuses the reviewer. The runtime only indexes a run by
-its original session, inside a single trusted owner profile. Keep one
-`Reviews.open` per canonical private directory, use a unique epoch on every
-start and serialize calls. Pass a verified `ReviewPair` from both current
-session records to `start`, never derive authority from the body. `snapshot`
-is owner-wide. The web v1 file has no owner field, so migrate only a trusted
-same-owner profile. Native saves include the owner and refuse mismatches.
-Never reuse the profile for a different machine or space.
+The UI creates or reuses the reviewer. The runtime indexes runs by their
+original session in one profile-wide `<profile>/auto-review.json`, in the web
+format (`version`, `revision`, `runs`), readable and writable by both servers.
+A run may name any folder; its directory is kept for routing, not for
+authorization. An old `owner` field is ignored. Keep one `Reviews.open` per
+profile, use a unique epoch on every start and serialize calls. Pass the
+request body to `validate_start` before loading the file, then to `start`.
+`snapshot` lists all runs without prompts. A corrupt file is moved aside as
+`auto-review.json.corrupt-<now>` and becomes empty. At most 100 runs are kept,
+the oldest finished ones dropped first.
 
-An adapter that previously stored registrations without executing them opens
-with `explicit_only` and supplies `activated` only for an authorized new
-start. This bit is private to the project file. Neither shared imports nor
-the request body can activate a saved run. `pending` tells the worker when
-it can sleep until the next start.
+A run whose first write fails is removed again and the start fails. The
+persisted send checkpoints message IDs, the newest idle baseline and context
+IDs before any request; a retry or restart reuses them, and a 409 conflict
+retries the same ID once then rotates it once per slot and persists the new
+ID. `ack` accepts only 2xx as success; 404 fails at once, five failures settle
+as failed with the detail. `awaiting` keeps the sent prompt ID for aborted
+answers after shutdown.
 
-On an activated run the acknowledgment retains the prompt ID in `awaiting`.
-During shutdown Core can persist a completed assistant with `finish: error`
-and `error.type: aborted` without a final idle record. After a live activity
-check confirms quiescence, that answer stops the review only when its user
-message matches the retained ID. An older checkpoint without an ID still
-requires an idle record. Deleting a review does not interrupt an admitted
-Core turn.
+For each probe, check `current` before each effect. Read the live active list,
+then working children of the watched chat over at most 50 newest-first
+messages, reading one older page when the baseline is missing. Only pass
+`Idle(records)` for confirmed quiescence; read errors are Unknown, a missing
+session is Deleted. Supply `ids_needed` fresh `msg_` identifiers, one per
+context and then the prompt. `observe` checkpoints them and returns a delivery.
+The host commits a staged revert before context, sends each nonblank context as
+synthetic with `resume:false`, then the prompt last. REVIEW consumes the newest
+idle after the baseline, skipping compaction-only idles, and the newest
+nonempty reply text; failed, interrupted and textless turns settle as failed
+or stopped. Removal of a running run releases the queue. `speaks_for`
+suppresses per-turn notifications for both chats of a run.
 
-A profile with many projects gives each owner its own `file` and passes the web
-file as `shared`. The owner must then be the project folder. While `file` does not
-exist, the runs of `shared` whose folder is exactly the owner are used. A chat named
-by two rows, or a file with another owner, gives nothing. The first change writes
-`file`. `shared` is only read, even when it is damaged.
-
-Wait for open before draining the message queue. `holds` applies to the
-original session. `speaks_for` suppresses per-turn notifications for both.
-Drain `ReviewNotice` after mutations, broadcast its event to this owner,
-release the original queue on `release`, notify only for `ended`. Refresh
-from snapshot on reconnect. Run `connection` on hub transitions, feed
-Idle, Busy, Retry and Deleted via `event`, and pump `next` without UI clients.
-
-For each probe, check `current` and both session permissions before every
-effect. Read the live active list, then working children, then up to 50
-newest-first messages of the watched session. Only pass `Idle(records)` for
-confirmed quiescence. Read errors are Unknown and a missing session is
-Deleted. Supply `ids_needed` fresh increasing `msg_` identifiers, one per
-context and then the prompt. `observe` checkpoints those IDs and the newest
-idle before returning a delivery. Route the prompt model and sync project
-knowledge. For nonempty context read the session, commit a staged revert,
-then send each synthetic with `resume:false`. Send the prompt last. Treat
-409 only on admission as a duplicate success. `ack` takes the final result,
-0 for an unknown response or transport error. A retry or restart reuses the
-checkpoint. The SEND result journal monitors operator children and consumes
-the oldest unseen turn. REVIEW instead uses the newest idle and newest
-nonempty answer after its baseline, as in `readDispatchOutcome`.
-
-The host provides authenticated I/O, cancellation, directory and owner
-checks, 15 second upstream deadlines, ID minting and notification routing.
-Drain or cancel outstanding effects before replacing the runtime. Removal
-cannot recall an already admitted prompt. A stale completion cannot advance
-a new run. Malformed stored sends with partial IDs fail closed so a replay
-cannot admit unkeyed context.
+`Reviews.connection` resets backoff on reconnect; feed Idle, Busy, Retry and
+Deleted events for any folder via `event`. `next` returns one due probe;
+timers and retry counts are memory only. The host provides authenticated I/O,
+cancellation, folder-scoped requests, 15 second upstream deadlines, ID minting
+and notification routing.

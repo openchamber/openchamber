@@ -1,44 +1,5 @@
 namespace server
 
-priv fn control_session_meta(req: http.Request, call: occaller.Call, config: Access, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, settings: std.json.Value, mut owner: SessionWorkOwner) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let op: ocsession.Op = match call.action {
-        "session.link" => .Link,
-        "session.unlink" => .Unlink,
-        "session.track" => .Track,
-        "session.markDone" => .MarkDone,
-        _ => return call_error(call,404,"Not found"),
-    }
-    let links = op == .Link || op == .Unlink
-    let enabled = (settings.get("sessionWorkEnabled") ?? .Null) != .Bool(false)
-    if !links && !enabled { return call_error(call,409,"In work is turned off in Settings") }
-    // Control has no implicit session, even with a valid owner ticket.
-    let id = field_text(call.input,"sessionId").trim()
-    if id.is_empty() {
-        return call_error(call,400,if links { "sessionId is required when the call does not come from a session" } else { "sessionId is required" })
-    }
-    if config.session_work_root.path.is_empty() {
-        return call_error(call,503,if links { "Linking is not available on this server" } else { "Changing In work is not available on this server" })
-    }
-    if check_work_owner(req,meta,config,pages,mut owner) is .Some(error) { return error }
-    if !work_id(id) { return call_error(call,403,"Session unavailable.") }
-    provide { SessionWorkGate(config,meta,pages) } {
-        if !dispatch_allowed(config) { return work_error(403,"Session unavailable.") }
-        let now = machine_time()
-        let normalized = std.json.Value.Null
-        if links {
-            let link = call.input.get("link") ?? .Null
-            if link.is_null() { link = call.input.clone() }
-            normalized = match control_link(link,op == .Link,now) {
-                .Ok(value) => value,
-                .Err(message) => return call_error(call,400,message),
-            }
-        }
-        apply_session_meta(config,call,settings,op,id,now,normalized)
-    }
-}
-
 priv fn apply_session_meta(config: Access, call: occaller.Call, settings: std.json.Value, op: ocsession.Op,
     id: str, now: u64, normalized: std.json.Value) -> http.Response
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {

@@ -1,7 +1,7 @@
 namespace ocfolders
 
 test "reject the entire batch on malformed rows" {
-    assert((try parse(r#"{"changes":[]}"#)).is_err())
+    assert((try parse(r#"{"changes":[]}"#)) is .Err(.Invalid("Invalid session folder changes")))
     assert((try parse(r#"{"changes":[{"type":"delete","scopeKey":"x","folderIds":["a"]},{"type":"rename","name":" ","folderId":"b","scopeKey":"x"}]}"#)).is_err())
     assert((try parse(r#"{"changes":[{"type":"assign","scopeKey":"x","folderId":"a","sessionIds":["s"],"from":{"s":42}}]}"#)).is_err())
     assert((try parse(r#"{"changes":[{"type":"create","scopeKey":"x","folder":{"id":"a","name":"A","createdAt":1}}]}"#)).is_err())
@@ -27,4 +27,50 @@ priv fn cycle() fails { Error } {
 
 test "break cycles, retain bound scopes and expire tombstones after thirty days" {
     assert((try cycle()).is_ok())
+}
+
+priv fn messages(dir: str) needs { std.sys.Fs } fails { ocfolders.Error, std.sys.IoError } {
+    assert((try parse(r#"{"changes":[{"type":"assign","scopeKey":"x","folderId":"a","sessionIds":[]}]}"#)) is .Err(.Invalid("Invalid session folder changes")))
+    assert((try merge(dir, "[]", 1)) is .Err(.Invalid("Body must be an object")))
+    assert((try merge(dir, "null", 1)) is .Err(.Invalid("Body must be an object")))
+    assert((try merge(dir, "{}", 1)) is .Err(.Invalid("Invalid session folders payload")))
+    let snap = r#"{"version":1,"foldersMap":{},"collapsedFolderIds":[],"updatedAt":0}"#
+    assert((try merge(dir, snap, 1)) is .Err(.Invalid("updatedAt must be a positive finite number")))
+    let file = "$dir/sessions-directories.json"
+    std.sys.write_text(file, "{")?
+    assert((try read(dir)) is .Err(.Corrupt("Stored session folders are malformed")))
+    let batch = parse(r#"{"changes":[{"type":"forget-sessions","sessionIds":["s"]}]}"#)?
+    assert((try apply(dir, batch, 1, [])) is .Err(.Corrupt("Stored session folders are malformed")))
+    let shape = r#"{"version":1,"foldersMap":null,"collapsedFolderIds":[],"updatedAt":1}"#
+    std.sys.write_text(file, shape)?
+    assert((try read(dir)) is .Err(.Corrupt("Stored session folders have an invalid shape")))
+    assert((try apply(dir, batch, 1, [])) is .Err(.Corrupt("Stored session folders are malformed")))
+    std.sys.write_text(file, snap)?
+    assert((try read(dir)) is .Err(.Corrupt("Stored session folders have an invalid shape")))
+    let valid = r#"{"version":1,"foldersMap":{"/r":[{"id":"f1","name":"One","sessionIds":[],"createdAt":1,"mergedFolderIds":["f2"]}]},"collapsedFolderIds":[],"updatedAt":10}"#
+    std.sys.write_text(file, valid)?
+    assert(resolve_target(dir, "/r", "/r", "f2") == "f1")
+    assert(resolve_target(dir, "/r", "/r", "f9") == "f9")
+    let big = "x".repeat(4194304)
+    let body = r#"{"version":1,"foldersMap":{"/r":[{"id":"f1","name":"BIG","sessionIds":[],"createdAt":1}]},"collapsedFolderIds":[],"updatedAt":2}"#.replace("BIG", big)
+    assert((try merge(dir, body, 1)) is .Err(.TooLarge("Payload too large")))
+    let imported = r#"{"changes":[{"type":"import","foldersMap":{"/r":[{"id":"big","name":"BIG","sessionIds":[],"createdAt":1}]}}]}"#.replace("BIG", big)
+    let huge = parse(imported)?
+    std.sys.write_text(file, r#"{"version":1,"foldersMap":{},"collapsedFolderIds":[],"updatedAt":1}"#)?
+    assert((try apply(dir, huge, 2, [])) is .Err(.TooLarge("Session folders too large")))
+}
+
+priv fn messages_case() needs { std.sys.Fs, std.sys.Env } fails { ocfolders.Error, std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocfolders")?
+    defer temp.close_quiet()
+    let dir = temp.join("data")?
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    messages(dir)?
+}
+
+test "report the original error messages and resolve merged folder targets" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try messages_case()
+        assert(result.is_some())
+    }
 }

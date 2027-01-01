@@ -45,6 +45,8 @@ pub struct Live {
     pub blocked: bool = false,
     pub now: u64 = 0,
     pub running: Vec<str> = [],
+    // The jobs, commands and sessions behind `running`.
+    pub running_ids: Set<str> = Set.new(),
     pub work_known: bool = false,
     pub at_cursor: bool = false,
     pub folded: bool = false,
@@ -369,7 +371,7 @@ pub fn Journal.tick(mut journal: Journal, live: Live) -> Option<Post> {
         let wait: Option<Measure> = if status == "waiting" { report_wait(live.report) } else { .None }
         if row.follow && row.standing is .Some(before) {
             let next = before.clone()
-            let send = transition(mut next,live,state,status,mut notice)
+            let send = !remind(mut next,live,state,status) && transition(mut next,live,state,status,mut notice)
             if send && status == "waiting" { wait = next.waiting.clone() }
             if next != before {
                 row.standing = .Some(move next)

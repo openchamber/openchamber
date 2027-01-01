@@ -111,7 +111,7 @@ priv fn automation_clock_restore(config: Access, pages: std.sync.Shared<std.sync
 
 priv fn clock_restore(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, zone: str)
     needs { std.sys.Clock, std.sys.Fs, std.os.Libc, AutomationLease } {
-    if config.server_id.is_empty() || !AutomationLease.current() || !work_clean(config.profile.path) { return }
+    if config.server_id.is_empty() || !AutomationLease.current() { return }
     let fd = std.os.open(config.profile.path,std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC,0) ?? return
     defer std.os.close_quiet(move fd)
     std.os.flock(fd,.ExclusiveNonBlocking) ?? return
@@ -233,7 +233,7 @@ priv fn clock_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         .None
     }
     let .Some(timer) = selected else { return }
-    if !AutomationLease.current() || !work_clean(config.profile.path) { return }
+    if !AutomationLease.current() { return }
     let approvals = result_raw(profile,"workflow-triggers.json") ?? return
     let file = AutomationFile { directory: config.root.clone(), name: timer.name.clone(),
         fingerprint: timer.fingerprint.clone(), catalog: .Null }

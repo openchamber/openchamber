@@ -220,7 +220,7 @@ priv fn automation_queue_pass(config: Access, pages: std.sync.Shared<std.sync.Mu
 // Moves the first waiting event. False means it stays where it is.
 priv fn held_step(config: Access, dir: std.os.DirFd, pages: std.sync.Shared<std.sync.Mutex<Pages>>, name: str) -> bool
     needs { AutomationLease, ClockScript, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, occapabilities.Idna } {
-    if !AutomationLease.current() || !writer_dir(config,dir) || !work_clean(config.profile.path) ||
+    if !AutomationLease.current() || !writer_dir(config,dir) ||
         pages.with_mutex({ mut p => p.admission.closed }) { return false }
     let approvals = result_raw(dir,"workflow-triggers.json") ?? return false
     let file = AutomationFile { directory: config.root.clone(), name: name.clone(), fingerprint: "", catalog: .Null }

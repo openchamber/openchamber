@@ -31,8 +31,10 @@ priv fn tree_ask(id: u32, config: Access, folder: str, body: std.json.Value, hom
     let .Some(bound) = repo_bind(scope.root) else { return legacy_git_error(id, write_dir_error(scope.root)) }
     scope.git_origin = .Some(bound.clone())
     let meta = http.RequestMeta { request_id: asked.request_id, conn_id: asked.conn_id, route_id: id }
-    let tree = tree_scope(scope, bound, scope.root, body, id)
-    if tree.is_none() {
+    // A branch rename and a dropped stash concern the repository, not one worktree.
+    let plain = id == 242 || id == 254
+    let tree: Option<TreeScope> = if plain { .None } else { tree_scope(scope, bound, scope.root, body, id) }
+    if !plain && tree.is_none() {
         if ocrepo.project_id(bound).is_none() { return problem(500, "Failed to derive OpenCode project ID") }
         return problem(403, "Worktree not authorized")
     }

@@ -26,6 +26,8 @@ pub fn Stored.load(value: std.json.Value, legacy_enabled: Mode) -> Stored {
     Stored { modes, revision, dirty }
 }
 
+pub fn Stored.is_empty(s: Stored) -> bool { s.modes.is_empty() }
+
 pub fn Stored.mode(s: Stored, id: str) -> Option<Mode> { s.modes.lookup(id) }
 
 pub fn Stored.forget(mut s: Stored, id: str) {

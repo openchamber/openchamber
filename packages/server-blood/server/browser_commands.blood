@@ -158,13 +158,15 @@ priv fn queue_window_event(mut p: Pages, event: str, account_only: bool) -> bool
     !recipients.is_empty()
 }
 
-priv fn project_context_changed(pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: str = "") {
+priv fn project_context_changed(pages: std.sync.Shared<std.sync.Mutex<Pages>>, root: str, project: str = "") {
     pages.with_mutex { mut p =>
         if !p.browser_commands.beats.is_empty() {
             p.browser_commands.context_revision += 1
             p.browser_commands.context_projects.push(project.clone())
             p.browser_commands.context_pending = true
         }
+        let id = if project.is_empty() { ocknowledge.project_id(root) } else { project.clone() }
+        p.socket_events.push("{\"type\":\"openchamber:project-context-changed\",\"properties\":{\"projectId\":${std.json.encode(id)}}}")
     }
 }
 
@@ -247,7 +249,7 @@ priv fn control_tick(mut p: Pages, notices: Vec<str>, scheduled: Vec<ScheduleNot
 
 priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Outcome needs { http.SseHub, std.sys.Random, std.sys.Clock } {
-    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
+    let id = (std.Uuid.v4() ?? return .Abort).text()
     let args = parameters(req) ?? return .Reply(problem(400,"Invalid query"))
     let capable = false
     let fields = request_headers(req) ?? return .Abort

@@ -1,0 +1,136 @@
+namespace ocknowledge
+
+// The words of packages/web/server/lib/session-knowledge/runtime.ts at ee5b826bb2.
+priv const TELL_SESSION_LINK: str = "For control actions use tools.openchamber inside execute; if execute is unavailable call openchamber directly. Immediately session.link each issue, PR or MR assigned for work, investigation or review, opened or resolved here. Skip passing mentions."
+priv const TELL_WAITING: str = "Code Mode: refusals throw. Use wait.start only for pending work that will not wake you itself. A background subagent or a wake already arranged at handoff needs no timer. wait.start {args:{when}} wakes once on one condition or the first of a list. wait.list shows examples. For custom conditions use {source:\"script\",args:{code,minutes,hours}}. End your turn when ready. No polling or recurring model calls. A recurring check for a duty the user gave you: schedule.create with a check command, which wakes you only on a finding."
+priv const TELL_DISPATCH: str = "Small tasks: subagent tool. session.create: prompt alone for a user chat, outcome and authority to delegate. An optional prompt adds context. Find existing sessions by title via session.list. Use returnResult:true with session.send to someone else’s session or session.fork for a reply. Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, minutes; watch.read for detail). Many similar tasks or a standing group sharing resources: weigh squad.create within the approved models, verify squad.result evidence."
+priv const TELL_WAKE_REPLY: str = "After a background or session wake, say in your final reply what changed since your last one and repeat outstanding questions, decisions and user steps. Do not recap earlier findings."
+priv const TELL_WORK_NAME: str = "Call work.name once the task is clear: up to 4 words naming the task, never a step, in the language of the user's latest message. A branch name stays in English. Rename only for a different task. Keep user names."
+priv const TELL_WORKFLOW: str = "When a task has many similar independent pieces (a review per file, an audit across modules, a migration of many files) or needs cross-checks at scale, explicitly offer a workflow (openchamber_workflow runs many background agents). Do this even when only planning. Skip single features and short loops. Before proposing, look up models.list via tools.openchamber inside execute (await tools.openchamber({action:\"models.list\"})) or call openchamber directly if execute is unavailable. For each phase, propose a specific model from an available provider based on the capabilities needed and remaining quota when known. Unspecified agents inherit your model. For planning only, give the workflow proposal in your reply without asking for approval yet. Run on request after chat approval of plan and models even with auto-approval; never start one unasked."
+priv const TELL_MACHINES: str = "machines.list: names, reach, versions and project folders. Run here unless the user requested a specific machine. For that machine use target {kind:\"node\",node:\"id or name\"} (session.create, models.search). Use project-relative prompts. Missing project: project menu → Use on a machine…."
+priv const TELL_WORKFLOW_MACHINES: str = "For a machine the user requested, use workflow agent target {kind:\"node\",node:\"name\"}; omit with forkFrom. Remote uses host default model, needs project there and relative paths."
+priv const TELL_ACTIONS: str = "Start this app via saved actions.list then actions.run (tools.openchamber_actions in execute or direct if unavailable). Avoid duplicate shell runs."
+priv const TELL_MEMORY_RULES: str = "openchamber_memory persists across sessions. Save to it in the moment without asking: user corrections, preferences and confirmed non-obvious solutions. Record project decisions with reasons, rules, recipes and hard-won findings in matching AGENTS.md, skills or module docs; use memory only if none exist or for private facts. Skip duplicates of code, docs or commits, unresolved decisions and unfinished work (use todos/plans). Mention saves and doc updates after your last tool call in the final reply.\n\nMemory titles only, newest first. Before acting read every relevant entry via openchamber_memory for conditions and reasons, once per conversation and again after summarization. Verify files, flags and commands."
+priv const TELL_LEAD_MEMORY_RULES: str = "openchamber_memory persists across sessions. Keep user corrections to how you lead or report, constraints and approvals in your brief file. Save to memory without asking only what clearly holds outside this session: facts about the user, their general preferences and confirmed non-obvious solutions. Record project decisions with reasons, rules, recipes and hard-won findings in matching AGENTS.md, skills or module docs; use memory only if none exist or for private facts. Skip duplicates of code, docs or commits, unresolved decisions and unfinished work (use todos/plans). Mention saves and doc updates after your last tool call in the final reply.\n\nMemory titles only, newest first. Before acting read every relevant entry via openchamber_memory for conditions and reasons, once per conversation and again after summarization. Verify files, flags and commands."
+priv const TELL_PLACEHOLDER: str = "Its name `@@` is a placeholder OpenChamber generated, not one the user chose, and it is not pushed yet. Name the task with work.name, passing branch too: work.name renames the branch to it. Follow the naming the repository's other branches use (`git branch -a`); with none, `<type>/<short-kebab-case>` with the conventional commit types, such as `fix/login-timeout`. No tool or app prefix. A placeholder made for an issue (`issue-180-merry-salamander`) keeps the issue number: work.name puts `180-` in front of your name's last segment (`fix/180-login-timeout`) unless your name already has it."
+
+pub struct Memory {
+    pub enabled: bool = false
+    pub complete: bool = false
+    pub global: Vec<str> = []
+    pub project: Vec<str> = []
+}
+
+pub struct Checkout {
+    pub directory: str
+    pub branch: str
+    pub placeholder: bool = false
+}
+
+// What the tools and the place of a chat let its agent do.
+pub struct Standing {
+    pub linking: bool = false
+    pub naming: bool = false
+    pub rendering: bool = false
+    pub secrets: bool = false
+    pub workflows: bool = false
+    pub actions: bool = false
+    pub machines: bool = false
+    pub lead: bool = false
+    pub memory: Memory = Memory {}
+    pub checkout: Option<Checkout> = .None
+}
+
+priv fn memory_block(memory: Memory) -> str {
+    if memory.global.is_empty() && memory.project.is_empty() {
+        return if memory.enabled && memory.complete { "Nothing is stored yet." } else { "" }
+    }
+    let scopes: Vec<(str, Vec<str>)> = []
+    if !memory.global.is_empty() { scopes.push(("### About the user", memory.global.clone())) }
+    if !memory.project.is_empty() { scopes.push(("### About this project", memory.project.clone())) }
+    let budget: u64 = PINNED_LIMIT - 120
+    for (heading, _) in scopes { budget -= heading.len() + 4 }
+    let omitted: u64 = 0
+    let sections: Vec<str> = []
+    for (heading, titles) in scopes {
+        let kept: Vec<str> = []
+        for title in titles {
+            let line = "- $title"
+            let size = utf16_len(line) + 1
+            if size > budget {
+                budget = 0
+                omitted += 1
+                continue
+            }
+            kept.push(line)
+            budget -= size
+        }
+        if !kept.is_empty() { sections.push("$heading\n\n${std.text.join(kept, "\n")}") }
+    }
+    if omitted > 0 { sections.push("$omitted older titles did not fit here; memory.list gives every title.") }
+    std.text.join(sections, "\n\n")
+}
+
+priv fn utf16_len(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { n += if c > 0xffff { 2 } else { 1 } }
+    n
+}
+
+priv fn checkout_text(checkout: Checkout) -> str {
+    if checkout.branch.is_empty() { return "This session works in `${checkout.directory}`, with no branch checked out." }
+    let place = "This session works in `${checkout.directory}`, on branch `${checkout.branch}`."
+    if checkout.placeholder { "$place ${TELL_PLACEHOLDER.replace("@@", checkout.branch)}" } else { place }
+}
+
+pub fn standing_entries(s: Standing) -> Vec<Entry> {
+    let lead = s.linking && s.lead
+    let rules: Vec<str> = []
+    if s.memory.enabled { rules.push(if lead { TELL_LEAD_MEMORY_RULES.clone() } else { TELL_MEMORY_RULES.clone() }) }
+    let guidance: Vec<str> = []
+    if s.linking {
+        guidance = [TELL_SESSION_LINK.clone(), TELL_WAITING.clone()]
+        if !lead {
+            guidance.push(TELL_DISPATCH.clone())
+            guidance.push(TELL_WAKE_REPLY.clone())
+        }
+    }
+    let machines: Vec<str> = []
+    if s.machines && s.linking { machines.push(TELL_MACHINES.clone()) }
+    if s.machines && s.workflows { machines.push(TELL_WORKFLOW_MACHINES.clone()) }
+    let out: Vec<Entry> = [
+        Entry { key: "openchamber.memory-rules", value: std.text.join(rules, "\n\n") },
+        Entry { key: "openchamber.memory", value: pinned_limit(memory_block(s.memory)) },
+        Entry { key: "openchamber.guidance", value: std.text.join(guidance, "\n\n") },
+        Entry { key: "openchamber.naming", value: if s.linking && s.naming { TELL_WORK_NAME.clone() } else { "" } },
+    ]
+    for entry in render_entries(s.rendering, lead, s.secrets, s.workflows) {
+        if entry.key == "openchamber.cards" {
+            out.push(Entry { key: "openchamber.workflow", value: if s.workflows && !lead { TELL_WORKFLOW.clone() } else { "" } })
+        }
+        out.push(entry.clone())
+    }
+    out.push(Entry { key: "openchamber.actions", value: if s.actions { TELL_ACTIONS.clone() } else { "" } })
+    out.push(Entry { key: "openchamber.machines", value: std.text.join(machines, "\n\n") })
+    if !s.linking { out.push(Entry { key: "openchamber.checkout", value: "" }) }
+    else if s.checkout is .Some(place) { out.push(Entry { key: "openchamber.checkout", value: checkout_text(place) }) }
+    out
+}
+
+/// The entries that depend on tools. A chat whose tools are unknown keeps them.
+pub fn tool_entry(key: str) -> bool {
+    key != "openchamber.pinned" && key != "openchamber.response-style" && key != "openchamber.extensions" &&
+        key != "openchamber.authority" && key != "openchamber.team-rules"
+}
+
+/// What a worker of a pool still reads besides its own guidance.
+pub fn worker_keeps(key: str) -> bool {
+    !tool_entry(key) || key == "openchamber.checkout" || key == "openchamber.memory" || key == "openchamber.memory-rules" || key == "openchamber.actions"
+}
+
+/// Writes for the entries that differ from what the chat holds.
+pub fn entry_writes(entries: Vec<Entry>, held: Vec<Entry>) -> Vec<Write> {
+    let changes: Vec<Write> = []
+    for entry in entries { entry_change(mut changes, entry.key[12..entry.key.len()], .Some(entry.value.clone()), held) }
+    changes
+}

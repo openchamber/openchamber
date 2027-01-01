@@ -99,7 +99,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
     let metadata: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let file_owner: std.sync.Mutex<FileWrites> = file_writes(config)
     let session_work: std.sync.Mutex<SessionWorkOwner> = std.sync.Mutex.new(SessionWorkOwner {})
-    let permissions: std.sync.Mutex<ocpermissions.Runtime> = std.sync.Mutex.new(ocpermissions.Runtime.new())
     let themes: std.sync.Mutex<octhemes.Store> = theme_store(config)
     let rate: std.sync.Mutex<Rate> = std.sync.Mutex.new(Rate {})
     let tunnels: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
@@ -121,7 +120,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             return forward(req, meta, config, pages, home)
         }
         if meta.route_id == 32 && !request_folder(req).starts_with("/nodes/") {
-            compact_mark(req, meta, pages)
+            compact_mark(req, meta, config, pages)
             let outcome = forward(req, meta, config, pages, home)
             if outcome is .Pipe { .. } { return move outcome }
             if outcome is .Abort {
@@ -200,6 +199,10 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             if !auto { return forward(req, meta, config, pages, home) }
         }
         if meta.route_id == 31 {
+            if web_json_typed(req.header("content-type") ?? "") && !req.body_bytes().is_empty() {
+                let value = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(web_broken(400))
+                if !value.is_object() && !value.is_array() { return .Reply(web_broken(400)) }
+            }
             let id = req.param(0) ?? ""
             let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
             let header = if directory_present(req) { req.header("x-opencode-directory") ?? "" } else { "" }
@@ -302,7 +305,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if background_route(meta.route_id) { return .Reply(problem(404, "Not found")) }
         if meta.route_id >= 290 && meta.route_id <= 294 {
             if meta.route_id == 293 && answer_unsafe(req, meta, config, pages) is .Some(reply) { return .Reply(reply) }
-            if meta.route_id >= 292 && config.writer_pin.path != "wait.lock" {
+            if meta.route_id > 292 && config.writer_pin.path != "wait.lock" {
                 return .Reply(problem(403, "Profile ownership required"))
             }
             provide { ClosedAnswerSink } {
@@ -336,13 +339,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
         }
         if meta.route_id == 289 { return .Reply(watch_http(req, config, meta, pages)) }
-        if (meta.route_id >= 300 && meta.route_id <= 308) ||
-            (meta.route_id == 61 && metadata_person(req, config)) {
-            return metadata.with { mut _guard =>
-                session_work.with { mut owner =>
-                    http.Outcome.Reply(session_work_request(req, meta, config, pages, mut owner))
-                }
-            }
+        if meta.route_id == 61 || (meta.route_id >= 300 && meta.route_id <= 308) {
+            provide { LiveTrees(config, home, scm_env.clone(), meta, pages, repo) } { return .Reply(marks_request(req, meta, config, pages)) }
         }
         if sb_route(meta.route_id) && !config.scm_fixture {
             return network.with { mut owner =>
@@ -545,7 +543,12 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if file_open_route(meta.route_id) { return file_open_request(req, meta, config, pages, opener) }
         if classification_route(meta.route_id) { return .Reply(classification_request(req, meta, config, pages, writes)) }
         if meta.route_id == 881 || meta.route_id == 882 { return .Reply(model_route(req,meta,config,pages,reader)) }
-        if call_route(meta.route_id) { return .Reply(control_request(req, meta, config, pages, reader, writes, queue, metadata, session_work, quota, home, repo)) }
+        if agent_callback(meta.route_id) {
+            provide { NoGuestWait, std.sys.Env.Fixed(scm_env.clone()), LiveTrees(config, home, scm_env.clone(), meta, pages, repo) } { return .Reply(agent_callback_request(req, meta, config, pages, writes, queue, quota)) }
+        }
+        if call_route(meta.route_id) {
+            provide { LiveTrees(config, home, scm_env.clone(), meta, pages, repo) } { return .Reply(control_request(req, meta, config, pages, reader, writes, queue, metadata, session_work, quota, home, repo)) }
+        }
         if settings_view_route(meta.route_id) { return .Reply(settings_view_request(req, meta, config, pages)) }
         // The npm registry may take seconds to answer.
         if meta.route_id == 1631 { return .Reply(plugin_config_request(req, meta, config, pages)) }
@@ -593,9 +596,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if permission_route(meta.route_id) {
             // Web keeps these routes of older clients off inside a space.
             if space_here(config) { return .Reply(problem(404, "Not found")) }
-            return metadata.with { mut _guard =>
-                permissions.with { mut runtime => http.Outcome.Reply(permission_request(req, config, reader, mut runtime, links)) }
-            }
+            return .Reply(permission_request(req, config, pages, links))
         }
         if index_route(meta.route_id) {
             if !valid_profile(config) { return .Reply(problem(503, "Temporary profile unavailable")) }

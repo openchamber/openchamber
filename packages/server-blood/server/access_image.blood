@@ -487,7 +487,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if !config.move_session.is_empty() && req.method() != http.Method.Get && !call_route(req.route_id) {
         return .Reply(problem(403, "Exclusive move launcher"))
     }
-    if req.route_id == 201 { return .Proceed }
+    if req.route_id == 201 || agent_callback(req.route_id) { return .Proceed }
     if passkey_route(req.route_id) || req.route_id == 50 || req.route_id == 209 { return passkey_admit(req, fields, config, session) }
     if account_policy_reply(req,fields,session,path,config) is .Some(answer) { return .Reply(answer) }
     if static_route(req.route_id) {
@@ -897,20 +897,11 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if !valid && hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
         return .Proceed
     }
-    if browser_work_route(req.route_id) && browser_work(config) {
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(400, "Ambiguous credentials"))
-        }
-        if !valid { return .Reply(problem(401, "Authentication required")) }
-        if fields.get("authorization").is_some() && !device { return .Reply(problem(403, "Browser session required")) }
-        return .Proceed
-    }
-    if req.route_id == 287 || (req.route_id >= 300 && req.route_id <= 308) {
-        let disabled = if req.route_id == 287 { config.fork_root.path.is_empty() } else { config.session_work_root.path.is_empty() }
-        if disabled { return .Reply(problem(404, "Not found")) }
+    if req.route_id == 287 {
+        if config.fork_root.path.is_empty() { return .Reply(problem(404, "Not found")) }
         if !authorized(fields, config.token) { return .Reply(problem(401, "Unauthorized")) }
         if fields.get("cookie").is_some() || fields.get("x-opencode-directory").is_none() {
             return .Reply(problem(403, "Owner and directory required"))
@@ -943,9 +934,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        // The managed launcher does not yet issue a callback token or a
-        // trusted live session/message/call/tool binding.
-        if req.route_id == 181 { return .Reply(problem(401, "Unauthorized")) }
         if !valid && carried_hub(req, fields, config).is_none() { return .Reply(problem(401, "Authentication required")) }
         if repo_route(req.route_id) || agent_route(req.route_id) {
             if !valid { return .Reply(problem(403, "Owner access required")) }
@@ -955,7 +943,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             if !valid && req.route_id >= 193 { return .Reply(problem(403, "Owner access required")) }
             return .Proceed
         }
-        if req.route_id == 183 && valid { return .Reply(problem(403, "Paired hub required")) }
+        if req.route_id == 183 && valid { return .Reply(problem(403, "This route accepts paired hub agent actions only.")) }
         if mcp_route(req.route_id) {
             if !valid && req.route_id >= 188 { return .Reply(problem(403, "Owner access required")) }
             return .Proceed
@@ -1002,7 +990,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         connection_route(req.route_id) || (req.route_id >= 27 && req.route_id <= 35)
     let pairing = req.route_id == 167 || (req.route_id >= 42 && req.route_id <= 46 && (!config.server_id.is_empty() || req.route_id == 43) && !config.token.is_empty())
     if !proxy_request && !pairing && !(req.route_id >= 1520 && req.route_id <= 1526) && !(req.route_id >= 174 && req.route_id <= 180) && !(req.route_id >= 49 && req.route_id <= 59) && !trust_route(req.route_id) && !git_route(req.route_id) && !(req.route_id >= 5 && req.route_id <= 9) && !(req.route_id >= 11 && req.route_id <= 18) && !(req.route_id >= 840 && req.route_id <= 842) &&
-        !index_route(req.route_id) && req.route_id != 100 && !permission_route(req.route_id) && !(req.route_id >= 110 && req.route_id <= 117) && req.route_id != 130 && !(req.route_id >= 140 && req.route_id <= 142) && req.route_id != 148 && req.route_id != 809 && !composer_route(req.route_id) && !skill_route(req.route_id) && !file_route(req.route_id) && !file_open_route(req.route_id) {
+        !index_route(req.route_id) && req.route_id != 100 && !permission_route(req.route_id) && !(req.route_id >= 110 && req.route_id <= 117) && !(req.route_id >= 300 && req.route_id <= 308) && req.route_id != 130 && !(req.route_id >= 140 && req.route_id <= 142) && req.route_id != 148 && req.route_id != 809 && !composer_route(req.route_id) && !skill_route(req.route_id) && !file_route(req.route_id) && !file_open_route(req.route_id) {
         if !path.starts_with("/api/") { return .Reply(express_missing(http.method_name(req.method()), path)) }
         return .Reply(problem(404, "Not found"))
     }
@@ -1034,7 +1022,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
             config.checkout_pin.is_none() && ((directory_present(req) && request_folder(req) == config.root) ||
                 (node_session_lookup(req) && !directory_present(req) && req.query().len == 0)) &&
             config.managed && config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
-        if !signin && !scoped_read && !paired_create(req,config) {
+        if !signin && !scoped_read && !paired_create(req,config) && !chat_group(req.route_id) {
             return .Reply(problem(403, "Owner access required"))
         }
     } else if !valid {

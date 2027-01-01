@@ -39,7 +39,7 @@ pub fn SseWriter.from_response(mut tx: std.bytes.Bytes, move response: ResponseW
     http.push_header_lines(
         mut tx,
         response,
-        "Content-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n",
+        "Content-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache, no-transform\r\nX-Accel-Buffering: no\r\nConnection: close\r\n",
     )
     http.finish_headers(mut tx, move response)
     http.SseWriter { enabled: true }

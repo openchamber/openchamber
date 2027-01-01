@@ -106,7 +106,7 @@ priv fn cards_handle(mut c: Cards, config: Access, meta: http.RequestMeta, req: 
     let id = field_text(body,"connectionId").trim()
     if !answer_unique(body) { return .Reply(problem(400,"Invalid JSON")) }
     if !cards_authorize(mut c,config,now) { return .Reply(problem(503,"Cache unavailable")) }
-    let open = id.len() == 32 && http.SseHub.subscriber_count(id) > 0 &&
+    let open = id.len() == 36 && http.SseHub.subscriber_count(id) > 0 &&
         pages.with_mutex({ mut p => cards_owned(p,meta,id,std.sys.Clock.now()) })
     // Unknown presence is a successful no-op, including for another session.
     if meta.route_id == 872 && !id.is_empty() && !open && (body.get("visible") ?? .Null) is .Bool(_) {
