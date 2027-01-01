@@ -236,7 +236,7 @@ priv fn voice_quota(read: (str) -> str) -> u64 {
 }
 
 priv fn voice_limit(root: str, path: str, unified: bool, read: (str) -> str) -> Option<u64> {
-    let dir = std.path.normalize("$root/.$path")
+    let dir = ocdirlock.clean("$root/.$path")
     let limit: u64 = 8
     let seen = false
     loop {

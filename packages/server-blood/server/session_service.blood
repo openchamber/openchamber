@@ -131,7 +131,7 @@ priv fn service_folder(config: Access, given: str) -> str needs { std.sys.Fs, st
     let path = given.clone()
     if path == "~" { path = config.options.home.clone() }
     else if path.starts_with("~/") { path = "${config.options.home}/${path[2..path.len()]}" }
-    path = std.path.normalize(path)
+    path = ocdirlock.clean(path)
     let info = std.sys.Fs.stat(path) catch {
         std.sys.IoError { kind, .. } => {
             let message = if kind is .NotFound { "Directory not found" } else if kind is .Denied { "Access to directory denied" } else { "Failed to validate directory" }

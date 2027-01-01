@@ -405,7 +405,10 @@ int ocindex_start(operation *op, const char *root, const char *args, uint64_t le
     if (!win_child_system(system, sizeof system)) return 0;
     snprintf(path, sizeof path, "PATH=%s\\System32;%s", system, system);
     env[1] = path;
-    snprintf(profile, sizeof profile, "USERPROFILE=%s", op->home + 5);
+    // HOME may be another folder that the person chose for Git alone.
+    memcpy(profile, "USERPROFILE=", 13);
+    if (!win_child_env(L"USERPROFILE", profile + 12, sizeof profile - 12))
+        snprintf(profile, sizeof profile, "USERPROFILE=%s", op->home + 5);
     // Hooks may leave files behind, so they get the user's ordinary folder.
     int parent = (int)(strrchr(op->folder, '/') - op->folder);
     snprintf(temp[0], sizeof temp[0], "TEMP=%.*s", parent, op->folder);

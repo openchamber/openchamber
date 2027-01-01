@@ -83,6 +83,29 @@ pub fn joined(base: str, path: str) -> str {
     std.path.normalize(if path.starts_with("/") { path.clone() } else { "$base/$path" })
 }
 
+// std.path.normalize for the path of a file or folder. It alone would read
+// //server/share as /server/share. Anything else gets the same answer.
+pub fn clean(path: str) -> str { if std.os.target() is .Windows { windows_clean(path) } else { std.path.normalize(path) } }
+
+priv fn windows_clean(path: str) -> str {
+    let at = share(path)
+    if at == 0 { return std.path.normalize(path) }
+    let rest = if at == path.len() { "" } else { std.path.normalize(path[at..path.len()].clone()) }
+    "${path[0..at]}${if rest == "/" { "" } else { rest }}"
+}
+
+// The server a path would open over the network, in lower case. "" for a path of
+// this computer and of its Linux subsystem, "?" or "." for a device path.
+pub fn network_server(path: str) -> str {
+    let text = path.replace("\\", "/")
+    if text.len() < 5 || !text.starts_with("//") || text.byte(2) == '/' { return "" }
+    let rest = text[2..text.len()].clone()
+    let at = rest.find("/") ?? return ""
+    if at + 1 >= rest.len() || rest.byte(at + 1) == '/' { return "" }
+    let name = std.text.lower(rest[0..at])
+    if name == "wsl$$" || name == "wsl.localhost" { "" } else { name }
+}
+
 // Normalized text of one path. Windows gives "" for anything but a drive or share
 // path with forward slashes. std.path.normalize would turn C:/ into C:.
 pub fn normalized(path: str) -> str {

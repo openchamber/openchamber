@@ -88,7 +88,7 @@ priv fn environment_projects(config: Access, folders: Vec<str>) -> Vec<str> need
     let list: Vec<str> = [folders[0].clone()]
     let rows = limit_settings(config).get("projects") ?? return list
     for i in 0..rows.len() {
-        let path = std.path.normalize(field_text(rows.at(i) ?? continue, "path"))
+        let path = ocdirlock.clean(field_text(rows.at(i) ?? continue, "path"))
         if !list.contains(path) && (folders.find_index { root => environment_inside(path, root) }).is_some() { list.push(path) }
     }
     list
@@ -119,11 +119,11 @@ priv fn environment_primary(checkout: str) -> Option<str> needs { std.sys.Fs } {
     }
     if git.is_empty() { return .None }
     if !ocdirlock.rooted(git) { git = "$checkout/$git" }
-    git = std.path.normalize(git)
+    git = ocdirlock.clean(git)
     let back = environment_line("$git/gitdir").trim()
     if back.is_empty() { return .None }
     if !ocdirlock.rooted(back) { back = "$git/$back" }
-    let linked = ocdirlock.wire(ocdirlock.resolve(std.path.normalize(back)) ?? return .None)
+    let linked = ocdirlock.wire(ocdirlock.resolve(ocdirlock.clean(back)) ?? return .None)
     let real = ocdirlock.wire(ocdirlock.resolve(checkout) ?? return .None)
     if linked != "$real/.git" || !(std.sys.Fs.exists(linked) ?? false) { return .None }
     let at = git.find("/.git/worktrees/") ?? return .None

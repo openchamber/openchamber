@@ -38,6 +38,12 @@ test "Windows joins stay on one drive spelling" {
     for path in ["repo", "/repo", "C:\\repo"] { assert windows_joined(path, "x").is_empty() }
 }
 
+test "cleaning keeps both slashes of a share" {
+    assert windows_clean("//srv/share/a/../b/") == "//srv/share/b"
+    assert windows_clean("//srv/share/") == "//srv/share"
+    assert windows_clean("C:/a/../b") == "C:/b" && windows_clean("/a//b") == "/a/b" && windows_clean("a/./b") == "a/b"
+}
+
 test "POSIX paths keep their rules" {
     if (std.os.target() is .Windows) { return }
     {

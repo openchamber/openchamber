@@ -144,7 +144,7 @@ priv fn project_shape(update: std.json.Value) -> bool {
             let path = text(row, "path")
             let id = text(row, "id")
             if !unique_fields(row) || !ocdirlock.rooted(path) || path.contains("\u{0}") || path.contains("\\") ||
-                trim(path) != path || std.path.normalize(path) != path || id.len() > 4096 ||
+                trim(path) != path || ocdirlock.clean(path) != path || id.len() > 4096 ||
                 project_id(path) != id || !seen.insert(id.clone()) { return false }
         }
     }
@@ -350,10 +350,10 @@ priv fn tunnel_path(raw: str, options: Options) -> str {
     let s = trim(raw)
     if s == "~" { return options.home.clone() }
     if s.starts_with("~/") || s.starts_with("~\\") {
-        return std.path.normalize(std.path.join(options.home, s[2..s.len()].clone()))
+        return ocdirlock.clean(std.path.join(options.home, s[2..s.len()].clone()))
     }
-    if ocdirlock.rooted(s) || options.cwd.is_empty() { return std.path.normalize(s) }
-    std.path.normalize(std.path.join(options.cwd, s))
+    if ocdirlock.rooted(s) || options.cwd.is_empty() { return ocdirlock.clean(s) }
+    ocdirlock.clean(std.path.join(options.cwd, s))
 }
 
 /// Branches in web that throw after validation, so the route answers 500 and

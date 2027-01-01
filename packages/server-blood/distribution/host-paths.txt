@@ -153,6 +153,19 @@
 1 linux server/worktree_modules.blood
 2 linux server/worktree_setup.blood
 1 linux server/worktree_trust.blood
+1 normalize domains/ocnodes/resources.blood
+5 normalize domains/ocplugins/spec.blood
+1 normalize domains/octerminal/reader.blood
+1 normalize domains/octhemes/catalog.blood
+2 normalize domains/octrust/files.blood
+1 normalize domains/octrust/plugins.blood
+2 normalize domains/octrust/windows.blood
+1 normalize domains/ocusage/history.blood
+1 normalize server/path_rules.blood
+1 normalize server/preview_probe.blood
+8 normalize server/space_archive.blood
+3 normalize server/space_records.blood
+3 normalize server/speech_tree.blood
 3 resolve domains/http/server/static.blood
 1 resolve domains/occonfig/agents.blood
 3 resolve domains/occonfig/files.blood
@@ -166,5 +179,7 @@
 1 resolve domains/ocmemory/store.blood
 1 resolve domains/ocrepo/repo.blood
 1 resolve domains/ocworktrees/lifecycle/bootstrap.blood
+1 resolve server/foreign_server.blood
 1 resolve server/owned_server.blood
 1 resolve server/reports.blood
+1 resolve server/session_recovery.blood

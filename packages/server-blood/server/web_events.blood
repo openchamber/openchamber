@@ -202,7 +202,7 @@ priv fn tree_common(folder: str) -> Option<str> needs { std.sys.Fs } {
             let link = std.sys.Fs.read_text(std.path.join(admin,"commondir")) ?? return .Some(ocdirlock.wire(ocdirlock.resolve(admin) ?? return .None))
             let common = link.trim()
             if !ocdirlock.rooted(common) { common = std.path.join(admin,common) }
-            return .Some(ocdirlock.wire(ocdirlock.resolve(std.path.normalize(common)) ?? return .None))
+            return .Some(ocdirlock.wire(ocdirlock.resolve(ocdirlock.clean(common)) ?? return .None))
         }
         let up = std.path.parent(place) ?? return .None
         if up == place || up.is_empty() { return .None }

@@ -13,12 +13,13 @@ cd "$(dirname "$0")/.."
 list=distribution/host-paths.txt
 name='(path|dir|directory|folder|root|file|home|target|place|worktree|cwd|full|real|base|dest|destination|profile|common|link|raw|asked)'
 found() { # kind, pattern, lines that are fine
-  { grep -rnE --include='*.blood' "$2" server domains || true; } | grep -vE "_tests\.blood:|^domains/ocdirlock/|^[^:]*:[0-9]*: *//|std\.os\.target\(\)${3:+|$3}" |
-    sed "s/^/$1 /" || true
+  { grep -rnE --include='*.blood' "$2" server domains || [[ $? == 1 ]]; } | grep -vE "_tests\.blood:|^domains/ocdirlock/|^[^:]*:[0-9]*: *//|std\.os\.target\(\)${3:+|$3}" |
+    sed "s/^/$1 /" || [[ $? == 1 ]]
 }
 all() {
   found absolute "\b$name\.starts_with\(\"/\"\)" 'ocdirlock\.rooted'
-  found resolve 'Fs\.resolve\(' 'ocdirlock\.(wire|admitted)\(|/proc/self/exe'
+  found resolve 'Fs\.resolve\(' '/proc/self/exe'
+  found normalize 'std\.path\.normalize\('
   found home 'Env\.var\("HOME"\)'
   found linux '"[^"]*(/proc/|/dev/(fd|shm|stdin|null)|/usr/bin/|/bin/(sh|bash)|/etc/)'
 }
@@ -38,6 +39,7 @@ done < <(counts <<<"$now")
 These lines work on Linux only. Instead use
   absolute  ocdirlock.rooted(path), or ocdirlock.joined(base, path)
   resolve   ocdirlock.resolve(path), or resolved_path(path) in server
+  normalize ocdirlock.clean(path) for a file or folder, also on a network share
   home      host_home(), and git_home() for Git
   linux     host_ready(command) for Git and other programs, ocdirlock.program() for this
             program, or a branch on std.os.target() in the same line

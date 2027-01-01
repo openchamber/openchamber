@@ -210,7 +210,7 @@ priv fn local_cleanup_delay(settings:std.json.Value,repository:str,data:std.json
     let .List(projects) = queue_value(settings,"projects") else { return 0 }
     let owned = false
     for i in 0..projects.len() {
-        let path = std.path.normalize(field_text(projects[i],"path"))
+        let path = ocdirlock.clean(field_text(projects[i],"path"))
         if inside(path,tree) { return 0 }
         if !owned && local_cleanup_project(path,primary) { owned = true }
     }
