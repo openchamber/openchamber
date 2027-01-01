@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {delimiter, join, resolve} from 'node:path';
@@ -47,7 +47,7 @@ try {
   writeFileSync(`${home}/.gitconfig`, '[user]\n\tname = Test\n\temail = test@example.invalid\n[core]\n\tautocrlf = false\n');
   peer.listen(0, '127.0.0.1');
   await once(peer, 'listening');
-  const made = ['plain', 'Test Київ'].map((name, index) => {
+  const made = ['plain', 'Test Київ', 'shared'].map((name, index) => {
     const at = `${root}/${name}`, remote = `r${index}`;
     git(root, 'init', '-q', '-b', 'main', at);
     writeFileSync(`${at}/файл один.txt`, 'one\n');
@@ -57,6 +57,11 @@ try {
     git(served, 'clone', '-q', '--bare', at, `${remote}.git`);
     git(`${served}/${remote}.git`, 'config', 'http.receivepack', 'true');
     git(at, 'remote', 'add', 'origin', `http://127.0.0.1:${peer.address().port}/${remote}.git`);
+    // Folders made under C:\\ let every account of the computer write.
+    if (name === 'shared') {
+      if (native) execFileSync('icacls', [at, '/grant', '*S-1-5-11:(OI)(CI)M', '/T', '/Q']);
+      else for (const path of ['', '/.git', '/.git/config', '/.git/HEAD']) chmodSync(at + path, 0o777);
+    }
     return {at, bare: `${served}/${remote}.git`, remote: `http://127.0.0.1:${peer.address().port}/${remote}.git`};
   });
   const secret = randomBytes(32).toString('hex');
@@ -65,12 +70,12 @@ try {
   child = spawn(...command, {cwd: root, stdio: ['ignore', 'ignore', 'pipe'], env: {
     ...process.env, ...(native ? {PATH: `${folder}${delimiter}${process.env.PATH}`} : {WINEPATH: folder}),
     USERPROFILE: win(home).replaceAll('/', '\\'), TEMP: win(home + '/Temp'), TMP: win(home + '/Temp'),
-    LOCALAPPDATA: win(home + '/Local'), APPDATA: win(home + '/Roaming'), OPENCHAMBER_LOCAL_DIRECTORY: win(root),
-    OPENCHAMBER_DATA_DIR: win(home + '/.config/openchamber'), OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_TOKEN: secret,
+    LOCALAPPDATA: win(home + '/Local'), APPDATA: win(home + '/Roaming'),
+    OPENCHAMBER_DATA_DIR: win(home + '/.config/openchamber'), OPENCHAMBER_LOCAL_TOKEN: secret, OPENCHAMBER_LOCAL_GIT_WRITES: '1', OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_DIRECTORY: win(root), OPENCODE_SKIP_START: 'true',
   }});
   const url = await new Promise((ok, fail) => {
     createInterface({input: child.stderr}).on('line', line => {
-      const listening = line.match(/Listening on (http:\/\/127\.0\.0\.1:\d+)/);
+      const listening = line.match(/Listening on (http:\/\/[\d.a-z]+:\d+)/);
       if (listening) ok(listening[1]);
       else if (!line.includes(secret) && !line.includes('winediag')) console.error(line.slice(0, 200));
     });
@@ -159,8 +164,9 @@ try {
     });
     await check(`${label} clone`, async () => {
       const to = `${root}/нова копія ${at.length} ${spelled}`;
-      fine(await ask('POST', '/api/fs/clone', undefined, {remoteUrl: remote,
-        destinationPath: spelled === 'back' ? win(to).replaceAll('/', '\\') : win(to), unverifiedConfirmed: true}));
+      assert.deepEqual(fine(await ask('POST', '/api/fs/clone', undefined, {remoteUrl: remote,
+        destinationPath: spelled === 'back' ? win(to).replaceAll('/', '\\') : win(to), unverifiedConfirmed: true})),
+        {success: true, path: win(to).replaceAll('/', '\\'), output: ''});
       assert.equal(readFileSync(`${to}/other`, 'utf8'), 'same\n');
     });
   }
