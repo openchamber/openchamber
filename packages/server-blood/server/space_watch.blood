@@ -1,0 +1,321 @@
+namespace server
+
+// What the host knows of its spaces between requests, as host.ts, space-sessions.ts
+// and session-index.ts of the old server: which spaces there are, whose chat is
+// whose, and the one list of chats made of both.
+
+// A list this fresh is not asked for again. A miss is checked sooner.
+priv const SPACE_LIST_NS: u64 = 2000000000
+priv const SPACE_MISS_NS: u64 = 500000000
+
+priv struct SpaceKnown { id: str, name: str, state: str, project: Option<str>, directory: Option<str> }
+
+priv struct SpaceChats { rows: Vec<std.json.Value> = [], state: str = "unknown", at: u64 = 0 }
+
+priv struct SpaceIndex {
+    lists: Map<str, SpaceChats> = Map.new(),
+    claims: Map<str, str> = Map.new(),
+}
+
+priv fn space_known_read(hub: SpaceHub) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let all = space_all(hub)
+    let projects = if all.spaces.is_empty() { Map.new<str, str>() } else { space_projects() }
+    let rows: Vec<SpaceKnown> = []
+    for space in all.spaces {
+        let project = projects.lookup(space.project)
+        rows.push(SpaceKnown { id: space.id.clone(), name: space.name.clone(), state: space.state.clone(), project,
+            directory: space_listed_directory(space.id, project, space_record(hub, space.id)) })
+    }
+    let fault: Option<SpaceFault> = .None
+    if all.unavailable.len() > 0 { fault = .Some(all.unavailable[0].1.clone()) }
+    let now = std.sys.Clock.now()
+    hub.shared.with_mutex { mut s =>
+        // The switch turned meanwhile.
+        if !s.listing { return }
+        s.known = rows.clone()
+        s.known_fault = fault.clone()
+        s.known_at = now
+        s.listing = false
+    }
+}
+
+// One reading for everybody who asks at the same time.
+priv fn space_known(hub: SpaceHub, age: u64 = SPACE_LIST_NS) -> Vec<SpaceKnown>
+    needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let waited = false
+    loop {
+        let now = std.sys.Clock.now()
+        let (rows, mine): (Option<Vec<SpaceKnown>>, bool) = hub.shared.with_mutex { mut s =>
+            if !s.on || (s.known_at != 0 && (waited || now - s.known_at < age) && !s.listing) { return (Option<Vec<SpaceKnown>>.Some(s.known.clone()), false) }
+            if s.listing { return (Option<Vec<SpaceKnown>>.None, false) }
+            s.listing = true
+            (Option<Vec<SpaceKnown>>.None, true)
+        }
+        if rows is .Some(found) { return found.clone() }
+        if mine { space_known_read(hub) } else { space_sleep(20) }
+        waited = true
+    }
+}
+
+priv fn space_known_forget(hub: SpaceHub) { hub.shared.with_mutex { mut s => s.known_at = 0 } }
+
+priv fn space_known_row(hub: SpaceHub, id: str) -> Option<SpaceKnown>
+    needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    for age in [SPACE_LIST_NS, SPACE_MISS_NS] {
+        for row in space_known(hub, age) { if row.id == id { return .Some(row.clone()) } }
+    }
+    if hub.shared.with_mutex({ mut s => s.known_fault.clone() }) is .Some(fault) { fail fault.clone() }
+    .None
+}
+
+// The command that reaches the server inside. What the list says is enough
+// for a space that runs: a stopped container refuses the command itself.
+priv fn space_reach(hub: SpaceHub, id: str) -> Vec<str>
+    needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let .Some(row) = space_known_row(hub, id)? else { fail space_fault("space_not_found", "There is no space $id") }
+    if row.state == "unreachable" { fail space_fault("place_unreachable", "The machine this space runs on cannot be reached.") }
+    let docker = space_docker_of(hub, id)?
+    if row.state != "running" { return space_reach_argv(docker, id)? }
+    space_exec_argv(docker, id)
+}
+
+priv fn space_short(text: str) -> str {
+    let plain = ""
+    let gap = false
+    for c in text.chars() {
+        if plain_space(c) { gap = !plain.is_empty(); continue }
+        if gap { plain.push(" "); gap = false }
+        plain.push_char(c)
+    }
+    if action_units(plain) <= 300 { return plain }
+    let out = ""
+    let used: u64 = 0
+    for c in plain.chars() {
+        used += if c >= 0x10000 { 2 } else { 1 }
+        if used > 300 { break }
+        out.push_char(c)
+    }
+    out
+}
+
+// describeFailure of dispatcher.ts.
+priv fn space_reach_denied(fault: SpaceFault) -> (u16, str, str) {
+    match fault.code {
+        "space_not_found" | "space_not_ours" | "invalid_space_id" => (404, "space_not_found", "There is no such space."),
+        "space_not_running" | "space_move_unfinished" | "place_unreachable" => (503, fault.code.clone(), space_short(fault.message)),
+        "space_token_unreadable" | "space_setup_failed" | "space_login_failed" | "space_redirected" => (502, fault.code.clone(), space_short(fault.message)),
+        _ => (502, "space_unreachable", "The server inside the space could not be reached: ${space_short(fault.message)}"),
+    }
+}
+
+@derive(std.Json)
+priv struct SpaceGrantWire { pub Argv: Vec<str> = [], pub Status: u16 = 0, pub Code: str = "", pub Message: str = "" }
+
+priv fn space_grant_wire(hub: SpaceHub, id: str) -> str
+    needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let found: Result<Vec<str>, SpaceFault> = try space_reach(hub, id)
+    match found {
+        .Ok(argv) => std.json.encode(SpaceGrantWire { Argv: argv.clone() }),
+        .Err(fault) => {
+            let (status, code, message) = space_reach_denied(fault)
+            std.json.encode(SpaceGrantWire { Status: status, Code: code, Message: message })
+        },
+    }
+}
+
+// Whose chat is whose.
+
+// Chats OpenCode on this computer has. No space may speak for one of them.
+priv fn space_hosts(p: Pages, chats: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for chat in chats { if p.places.known.contains(chat) { let _ = out.insert(chat.clone()) } }
+    out
+}
+
+priv fn space_holds(id: str, folder: std.json.Value) -> bool {
+    let .Some(text) = folder.as_str() else { return false }
+    !text.is_empty() && space_under(space_normal(text), "/spaces/$id")
+}
+
+// Why a space may not speak for a chat, or nothing.
+priv fn space_chat_drop(index: SpaceIndex, hosts: Set<str>, id: str, chat: str, folder: Option<str>) -> str {
+    if folder is .Some(path) { if !space_holds(id, .Str(path.clone())) { return "space_event_outside_root" } }
+    if chat.is_empty() { return "space_session_malformed" }
+    if hosts.contains(chat) { return "space_event_host_session" }
+    if index.claims.lookup(chat) is .Some(owner) && owner != id { return "space_session_claimed" }
+    ""
+}
+
+// The chats an event names. None when it is not an event.
+priv fn space_event_chats(event: std.json.Value) -> Option<Vec<str>> {
+    if !event.is_object() || !space_at(event, "type").is_str() { return .None }
+    let data = event.get("data") ?? std.json.object().finish()
+    if !data.is_object() { return .None }
+    let out: Vec<str> = []
+    if data.get_view("sessionID") is .Some(session) { if (session.as_str() ?? "").is_empty() { return .None }; out.push(session.as_str() ?? "") }
+    for row in [event.clone(), data.clone()] { if row.get_view("location") is .Some(location) { if !location.is_object() { return .None } } }
+    let info = space_at(data, "info")
+    for value in [space_at(info, "sessionID"), space_at(space_at(info, "metadata"), "sessionID"), space_at(space_at(data, "form"), "sessionID")] {
+        if value.as_str() is .Some(name) { out.push(name.clone()) }
+    }
+    .Some(out)
+}
+
+priv fn space_event_drop(index: SpaceIndex, hosts: Set<str>, id: str, event: std.json.Value) -> str {
+    let .Some(chats) = space_event_chats(event) else { return "space_session_malformed" }
+    for row in [event.clone(), space_at(event, "data")] {
+        let folder = space_at(space_at(row, "location"), "directory")
+        if !folder.is_null() && !space_holds(id, folder) { return "space_event_outside_root" }
+    }
+    for chat in chats { if hosts.contains(chat) { return "space_event_host_session" } }
+    for chat in chats { if index.claims.lookup(chat) is .Some(owner) && owner != id { return "space_session_claimed" } }
+    ""
+}
+
+// Its own home is where a space keeps its settings. Events from there are
+// dropped without a word.
+priv fn space_event_home(event: std.json.Value) -> bool {
+    let some = false
+    for row in [event.clone(), space_at(event, "data")] {
+        let folder = space_at(space_at(row, "location"), "directory")
+        if folder.is_null() { continue }
+        some = true
+        if !space_under(folder.as_str() ?? "", SPACE_HOME) { return false }
+    }
+    some
+}
+
+priv fn space_event_take(mut index: SpaceIndex, hosts: Set<str>, id: str, event: std.json.Value) -> str {
+    let code = space_event_drop(index, hosts, id, event)
+    if !code.is_empty() { return code }
+    let chat = field_text(space_at(event, "data"), "sessionID")
+    let kind = field_text(event, "type")
+    if !chat.is_empty() && kind == "session.created" { index.claims.insert(chat.clone(), id.clone()) }
+    if !chat.is_empty() && kind == "session.deleted" && index.claims.lookup(chat) == .Some(id.clone()) {
+        let _ = index.claims.remove(chat)
+        if index.lists.remove(id) is .Some(list) { list.rows.retain { row => field_text(row, "id") != chat }; index.lists.insert(id.clone(), move list) }
+    }
+    ""
+}
+
+priv fn space_chats_forget(mut index: SpaceIndex, id: str) {
+    let _ = index.lists.remove(id)
+    index.claims.retain { _, owner => owner != id }
+}
+
+// What a space listed, without the rows it may not show. Answers what was left out.
+priv fn space_chats_accept(mut index: SpaceIndex, hosts: Set<str>, id: str, rows: Vec<std.json.Value>, complete: bool, now: u64) -> Map<str, u64> {
+    let dropped: Map<str, u64> = Map.new()
+    let kept: Vec<std.json.Value> = []
+    let seen: Set<str> = Set.new()
+    for row in rows {
+        let chat = field_text(row, "id")
+        if chat.is_empty() { dropped.insert("space_session_malformed", (dropped.lookup("space_session_malformed") ?? 0) + 1); continue }
+        if !space_holds(id, space_at(space_at(row, "location"), "directory")) { dropped.insert("space_session_outside_root", (dropped.lookup("space_session_outside_root") ?? 0) + 1); continue }
+        if hosts.contains(chat) { dropped.insert("space_session_host_id", (dropped.lookup("space_session_host_id") ?? 0) + 1); continue }
+        if index.claims.lookup(chat) is .Some(owner) && owner != id { dropped.insert("space_session_claimed", (dropped.lookup("space_session_claimed") ?? 0) + 1); continue }
+        if seen.insert(chat) { kept.push(ocproxy.session_summary(row)) }
+    }
+    if complete { index.claims.retain { _, owner => owner != id } }
+    for row in kept { index.claims.insert(field_text(row, "id"), id.clone()) }
+    index.lists.insert(id.clone(), SpaceChats { rows: kept, state: if complete { "complete" } else { "partial" }, at: now })
+    dropped
+}
+
+priv fn space_chats_lost(mut index: SpaceIndex, id: str) {
+    let list = index.lists.remove(id) ?? SpaceChats {}
+    if list.state != "unknown" { list.state = "stale" }
+    list.at = 0
+    index.lists.insert(id.clone(), move list)
+}
+
+// All chats of a space, in at most ten pages.
+priv fn space_chats_read(id: str) -> (Vec<std.json.Value>, bool) needs { SpaceSide } fails { SpaceFault } {
+    let rows: Vec<std.json.Value> = []
+    let cursor = ""
+    for _ in 0..10 {
+        let path = "/api/session?limit=200"
+        if !cursor.is_empty() { path.push("&cursor="); std.url.encode_component(mut path, cursor) }
+        let answer = SpaceSide.inside(id, "GET", path, "", 10, 16777216)?
+        if answer.status != 200 { fail space_fault("", "status ${answer.status}") }
+        let doc = std.json.Value.parse(answer.body) ?? fail space_fault("", "the answer is not JSON")
+        let page = if doc.is_array() { doc.clone() } else { space_at(doc, "data") }
+        if !page.is_array() { fail space_fault("", "the list is not a list") }
+        for i in 0..page.len() { rows.push(page.at(i) ?? .Null) }
+        let next = field_text(space_at(doc, "cursor"), "next")
+        if next.is_empty() || page.len() == 0 { return (rows, true) }
+        cursor = next
+    }
+    (rows, false)
+}
+
+priv fn space_chats_refresh(hub: SpaceHub, pages: std.sync.Shared<std.sync.Mutex<Pages>>, row: SpaceKnown) needs { SpaceSide, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if row.state == "unreachable" { hub.shared.with_mutex { mut s => space_chats_lost(mut s.index, row.id) }; return }
+    if hub.shared.with_mutex({ mut s => s.index.lists.get_view(row.id) is .Some(list) && list.at != 0 && now - list.at < SPACE_LIST_NS }) { return }
+    let read: Result<(Vec<std.json.Value>, bool), SpaceFault> = try space_chats_read(row.id)
+    match read {
+        .Ok(found) => {
+            let (rows, complete) = found.clone()
+            let after = std.sys.Clock.now()
+            let chats: Vec<str> = []
+            for chat in rows { chats.push(field_text(chat, "id")) }
+            let hosts = pages.with_mutex { mut p => space_hosts(p, chats) }
+            let dropped = hub.shared.with_mutex { mut s => space_chats_accept(mut s.index, hosts, row.id, rows, complete, after) }
+            dropped.for_each { code, count => SpaceSide.log("[spaces] dropped $count record(s) of space ${row.id}: $code") }
+        },
+        .Err(fault) => {
+            SpaceSide.log("[spaces] the session list of space ${row.id} did not come: ${if fault.code.is_empty() { fault.message.clone() } else { fault.code.clone() }}")
+            hub.shared.with_mutex { mut s => space_chats_lost(mut s.index, row.id) }
+        },
+    }
+}
+
+priv fn space_or_null(value: Option<str>) -> str { if value is .Some(found) { std.json.encode(found) } else { "null" } }
+
+// What a page of this computer's chats gets from its spaces.
+priv struct SpacePage { mark: std.json.Value, rows: Vec<std.json.Value> }
+
+priv fn space_chats_page(hub: SpaceHub, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec<SpacePage>
+    needs { SpaceSide, std.tasks.Tasks, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    if !space_on(hub) { return [] }
+    let spaces = space_known(hub)
+    let turn = std.sync.Mutex.new<u64>(0)
+    defer { let _ = turn.into_inner() }
+    scope {
+        let lanes = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+        for _ in 0..std.num.min(spaces.len(), 8) {
+            lanes.push_linear(fork { loop {
+                let at: u64 = turn.with { mut n => n += 1; n - 1 }
+                if at >= spaces.len() { break }
+                space_chats_refresh(hub, pages, spaces[at])
+            } })
+        }
+        lanes.drain_with { move lane => std.tasks.Task.join_ok<()>(move lane) }
+    }
+    let out: Vec<SpacePage> = []
+    for space in spaces {
+        let .Some(list) = hub.shared.with_mutex({ mut s => s.index.lists.get_cloned(space.id) }) else { continue }
+        out.push(SpacePage { rows: list.rows.clone(), mark: space_json("{\"id\":\"${space.id}\",\"name\":${std.json.encode(space.name)},\"taskTitle\":${space_at(space_record(hub, space.id), "taskTitle").encode()},\"state\":\"${list.state}\",\"sessions\":${list.rows.len()},\"projectDirectory\":${space_or_null(space.project)},\"directory\":${space_or_null(space.directory)}}") })
+    }
+    out
+}
+
+// mergeSessionList of host.ts: the chats of this computer, then those of its spaces.
+priv fn space_page_merge(spaces: Vec<SpacePage>, raw: str) -> str {
+    if spaces.is_empty() { return raw.clone() }
+    let doc = std.json.Value.parse(raw) ?? return raw.clone()
+    let here = if doc.is_array() { doc.clone() } else { space_at(doc, "data") }
+    if !here.is_array() { return raw.clone() }
+    let rows: Vec<std.json.Value> = []
+    let own: Set<str> = Set.new()
+    for i in 0..here.len() { let row = here.at(i) ?? .Null; let _ = own.insert(field_text(row, "id")); rows.push(row) }
+    let marks: Vec<std.json.Value> = []
+    for space in spaces {
+        let kept: u64 = 0
+        for row in space.rows { if !own.contains(field_text(row, "id")) { rows.push(row.clone()); kept += 1 } }
+        marks.push(service_keep(space.mark, "sessions", .from_u64(kept)))
+    }
+    if doc.is_array() { return queue_list(rows).encode() }
+    service_keep(service_keep(doc, "data", queue_list(rows)), "spaces", queue_list(marks)).encode()
+}

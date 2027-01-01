@@ -1,0 +1,928 @@
+namespace server
+
+// The life of a space as the user sees it: made, started, given access,
+// stopped, removed. As journey.ts, journey-requests.ts and space-setup.ts of the old server.
+
+priv struct SpaceRow { id: str, name: str, state: str, project: Option<str>, directory: Option<str>, setup: std.json.Value, json: str }
+
+priv fn space_warn(text: str, fault: SpaceFault) needs { SpaceSide } { SpaceSide.log("[spaces] $text: ${fault.code}") }
+
+// What a request may hold.
+priv fn space_strict(row: std.json.Value, keys: Vec<str>) -> bool {
+    if !row.is_object() { return false }
+    for key in space_keys(row) { if !keys.contains(key) { return false } }
+    true
+}
+
+priv fn space_commands(value: std.json.Value) -> Option<Vec<str>> {
+    if !value.is_array() || value.len() > 100 { return .None }
+    let out: Vec<str> = []
+    for i in 0..value.len() {
+        let .Some(text) = (value.at(i) ?? return .None).as_str() else { return .None }
+        if action_units(text) > 4000 { return .None }
+        if !plain_trim(text).is_empty() { out.push(text.clone()) }
+    }
+    .Some(out)
+}
+
+priv fn space_grant_asked(row: std.json.Value) -> bool {
+    let kind = field_text(row, "kind")
+    if kind == "domain" { return space_strict(row, ["kind", "upstream"]) && space_rec_url_valid(field_text(row, "upstream")) }
+    if !space_rec_grant_id_valid(field_text(row, "provider")) { return false }
+    if kind == "login" || kind == "custom" { return space_strict(row, ["kind", "provider"]) }
+    if kind != "model" || !space_strict(row, ["kind", "provider", "upstream", "secret"]) { return false }
+    if row.get_view("upstream") is .Some(value) { if !space_rec_url_valid(value.as_str() ?? "") { return false } }
+    let secret = space_at(row, "secret")
+    let source = field_text(secret, "kind")
+    if source == "stored" { return space_strict(secret, ["kind"]) }
+    if source == "env" { return space_strict(secret, ["kind", "name"]) && space_rec_env_name_valid(field_text(secret, "name")) }
+    let text = field_text(secret, "value")
+    source == "typed" && space_strict(secret, ["kind", "value"]) && !text.is_empty() && action_units(text) <= 8192
+}
+
+priv fn space_refusal(field: str) -> SpaceFault {
+    if field == "placeId" { return space_fault("place_not_found", "A space is made on one of the configured places.") }
+    if field == "projectDirectory" { return space_fault("project_not_registered", "A space is made for a project this OpenChamber knows. Add the project first, then create the space.") }
+    if field == "name" { return space_fault("invalid_space_name", "A space needs a name.") }
+    if field == "start" { return space_fault("invalid_snapshot_mode", "A space starts from a clean commit or with the uncommitted changes.") }
+    if field == "setupCommands" { return space_fault("invalid_setup_commands", "The setup commands are a list of at most 100 commands of at most 4000 characters each.") }
+    if field == "grants" { return space_fault("invalid_grant_request", "The model access of a new space is a list of model keys, the host's own logins and providers of your own.") }
+    space_fault("invalid_network", "The network of a space is allowlist or open, with a list of domain names for the allowlist.")
+}
+
+priv struct SpaceWish { place: str, project: str, name: str, mode: str, network: std.json.Value, commands: Vec<str>, grants: Vec<std.json.Value> }
+
+priv fn space_wish(body: std.json.Value) -> SpaceWish fails { SpaceFault } {
+    let out = SpaceWish { place: "", project: "", name: "", mode: "uncommitted", network: space_json("{\"mode\":\"allowlist\",\"domains\":[]}"), commands: [], grants: [] }
+    if body.get_view("placeId") is .Some(value) { out.place = value.as_str() ?? ""; if out.place.is_empty() { fail space_refusal("placeId") } }
+    out.project = field_text(body, "projectDirectory")
+    if out.project.is_empty() { fail space_refusal("projectDirectory") }
+    out.name = plain_trim(field_text(body, "name"))
+    if out.name.is_empty() { fail space_refusal("name") }
+    if body.get_view("start") is .Some(value) { out.mode = value.as_str() ?? ""; if out.mode != "clean" && out.mode != "uncommitted" { fail space_refusal("start") } }
+    if body.get_view("network") is .Some(value) { out.network = space_rec_network_valid(value.clone()) ?? { fail space_refusal("network") } }
+    if body.get_view("setupCommands") is .Some(value) { out.commands = space_commands(value.clone()) ?? { fail space_refusal("setupCommands") } }
+    if body.get_view("grants") is .Some(value) {
+        if !value.is_array() || value.len() > 16 { fail space_refusal("grants") }
+        for row in space_rows(body, "grants") {
+            if field_text(row, "kind") == "domain" || !space_grant_asked(row) { fail space_refusal("grants") }
+            out.grants.push(row.clone())
+        }
+    }
+    out
+}
+
+// Listing.
+priv fn space_pending_json(hub: SpaceHub, entry: SpacePending) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let machine = if space_place_named(hub, entry.place) is .Some(place) { place.host.clone() } else { "" }
+    let setup = if entry.setup > 0 { "{\"state\":\"queued\",\"total\":${entry.setup}}" } else { "null" }
+    "{\"id\":\"${entry.id}\",\"name\":${std.json.encode(entry.name)},\"taskTitle\":${space_at(space_record(hub, entry.id), "taskTitle").encode()},\"placeId\":${std.json.encode(entry.place)},\"machine\":${space_machine_json(machine)},\"projectDirectory\":${std.json.encode(entry.project)},\"directory\":${std.json.encode(entry.directory)},\"projectFolder\":{\"path\":${std.json.encode(entry.project)},\"found\":null},\"created\":${std.json.encode(entry.created)},\"state\":\"${entry.state}\",\"stoppedIdle\":false,\"step\":\"${entry.step}\",\"failure\":${entry.failure.encode()},\"network\":${entry.network.encode()},\"history\":\"pending\",\"setup\":$setup,\"grants\":[],\"accessFailures\":[],\"access\":null,\"needsAccess\":[],\"damaged\":false,\"damage\":null,\"missing\":[],\"orphans\":[]}"
+}
+
+// The place keeps `ssh://` in front of the machine the user wrote.
+priv fn space_machine_json(host: str) -> str {
+    if host.is_empty() { "null" } else { std.json.encode(if host.starts_with("ssh://") { host[6..host.len()].clone() } else { host.clone() }) }
+}
+
+priv fn space_projects() -> Map<str, str> needs { SpaceSide } {
+    let out: Map<str, str> = Map.new()
+    for directory in SpaceSide.projects() { if (try space_project_hash(directory)) is .Ok(hash) { out.insert(hash, directory.clone()) } }
+    out
+}
+
+priv fn space_setup_json(hub: SpaceHub, id: str, record: std.json.Value) -> std.json.Value {
+    if hub.shared.with_mutex({ mut s => s.setups.get_cloned(id) }) is .Some(run) {
+        return space_json("{\"state\":\"running\",\"index\":${run.index},\"total\":${run.total},\"command\":${std.json.encode(run.command)}}")
+    }
+    let kept = space_at(record, "setup")
+    if !kept.is_object() { return .Null }
+    let state = field_text(kept, "state")
+    let total = space_at(kept, "total").encode()
+    if state == "running" { return space_json("{\"state\":\"interrupted\",\"total\":$total}") }
+    if state == "done" { return space_json("{\"state\":\"done\",\"total\":$total}") }
+    space_json("{\"state\":\"failed\",\"index\":${space_at(kept, "index").encode()},\"total\":$total,\"command\":${space_at(kept, "command").encode()},\"exitCode\":${space_at(kept, "exitCode").encode()},\"timedOut\":${space_at(kept, "timedOut").encode()},\"startedAt\":${space_at(kept, "startedAt").encode()},\"finishedAt\":${space_at(kept, "finishedAt").encode()}}")
+}
+
+priv fn space_policy_grants(hub: SpaceHub, id: str) -> Vec<str> needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } { space_list(space_policy(space_docker_of(hub, id)?, id)?, "grants") }
+
+priv fn space_access_json(hub: SpaceHub, space: SpaceListed, grants: Vec<std.json.Value>) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    if space.state != "running" || grants.is_empty() || space_busy(hub, space.id) { return "\"access\":null,\"needsAccess\":[]" }
+    let held: Result<Vec<str>, SpaceFault> = try space_policy_grants(hub, space.id)
+    match held {
+        .Ok(names) => {
+            let lost: Vec<str> = []
+            for grant in grants { let name = field_text(grant, "id"); if !names.contains(name) { lost.push(name) } }
+            "\"access\":\"${if lost.is_empty() { "granted" } else { "needs_access" }}\",\"needsAccess\":${std.json.encode(lost)}"
+        },
+        .Err(fault) => { space_warn("the gatekeeper of space ${space.id} did not say what it holds", fault); "\"access\":\"unknown\",\"needsAccess\":[]" },
+    }
+}
+
+priv fn space_damage(hub: SpaceHub, space: SpaceListed) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    if space.missing.is_empty() { return "null" }
+    if !space.missing.contains(space_name_of(space.id, "gatekeeper")) { return "\"repairable\"" }
+    let place = space_docker_of(hub, space.id) ?? return "\"repairable\""
+    let found: Result<Vec<SpaceViolation>, SpaceFault> = try space_verify(place, space.id)
+    match found {
+        .Ok(rows) => if rows.any({ row => row.check == "gatekeeper_missing" }) { "\"gatekeeper_gone\"" } else { "\"repairable\"" },
+        .Err(fault) => { space_warn("space ${space.id} could not be verified", fault); "\"repairable\"" },
+    }
+}
+
+priv fn space_listed_row(hub: SpaceHub, space: SpaceListed, projects: Map<str, str>, unavailable: Vec<(str, SpaceFault)>, access: bool) -> SpaceRow needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let project = projects.get_cloned(space.project)
+    let record = space_record(hub, space.id)
+    let grants = space_rows(record, "grants")
+    let folder: Option<str> = if space_at(record, "repository").as_str() is .Some(path) { .Some(path.clone()) } else { project.clone() }
+    let found = if folder is .Some(path) { "${space_is_folder(path)}" } else { "null" }
+    let lost = space.state != "unreachable" && !record.is_null() && space_at(record, "spacePath").is_null()
+    let failure = "null"
+    if lost { failure = "{\"code\":\"space_code_never_arrived\",\"message\":\"OpenChamber closed before the code arrived. Delete the space and create it again.\",\"details\":null}" }
+    else if space.state == "unreachable" {
+        for (name, fault) in unavailable { if name == space.place { failure = space_fault_json(fault); break } }
+    }
+    let links: Vec<str> = []
+    for grant in grants { links.push(space_grant_url(grant)) }
+    let bad = hub.shared.with_mutex { mut s => s.access_failures.get_cloned(space.id) ?? [] }
+    let setup = space_setup_json(hub, space.id, record)
+    let directory = space_listed_directory(space.id, project, record)
+    let state = if lost { "failed" } else { space.state.clone() }
+    let machine = if space_place_named(hub, space.place) is .Some(place) { place.host.clone() } else { "" }
+    let orphans: Vec<str> = []
+    for (kind, name) in space.orphans { orphans.push("{\"kind\":${std.json.encode(kind)},\"name\":${std.json.encode(name)}}") }
+    let history = if record.is_null() { "\"unknown\"" } else { space_at(record, "history").encode() }
+    let door = if access { space_access_json(hub, space, grants) } else { "\"access\":null,\"needsAccess\":[]" }
+    let json = "{\"id\":\"${space.id}\",\"name\":${std.json.encode(space.name)},\"taskTitle\":${space_at(record, "taskTitle").encode()},\"placeId\":${std.json.encode(space.place)},\"machine\":${space_machine_json(machine)},\"projectDirectory\":${space_text(project)},\"directory\":${space_text(directory)},\"projectFolder\":{\"path\":${space_text(folder)},\"found\":$found},\"created\":${std.json.encode(space.created)},\"state\":\"$state\",\"stoppedIdle\":${space.stopped_idle},\"step\":${if lost { "\"failed\"" } else { "null" }},\"failure\":$failure,\"network\":${space_at(record, "network").encode()},\"history\":$history,\"setup\":${setup.encode()},\"grants\":[${std.text.join(links, ",")}],\"accessFailures\":${std.json.encode(bad)},$door,\"damaged\":${!space.missing.is_empty()},\"damage\":${space_damage(hub, space)},\"missing\":${std.json.encode(space.missing)},\"orphans\":[${std.text.join(orphans, ",")}]}"
+    SpaceRow { id: space.id.clone(), name: space.name.clone(), state, project, directory, setup, json }
+}
+
+priv fn space_rows_now(hub: SpaceHub, access: bool) -> Vec<SpaceRow> needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let all = space_all(hub)
+    let projects = space_projects()
+    let out: Vec<SpaceRow> = []
+    for space in all.spaces {
+        out.push(space_listed_row(hub, space, projects, all.unavailable, access))
+        // A stopped space keeps its network filter when the stop was cut short.
+        if space.state == "exited" && space.gate_running {
+            let mine = hub.shared.with_mutex { mut s =>
+                if s.pending.contains(space.id) || s.busy.contains(space.id) || s.stray.contains(space.id) { return false }
+                s.stray.insert(space.id.clone(), true)
+                true
+            }
+            if mine { space_later(hub, SpaceTask { kind: "stray", id: space.id.clone() }) }
+        }
+    }
+    for entry in hub.shared.with_mutex({ mut s => s.pending.values() }) {
+        let row = SpaceRow { id: entry.id.clone(), name: entry.name.clone(), state: entry.state.clone(), project: .Some(entry.project.clone()), directory: .Some(entry.directory.clone()), setup: .Null, json: space_pending_json(hub, entry) }
+        let at: Option<u64> = .None
+        for i in 0..out.len() { if out[i].id == entry.id { at = .Some(i) } }
+        if at is .Some(i) { out[i] = row } else { out.push(row) }
+    }
+    out
+}
+
+priv fn space_row_of(hub: SpaceHub, id: str) -> SpaceRow needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    for row in space_rows_now(hub, false) { if row.id == id { return row.clone() } }
+    fail space_fault("space_not_found", "There is no space $id")
+}
+
+priv fn space_not_pending(hub: SpaceHub, id: str) fails { SpaceFault } {
+    let .Some(entry) = hub.shared.with_mutex({ mut s => s.pending.get_cloned(id) }) else { return }
+    if entry.state == "failed" { fail space_fault("space_creation_failed", "Making this space failed. Dismiss it, then create a new one.") }
+    fail space_fault("space_preparing", "This space is still being made.")
+}
+
+priv fn space_open_still(hub: SpaceHub) fails { SpaceFault } {
+    if hub.shared.with_mutex({ mut s => s.closing }) { fail space_fault("isolated_spaces_off", "Isolated spaces are being turned off.") }
+}
+
+// Settings a running space is told.
+priv fn space_settings_file(hub: SpaceHub, id: str, name: str, text: str, said: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let done: Result<(), SpaceFault> = try space_settings_put(hub, id, name, text)
+    if done is .Err(fault) { space_warn("space $id keeps its $said", fault) }
+}
+
+priv fn space_settings_put(hub: SpaceHub, id: str, name: str, text: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let what = if name == "idle-stop.json" { "store the idle stop setting" } else if name == "permission-default.json" { "store the default permission mode" } else { "store the user task title" }
+    space_write_file(space_docker_of(hub, id)?, id, name, text, what)?
+}
+
+priv fn space_title_deliver(hub: SpaceHub, id: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let title = space_at(space_record(hub, id), "taskTitle")
+    let text = if field_text(title, "by") == "user" { field_text(title, "title") } else { "" }
+    space_settings_file(hub, id, "user-task-title.json", "{\"title\":${std.json.encode(text)}}", "copy of the user task title")
+}
+
+priv fn space_settings_deliver(hub: SpaceHub, id: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    space_hold(hub, "settings")
+    defer space_unhold(hub, "settings")
+    space_settings_file(hub, id, "idle-stop.json", SpaceSide.idle().encode(), "idle stop setting")
+    space_settings_file(hub, id, "permission-default.json", SpaceSide.mode().encode(), "default permission mode")
+    space_title_deliver(hub, id)
+}
+
+// Making.
+priv fn space_create_ask(hub: SpaceHub, body: std.json.Value) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_open_still(hub)?
+    let wish = space_wish(body)?
+    if wish.place.is_empty() { wish.place = space_places(hub)[0].place.clone() }
+    let _ = space_place_asked(hub, wish.place)?
+    let wanted = space_upper_drive(space_resolved(wish.project))
+    let project = ""
+    for known in SpaceSide.projects() { if space_upper_drive(known) == wanted { project = known.clone(); break } }
+    if project.is_empty() { fail space_refusal("projectDirectory") }
+    let id = std.enc.hex_str(std.sys.Random.bytes(6) ?? { fail space_fault("space_journey_failed", "No random bytes") })
+    let entry = SpacePending { id: id.clone(), name: wish.name.clone(), place: wish.place.clone(), project: project.clone(), directory: space_project_path(id, project),
+        created: space_now_iso(), network: wish.network.clone(), setup: wish.commands.len() }
+    hub.shared.with_mutex { mut s =>
+        s.pending.insert(id.clone(), entry.clone())
+        s.jobs.push(SpaceTask { kind: "create", id: id.clone(), data: space_json("{\"mode\":\"${wish.mode}\",\"commands\":${std.json.encode(wish.commands)},\"grants\":${std.json.encode(wish.grants)}}") })
+    }
+    space_pending_json(hub, entry)
+}
+
+priv fn space_prepare(hub: SpaceHub, id: str, data: std.json.Value) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let .Some(entry) = hub.shared.with_mutex({ mut s => s.pending.get_cloned(id) }) else { return }
+    let created = false
+    let done: Result<(), SpaceFault> = try space_prepared(hub, entry, data, mut created)
+    let .Err(fault) = done else { return }
+    let failure = space_fault_json(fault)
+    if created {
+        let (_, _, failures) = space_forget(hub, id, entry.project)
+        if !failures.is_empty() { failure = "${failure[0..failure.len() - 1]},\"cleanup\":[${std.text.join(failures, ",")}]}" }
+    }
+    let step = hub.shared.with_mutex { mut s => if s.pending.get_cloned(id) is .Some(now) { now.step } else { "" } }
+    SpaceSide.log("[spaces] creating space $id failed at $step: ${fault.code}")
+    space_progress(hub, id, "failed", space_json(failure))
+}
+
+priv fn space_prepared(hub: SpaceHub, entry: SpacePending, data: std.json.Value, mut created: bool) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let id = entry.id.clone()
+    let grants = space_rows(data, "grants")
+    space_progress(hub, id, "checking_place")
+    let docker = space_place_asked(hub, entry.place)?
+    let check = space_place_ready(docker)?
+    if space_at(check, "available") != .Bool(true) { fail space_fault(field_text(check, "code"), field_text(check, "message")) }
+    if field_text(entry.network, "mode") == "allowlist" && space_at(check, "hostIsolation") != .Bool(true) {
+        fail space_fault("place_cannot_restrict_network", "This place cannot keep a space away from the machine it runs on, so an allowlist would not hold. Use a newer Docker engine, or choose the open network with that in mind.")
+    }
+    space_progress(hub, id, "creating")
+    let config = space_start_text(grants, entry.project)
+    let who = SpaceIdentity { id: id.clone(), name: space_title_checked(entry.name)?, project: space_project_hash(entry.project)?, created: space_now_iso() }
+    hub.shared.with_mutex { mut s => s.steps.insert(id.clone(), "creating") }
+    let made: Result<(), SpaceFault> = try space_create_checked(hub, docker, who, config)
+    hub.shared.with_mutex { mut s => let _ = s.steps.remove(id) }
+    made?
+    created = true
+    let record = space_json("{\"placeId\":${std.json.encode(entry.place)},\"name\":${std.json.encode(entry.name)},\"created\":${std.json.encode(entry.created)},\"network\":${entry.network.encode()},\"repository\":${std.json.encode(entry.project)}}")
+    let _ = space_record_write(hub.data, id, record)?
+    space_progress(hub, id, "setting_network")
+    space_network_set(docker, id, field_text(entry.network, "mode"), space_list(entry.network, "domains"))?
+    space_progress(hub, id, "bringing_code")
+    let arrived = space_code_in(docker, entry.project, id, field_text(data, "mode"))?
+    let _ = space_record_change(hub, id, "{\"spacePath\":${std.json.encode(arrived.space)},\"projectPath\":${std.json.encode(arrived.project)},\"base\":${std.json.encode(arrived.base)}}")
+    hub.shared.with_mutex { mut s => if s.pending.get_cloned(id) is .Some(now) { now.directory = arrived.project.clone(); s.pending.insert(id.clone(), now) } }
+    space_settings_deliver(hub, id)
+    if !grants.is_empty() {
+        space_progress(hub, id, "giving_access")
+        let bad: Vec<std.json.Value> = []
+        for asked in grants {
+            let given: Result<std.json.Value, SpaceFault> = try space_grant_give(hub, id, asked)
+            if given is .Err(fault) {
+                let text = space_fault_json(fault)
+                bad.push(space_json("{\"provider\":${std.json.encode(field_text(asked, "provider"))},${text[1..text.len()]}"))
+            }
+        }
+        if !bad.is_empty() { hub.shared.with_mutex { mut s => s.access_failures.insert(id.clone(), bad.clone()) } }
+    }
+    hub.shared.with_mutex { mut s => space_mark(mut s, id, "ready"); let _ = s.pending.remove(id) }
+    space_changed(hub)
+    let commands = space_list(data, "commands")
+    if !commands.is_empty() { space_setup_start(hub, id, arrived.space, commands)? }
+    space_later(hub, SpaceTask { kind: "history", id: id.clone(), data: space_json("{\"repository\":${std.json.encode(entry.project)},\"spacePath\":${std.json.encode(arrived.space)},\"base\":${std.json.encode(arrived.base)}}") })
+}
+
+// A space that does not match what was asked for is removed at once.
+priv fn space_create_checked(hub: SpaceHub, docker: SpaceDocker, who: SpaceIdentity, config: Option<str>) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_create_on(hub, space_work(hub, docker), who, SPACE_MEMORY, config)?
+    let found: Result<Vec<SpaceViolation>, SpaceFault> = try space_verify(docker, who.id)
+    if found is .Ok(rows) { if rows.is_empty() { return } }
+    let removal = space_remove_json(docker, who.id)
+    match found {
+        .Ok(rows) => fail SpaceFault { code: "space_verification_failed", message: "The space was removed because it does not match the requested restrictions: ${space_violation_words(rows)}",
+            details: space_json("{\"violations\":${space_violation_json(rows)},\"removal\":$removal}") },
+        .Err(fault) => fail SpaceFault { code: fault.code.clone(), message: "The space was removed because it could not be verified. ${fault.message}", details: space_json("{\"removal\":$removal}") },
+    }
+}
+
+priv fn space_remove_words(removed: Vec<(str, str)>, failed: Vec<SpaceLeftover>) -> str {
+    let rows: Vec<str> = []
+    for (kind, name) in removed { rows.push("{\"kind\":${std.json.encode(kind)},\"name\":${std.json.encode(name)}}") }
+    "{\"removed\":[${std.text.join(rows, ",")}],\"failed\":${space_leftover_json(failed)}}"
+}
+
+priv fn space_remove_json(docker: SpaceDocker, id: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let (removed, failed) = space_remove(docker, id) catch { SpaceFault { message, .. } => return space_remove_words([], [SpaceLeftover { kind: "space", name: id.clone(), message }]) }
+    space_remove_words(removed, failed)
+}
+
+// Whether the space is gone, whether its refs are, and what failed.
+priv fn space_forget(hub: SpaceHub, id: str, repository: str) -> (bool, Option<bool>, Vec<str>) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    hub.shared.with_mutex { mut s => let _ = s.access_failures.remove(id) }
+    let failures: Vec<str> = []
+    let refs: Option<bool> = .None
+    let forget = true
+    let done: Result<(), SpaceFault> = try space_remove_all(hub, id)
+    let gone = done is .Ok(_)
+    if done is .Err(fault) { failures.push(space_fault_json(fault)); forget = fault.code == "place_not_found" }
+    if !repository.is_empty() {
+        let dropped: Result<(), SpaceFault> = try space_refs_remove(repository, id)
+        refs = .Some(dropped is .Ok(_))
+        if dropped is .Err(fault) {
+            if fault.code == "project_folder_missing" { SpaceSide.log("[spaces] the service refs of space $id stay in its project folder, which is no longer at its path") }
+            else { failures.push(space_fault_json(fault)) }
+        }
+    }
+    if forget { space_record_remove(hub.data, id) }
+    (gone, refs, failures)
+}
+
+priv fn space_remove_all(hub: SpaceHub, id: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let (removed, failed) = space_remove(space_docker_of(hub, id)?, id)?
+    if failed.is_empty() { return }
+    let names: Vec<str> = []
+    for row in failed { names.push("${row.kind} ${row.name}") }
+    fail SpaceFault { code: "space_remove_incomplete", message: "Could not remove: ${std.text.join(names, ", ")}", details: space_json(space_remove_words(removed, failed)) }
+}
+
+// Starting and stopping.
+priv fn space_stray_wait(hub: SpaceHub, id: str) needs { std.sys.Clock } {
+    for _ in 0..6000 { if !hub.shared.with_mutex({ mut s => s.stray.contains(id) }) { return }; space_sleep(20) }
+}
+
+priv fn space_start_it(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_open_still(hub)?
+    space_not_pending(hub, id)?
+    space_stray_wait(hub, id)
+    let docker = space_docker_of(hub, id)?
+    space_start_on(hub, space_work(hub, docker), id)?
+    let record = space_record(hub, id)
+    let (back, lost): (Vec<str>, Vec<str>) = ([], [])
+    if !record.is_null() {
+        let network = space_at(record, "network")
+        space_network_set(docker, id, field_text(network, "mode"), space_list(network, "domains"))?
+        let grants = space_rows(record, "grants")
+        let repository = field_text(record, "repository")
+        let (restored, needs_access) = space_grants_restore(hub, id, grants, repository)
+        back = restored
+        lost = needs_access
+        space_provider_again(hub, id, grants, repository)
+        if grants.any({ grant => field_text(grant, "kind") == "model" || field_text(grant, "kind") == "login" }) { space_later(hub, SpaceTask { kind: "repair", id: id.clone() }) }
+        let history = field_text(record, "history")
+        if (history == "pending" || history == "failed") && !repository.is_empty() && !field_text(record, "spacePath").is_empty() && !field_text(record, "base").is_empty() {
+            space_later(hub, SpaceTask { kind: "history", id: id.clone(), data: record.clone() })
+        }
+    }
+    space_settings_deliver(hub, id)
+    space_changed(hub)
+    let row = space_row_of(hub, id)?
+    space_started(row.json, !record.is_null(), back, lost)
+}
+
+// The listed space with what the start did. `needsAccess` keeps its place in the object.
+priv fn space_started(json: str, network: bool, back: Vec<str>, lost: Vec<str>) -> str {
+    let text = space_without(json, ",\"access\":null,\"needsAccess\":[],", ",\"access\":null,\"needsAccess\":${std.json.encode(lost)},")
+    "${text[0..text.len() - 1]},\"networkRestored\":$network,\"grantsRestored\":${std.json.encode(back)}}"
+}
+
+priv fn space_without(text: str, old: str, new: str) -> str {
+    let at = text.find(old) ?? return text.clone()
+    "${text[0..at]}$new${text[at + old.len()..text.len()]}"
+}
+
+priv fn space_start_ask(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    space_start_it(hub, id)?
+}
+
+priv fn space_running_row(hub: SpaceHub, id: str, message: str) -> SpaceRow needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let row = space_row_of(hub, id)?
+    if row.state != "running" { fail space_fault("space_not_running", message) }
+    row
+}
+
+priv fn space_restart_ask(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    space_open_still(hub)?
+    space_not_pending(hub, id)?
+    let _ = space_running_row(hub, id, "This space is stopped. Start it instead.")?
+    let docker = space_docker_of(hub, id)?
+    let told: Result<(), SpaceFault> = try space_token_new(docker, id)
+    if told is .Err(fault) { space_warn("the server inside space $id keeps its token", fault) }
+    space_stop_on(hub, space_work(hub, docker), id)?
+    space_start_it(hub, id)?
+}
+
+priv fn space_token_new(docker: SpaceDocker, id: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let token = std.enc.base64_str(std.sys.Random.bytes(32) ?? { fail space_fault("space_create_failed", "No random bytes for the token of the space") }, .UrlNoPad)
+    space_write_file(docker, id, "token", token, "store the server token")?
+}
+
+priv fn space_reload_ask(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    space_not_pending(hub, id)?
+    let _ = space_running_row(hub, id, "OpenCode runs inside a running space. Start the space.")?
+    let answer = SpaceSide.inside(id, "POST", "/api/config/reload", "", 180, 65536)?
+    let doc = space_json(answer.body)
+    if answer.status != 200 || space_at(doc, "success") != .Bool(true) || space_at(doc, "requiresReload") != .Bool(true) {
+        fail space_fault("opencode_restart_failed", "OpenCode inside the space did not restart (status ${answer.status}).")
+    }
+    space_title_deliver(hub, id)
+    space_changed(hub)
+    space_row_of(hub, id)?.json.clone()
+}
+
+priv fn space_stop_ask(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    space_not_pending(hub, id)?
+    space_stop_on(hub, space_work(hub, space_docker_of(hub, id)?), id)?
+    space_changed(hub)
+    space_row_of(hub, id)?.json.clone()
+}
+
+// Turning the whole feature off stops what runs and says what it could not stop.
+priv fn space_stop_all(hub: SpaceHub) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let making: Vec<str> = []
+    for entry in hub.shared.with_mutex({ mut s => s.pending.values() }) { if entry.state == "preparing" { making.push(entry.id.clone()) } }
+    if !making.is_empty() {
+        let who = if making.len() == 1 { "A space is" } else { "${making.len()} spaces are" }
+        fail SpaceFault { code: "space_preparing", message: "$who still being made. Wait for that to finish first.", details: space_json("{\"spaces\":${std.json.encode(making)}}") }
+    }
+    hub.shared.with_mutex { mut s => s.closing = true }
+    let all = space_all(hub)
+    let (stopped, left): (Vec<str>, Vec<str>) = ([], [])
+    for space in all.spaces {
+        let head = "{\"id\":\"${space.id}\",\"name\":${std.json.encode(space.name)}"
+        if space.state == "unreachable" {
+            for (name, fault) in all.unavailable { if name == space.place { left.push("$head,${space_fault_json(fault)[1..]}"); break } }
+            continue
+        }
+        if space.state != "running" {
+            if space.gate_running && !space_busy(hub, space.id) { let _ = try space_stop_found(hub, space.id) }
+            continue
+        }
+        let done: Result<(), SpaceFault> = try space_stop_found(hub, space.id)
+        if done is .Err(fault) { left.push("$head,${space_fault_json(fault)[1..]}") } else { stopped.push("$head}") }
+    }
+    let unknown = if all.unavailable.is_empty() { "" } else { ",\"unknown\":${space_fault_json(all.unavailable[0].1)}" }
+    "\"stopped\":[${std.text.join(stopped, ",")}],\"stillRunning\":[${std.text.join(left, ",")}]$unknown"
+}
+
+priv fn space_stop_found(hub: SpaceHub, id: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } { space_stop_on(hub, space_work(hub, space_docker_of(hub, id)?), id)? }
+
+priv fn space_idle_hub(hub: SpaceHub) -> bool {
+    hub.shared.with_mutex { mut s =>
+        if s.busy.len() > 0 { return false }
+        for entry in s.pending.values() { if entry.state == "preparing" { return false } }
+        true
+    }
+}
+
+// Access.
+priv fn space_grant_ask(hub: SpaceHub, id: str, body: std.json.Value) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    for _ in 0..6000 { if !hub.shared.with_mutex({ mut s => s.repairs.contains(id) }) { break }; space_sleep(20) }
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    space_not_pending(hub, id)?
+    if !space_grant_asked(body) { fail space_fault("invalid_grant_request", "A grant is a model key for a provider, typed or named by a host environment variable, the host's own login for a provider, or an opened domain.") }
+    let _ = space_running_row(hub, id, "A grant goes to the gatekeeper of a running space. Start the space, then grant.")?
+    let grant = space_grant_give(hub, id, body)?
+    let provider = field_text(grant, "provider")
+    hub.shared.with_mutex { mut s =>
+        let left = s.access_failures.get_cloned(id) ?? []
+        left.retain { row => field_text(row, "provider") != provider }
+        if left.is_empty() { let _ = s.access_failures.remove(id) } else { s.access_failures.insert(id.clone(), left) }
+    }
+    "{\"grant\":${space_grant_url(grant)}}"
+}
+
+priv fn space_domain_ask(hub: SpaceHub, id: str, body: std.json.Value) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    space_not_pending(hub, id)?
+    let domain = plain_trim(field_text(body, "domain")).lower()
+    if !space_strict(body, ["domain"]) || !space_rec_domain_valid(domain) { fail space_fault("invalid_domain", "A domain is a name such as registry.npmjs.org: letters, digits and hyphens, with a dot.") }
+    let _ = space_running_row(hub, id, "A domain is opened by the gatekeeper of a running space. Start the space, then open it.")?
+    let record = space_record(hub, id)
+    if record.is_null() { fail space_fault("space_record_unreadable", "The host's record of this space cannot be read, so an opened domain could not be remembered. Remove the space and create it again.") }
+    let network = space_at(record, "network")
+    if field_text(network, "mode") == "open" { fail space_fault("network_is_open", "The network of this space is open, so there is no list to add a domain to.") }
+    let domains = space_list(network, "domains")
+    if domains.contains(domain) { return "{\"network\":${network.encode()}}" }
+    if domains.len() >= 200 { fail space_fault("too_many_domains", "This space already has as many opened domains as a list holds.") }
+    domains.push(domain)
+    space_network_set(space_docker_of(hub, id)?, id, field_text(network, "mode"), domains)?
+    let next = "{\"mode\":${space_at(network, "mode").encode()},\"domains\":${std.json.encode(domains)}}"
+    if !space_record_change(hub, id, "{\"network\":$next}") {
+        fail space_fault("space_record_unreadable", "The domain is open now and could not be remembered, so it closes at the next start. Remove the space and create it again.")
+    }
+    "{\"network\":$next}"
+}
+
+// After this server starts, running spaces are told again what their filters forgot.
+priv fn space_grants_lost(hub: SpaceHub) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    for space in space_all(hub).spaces {
+        if space.state != "running" || space_busy(hub, space.id) { continue }
+        let record = space_record(hub, space.id)
+        let grants = space_rows(record, "grants")
+        grants.retain { grant => field_text(grant, "kind") != "model" || field_text(space_at(grant, "source"), "kind") != "typed" }
+        if grants.is_empty() { continue }
+        let held: Result<Vec<str>, SpaceFault> = try space_policy_grants(hub, space.id)
+        match held {
+            .Err(fault) => { space_warn("the gatekeeper of space ${space.id} did not say what it holds", fault); continue },
+            .Ok(names) => { grants.retain { grant => !names.contains(field_text(grant, "id")) } },
+        }
+        if grants.is_empty() { continue }
+        if (try space_claim(hub, space.id)) is .Err(_) { continue }
+        let (back, _) = space_grants_restore(hub, space.id, grants, field_text(record, "repository"))
+        space_unclaim(hub, space.id)
+        if !back.is_empty() { SpaceSide.log("[spaces] said the grants ${std.text.join(back, ", ")} of space ${space.id} again") }
+    }
+    space_changed(hub)
+}
+
+// The sign-in rows inside a space are written again once its server answers.
+priv fn space_repair(hub: SpaceHub, id: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let done: Result<(), SpaceFault> = try space_repaired(hub, id)
+    hub.shared.with_mutex { mut s => let _ = s.repairs.remove(id) }
+    if done is .Err(fault) { space_warn("the login row of space $id was not written again", fault) }
+}
+
+priv fn space_repaired(hub: SpaceHub, id: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_wait_ready(space_docker_of(hub, id)?, id, false)?
+    for attempt in 0..41 {
+        if !space_busy(hub, id) { break }
+        if attempt == 40 { SpaceSide.log("[spaces] the login row of space $id was left to the action under way"); return }
+        space_sleep(250)
+    }
+    hub.shared.with_mutex { mut s => s.repairs.insert(id.clone(), true) }
+    let record = space_record(hub, id)
+    if record.is_null() { return }
+    let written: Vec<str> = []
+    for grant in space_rows(record, "grants") {
+        if field_text(grant, "kind") != "login" { continue }
+        let login = space_login_usable(grant)
+        if login.is_null() { continue }
+        let provider = field_text(grant, "provider")
+        space_login_write(id, provider, login)?
+        written.push(provider)
+    }
+    for provider in space_login_providers() { if !written.contains(provider) { space_login_forget(id, provider)? } }
+}
+
+// Setup commands.
+priv fn space_setup_event(hub: SpaceHub, id: str) needs { std.sys.Clock } {
+    space_say(hub, id, "{\"type\":\"openchamber:space-setup\",\"properties\":{\"spaceId\":\"$id\",\"timestamp\":${space_now_ms()}}}")
+}
+
+priv fn space_setup_start(hub: SpaceHub, id: str, path: str, commands: Vec<str>) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let started = space_now_iso()
+    let free = hub.shared.with_mutex { mut s =>
+        if s.setups.contains(id) { return false }
+        if !commands.is_empty() { s.setups.insert(id.clone(), SpaceSetupRun { index: 0, total: commands.len(), command: commands[0].clone(), started: started.clone() }) }
+        true
+    }
+    if !free { fail space_fault("space_setup_running", "The setup commands of this space are still running. Wait for them to finish.") }
+    if commands.is_empty() { fail space_fault("invalid_setup_commands", "There are no setup commands to run.") }
+    let _ = space_record_change(hub, id, "{\"setup\":{\"state\":\"running\",\"total\":${commands.len()},\"startedAt\":\"$started\"}}")
+    space_setup_event(hub, id)
+    space_later(hub, SpaceTask { kind: "setup", id: id.clone(), data: space_json("{\"path\":${std.json.encode(path)},\"commands\":${std.json.encode(commands)},\"started\":\"$started\"}") })
+}
+
+priv fn space_setup_run(hub: SpaceHub, id: str, data: std.json.Value) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let commands = space_list(data, "commands")
+    let total = commands.len()
+    let failed = false
+    for i in 0..total {
+        let command = commands[i].clone()
+        hub.shared.with_mutex { mut s => if s.setups.get_cloned(id) is .Some(run) { run.index = i; run.command = command.clone(); s.setups.insert(id.clone(), run) } }
+        if i > 0 { space_setup_event(hub, id) }
+        let (code, late, output) = space_setup_one(hub, id, field_text(data, "path"), command)
+        if code == .Some(0) { continue }
+        let exit = if code is .Some(n) { "$n" } else { "null" }
+        let _ = space_record_change(hub, id, "{\"setup\":{\"state\":\"failed\",\"total\":$total,\"index\":$i,\"command\":${std.json.encode(command)},\"exitCode\":$exit,\"timedOut\":$late,\"output\":${std.json.encode(output)},\"startedAt\":${std.json.encode(field_text(data, "started"))},\"finishedAt\":\"${space_now_iso()}\"}}")
+        SpaceSide.log("[spaces] setup command ${i + 1} of $total failed in space $id: exit $exit${if late { ", timed out" } else { "" }}")
+        failed = true
+        break
+    }
+    if !failed { let _ = space_record_change(hub, id, "{\"setup\":{\"state\":\"done\",\"total\":$total,\"finishedAt\":\"${space_now_iso()}\"}}") }
+    hub.shared.with_mutex { mut s => let _ = s.setups.remove(id) }
+    space_setup_event(hub, id)
+}
+
+priv fn space_setup_one(hub: SpaceHub, id: str, path: str, command: str) -> (Option<i64>, bool, str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let began = space_now_ms()
+    let text = command.clone()
+    for name in ["ROOT_PROJECT_PATH", "ROOT_WORKTREE_PATH"] { text = space_variable_put(text, name, path) }
+    let script = "cd -- \"$$1\" || exit 1; exec /bin/bash -c \"$$2\" 2>&1"
+    let argv: Vec<str> = ["/usr/bin/timeout", "-k", "10", "3600", "/bin/sh", "-c", script, "openchamber-setup", path.clone(), text]
+    let done: Result<SpaceResult, SpaceFault> = try space_run(hub, id, argv, SpaceExec { timeout_ms: 3660000, limit: 262144, tail: true, group: true })
+    match done {
+        .Ok(result) => {
+            let said = if result.out.is_empty() { result.err.clone() } else if result.err.is_empty() { result.out.clone() } else { "${result.out}\n${result.err}" }
+            (.Some(result.code), result.code == 124 && space_now_ms() - began >= 3600000, space_kept_output(said))
+        },
+        .Err(fault) => (.None, fault.code == "command_timeout", space_kept_output(fault.message)),
+    }
+}
+
+// /\$\{?NAME\}?/g: one optional brace on either side.
+priv fn space_variable_put(text: str, name: str, value: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) == 36 {
+            let from = if at + 1 < text.len() && text.byte(at + 1) == 123 { at + 2 } else { at + 1 }
+            if text[from..text.len()].starts_with(name) {
+                out.push(value)
+                at = from + name.len()
+                if at < text.len() && text.byte(at) == 125 { at += 1 }
+                continue
+            }
+        }
+        let next = std.text.decode_char(text, at)
+        out.push(text[at..at + next.len])
+        at += next.len
+    }
+    out
+}
+
+priv fn space_control(c: std.text.Char) -> bool { c < 32 || (c >= 127 && c < 160) }
+
+// What a terminal would show in the end, without its colours and moves.
+priv fn space_plain_line(line: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    let size = line.len()
+    while at < size {
+        let next = std.text.decode_char(line, at)
+        let c = next.c
+        if c == 27 {
+            at += 1
+            if at >= size { break }
+            let kind = line.byte(at)
+            if kind == 93 {
+                at += 1
+                while at < size && line.byte(at) != 7 && line.byte(at) != 27 { at += 1 }
+                if at < size && line.byte(at) == 7 { at += 1 } else if at + 1 < size && line.byte(at + 1) == 92 { at += 2 }
+                continue
+            }
+            if kind == 91 {
+                let end = at + 1
+                while end < size && line.byte(end) >= 48 && line.byte(end) <= 63 { end += 1 }
+                while end < size && line.byte(end) >= 32 && line.byte(end) <= 47 { end += 1 }
+                if end < size && line.byte(end) >= 64 && line.byte(end) <= 126 { at = end + 1 } else { at += 1 }
+                continue
+            }
+            if kind >= 64 && kind <= 95 { at += 1 }
+            continue
+        }
+        at += next.len
+        if (space_control(c) && c != 9) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { continue }
+        out.push_char(c)
+    }
+    out
+}
+
+priv fn space_kept_output(text: str) -> str {
+    let lines: Vec<str> = []
+    for raw in text.split("\n") {
+        let last = ""
+        for part in raw.split("\r") { if !part.is_empty() { last = part.clone() } }
+        lines.push(space_plain_line(last))
+    }
+    while !lines.is_empty() && plain_trim(lines[lines.len() - 1]).is_empty() { let _ = try lines.pop() }
+    let from = if lines.len() > 200 { lines.len() - 200 } else { 0 }
+    let kept = std.text.join(lines.slice(from, lines.len()), "\n")
+    let units = action_units(kept)
+    if units <= 32768 { return kept }
+    let (at, skip): (u64, u64) = (0, units - 32768)
+    for c in kept.chars() {
+        if skip == 0 { break }
+        let size: u64 = if c > 65535 { 2 } else { 1 }
+        skip = if skip > size { skip - size } else { 0 }
+        at += space_width(c)
+    }
+    kept[at..kept.len()].clone()
+}
+
+priv fn space_setup_ask(hub: SpaceHub, id: str, body: std.json.Value) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    space_not_pending(hub, id)?
+    if !space_strict(body, ["commands"]) { fail space_refusal("setupCommands") }
+    let commands = space_commands(space_at(body, "commands")) ?? { fail space_refusal("setupCommands") }
+    let _ = space_running_row(hub, id, "The setup commands run inside a running space. Start the space.")?
+    let path = field_text(space_record(hub, id), "spacePath")
+    if path.is_empty() { fail space_fault("space_record_unreadable", "The host's record of this space cannot be read, so it does not know where the project is inside. Remove the space and create it again.") }
+    space_setup_start(hub, id, path, commands)?
+    space_row_of(hub, id)?.json.clone()
+}
+
+priv fn space_setup_read(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let row = space_row_of(hub, id)?
+    let kept = space_at(space_record(hub, id), "setup")
+    let output = if field_text(kept, "state") == "failed" { space_at(kept, "output").encode() } else { "null" }
+    "{\"setup\":${row.setup.encode()},\"output\":$output}"
+}
+
+// Removing.
+priv fn space_chats_keep(hub: SpaceHub, row: SpaceRow, unsaved: bool) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let running = row.state == "running"
+    let started = false
+    if row.state == "exited" {
+        space_stray_wait(hub, row.id)
+        let done: Result<(), SpaceFault> = try space_start_found(hub, row.id)
+        if done is .Err(fault) { space_warn("space ${row.id} did not start to give its chats", fault) } else { running = true; started = true }
+    }
+    let saved: Result<str, SpaceFault> = try space_chats_save(hub, row, running, unsaved)
+    if saved is .Err(_) && started {
+        let back: Result<(), SpaceFault> = try space_stop_found(hub, row.id)
+        if back is .Err(fault) { space_warn("space ${row.id} started for its chats is still running", fault) }
+    }
+    saved?.clone()
+}
+
+priv fn space_start_found(hub: SpaceHub, id: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } { space_start_on(hub, space_work(hub, space_docker_of(hub, id)?), id)? }
+
+priv fn space_removed_json(id: str, gone: bool, refs: Option<bool>, failures: Vec<str>, chats: str) -> str {
+    "{\"id\":\"$id\",\"removed\":$gone,\"refsRemoved\":${if refs is .Some(done) { "$done" } else { "null" }},\"failures\":[${std.text.join(failures, ",")}],\"chats\":$chats}"
+}
+
+priv fn space_remove_it(hub: SpaceHub, id: str, unsaved: bool) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let (gone, text) = space_remove_one_way(hub, id, unsaved)?
+    if gone { space_say(hub, id, "{\"type\":\"openchamber:space-progress\",\"properties\":{\"spaceId\":\"$id\",\"step\":\"removed\",\"failure\":null,\"timestamp\":${space_now_ms()}}}") }
+    text
+}
+
+priv fn space_remove_one_way(hub: SpaceHub, id: str, unsaved: bool) -> (bool, str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    if hub.shared.with_mutex({ mut s => s.pending.get_cloned(id) }) is .Some(entry) {
+        if entry.state != "failed" { fail space_fault("space_preparing", "This space is still being made. Wait for it, then remove it.") }
+        hub.shared.with_mutex { mut s => let _ = s.pending.remove(id) }
+        if !space_all(hub).spaces.any({ space => space.id == id }) { return (true, space_removed_json(id, true, .None, [], "null")) }
+        let (gone, refs, failures) = space_forget(hub, id, entry.project)
+        return (gone, space_removed_json(id, gone, refs, failures, "null"))
+    }
+    let row = space_row_of(hub, id)?
+    let chats = if row.state == "failed" { "null" } else { space_chats_keep(hub, row, unsaved)? }
+    let kept = field_text(space_record(hub, id), "repository")
+    let (gone, refs, failures) = space_forget(hub, id, if kept.is_empty() { row.project ?? "" } else { kept })
+    space_changed(hub)
+    (gone, space_removed_json(id, gone, refs, failures, chats))
+}
+
+priv fn space_remove_ask(hub: SpaceHub, id: str, unsaved: bool) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    space_remove_it(hub, id, unsaved)?
+}
+
+// Names and settings.
+priv fn space_title_ask(hub: SpaceHub, id: str, title: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let row = space_row_of(hub, id)?
+    space_hold(hub, "records")
+    let done: Result<SpaceRecordTitle, SpaceFault> = try space_record_title(hub.data, id, .Str { value: title.clone() }, "user")
+    space_unhold(hub, "records")
+    let set = done?.task_title.encode()
+    space_say(hub, id, space_title_event(id, set))
+    if row.state == "running" {
+        space_hold(hub, "settings")
+        space_title_deliver(hub, id)
+        space_unhold(hub, "settings")
+    }
+    "{\"applied\":true,\"taskTitle\":$set}"
+}
+
+priv fn space_title_event(id: str, title: str) -> str { "{\"type\":\"openchamber:space-task-title.updated\",\"properties\":{\"spaceId\":\"$id\",\"taskTitle\":$title}}" }
+
+priv fn space_each_running(hub: SpaceHub, name: str, text: str, said: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    for space in space_all(hub).spaces {
+        if space.state == "running" && !hub.shared.with_mutex({ mut s => s.pending.contains(space.id) }) { space_settings_file(hub, space.id, name, text, said) }
+    }
+}
+
+priv fn space_idle_ask(hub: SpaceHub, body: std.json.Value) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let hours = space_at(body, "hours").as_i64() ?? 0
+    if !space_strict(body, ["enabled", "hours"]) || !space_at(body, "enabled").is_bool() || hours < 1 || hours > 168 {
+        fail space_fault("invalid_idle_stop", "The idle stop is on or off, with a whole number of hours from 1 to 168.")
+    }
+    let text = "{\"enabled\":${space_at(body, "enabled").encode()},\"hours\":$hours}"
+    space_hold(hub, "settings")
+    defer space_unhold(hub, "settings")
+    SpaceSide.save_idle(space_json(text))?
+    space_each_running(hub, "idle-stop.json", text, "idle stop setting")
+    text
+}
+
+priv fn space_mode_changed(hub: SpaceHub) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    space_hold(hub, "settings")
+    space_each_running(hub, "permission-default.json", SpaceSide.mode().encode(), "default permission mode")
+    space_unhold(hub, "settings")
+}
+
+priv fn space_journal_ask(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    let _ = space_running_row(hub, id, "The journal lives in the memory of the space's gatekeeper and is gone with a stop. Start the space to record new attempts.")?
+    space_journal(space_docker_of(hub, id)?, id)?.encode()
+}
+
+// Bringing the work back.
+priv fn space_apply_from(hub: SpaceHub, id: str) -> (str, str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_not_pending(hub, id)?
+    let row = space_row_of(hub, id)?
+    let record = space_record(hub, id)
+    let repository = if field_text(record, "repository").is_empty() { row.project ?? "" } else { field_text(record, "repository") }
+    if repository.is_empty() { fail space_fault("project_not_registered", "The project this space was made for is no longer registered, so its work has nowhere to go.") }
+    if row.state != "running" { fail space_fault("space_not_running", "The space is stopped. Start it to apply its work.") }
+    let path = field_text(record, "spacePath")
+    (repository, if path.is_empty() { row.directory ?? "" } else { path })
+}
+
+priv fn space_preview_ask(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    let (repository, path) = space_apply_from(hub, id)?
+    let brought = space_code_out(space_docker_of(hub, id)?, repository, id, path)?
+    let state = space_apply_state(repository, id)?
+    "${brought[0..brought.len() - 1]},${state[1..state.len()]}"
+}
+
+priv fn space_apply_ask(hub: SpaceHub, id: str, body: std.json.Value) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_claim(hub, id)?
+    defer space_unclaim(hub, id)
+    let way = field_text(body, "as")
+    let after = body.get("removeAfterwards") ?? .Bool(false)
+    if (way != "branch" && way != "changes") || !after.is_bool() || (way == "branch" && space_at(body, "branch").as_str().is_none()) {
+        fail space_fault("invalid_apply_request", "The work is applied as a branch, with its name, or as uncommitted changes.")
+    }
+    let (repository, path) = space_apply_from(hub, id)?
+    let brought = space_code_out(space_docker_of(hub, id)?, repository, id, path)?
+    let applied = if way == "branch" {
+        let made = space_apply_branch(repository, id, field_text(body, "branch"))?
+        "{\"status\":\"applied\",${made[1..made.len()]}"
+    } else { space_apply_changes(repository, id)? }
+    let (removal, kept) = ("null", "null")
+    if after == .Bool(true) && field_text(space_json(applied), "status") == "applied" {
+        let done: Result<str, SpaceFault> = try space_remove_it(hub, id, false)
+        match done {
+            .Ok(text) => { removal = text.clone() },
+            .Err(fault) => { if fault.code != "chats_not_saved" { fail fault.clone() }; kept = space_fault_json(fault) },
+        }
+    }
+    "{\"brought\":$brought,\"applied\":$applied,\"removal\":$removal,\"kept\":$kept}"
+}
+
+// Long work, one call per thread.
+priv fn space_job(hub: SpaceHub, job: SpaceTask) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    if job.kind == "create" { space_prepare(hub, job.id, job.data) }
+    if job.kind == "setup" { space_setup_run(hub, job.id, job.data) }
+    if job.kind == "repair" { space_repair(hub, job.id) }
+    if job.kind == "lost" { space_grants_lost(hub) }
+    if job.kind == "mode" { space_mode_changed(hub) }
+    if job.kind == "stray" {
+        let done: Result<(), SpaceFault> = try space_stop_found(hub, job.id)
+        hub.shared.with_mutex { mut s => let _ = s.stray.remove(job.id) }
+        if done is .Err(fault) { space_warn("the gatekeeper beside stopped space ${job.id} still runs", fault) }
+    }
+    if job.kind == "pull" {
+        if space_place_named(hub, job.id) is .Some(docker) {
+            let done: Result<(), SpaceFault> = try space_pull(hub, space_work(hub, docker))
+            if done is .Err(fault) { space_warn("the image download failed", fault) }
+        }
+    }
+    if job.kind == "dockset" { space_docking(hub, field_text(job.data, "action")) }
+    if job.kind == "history" {
+        let sent: Result<str, SpaceFault> = try space_history_send(hub, job.id, job.data)
+        let state = match sent {
+            .Ok(found) => found.clone(),
+            .Err(fault) => {
+                let cause = field_text(fault.details, "cause")
+                SpaceSide.log("[spaces] the history of space ${job.id} did not arrive: ${if cause.is_empty() { fault.code.clone() } else { cause }}")
+                "failed"
+            },
+        }
+        let _ = space_record_change(hub, job.id, "{\"history\":\"$state\"}")
+    }
+}
+
+// Two starts at once share one transfer.
+priv fn space_history_send(hub: SpaceHub, id: str, data: std.json.Value) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_hold(hub, "history:$id")
+    defer space_unhold(hub, "history:$id")
+    space_code_history(space_docker_of(hub, id)?, field_text(data, "repository"), id, field_text(data, "spacePath"), field_text(data, "base"))?
+}

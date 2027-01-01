@@ -1,0 +1,546 @@
+namespace server
+
+// One Docker: the spaces on it, how a space is made, started, stopped and
+// removed. As places/docker.ts and docker-tools.ts of the old server.
+
+// What the tools volume holds, from the versions this server was built with.
+priv struct SpaceTools { web: str, opencode: str }
+
+priv fn space_tools_packages(tools: SpaceTools) -> str {
+    "{\"@openchamber/web\":${std.json.encode(tools.web)},\"@opencode/cli\":${std.json.encode(tools.opencode)},\"@opencode/plugin\":${std.json.encode(tools.opencode)},\"bun\":\"1.4.4\",\"pnpm\":\"12.11.2\"}"
+}
+
+priv fn space_hex(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text)) }
+
+priv fn space_tools_key(tools: SpaceTools) -> str {
+    let source = "{\"kind\":\"registry\",\"packages\":${space_tools_packages(tools)},\"revision\":\"\"}"
+    space_hex("{\"source\":$source,\"image\":${std.json.encode(SPACE_IMAGE)},\"filler\":\"${space_hex(space_filler())}\"}")[0..16].clone()
+}
+
+priv fn space_tools_words(tools: SpaceTools) -> str { "web ${tools.web}, opencode ${tools.opencode}" }
+
+priv fn space_fill_input(tools: SpaceTools) -> str {
+    let manifest = "{\"name\":\"openchamber-space-tools\",\"private\":true,\"dependencies\":${space_tools_packages(tools)}}"
+    "{\"key\":\"${space_tools_key(tools)}\",\"files\":[{\"name\":\"package.json\",\"bytes\":${manifest.len()}}]}\n$manifest"
+}
+
+// Steps that take minutes are announced, so that the window can say what it waits for.
+priv struct SpaceWork { docker: SpaceDocker, tools: SpaceTools }
+
+priv fn space_now_iso() -> str needs { std.sys.Clock } { space_iso(std.time.wall_ns() / 1000000) }
+
+// Date.prototype.toISOString.
+priv fn space_iso(ms: i64) -> str {
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 })
+    let base = text[0..19].clone()
+    let part = "${1000 + ms % 1000}"
+    "$base.${part[1..4]}Z"
+}
+
+// Runs `work` unless the same key runs already, then waits for that run.
+priv fn space_turn(hub: SpaceHub, work: SpaceWork, name: str) -> Option<u64> {
+    let key = "${work.docker.place}:$name"
+    hub.shared.with_mutex { mut s =>
+        if s.running.contains(key) { return .None }
+        s.turn += 1
+        s.running.insert(key.clone(), s.turn)
+        .Some(s.turn)
+    }
+}
+
+priv fn space_turn_end(hub: SpaceHub, work: SpaceWork, name: str, fault: Option<SpaceFault>) {
+    let key = "${work.docker.place}:$name"
+    hub.shared.with_mutex { mut s =>
+        let turn = s.running.get_cloned(key) ?? 0
+        let _ = s.running.remove(key)
+        s.done.insert(key.clone(), SpaceOutcome { turn, fault: fault.clone() })
+    }
+}
+
+priv fn space_turn_wait(hub: SpaceHub, work: SpaceWork, name: str) needs { std.sys.Clock } fails { SpaceFault } {
+    let key = "${work.docker.place}:$name"
+    let turn = hub.shared.with_mutex { mut s => s.running.get_cloned(key) ?? 0 }
+    loop {
+        let (over, fault): (bool, Option<SpaceFault>) = hub.shared.with_mutex { mut s =>
+            if turn != 0 && s.running.get_cloned(key) == .Some(turn) { return (false, .None) }
+            (true, if s.done.get_cloned(key) is .Some(outcome) { outcome.fault.clone() } else { .None })
+        }
+        if over {
+            if fault is .Some(failed) { fail failed.clone() }
+            return
+        }
+        space_sleep(50)
+    }
+}
+
+priv fn space_make_step(hub: SpaceHub, work: SpaceWork, id: str, step: str) needs { std.sys.Clock } {
+    if id.is_empty() { return }
+    hub.shared.with_mutex { mut s => if s.steps.contains(id) { space_mark_step(mut s, id, step.clone()) } }
+}
+
+priv fn space_pulling(hub: SpaceHub, work: SpaceWork) -> bool { hub.shared.with_mutex { mut s => s.running.contains("${work.docker.place}:pull") } }
+
+priv fn space_pull(hub: SpaceHub, work: SpaceWork) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if space_turn(hub, work, "pull").is_none() { return space_turn_wait(hub, work, "pull")? }
+    let result: Result<SpaceResult, SpaceFault> = try space_docker_run(work.docker, ["pull", SPACE_IMAGE.clone()], 1200000)
+    let fault: Option<SpaceFault> = match result {
+        .Err(failed) => .Some(failed.clone()),
+        .Ok(found) => if found.code == 0 { .None } else {
+            let said = plain_trim(found.err)
+            .Some(space_fault("image_pull_failed", "Could not download the base image: ${if said.is_empty() { "exit code ${found.code}" } else { said }}. Common causes: no internet access on the Docker machine, or Docker's credential helper cannot run in this session."))
+        },
+    }
+    hub.shared.with_mutex { mut s => if fault is .Some(failed) { s.pull_failures.insert(work.docker.place.clone(), (failed.code.clone(), failed.message.clone())) } else { let _ = s.pull_failures.remove(work.docker.place) } }
+    space_turn_end(hub, work, "pull", fault.clone())
+    if fault is .Some(failed) { fail failed.clone() }
+}
+
+// True when the image had to be downloaded.
+priv fn space_image_ready(hub: SpaceHub, work: SpaceWork, id: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if !space_inspect(work.docker, "image", SPACE_IMAGE)?.is_null() { return false }
+    space_make_step(hub, work, id, "downloading_image")
+    space_pull(hub, work)?
+    true
+}
+
+// The tools volume.
+priv fn space_tools_volume(hub: SpaceHub, work: SpaceWork) -> str { space_tools_name(work.docker.owner, space_tools_key(work.tools)) }
+
+priv fn space_tools_found(docker: SpaceDocker, kind: str, role: str, key: str) -> Vec<str>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let out: Vec<str> = []
+    for entry in space_find(docker, kind, space_tools_filter(docker.owner, role, key))? {
+        if space_tools_labelled(space_entry_labels(kind, entry)) is .Some((_, owner, _)) {
+            if owner == docker.owner { out.push(space_entry_name(entry)) }
+        }
+    }
+    out
+}
+
+priv fn space_tools_sweep(hub: SpaceHub, work: SpaceWork) -> Vec<SpaceLeftover> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let failed: Vec<SpaceLeftover> = []
+    for name in space_tools_found(work.docker, "container", "", space_tools_key(work.tools))? {
+        if space_remove_one(work.docker, "container", name) is .Some(left) { failed.push(left) }
+    }
+    failed
+}
+
+// Empty when the volume was never filled to the end.
+priv fn space_tools_marker(hub: SpaceHub, work: SpaceWork) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let key = space_tools_key(work.tools)
+    let labels = space_tools_labels(work.docker.owner, "tools-check", key, space_tools_words(work.tools), space_now_iso())
+    let args = space_marker_args(space_tools_name(work.docker.owner, key, "check"), labels, space_tools_volume(hub, work))
+    let result = space_docker_run(work.docker, args, SPACE_CHANGE_MS)?
+    if result.code == SPACE_MARKER_MISSING { return "missing" }
+    if result.code != 0 { fail space_docker_fault(args, result) }
+    if plain_trim(result.out) == key { "filled" } else { "wrong" }
+}
+
+priv fn space_tools_undo(hub: SpaceHub, work: SpaceWork) -> Vec<SpaceLeftover> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let volume = space_tools_volume(hub, work)
+    let failed = space_tools_sweep(hub, work) catch {
+        SpaceFault { message, .. } => return [SpaceLeftover { kind: "volume", name: volume, message }]
+    }
+    for left in space_remove_named(work.docker, [("volume", volume.clone())]) { failed.push(left.clone()) }
+    failed
+}
+
+priv fn space_tools_install(hub: SpaceHub, work: SpaceWork) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let key = space_tools_key(work.tools)
+    let owner = work.docker.owner.clone()
+    let words = space_tools_words(work.tools)
+    let create: Vec<str> = ["volume", "create"]
+    space_args(mut create, space_tools_labels(owner, "tools", key, words, space_now_iso()))
+    create.push(space_tools_volume(hub, work))
+    let _ = space_docker_do(work.docker, create)?
+    let args = space_fill_args(space_tools_name(owner, key, "fill"), space_tools_labels(owner, "tools-fill", key, words, space_now_iso()), space_tools_volume(hub, work), space_filler())
+    let result = space_docker_run(work.docker, args, 1800000, space_fill_input(work.tools), 16777216)?
+    if result.code != 0 {
+        let said = space_tail(result.err)
+        fail space_fault("tools_fill_failed", "Installing $words failed: ${if said.is_empty() { "exit code ${result.code}" } else { said }}. Common causes: the Docker machine cannot reach the npm registry, or this version was never published.")
+    }
+    if space_tools_marker(hub, work)? != "filled" {
+        fail space_fault("tools_fill_failed", "Installing $words ended without the fill marker, or the space user cannot read it.")
+    }
+}
+
+priv fn space_tools_fill(hub: SpaceHub, work: SpaceWork) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let done: Result<(), SpaceFault> = try space_tools_install(hub, work)
+    let .Err(fault) = done else { return }
+    let failed = space_tools_undo(hub, work)
+    let uncertain = space_interrupted(fault.code)
+    if uncertain {
+        space_sleep(2000)
+        failed = space_tools_undo(hub, work)
+    }
+    let more = if failed.is_empty() { "" } else { " Clean-up also failed for: ${space_leftover_words(failed)}." }
+    fail SpaceFault { code: fault.code.clone(), message: "Could not prepare the tools for spaces. ${fault.message}$more",
+        details: std.json.Value.parse("{\"rollbackFailures\":${space_leftover_json(failed)},\"uncertain\":$uncertain}") ?? .Null }
+}
+
+// Volumes of older versions that no container uses any more. Docker refuses the others.
+priv fn space_tools_prune(hub: SpaceHub, work: SpaceWork) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let current = space_tools_volume(hub, work)
+    let names = space_tools_found(work.docker, "volume", "tools", "") ?? return
+    for name in names {
+        if name != current { let _ = space_remove_one(work.docker, "volume", name) }
+    }
+}
+
+priv fn space_tools_once(hub: SpaceHub, work: SpaceWork) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let volume = space_tools_volume(hub, work)
+    let key = space_tools_key(work.tools)
+    let existing = space_inspect(work.docker, "volume", volume)?
+    if !existing.is_null() && space_tools_labelled(space_at(existing, "Labels")) != .Some(("tools", work.docker.owner.clone(), key)) {
+        fail space_fault("tools_volume_not_ours", "Docker already has a volume named $volume that this OpenChamber installation did not create. Remove it, then try again.")
+    }
+    let old: Vec<str> = []
+    for left in space_tools_sweep(hub, work)? { old.push("${left.name} (${left.message})") }
+    if !old.is_empty() { fail space_fault("tools_cleanup_failed", "Could not remove an old tools container: ${std.text.join(old, ", ")}") }
+    if !existing.is_null() {
+        let marker = space_tools_marker(hub, work)?
+        if marker == "filled" { return }
+        if space_remove_one(work.docker, "volume", volume) is .Some(left) {
+            if marker == "wrong" {
+                fail SpaceFault { code: "tools_marker_mismatch", message: "The tools for spaces are damaged and must be installed again, but spaces still use them. Apply or discard the work in the spaces that were made with ${space_tools_words(work.tools)}, remove those spaces, then try again.",
+                    details: std.json.Value.parse("{\"volume\":${std.json.encode(volume)},\"reason\":${std.json.encode(left.message)}}") ?? .Null }
+            }
+            fail space_fault("tools_volume_stuck", "The tools volume $volume was never filled to the end and could not be removed: ${left.message}")
+        }
+    }
+    hub.shared.with_mutex { mut s =>
+        for id in s.steps.keys() { if s.steps.get_cloned(id) == .Some("tools") { space_mark_step(mut s, id, "preparing_tools") } }
+        s.running.insert("${work.docker.place}:filling", 1)
+    }
+    space_tools_fill(hub, work)?
+    space_tools_prune(hub, work)
+}
+
+// True when this call waited for an installation.
+priv fn space_tools_ready(hub: SpaceHub, work: SpaceWork, id: str) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let before = hub.shared.with_mutex { mut s =>
+        let held = s.steps.get_cloned(id) ?? ""
+        if s.steps.contains(id) { space_mark_step(mut s, id, if s.running.contains("${work.docker.place}:filling") { "preparing_tools" } else { "tools" }) }
+        held
+    }
+    let result: Result<(), SpaceFault> = if space_turn(hub, work, "tools").is_some() {
+        let done: Result<(), SpaceFault> = try space_tools_once(hub, work)
+        hub.shared.with_mutex { mut s => let _ = s.running.remove("${work.docker.place}:filling") }
+        space_turn_end(hub, work, "tools", if done is .Err(fault) { .Some(fault.clone()) } else { .None })
+        done
+    } else { try space_turn_wait(hub, work, "tools") }
+    let slow = hub.shared.with_mutex { mut s =>
+        let filled = s.steps.get_cloned(id) == .Some("preparing_tools")
+        if !filled && s.steps.contains(id) { s.steps.insert(id.clone(), before.clone()) }
+        filled
+    }
+    result?
+    slow
+}
+
+// Docker makes an unlabelled volume of the same name when a container asks for one that is gone.
+priv fn space_tools_unlabelled(hub: SpaceHub, work: SpaceWork, name: str) -> Vec<SpaceLeftover> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let entry = space_inspect(work.docker, "volume", name) catch {
+        SpaceFault { message, .. } => return [SpaceLeftover { kind: "volume", name: name.clone(), message }]
+    }
+    if entry.is_null() || !space_keys(space_at(entry, "Labels")).is_empty() { return [] }
+    if space_remove_one(work.docker, "volume", name) is .Some(left) { [left] } else { [] }
+}
+
+// Resources.
+priv struct SpaceResource { kind: str, name: str, who: SpaceIdentity, role: str, entry: std.json.Value }
+
+priv fn space_resources(docker: SpaceDocker, id: str = "") -> Vec<SpaceResource> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let out: Vec<SpaceResource> = []
+    for kind in ["container", "volume", "network"] {
+        for entry in space_find(docker, kind, space_filter(docker.owner, id))? {
+            let .Some((who, role, owner)) = space_labelled(space_entry_labels(kind, entry)) else { continue }
+            if owner == docker.owner && (id.is_empty() || who.id == id) {
+                out.push(SpaceResource { kind: kind.clone(), name: space_entry_name(entry), who, role, entry: entry.clone() })
+            }
+        }
+    }
+    out
+}
+
+priv struct SpaceListed {
+    id: str, name: str, project: str, created: str, place: str, state: str, stopped_idle: bool = false, gate_running: bool = false,
+    orphans: Vec<(str, str)> = [], missing: Vec<str> = [],
+}
+
+priv fn space_listing(docker: SpaceDocker) -> Vec<SpaceListed> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let all = space_resources(docker)?
+    let ids: Vec<str> = []
+    for item in all { if !ids.contains(item.who.id) { ids.push(item.who.id.clone()) } }
+    let out: Vec<SpaceListed> = []
+    for id in ids {
+        let group = all.clone()
+        group.retain { item => item.who.id == id }
+        let main: Option<SpaceResource> = .None
+        let guard: Option<SpaceResource> = .None
+        for item in group {
+            if item.role == "space" && (main.is_none() || item.name == space_name_of(id, "space")) { main = .Some(item.clone()) }
+            if item.role == "gatekeeper" && guard.is_none() { guard = .Some(item.clone()) }
+        }
+        let who = if main is .Some(found) { found.who.clone() } else { group[0].who.clone() }
+        let row = SpaceListed { id: id.clone(), name: who.name, project: who.project, created: who.created, place: docker.place.clone(), state: "missing" }
+        row.gate_running = if guard is .Some(found) { space_is_running(found.entry) } else { false }
+        if main is .Some(found) {
+            row.state = if space_is_running(found.entry) { "running" } else { "exited" }
+            row.stopped_idle = row.state == "exited" && space_at(space_at(found.entry, "State"), "ExitCode").as_i64() == .Some(SPACE_IDLE_EXIT.to_i64())
+            for role in ["network", "outer-network", "volume-work", "volume-home"] {
+                let name = space_name_of(id, role)
+                if !group.any({ item => item.name == name }) { row.missing.push(name) }
+            }
+            if guard.is_none() || (row.state == "running" && !row.gate_running) { row.missing.push(space_name_of(id, "gatekeeper")) }
+        } else {
+            for item in group { row.orphans.push((item.kind.clone(), item.name.clone())) }
+        }
+        out.push(row)
+    }
+    out
+}
+
+// Containers hold the networks and volumes, and come first in the list.
+priv fn space_remove(docker: SpaceDocker, id: str) -> (Vec<(str, str)>, Vec<SpaceLeftover>) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_id_required(id)?
+    let removed: Vec<(str, str)> = []
+    let failed: Vec<SpaceLeftover> = []
+    for item in space_resources(docker, id)? {
+        if space_remove_one(docker, item.kind, item.name) is .Some(left) { failed.push(left) } else { removed.push((item.kind.clone(), item.name.clone())) }
+    }
+    (removed, failed)
+}
+
+priv fn space_undo(docker: SpaceDocker, id: str) -> Vec<SpaceLeftover> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let (_, failed) = space_remove(docker, id) catch { SpaceFault { message, .. } => return [SpaceLeftover { kind: "space", name: id.clone(), message }] }
+    failed
+}
+
+priv fn space_inspected(docker: SpaceDocker, id: str, container: std.json.Value) -> Vec<SpaceViolation> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let network = space_inspect(docker, "network", space_name_of(id, "network"))?
+    let tools: std.json.Value = .Null
+    for mount in space_rows(container, "Mounts") {
+        let name = field_text(mount, "Name")
+        if field_text(mount, "Destination") == SPACE_TOOLS && !name.is_empty() { tools = space_inspect(docker, "volume", name)?; break }
+    }
+    space_violations(id, docker.owner, container, network, tools)
+}
+
+priv fn space_gate_inspected(docker: SpaceDocker, id: str, container: std.json.Value) -> Vec<SpaceViolation> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_gate_violations(id, docker.owner, container, space_inspect(docker, "network", space_name_of(id, "outer-network"))?)
+}
+
+priv fn space_verify(docker: SpaceDocker, id: str) -> Vec<SpaceViolation> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let out = space_inspected(docker, id, space_container(docker, id)?)?
+    let gate = space_own_container(docker, id, space_name_of(id, "gatekeeper"))?
+    if gate.is_null() { space_violate(mut out, "gatekeeper_missing", "The space has no gatekeeper container"); return out }
+    for row in space_gate_inspected(docker, id, gate)? { out.push(row.clone()) }
+    out
+}
+
+priv fn space_violation_words(list: Vec<SpaceViolation>) -> str {
+    let rows: Vec<str> = []
+    for row in list { rows.push(row.message.clone()) }
+    std.text.join(rows, "; ")
+}
+
+priv fn space_violation_json(list: Vec<SpaceViolation>) -> str {
+    let rows: Vec<str> = []
+    for row in list { rows.push("{\"check\":${std.json.encode(row.check)},\"message\":${std.json.encode(row.message)}}") }
+    "[${std.text.join(rows, ",")}]"
+}
+
+// Nothing starts before its inspection shows every restriction it was made with.
+priv fn space_must_hold(list: Vec<SpaceViolation>, what: str) fails { SpaceFault } {
+    if list.is_empty() { return }
+    fail SpaceFault { code: "space_verification_failed", message: "The new $what does not match the requested restrictions: ${space_violation_words(list)}",
+        details: std.json.Value.parse("{\"violations\":${space_violation_json(list)}}") ?? .Null }
+}
+
+priv fn space_gate_address(docker: SpaceDocker, id: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let entry = space_own_container(docker, id, space_name_of(id, "gatekeeper"))?
+    let address = field_text(space_at(space_at(space_at(entry, "NetworkSettings"), "Networks"), space_name_of(id, "network")), "IPAddress")
+    if (try std.sys.IpAddr.parse(address)) is .Err(_) {
+        fail space_fault("gatekeeper_address_unknown", "The runtime reports no address for the network filter of space $id on the space's network, so its listeners cannot be bound.")
+    }
+    address
+}
+
+priv fn space_make(hub: SpaceHub, work: SpaceWork, who: SpaceIdentity, memory: u64, config: Option<str>, mut volume: str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { SpaceFault } {
+    let docker = work.docker.clone()
+    let id = who.id.clone()
+    let slow = space_image_ready(hub, work, id)?
+    slow = space_tools_ready(hub, work, id)? || slow
+    volume = space_tools_volume(hub, work)
+    if slow { space_make_step(hub, work, id, "creating") }
+    let owner = docker.owner.clone()
+    let _ = space_docker_do(docker, space_network_args(space_name_of(id, "network"), space_labels(owner, "network", who), true))?
+    let _ = space_docker_do(docker, space_network_args(space_name_of(id, "outer-network"), space_labels(owner, "outer-network", who), false))?
+    for name in ["volume-work", "volume-home"] {
+        let args: Vec<str> = ["volume", "create"]
+        space_args(mut args, space_labels(owner, "volume", who))
+        args.push(space_name_of(id, name))
+        let _ = space_docker_do(docker, args)?
+    }
+    let _ = space_docker_do(docker, space_ownership_args(id, space_labels(owner, "setup", who)))?
+    let gate = space_name_of(id, "gatekeeper")
+    let _ = space_docker_do(docker, space_gate_create(id, space_labels(owner, "gatekeeper", who)))?
+    let _ = space_docker_do(docker, ["network", "connect", space_name_of(id, "outer-network"), gate.clone()])?
+    space_must_hold(space_gate_inspected(docker, id, space_own_container(docker, id, gate)?)?, "gatekeeper")?
+    let _ = space_docker_do(docker, ["start", gate.clone()])?
+    space_gate_write(docker, id, space_gate_address(docker, id)?, true)?
+    space_wait_ready(docker, id, true)?
+    let name = space_name_of(id, "space")
+    let _ = space_docker_do(docker, space_create(id, name, space_labels(owner, "space", who), volume, memory, config))?
+    space_must_hold(space_inspected(docker, id, space_own_container(docker, id, name)?)?, "container")?
+    let _ = space_docker_do(docker, ["start", name.clone()])?
+    space_link_plugin(docker, id, true)?
+    let token = std.enc.base64_str(std.sys.Random.bytes(32) ?? { fail space_fault("space_create_failed", "No random bytes for the token of the space") }, .UrlNoPad)
+    space_write_file(docker, id, "token", token, "store the server token", true)?
+    space_wait_ready(docker, id, false)?
+}
+
+// A failed creation leaves nothing behind. An interrupted step may still finish in
+// Docker, so its clean-up runs twice.
+priv fn space_create_on(hub: SpaceHub, work: SpaceWork, who: SpaceIdentity, memory: u64, config: Option<str>)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { SpaceFault } {
+    let docker = work.docker.clone()
+    let id = who.id.clone()
+    let taken: Vec<(str, str)> = [("container", space_name_of(id, "space")), ("container", space_name_of(id, "setup")), ("container", space_name_of(id, "gatekeeper")),
+        ("network", space_name_of(id, "network")), ("network", space_name_of(id, "outer-network")), ("volume", space_name_of(id, "volume-work")), ("volume", space_name_of(id, "volume-home"))]
+    for (kind, name) in taken {
+        if !space_inspect(docker, kind, name)?.is_null() {
+            fail space_fault("space_name_taken", "Docker already has a $kind named $name. Remove it or create the space again.")
+        }
+    }
+    let volume = ""
+    let done: Result<(), SpaceFault> = try space_make(hub, work, who, memory, config, mut volume)
+    let .Err(fault) = done else { return }
+    let failed = space_undo(docker, id)
+    let uncertain = space_interrupted(fault.code)
+    if uncertain {
+        space_sleep(2000)
+        failed = space_undo(docker, id)
+        for left in space_remove_named(docker, taken) { failed.push(left.clone()) }
+    }
+    if !volume.is_empty() { for left in space_tools_unlabelled(hub, work, volume) { failed.push(left.clone()) } }
+    let more = if failed.is_empty() { "" } else { " Clean-up also failed for: ${space_leftover_words(failed)}." }
+    let late = if uncertain { " Docker may still finish the interrupted step, so look at the spaces list." } else { "" }
+    fail SpaceFault { code: fault.code.clone(), message: "Could not create the space. ${fault.message}$more$late",
+        details: std.json.Value.parse("{\"original\":${fault.details.encode()},\"rollbackFailures\":${space_leftover_json(failed)},\"uncertain\":$uncertain}") ?? .Null }
+}
+
+priv fn space_gate_start(docker: SpaceDocker, id: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let entry = space_gate(docker, id)?
+    if !space_is_running(entry) {
+        space_must_hold(space_gate_inspected(docker, id, entry)?, "gatekeeper")?
+        let _ = space_docker_do(docker, ["start", space_name_of(id, "gatekeeper")])?
+    }
+    space_gate_write(docker, id, space_gate_address(docker, id)?, true)?
+    space_wait_ready(docker, id, true)?
+}
+
+// Moves a stopped space to the current tools: a new container on the same
+// volumes, the old one kept aside until the new one answers.
+priv fn space_recreate(hub: SpaceHub, work: SpaceWork, id: str, old: std.json.Value, volume: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let docker = work.docker.clone()
+    let name = space_name_of(id, "space")
+    let aside = space_name_of(id, "space-old")
+    let .Some((who, _, _)) = space_labelled(space_entry_labels("container", old)) else { fail space_fault("space_not_ours", "Container $name exists but this OpenChamber installation did not create it") }
+    let _ = space_docker_do(docker, ["rename", name.clone(), aside.clone()])?
+    let created = ""
+    let done: Result<(), SpaceFault> = try space_recreated(hub, work, who, old, volume, mut created)
+    if done is .Err(fault) {
+        let failed: Vec<SpaceLeftover> = []
+        if !created.is_empty() {
+            if space_remove_one(docker, "container", created) is .Some(left) { failed.push(SpaceLeftover { kind: left.kind, name: name.clone(), message: left.message }) }
+        }
+        let back: Result<str, SpaceFault> = try space_docker_do(docker, ["rename", aside.clone(), name.clone()])
+        if back is .Err(refused) {
+            let now = space_inspect(docker, "container", name) ?? .Null
+            if field_text(now, "Id") != field_text(old, "Id") { failed.push(SpaceLeftover { kind: "container", name: aside.clone(), message: refused.message.clone() }) }
+        }
+        for left in space_tools_unlabelled(hub, work, volume) { failed.push(left.clone()) }
+        let outcome = if failed.is_empty() { "The space keeps its old container." } else { "Putting the old container back failed for: ${space_leftover_words(failed)}. Start the space again to repair it." }
+        fail SpaceFault { code: fault.code.clone(), message: "Could not move the space to the current tools. ${fault.message} $outcome",
+            details: std.json.Value.parse("{\"original\":${fault.details.encode()},\"rollbackFailures\":${space_leftover_json(failed)}}") ?? .Null }
+    }
+    let _ = space_remove_one(docker, "container", aside)
+    space_tools_prune(hub, work)
+}
+
+priv fn space_recreated(hub: SpaceHub, work: SpaceWork, who: SpaceIdentity, old: std.json.Value, volume: str, mut created: str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let docker = work.docker.clone()
+    let memory = space_number(space_at(old, "HostConfig"), "Memory")
+    if memory < 67108864 { fail space_fault("invalid_memory_limit", "A space needs a memory limit of at least 67108864 bytes") }
+    let config: Option<str> = .None
+    for entry in space_list(space_at(old, "Config"), "Env") {
+        if config.is_none() && entry.starts_with("$SPACE_START_CONFIG=") { config = .Some(entry[SPACE_START_CONFIG.len() + 1..entry.len()].clone()) }
+    }
+    let args = space_create(who.id, space_name_of(who.id, "space"), space_labels(docker.owner, "space", who), volume, memory.to_u64(), config)
+    created = plain_trim(space_docker_do(docker, args)?)
+    space_must_hold(space_inspected(docker, who.id, space_own_container(docker, who.id, created)?)?, "container")?
+    let _ = space_docker_do(docker, ["start", created.clone()])?
+    space_wait_ready(docker, who.id, false)?
+}
+
+priv fn space_start_once(hub: SpaceHub, work: SpaceWork, id: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let docker = work.docker.clone()
+    let name = space_name_of(id, "space")
+    let aside = space_name_of(id, "space-old")
+    let container = space_own_container(docker, id, name)?
+    let waiting = space_own_container(docker, id, aside)?
+    if space_is_running(container) { return space_gate_start(docker, id)? }
+    if !waiting.is_null() {
+        if !container.is_null() {
+            if space_remove_stopped(docker, field_text(container, "Id")) is .Some(left) {
+                if space_is_running(space_own_container(docker, id, name)?) { return space_gate_start(docker, id)? }
+                fail space_fault("space_recreate_failed", "Could not remove the unfinished container $name: ${left.message}")
+            }
+        }
+        let _ = space_docker_do(docker, ["rename", aside.clone(), name.clone()])?
+        container = space_own_container(docker, id, name)?
+        if container.is_null() { fail space_fault("space_not_found", "Space $id lost its container during the repair of a move") }
+    }
+    if container.is_null() { fail space_fault("space_not_found", "Space $id has no container in Docker") }
+    let _ = space_image_ready(hub, work, "")?
+    let _ = space_tools_ready(hub, work, "")?
+    let volume = space_tools_volume(hub, work)
+    space_gate_start(docker, id)?
+    let mounted = ""
+    for mount in space_rows(container, "Mounts") { if field_text(mount, "Destination") == SPACE_TOOLS { mounted = field_text(mount, "Name"); break } }
+    if mounted != volume { return space_recreate(hub, work, id, container, volume)? }
+    let _ = space_docker_do(docker, ["start", name.clone()])?
+    space_wait_ready(docker, id, false)?
+}
+
+priv fn space_start_on(hub: SpaceHub, work: SpaceWork, id: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_id_required(id)?
+    if space_turn(hub, work, "start:$id").is_none() { return space_turn_wait(hub, work, "start:$id")? }
+    let done: Result<(), SpaceFault> = try space_start_once(hub, work, id)
+    space_turn_end(hub, work, "start:$id", if done is .Err(fault) { .Some(fault.clone()) } else { .None })
+    done?
+}
+
+priv fn space_stop_on(hub: SpaceHub, work: SpaceWork, id: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if hub.shared.with_mutex({ mut s => s.running.contains("${work.docker.place}:start:$id") }) { let _ = try space_turn_wait(hub, work, "start:$id") }
+    let _ = space_container(work.docker, id)?
+    let _ = space_docker_do(work.docker, ["stop", space_name_of(id, "space")])?
+    let gate = space_name_of(id, "gatekeeper")
+    if !space_own_container(work.docker, id, gate)?.is_null() { let _ = space_docker_do(work.docker, ["stop", gate])? }
+}
+
+// The command that reaches the server of a running space.
+priv fn space_reach_argv(docker: SpaceDocker, id: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if !space_is_running(space_container(docker, id)?) { fail space_fault("space_not_running", "Space $id is stopped. Start it, then try again.") }
+    space_exec_argv(docker, id)
+}
+
+priv fn space_exec_argv(docker: SpaceDocker, id: str) -> Vec<str> {
+    let out: Vec<str> = [docker.program.clone()]
+    space_args(mut out, space_docker_args(docker, ["exec", "--interactive", "--user", SPACE_USER.clone(), space_name_of(id, "space")]))
+    out
+}

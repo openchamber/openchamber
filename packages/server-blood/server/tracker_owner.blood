@@ -116,7 +116,7 @@ priv fn linear_admitted(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
         if config.managed {
             if !(chat_home(p.places,config,p.places.roots,id,now) is .In(_)) { return }
             let .Some(place) = p.places.known.get_view(id) else { return }
-            if place.gone || ((config.local_spaces || config.place_enabled) && place.directory.starts_with("/spaces/")) { return }
+            if place.gone || place.directory.starts_with("/spaces/") { return }
         }
         linear_enqueue(mut p,inputs)
     }

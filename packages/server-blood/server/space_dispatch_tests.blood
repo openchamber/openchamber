@@ -1,39 +1,92 @@
 namespace server
 
-test "a space receives project requests without host identity and only upgrades a socket" {
-    assert dispatch_rule("/api/config/agents").is_none()
-    assert dispatch_rule("/api/config/settings").is_some()
-    assert dispatch_rule("/api/session/ses_1/move").is_some()
+priv const SPACE_ONE: str = "a1b2c3d4e5f6"
+
+test "a request to a space loses this computer's credentials and only a socket upgrades" {
     let fields = http.ClientHeaders.new()
-    for key in ["Cookie","Authorization","X-Forwarded-Host","Origin"] { fields.set(key,"host-only") ?? () }
+    for key in ["Cookie","Authorization","X-Forwarded-Host","Origin","Forwarded","Referer"] { fields.set(key,"host-only") ?? () }
     fields.set("Sec-WebSocket-Protocol","example") ?? ()
     fields.set("X-OpenCode-Directory","/spaces/demo") ?? ()
     for socket in [false,true] {
-        let forwarded = space_headers(fields,socket)
-        assert !forwarded.contains("host-only") && forwarded.contains("x-opencode-directory: /spaces/demo")
-        assert forwarded.contains("sec-websocket-protocol: example") == socket
-        assert forwarded.contains("Upgrade: websocket") == socket
+        let sent = space_wire_headers(fields,socket) ?? ""
+        assert !sent.contains("host-only") && sent.contains("x-opencode-directory: /spaces/demo")
+        assert sent.contains("sec-websocket-protocol: example") == socket
+        assert sent.contains("Upgrade: websocket") == socket
     }
 }
 
-test "the tools volume must belong to this owner and stay read-only" {
-    let tools = state_doc(r#"{"Name":"openchamber-tools-owner-0123456789abcdef","Labels":{"openchamber.space":"true","openchamber.space.owner":"owner","openchamber.space.role":"tools","openchamber.space.tools.key":"0123456789abcdef"}}"#)
-    let mounts = r#"[{"Type":"volume","Source":"/volume","Destination":"/opt/openchamber-tools","Name":"openchamber-tools-owner-0123456789abcdef","RW":false}]"#
-    assert ph_mounts(state_doc(mounts),"space-","owner",tools)
-    assert !ph_mounts(state_doc(mounts.replace("false","true")),"space-","owner",tools)
-    assert !ph_mounts(state_doc(mounts),"space-","another",tools)
+priv fn space_answer_text(answer: http.Response) -> str { match answer.body { .Text(text) => text.clone(), _ => "" } }
+
+test "the routes of this computer and the ways out of a space stay closed" {
+    for path in ["/api/config/settings","/api/environment","/api/environment/x","/api/credential","/api/push/x","/api/openchamber/tunnel"] {
+        assert space_rule(path) is .Some(answer) && answer.status == 403 && space_answer_text(answer).contains("host_only_route")
+    }
+    for path in ["/api/session/ses_1/move","/api/git/worktrees","/api/preview/proxy/1"] {
+        assert space_rule(path) is .Some(answer) && space_answer_text(answer).contains("refused_across_boundary")
+    }
+    for path in ["/api/config/agents","/api/config/settingsx","/api/session/ses_1","/api/git/status"] { assert space_rule(path).is_none() }
 }
 
-test "a lost space creation receipt requires reconciliation and cannot start another create" {
-    let session = ocaccess.Session { principal:.Local, expires_ms:.Some(2) }
-    let context = ocaccess.Context { now_ms:1, relay:false, live:.Local }
-    let binding = ocspaces.Binding { enabled:true, lease:"first", owner:"local", place:"here", directory:"/work/app",
-        id:"123456abcdef", operation:"create", workspace:"/spaces/123456abcdef/app", timeout_ms:1000, start:"" }
-    let .Some(created) = ocspaces.advance(session,context,binding,.None,.None) else { assert false; return }
-    assert created.action == "create"
-    let saved: Option<str> = .Some(created.checkpoint)
-    let .Some(resumed) = ocspaces.advance(session,context,binding,saved,.None) else { assert false; return }
-    assert resumed.action == "reconcile" && resumed.ticket == created.ticket
-    binding.lease = "second"
-    assert ocspaces.advance(session,context,binding,saved,.None).is_none()
+priv fn space_row(id: str, folder: str) -> std.json.Value { space_json("{\"id\":\"$id\",\"title\":\"t\",\"location\":{\"directory\":\"$folder\"}}") }
+
+test "a space speaks for its own chats only" {
+    let index = SpaceIndex {}
+    let hosts: Set<str> = Set.new()
+    let _ = hosts.insert("ses_host")
+    let mine = "/spaces/$SPACE_ONE/app"
+    let other = "ffffffffffff"
+    let dropped = space_chats_accept(mut index,hosts,other,[space_row("ses_theirs","/spaces/$other/app")],true,1)
+    assert dropped.is_empty()
+    dropped = space_chats_accept(mut index,hosts,SPACE_ONE,[space_row("ses_a",mine),space_row("ses_a",mine),space_row("ses_host",mine),space_row("ses_theirs",mine),
+        space_row("ses_out","/home/me"),space_row("ses_up","/spaces/$SPACE_ONE/../$other"),space_row("",mine)],false,1)
+    assert dropped.lookup("space_session_host_id") == .Some(1) && dropped.lookup("space_session_claimed") == .Some(1)
+    assert dropped.lookup("space_session_outside_root") == .Some(2) && dropped.lookup("space_session_malformed") == .Some(1)
+    let list = index.lists.get_cloned(SPACE_ONE) ?? SpaceChats {}
+    assert list.rows.len() == 1 && list.state == "partial"
+    // A chat made since is claimed by its event. A whole list without it lets it go.
+    let made = space_json("{\"type\":\"session.created\",\"data\":{\"sessionID\":\"ses_b\"},\"location\":{\"directory\":\"$mine\"}}")
+    assert space_event_take(mut index,hosts,SPACE_ONE,made).is_empty()
+    assert space_event_take(mut index,hosts,other,space_json("{\"type\":\"session.updated\",\"data\":{\"sessionID\":\"ses_b\"}}")) == "space_session_claimed"
+    let _ = space_chats_accept(mut index,hosts,SPACE_ONE,[space_row("ses_a",mine)],true,2)
+    assert index.claims.lookup("ses_b").is_none() && index.claims.lookup("ses_a") == .Some(SPACE_ONE.clone())
+    assert space_event_take(mut index,hosts,SPACE_ONE,space_json("{\"type\":\"x\",\"data\":{\"info\":{\"sessionID\":\"ses_host\"}}}")) == "space_event_host_session"
+    assert space_event_take(mut index,hosts,SPACE_ONE,space_json("{\"type\":\"x\",\"location\":{\"directory\":\"/home/me\"}}")) == "space_event_outside_root"
+    assert space_event_take(mut index,hosts,SPACE_ONE,space_json("{\"type\":\"x\",\"data\":{\"sessionID\":\"\"}}")) == "space_session_malformed"
+    assert space_event_home(space_json("{\"type\":\"x\",\"location\":{\"directory\":\"/home/space/.config\"}}"))
+    assert space_event_take(mut index,hosts,SPACE_ONE,space_json("{\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"ses_a\"}}")).is_empty()
+    assert (index.lists.get_cloned(SPACE_ONE) ?? SpaceChats {}).rows.is_empty()
+    space_chats_lost(mut index,SPACE_ONE)
+    assert (index.lists.get_cloned(SPACE_ONE) ?? SpaceChats {}).state == "stale"
+}
+
+test "the chats of spaces follow those of this computer" {
+    let page = SpacePage { mark: space_json("{\"id\":\"$SPACE_ONE\",\"sessions\":2}"), rows: [space_row("ses_a","/x"),space_row("ses_here","/x")] }
+    let out = std.json.Value.parse(space_page_merge([page],"{\"data\":[{\"id\":\"ses_here\"}],\"cursor\":{}}")) ?? .Null
+    assert space_at(out,"data").len() == 2 && field_text(space_at(out,"data").at(1) ?? .Null,"id") == "ses_a"
+    assert space_at(out,"spaces").encode() == "[{\"id\":\"$SPACE_ONE\",\"sessions\":1}]"
+    assert space_page_merge([],"raw") == "raw"
+}
+
+test "only known fields of a space's own news reach the windows" {
+    let queue = space_json("{\"type\":\"openchamber:message-queue.updated\",\"properties\":{\"revision\":3,\"evil\":1,\"session\":{\"sessionId\":\"ses_a\",\"directory\":\"/spaces/x\",\"items\":[],\"sendingId\":null,\"evil\":2}}}")
+    let .Some((chat,folder,fields)) = space_queue_fields(queue) else { assert false; return }
+    assert chat == "ses_a" && folder == "/spaces/x"
+    assert fields == "\"revision\":3,\"session\":{\"sessionId\":\"ses_a\",\"directory\":\"/spaces/x\",\"items\":[],\"sendingId\":null}"
+    let row = "{\"originalSessionID\":\"a\",\"reviewSessionID\":\"b\",\"directory\":\"/d\",\"status\":\"running\",\"step\":\"review\",\"round\":1,\"maxRounds\":3,\"startedAt\":1,\"updatedAt\":2,\"evil\":1}"
+    assert space_review_row(space_json(row)) is .Some(run) && run.get_view("evil").is_none() && run.len() == 9
+    for broken in [row.replace("running","done"),row.replace("\"round\":1","\"round\":1.5"),row.replace("\"maxRounds\":3","\"maxRounds\":0"),row.replace("\"b\"","\"\"")] {
+        assert space_review_row(space_json(broken)).is_none()
+    }
+}
+
+test "a stream that ends is opened again later each time" {
+    assert space_retry(1) == SPACE_SECOND && space_retry(2) == 2 * SPACE_SECOND && space_retry(6) == 32 * SPACE_SECOND && space_retry(40) == 60 * SPACE_SECOND
+}
+
+test "a fault inside is named as the old server names it" {
+    let (status,code,message) = space_reach_denied(space_fault("invalid_space_id","x"))
+    assert status == 404 && code == "space_not_found" && message == "There is no such space."
+    let (away,name,text) = space_reach_denied(space_fault("place_unreachable","The  machine\nis away"))
+    assert away == 503 && name == "place_unreachable" && text == "The machine is away"
+    assert space_reach_denied(space_fault("docker_failed","boom")).2 == "The server inside the space could not be reached: boom"
 }

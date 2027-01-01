@@ -900,14 +900,13 @@ var spaceAnswers = struct {
 	held map[uint64][]byte
 }{held: make(map[uint64][]byte)}
 
-// Answers a ticket and the size of what ocspaceio_answer then hands over.
+// Answers a ticket that ocspaceio_answer then trades for the answer.
 // The first byte is 1 for an answer: four digits of status and the body.
 // Otherwise a code, a zero byte and a message follow.
 //
 //export ocspaceio_inside
-func ocspaceio_inside(p *C.char, n C.uint64_t, size *C.uint64_t) C.uint64_t {
+func ocspaceio_inside(p *C.char, n C.uint64_t) C.uint64_t {
 	var a spaceInside
-	*size = 0
 	if json.Unmarshal(C.GoBytes(unsafe.Pointer(p), C.int(n)), &a) != nil || len(a.Argv) < 2 || a.Seconds <= 0 || a.Limit <= 0 {
 		return 0
 	}
@@ -923,19 +922,19 @@ func ocspaceio_inside(p *C.char, n C.uint64_t, size *C.uint64_t) C.uint64_t {
 	defer spaceAnswers.Unlock()
 	spaceAnswers.next++
 	spaceAnswers.held[spaceAnswers.next] = out
-	*size = C.uint64_t(len(out))
 	return C.uint64_t(spaceAnswers.next)
 }
 
+// Answers the size and hands the answer over, once, when it fits.
+//
 //export ocspaceio_answer
-func ocspaceio_answer(ticket C.uint64_t, out *C.char, size C.uint64_t) C.int32_t {
+func ocspaceio_answer(ticket C.uint64_t, out *C.char, size C.uint64_t) C.uint64_t {
 	spaceAnswers.Lock()
 	defer spaceAnswers.Unlock()
 	held := spaceAnswers.held[uint64(ticket)]
-	delete(spaceAnswers.held, uint64(ticket))
-	if held == nil || uint64(len(held)) != uint64(size) {
-		return 0
+	if len(held) > 0 && uint64(len(held)) <= uint64(size) {
+		copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), len(held)), held)
+		delete(spaceAnswers.held, uint64(ticket))
 	}
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), len(held)), held)
-	return 1
+	return C.uint64_t(len(held))
 }

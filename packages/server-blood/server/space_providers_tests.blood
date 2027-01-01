@@ -1,0 +1,387 @@
+namespace server
+
+// Tests of space_providers.blood, mirroring host-providers.test.js, host-catalog.test.js
+// and the model-grant behavior those modules feed.
+
+priv fn space_providers_test_val(text: str) -> std.json.Value {
+    std.json.Value.parse(text) ?? .Null
+}
+
+priv fn space_providers_test_str(text: str) -> std.json.Value {
+    .Str { value: text.clone() }
+}
+
+priv fn space_providers_test_field(value: std.json.Value, key: str) -> std.json.Value {
+    if !value.is_object() { return .Null }
+    value.get(key) ?? .Null
+}
+
+priv fn space_providers_test_ollama() -> str {
+    r#"{"name":"Ollama (local)","package":"aisdk:@ai-sdk/openai-compatible","settings":{"baseURL":"http://localhost:11434/v1"},"models":{"qwen3:8b":{"modelID":"qwen3:8b","name":"Qwen3 8B"}}}"#
+}
+
+priv fn space_providers_test_gateway() -> str {
+    r#"{"name":"Lighthouse","package":"aisdk:@ai-sdk/openai","env":["LIGHTHOUSE_KEY"],"settings":{"baseURL":"https://lighthouse-gw.example.dev/v1"},"headers":{"x-team":"platform"},"models":{"gpt-5.5":{"modelID":"gpt-5.5"}}}"#
+}
+
+priv fn space_providers_test_layers(user_providers: str, project_providers: str = "{}") -> std.json.Value {
+    space_providers_test_val("{\"userConfig\":{\"providers\":$user_providers},\"projectConfig\":{\"providers\":$project_providers}}")
+}
+
+priv fn space_providers_test_catalog_doc() -> std.json.Value {
+    space_providers_test_val(r#"{
+      "providers": [
+        {"id":"opencode-go","integrationID":"opencode","name":"OpenCode Go","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://opencode.ai/inference/go/openai/v1"},"headers":{"x-opencode-org-id":"wrk_1"}},
+        {"id":"zai-coding-plan","integrationID":"zai-coding-plan","name":"Z.AI Coding Plan","package":"@opencode/ai/providers/zai-coding-plan/chat","settings":{"baseURL":"https://api.z.ai/api/coding/paas/v4"}},
+        {"id":"opencode","integrationID":"opencode","name":"OpenCode","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://opencode.ai/inference/openai/v1"}},
+        {"id":"mixed","name":"Mixed","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://mixed.example/openai/v1"}}
+      ],
+      "models": [
+        {"providerID":"opencode-go","id":"deepseek-v4.1-flash","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://opencode.ai/inference/go/openai/v1"}},
+        {"providerID":"opencode-go","id":"minimax-m3","package":"@opencode/ai/providers/anthropic","settings":{"baseURL":"https://opencode.ai/inference/go/anthropic/v1"}},
+        {"providerID":"opencode-go","id":"gemini","package":"@opencode/ai/providers/google","settings":{"baseURL":"https://opencode.ai/inference/go/google/v1beta"}},
+        {"providerID":"zai-coding-plan","id":"glm-5.3-flash","package":"@opencode/ai/providers/zai-coding-plan/chat","settings":{"baseURL":"https://api.z.ai/api/coding/paas/v4"}},
+        {"providerID":"opencode","id":"big-pickle","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://opencode.ai/inference/openai/v1"}},
+        {"providerID":"mixed","id":"a","package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"https://mixed.example/openai/v1"}},
+        {"providerID":"mixed","id":"b","package":"@opencode/ai/providers/anthropic","settings":{"baseURL":"https://mixed.example/anthropic/v1"}}
+      ]
+    }"#)
+}
+
+// --- host-providers -----------------------------------------------------------
+
+test "lists the providers the configuration defines with an SDK, without a key, and says what keeps each from a grant" {
+    let layers = space_providers_test_layers("{\"ollama-local\":${space_providers_test_ollama()},\"lighthouse\":${space_providers_test_gateway()},\"anthropic\":{\"settings\":{\"timeout\":1}}}")
+    let stored = space_providers_test_val("{\"lighthouse\":\"sk-stored\"}")
+    let listed = space_provider_list(layers, stored, space_providers_test_val("{}"))
+    assert listed.encode() == "[{\"id\":\"ollama-local\",\"name\":\"Ollama (local)\",\"package\":\"aisdk:@ai-sdk/openai-compatible\",\"baseURL\":\"http://localhost:11434/v1\",\"loopback\":true,\"models\":[\"qwen3:8b\"],\"hasKey\":false,\"supported\":true},{\"id\":\"lighthouse\",\"name\":\"Lighthouse\",\"package\":\"aisdk:@ai-sdk/openai\",\"baseURL\":\"https://lighthouse-gw.example.dev/v1\",\"loopback\":false,\"models\":[\"gpt-5.5\"],\"hasKey\":true,\"supported\":true}]"
+    assert !listed.encode().contains("sk-stored")
+}
+
+test "lists from the configuration alone while the host's OpenCode cannot be asked for its keys, and a read then fails" {
+    let layers = space_providers_test_layers("{\"lighthouse\":${space_providers_test_gateway()}}")
+    let env = space_providers_test_val("{\"LIGHTHOUSE_KEY\":\"sk-env\"}")
+    let listed = space_provider_list(layers, space_providers_test_val("{}"), env)
+    let first = listed.at(0) ?? .Null
+    assert (space_providers_test_field(first, "id").as_str() ?? "") == "lighthouse"
+    assert (space_providers_test_field(first, "hasKey").as_bool() ?? false)
+    let read: Result<std.json.Value, SpaceFault> = try space_provider_read(layers, "lighthouse", .Err(space_fault("", "OpenCode port is not available")), env)
+    match read {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.message == "OpenCode port is not available",
+    }
+}
+
+test "says a provider without an http(s) address is unsupported, and leaves out an id a grant cannot name" {
+    let no_address = std.text.replace(space_providers_test_gateway(), "\"settings\":{\"baseURL\":\"https://lighthouse-gw.example.dev/v1\"}", "\"settings\":{}")
+    let ftp_address = std.text.replace(space_providers_test_gateway(), "https://lighthouse-gw.example.dev/v1", "ftp://files.example/")
+    let layers = space_providers_test_layers("{\"no-address\":$no_address,\"ftp-address\":$ftp_address,\"bad id!\":${space_providers_test_gateway()},\"lighthouse\":${space_providers_test_gateway()}}")
+    let listed = space_provider_list(layers, space_providers_test_val("{}"), space_providers_test_val("{}"))
+    let rows: Vec<str> = []
+    for i in 0..listed.len() {
+        let row = listed.at(i) ?? .Null
+        let id = space_providers_test_field(row, "id").as_str() ?? ""
+        let supported = space_providers_test_field(row, "supported").as_bool() ?? false
+        rows.push("$id:$supported")
+    }
+    assert std.text.join(rows, ",") == "no-address:false,ftp-address:false,lighthouse:true"
+}
+
+test "reads one provider with its key: the stored credential first, then a named variable, then a literal in the settings" {
+    let layers = space_providers_test_layers("{\"lighthouse\":${space_providers_test_gateway()},\"ollama-local\":${space_providers_test_ollama()}}")
+    let env = space_providers_test_val("{\"LIGHTHOUSE_KEY\":\"sk-env\"}")
+    let stored = space_provider_read(layers, "lighthouse", .Ok(space_providers_test_str("sk-stored")), env.clone())?
+    assert space_providers_test_field(stored, "id").encode() == "\"lighthouse\""
+    assert space_providers_test_field(stored, "key").encode() == "\"sk-stored\""
+    assert space_providers_test_field(stored, "headers").encode() == "{\"x-team\":\"platform\"}"
+    assert space_providers_test_field(stored, "models").encode() == "{\"gpt-5.5\":{\"modelID\":\"gpt-5.5\"}}"
+
+    let from_env = space_provider_read(layers, "lighthouse", .Ok(.Null), env.clone())?
+    assert space_providers_test_field(from_env, "key").encode() == "\"sk-env\""
+
+    let literal_gateway = std.text.replace(space_providers_test_gateway(), "\"baseURL\":\"https://lighthouse-gw.example.dev/v1\"", "\"baseURL\":\"https://lighthouse-gw.example.dev/v1\",\"apiKey\":\"sk-literal\"")
+    let literal_layers = space_providers_test_layers("{\"lighthouse\":$literal_gateway}")
+    let literal = space_provider_read(literal_layers, "lighthouse", .Ok(.Null), space_providers_test_val("{}"))?
+    assert space_providers_test_field(literal, "key").encode() == "\"sk-literal\""
+
+    let none = space_provider_read(layers, "ollama-local", .Ok(.Null), env)?
+    assert none.encode() == "{\"id\":\"ollama-local\",\"name\":\"Ollama (local)\",\"package\":\"aisdk:@ai-sdk/openai-compatible\",\"baseURL\":\"http://localhost:11434/v1\",\"headers\":{},\"models\":{\"qwen3:8b\":{\"modelID\":\"qwen3:8b\",\"name\":\"Qwen3 8B\"}},\"key\":null}"
+    let missing = space_provider_read(layers, "anthropic", .Ok(.Null), space_providers_test_val("{}"))?
+    assert missing.is_null()
+}
+
+test "takes the highest layer that defines the provider, project over user, and reads the v1 spelling" {
+    let layers = space_providers_test_val("{\"userConfig\":{\"provider\":{\"lighthouse\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Old\",\"options\":{\"baseURL\":\"http://10.0.0.5/v1\"}}}},\"projectConfig\":{\"providers\":{\"lighthouse\":${space_providers_test_gateway()}}}}")
+    let read = space_provider_read(layers, "lighthouse", .Ok(.Null), space_providers_test_val("{}"))?
+    assert (space_providers_test_field(read, "name").as_str() ?? "") == "Lighthouse"
+    let only_user = space_providers_test_val("{\"userConfig\":{\"provider\":{\"lighthouse\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Old\",\"options\":{\"baseURL\":\"http://10.0.0.5/v1\"}}}}}")
+    let old = space_provider_read(only_user, "lighthouse", .Ok(.Null), space_providers_test_val("{}"))?
+    assert old.encode() == "{\"id\":\"lighthouse\",\"name\":\"Old\",\"package\":\"aisdk:@ai-sdk/openai-compatible\",\"baseURL\":\"http://10.0.0.5/v1\",\"headers\":{},\"models\":{},\"key\":null}"
+}
+
+test "knows the header of each SDK the window can serve, and no other" {
+    assert space_provider_header_of_package(space_providers_test_str("aisdk:@ai-sdk/openai-compatible")).encode() == "\"authorization\""
+    assert space_provider_header_of_package(space_providers_test_str("aisdk:@ai-sdk/openai")).encode() == "\"authorization\""
+    assert space_provider_header_of_package(space_providers_test_str("aisdk:@ai-sdk/anthropic")).encode() == "\"x-api-key\""
+    for package in [
+        "@opencode/ai/providers/openai-compatible".clone(),
+        "@opencode/ai/providers/openai-compatible/responses".clone(),
+        "@opencode/ai/providers/openai-compatible-responses".clone(),
+        "@opencode/ai/providers/openai".clone(),
+        "@opencode/ai/providers/openai/chat".clone(),
+        "@opencode/ai/providers/openai/responses".clone(),
+    ] {
+        assert space_provider_header_of_package(space_providers_test_str(package)).encode() == "\"authorization\""
+    }
+    assert space_provider_header_of_package(space_providers_test_str("@opencode/ai/providers/anthropic")).encode() == "\"x-api-key\""
+    assert space_provider_header_of_package(space_providers_test_str("@opencode/ai/providers/anthropic-compatible")).encode() == "\"x-api-key\""
+    assert space_provider_header_of_package(space_providers_test_str("@opencode/ai/providers/amazon-bedrock")).is_null()
+    assert space_provider_header_of_package(space_providers_test_str("aisdk:@ai-sdk/amazon-bedrock")).is_null()
+    assert space_provider_header_of_package(.Null).is_null()
+}
+
+test "refuses a provider whose model needs its key in another header than the provider" {
+    let mixed = space_providers_test_val("{\"name\":\"Mixed\",\"package\":\"@opencode/ai/providers/openai-compatible\",\"settings\":{\"baseURL\":\"https://gw.example.dev/v1\"},\"models\":{\"gpt-5.5\":{\"modelID\":\"gpt-5.5\",\"name\":\"GPT\",\"package\":\"@opencode/ai/providers/openai/responses\"},\"claude\":{\"modelID\":\"claude\",\"name\":\"Claude\",\"package\":\"@opencode/ai/providers/anthropic-compatible\"}}}")
+    let layers = space_providers_test_layers("{\"mixed\":${mixed.encode()}}")
+    let definition = space_provider_read(layers, "mixed", .Ok(.Null), space_providers_test_val("{}"))?
+    assert space_provider_header_of_provider(definition).is_null()
+    let listed = space_provider_list(layers, space_providers_test_val("{}"), space_providers_test_val("{}"))
+    assert !(space_providers_test_field(listed.at(0) ?? .Null, "supported").as_bool() ?? true)
+    let same_header = space_providers_test_val("{\"package\":\"@opencode/ai/providers/openai-compatible\",\"models\":{\"gpt-5.5\":{\"package\":\"@opencode/ai/providers/openai/responses\"}}}")
+    assert space_provider_header_of_provider(same_header).encode() == "\"authorization\""
+}
+
+test "sends this machine to the Docker host and leaves every other address as written" {
+    assert space_provider_window_upstream(space_providers_test_str("http://localhost:11434/v1")).encode() == "\"http://host.docker.internal:11434/v1\""
+    assert space_provider_window_upstream(space_providers_test_str("http://127.0.0.1:11434/v1/")).encode() == "\"http://host.docker.internal:11434/v1/\""
+    assert space_provider_window_upstream(space_providers_test_str("http://127.1.2.3:11434/v1")).encode() == "\"http://host.docker.internal:11434/v1\""
+    assert space_provider_window_upstream(space_providers_test_str("http://[::1]:8080/v1")).encode() == "\"http://host.docker.internal:8080/v1\""
+    assert space_provider_window_upstream(space_providers_test_str("http://0.0.0.0:1234/")).encode() == "\"http://host.docker.internal:1234/\""
+    assert space_provider_window_upstream(space_providers_test_str("http://192.168.1.23:11434/v1")).encode() == "\"http://192.168.1.23:11434/v1\""
+    assert space_provider_window_upstream(space_providers_test_str("https://lighthouse-gw.example.dev/v1")).encode() == "\"https://lighthouse-gw.example.dev/v1\""
+    assert space_provider_window_upstream(space_providers_test_str("http://localhost.example.com/v1")).encode() == "\"http://localhost.example.com/v1\""
+    assert space_provider_window_upstream(space_providers_test_str("ftp://localhost/")).is_null()
+    assert space_provider_window_upstream(space_providers_test_str("not a url")).is_null()
+    assert space_provider_is_loopback_url(space_providers_test_str("http://localhost:11434/v1"))
+    assert !space_provider_is_loopback_url(space_providers_test_str("http://192.168.1.23:11434/v1"))
+    assert !space_provider_is_loopback_url(space_providers_test_str("ftp://localhost/"))
+    assert !space_provider_is_loopback_url(space_providers_test_str("http://localhost.example.com/v1"))
+}
+
+test "keeps URL string coercion for unchecked provider settings" {
+    let array = space_providers_test_val("[\"http://localhost:11434/v1\"]")
+    assert space_provider_window_upstream(array).encode() == "\"http://host.docker.internal:11434/v1\""
+    assert space_provider_is_loopback_url(array)
+    assert space_provider_window_upstream(.Null).is_null()
+    assert space_provider_window_upstream(.Bool { value: true }).is_null()
+    assert space_provider_window_upstream(space_providers_test_val("{}")).is_null()
+    assert space_provider_window_upstream(space_providers_test_val("42")).is_null()
+}
+
+// --- host-catalog -------------------------------------------------------------
+
+test "knows the header of each bundled catalog package by its root, and none for one that signs its requests" {
+    assert space_catalog_header_of_package(space_providers_test_str("@opencode/ai/providers/zai-coding-plan/chat")).encode() == "\"authorization\""
+    assert space_catalog_header_of_package(space_providers_test_str("@opencode/ai/providers/anthropic")).encode() == "\"x-api-key\""
+    assert space_catalog_header_of_package(space_providers_test_str("@opencode/ai/providers/google")).encode() == "\"x-goog-api-key\""
+    assert space_catalog_header_of_package(space_providers_test_str("@opencode/ai/providers/amazon-bedrock")).is_null()
+    assert space_catalog_header_of_package(space_providers_test_str("aisdk:@ai-sdk/openai")).is_null()
+}
+
+test "serves OpenCode Go through one bearer window above all of its routes, and every address keeps its path" {
+    let definition = space_catalog_read(.Ok(space_providers_test_catalog_doc()), "opencode-go")?
+    assert space_providers_test_field(definition, "window").encode() == "{\"upstream\":\"https://opencode.ai/inference/go/\",\"header\":\"authorization\"}"
+    assert (space_providers_test_field(definition, "integration").as_str() ?? "") == "opencode"
+    let upstream = (space_providers_test_field(space_providers_test_field(definition, "window"), "upstream").as_str() ?? "").clone()
+    assert space_catalog_address_through_window("https://opencode.ai/inference/go/anthropic/v1", upstream, "http://gatekeeper:8080/model/opencode-go").encode() == "\"http://gatekeeper:8080/model/opencode-go/anthropic/v1\""
+    assert space_catalog_address_through_window("https://elsewhere.example/v1", upstream, "http://gatekeeper:8080/model/opencode-go").is_null()
+}
+
+test "refuses a provider whose models read keys from different headers, and OpenCode's own" {
+    let doc = space_providers_test_catalog_doc()
+    let mixed = space_catalog_read(.Ok(doc.clone()), "mixed")?
+    assert space_providers_test_field(mixed, "window").is_null()
+    let own = space_catalog_read(.Ok(doc.clone()), "opencode")?
+    assert space_providers_test_field(own, "window").is_null()
+    let missing = space_catalog_read(.Ok(doc), "missing")?
+    assert missing.is_null()
+}
+
+test "refuses an address that is not https or names credentials" {
+    let http = space_providers_test_val("{\"id\":\"x\",\"package\":\"@opencode/ai/providers/openai-compatible\",\"baseURL\":\"http://10.0.0.5/v1\",\"models\":[]}")
+    assert space_catalog_window_of(http).is_null()
+    let credentials = space_providers_test_val("{\"id\":\"x\",\"package\":\"@opencode/ai/providers/openai-compatible\",\"baseURL\":\"https://user:pw@x.example/v1\",\"models\":[]}")
+    assert space_catalog_window_of(credentials).is_null()
+    let query = space_providers_test_val("{\"id\":\"x\",\"package\":\"@opencode/ai/providers/openai-compatible\",\"baseURL\":\"https://x.example/v1?q=1\",\"models\":[]}")
+    assert space_catalog_window_of(query).is_null()
+}
+
+test "lists every provider with whether a grant serves it and whether a key is stored, never the key" {
+    let doc = space_providers_test_catalog_doc()
+    let listed = space_catalog_list(.Ok(doc.clone()), space_providers_test_val("{\"opencode\":\"sk-go\"}"), space_providers_test_val("{}"))?
+    assert listed.encode() == "[{\"id\":\"opencode-go\",\"name\":\"OpenCode Go\",\"supported\":true,\"storedKey\":true,\"storedLogin\":false},{\"id\":\"zai-coding-plan\",\"name\":\"Z.AI Coding Plan\",\"supported\":true,\"storedKey\":false,\"storedLogin\":false},{\"id\":\"opencode\",\"name\":\"OpenCode\",\"supported\":false,\"storedKey\":true,\"storedLogin\":false},{\"id\":\"mixed\",\"name\":\"Mixed\",\"supported\":false,\"storedKey\":false,\"storedLogin\":false}]"
+    assert !listed.encode().contains("sk-go")
+    let signed_in = space_catalog_list(.Ok(doc), space_providers_test_val("{}"), space_providers_test_val("{\"opencode\":true}"))?
+    let go = signed_in.at(0) ?? .Null
+    assert !(space_providers_test_field(go, "storedKey").as_bool() ?? true)
+    assert (space_providers_test_field(go, "storedLogin").as_bool() ?? false)
+}
+
+test "fails when the host's OpenCode cannot be asked, rather than answering no providers" {
+    let result: Result<std.json.Value, SpaceFault> = try space_catalog_list(.Err(space_fault("", "OpenCode on this computer is not running")), space_providers_test_val("{}"), space_providers_test_val("{}"))
+    match result {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.message.contains("not running"),
+    }
+}
+
+// --- model-grants -------------------------------------------------------------
+
+test "knows the provider header map and secret-string test" {
+    assert space_grant_provider_known("anthropic")
+    assert space_grant_provider_known("google")
+    assert space_grant_provider_known("openai")
+    assert space_grant_provider_known("xai")
+    assert !space_grant_provider_known("opencode-go")
+    assert !space_grant_provider_known("mixed")
+    assert space_grant_is_secret_string(space_providers_test_str(""))
+    assert space_grant_is_secret_string(space_providers_test_str("sk"))
+    assert !space_grant_is_secret_string(.Null)
+    assert !space_grant_is_secret_string(space_providers_test_val("42"))
+}
+
+test "gives a known provider its own upstream and header, and refuses a missing upstream or secret" {
+    let asked = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"openai\",\"upstream\":\"https://api.openai.com/v1\",\"secret\":{\"kind\":\"typed\",\"value\":\"sk\"}}")
+    let grant = space_grant_model(asked, .Err(space_fault("", "ignored for a known typed grant")), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))?
+    assert grant.encode() == "{\"grant\":{\"kind\":\"model\",\"id\":\"openai\",\"provider\":\"openai\",\"upstream\":\"https://api.openai.com/v1\",\"header\":\"authorization\",\"source\":{\"kind\":\"typed\"}},\"window\":{\"upstream\":\"https://api.openai.com/v1\",\"header\":\"authorization\",\"secret\":\"sk\"}}"
+
+    let missing_upstream = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"anthropic\",\"secret\":{\"kind\":\"typed\",\"value\":\"sk\"}}")
+    let refused: Result<std.json.Value, SpaceFault> = try space_grant_model(missing_upstream, .Ok(.Null), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))
+    match refused {
+        .Ok(_) => assert false,
+        .Err(fault) => {
+            assert fault.code == "invalid_grant_request"
+            assert fault.message.contains("anthropic")
+        },
+    }
+}
+
+test "resolves an environment key and refuses one that is missing" {
+    let asked = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"anthropic\",\"upstream\":\"https://api.anthropic.com/v1\",\"secret\":{\"kind\":\"env\",\"name\":\"ANTHROPIC_API_KEY\"}}")
+    let env = space_providers_test_val("{\"ANTHROPIC_API_KEY\":\"sk-ant\"}")
+    let grant = space_grant_model(asked.clone(), .Ok(.Null), space_providers_test_val("{}"), space_providers_test_val("{}"), env)?
+    assert space_providers_test_field(grant, "grant").encode() == "{\"kind\":\"model\",\"id\":\"anthropic\",\"provider\":\"anthropic\",\"upstream\":\"https://api.anthropic.com/v1\",\"header\":\"x-api-key\",\"source\":{\"kind\":\"env\",\"name\":\"ANTHROPIC_API_KEY\"}}"
+    assert space_providers_test_field(space_providers_test_field(grant, "window"), "secret").encode() == "\"sk-ant\""
+    let missing: Result<std.json.Value, SpaceFault> = try space_grant_model(asked, .Ok(.Null), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))
+    match missing {
+        .Ok(_) => assert false,
+        .Err(fault) => {
+            assert fault.code == "secret_source_missing"
+            assert fault.message.contains("ANTHROPIC_API_KEY")
+        },
+    }
+}
+
+test "refuses an inherited environment member with no key" {
+    let asked = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"openai\",\"upstream\":\"https://api.openai.com/v1\",\"secret\":{\"kind\":\"env\",\"name\":\"constructor\"}}")
+    let refused: Result<std.json.Value, SpaceFault> = try space_grant_model(asked, .Ok(.Null), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))
+    match refused {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.code == "secret_source_missing",
+    }
+}
+
+test "gives a catalog provider through its window and sends its headers, with typed or stored keys" {
+    let doc = space_providers_test_catalog_doc()
+    let go_def = space_catalog_read(.Ok(doc.clone()), "opencode-go")?
+    let typed = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"opencode-go\",\"secret\":{\"kind\":\"typed\",\"value\":\"sk-typed\"}}")
+    let grant = space_grant_model(typed, .Ok(go_def.clone()), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))?
+    assert space_providers_test_field(grant, "grant").encode() == "{\"kind\":\"model\",\"id\":\"opencode-go\",\"provider\":\"opencode-go\",\"upstream\":\"https://opencode.ai/inference/go/\",\"header\":\"authorization\",\"source\":{\"kind\":\"typed\"}}"
+    assert space_providers_test_field(space_providers_test_field(grant, "window"), "headers").encode() == "{\"x-opencode-org-id\":\"wrk_1\"}"
+
+    let stored_asked = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"opencode-go\",\"secret\":{\"kind\":\"stored\"}}")
+    let stored = space_grant_model(stored_asked.clone(), .Ok(go_def.clone()), space_providers_test_val("{\"opencode\":\"sk-go\"}"), space_providers_test_val("{}"), space_providers_test_val("{}"))?
+    assert space_providers_test_field(space_providers_test_field(stored, "grant"), "source").encode() == "{\"kind\":\"stored\",\"integration\":\"opencode\"}"
+    assert space_providers_test_field(space_providers_test_field(stored, "window"), "secret").encode() == "\"sk-go\""
+
+    let missing: Result<std.json.Value, SpaceFault> = try space_grant_model(stored_asked.clone(), .Ok(go_def.clone()), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))
+    match missing {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.code == "stored_key_missing",
+    }
+    let login: Result<std.json.Value, SpaceFault> = try space_grant_model(stored_asked, .Ok(go_def.clone()), space_providers_test_val("{}"), space_providers_test_val("{\"opencode\":true}"), space_providers_test_val("{}"))
+    match login {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.code == "stored_key_is_login",
+    }
+}
+
+test "refuses a provider the catalog does not offer or cannot serve, and wraps an unreadable catalog" {
+    let doc = space_providers_test_catalog_doc()
+    let missing_provider = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"nowhere\",\"secret\":{\"kind\":\"typed\",\"value\":\"sk\"}}")
+    let not_offered: Result<std.json.Value, SpaceFault> = try space_grant_model(missing_provider, .Ok(.Null), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))
+    match not_offered {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.code == "provider_not_offered",
+    }
+    let mixed_def = space_catalog_read(.Ok(doc), "mixed")?
+    let mixed = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"mixed\",\"secret\":{\"kind\":\"typed\",\"value\":\"sk\"}}")
+    let not_supported: Result<std.json.Value, SpaceFault> = try space_grant_model(mixed, .Ok(mixed_def), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))
+    match not_supported {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.code == "provider_not_supported",
+    }
+    let go = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"opencode-go\",\"secret\":{\"kind\":\"typed\",\"value\":\"sk\"}}")
+    let unreadable: Result<std.json.Value, SpaceFault> = try space_grant_model(go.clone(), .Err(space_fault("", "down")), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))
+    match unreadable {
+        .Ok(_) => assert false,
+        .Err(fault) => {
+            assert fault.code == "host_catalog_unreadable"
+            assert fault.message.contains("down")
+        },
+    }
+    let known_stored = space_providers_test_val("{\"kind\":\"model\",\"provider\":\"anthropic\",\"upstream\":\"https://api.anthropic.com/v1\",\"secret\":{\"kind\":\"stored\"}}")
+    let known_unreadable: Result<std.json.Value, SpaceFault> = try space_grant_model(known_stored, .Err(space_fault("", "down")), space_providers_test_val("{}"), space_providers_test_val("{}"), space_providers_test_val("{}"))
+    match known_unreadable {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.code == "host_catalog_unreadable",
+    }
+}
+
+test "reads a secret source, catalog headers and catalog definitions" {
+    let env = space_providers_test_val("{\"KEY\":\"sk\"}")
+    let keys = space_providers_test_val("{\"opencode\":\"sk-go\"}")
+    assert space_grant_secret_of(space_providers_test_val("{\"kind\":\"env\",\"name\":\"KEY\"}"), keys.clone(), env.clone()).encode() == "\"sk\""
+    assert space_grant_secret_of(space_providers_test_val("{\"kind\":\"stored\",\"integration\":\"opencode\"}"), keys.clone(), env.clone()).encode() == "\"sk-go\""
+    assert space_grant_secret_of(space_providers_test_val("{\"kind\":\"typed\"}"), keys.clone(), env.clone()).is_null()
+    assert space_grant_secret_of(space_providers_test_val("{\"kind\":\"env\",\"name\":\"OTHER\"}"), keys, env).is_null()
+
+    let definition = space_providers_test_val("{\"headers\":{\"x-team\":\"platform\"}}")
+    assert space_grant_catalog_headers_for(space_providers_test_val("{\"provider\":\"anthropic\"}"), definition.clone()).is_null()
+    assert space_grant_catalog_headers_for(space_providers_test_val("{\"provider\":\"custom\"}"), definition).encode() == "{\"x-team\":\"platform\"}"
+    assert space_grant_catalog_headers_for(space_providers_test_val("{\"provider\":\"custom\"}"), space_providers_test_val("{\"headers\":{}}")).is_null()
+
+    let grants = space_providers_test_val("[{\"kind\":\"model\",\"provider\":\"opencode-go\"},{\"kind\":\"domain\",\"provider\":\"x\"},{\"kind\":\"model\",\"provider\":\"openai\"},{\"kind\":\"model\",\"provider\":\"mixed\"}]")
+    let reads = space_providers_test_val("{\"opencode-go\":{\"baseURL\":\"https://opencode.ai/inference/go/openai/v1\",\"models\":[{\"id\":\"a\"}]},\"mixed\":{\"baseURL\":\"https://mixed.example/v1\",\"models\":[]}}")
+    let definitions = space_grant_catalog_definitions_of(grants, reads)?
+    assert definitions.encode() == "{\"opencode-go\":{\"baseURL\":\"https://opencode.ai/inference/go/openai/v1\",\"models\":[{\"id\":\"a\"}]},\"mixed\":{\"baseURL\":\"https://mixed.example/v1\",\"models\":[]}}"
+    let missing: Result<std.json.Value, SpaceFault> = try space_grant_catalog_definitions_of(space_providers_test_val("[{\"kind\":\"model\",\"provider\":\"opencode-go\"}]"), space_providers_test_val("{}"))
+    match missing {
+        .Ok(_) => assert false,
+        .Err(fault) => {
+            assert fault.code == "host_catalog_unreadable"
+            assert fault.message.contains("opencode-go")
+        },
+    }
+}
+
+test "lists catalog providers, forcing known providers served and reading their own stored key" {
+    let listing = space_providers_test_val("{\"providers\":[{\"id\":\"opencode-go\",\"name\":\"OpenCode Go\",\"supported\":true,\"storedKey\":false,\"storedLogin\":false},{\"id\":\"anthropic\",\"name\":\"Anthropic\",\"supported\":false,\"storedKey\":false,\"storedLogin\":false},{\"id\":\"other\",\"name\":\"Other\",\"supported\":false,\"storedKey\":false,\"storedLogin\":false}]}")
+    let listed = space_grant_list_catalog_providers(.Ok(listing), space_providers_test_val("{\"anthropic\":\"sk-ant\"}"))?
+    assert listed.encode() == "{\"providers\":[{\"id\":\"opencode-go\",\"name\":\"OpenCode Go\",\"supported\":true,\"storedKey\":false,\"storedLogin\":false},{\"id\":\"anthropic\",\"name\":\"Anthropic\",\"supported\":true,\"storedKey\":true,\"storedLogin\":false},{\"id\":\"other\",\"name\":\"Other\",\"supported\":false,\"storedKey\":false,\"storedLogin\":false}]}"
+    let failed: Result<std.json.Value, SpaceFault> = try space_grant_list_catalog_providers(.Err(space_fault("host_catalog_unreadable", "down")), space_providers_test_val("{}"))
+    match failed {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.message == "down",
+    }
+}

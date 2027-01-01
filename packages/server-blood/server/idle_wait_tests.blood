@@ -1,14 +1,5 @@
 namespace server
 
-test "a crashed or restarting space is never recorded as an idle stop" {
-    let raw = r#"{"container":{"State":{"Status":"exited","Running":false,"ExitCode":75}}}"#
-    assert place_idle_exit(std.json.Value.parse(raw)?)
-    for changed in [raw.replace("75","1"),raw.replace("75","75,\"OOMKilled\":true"),
-        raw.replace("75","75,\"Restarting\":true")] {
-        assert !place_idle_exit(std.json.Value.parse(changed)?)
-    }
-}
-
 test "a ring before the rest is heard at once" {
     provide { std.sys.Host } {
         let bells = bells_new(.None)

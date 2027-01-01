@@ -1,0 +1,267 @@
+namespace server
+
+// What the engine of isolated spaces asks the rest of this server: projects and
+// settings, the keys and sign-ins OpenCode keeps, its catalog, and requests to
+// the server inside a space. As the options of createSpacesHost in the old one.
+
+// The OpenCode a space gets: `@opencode/client` in packages/web/package.json.
+priv const SPACE_OPENCODE: str = "2.6.7"
+
+priv fn space_credentials(config: Access) -> Result<Vec<std.json.Value>, SpaceFault> needs { http.Client } {
+    if config.upstream == 0 { return .Err(space_fault("opencode_unreachable", "OpenCode is not connected yet")) }
+    let (status, doc) = model_wire(config, "/api/credential", .None, 30000)
+    let rows = if doc.is_array() { doc.clone() } else { space_at(doc, "data") }
+    if status != 200 || !rows.is_array() { return .Err(space_fault("opencode_unreachable", "OpenCode on this computer did not answer")) }
+    let out: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if space_at(row, "active") == .Bool(true) { out.push(row) }
+    }
+    .Ok(out)
+}
+
+priv fn space_credentials_now(config: Access) -> Vec<std.json.Value> needs { http.Client } {
+    match space_credentials(config) { .Ok(rows) => rows.clone(), .Err(_) => [] }
+}
+
+// The stored secret a name stands for: an active key, or none.
+priv fn space_keys_stored(rows: Vec<std.json.Value>, kind: str) -> std.json.Value {
+    let out = std.json.object()
+    let seen: Set<str> = Set.new()
+    for i in 0..rows.len() {
+        // A later row of the same name replaces an earlier one.
+        let row = rows[rows.len() - 1 - i].clone()
+        let name = field_text(row, "integrationID")
+        let value = space_at(row, "value")
+        if name.is_empty() || !seen.insert(name.clone()) || field_text(value, "type") != kind { continue }
+        out.push(name, if kind == "key" { space_at(value, "key") } else { value })
+    }
+    out.finish()
+}
+
+priv fn space_layers(config: Access, directory: str) -> std.json.Value needs { std.sys.Fs } {
+    if config.options.global_dirs.is_empty() { return std.json.object().finish() }
+    let paths = occonfig.Paths { config: entity_config_dir(config), custom: config.options.config_path.clone(), directory: directory.clone() }
+    let layers = occonfig.read_layers(paths) ?? return std.json.object().finish()
+    let out = std.json.object()
+    out.push("customConfig", layers.custom.config.clone())
+    out.push("projectConfig", layers.project.config.clone())
+    out.push("userOverrideConfig", layers.other.config.clone())
+    out.push("userConfig", layers.user.config.clone())
+    out.finish()
+}
+
+priv fn space_rows_json(rows: Vec<str>) -> std.json.Value {
+    let out = std.json.object()
+    for row in rows { if (try row.find("=")) is .Ok(at) { out.push(row[0..at].clone(), .Str(row[at + 1..row.len()].clone())) } }
+    out.finish()
+}
+
+priv fn space_catalog_now(config: Access, directory: str) -> Result<std.json.Value, SpaceFault> needs { http.Client } {
+    if config.upstream == 0 { return .Err(space_fault("opencode_unreachable", "OpenCode on this computer is not running")) }
+    let query = ""
+    if !directory.trim().is_empty() {
+        query = "?location%5Bdirectory%5D="
+        std.url.encode_component(mut query, directory.trim())
+    }
+    let out = std.json.object()
+    for (name, path) in [("providers", "/api/provider"), ("models", "/api/model")] {
+        let (status, doc) = model_wire(config, "$path$query", .None, 30000)
+        let rows = space_at(doc, "data")
+        if status != 200 || !rows.is_array() { return .Err(space_fault("opencode_unreachable", "OpenCode answered no provider list")) }
+        out.push(name, rows)
+    }
+    .Ok(out.finish())
+}
+
+priv fn space_ssh_machine(text: str) -> str { ocsettings.space_machine(text) ?? "" }
+
+priv fn space_mode_setting(config: Access) -> std.json.Value needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let saved = ocpermissions.Mode.parse(field_text(limit_settings(config), "permissionDefaultMode")) ?? ocpermissions.Mode.Ask
+    let out = std.json.object()
+    let allowed: Option<Vec<str>> = .None
+    if config.policy is .Some(env) {
+        let policy = env.policy()
+        if policy.permissionDefaultMode is .Some(forced) { saved = ocpermissions.Mode.parse(forced) ?? ocpermissions.Mode.Ask }
+        allowed = policy.permissionModes.clone()
+    }
+    out.push("mode", .Str(permission_policy(config).limit(saved).name()))
+    if allowed is .Some(modes) { out.push("permissionModes", space_archive_strings_json(modes)) }
+    out.finish()
+}
+
+@derive(std.Json)
+priv struct SpaceInsideAsk {
+    pub ID: str,
+    pub Argv: Vec<str>,
+    pub Method: str,
+    pub Path: str,
+    pub Body: str,
+    pub Seconds: u64,
+    pub Limit: u64,
+}
+
+priv fn space_inside_answer(ask: SpaceInsideAsk) -> SpaceAnswer needs { SpaceIO } fails { SpaceFault } {
+    let lost = space_fault("space_unreachable", "The server inside the space could not be reached: ")
+    let ticket = SpaceIO.inside(std.json.encode(ask))
+    let none = std.bytes.Bytes.zeroed(1)
+    let size = if ticket == 0 { 0 } else { SpaceIO.answer(ticket, mut none.slice_mut(0, 0)) }
+    if size == 0 { fail lost }
+    let buf = std.bytes.Bytes.zeroed(size)
+    if SpaceIO.answer(ticket, mut buf.slice_mut(0, size)) != size { fail lost }
+    let text = std.text.from_utf8_lossy(buf.view_of())
+    if text.starts_with("\x01") {
+        return SpaceAnswer { status: std.num.parse_u64(text[1..5]) ?? 0, body: text[5..text.len()].clone() }
+    }
+    let rest = text[1..text.len()].clone()
+    let end = rest.find("\0") ?? rest.len()
+    let code = rest[0..end].clone()
+    let message = if end < rest.len() { rest[end + 1..rest.len()].clone() } else { "" }
+    fail space_fault(code, message)
+}
+
+// What finding a space takes, for the requests below that go inside one.
+priv layer SpaceFinder(config: Access): SpaceSide needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    fn projects() -> Vec<str> { space_project_paths(config) }
+    fn idle() -> std.json.Value { .Null }
+    fn save_idle(_setting: std.json.Value) -> () fails { SpaceFault } { }
+    fn mode() -> std.json.Value { .Null }
+    fn login(_provider: str) -> std.json.Value { .Null }
+    fn custom(_id: str, _repository: str) -> std.json.Value { .Null }
+    fn customs(_directory: str) -> Vec<std.json.Value> { [] }
+    fn catalog(_id: str, _repository: str) -> std.json.Value fails { SpaceFault } { .Null }
+    fn catalogs(_directory: str) -> std.json.Value fails { SpaceFault } { .Null }
+    fn stored_key(_integration: str) -> str { "" }
+    fn stored_login(_integration: str) -> bool { false }
+    fn variable(_name: str) -> str { "" }
+    fn inside(_id: str, _method: str, _path: str, _body: str, _seconds: u64, _limit: u64) -> SpaceAnswer fails { SpaceFault } { SpaceAnswer { status: 0, body: "" } }
+    fn outside(_method: str, _path: str, _body: str) -> SpaceAnswer fails { SpaceFault } { SpaceAnswer { status: 0, body: "" } }
+    fn build() -> Vec<SpaceDocker> fails { SpaceFault } { [] }
+    fn persist(_key: str, _value: std.json.Value) -> () fails { SpaceFault } { }
+    fn program(_name: str) -> Option<str> { .None }
+    fn environment() -> Vec<str> { [] }
+    fn log(text: str) -> () { std.sys.Stdio.eprintln(text) }
+}
+
+priv fn space_reach_plain(config: Access, hub: SpaceHub, id: str) -> Vec<str>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    provide { SpaceFinder(config) } { space_reach(hub, id)? }
+}
+
+priv fn space_project_paths(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    let rows = space_at(limit_settings(config), "projects")
+    for i in 0..rows.len() {
+        let path = field_text(rows.at(i) ?? .Null, "path")
+        if !path.is_empty() && !out.contains(path) { out.push(path) }
+    }
+    out
+}
+
+priv layer SpaceFacts(config: Access, hub: SpaceHub): SpaceSide
+    needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
+    fn projects() -> Vec<str> { space_project_paths(config) }
+    fn idle() -> std.json.Value {
+        let setting = space_at(limit_settings(config), "isolatedSpacesIdleStop")
+        if space_idle_valid(setting) { setting } else { space_json("{\"enabled\":true,\"hours\":4}") }
+    }
+    fn save_idle(setting: std.json.Value) -> () fails { SpaceFault } { space_setting_save(config, "isolatedSpacesIdleStop", setting)? }
+    fn mode() -> std.json.Value { space_mode_setting(config) }
+    fn login(provider: str) -> std.json.Value {
+        let .Ok(rows) = space_credentials(config) else { return .Null }
+        space_login_fresh(config, hub, provider, rows)
+    }
+    fn custom(id: str, repository: str) -> std.json.Value {
+        let keys: Result<std.json.Value, SpaceFault> = match space_credentials(config) {
+            .Ok(rows) => .Ok(space_at(space_keys_stored(rows, "key"), id)),
+            .Err(fault) => .Err(fault.clone()),
+        }
+        space_provider_read(space_layers(config, repository), id, keys, space_rows_json(environment_lines(config))) ?? .Null
+    }
+    fn customs(directory: str) -> Vec<std.json.Value> {
+        let keys = space_keys_stored(space_credentials_now(config), "key")
+        let rows = space_provider_list(space_layers(config, directory), keys, space_rows_json(environment_lines(config)))
+        let out: Vec<std.json.Value> = []
+        for i in 0..rows.len() { out.push(rows.at(i) ?? .Null) }
+        out
+    }
+    fn catalog(id: str, repository: str) -> std.json.Value fails { SpaceFault } { space_catalog_read(space_catalog_now(config, repository), id)? }
+    fn catalogs(directory: str) -> std.json.Value fails { SpaceFault } {
+        let document = space_catalog_now(config, directory)
+        if document is .Err(fault) { fail fault.clone() }
+        let found = space_credentials(config)
+        if found is .Err(fault) { fail fault.clone() }
+        let rows: Vec<std.json.Value> = match found { .Ok(all) => all.clone(), .Err(_) => [] }
+        let keys = space_keys_stored(rows, "key")
+        let list: Result<std.json.Value, SpaceFault> = try space_catalog_list(document, keys, space_keys_stored(rows, "oauth"))
+        let wrapped = std.json.object()
+        if list is .Err(fault) { fail fault.clone() }
+        wrapped.push("providers", match list { .Ok(all) => all.clone(), .Err(_) => .Null })
+        space_grant_list_catalog_providers(.Ok(wrapped.finish()), keys)?
+    }
+    fn stored_key(integration: str) -> str { space_at(space_keys_stored(space_credentials_now(config), "key"), integration).as_str() ?? "" }
+    fn stored_login(integration: str) -> bool { !space_at(space_keys_stored(space_credentials_now(config), "oauth"), integration).is_null() }
+    fn variable(name: str) -> str { occapabilities.found(config.shell_env, name) ?? "" }
+    fn inside(id: str, method: str, path: str, body: str, seconds: u64, limit: u64) -> SpaceAnswer fails { SpaceFault } {
+        let argv = space_reach_plain(config, hub, id)?
+        space_inside_answer(SpaceInsideAsk { ID: id.clone(), Argv: argv, Method: method.clone(), Path: path.clone(), Body: body.clone(), Seconds: seconds, Limit: limit })?
+    }
+    fn outside(method: str, path: str, body: str) -> SpaceAnswer fails { SpaceFault } {
+        let lost = space_fault("opencode_unreachable", "OpenCode on this computer did not answer")
+        if config.upstream == 0 { fail lost }
+        let sent: Option<str> = if method == "POST" { .Some(body.clone()) } else { .None }
+        let req = signed_request(config, path, sent, method == "DELETE") ?? { fail lost }
+        let reply = opencode_execute(req.with_max_response_bytes(67108864).with_timeout(http.ClientTimeout { connect_ms: 3000, headers_ms: 120000, total_ms: 120000 })) ?? { fail lost }
+        SpaceAnswer { status: reply.status.to_u64(), body: std.text.from_utf8_lossy(reply.body.view_of()) }
+    }
+    fn build() -> Vec<SpaceDocker> fails { SpaceFault } { space_places_built(config)? }
+    fn persist(key: str, value: std.json.Value) -> () fails { SpaceFault } { space_setting_save(config, key, value)? }
+    fn program(name: str) -> Option<str> {
+        let found = program_search(config, name)
+        if found.is_empty() { .None } else { .Some(found) }
+    }
+    fn environment() -> Vec<str> { environment_lines(config) }
+    fn log(text: str) -> () { std.sys.Stdio.eprintln(text) }
+}
+
+priv fn space_setting_save(config: Access, key: str, value: std.json.Value) needs { std.sys.Fs, std.os.Libc } fails { SpaceFault } {
+    let pin = config.profile
+    let reader = ocsettings.Reader.new(pin.path)
+    for _ in 0..5 {
+        let doc = reader.space_settings(pin.dev, pin.inode, true) ?? break
+        if reader.space_patch(pin.dev, pin.inode, doc, key, value, true) { return }
+    }
+    fail space_fault("space_journey_failed", "The settings could not be saved.")
+}
+
+// The owner marks what this installation made, so two of them on one Docker
+// leave each other's spaces alone.
+priv fn space_owner_name(data: str) -> str needs { std.sys.Fs, std.sys.Random } fails { SpaceFault } {
+    let dir = std.path.join(data, "spaces")
+    let file = std.path.join(dir, "owner")
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read(file) ?? []).trim().clone()
+    let known = text.len() >= 16 && text.len() <= 64
+    for c in text.chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') { known = false } }
+    if known { return text.clone() }
+    let bad = space_fault("space_journey_failed", "The name of this installation could not be saved.")
+    let made = std.enc.hex_str(std.sys.Random.bytes(12) ?? { fail bad })
+    for folder in [data.clone(), dir.clone()] {
+        if (try std.sys.Fs.create_dir_mode(folder, 0o700)) is .Err(_) && !(try std.sys.Fs.stat(folder)).is_ok() { fail bad }
+    }
+    space_archive_write_file(file, "$made\n", 0o600) ?? { fail bad }
+    made
+}
+
+priv fn space_places_built(config: Access) -> Vec<SpaceDocker> needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { SpaceFault } {
+    let owner = space_owner_name(config.profile.path)?
+    let docker = program_search(config, "docker")
+    let local = SpaceDocker { place: "docker", program: if docker.is_empty() { "docker" } else { docker }, owner: owner.clone(), colima: program_search(config, "colima") }
+    let machine = space_ssh_machine(field_text(limit_settings(config), "isolatedSpacesSshHost"))
+    if machine.is_empty() { return [local] }
+    [local, SpaceDocker { place: SPACE_SSH_PLACE.clone(), program: local.program.clone(), host: "ssh://$machine", owner }]
+}
+
+priv fn space_list_page(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub: SpaceHub) -> Vec<SpacePage>
+    needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
+    provide { SpaceFacts(config, hub) } { space_chats_page(hub, pages) }
+}

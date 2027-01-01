@@ -1,0 +1,372 @@
+namespace server
+
+// What a space may use of this computer's model access: keys, sign-ins and
+// providers of the user's own. Secrets go to the network filter of the space
+// only, never into the space. As space-opencode.ts, model-grants.ts and the
+// grant part of journey.ts in the old server.
+
+priv const SPACE_PLACEHOLDER: str = "space-window"
+
+priv fn space_known_header(provider: str) -> str {
+    if provider == "anthropic" { return "x-api-key" }
+    if provider == "google" { return "x-goog-api-key" }
+    if (["openai", "openrouter", "groq", "mistral", "deepseek", "xai"]).any({ name => name == provider }) { "authorization" } else { "" }
+}
+
+// Sign-ins.
+priv fn space_login_kind(provider: str, method: str) -> str {
+    if provider == "openai" && method == "chatgpt-token-sharing" { return "chatgpt" }
+    if provider == "openai" && (method == "chatgpt-browser" || method == "chatgpt-headless") { return "codex" }
+    if provider == "github-copilot" && method == "device" { return "copilot" }
+    ""
+}
+
+priv fn space_login_providers() -> Vec<str> { ["openai", "github-copilot"] }
+
+priv fn space_login_door(provider: str, login: std.json.Value) -> Option<SpaceDoor> {
+    let kind = space_login_kind(provider, field_text(login, "methodID"))
+    if kind.is_empty() { return .None }
+    let upstream = "https://api.openai.com/v1"
+    if kind == "codex" { upstream = "https://chatgpt.com/backend-api/codex" }
+    if kind == "copilot" {
+        upstream = "https://api.githubcopilot.com"
+        let meta = space_at(login, "metadata")
+        let readable = meta.is_object()
+        for key in ["apiEndpoint", "enterpriseUrl"] { if meta.get_view(key) is .Some(value) { if (value.as_str() ?? "").is_empty() { readable = false } } }
+        if readable {
+            let (own, firm) = (field_text(meta, "apiEndpoint"), field_text(meta, "enterpriseUrl"))
+            if !own.is_empty() { upstream = own }
+            else if !firm.is_empty() {
+                let host = if firm.starts_with("https://") { firm[8..firm.len()].clone() } else if firm.starts_with("http://") { firm[7..firm.len()].clone() } else { firm }
+                upstream = "https://copilot-api.${if host.ends_with("/") { host[0..host.len() - 1].clone() } else { host }}"
+            }
+        }
+    }
+    .Some(SpaceDoor { id: provider.clone(), upstream, header: .Some("authorization"), secret: .Some(field_text(login, "access")) })
+}
+
+// .None for a sign-in that does not run out.
+priv fn space_login_end(provider: str, login: std.json.Value) -> Option<i64> {
+    if space_login_kind(provider, field_text(login, "methodID")) == "copilot" { return .None }
+    .Some(space_number(login, "expires"))
+}
+
+priv fn space_login_over(provider: str, login: std.json.Value) -> bool needs { std.sys.Clock } {
+    if space_login_end(provider, login) is .Some(end) { end <= space_now_ms() } else { false }
+}
+
+priv fn space_login_usable(grant: std.json.Value) -> std.json.Value needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let provider = field_text(grant, "provider")
+    let login = SpaceSide.login(provider)
+    if login.is_null() || field_text(login, "methodID") != field_text(grant, "method") || space_login_over(provider, login) { .Null } else { login }
+}
+
+priv fn space_login_row(provider: str, login: std.json.Value) -> str fails { SpaceFault } {
+    let method = field_text(login, "methodID")
+    let kind = space_login_kind(provider, method)
+    if kind.is_empty() { fail space_fault("login_not_supported", "The $provider login was made in a way a space cannot be given ($method).") }
+    let meta: Vec<str> = []
+    if kind == "copilot" { meta.push("\"apiEndpoint\":${std.json.encode(space_window(provider))}") } else {
+        for key in ["accountID", "clientID", "scopes"] {
+            if space_at(login, "metadata").get_view(key) is .Some(value) { meta.push("\"$key\":${value.encode()}") }
+        }
+    }
+    let tail = if meta.is_empty() { "" } else { ",\"metadata\":{${std.text.join(meta, ",")}}" }
+    "{\"id\":\"cred_openchamber_space_$provider\",\"integrationID\":${std.json.encode(provider)},\"label\":\"OpenChamber space\",\"value\":{\"type\":\"oauth\",\"methodID\":${std.json.encode(method)},\"access\":\"$SPACE_PLACEHOLDER\",\"refresh\":\"$SPACE_PLACEHOLDER\",\"expires\":4102444800000$tail}}"
+}
+
+priv fn space_login_forget(id: str, provider: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    for name in ["cred_openchamber_space_$provider", "cred_openchamber_space"] {
+        let answer = SpaceSide.inside(id, "DELETE", "/api/credential/$name", "", 30, 65536)?
+        if answer.status != 204 && answer.status != 200 && answer.status != 404 {
+            fail space_fault("space_setup_failed", "Could not remove the $provider login row inside the space: OpenCode answered ${answer.status}")
+        }
+    }
+}
+
+priv fn space_login_write(id: str, provider: str, login: std.json.Value) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_login_forget(id, provider)?
+    let answer = SpaceSide.inside(id, "POST", "/api/credential", space_login_row(provider, login)?, 30, 65536)?
+    if answer.status != 200 { fail space_fault("space_setup_failed", "Could not write the login row inside the space: OpenCode answered ${answer.status}") }
+}
+
+// Providers of the user's own.
+priv fn space_provider_headers(row: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let headers = space_at(row, "headers")
+    for key in space_keys(headers) { out.push((key.clone(), field_text(headers, key))) }
+    out
+}
+
+priv fn space_custom_door(id: str, definition: std.json.Value) -> Option<SpaceDoor> {
+    if definition.is_null() { return .None }
+    let upstream = space_window_upstream(field_text(definition, "baseURL"))
+    let header = space_provider_header(definition)
+    let (.Some(to), .Some(name)) = (upstream, header) else { return .None }
+    let key = space_at(definition, "key")
+    let door = SpaceDoor { id: id.clone(), upstream: to, headers: space_provider_headers(definition) }
+    if key.as_str() is .Some(secret) { door.header = .Some(name); door.secret = .Some(secret.clone()) }
+    .Some(door)
+}
+
+// The start environment names only providers of the user's own.
+priv fn space_start_text(grants: Vec<std.json.Value>, repository: str) -> Option<str> needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let rows: Vec<str> = []
+    for grant in grants {
+        if field_text(grant, "kind") != "custom" { continue }
+        let id = field_text(grant, "provider")
+        if SpaceSide.custom(id, repository).is_null() { space_custom_gone(id); continue }
+        let row = "${std.json.encode(id)}:{\"settings\":{\"baseURL\":${std.json.encode(space_window(id))},\"apiKey\":\"$SPACE_PLACEHOLDER\"}}"
+        if !rows.contains(row) { rows.push(row) }
+    }
+    if rows.is_empty() { .None } else { .Some("{\"providers\":{${std.text.join(rows, ",")}}}") }
+}
+
+priv fn space_custom_gone(id: str) needs { SpaceSide } {
+    SpaceSide.log("[spaces] the custom provider $id is not in the host's configuration now; the space is not told about it")
+}
+
+priv fn space_provider_text(grants: Vec<std.json.Value>, repository: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let provider = std.json.object()
+    let providers = std.json.object()
+    let catalog: Map<str, std.json.Value> = Map.new()
+    for grant in grants {
+        let id = field_text(grant, "provider")
+        if field_text(grant, "kind") != "model" || !space_known_header(id).is_empty() { continue }
+        let definition: std.json.Value = SpaceSide.catalog(id, repository) ?? .Null
+        if definition.is_null() { fail space_fault("host_catalog_unreadable", "The provider $id could not be read from OpenCode on this computer, so the space's model configuration was not written.") }
+        catalog.insert(id, definition)
+    }
+    for grant in grants {
+        let (kind, id) = (field_text(grant, "kind"), field_text(grant, "provider"))
+        let window = space_window(field_text(grant, "id"))
+        if kind == "model" {
+            if catalog.get_cloned(id) is .Some(definition) { providers.push(id.clone(), space_catalog_entry(grant, definition, window)); continue }
+            provider.push(id.clone(), space_json("{\"options\":{\"baseURL\":${std.json.encode(window)},\"apiKey\":\"$SPACE_PLACEHOLDER\"}}"))
+        }
+        if kind == "login" {
+            let method = space_login_kind(id, field_text(grant, "method"))
+            if method == "chatgpt" || method == "codex" {
+                provider.push(id.clone(), space_json("{\"options\":{\"baseURL\":${std.json.encode(window)},\"transport\":\"http\"}}"))
+            }
+        }
+        if kind == "custom" {
+            let definition = SpaceSide.custom(id, repository)
+            if definition.is_null() { space_custom_gone(id); continue }
+            let named = if definition.get_view("package") is .Some(value) { ",\"package\":${value.encode()}" } else { "" }
+            providers.push(id.clone(), space_json("{\"name\":${space_at(definition, "name").encode()}$named,\"settings\":{\"baseURL\":${std.json.encode(window)},\"apiKey\":\"$SPACE_PLACEHOLDER\"},\"models\":${space_at(definition, "models").encode()}}"))
+        }
+    }
+    let out = std.json.object()
+    out.push("$$schema", .Str { value: "https://opencode.ai/config.json" })
+    out.push("provider", provider.finish())
+    let more = providers.finish()
+    if more.len() > 0 { out.push("providers", more) }
+    "${std.json.encode_pretty(out.finish())}\n"
+}
+
+priv fn space_json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+priv fn space_catalog_entry(grant: std.json.Value, catalog: std.json.Value, window: str) -> std.json.Value {
+    let upstream = field_text(grant, "upstream")
+    let settings = "{\"apiKey\":\"$SPACE_PLACEHOLDER\""
+    if space_through_window(field_text(catalog, "baseURL"), upstream, window) is .Some(base) { settings.push(",\"baseURL\":${std.json.encode(base)}") }
+    settings.push("}")
+    let models: Vec<str> = []
+    for model in space_rows(catalog, "models") {
+        if space_through_window(field_text(model, "baseURL"), upstream, window) is .Some(address) {
+            models.push("${std.json.encode(field_text(model, "id"))}:{\"settings\":{\"baseURL\":${std.json.encode(address)}}}")
+        }
+    }
+    space_json("{\"settings\":$settings${if models.is_empty() { "" } else { ",\"models\":{${std.text.join(models, ",")}}" }}}")
+}
+
+priv fn space_provider_write(hub: SpaceHub, id: str, grants: Vec<std.json.Value>, repository: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let text = space_provider_text(grants, repository)?
+    let folder = "/spaces/$id/.opencode"
+    let file = "$folder/opencode.json"
+    let script = "$SPACE_ONLY_PATH mkdir -p $folder && cat > $file.new && mv $file.new $file && rm -f $SPACE_HOME/.config/opencode/opencode.json"
+    let result = space_run(hub, id, ["/bin/sh", "-c", script], SpaceExec { input: text })?
+    if result.code == 0 { return }
+    let said = space_tail(result.err)
+    fail space_fault("space_setup_failed", "Could not write the provider configuration inside the space: ${if said.is_empty() { "exit code ${result.code}" } else { said }}")
+}
+
+priv fn space_configures(grant: std.json.Value) -> bool { field_text(grant, "kind") != "domain" }
+
+priv fn space_provider_again(hub: SpaceHub, id: str, grants: Vec<std.json.Value>, repository: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    if !grants.any({ grant => space_configures(grant) }) { return }
+    space_provider_write(hub, id, grants, repository) catch {
+        SpaceFault { code, .. } => SpaceSide.log("[spaces] the provider configuration of space $id was not written again: $code"),
+    }
+}
+
+// Model keys.
+priv fn space_key_of(source: std.json.Value) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let kind = field_text(source, "kind")
+    if kind == "env" { return SpaceSide.variable(field_text(source, "name")) }
+    if kind == "stored" { SpaceSide.stored_key(field_text(source, "integration")) } else { "" }
+}
+
+priv fn space_model_grant(asked: std.json.Value, repository: str) -> (std.json.Value, SpaceDoor) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let provider = field_text(asked, "provider")
+    let wanted = space_at(asked, "secret")
+    let kind = field_text(wanted, "kind")
+    let known = space_known_header(provider)
+    let definition: std.json.Value = .Null
+    if known.is_empty() || kind == "stored" {
+        definition = SpaceSide.catalog(provider, repository) catch {
+            SpaceFault { message, .. } => fail space_fault("host_catalog_unreadable", "The providers of OpenCode on this computer could not be read: $message"),
+        }
+    }
+    if known.is_empty() && definition.is_null() { fail space_fault("provider_not_offered", "OpenCode on this computer does not offer $provider, so a space cannot be given it. Connect it in Settings, Providers, then grant.") }
+    let window = space_at(definition, "window")
+    if known.is_empty() && window.is_null() { fail space_fault("provider_not_supported", "A key for $provider cannot be given through the network filter yet: it reads its key in a way the network filter does not know.") }
+    let named = field_text(asked, "upstream")
+    if !known.is_empty() && named.is_empty() { fail space_fault("invalid_grant_request", "A key for $provider names the provider's API.") }
+    let upstream = if known.is_empty() { field_text(window, "upstream") } else { named }
+    let header = if known.is_empty() { field_text(window, "header") } else { known.clone() }
+    let source = "{\"kind\":\"typed\"}"
+    if kind == "stored" { source = "{\"kind\":\"stored\",\"integration\":${std.json.encode(if known.is_empty() { field_text(definition, "integration") } else { provider })}}" }
+    if kind == "env" { source = "{\"kind\":\"env\",\"name\":${std.json.encode(field_text(wanted, "name"))}}" }
+    let from = space_json(source)
+    let secret = if kind == "typed" { field_text(wanted, "value") } else { space_key_of(from) }
+    if secret.is_empty() {
+        if kind == "stored" {
+            if SpaceSide.stored_login(field_text(from, "integration")) {
+                fail space_fault("stored_key_is_login", "$provider is connected on this computer by a sign-in, not an API key, and a space can only be given a key. Connect it with an API key in Settings, Providers, or give a key another way.")
+            }
+            fail space_fault("stored_key_missing", "OpenChamber has no key saved for $provider. Add one in Settings, Providers, or give a key another way.")
+        }
+        fail space_fault("secret_source_missing", "The environment variable ${field_text(wanted, "name")} is not set for OpenChamber, so there is no key to give.")
+    }
+    let door = SpaceDoor { id: provider.clone(), upstream: upstream.clone(), header: .Some(header.clone()), secret: .Some(secret), headers: if known.is_empty() { space_provider_headers(definition) } else { [] } }
+    let name = std.json.encode(provider)
+    (space_json("{\"kind\":\"model\",\"id\":$name,\"provider\":$name,\"upstream\":${std.json.encode(upstream)},\"header\":${std.json.encode(header)},\"source\":$source}"), door)
+}
+
+// What a grant opens in the network filter now, or nothing when its source is gone.
+priv fn space_grant_door(grant: std.json.Value, login: std.json.Value, repository: str) -> Option<SpaceDoor> needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let (kind, id, provider) = (field_text(grant, "kind"), field_text(grant, "id"), field_text(grant, "provider"))
+    if kind == "model" {
+        if field_text(space_at(grant, "source"), "kind") == "typed" { return .None }
+        let secret = space_key_of(space_at(grant, "source"))
+        if secret.is_empty() { return .None }
+        let headers: Vec<(str, str)> = []
+        if space_known_header(provider).is_empty() { headers = space_provider_headers(SpaceSide.catalog(provider, repository) ?? .Null) }
+        return .Some(SpaceDoor { id, upstream: field_text(grant, "upstream"), header: .Some(field_text(grant, "header")), secret: .Some(secret), headers })
+    }
+    if kind == "login" {
+        if login.is_null() { return .None }
+        return if space_login_door(provider, login) is .Some(door) { .Some(SpaceDoor { id, upstream: door.upstream.clone(), header: door.header.clone(), secret: door.secret.clone() }) } else { .None }
+    }
+    if kind == "custom" { return space_custom_door(id, SpaceSide.custom(provider, repository)) }
+    .Some(SpaceDoor { id, upstream: field_text(grant, "upstream") })
+}
+
+priv fn space_grant_again(hub: SpaceHub, id: str, grant: std.json.Value, login: std.json.Value, repository: str) -> bool needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let .Some(door) = space_grant_door(grant, login, repository) else { return false }
+    let name = door.id.clone()
+    let done: Result<(), SpaceFault> = try space_gate_door(hub, id, door)
+    if done is .Err(fault) {
+        SpaceSide.log("[spaces] the grant $name of space $id could not be said again: ${fault.code}")
+        return false
+    }
+    true
+}
+
+priv fn space_gate_door(hub: SpaceHub, id: str, door: SpaceDoor) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } { space_door_open(space_docker_of(hub, id)?, id, door)? }
+
+// The names of grants said again and of those the user has to give anew.
+priv fn space_grants_restore(hub: SpaceHub, id: str, grants: Vec<std.json.Value>, repository: str) -> (Vec<str>, Vec<str>) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let back: Vec<str> = []
+    let lost: Vec<str> = []
+    for grant in grants {
+        let login: std.json.Value = .Null
+        if field_text(grant, "kind") == "login" { login = space_login_usable(grant) }
+        if space_grant_again(hub, id, grant, login, repository) { back.push(field_text(grant, "id")) } else { lost.push(field_text(grant, "id")) }
+    }
+    (back, lost)
+}
+
+priv fn space_grant_url(grant: std.json.Value) -> str {
+    let text = grant.encode()
+    "${text[0..text.len() - 1]},\"url\":${std.json.encode(space_window(field_text(grant, "id")))}}"
+}
+
+priv fn space_grant_give(hub: SpaceHub, id: str, asked: std.json.Value) -> std.json.Value needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let record = space_record(hub, id)
+    if record.is_null() { fail space_fault("space_record_unreadable", "The host's record of this space cannot be read, so a grant could not be remembered. Remove the space and create it again.") }
+    let repository = field_text(record, "repository")
+    let (kind, provider) = (field_text(asked, "kind"), field_text(asked, "provider"))
+    let grant: std.json.Value = .Null
+    let login: std.json.Value = .Null
+    let door: Option<SpaceDoor> = .None
+    let name = std.json.encode(provider)
+    if kind == "custom" {
+        let definition = SpaceSide.custom(provider, repository)
+        if definition.is_null() { fail space_fault("provider_not_found", "$provider is not a provider of your own in Settings. Add it there, then grant.") }
+        let title = field_text(definition, "name")
+        if space_provider_header(definition).is_none() { fail space_fault("provider_not_supported", "$title cannot be given through the network filter yet: its SDK, or a model's own SDK, reads a key in a way the network filter does not know.") }
+        door = space_custom_door(provider, definition)
+        if door.is_none() { fail space_fault("provider_not_supported", "$title has no http(s) address in Settings.") }
+        grant = space_json("{\"kind\":\"custom\",\"id\":$name,\"provider\":$name}")
+    } else if kind == "model" {
+        let (made, opened) = space_model_grant(asked, repository)?
+        grant = made
+        door = .Some(opened)
+    } else if kind == "login" {
+        login = SpaceSide.login(provider)
+        if login.is_null() { fail space_fault("login_not_found", "OpenChamber is not signed in to $provider on this computer. Sign in first, or give a key instead.") }
+        let method = field_text(login, "methodID")
+        door = space_login_door(provider, login)
+        if door.is_none() { fail space_fault("login_not_supported", "The $provider login on this computer was made in a way the network filter does not know ($method).") }
+        if space_login_over(provider, login) { fail space_fault("login_expired", "The $provider login on this computer has run out and could not be renewed. Sign in to $provider again, then grant.") }
+        grant = space_json("{\"kind\":\"login\",\"id\":$name,\"provider\":$name,\"method\":${std.json.encode(method)}}")
+    } else {
+        let upstream = field_text(asked, "upstream")
+        let mark = "open-${std.enc.hex_str(std.sys.Random.bytes(6) ?? { fail space_fault("space_journey_failed", "No random bytes") })}"
+        grant = space_json("{\"kind\":\"domain\",\"id\":\"$mark\",\"upstream\":${std.json.encode(upstream)}}")
+        door = .Some(SpaceDoor { id: mark, upstream })
+    }
+    let .Some(opened) = door else { fail space_fault("space_journey_failed", "No window for the grant") }
+    let mine = field_text(grant, "id")
+    let kept: Vec<str> = []
+    for old in space_rows(record, "grants") {
+        if field_text(old, "id") != mine { kept.push(old.encode()); continue }
+        if kind != "login" && field_text(old, "kind") == "login" { space_login_forget(id, if kind == "domain" { "undefined" } else { provider })? }
+    }
+    space_gate_door(hub, id, opened)?
+    kept.push(grant.encode())
+    if !space_record_change(hub, id, "{\"grants\":[${std.text.join(kept, ",")}]}") {
+        fail space_fault("space_record_unreadable", "The grant reached the network filter and could not be remembered, so it is gone at the next start. Remove the space and create it again.")
+    }
+    if space_configures(grant) {
+        let all: Vec<std.json.Value> = []
+        for row in kept { all.push(space_json(row)) }
+        space_provider_write(hub, id, all, repository)?
+    }
+    if kind == "login" { space_login_write(id, provider, login)? }
+    grant
+}
+
+priv fn space_logins_json() -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let rows: Vec<str> = []
+    for provider in space_login_providers() {
+        let login = SpaceSide.login(provider)
+        if login.is_null() { continue }
+        let end = space_login_end(provider, login)
+        let state = if space_login_door(provider, login).is_none() { "unsupported" } else if space_login_over(provider, login) { "expired" } else { "usable" }
+        rows.push("{\"provider\":\"$provider\",\"method\":${std.json.encode(field_text(login, "methodID"))},\"expires\":${if end is .Some(ms) { std.json.encode(space_iso(ms)) } else { "null" }},\"state\":\"$state\"}")
+    }
+    "{\"logins\":[${std.text.join(rows, ",")}]}"
+}
+
+priv fn space_customs_json(directory: str) -> str needs { SpaceSide } {
+    let rows: Vec<str> = []
+    for row in SpaceSide.customs(directory) {
+        let id = field_text(row, "id")
+        if space_known_header(id).is_empty() && !space_login_providers().contains(id) { rows.push(row.encode()) }
+    }
+    "{\"providers\":[${std.text.join(rows, ",")}]}"
+}

@@ -1,0 +1,593 @@
+namespace server
+
+// The archive of a deleted space: its entries, the chats saved into it, and the
+// guard that keeps archived chats read-only. As spaces/space-archive.ts.
+
+priv const SPACE_ARCHIVE_MAX_CHATS: u64 = 1000
+priv const SPACE_ARCHIVE_TITLE_SHOWN: u64 = 200
+
+priv struct SpaceArchiveListed {
+    space_id: str,
+    name: str,
+    project_directory: Option<str>,
+    directory: str,
+    archived_at: i64,
+}
+
+priv struct SpaceArchiveEntry {
+    space_id: str,
+    name: str,
+    project_directory: Option<str>,
+    archived_at: i64,
+    chats: Vec<str>,
+}
+
+priv struct SpaceArchiveDecision { pass: bool = true, status: u16 = 0, code: str = "", message: str = "" }
+
+priv struct SpaceArchiveTaken { id: str, parent: str }
+
+priv fn space_archive_root(data_dir: str) -> str { std.path.normalize("$data_dir/spaces/archive") }
+
+priv fn space_archive_directory_of(data_dir: str, space_id: str) -> str {
+    std.path.normalize("${space_archive_root(data_dir)}/$space_id")
+}
+
+priv fn space_archive_entry_file(data_dir: str, space_id: str) -> str {
+    std.path.normalize("${space_archive_root(data_dir)}/$space_id.json")
+}
+
+priv fn space_archive_incoming_of(data_dir: str, space_id: str) -> str {
+    std.path.normalize("${space_archive_root(data_dir)}/.incoming-$space_id")
+}
+
+priv fn space_archive_str(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+priv fn space_archive_list_json(items: Vec<std.json.Value>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for item in items { parts.push(item.encode()) }
+    std.json.Value.parse("[${std.text.join(parts, ",")}]") ?? .Null
+}
+
+priv fn space_archive_strings_json(items: Vec<str>) -> std.json.Value {
+    let values: Vec<std.json.Value> = []
+    for item in items { values.push(space_archive_str(item)) }
+    space_archive_list_json(values)
+}
+
+priv fn space_archive_items(value: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if !value.is_array() { return out }
+    for i in 0..value.len() { out.push(value.at(i) ?? .Null) }
+    out
+}
+
+priv fn space_archive_chat_id_valid(text: str) -> bool {
+    if text.len() < 5 || !text.starts_with("ses_") { return false }
+    let bytes = std.bytes.of_str(text)
+    let size = bytes.len()
+    if size - 4 > 64 { return false }
+    for i in 4..size {
+        let b = bytes.byte(i)
+        let ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn space_archive_space_id_valid(text: str) -> bool { ph_hex(text, 12) }
+
+
+priv fn space_archive_puts(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+
+priv fn space_archive_entry_parse(value: std.json.Value) -> Option<SpaceArchiveEntry> {
+    if !value.is_object() { return .None }
+    let version_value = value.get("version") ?? .Null
+    if version_value.as_i64() != .Some(1) { return .None }
+    let id_value = value.get("spaceId") ?? .Null
+    let .Some(space_id) = id_value.as_str() else { return .None }
+    if !space_archive_space_id_valid(space_id) { return .None }
+    let name_value = value.get("name") ?? .Null
+    let .Some(name) = name_value.as_str() else { return .None }
+    if action_units(name) > 200 { return .None }
+    if value.get_view("projectDirectory") is .None { return .None }
+    let directory_value = value.get("projectDirectory") ?? .Null
+    let project_directory: Option<str> = if directory_value.is_null() { .None } else {
+        let .Some(text) = directory_value.as_str() else { return .None }
+        .Some(text)
+    }
+    let archived_value = value.get("archivedAt") ?? .Null
+    let .Some(archived_at) = archived_value.as_i64() else { return .None }
+    if archived_at < 0 { return .None }
+    let chats_value = value.get("chats") ?? .Null
+    if !chats_value.is_array() { return .None }
+    let chats: Vec<str> = []
+    for item in space_archive_items(chats_value) {
+        let .Some(chat) = item.as_str() else { return .None }
+        if !space_archive_chat_id_valid(chat) { return .None }
+        chats.push(chat)
+    }
+    .Some(SpaceArchiveEntry { space_id, name, project_directory, archived_at, chats })
+}
+
+priv fn space_archive_read_entries(data_dir: str) -> Vec<SpaceArchiveEntry> needs { std.sys.Fs, std.sys.Stdio } {
+    let root = space_archive_root(data_dir)
+    let listed = try std.sys.Fs.list(root)
+    let names = match listed {
+        .Ok(entries) => entries,
+        .Err(err) => {
+            if !(err.kind is .NotFound) {
+                space_archive_puts("[spaces] the chat archive could not be read: ${space_errno(err.kind)}")
+            }
+            return []
+        }
+    }
+    let out: Vec<SpaceArchiveEntry> = []
+    for item in names {
+        let name = item.name
+        if !name.ends_with(".json") { continue }
+        let file = std.path.normalize("$root/$name")
+        let file_read = try std.sys.Fs.read(file)
+        let .Ok(bytes) = file_read else {
+            let .Err(err) = file_read else { continue }
+            let code = if err.kind is .NotFound { "ENOENT" } else { space_errno(err.kind) }
+            space_archive_puts("[spaces] an archive entry could not be read: $name: $code")
+            continue
+        }
+        let text = std.text.from_utf8_lossy(bytes.view_of())
+        let parsed = try std.json.Value.parse(text)
+        let .Ok(value) = parsed else {
+            space_archive_puts("[spaces] an archive entry could not be read: $name: malformed")
+            continue
+        }
+        let .Some(entry) = space_archive_entry_parse(value) else {
+            space_archive_puts("[spaces] an archive entry could not be read: $name: malformed")
+            continue
+        }
+        let found = false
+        for i in 0..out.len() {
+            if out[i].space_id == entry.space_id {
+                out[i] = entry.clone()
+                found = true
+            }
+        }
+        if !found { out.push(entry) }
+    }
+    out
+}
+
+priv fn space_archive_entry_json(entry: SpaceArchiveEntry) -> std.json.Value {
+    let directory_json: std.json.Value = if entry.project_directory is .Some(folder) { space_archive_str(folder) } else { std.json.Value.Null }
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_i64(1))
+    out.push("spaceId", space_archive_str(entry.space_id))
+    out.push("name", space_archive_str(entry.name))
+    out.push("projectDirectory", directory_json)
+    out.push("archivedAt", std.json.Value.from_i64(entry.archived_at))
+    out.push("chats", space_archive_strings_json(entry.chats))
+    out.finish()
+}
+
+priv fn space_archive_remove_tree_quiet(path: str) needs { std.sys.Fs } {
+    let result = try std.sys.Fs.remove_tree(path)
+    match result {
+        .Ok(_) => ()
+        .Err(_) => ()
+    }
+}
+
+priv fn space_archive_mkdir_private(path: str) needs { std.sys.Fs } fails { SpaceFault } {
+    let clean = std.path.normalize(path)
+    if clean == "." || clean == "" || clean == "/" { return }
+    let missing: Vec<str> = []
+    let current = clean.clone()
+    loop {
+        if current == "." || current == "" || current == "/" { break }
+        let found = try std.sys.Fs.stat(current)
+        let .Ok(stat) = found else {
+            let .Err(err) = found else { break }
+            if err.kind is .NotFound {
+                missing.push(current.clone())
+            } else {
+                fail space_fault("archive_io_failed", "Could not make folder $path: ${space_errno(err.kind)}")
+            }
+            let slash_opt: Option<u64> = try std.text.rfind(current, "/")
+            let .Some(slash) = slash_opt else { break }
+            let next = if slash == 0 { "/" } else { current[0..slash].clone() }
+            current = next
+            continue
+        }
+        if stat.kind is .Dir { break }
+        fail space_fault("archive_io_failed", "Could not make folder $path: a file stands there")
+        break
+    }
+    let mut_index = missing.len()
+    while mut_index > 0 {
+        mut_index -= 1
+        let item = missing[mut_index]
+        std.sys.Fs.create_dir_mode(item, 0o700) catch {
+            std.sys.IoError { kind, .. } => { if !(kind is .Exists) { fail space_fault("archive_io_failed", "Could not make folder $item: ${space_errno(kind)}") } }
+        }
+    }
+}
+
+priv fn space_archive_write_file(path: str, text: str, mode: u32) -> () needs { std.sys.Fs } fails { SpaceFault } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, mode) catch {
+        std.sys.IoError { kind, .. } => { fail space_fault("archive_io_failed", "Could not write $path: ${space_errno(kind)}") }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of()) catch {
+        std.sys.IoError { kind, .. } => { fail space_fault("archive_io_failed", "Could not write $path: ${space_errno(kind)}") }
+    }
+}
+
+priv fn space_archive_write_entry(data_dir: str, entry: SpaceArchiveEntry) needs { std.sys.Fs, std.sys.Process } fails { SpaceFault } {
+    let file = space_archive_entry_file(data_dir, entry.space_id)
+    if entry.chats.is_empty() {
+        let removed = try std.sys.Fs.remove(file)
+        match removed {
+            .Ok(_) => ()
+            .Err(err) => {
+                if !(err.kind is .NotFound) {
+                    fail space_fault("archive_io_failed", "Could not remove archive entry: ${space_errno(err.kind)}")
+                }
+            }
+        }
+        return
+    }
+    space_archive_mkdir_private(space_archive_root(data_dir))?
+    let pid = std.sys.Process.pid()
+    let temporary = "$file.$pid.tmp"
+    let content = "${std.json.encode_pretty(space_archive_entry_json(entry))}\n"
+    space_archive_write_file(temporary, content, 0o600)?
+    std.sys.Fs.rename(temporary, file) catch {
+        std.sys.IoError { kind, .. } => { fail space_fault("archive_io_failed", "Could not rename archive entry: ${space_errno(kind)}") }
+    }
+}
+
+priv fn space_archive_with_chats(earlier: Vec<str>, chats: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in earlier { if !out.contains(id) { out.push(id.clone()) } }
+    for id in chats { if !out.contains(id) { out.push(id.clone()) } }
+    out
+}
+
+priv fn space_archive_find_entry(entries: Vec<SpaceArchiveEntry>, space_id: str) -> Option<SpaceArchiveEntry> {
+    for entry in entries {
+        if entry.space_id == space_id { return .Some(entry.clone()) }
+    }
+    .None
+}
+
+// --- archived chat value ---
+
+priv fn space_archive_truthy(value: std.json.Value) -> bool {
+    match value {
+        .Null => false,
+        .Bool { value: v } => v,
+        .Number { value: n } => {
+            let number = std.num.parse_f64(n.text) ?? 0.0
+            number != 0.0
+        }
+        .Str { value: text } => !text.is_empty(),
+        .List { .. } => true,
+        .Object { .. } => true,
+    }
+}
+
+priv fn space_archive_field(parent: std.json.Value, key: str) -> std.json.Value fails { SpaceFault } {
+    if parent.is_null() {
+        fail space_fault("invalid_chat", "Cannot read properties of null (reading '$key')")
+    }
+    if parent.is_object() {
+        if parent.get_view(key).is_none() {
+            fail space_fault("invalid_chat", "Cannot read properties of undefined (reading '$key')")
+        }
+        return parent.get(key) ?? .Null
+    }
+    fail space_fault("invalid_chat", "Cannot read properties of undefined (reading '$key')")
+}
+
+priv fn space_archive_directory_json(directory: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("directory", space_archive_str(directory))
+    out.finish()
+}
+
+priv fn space_archive_permissions_json() -> std.json.Value {
+    let one = std.json.object()
+    one.push("action", space_archive_str("*"))
+    one.push("resource", space_archive_str("*"))
+    one.push("effect", space_archive_str("deny"))
+    space_archive_list_json([one.finish()])
+}
+
+priv fn space_archived_chat_of(chat: std.json.Value, directory: str, archived_at: i64, keep_parent: bool) -> std.json.Value fails { SpaceFault } {
+    let info = space_archive_field(chat, "info")?
+    let messages = chat.get("messages") ?? .Null
+    let time_value = space_archive_field(info, "time")?
+    let created = space_archive_field(time_value, "created")?
+    let updated = space_archive_field(time_value, "updated")?
+    let time = std.json.object()
+    time.push("created", created)
+    time.push("updated", updated)
+    time.push("archived", std.json.Value.from_i64(archived_at))
+    if time_value.get_view("idle") is .Some(_) {
+        time.push("idle", time_value.get("idle") ?? .Null)
+    }
+    let record = std.json.object()
+    record.push("id", info.get("id") ?? .Null)
+    record.push("projectID", info.get("projectID") ?? .Null)
+    record.push("cost", info.get("cost") ?? .Null)
+    record.push("tokens", info.get("tokens") ?? .Null)
+    record.push("time", time.finish())
+    record.push("location", space_archive_directory_json(directory))
+    record.push("permissions", space_archive_permissions_json())
+    let parent_value = info.get("parentID") ?? .Null
+    if keep_parent && space_archive_truthy(parent_value) {
+        record.push("parentID", parent_value)
+    }
+    let outcome_value = info.get("outcome") ?? .Null
+    if space_archive_truthy(outcome_value) {
+        record.push("outcome", outcome_value)
+    }
+    if info.get_view("title") is .Some(_) {
+        record.push("title", info.get("title") ?? .Null)
+    }
+    let out = std.json.object()
+    out.push("info", record.finish())
+    out.push("messages", messages)
+    out.push("location", space_archive_directory_json(directory))
+    out.finish()
+}
+
+// --- listing and guard ---
+
+priv fn space_archive_list(data_dir: str) -> Vec<SpaceArchiveListed> needs { std.sys.Fs, std.sys.Stdio } {
+    let entries = space_archive_read_entries(data_dir)
+    let out: Vec<SpaceArchiveListed> = []
+    for entry in entries {
+        out.push(SpaceArchiveListed {
+            space_id: entry.space_id.clone(),
+            name: entry.name.clone(),
+            project_directory: entry.project_directory.clone(),
+            directory: space_archive_directory_of(data_dir, entry.space_id),
+            archived_at: entry.archived_at,
+        })
+    }
+    out
+}
+
+priv fn space_archive_listed_json(entry: SpaceArchiveListed) -> std.json.Value {
+    let out = std.json.object()
+    out.push("spaceId", .Str(entry.space_id.clone()))
+    out.push("name", .Str(entry.name.clone()))
+    out.push("projectDirectory", if entry.project_directory is .Some(path) { .Str(path.clone()) } else { .Null })
+    out.push("directory", .Str(entry.directory.clone()))
+    out.push("archivedAt", .from_i64(entry.archived_at))
+    out.finish()
+}
+
+priv fn space_archive_is_archived(data_dir: str, chat_id: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    for entry in space_archive_read_entries(data_dir) {
+        if entry.chats.contains(chat_id) { return true }
+    }
+    false
+}
+
+priv fn space_archive_after_prefix(path: str, prefix: str) -> Option<str> {
+    if path.len() < prefix.len() { return .None }
+    if !std.text.eq_ignore_ascii_case(path[0..prefix.len()], prefix) { return .None }
+    .Some(path[prefix.len()..path.len()].clone())
+}
+
+priv fn space_archive_segment_after(text: str) -> Option<(str, str)> {
+    if text.is_empty() || text.starts_with("/") { return .None }
+    let slash_opt: Option<u64> = try text.find("/")
+    let (segment, rest) = if slash_opt is .Some(at) {
+        (text[0..at].clone(), text[at..text.len()].clone())
+    } else {
+        (text.clone(), "".clone())
+    }
+    .Some((segment, rest))
+}
+
+priv fn space_archive_match_chat_route(path: str, pattern: u64) -> Option<str> {
+    if pattern == 1 {
+        let .Some(after) = space_archive_after_prefix(path, "/api/session/") else { return .None }
+        let .Some((id, _rest)) = space_archive_segment_after(after) else { return .None }
+        return .Some(id)
+    }
+    if pattern == 2 {
+        let .Some(after) = space_archive_after_prefix(path, "/api/experimental/session/") else { return .None }
+        let .Some((id, rest)) = space_archive_segment_after(after) else { return .None }
+        if rest.len() < 2 { return .None }
+        return .Some(id)
+    }
+    if pattern == 3 {
+        let .Some(after) = space_archive_after_prefix(path, "/api/openchamber/sessions/") else { return .None }
+        let .Some((id, rest)) = space_archive_segment_after(after) else { return .None }
+        if rest.len() < 2 { return .None }
+        return .Some(id)
+    }
+    if pattern == 4 {
+        let .Some(after) = space_archive_after_prefix(path, "/api/message-queue/sessions/") else { return .None }
+        let .Some((id, _rest)) = space_archive_segment_after(after) else { return .None }
+        return .Some(id)
+    }
+    let .Some(after) = space_archive_after_prefix(path, "/api/goals/objective/") else { return .None }
+    if after.is_empty() || after.contains("/") { return .None }
+    .Some(after)
+}
+
+priv fn space_archive_has_percent_escape(text: str) -> bool {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() < 3 { return false }
+    let i: u64 = 0
+    while i + 2 < bytes.len() {
+        if bytes.byte(i) == 37 {
+            let a = bytes.byte(i + 1)
+            let b = bytes.byte(i + 2)
+            if std.text.is_ascii_hexdigit(a) && std.text.is_ascii_hexdigit(b) { return true }
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn space_archive_hex_value(b: u8) -> u8 {
+    if b >= 48 && b <= 57 { b - 48 }
+    else if b >= 65 && b <= 70 { b - 55 }
+    else if b >= 97 && b <= 102 { b - 87 }
+    else { 255 }
+}
+
+priv fn space_archive_percent_decode(text: str) -> Option<str> {
+    let bytes = std.bytes.of_str(text)
+    let out = std.bytes.Bytes.new()
+    let i = 0
+    while i < bytes.len() {
+        let b = bytes.byte(i)
+        if b == 37 {
+            if i + 2 >= bytes.len() { return .None }
+            let hi = space_archive_hex_value(bytes.byte(i + 1))
+            let lo = space_archive_hex_value(bytes.byte(i + 2))
+            if hi == 255 || lo == 255 { return .None }
+            out.push_byte(hi * 16 + lo)
+            i += 3
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    let decoded = try std.text.from_utf8_slice(out.view_of())
+    match decoded {
+        .Ok(text) => .Some(text),
+        .Err(_) => .None,
+    }
+}
+
+priv fn space_archive_decode_directory_header(header: str, encoding: str) -> str {
+    if encoding != "uri" && !space_archive_has_percent_escape(header) { return header.clone() }
+    let decoded = space_archive_percent_decode(header)
+    decoded ?? header.clone()
+}
+
+priv fn space_archive_resolve_directory(directory: str) -> str needs { std.sys.Env } {
+    if directory.starts_with("/") { return std.path.normalize(directory) }
+    let base = std.sys.Env.var("PWD") ?? "/"
+    std.path.normalize("$base/$directory")
+}
+
+priv fn space_archive_is_under(root: str, directory: str) -> bool needs { std.sys.Env } {
+    if directory.is_empty() { return false }
+    let resolved = space_archive_resolve_directory(directory)
+    if resolved == root { return true }
+    resolved.starts_with("$root/")
+}
+
+priv fn space_archive_guard(data_dir: str, method: str, path: str, query: str = "", header_directories: Vec<str> = [], header_encoding: str = "")
+    -> SpaceArchiveDecision needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    if method == "GET" || method == "HEAD" || method == "OPTIONS" { return SpaceArchiveDecision {} }
+    let root = space_archive_root(data_dir)
+    if method == "POST" && (std.text.eq_ignore_ascii_case(path, "/api/session") || std.text.eq_ignore_ascii_case(path, "/api/session/")) {
+        let params = std.url.QueryParams.parse(query) catch { _ => std.url.QueryParams.new() }
+        let directories: Vec<str> = []
+        for value in params.get_all("directory") { directories.push(value.clone()) }
+        for value in params.get_all("location[directory]") { directories.push(value.clone()) }
+        for header in header_directories {
+            let decoded = space_archive_decode_directory_header(header, header_encoding)
+            if !decoded.is_empty() { directories.push(decoded) }
+        }
+        for directory in directories {
+            if space_archive_is_under(root, directory) {
+                return SpaceArchiveDecision { pass: false, status: 409, code: "archive_directory_read_only".clone(),
+                    message: "This folder holds the chats of a deleted space. Start the chat in a project.".clone() }
+            }
+        }
+    }
+    let locked: Vec<str> = []
+    for entry in space_archive_read_entries(data_dir) {
+        for chat in entry.chats { if !locked.contains(chat) { locked.push(chat.clone()) } }
+    }
+    if locked.is_empty() { return SpaceArchiveDecision {} }
+    if method == "DELETE" {
+        if space_archive_after_prefix(path, "/api/session/") is .Some(after) {
+            if !after.is_empty() && !after.contains("/") { return SpaceArchiveDecision {} }
+        }
+    }
+    for pattern in 1..=5 {
+        let .Some(matched) = space_archive_match_chat_route(path, pattern) else { continue }
+        let id = if space_archive_has_percent_escape(matched) {
+            let decoded = space_archive_percent_decode(matched)
+            decoded ?? matched.clone()
+        } else { matched.clone() }
+        if locked.contains(id) {
+            return SpaceArchiveDecision { pass: false, status: 409, code: "archived_chat_read_only".clone(),
+                message: "This chat belongs to a deleted space and is read-only.".clone() }
+        }
+    }
+    SpaceArchiveDecision {}
+}
+
+// --- saving chats ---
+
+priv fn space_archive_title_shown(title: std.json.Value) -> Option<str> {
+    let .Some(text) = title.as_str() else { return .None }
+    let trimmed = plain_trim(text)
+    if trimmed.is_empty() { return .None }
+    let out = std.bytes.Bytes.new()
+    let units: u64 = 0
+    for c in trimmed.chars() {
+        let code: u32 = c
+        let width: u64 = if code > 65535 { 2 } else { 1 }
+        if units + width > SPACE_ARCHIVE_TITLE_SHOWN { break }
+        out.push_str(std.text.from_scalar(code))
+    }
+    let shown = out.to_str() ?? ""
+    if shown.is_empty() { .None } else { .Some(shown) }
+}
+
+priv fn space_archive_refusal(name: str, too_large: Vec<str>, failed: u64, listed: bool) -> SpaceFault {
+    let details = std.json.object()
+    details.push("name", space_archive_str(name))
+    details.push("tooLarge", space_archive_strings_json(too_large))
+    details.push("failed", std.json.Value.from_u64(failed))
+    details.push("listed", .Bool { value: listed })
+    SpaceFault { code: "chats_not_saved".clone(), message: "The chats of \"$name\" could not be saved.", details: details.finish() }
+}
+
+priv fn space_archive_taken_parent(taken: Vec<SpaceArchiveTaken>, id: str) -> str {
+    for item in taken { if item.id == id { return item.parent.clone() } }
+    ""
+}
+
+priv fn space_archive_taken_has(taken: Vec<SpaceArchiveTaken>, id: str) -> bool {
+    for item in taken { if item.id == id { return true } }
+    false
+}
+
+priv fn space_archive_order(taken: Vec<SpaceArchiveTaken>) -> Vec<str> {
+    let order: Vec<str> = []
+    let placed: Vec<str> = []
+    for item in taken {
+        let start = item.id
+        if placed.contains(start) { continue }
+        let chain: Vec<str> = []
+        let current = start.clone()
+        loop {
+            if placed.contains(current) { break }
+            placed.push(current.clone())
+            chain.push(current.clone())
+            let parent = space_archive_taken_parent(taken, current)
+            if parent.is_empty() || !space_archive_taken_has(taken, parent) { break }
+            current = parent
+        }
+        let idx = chain.len()
+        let mut_idx = idx
+        while mut_idx > 0 {
+            mut_idx -= 1
+            order.push(chain[mut_idx].clone())
+        }
+    }
+    order
+}

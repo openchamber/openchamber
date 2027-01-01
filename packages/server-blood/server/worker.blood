@@ -73,7 +73,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
     }
 }
 
-priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
+priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
     reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, review_wake: std.sync.Channel<u8>,
     drafts: std.sync.Channel<DraftJob>, checks: std.sync.Channel<DraftCheck>, refreshes: std.sync.Channel<u8>, lists: std.sync.Channel<u8>,
     account_turn: std.sync.Mutex<u64>,
@@ -81,7 +81,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, skills: std.sync.Shared<std.sync.Mutex<Skills>>,
     search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, linear_config: str, scm_env: std.sys.EnvMap): http.WorkerHandler needs { AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO, octhemes.Transport, http.SseHub, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, WatchStore, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, tls.Tls } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, linear_config: str, scm_env: std.sys.EnvMap): http.WorkerHandler needs {  std.sys.Stdio, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO, octhemes.Transport, http.SseHub, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, WatchStore, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, tls.Tls } {
     let flows: std.sync.Mutex<FlowOwner> = std.sync.Mutex.new(FlowOwner {})
     let models: std.sync.Mutex<ModelsCache> = std.sync.Mutex.new(ModelsCache {})
     let models_turn: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
@@ -171,6 +171,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             let outcome = projected_read(req, meta, config, pages, meta.conn_id.raw(), home, plan)
             if plan is .Some(asked) && outcome is .Pipe { .. } {
                 let page = provide { std.sys.Env.Fixed(scm_env.clone()) } { node_list_page(asked, config, pages, reader, lists) }
+                if asked.machine.is_empty() { page.spaces = space_list_page(config, pages, spaces) }
                 pages.with_mutex { mut p => p.node_marks.insert(meta.conn_id.raw(), move page) }
             }
             return move outcome
@@ -670,10 +671,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 move sent
             }
         }
-        if space_route(meta.route_id) {
-            let reply = reader.with { mut state => space_request(req,meta,config,pages,mut state) }
-            return .Reply(move reply)
-        }
+        if space_route(meta.route_id) { return .Reply(space_reply(req,meta,config,pages,spaces)) }
         if SETTINGS_SAVE && meta.route_id == 851 {
             return writes.with { mut _guard =>
                 let browser = config.web_session && req.header("cookie").is_some() && pages.with_mutex({ mut p =>

@@ -57,7 +57,7 @@ priv fn browser_proxy_env() -> str needs { std.sys.Env } {
 priv fn schedule_origin(config:Access) -> Option<ocrepo.Checkout>
     needs { std.sys.Env,std.sys.Fs,std.os.Libc,ocrepo.Native } {
     if std.sys.Env.var("OPENCHAMBER_LOCAL_GIT_WRITES").is_some() || !schedule_core(config) ||
-        config.supervised.is_some() || config.place_enabled ||
+        config.supervised.is_some() ||
         !config.satellite.is_empty() || !config.move_session.is_empty() || !config.queue_root.is_empty() ||
         config.writer_pin.path != "schedule.lock" || config.automation_root.path.is_empty() ||
         config.automation_root != fork_root(config.root) || !valid_profile(config) { return .None }
@@ -161,8 +161,6 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         desktop_voice: std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_VOICE") == .Some("embedded") &&
             std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty(),
         speech: speech_env(std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty()),
-        local_spaces: std.sys.Env.var("OPENCHAMBER_LOCAL_SPACES") == .Some("no-places") || std.sys.Env.var("OPENCHAMBER_LOCAL_SPACES") == .Some("docker-place"),
-        place_enabled: std.sys.Env.var("OPENCHAMBER_LOCAL_SPACES") == .Some("docker-place"),
         inside: space_inside(),
         native_voice: std.sys.Env.var("OPENCHAMBER_LOCAL_DICTATION") == .Some("native"),
         api_only: headless_flag(std.sys.Env.var("OPENCHAMBER_API_ONLY") ?? ""),
@@ -178,7 +176,6 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         github_client: (std.sys.Env.var("OPENCHAMBER_GITHUB_CLIENT_ID") ?? "").trim(),
         github_scopes: (std.sys.Env.var("OPENCHAMBER_GITHUB_SCOPES") ?? "").trim(),
         gitlab_client: (std.sys.Env.var("OPENCHAMBER_GITLAB_CLIENT_ID") ?? "").trim(),
-        place_writes: std.sys.Env.var("OPENCHAMBER_LOCAL_GIT_WRITES") == .Some("1") && path_env("OPENCHAMBER_SPACE_PROJECT") == .Some(root.clone()),
         git_writes: git_opened(direct || (desktop && kept)),
         policy: .Some(occapabilities.PolicyEnv.capture()),
         shell_env: host_environment(),

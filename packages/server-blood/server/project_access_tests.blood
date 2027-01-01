@@ -33,7 +33,6 @@ test "a chat belongs to the open folder that holds it, its worktree or its delet
     assert chat_home(places, served, both, "ses_near", 0) == .In("/bc") && chat_home(places, served, both, "ses_space", 0) == .Foreign
     assert chat_home(places, config, both, "ses_none", 9) == .Absent
     assert chat_home(places, config, both, "ses_none", 10) == .Unknown
-    config.local_spaces = true
     assert chat_home(places, config, both, "ses_space", 0) == .In("/a")
 }
 

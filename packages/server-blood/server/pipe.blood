@@ -147,10 +147,8 @@ priv struct Pages {
     priv guests_changed: bool = false,
     priv extensions: ExtState = ExtState {},
     // For the replayed global stream, see space_events.blood.
-    priv space_frames: Vec<str> = [],
-    priv space_making: Option<SpaceMaking> = .None,
-    // A space came up, so its own control stream can be followed now.
-    priv space_started: bool = false,
+    // Isolated spaces are turned on, so a request can belong to one.
+    priv spaces_on: bool = false,
     // Inside a space: chats whose mode is not settled, and the stop for idleness.
     priv space_chats: Vec<SpaceChat> = [],
     priv space_idle: bool = false,
@@ -340,7 +338,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
             }
             if ok && p.node_marks.remove(id) is .Some(marks) {
                 let own: Vec<str> = []
-                ok = p.buffers.transform(id) { raw => node_page_merge(marks,raw,mut own) }
+                ok = p.buffers.transform(id) { raw => node_page_merge(marks,space_page_merge(marks.spaces,raw),mut own) }
                 // What this computer lists is its own, whatever a machine claimed.
                 for session in own {
                     host_session_seen(mut p.places,session)

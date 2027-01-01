@@ -41,7 +41,6 @@ Package {
         Dep { name: "oclead", allow_ffi: true }
         Dep { name: "ocsquad", allow_ffi: true }
         Dep { name: "octeam", allow_ffi: true }
-        Dep { name: "ocspaces" }
         Dep { name: "ocaccess" }
         Dep { name: "ocplacement" }
         Dep { name: "occapabilities", caps: [.Env, .Fs], allow_ffi: true }

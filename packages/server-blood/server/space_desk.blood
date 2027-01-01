@@ -1,0 +1,310 @@
+namespace server
+
+// The addresses of isolated spaces, and the switch that turns them on and off.
+// As routes.ts of the old server.
+
+priv struct SpaceReply { status: u16, body: str }
+
+priv struct SpaceAsking { route: u32, id: str = "", directory: str = "", unsaved: bool = false, body: std.json.Value = .Null }
+
+priv const SPACE_OFF: str = "Isolated spaces are turned off."
+
+priv fn space_fault_status(code: str) -> u16 {
+    let bad: Vec<str> = ["project_not_registered", "invalid_space_name", "invalid_project_directory", "invalid_snapshot_mode", "invalid_network", "invalid_apply_request", "invalid_branch_name",
+        "invalid_space_id", "invalid_request_body", "invalid_grant_request", "provider_not_supported", "invalid_domain", "invalid_idle_stop", "invalid_setup_commands", "invalid_machine"]
+    let missing: Vec<str> = ["space_not_found", "place_not_found", "provider_not_found", "isolated_spaces_off"]
+    let conflict: Vec<str> = ["provider_not_offered", "network_is_open", "too_many_domains", "secret_source_missing", "stored_key_missing", "stored_key_is_login", "login_not_found",
+        "login_not_supported", "login_expired", "space_record_unreadable", "space_preparing", "space_creation_failed", "space_busy", "image_pulling", "docker_setup_running", "docker_setup_not_offered",
+        "space_not_running", "branch_exists", "changes_do_not_apply", "changes_route_closed", "changes_partly_applied", "changes_undecided", "changes_too_large", "changes_blocked_by_link",
+        "name_not_allowed_here", "case_only_rename", "patch_not_possible", "nothing_to_apply", "place_cannot_restrict_network", "gatekeeper_missing", "space_setup_running", "chats_not_saved", "place_has_spaces"]
+    if code == "space_journey_failed" { return 500 }
+    if bad.contains(code) { return 400 }
+    if missing.contains(code) { return 404 }
+    if conflict.contains(code) { 409 } else { 502 }
+}
+
+priv fn space_answer_fault(fault: SpaceFault) -> SpaceReply {
+    let details = if fault.details.is_null() { "null" } else { fault.details.encode() }
+    SpaceReply { status: space_fault_status(fault.code), body: "{\"code\":${std.json.encode(fault.code)},\"message\":${std.json.encode(fault.message)},\"details\":$details}" }
+}
+
+priv fn space_on(hub: SpaceHub) -> bool { hub.shared.with_mutex { mut s => s.on } }
+
+priv fn space_turn_take(hub: SpaceHub) needs { std.sys.Clock } {
+    loop {
+        if hub.shared.with_mutex({ mut s => if s.turning { return false }; s.turning = true; true }) { return }
+        space_sleep(20)
+    }
+}
+
+priv fn space_switch_read(hub: SpaceHub) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    if !space_on(hub) { return "{\"enabled\":false,\"spaces\":[]}" }
+    let rows: Vec<str> = []
+    for row in space_rows_now(hub, false) { rows.push("{\"id\":\"${row.id}\",\"name\":${std.json.encode(row.name)},\"state\":\"${row.state}\"}") }
+    "{\"enabled\":true,\"spaces\":[${std.text.join(rows, ",")}]}"
+}
+
+priv fn space_switch_set(hub: SpaceHub, enabled: bool) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_turn_take(hub)
+    defer hub.shared.with_mutex { mut s => s.turning = false }
+    let now = space_on(hub)
+    if enabled == now { return "{\"enabled\":$enabled,\"stopped\":[],\"stillRunning\":[]}" }
+    if now {
+        let outcome = space_stop_all(hub)?
+        let saved: Result<(), SpaceFault> = try SpaceSide.persist("isolatedSpacesEnabled", .Bool { value: false })
+        if saved is .Err(fault) { hub.shared.with_mutex { mut s => s.closing = false }; fail fault.clone() }
+        space_state_new(hub, false, [])
+        return "{\"enabled\":false,$outcome}"
+    }
+    SpaceSide.persist("isolatedSpacesEnabled", .Bool { value: true })?
+    space_state_new(hub, true, SpaceSide.build()?)
+    space_hub_begin(hub)
+    "{\"enabled\":true,\"stopped\":[],\"stillRunning\":[]}"
+}
+
+// Nothing of an earlier time stays. The switch itself is still turning.
+priv fn space_state_new(hub: SpaceHub, on: bool, places: Vec<SpaceDocker>) {
+    hub.shared.with_mutex { mut s => let old = std.mem.replace(mut s, SpaceShared { on, turning: true, places: places.clone() }); s.events = old.events.clone() }
+}
+
+// What a fresh hub does first: running spaces get their permission mode and the
+// grants a restart of the computer took away.
+priv fn space_hub_begin(hub: SpaceHub) {
+    space_later(hub, SpaceTask { kind: "mode" })
+    space_later(hub, SpaceTask { kind: "lost" })
+    space_changed(hub)
+}
+
+priv const SPACE_SSH_PLACE: str = "docker-ssh"
+
+priv fn space_machine_row(hub: SpaceHub) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let .Some(place) = space_place_named(hub, SPACE_SSH_PLACE) else { return "null" }
+    let checked = space_place_ready(place)?.encode()
+    "{\"id\":\"${place.place}\",\"machine\":${space_machine_json(place.host)},${checked[1..checked.len()]}"
+}
+
+priv fn space_ssh_destination(text: str) -> bool {
+    if text.is_empty() { return true }
+    if text.len() > 320 { return false }
+    let host = text.clone()
+    if (try text.find("@")) is .Ok(at) {
+        if !space_ssh_part(text[0..at].clone(), 64) { return false }
+        host = text[at + 1..text.len()].clone()
+    }
+    if (try host.find(":")) is .Ok(at) {
+        let port = host[at + 1..host.len()].clone()
+        if port.is_empty() || port.len() > 5 || port.starts_with("0") { return false }
+        for c in port.chars() { if c < '0' || c > '9' { return false } }
+        host = host[0..at].clone()
+    }
+    space_ssh_part(host, 253)
+}
+
+priv fn space_ssh_part(text: str, most: u64) -> bool {
+    if text.is_empty() || text.len() > most { return false }
+    let first = true
+    for c in text.chars() {
+        let plain = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        if !plain && (first || !(c == '.' || c == '_' || c == '-')) { return false }
+        first = false
+    }
+    true
+}
+
+priv fn space_machine_set(hub: SpaceHub, asked: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    space_turn_take(hub)
+    defer hub.shared.with_mutex { mut s => s.turning = false }
+    let machine = plain_trim(asked)
+    if !space_ssh_destination(machine) { fail space_fault("invalid_machine", "A machine is an SSH destination, [user@]host[:port], or nothing.") }
+    if !space_on(hub) { fail space_fault("isolated_spaces_off", SPACE_OFF) }
+    let current = ""
+    if space_place_named(hub, SPACE_SSH_PLACE) is .Some(place) { current = place.host[6..place.host.len()].clone() }
+    if machine == current { return space_machine_row(hub)? }
+    let there: u64 = 0
+    for space in space_all(hub).spaces { if space.place == SPACE_SSH_PLACE { there += 1 } }
+    if there > 0 { fail SpaceFault { code: "place_has_spaces", message: "Delete the $there space(s) on the other machine first.", details: space_json("{\"count\":$there}") } }
+    let busy = space_fault("space_busy", "A space is being made or an action is still running. Wait for it to finish.")
+    if !space_idle_hub(hub) { fail busy }
+    SpaceSide.persist("isolatedSpacesSshHost", .Str { value: machine })?
+    let made: Result<Vec<SpaceDocker>, SpaceFault> = try SpaceSide.build()
+    if made is .Err(fault) { let _ = try SpaceSide.persist("isolatedSpacesSshHost", .Str { value: current }); fail fault.clone() }
+    if !space_idle_hub(hub) { let _ = try SpaceSide.persist("isolatedSpacesSshHost", .Str { value: current }); fail busy }
+    space_state_new(hub, true, made?)
+    space_hub_begin(hub)
+    space_machine_row(hub)?
+}
+
+// Getting Docker going on this computer.
+priv fn space_local(hub: SpaceHub) -> Option<SpaceDocker> { space_place_named(hub, "docker") }
+
+priv fn space_dock_options(docker: SpaceDocker) -> SpaceSetupOptions needs { SpaceSide } {
+    let env = std.json.object()
+    for row in SpaceSide.environment() { if (try row.find("=")) is .Ok(at) { env.push(row[0..at].clone(), .Str { value: row[at + 1..row.len()].clone() }) } }
+    SpaceSetupOptions { platform: match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" }, home: SpaceSide.variable("HOME"), docker_path: docker.program.clone(), environment: env.finish() }
+}
+
+priv fn space_dock_run(program: str, args: Vec<str>, ms: u64, env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let rows: Vec<str> = []
+    for key in space_keys(env) { rows.push("$key=${field_text(env, key)}") }
+    cmd.env = .Some(rows)
+    let done: Result<SpaceResult, SpaceFault> = try space_command_run(cmd, ms, std.bytes.of_str(""), 262144, true)
+    match done {
+        .Ok(result) => .Ok(result.clone()),
+        .Err(fault) => .Err(SpaceSetupFault { code: .Str { value: fault.code.clone() }, message: .Str { value: fault.message.clone() }, details: fault.details.clone() }),
+    }
+}
+
+priv fn space_dock_check(docker: SpaceDocker) -> std.json.Value needs { std.sys.Process, std.sys.Clock, std.sys.Fs } { space_place_ready(docker) ?? space_json("{\"available\":false}") }
+
+priv fn space_places_json(hub: SpaceHub) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let rows: Vec<str> = []
+    for place in space_places(hub) {
+        let checked = space_place_ready(place)?
+        let setup = "null"
+        if place.place == "docker" {
+            let remedy = space_dockset_remedy(checked, space_dock_options(place), { name => SpaceSide.program(name) }, { path => std.sys.Fs.exists(path) ?? false })
+            let memory: std.json.Value = .Null
+            if space_at(checked, "available") == .Bool(true) { memory = space_dockset_read_memory(space_dock_options(place), { program, args, ms, env => space_dock_run(program, args, ms, env) }, space_dock_options(place).environment) }
+            setup = "{\"remedy\":${remedy.encode()},\"job\":${hub.shared.with_mutex({ mut s => s.docking.clone() }).encode()},\"memory\":${memory.encode()}}"
+        }
+        let text = checked.encode()
+        rows.push("{\"id\":\"${place.place}\",\"machine\":${space_machine_json(place.host)},${text[1..text.len() - 1]},\"setup\":$setup}")
+    }
+    "{\"places\":[${std.text.join(rows, ",")}]}"
+}
+
+priv fn space_dock_start(hub: SpaceHub, action: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let .Some(docker) = space_local(hub) else { fail space_fault("place_not_found", "This computer has no Docker place.") }
+    if space_at(hub.shared.with_mutex({ mut s => s.docking.clone() }), "running") == .Bool(true) { fail space_fault("docker_setup_running", "Docker is already being set up.") }
+    let offered = space_dockset_remedy(space_place_ready(docker)?, space_dock_options(docker), { name => SpaceSide.program(name) }, { path => std.sys.Fs.exists(path) ?? false })
+    if offered.as_str() != .Some(action.clone()) { fail space_fault("docker_setup_not_offered", "Docker is in another state now. Check again.") }
+    let job = space_json("{\"action\":\"$action\",\"running\":true,\"failure\":null}")
+    hub.shared.with_mutex { mut s => s.docking = job.clone() }
+    space_later(hub, SpaceTask { kind: "dockset", data: space_json("{\"action\":\"$action\"}") })
+    "{\"job\":${job.encode()}}"
+}
+
+priv fn space_docking(hub: SpaceHub, action: str) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let .Some(docker) = space_local(hub) else { return }
+    let options = space_dock_options(docker)
+    let done = space_dockset_run_action(options, action, { name => SpaceSide.program(name) }, || { space_dock_check(docker) }, { program, args, ms, env => space_dock_run(program, args, ms, env) },
+        { ms => space_sleep(ms) }, space_dockset_env(options.environment))
+    let job: std.json.Value = .Null
+    if done is .Err(fault) {
+        SpaceSide.log("[spaces] setting up Docker ($action) failed: ${fault.message.as_str() ?? ""}")
+        job = space_json("{\"action\":\"$action\",\"running\":false,\"failure\":${space_dockset_failure_value(fault).encode()}}")
+    }
+    hub.shared.with_mutex { mut s => s.docking = job.clone() }
+}
+
+// The disk a place uses.
+priv fn space_disk_json(hub: SpaceHub, docker: SpaceDocker) -> std.json.Value needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let work = space_work(hub, docker)
+    let failure: std.json.Value = .Null
+    if hub.shared.with_mutex({ mut s => s.pull_failures.get_cloned(docker.place) }) is .Some((code, message)) { failure = space_json("{\"code\":${std.json.encode(code)},\"message\":${std.json.encode(message)}}") }
+    space_disk_read(docker, space_tools_volume(hub, work), space_pulling(hub, work), failure)?
+}
+
+priv fn space_disk_clear(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let docker = space_place_asked(hub, id)?
+    for entry in hub.shared.with_mutex({ mut s => s.pending.values() }) { if entry.state == "preparing" { fail space_fault("space_preparing", "A space is being made. Clean up when it is ready.") } }
+    let work = space_work(hub, docker)
+    if space_pulling(hub, work) { fail space_fault("image_pulling", "The image is being downloaded. Clean up when it is done.") }
+    let done = space_disk_clean(docker, space_tools_volume(hub, work))?
+    let kept: Vec<str> = []
+    let rows = space_at(done, "kept")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, "reason") == "failed" { SpaceSide.log("[spaces] clean-up could not remove ${field_text(row, "kind")} ${field_text(row, "name")}: ${field_text(row, "message")}") }
+        kept.push("{\"kind\":${space_at(row, "kind").encode()},\"reason\":${space_at(row, "reason").encode()}}")
+    }
+    let machine = space_at(done, "machine")
+    if field_text(machine, "state") == "failed" { SpaceSide.log("[spaces] the Colima machine did not trim its disk: ${field_text(machine, "message")}") }
+    if field_text(machine, "state") == "trimmed" { SpaceSide.log("[spaces] the Colima machine trimmed its disk after a clean-up") }
+    "{\"freedBytes\":${space_at(done, "freedBytes").encode()},\"kept\":[${std.text.join(kept, ",")}],\"disk\":${space_disk_json(hub, docker)?.encode()}}"
+}
+
+priv fn space_image_pull(hub: SpaceHub, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let docker = space_place_asked(hub, id)?
+    space_later(hub, SpaceTask { kind: "pull", id: docker.place.clone() })
+    // The answer already says that the download goes on.
+    for _ in 0..50 { if space_pulling(hub, space_work(hub, docker)) { break }; space_sleep(10) }
+    space_disk_json(hub, docker)?.encode()
+}
+
+priv fn space_known_id(id: str) -> str fails { SpaceFault } {
+    if !space_id_valid(id) { fail space_fault("space_not_found", "There is no space $id") }
+    id.clone()
+}
+
+priv fn space_body(ask: SpaceAsking) -> std.json.Value fails { SpaceFault } {
+    if !ask.body.is_object() { fail space_fault("invalid_request_body", "The body is a JSON object.") }
+    ask.body.clone()
+}
+
+priv fn space_desk_body(hub: SpaceHub, ask: SpaceAsking) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    if ask.route == 473 { return space_switch_read(hub) }
+    if ask.route == 489 {
+        let enabled = space_at(ask.body, "enabled")
+        if !enabled.is_bool() { fail space_fault("invalid_request_body", "The switch takes `enabled`, true or false.") }
+        return space_switch_set(hub, enabled == .Bool(true))?
+    }
+    if !space_on(hub) { fail space_fault("isolated_spaces_off", SPACE_OFF) }
+    let named = (ask.route >= 462 && ask.route <= 464) || ask.route == 460 || (ask.route >= 475 && ask.route <= 482)
+    let id = if named { space_known_id(ask.id)? } else { ask.id.clone() }
+    match ask.route {
+        460 => space_remove_ask(hub, id, ask.unsaved)?,
+        461 => {
+            let rows: Vec<str> = []
+            for row in space_rows_now(hub, true) { rows.push(row.json.clone()) }
+            "{\"spaces\":[${std.text.join(rows, ",")}]}"
+        },
+        462 => space_preview_ask(hub, id)?,
+        463 => space_journal_ask(hub, id)?,
+        464 => space_setup_read(hub, id)?,
+        466 => SpaceSide.catalogs(ask.directory)?.encode(),
+        467 => space_customs_json(ask.directory),
+        468 => SpaceSide.idle().encode(),
+        469 => space_logins_json(),
+        470 => space_places_json(hub)?,
+        471 => space_disk_json(hub, space_place_asked(hub, id)?)?.encode(),
+        472 => "{\"job\":${hub.shared.with_mutex({ mut s => s.docking.clone() }).encode()}}",
+        474 => space_create_ask(hub, space_body(ask)?)?,
+        475 => space_apply_ask(hub, id, space_body(ask)?)?,
+        476 => space_grant_ask(hub, id, space_body(ask)?)?,
+        477 => space_domain_ask(hub, id, space_body(ask)?)?,
+        478 => space_restart_ask(hub, id)?,
+        479 => space_reload_ask(hub, id)?,
+        480 => space_setup_ask(hub, id, space_body(ask)?)?,
+        481 => space_start_ask(hub, id)?,
+        482 => space_stop_ask(hub, id)?,
+        483 => space_disk_clear(hub, id)?,
+        484 => space_image_pull(hub, id)?,
+        485 => {
+            let action = field_text(ask.body, "action")
+            if !space_dockset_action_valid(action) { fail space_fault("invalid_request_body", "The setup takes `action`, one of install_all, install_cli, start_colima, start_desktop.") }
+            space_dock_start(hub, action)?
+        },
+        486 => {
+            let title = space_at(ask.body, "title")
+            let .Some(text) = title.as_str() else { fail space_fault("invalid_request_body", "The task title takes title, a string.") }
+            space_title_ask(hub, space_known_id(id)?, text)?
+        },
+        487 => space_idle_ask(hub, space_body(ask)?)?,
+        488 => {
+            let .Some(machine) = space_at(ask.body, "machine").as_str() else { fail space_fault("invalid_request_body", "The machine takes `machine`, a string.") }
+            "{\"place\":${space_machine_set(hub, machine)?}}"
+        },
+        _ => fail space_fault("space_not_found", "There is no such address"),
+    }
+}
+
+priv fn space_desk(hub: SpaceHub, ask: SpaceAsking) -> SpaceReply needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let done: Result<str, SpaceFault> = try space_desk_body(hub, ask)
+    match done {
+        .Ok(body) => SpaceReply { status: if ask.route == 474 || ask.route == 484 || ask.route == 485 { 202 } else { 200 }, body: body.clone() },
+        .Err(fault) => space_answer_fault(fault),
+    }
+}

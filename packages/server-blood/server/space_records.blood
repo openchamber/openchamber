@@ -1,0 +1,785 @@
+namespace server
+
+// Space records on disk: the schema and defaults of spaces/space-records.ts,
+// with the task title helpers of task-title.ts.
+
+priv const SPACE_RECORD_MAX_SETUP_COMMANDS: u64 = 100
+priv const SPACE_RECORD_MAX_SETUP_COMMAND_LENGTH: u64 = 4000
+priv const SPACE_RECORD_MAX_OUTPUT: u64 = 32768
+priv const SPACE_RECORD_MAX_GRANTS: u64 = 100
+priv const SPACE_RECORD_MAX_DOMAINS: u64 = 200
+
+priv struct SpaceRecordRead { status: str, record: std.json.Value }
+priv struct SpaceRecordListed { id: str, record: std.json.Value }
+priv struct SpaceRecordTitle { applied: bool, task_title: std.json.Value }
+
+priv fn space_rec_str(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+priv fn space_rec_json_list(items: Vec<std.json.Value>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for item in items { parts.push(item.encode()) }
+    std.json.Value.parse("[${std.text.join(parts, ",")}]") ?? .Null
+}
+
+priv fn space_rec_items(value: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if !value.is_array() { return out }
+    for i in 0..value.len() { out.push(value.at(i) ?? .Null) }
+    out
+}
+
+priv fn space_rec_units(text: str) -> u64 { action_units(text) }
+
+// --- task title ---
+
+priv fn space_rec_title_char_dropped(c: u32) -> bool {
+    c <= 31 || (c >= 127 && c <= 159) || c == 0x061c || c == 0x200e || c == 0x200f ||
+        (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
+}
+
+priv fn space_sanitize_task_title(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in raw.chars() {
+        let code: u32 = c
+        if code == 13 || code == 10 || code == 0x2028 || code == 0x2029 { break }
+        if space_rec_title_char_dropped(code) { continue }
+        out.push_str(std.text.from_scalar(code))
+    }
+    let clean = out.to_str() ?? ""
+    let trimmed = plain_trim(clean)
+    let kept = std.bytes.Bytes.new()
+    let units: u64 = 0
+    for c in trimmed.chars() {
+        let code: u32 = c
+        let width: u64 = if code > 65535 { 2 } else { 1 }
+        if units + width > 120 { break }
+        kept.push_str(std.text.from_scalar(code))
+        units += width
+    }
+    kept.to_str() ?? ""
+}
+
+priv fn space_task_title_of(value: std.json.Value) -> str {
+    let .Some(text) = value.as_str() else { return "" }
+    space_sanitize_task_title(text)
+}
+
+priv fn space_rec_task_title_valid(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let title_value = value.get("title") ?? .Null
+    let .Some(title) = title_value.as_str() else { return .None }
+    let title_units = space_rec_units(title)
+    if title_units < 1 || title_units > 120 { return .None }
+    let by_value = value.get("by") ?? .Null
+    let .Some(by) = by_value.as_str() else { return .None }
+    if by != "user" && by != "agent" { return .None }
+    let out = std.json.object()
+    out.push("title", space_rec_str(title))
+    out.push("by", space_rec_str(by))
+    .Some(out.finish())
+}
+
+// --- network and grants ---
+
+priv fn space_rec_hex_lower(c: u8) -> bool { (c >= 48 && c <= 57) || (c >= 97 && c <= 102) }
+
+priv fn space_rec_lower_alnum(b: u8) -> bool { (b >= 48 && b <= 57) || (b >= 97 && b <= 122) }
+
+priv fn space_rec_domain_valid(name: str) -> bool {
+    let bytes = std.bytes.of_str(name)
+    let length = bytes.len()
+    if length < 1 || length > 253 { return false }
+    let parts = name.split(".")
+    if parts.len() < 2 { return false }
+    let last_index = parts.len() - 1
+    for i in 0..parts.len() {
+        let part = parts[i]
+        let size = part.len()
+        if size < 1 || size > 63 { return false }
+        let part_bytes = std.bytes.of_str(part)
+        for j in 0..size {
+            let b = part_bytes.byte(j)
+            let edge = j == 0 || j + 1 == size
+            let ok = if edge { space_rec_lower_alnum(b) } else { space_rec_lower_alnum(b) || b == 45 }
+            if !ok { return false }
+            if i == last_index && j == 0 && !(b >= 97 && b <= 122) { return false }
+        }
+        if i == last_index && size < 2 { return false }
+    }
+    true
+}
+
+priv fn space_rec_ascii_alnum(b: u8) -> bool { (b >= 48 && b <= 57) || (b >= 97 && b <= 122) || (b >= 65 && b <= 90) }
+
+priv fn space_rec_network_valid(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let mode_value = value.get("mode") ?? .Null
+    let .Some(mode) = mode_value.as_str() else { return .None }
+    if mode != "allowlist" && mode != "open" { return .None }
+    let domains_in = if value.get_view("domains").is_some() {
+        let domains_value = value.get("domains") ?? .Null
+        if !domains_value.is_array() { return .None }
+        let items = space_rec_items(domains_value)
+        if items.len() > SPACE_RECORD_MAX_DOMAINS { return .None }
+        let out: Vec<std.json.Value> = []
+        for item in items {
+            let .Some(domain) = item.as_str() else { return .None }
+            if !space_rec_domain_valid(domain) { return .None }
+            out.push(space_rec_str(domain))
+        }
+        out
+    } else {
+        []
+    }
+    let out = std.json.object()
+    out.push("mode", space_rec_str(mode))
+    out.push("domains", space_rec_json_list(domains_in))
+    .Some(out.finish())
+}
+
+priv fn space_rec_grant_id_valid(text: str) -> bool {
+    let size = text.len()
+    if size < 1 || size > 64 { return false }
+    for b in std.bytes.of_str(text).view_of() {
+        let ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 46 || b == 95 || b == 45
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn space_rec_env_name_valid(text: str) -> bool {
+    let size = text.len()
+    if size < 1 || size > 256 { return false }
+    let bytes = std.bytes.of_str(text)
+    let first = bytes.byte(0)
+    if !((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95) { return false }
+    for i in 1..size {
+        let b = bytes.byte(i)
+        let ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn space_rec_header_valid(text: str) -> bool {
+    let size = text.len()
+    if size < 1 || size > 64 { return false }
+    for b in std.bytes.of_str(text).view_of() {
+        let ok = (b >= 48 && b <= 57) || (b >= 97 && b <= 122) || b == 45
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn space_rec_url_valid(text: str) -> bool {
+    let parsed = std.url.parse(text) catch { _ => return false }
+    if parsed.host.is_empty() { return false }
+    parsed.scheme == "http" || parsed.scheme == "https"
+}
+
+priv fn space_rec_obj_has_key(value: std.json.Value, key: str) -> bool {
+    value.get_view(key).is_some()
+}
+
+priv fn space_rec_strict(value: std.json.Value, allowed: [str]) -> bool {
+    for key in space_keys(value) {
+        let found = false
+        for item in allowed { if item == key { found = true } }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn space_rec_secret_source(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let kind_value = value.get("kind") ?? .Null
+    let .Some(kind) = kind_value.as_str() else { return .None }
+    let out = std.json.object()
+    if kind == "env" {
+        if !space_rec_strict(value, ["kind", "name"]) { return .None }
+        let name_value = value.get("name") ?? .Null
+        let .Some(name) = name_value.as_str() else { return .None }
+        if !space_rec_env_name_valid(name) { return .None }
+        out.push("kind", space_rec_str("env"))
+        out.push("name", space_rec_str(name))
+        return .Some(out.finish())
+    }
+    if kind == "typed" {
+        if !space_rec_strict(value, ["kind"]) { return .None }
+        out.push("kind", space_rec_str("typed"))
+        return .Some(out.finish())
+    }
+    if kind == "stored" {
+        if !space_rec_strict(value, ["kind", "integration"]) { return .None }
+        let integration_value = value.get("integration") ?? .Null
+        let .Some(integration) = integration_value.as_str() else { return .None }
+        if !space_rec_grant_id_valid(integration) { return .None }
+        out.push("kind", space_rec_str("stored"))
+        out.push("integration", space_rec_str(integration))
+        return .Some(out.finish())
+    }
+    .None
+}
+
+priv fn space_rec_grant(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let kind_value = value.get("kind") ?? .Null
+    let .Some(kind) = kind_value.as_str() else { return .None }
+    let out = std.json.object()
+    if kind == "model" {
+        if !space_rec_strict(value, ["kind", "id", "provider", "upstream", "header", "source"]) { return .None }
+        let id_value = value.get("id") ?? .Null
+        let .Some(id) = id_value.as_str() else { return .None }
+        if !space_rec_grant_id_valid(id) { return .None }
+        let provider_value = value.get("provider") ?? .Null
+        let .Some(provider) = provider_value.as_str() else { return .None }
+        if !space_rec_grant_id_valid(provider) { return .None }
+        let upstream_value = value.get("upstream") ?? .Null
+        let .Some(upstream) = upstream_value.as_str() else { return .None }
+        if !space_rec_url_valid(upstream) { return .None }
+        let header_value = value.get("header") ?? .Null
+        let .Some(header) = header_value.as_str() else { return .None }
+        if !space_rec_header_valid(header) { return .None }
+        let source_value = value.get("source") ?? .Null
+        let .Some(source) = space_rec_secret_source(source_value) else { return .None }
+        out.push("kind", space_rec_str("model"))
+        out.push("id", space_rec_str(id))
+        out.push("provider", space_rec_str(provider))
+        out.push("upstream", space_rec_str(upstream))
+        out.push("header", space_rec_str(header))
+        out.push("source", source)
+        return .Some(out.finish())
+    }
+    if kind == "domain" {
+        if !space_rec_strict(value, ["kind", "id", "upstream"]) { return .None }
+        let id_value = value.get("id") ?? .Null
+        let .Some(id) = id_value.as_str() else { return .None }
+        if !space_rec_grant_id_valid(id) { return .None }
+        let upstream_value = value.get("upstream") ?? .Null
+        let .Some(upstream) = upstream_value.as_str() else { return .None }
+        if !space_rec_url_valid(upstream) { return .None }
+        out.push("kind", space_rec_str("domain"))
+        out.push("id", space_rec_str(id))
+        out.push("upstream", space_rec_str(upstream))
+        return .Some(out.finish())
+    }
+    if kind == "login" {
+        if !space_rec_strict(value, ["kind", "id", "provider", "method"]) { return .None }
+        let id_value = value.get("id") ?? .Null
+        let .Some(id) = id_value.as_str() else { return .None }
+        if !space_rec_grant_id_valid(id) { return .None }
+        let provider_value = value.get("provider") ?? .Null
+        let .Some(provider) = provider_value.as_str() else { return .None }
+        if !space_rec_grant_id_valid(provider) { return .None }
+        let method_value = value.get("method") ?? .Null
+        let .Some(method) = method_value.as_str() else { return .None }
+        if !space_rec_header_valid(method) { return .None }
+        out.push("kind", space_rec_str("login"))
+        out.push("id", space_rec_str(id))
+        out.push("provider", space_rec_str(provider))
+        out.push("method", space_rec_str(method))
+        return .Some(out.finish())
+    }
+    if kind == "custom" {
+        if !space_rec_strict(value, ["kind", "id", "provider"]) { return .None }
+        let id_value = value.get("id") ?? .Null
+        let .Some(id) = id_value.as_str() else { return .None }
+        if !space_rec_grant_id_valid(id) { return .None }
+        let provider_value = value.get("provider") ?? .Null
+        let .Some(provider) = provider_value.as_str() else { return .None }
+        if !space_rec_grant_id_valid(provider) { return .None }
+        out.push("kind", space_rec_str("custom"))
+        out.push("id", space_rec_str(id))
+        out.push("provider", space_rec_str(provider))
+        return .Some(out.finish())
+    }
+    .None
+}
+
+// --- setup ---
+
+priv fn space_rec_setup_count(value: std.json.Value) -> Option<i64> {
+    let .Some(total) = value.as_i64() else { return .None }
+    if total < 1 || total > SPACE_RECORD_MAX_SETUP_COMMANDS.to_i64() { return .None }
+    .Some(total)
+}
+
+priv fn space_rec_setup(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let state_value = value.get("state") ?? .Null
+    let .Some(state) = state_value.as_str() else { return .None }
+    let out = std.json.object()
+    if state == "running" {
+        if !space_rec_strict(value, ["state", "total", "startedAt"]) { return .None }
+        let .Some(total) = space_rec_setup_count(value.get("total") ?? .Null) else { return .None }
+        let started_value = value.get("startedAt") ?? .Null
+        let .Some(started) = started_value.as_str() else { return .None }
+        out.push("state", space_rec_str("running"))
+        out.push("total", std.json.Value.from_i64(total))
+        out.push("startedAt", space_rec_str(started))
+        return .Some(out.finish())
+    }
+    if state == "done" {
+        if !space_rec_strict(value, ["state", "total", "finishedAt"]) { return .None }
+        let .Some(total) = space_rec_setup_count(value.get("total") ?? .Null) else { return .None }
+        let finished_value = value.get("finishedAt") ?? .Null
+        let .Some(finished) = finished_value.as_str() else { return .None }
+        out.push("state", space_rec_str("done"))
+        out.push("total", std.json.Value.from_i64(total))
+        out.push("finishedAt", space_rec_str(finished))
+        return .Some(out.finish())
+    }
+    if state == "failed" {
+        if !space_rec_strict(value, ["state", "total", "index", "command", "exitCode", "timedOut", "output", "startedAt", "finishedAt"]) { return .None }
+        let .Some(total) = space_rec_setup_count(value.get("total") ?? .Null) else { return .None }
+        let index_value = value.get("index") ?? .Null
+        let .Some(index) = index_value.as_i64() else { return .None }
+        if index < 0 || index > SPACE_RECORD_MAX_SETUP_COMMANDS.to_i64() - 1 { return .None }
+        let command_value = value.get("command") ?? .Null
+        let .Some(command) = command_value.as_str() else { return .None }
+        if space_rec_units(command) > SPACE_RECORD_MAX_SETUP_COMMAND_LENGTH { return .None }
+        let exit_value = value.get("exitCode") ?? .Null
+        let exit_out: std.json.Value = if exit_value.is_null() { std.json.Value.Null } else {
+            let .Some(code) = exit_value.as_i64() else { return .None }
+            std.json.Value.from_i64(code)
+        }
+        let timed_value = value.get("timedOut") ?? .Null
+        let .Some(timed) = timed_value.as_bool() else { return .None }
+        let output_value = value.get("output") ?? .Null
+        let .Some(output) = output_value.as_str() else { return .None }
+        if space_rec_units(output) > SPACE_RECORD_MAX_OUTPUT { return .None }
+        let finished_value = value.get("finishedAt") ?? .Null
+        let .Some(finished) = finished_value.as_str() else { return .None }
+        out.push("state", space_rec_str("failed"))
+        out.push("total", std.json.Value.from_i64(total))
+        out.push("index", std.json.Value.from_i64(index))
+        out.push("command", space_rec_str(command))
+        out.push("exitCode", exit_out)
+        out.push("timedOut", .Bool { value: timed })
+        out.push("output", space_rec_str(output))
+        if space_rec_obj_has_key(value, "startedAt") {
+            let started_value = value.get("startedAt") ?? .Null
+            let .Some(started) = started_value.as_str() else { return .None }
+            out.push("startedAt", space_rec_str(started))
+        }
+        out.push("finishedAt", space_rec_str(finished))
+        return .Some(out.finish())
+    }
+    .None
+}
+
+// --- record ---
+
+priv fn space_rec_nullable_string(value: std.json.Value, min_one: bool, max_length: u64 = 0) -> Option<std.json.Value> {
+    if value.is_null() { return .Some(.Null) }
+    let .Some(text) = value.as_str() else { return .None }
+    let units = space_rec_units(text)
+    if min_one && units < 1 { return .None }
+    if max_length > 0 && units > max_length { return .None }
+    .Some(space_rec_str(text))
+}
+
+priv fn space_rec_base_valid(text: str) -> bool {
+    let size = text.len()
+    if size != 40 && size != 64 { return false }
+    for b in std.bytes.of_str(text).view_of() { if !space_rec_hex_lower(b) { return false } }
+    true
+}
+
+priv fn space_rec_validate(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+
+    let version_value = value.get("version") ?? .Null
+    if version_value.as_i64() != .Some(1) { return .None }
+
+    let place_id = if space_rec_obj_has_key(value, "placeId") {
+        let text_value = value.get("placeId") ?? .Null
+        let .Some(text) = text_value.as_str() else { return .None }
+        if text.is_empty() { return .None }
+        text
+    } else { "docker" }
+
+    let name: std.json.Value = if space_rec_obj_has_key(value, "name") {
+        let nv = value.get("name") ?? .Null
+        let .Some(n) = space_rec_nullable_string(nv, false, 0) else { return .None }
+        n
+    } else { std.json.Value.Null }
+
+    let task_title: std.json.Value = if space_rec_obj_has_key(value, "taskTitle") {
+        let tv = value.get("taskTitle") ?? .Null
+        if tv.is_null() { std.json.Value.Null } else {
+            let .Some(title) = space_rec_task_title_valid(tv) else { return .None }
+            title
+        }
+    } else { std.json.Value.Null }
+
+    let created: std.json.Value = if space_rec_obj_has_key(value, "created") {
+        let cv = value.get("created") ?? .Null
+        let .Some(c) = space_rec_nullable_string(cv, false, 0) else { return .None }
+        c
+    } else { std.json.Value.Null }
+
+    let network_value = value.get("network") ?? .Null
+    let .Some(network) = space_rec_network_valid(network_value) else { return .None }
+
+    let repository: std.json.Value = if space_rec_obj_has_key(value, "repository") {
+        let rv = value.get("repository") ?? .Null
+        let .Some(r) = space_rec_nullable_string(rv, true, 0) else { return .None }
+        r
+    } else { std.json.Value.Null }
+
+    let space_path: std.json.Value = if space_rec_obj_has_key(value, "spacePath") {
+        let sv = value.get("spacePath") ?? .Null
+        let .Some(s) = space_rec_nullable_string(sv, true, 0) else { return .None }
+        s
+    } else { std.json.Value.Null }
+
+    let project_path: std.json.Value = if space_rec_obj_has_key(value, "projectPath") {
+        let pv = value.get("projectPath") ?? .Null
+        let .Some(p) = space_rec_nullable_string(pv, true, 0) else { return .None }
+        p
+    } else { std.json.Value.Null }
+
+    let base: std.json.Value = if space_rec_obj_has_key(value, "base") {
+        let bv = value.get("base") ?? .Null
+        if bv.is_null() { std.json.Value.Null } else {
+            let .Some(text) = bv.as_str() else { return .None }
+            if !space_rec_base_valid(text) { return .None }
+            space_rec_str(text)
+        }
+    } else { std.json.Value.Null }
+
+    let history = if space_rec_obj_has_key(value, "history") {
+        let hv = value.get("history") ?? .Null
+        let .Some(h) = hv.as_str() else { return .None }
+        if h != "pending" && h != "sent" && h != "already_complete" && h != "host_shallow" && h != "failed" { return .None }
+        h
+    } else { "pending" }
+
+    let grants_items: Vec<std.json.Value> = if space_rec_obj_has_key(value, "grants") {
+        let gv = value.get("grants") ?? .Null
+        if !gv.is_array() { return .None }
+        let items = space_rec_items(gv)
+        if items.len() > SPACE_RECORD_MAX_GRANTS { return .None }
+        let out: Vec<std.json.Value> = []
+        for item in items {
+            let .Some(grant) = space_rec_grant(item) else { return .None }
+            out.push(grant)
+        }
+        out
+    } else { [] }
+
+    let setup: std.json.Value = if space_rec_obj_has_key(value, "setup") {
+        let sv = value.get("setup") ?? .Null
+        if sv.is_null() { std.json.Value.Null } else {
+            let .Some(parsed) = space_rec_setup(sv) else { return .None }
+            parsed
+        }
+    } else { std.json.Value.Null }
+
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_i64(1))
+    out.push("placeId", space_rec_str(place_id))
+    out.push("name", name)
+    out.push("taskTitle", task_title)
+    out.push("created", created)
+    out.push("network", network)
+    out.push("repository", repository)
+    out.push("spacePath", space_path)
+    out.push("projectPath", project_path)
+    out.push("base", base)
+    out.push("history", space_rec_str(history))
+    out.push("grants", space_rec_json_list(grants_items))
+    out.push("setup", setup)
+    .Some(out.finish())
+}
+
+// --- files ---
+
+priv fn space_rec_dir(data_dir: str) -> str { std.path.normalize("$data_dir/spaces/records") }
+
+priv fn space_rec_file(data_dir: str, id: str) -> str {
+    space_rec_dir(data_dir)
+    std.path.normalize("${space_rec_dir(data_dir)}/$id.json")
+}
+
+priv fn space_rec_io_fault(message: str) -> SpaceFault { space_fault("space_record_io_failed", message) }
+
+priv fn space_rec_mkdir_private(path: str) -> () needs { std.sys.Fs } fails { SpaceFault } {
+    let clean = std.path.normalize(path)
+    if clean == "." || clean == "" || clean == "/" { return }
+    let missing: Vec<str> = []
+    let current = clean.clone()
+    loop {
+        if current == "." || current == "" || current == "/" { break }
+        let found = try std.sys.Fs.stat(current)
+        let .Ok(stat) = found else {
+            let .Err(err) = found else { break }
+            if err.kind is .NotFound {
+                missing.push(current.clone())
+            } else {
+                fail space_rec_io_fault("Could not make folder $path: ${space_errno(err.kind)}")
+            }
+            if current == "/" { break }
+            let slash_opt: Option<u64> = try std.text.rfind(current, "/")
+            let .Some(slash) = slash_opt else { break }
+            let next = if slash == 0 { "/" } else { current[0..slash].clone() }
+            current = next
+            continue
+        }
+        if stat.kind is .Dir { break }
+        fail space_rec_io_fault("Could not make folder $path: a file stands there")
+        break
+    }
+    let i = missing.len()
+    let mut_index = i
+    while mut_index > 0 {
+        mut_index -= 1
+        let item = missing[mut_index]
+        std.sys.Fs.create_dir_mode(item, 0o700) catch {
+            std.sys.IoError { kind, .. } => { if !(kind is .Exists) { fail space_rec_io_fault("Could not make folder $item: ${space_errno(kind)}") } }
+        }
+    }
+}
+
+priv fn space_rec_write_file(path: str, text: str, mode: u32) -> () needs { std.sys.Fs } fails { SpaceFault } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, mode) catch {
+        std.sys.IoError { kind, .. } => { fail space_rec_io_fault("Could not write $path: ${space_errno(kind)}") }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of()) catch {
+        std.sys.IoError { kind, .. } => { fail space_rec_io_fault("Could not write $path: ${space_errno(kind)}") }
+    }
+}
+
+priv fn space_rec_puts(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+
+priv fn space_rec_unreadable(id: str) -> SpaceRecordRead needs { std.sys.Stdio } {
+    space_rec_puts("[spaces] the record of space $id is not one this host wrote")
+    SpaceRecordRead { status: "unreadable".clone(), record: .Null }
+}
+
+priv fn space_rec_readable(id: str, raw: std.json.Value) -> std.json.Value needs { std.sys.Stdio } {
+    if !raw.is_object() { return raw.clone() }
+    let replace_grants = false
+    let grants_new: std.json.Value = .Null
+    let replace_setup = false
+    let setup_new: std.json.Value = .Null
+    let replace_title = false
+    let title_new: std.json.Value = .Null
+    if raw.get_view("grants") is .Some(_) {
+        let grants_value = raw.get("grants") ?? .Null
+        if grants_value.is_array() {
+            let items = space_rec_items(grants_value)
+            let kept: Vec<std.json.Value> = []
+            for item in items {
+                if space_rec_grant(item) is .Some(grant) { kept.push(grant) }
+            }
+            let lost = items.len() - kept.len()
+            if lost > 0 {
+                space_rec_puts("[spaces] the record of space $id holds $lost grant(s) this host cannot read; they are left out")
+            }
+            replace_grants = true
+            grants_new = space_rec_json_list(kept)
+        }
+    }
+    if raw.get_view("setup") is .Some(_) {
+        let setup_value = raw.get("setup") ?? .Null
+        if !setup_value.is_null() && space_rec_setup(setup_value) is .None {
+            space_rec_puts("[spaces] the record of space $id holds a setup this host cannot read; it is left out")
+            replace_setup = true
+            setup_new = .Null
+        }
+    }
+    if raw.get_view("taskTitle") is .Some(_) {
+        let title_value = raw.get("taskTitle") ?? .Null
+        if !title_value.is_null() && space_rec_task_title_valid(title_value) is .None {
+            space_rec_puts("[spaces] the record of space $id holds a task title this host cannot read; it is left out")
+            replace_title = true
+            title_new = .Null
+        }
+    }
+    if !replace_grants && !replace_setup && !replace_title { return raw.clone() }
+    let out = std.json.object()
+    for key in space_keys(raw) {
+        let value = if key == "grants" && replace_grants { grants_new.clone() }
+            else if key == "setup" && replace_setup { setup_new.clone() }
+            else if key == "taskTitle" && replace_title { title_new.clone() }
+            else { raw.get(key) ?? .Null }
+        out.push(key, value)
+    }
+    out.finish()
+}
+
+priv fn space_rec_read(data_dir: str, id: str) -> SpaceRecordRead
+    needs { std.sys.Fs, std.sys.Stdio } fails { SpaceFault } {
+    space_id_required(id)?
+    let file = space_rec_file(data_dir, id)
+    let read = try std.sys.Fs.read(file)
+    let bytes = match read {
+        .Ok(data) => data,
+        .Err(err) => {
+            if err.kind is .NotFound { return SpaceRecordRead { status: "missing".clone(), record: .Null } }
+            space_rec_puts("[spaces] could not read the record of space $id: ${space_errno(err.kind)}")
+            return SpaceRecordRead { status: "unreadable".clone(), record: .Null }
+        }
+    }
+    let text = std.text.from_utf8_lossy(bytes.view_of())
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(raw) = parsed else { return space_rec_unreadable(id) }
+    let readable = space_rec_readable(id, raw)
+    let .Some(record) = space_rec_validate(readable) else { return space_rec_unreadable(id) }
+    SpaceRecordRead { status: "ok".clone(), record }
+}
+
+priv fn space_rec_record_fault() -> SpaceFault {
+    space_fault("invalid_space_record", "The space record does not match the schema")
+}
+
+priv fn space_rec_merge(base: std.json.Value, changes: std.json.Value) -> Option<std.json.Value> {
+    if !base.is_object() || !changes.is_object() { return .None }
+    let out = std.json.object()
+    for key in space_keys(base) {
+        if changes.get_view(key) is .Some(_) {
+            out.push(key, changes.get(key) ?? .Null)
+        } else {
+            out.push(key, base.get(key) ?? .Null)
+        }
+    }
+    for key in space_keys(changes) {
+        if !space_rec_obj_has_key(base, key) { out.push(key, changes.get(key) ?? .Null) }
+    }
+    .Some(out.finish())
+}
+
+priv fn space_rec_write(data_dir: str, id: str, record: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Process } fails { SpaceFault } {
+    if !record.is_object() { fail space_rec_record_fault() }
+    let merged = std.json.object()
+    if !space_rec_obj_has_key(record, "version") {
+        merged.push("version", std.json.Value.from_i64(1))
+    }
+    for key in space_keys(record) { merged.push(key, record.get(key) ?? .Null) }
+    let input = merged.finish()
+    let .Some(checked) = space_rec_validate(input) else { fail space_rec_record_fault() }
+    let directory = space_rec_dir(data_dir)
+    space_rec_mkdir_private(directory)?
+    space_id_required(id)?
+    let file = space_rec_file(data_dir, id)
+    let pid = std.sys.Process.pid()
+    let temporary = "${file}.$pid.tmp"
+    space_rec_write_file(temporary, "${std.json.encode_pretty(checked)}\n", 0o600)?
+    std.sys.Fs.rename(temporary, file) catch {
+        std.sys.IoError { kind, .. } => { fail space_rec_io_fault("Could not rename the record of space $id: ${space_errno(kind)}") }
+    }
+    checked
+}
+
+priv fn space_rec_update(data_dir: str, id: str, changes: std.json.Value) -> SpaceRecordRead
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { SpaceFault } {
+    let current = space_rec_read(data_dir, id)?
+    if current.status != "ok" { return current }
+    let .Some(merged) = space_rec_merge(current.record, changes) else { fail space_rec_record_fault() }
+    let record = space_rec_write(data_dir, id, merged)?
+    SpaceRecordRead { status: "ok".clone(), record }
+}
+
+priv fn space_rec_remove(data_dir: str, id: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if !space_id_valid(id) {
+        space_rec_puts("[spaces] could not remove the record of space $id: invalid_space_id")
+        return
+    }
+    let file = space_rec_file(data_dir, id)
+    let removed = try std.sys.Fs.remove(file)
+    match removed {
+        .Ok(_) => ()
+        .Err(err) => {
+            if !(err.kind is .NotFound) {
+                space_rec_puts("[spaces] could not remove the record of space $id: ${space_errno(err.kind)}")
+            }
+        }
+    }
+}
+
+priv fn space_rec_name_id(name: str) -> bool {
+    if name.len() != 17 || !name.ends_with(".json") { return false }
+    for i in 0..12 { if !space_rec_hex_lower(std.bytes.of_str(name).byte(i)) { return false } }
+    true
+}
+
+priv fn space_rec_list(data_dir: str) -> Vec<SpaceRecordListed>
+    needs { std.sys.Fs, std.sys.Stdio } {
+    let directory = space_rec_dir(data_dir)
+    let read = try std.sys.Fs.list(directory)
+    let entries = match read {
+        .Ok(list) => list,
+        .Err(err) => {
+            if !(err.kind is .NotFound) {
+                space_rec_puts("[spaces] could not list the records: ${space_errno(err.kind)}")
+            }
+            return []
+        }
+    }
+    let out: Vec<SpaceRecordListed> = []
+    for entry in entries {
+        if !space_rec_name_id(entry.name) { continue }
+        let id = entry.name[0..12].clone()
+        let record = space_rec_read(data_dir, id.clone()) catch { _ => continue }
+        if record.status != "ok" { continue }
+        out.push(SpaceRecordListed { id, record: record.record })
+    }
+    out
+}
+
+priv fn space_rec_set_title(data_dir: str, id: str, raw_title: std.json.Value, by: str) -> SpaceRecordTitle
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { SpaceFault } {
+    if by != "user" && by != "agent" { fail space_fault("invalid_space_record", "A title owner is user or agent") }
+    let current = space_rec_read(data_dir, id)?
+    if current.status != "ok" { fail space_fault("space_record_unreadable", "The space record cannot be read.") }
+    let title = space_task_title_of(raw_title)
+    let current_title = current.record.get("taskTitle") ?? .Null
+    let owner = if current_title.is_object() { field_text(current_title, "by") } else { "" }
+    if by == "agent" && (title.is_empty() || owner == "user") {
+        return SpaceRecordTitle { applied: false, task_title: current_title }
+    }
+    let next_title: std.json.Value = if title.is_empty() { std.json.Value.Null } else {
+        let obj = std.json.object()
+        obj.push("title", space_rec_str(title.clone()))
+        obj.push("by", space_rec_str(by))
+        obj.finish()
+    }
+    let old_title = if current_title.is_object() { field_text(current_title, "title") } else { "" }
+    if old_title != title || owner != by {
+        let merged = std.json.object()
+        for key in space_keys(current.record) {
+            if key == "taskTitle" { merged.push(key, next_title.clone()) }
+            else { merged.push(key, current.record.get(key) ?? .Null) }
+        }
+        let _ = space_rec_write(data_dir, id, merged.finish())?
+    }
+    SpaceRecordTitle { applied: true, task_title: next_title }
+}
+
+priv fn space_record_read(data_dir: str, id: str) -> SpaceRecordRead needs { std.sys.Fs, std.sys.Stdio } fails { SpaceFault } {
+    space_rec_read(data_dir, id)?
+}
+
+priv fn space_record_write(data_dir: str, id: str, record: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.sys.Process } fails { SpaceFault } {
+    space_rec_write(data_dir, id, record)?
+}
+
+priv fn space_record_update(data_dir: str, id: str, changes: std.json.Value) -> SpaceRecordRead needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { SpaceFault } {
+    space_rec_update(data_dir, id, changes)?
+}
+
+priv fn space_record_remove(data_dir: str, id: str) needs { std.sys.Fs, std.sys.Stdio } {
+    space_rec_remove(data_dir, id)
+}
+
+priv fn space_record_list(data_dir: str) -> Vec<SpaceRecordListed> needs { std.sys.Fs, std.sys.Stdio } {
+    space_rec_list(data_dir)
+}
+
+priv fn space_record_title(data_dir: str, id: str, title: std.json.Value, by: str) -> SpaceRecordTitle needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { SpaceFault } {
+    space_rec_set_title(data_dir, id, title, by)?
+}

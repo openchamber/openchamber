@@ -1,0 +1,507 @@
+namespace server
+
+// What an isolated space is made of: its names and labels, the arguments each
+// container starts with, and what an inspection must show before it may run.
+// As spaces/labels.ts, layout.ts and hardening.ts of the old server.
+
+// `details` and `errno` are what the old SpaceError carried along.
+priv struct SpaceFault { code: str, message: str, details: std.json.Value = .Null, errno: str = "" }
+
+priv struct SpaceViolation { check: str, message: str }
+
+priv struct SpaceIdentity { id: str, name: str, project: str, created: str }
+
+priv const SPACE_IMAGE: str = "node@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0"
+priv const SPACE_IMAGE_RETIRED: str = "node@sha256:dd5847a04b0deee391fa145f1f4c6d214196668b6bcc7988ebed67249f226844"
+priv const SPACE_USER: str = "1000:1000"
+priv const SPACE_HOME: str = "/home/space"
+priv const SPACE_TOOLS: str = "/opt/openchamber-tools"
+priv const SPACE_TOKEN_DIR: str = "/home/space/.openchamber-space"
+priv const SPACE_TMPFS: str = "rw,exec,nosuid,size=256m"
+priv const SPACE_GATE_TMPFS: str = "rw,noexec,nosuid,size=16m"
+priv const SPACE_MEMORY: u64 = 4294967296
+priv const SPACE_GATE_MEMORY: u64 = 268435456
+priv const SPACE_GATEWAY_MODE: str = "com.docker.network.bridge.gateway_mode_ipv4"
+priv const SPACE_IMAGE_PATH: str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+priv const SPACE_ONLY_PATH: str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin;"
+priv const SPACE_START_CONFIG: str = "OPENCODE_CONFIG_CONTENT"
+
+priv fn space_fault(code: str, message: str) -> SpaceFault { SpaceFault { code: code.clone(), message: message.clone() } }
+
+priv fn space_id_valid(id: str) -> bool { ph_hex(id, 12) }
+
+priv fn space_id_required(id: str) fails { SpaceFault } {
+    if !space_id_valid(id) { fail space_fault("invalid_space_id", "A space id is 12 lowercase hex characters") }
+}
+
+// Only names made here ever reach a docker command, so a role is never text of a caller.
+priv fn space_name_of(id: str, role: str) -> str { "openchamber-space-$id-$role" }
+
+priv fn space_tools_name(owner: str, key: str, role: str = "") -> str {
+    if role.is_empty() { "openchamber-tools-$owner-$key" } else { "openchamber-tools-$owner-$key-$role" }
+}
+
+priv fn space_line_breaking(text: str) -> bool {
+    for c in text.chars() {
+        if c <= 31 || c == 127 || c == 133 || c == 8232 || c == 8233 { return true }
+    }
+    false
+}
+
+priv fn space_title_checked(raw: str) -> str fails { SpaceFault } {
+    let name = plain_trim(raw)
+    if name.is_empty() || action_units(name) > 100 || space_line_breaking(name) {
+        fail space_fault("invalid_space_name", "A space name is 1 to 100 characters on one line")
+    }
+    name
+}
+
+priv fn space_project_hash(directory: str) -> str fails { SpaceFault } {
+    if plain_trim(directory).is_empty() { fail space_fault("invalid_project_directory", "A space needs the project directory it was created for") }
+    std.enc.hex_32(std.crypto.sha256(directory))[0..16].clone()
+}
+
+priv fn space_labels(owner: str, role: str, of: SpaceIdentity) -> Vec<str> {
+    let rows: Vec<(str, str)> = [("", "true"), (".id", of.id.clone()), (".role", role.clone()), (".owner", owner.clone()),
+        (".project", of.project.clone()), (".name", of.name.clone()), (".created", of.created.clone())]
+    let out: Vec<str> = []
+    for (key, value) in rows { out.push("--label"); out.push("openchamber.space$key=$value") }
+    out
+}
+
+priv fn space_tools_labels(owner: str, role: str, key: str, description: str, created: str) -> Vec<str> {
+    let rows: Vec<(str, str)> = [("", "true"), (".role", role.clone()), (".owner", owner.clone()),
+        (".tools.key", key.clone()), (".tools.description", description.clone()), (".created", created.clone())]
+    let out: Vec<str> = []
+    for (name, value) in rows { out.push("--label"); out.push("openchamber.space$name=$value") }
+    out
+}
+
+priv fn space_filter(owner: str, id: str = "") -> Vec<str> {
+    let out: Vec<str> = ["--filter", "label=openchamber.space=true", "--filter", "label=openchamber.space.owner=$owner"]
+    if !id.is_empty() { out.push("--filter"); out.push("label=openchamber.space.id=$id") }
+    out
+}
+
+priv fn space_tools_filter(owner: str, role: str, key: str) -> Vec<str> {
+    let out = space_filter(owner)
+    if !role.is_empty() { out.push("--filter"); out.push("label=openchamber.space.role=$role") }
+    if !key.is_empty() { out.push("--filter"); out.push("label=openchamber.space.tools.key=$key") }
+    out
+}
+
+priv fn space_role(role: str) -> bool {
+    role == "space" || role == "setup" || role == "network" || role == "volume" || role == "gatekeeper" || role == "outer-network"
+}
+
+// The labels of a resource this installation made for a space, or nothing.
+priv fn space_labelled(labels: std.json.Value) -> Option<(SpaceIdentity, str, str)> {
+    if field_text(labels, "openchamber.space") != "true" { return .None }
+    let id = field_text(labels, "openchamber.space.id")
+    let role = field_text(labels, "openchamber.space.role")
+    let owner = field_text(labels, "openchamber.space.owner")
+    if !space_id_valid(id) || !space_role(role) || !ph_identifier(owner) { return .None }
+    .Some((SpaceIdentity { id, name: field_text(labels, "openchamber.space.name"), project: field_text(labels, "openchamber.space.project"),
+        created: field_text(labels, "openchamber.space.created") }, role, owner))
+}
+
+// Role, owner and key of a tools volume or of a container that fills one.
+priv fn space_tools_labelled(labels: std.json.Value) -> Option<(str, str, str)> {
+    if field_text(labels, "openchamber.space") != "true" { return .None }
+    let role = field_text(labels, "openchamber.space.role")
+    let owner = field_text(labels, "openchamber.space.owner")
+    let key = field_text(labels, "openchamber.space.tools.key")
+    if (role != "tools" && role != "tools-fill" && role != "tools-check") || !ph_identifier(owner) || !ph_hex(key, 16) { return .None }
+    .Some((role, owner, key))
+}
+
+priv fn space_environment() -> Vec<(str, str)> {
+    let door = "http://gatekeeper:3128"
+    let near = "gatekeeper,localhost,127.0.0.1"
+    let out: Vec<(str, str)> = [("HOME", SPACE_HOME.clone()), ("PATH", "$SPACE_IMAGE_PATH:$SPACE_TOOLS/node_modules/.bin")]
+    for name in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] { out.push((name.clone(), door.clone())) }
+    for name in ["NO_PROXY", "no_proxy"] { out.push((name.clone(), near.clone())) }
+    for name in ["NODE_USE_ENV_PROXY", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"] { out.push((name.clone(), "1")) }
+    out.push(("OPENCHAMBER_RELAY_HOST", "off"))
+    out.push(("OPENCHAMBER_SPACE_IDLE_STOP_FILE", "$SPACE_TOKEN_DIR/idle-stop.json"))
+    out.push(("OPENCHAMBER_SPACE_PERMISSION_DEFAULT_FILE", "$SPACE_TOKEN_DIR/permission-default.json"))
+    out.push(("OPENCHAMBER_SPACE_TASK_TITLE_FILE", "$SPACE_TOKEN_DIR/task-title.json"))
+    out.push(("OPENCHAMBER_SPACE_USER_TASK_TITLE_FILE", "$SPACE_TOKEN_DIR/user-task-title.json"))
+    out
+}
+
+priv fn space_command() -> Vec<str> {
+    let token = "$SPACE_TOKEN_DIR/token"
+    let script = "while [ ! -s $token ]; do /bin/sleep 0.2; done; OPENCHAMBER_UI_PASSWORD=\"$$(/bin/cat $token)\"; export OPENCHAMBER_UI_PASSWORD; exec openchamber serve --foreground --api-only --host 127.0.0.1 --port 27600"
+    ["/bin/sh", "-c", script]
+}
+
+priv fn space_gate_command() -> Vec<str> {
+    let at = "/tmp/openchamber-gatekeeper"
+    ["/bin/sh", "-c", "while [ ! -s $at/gatekeeper.cjs ]; do /bin/sleep 0.2; done; exec /usr/local/bin/node $at/gatekeeper.cjs $at/bind 3128 8080 9099 300000 128 64 8"]
+}
+
+priv fn space_args(mut out: Vec<str>, more: Vec<str>) { for item in more { out.push(item.clone()) } }
+
+priv fn space_log_args() -> Vec<str> {
+    ["--log-driver", "local", "--log-opt", "max-size=10m", "--log-opt", "max-file=1", "--log-opt", "compress=false"]
+}
+
+priv fn space_memory_args(bytes: u64) -> Vec<str> { ["--memory", "$bytes", "--memory-swap", "$bytes"] }
+
+priv fn space_mount(volume: str, at: str, read_only: bool = false) -> Vec<str> {
+    ["--mount", if read_only { "type=volume,src=$volume,dst=$at,readonly" } else { "type=volume,src=$volume,dst=$at" }]
+}
+
+priv fn space_network_args(name: str, labels: Vec<str>, inner: bool) -> Vec<str> {
+    let out: Vec<str> = ["network", "create", "--driver", "bridge"]
+    if inner { out.push("--internal") }
+    out.push("--ipv6=false")
+    if inner { out.push("--opt"); out.push("$SPACE_GATEWAY_MODE=isolated") }
+    space_args(mut out, labels)
+    out.push(name.clone())
+    out
+}
+
+// The part every long-running container of a space shares.
+priv fn space_sealed_args(name: str, labels: Vec<str>, tmpfs: str, memory: u64, network: str) -> Vec<str> {
+    let out: Vec<str> = ["create", "--name", name.clone()]
+    space_args(mut out, labels)
+    space_args(mut out, ["--init", "--user", SPACE_USER.clone(), "--read-only", "--tmpfs", "/tmp:$tmpfs",
+        "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--pids-limit", "512"])
+    space_args(mut out, space_memory_args(memory))
+    space_args(mut out, ["--shm-size", "64m", "--ipc", "private", "--cgroupns", "private"])
+    space_args(mut out, space_log_args())
+    space_args(mut out, ["--network", network.clone()])
+    out
+}
+
+priv fn space_gate_create(id: str, labels: Vec<str>) -> Vec<str> {
+    let out = space_sealed_args(space_name_of(id, "gatekeeper"), labels, SPACE_GATE_TMPFS, SPACE_GATE_MEMORY, space_name_of(id, "network"))
+    space_args(mut out, ["--network-alias", "gatekeeper", "--add-host", "host.docker.internal:host-gateway", "--env", "HOME=/tmp", SPACE_IMAGE.clone()])
+    space_args(mut out, space_gate_command())
+    out
+}
+
+priv fn space_create(id: str, name: str, labels: Vec<str>, tools: str, memory: u64, config: Option<str>) -> Vec<str> {
+    let out = space_sealed_args(name, labels, SPACE_TMPFS, memory, space_name_of(id, "network"))
+    space_args(mut out, space_mount(space_name_of(id, "volume-work"), "/spaces/$id"))
+    space_args(mut out, space_mount(space_name_of(id, "volume-home"), SPACE_HOME))
+    space_args(mut out, space_mount(tools, SPACE_TOOLS, true))
+    for (key, value) in space_environment() { out.push("--env"); out.push("$key=$value") }
+    if config is .Some(text) { out.push("--env"); out.push("$SPACE_START_CONFIG=$text") }
+    out.push(SPACE_IMAGE.clone())
+    space_args(mut out, space_command())
+    out
+}
+
+priv fn space_ownership_args(id: str, labels: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["run", "--rm", "--name", space_name_of(id, "setup")]
+    space_args(mut out, labels)
+    space_args(mut out, ["--user", "0:0", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges",
+        "--read-only", "--ipc", "private", "--cgroupns", "private"])
+    space_args(mut out, space_memory_args(134217728))
+    space_args(mut out, space_log_args())
+    space_args(mut out, space_mount(space_name_of(id, "volume-work"), "/spaces/$id"))
+    space_args(mut out, space_mount(space_name_of(id, "volume-home"), SPACE_HOME))
+    space_args(mut out, [SPACE_IMAGE.clone(), "/bin/chown", SPACE_USER.clone(), "/spaces/$id", SPACE_HOME.clone()])
+    out
+}
+
+priv fn space_fill_args(name: str, labels: Vec<str>, volume: str, program: str) -> Vec<str> {
+    let out: Vec<str> = ["run", "--rm", "--interactive", "--name", name.clone()]
+    space_args(mut out, labels)
+    space_args(mut out, ["--init", "--user", "0:0", "--network", "bridge", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
+        "--tmpfs", "/tmp:rw,exec,nosuid,size=1g", "--pids-limit", "512", "--ipc", "private", "--cgroupns", "private"])
+    space_args(mut out, space_memory_args(2147483648))
+    space_args(mut out, space_log_args())
+    space_args(mut out, space_mount(volume, SPACE_TOOLS))
+    space_args(mut out, ["--env", "HOME=/tmp", SPACE_IMAGE.clone(), "/usr/local/bin/node", "-e", program.clone(), SPACE_TOOLS.clone(), "/tmp/openchamber-fill"])
+    out
+}
+
+priv const SPACE_MARKER_MISSING: i64 = 42
+
+priv fn space_marker_args(name: str, labels: Vec<str>, volume: str) -> Vec<str> {
+    let out: Vec<str> = ["run", "--rm", "--name", name.clone()]
+    space_args(mut out, labels)
+    space_args(mut out, ["--user", SPACE_USER.clone(), "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--read-only", "--ipc", "private", "--cgroupns", "private"])
+    space_args(mut out, space_memory_args(134217728))
+    space_args(mut out, space_log_args())
+    space_args(mut out, space_mount(volume, SPACE_TOOLS, true))
+    space_args(mut out, [SPACE_IMAGE.clone(), "/bin/sh", "-c", "[ -f \"$$1\" ] || exit $SPACE_MARKER_MISSING; /bin/cat \"$$1\"", "sh", "$SPACE_TOOLS/.filled"])
+    out
+}
+
+// Inspection. Docker leaves a field out, sends null or sends an empty list for
+// the same thing, and every one of them reads as nothing.
+priv fn space_at(row: std.json.Value, key: str) -> std.json.Value { row.get(key) ?? .Null }
+
+priv fn space_list(row: std.json.Value, key: str) -> Vec<str> {
+    let list = space_at(row, key)
+    let out: Vec<str> = []
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        let item = list.at(i) ?? .Null
+        out.push(item.as_str() ?? item.encode())
+    }
+    out
+}
+
+priv fn space_rows(row: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let list = space_at(row, key)
+    let out: Vec<std.json.Value> = []
+    if !list.is_array() { return out }
+    for i in 0..list.len() { out.push(list.at(i) ?? .Null) }
+    out
+}
+
+priv fn space_keys(row: std.json.Value) -> Vec<str> {
+    let .Object { keys, .. } = row else { return [] }
+    let out: Vec<str> = []
+    for i in 0..keys.len() { out.push(keys.get(i).clone()) }
+    out
+}
+
+priv fn space_number(row: std.json.Value, key: str) -> i64 { space_at(row, key).as_i64() ?? 0 }
+
+priv fn space_violate(mut out: Vec<SpaceViolation>, check: str, message: str) {
+    out.push(SpaceViolation { check: check.clone(), message: message.clone() })
+}
+
+priv fn space_common_violations(container: std.json.Value, gate: bool, network: str) -> Vec<SpaceViolation> {
+    let out: Vec<SpaceViolation> = []
+    let config = space_at(container, "Config")
+    let host = space_at(container, "HostConfig")
+    let mounts = space_rows(container, "Mounts")
+    let extra = space_list(host, "ExtraHosts")
+    extra.retain { entry => !gate || entry != "host.docker.internal:host-gateway" }
+    if !extra.is_empty() { space_violate(mut out, "extra_hosts", "The container was given names nobody set for it: ${std.text.join(extra, ", ")}") }
+
+    let allowed: Vec<str> = ["HOME", "PATH", "NODE_VERSION", "YARN_VERSION"]
+    if !gate {
+        for (name, _) in space_environment() { allowed.push(name.clone()) }
+        allowed.push(SPACE_START_CONFIG.clone())
+    }
+    let secret: Vec<str> = []
+    let foreign: Vec<str> = []
+    for entry in space_list(config, "Env") {
+        let name = entry.split("=")[0].clone()
+        if name == "OPENCHAMBER_UI_PASSWORD" { secret.push(name) } else if !allowed.contains(name) { foreign.push(name) }
+    }
+    if !secret.is_empty() { space_violate(mut out, "environment", "The container environment holds a secret: ${std.text.join(secret, ", ")}") }
+    if !foreign.is_empty() { space_violate(mut out, "environment", "The container environment holds variables nobody set for it: ${std.text.join(foreign, ", ")}") }
+    let user = field_text(config, "User")
+    if user != SPACE_USER { space_violate(mut out, "user", "Runs as '$user', expected $SPACE_USER") }
+    if space_at(host, "ReadonlyRootfs") != .Bool(true) { space_violate(mut out, "read_only", "The root filesystem is writable") }
+    if space_at(host, "Privileged") != .Bool(false) { space_violate(mut out, "privileged", "The container is privileged") }
+    if !space_list(host, "CapDrop").contains("ALL") { space_violate(mut out, "cap_drop", "Capabilities are not all dropped") }
+    let added = space_list(host, "CapAdd")
+    if !added.is_empty() { space_violate(mut out, "cap_add", "Capabilities were added: ${std.text.join(added, ", ")}") }
+    let security = space_list(host, "SecurityOpt")
+    let count = security.len()
+    security.retain { option => option != "no-new-privileges" && option != "no-new-privileges:true" }
+    if security.len() == count { space_violate(mut out, "no_new_privileges", "Privilege escalation is not blocked") }
+    if !security.is_empty() { space_violate(mut out, "security_options", "Unexpected security options: ${std.text.join(security, ", ")}") }
+    if space_at(host, "Init") != .Bool(true) { space_violate(mut out, "init", "There is no init process") }
+    if space_number(host, "PidsLimit") <= 0 { space_violate(mut out, "pids_limit", "There is no process limit") }
+    if space_number(host, "Memory") <= 0 { space_violate(mut out, "memory", "There is no memory limit") }
+    if space_at(host, "MemorySwap") != space_at(host, "Memory") { space_violate(mut out, "memory_swap", "Swap is allowed on top of the memory limit") }
+    if space_number(host, "ShmSize") != 67108864 {
+        let size = space_at(host, "ShmSize")
+        space_violate(mut out, "shm_size", "Shared memory is ${if size.is_null() { "unset" } else { size.encode() }} bytes, expected 67108864")
+    }
+    let log = space_at(host, "LogConfig")
+    let limits = space_at(log, "Config")
+    if field_text(log, "Type") != "local" || field_text(limits, "max-size") != "10m" || field_text(limits, "max-file") != "1" {
+        space_violate(mut out, "log_limit", "Container output is not capped on the Docker host")
+    }
+    let tmpfs = space_at(host, "Tmpfs")
+    let options = field_text(tmpfs, "/tmp").split(",")
+    let whole = space_keys(tmpfs).len() == 1
+    for option in (if gate { SPACE_GATE_TMPFS } else { SPACE_TMPFS }).split(",") { if !options.contains(option) { whole = false } }
+    if !whole { space_violate(mut out, "tmpfs", "The only tmpfs must be /tmp with nosuid and a size limit") }
+    let binds = space_list(host, "Binds")
+    if !binds.is_empty() { space_violate(mut out, "binds", "Host paths are mounted: ${std.text.join(binds, ", ")}") }
+    if !space_list(host, "VolumesFrom").is_empty() { space_violate(mut out, "volumes_from", "Volumes of another container are attached") }
+    out
+}
+
+// The second half, after the mounts, so that the order of the old messages holds.
+priv fn space_host_violations(mut out: Vec<SpaceViolation>, container: std.json.Value, network: str) {
+    let host = space_at(container, "HostConfig")
+    let socket = false
+    for bind in space_list(host, "Binds") { if bind.contains("docker.sock") { socket = true } }
+    for mount in space_rows(container, "Mounts") {
+        if field_text(mount, "Source").contains("docker.sock") || field_text(mount, "Destination").contains("docker.sock") { socket = true }
+    }
+    if socket { space_violate(mut out, "runtime_socket", "The container runtime socket is mounted") }
+    for field in ["PidMode", "IpcMode", "UTSMode", "UsernsMode", "CgroupnsMode"] {
+        let value = space_at(host, field)
+        let mode = if value.is_null() { "" } else { value.as_str() ?? value.encode() }
+        if mode != "" && mode != "private" { space_violate(mut out, "namespace", "$field is '$mode', which is not private") }
+    }
+    let mode = field_text(host, "NetworkMode")
+    if mode != network { space_violate(mut out, "network_mode", "NetworkMode is '$mode', expected the network of this space") }
+    if !space_keys(space_at(host, "Sysctls")).is_empty() { space_violate(mut out, "sysctls", "Kernel parameters were changed") }
+    let runtime = field_text(host, "Runtime")
+    if runtime != "" && runtime != "runc" { space_violate(mut out, "runtime", "Unexpected container runtime '$runtime'") }
+    if !space_rows(host, "Devices").is_empty() { space_violate(mut out, "devices", "Host devices are attached") }
+    if !space_keys(space_at(host, "PortBindings")).is_empty() { space_violate(mut out, "port_bindings", "Ports are published on the host") }
+}
+
+priv fn space_mount_violations(mut out: Vec<SpaceViolation>, id: str, owner: str, container: std.json.Value, tools: std.json.Value) {
+    let mounts = space_rows(container, "Mounts")
+    for mount in mounts {
+        let at = field_text(mount, "Destination")
+        if at != SPACE_TOOLS && (field_text(mount, "Type") != "volume" || !field_text(mount, "Name").starts_with("openchamber-space-$id-")) {
+            space_violate(mut out, "mounts", "Mount at $at is not a volume of this space")
+        }
+    }
+    mounts.retain { mount => field_text(mount, "Destination") == SPACE_TOOLS }
+    if mounts.len() != 1 {
+        space_violate(mut out, "tools_mount", "Expected one tools volume at $SPACE_TOOLS, found ${mounts.len()}")
+        return
+    }
+    let name = field_text(mounts[0], "Name")
+    let prefix = "openchamber-tools-$owner-"
+    let key = if name.starts_with(prefix) && ph_hex(name[prefix.len()..name.len()], 16) { name[prefix.len()..name.len()].clone() } else { "" }
+    if field_text(mounts[0], "Type") != "volume" || key.is_empty() {
+        space_violate(mut out, "tools_mount", "Mount at $SPACE_TOOLS is not a tools volume of this installation")
+    }
+    if space_at(mounts[0], "RW") != .Bool(false) { space_violate(mut out, "tools_read_only", "The tools volume is writable from inside the space") }
+    if key.is_empty() || field_text(tools, "Name") != name || space_tools_labelled(space_at(tools, "Labels")) != .Some(("tools", owner.clone(), key)) {
+        space_violate(mut out, "tools_labels", "The tools volume does not carry the tools labels of this installation")
+    }
+}
+
+priv fn space_violations(id: str, owner: str, container: std.json.Value, network: std.json.Value, tools: std.json.Value) -> Vec<SpaceViolation> {
+    let inner = space_name_of(id, "network")
+    let out = space_common_violations(container, false, inner)
+    space_mount_violations(mut out, id, owner, container, tools)
+    space_host_violations(mut out, container, inner)
+    let configs = space_list(space_at(container, "Config"), "Env")
+    configs.retain { entry => entry.starts_with("$SPACE_START_CONFIG=") }
+    let plain = configs.len() <= 1
+    for entry in configs { if !space_start_valid(entry[SPACE_START_CONFIG.len() + 1..entry.len()]) { plain = false } }
+    if !plain { space_violate(mut out, "environment", "$SPACE_START_CONFIG holds more than the providers' window addresses") }
+    let attached = space_keys(space_at(space_at(container, "NetworkSettings"), "Networks"))
+    if attached.len() != 1 || attached[0] != inner {
+        space_violate(mut out, "networks", "Attached to [${std.text.join(attached, ", ")}], expected only the network of this space")
+    }
+    if space_at(network, "Internal") != .Bool(true) { space_violate(mut out, "network_internal", "The network of this space can reach outside") }
+    if space_at(network, "EnableIPv6") == .Bool(true) { space_violate(mut out, "network_ipv6", "The network of this space has IPv6") }
+    let gateway = field_text(space_at(network, "Options"), SPACE_GATEWAY_MODE) != "isolated"
+    for range in space_rows(space_at(network, "IPAM"), "Config") { if !field_text(range, "Gateway").is_empty() { gateway = true } }
+    if gateway { space_violate(mut out, "network_host_isolation", "The network of this space has an address on the Docker host. Docker Engine 28 or newer is needed.") }
+    if !space_owns(space_at(network, "Labels"), id, owner, "network") {
+        space_violate(mut out, "network_labels", "The network does not carry the labels of this space")
+    }
+    out
+}
+
+priv fn space_owns(labels: std.json.Value, id: str, owner: str, role: str) -> bool {
+    let .Some((who, kind, by)) = space_labelled(labels) else { return false }
+    who.id == id && kind == role && by == owner
+}
+
+priv fn space_start_valid(text: str) -> bool {
+    let doc = std.json.Value.parse(text) ?? return false
+    if !doc.is_object() || doc.len() != 1 { return false }
+    let .Object { keys, values } = space_at(doc, "providers") else { return false }
+    for i in 0..keys.len() {
+        let id = keys.get(i)
+        let settings = space_at(values.get(i), "settings")
+        if !ph_identifier(id) || values.get(i).len() != 1 || settings.len() != 2 || field_text(settings, "apiKey") != "space-window" ||
+            field_text(settings, "baseURL") != "http://gatekeeper:8080/model/$id" { return false }
+    }
+    true
+}
+
+priv fn space_gate_violations(id: str, owner: str, container: std.json.Value, outer: std.json.Value) -> Vec<SpaceViolation> {
+    let inner = space_name_of(id, "network")
+    let outside = space_name_of(id, "outer-network")
+    let out = space_common_violations(container, true, inner)
+    let places: Vec<str> = []
+    for mount in space_rows(container, "Mounts") { places.push(field_text(mount, "Destination")) }
+    if !places.is_empty() { space_violate(mut out, "mounts", "The gatekeeper has ${places.len()} mount(s) and must have none: ${std.text.join(places, ", ")}") }
+    space_host_violations(mut out, container, inner)
+    let memory = space_number(space_at(container, "HostConfig"), "Memory")
+    if memory > 0 && memory != 268435456 { space_violate(mut out, "memory_limit", "The memory limit is $memory bytes, expected 268435456") }
+    let networks = space_at(space_at(container, "NetworkSettings"), "Networks")
+    let names = space_keys(networks)
+    if names.len() != 2 || !names.contains(inner) || !names.contains(outside) {
+        space_violate(mut out, "networks", "Attached to [${std.text.join(names, ", ")}], expected the inner and the outer network of this space")
+    }
+    if names.contains(inner) {
+        let end = space_at(networks, inner)
+        if !space_list(end, "Aliases").contains("gatekeeper") && !space_list(end, "DNSNames").contains("gatekeeper") {
+            space_violate(mut out, "alias", "The gatekeeper is not reachable as 'gatekeeper' on the inner network of this space")
+        }
+    }
+    if space_at(outer, "Internal") == .Bool(true) {
+        space_violate(mut out, "outer_network", "The outer network of this space cannot reach outside, so the corridor would have no way out")
+    }
+    if !space_owns(space_at(outer, "Labels"), id, owner, "outer-network") {
+        space_violate(mut out, "outer_network_labels", "The outer network does not carry the labels of this space")
+    }
+    let named: Vec<SpaceViolation> = []
+    for row in out { space_violate(mut named, "gatekeeper_${row.check}", "Gatekeeper: ${row.message}") }
+    named
+}
+
+priv fn ph_hex(value: str, width: u64) -> bool {
+    if value.len() != width { return false }
+    for c in value.chars() {
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn ph_identifier(value: str) -> bool {
+    if value.is_empty() || value.len() > 64 { return false }
+    for c in value.chars() {
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z') &&
+            !(c >= 'A' && c <= 'Z') && c != '.' && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn space_ident(id: str) -> bool {
+    if id.len() != 12 { return false }
+    for c in id.chars() { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false } }
+    true
+}
+
+// A name for a task as the windows show it: one line without control characters.
+priv fn place_user_title(raw: str) -> str {
+    let clean = ""
+    let offset: u64 = 0
+    let end: u64 = 0
+    for c in raw.chars() {
+        if c == 10 || c == 13 || c == 0x2028 || c == 0x2029 { break }
+        let start = offset
+        offset += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        if c < 32 || (c >= 127 && c <= 159) || c == 0x061c || c == 0x200e || c == 0x200f ||
+            (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { continue }
+        let blank = c == 0xfeff || std.text.is_whitespace(c)
+        if clean.is_empty() && blank { continue }
+        clean.push(raw[start..offset])
+        if !blank { end = clean.len() }
+    }
+    let units: u64 = 0
+    let length: u64 = 0
+    for c in clean.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 120 || length >= end { break }
+        length += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    clean[0..length].clone()
+}
+
+priv fn space_idle_valid(value: std.json.Value) -> bool {
+    if !value.is_object() || value.len() != 2 || !(value.get("enabled") ?? .Null).is_bool() { return false }
+    let hours = (value.get("hours") ?? .Null).as_f64() ?? return false
+    hours >= 1.0 && hours <= 168.0 && hours.to_u64().to_f64() == hours
+}

@@ -1,0 +1,444 @@
+namespace server
+
+// The life of the spaces beside the requests: long work, streams from inside,
+// logins that are about to end. As host.ts, space-events.ts, event-sources.ts
+// and login-keeper.ts of the old server.
+//
+// Nothing a space says is trusted. An event passes only when its folder lies in
+// that space and its chat is not one of this computer.
+
+@derive(std.Json)
+priv struct SpaceNote { pub id: str, pub path: str, pub kind: str, pub data: str, pub at: i64 = 0 }
+
+@derive(std.Json)
+priv struct SpaceTarget { pub ID: str, pub Path: str, pub Argv: Vec<str> }
+
+priv struct SpaceLink { live: bool = false, ever: bool = false, up: bool = false, failures: u64 = 0, due: u64 = 0 }
+
+priv struct SpaceWatch {
+    links: Map<str, SpaceLink> = Map.new(),
+    followed: Set<str> = Set.new(),
+    look: u64 = 0,
+    // Spaces whose agent named the task after the stream opened. What was read then is older.
+    named: Set<str> = Set.new(),
+    // One notice a second about the terminals of a space, and whether another waits.
+    terminals: Map<str, (u64, bool)> = Map.new(),
+}
+
+priv const SPACE_SECOND: u64 = 1000000000
+priv const SPACE_LOOK: u64 = 15000000000
+priv const SPACE_KEEP: u64 = 60000000000
+priv const SPACE_EVENTS: str = "/api/event"
+priv const SPACE_CONTROL: str = "/api/openchamber/events"
+
+// reconnectDelayAfter: one second, doubled up to a minute.
+priv fn space_retry(failures: u64) -> u64 {
+    let wait = SPACE_SECOND
+    for _ in 1..std.num.min(failures, 7) { wait += wait }
+    std.num.min(wait, SPACE_KEEP)
+}
+
+priv fn space_inject(mut p: Pages, id: str, event: std.json.Value, now: u64) {
+    node_remote_event(mut p, id, "space", event, now)
+    node_event_window(mut p, "data: ${event.encode()}\n\n")
+}
+
+priv fn space_control_say(mut p: Pages, kind: str, fields: str) { node_window_notice(mut p, "{\"type\":\"$kind\",\"properties\":{$fields}}") }
+
+priv fn space_terminals_say(mut watch: SpaceWatch, mut p: Pages, id: str, now: u64) {
+    if watch.terminals.lookup(id) is .Some((until, _)) && now < until { watch.terminals.insert(id.clone(), (until, true)); return }
+    watch.terminals.insert(id.clone(), (now + SPACE_SECOND, false))
+    space_control_say(mut p, "openchamber:terminal-sessions-changed", "\"spaceId\":\"$id\"")
+}
+
+// The known fields of a queue change, or nothing when one is missing.
+priv fn space_queue_fields(event: std.json.Value) -> Option<(str, str, str)> {
+    let props = space_at(event, "properties")
+    let row = space_at(props, "session")
+    let chat = space_at(row, "sessionId").as_str()?
+    let folder = space_at(row, "directory").as_str()?
+    let sending = row.get("sendingId") ?? return .None
+    if !space_at(props, "revision").is_number() || !space_at(row, "items").is_array() || !sending.is_str() && !sending.is_null() { return .None }
+    .Some((chat.clone(), folder.clone(), "\"revision\":${space_at(props, "revision").encode()},\"session\":{\"sessionId\":${std.json.encode(chat)},\"directory\":${std.json.encode(folder)},\"items\":${space_at(row, "items").encode()},\"sendingId\":${sending.encode()}}"))
+}
+
+priv fn space_count(value: std.json.Value, least: f64) -> bool {
+    let number = value.as_f64() ?? return false
+    number >= least && number == std.f64.floor(number)
+}
+
+// A review's row with the known fields only. None when it is not one.
+priv fn space_review_row(row: std.json.Value) -> Option<std.json.Value> {
+    if !row.is_object() { return .None }
+    let out = std.json.object()
+    for key in ["originalSessionID", "reviewSessionID", "directory"] {
+        if field_text(row, key).is_empty() { return .None }
+        out.push(key, space_at(row, key))
+    }
+    let states: Vec<str> = ["running", "clean", "disputed", "limit", "failed", "stopped"]
+    let steps: Vec<str> = ["handoff", "review", "implement"]
+    if !states.contains(field_text(row, "status")) || !steps.contains(field_text(row, "step")) { return .None }
+    if !space_count(space_at(row, "round"), 0.0) || !space_count(space_at(row, "maxRounds"), 1.0) { return .None }
+    for key in ["status", "step", "round", "maxRounds"] { out.push(key, space_at(row, key)) }
+    for key in ["startedAt", "updatedAt"] { if !space_at(row, key).is_number() { return .None }; out.push(key, space_at(row, key)) }
+    for key in ["error", "dispute"] {
+        let value = row.get(key) ?? continue
+        let text = value.as_str()?
+        out.push(key, .Str(space_cut(text, 2000)))
+    }
+    .Some(out.finish())
+}
+
+priv fn space_speaks(index: SpaceIndex, id: str, what: str, chat: str, folder: Option<str>, hosts: Set<str>, mut said: Vec<str>) -> bool {
+    let code = space_chat_drop(index, hosts, id, chat, folder)
+    if !code.is_empty() { said.push("dropped $what of space $id: $code") }
+    code.is_empty()
+}
+
+priv fn space_stream_say(mut p: Pages, id: str, status: str, ready: bool, now: u64) {
+    space_inject(mut p, id, space_json("{\"type\":\"openchamber:space-stream\",\"properties\":{\"spaceId\":\"$id\",\"status\":\"$status\",\"wasReady\":$ready,\"timestamp\":${now / 1000000}}}"), now / 1000000)
+}
+
+// An event of the server's own stream inside. Answers the name the agent gave the task.
+priv fn space_control_heard(mut watch: SpaceWatch, mut p: Pages, mut index: SpaceIndex, id: str, event: std.json.Value, now: u64, mut said: Vec<str>) -> str {
+    let kind = field_text(event, "type")
+    match kind {
+        "openchamber:message-queue.updated" => {
+            let .Some((chat, folder, fields)) = space_queue_fields(event) else { return "" }
+            if space_speaks(index, id, "a queue update", chat, .Some(folder.clone()), space_hosts(p, [chat.clone()]), mut said) { space_control_say(mut p, kind, "$fields,\"spaceId\":\"$id\"") }
+        },
+        "openchamber:auto-review.updated" => {
+            let props = space_at(event, "properties")
+            let (chat, folder) = (field_text(props, "originalSessionID"), field_text(props, "directory"))
+            let given = props.get("run") ?? return ""
+            if !space_at(props, "revision").is_number() || chat.is_empty() || folder.is_empty() { return "" }
+            let run: std.json.Value = .Null
+            if !given.is_null() { run = space_review_row(given) ?? return "" }
+            let review = field_text(run, "reviewSessionID")
+            let hosts = space_hosts(p, [chat.clone(), review.clone()])
+            if !space_speaks(index, id, "an auto-review update", chat, .Some(folder.clone()), hosts, mut said) { return "" }
+            if !run.is_null() {
+                if field_text(run, "originalSessionID") != chat || field_text(run, "directory") != folder {
+                    said.push("dropped an auto-review update of space $id: run_mismatch")
+                    return ""
+                }
+                if !space_speaks(index, id, "an auto-review update", review, .Some(folder.clone()), hosts, mut said) { return "" }
+            }
+            space_control_say(mut p, kind, "\"revision\":${space_at(props, "revision").encode()},\"originalSessionID\":${std.json.encode(chat)},\"directory\":${std.json.encode(folder)},\"run\":${run.encode()},\"spaceId\":\"$id\"")
+        },
+        "openchamber:lead-overview-changed" | "openchamber:lead-brief-changed" => {
+            let chat = field_text(space_at(event, "properties"), "sessionId")
+            if chat.is_empty() { return "" }
+            let overview = kind == "openchamber:lead-overview-changed"
+            let what = if overview { "a lead overview change" } else { "a lead brief change" }
+            if !space_speaks(index, id, what, chat, .None, space_hosts(p, [chat.clone()]), mut said) { return "" }
+            if index.claims.lookup(chat) != .Some(id.clone()) { said.push("dropped $what of space $id: space_session_unclaimed"); return "" }
+            space_control_say(mut p, kind, "\"sessionId\":${std.json.encode(chat)}${if overview { ",\"spaceId\":\"$id\"" } else { "" }}")
+        },
+        "openchamber:terminal-sessions-changed" => space_terminals_say(mut watch, mut p, id, now),
+        "openchamber:space-task-title.updated" => {
+            let props = space_at(event, "properties")
+            if field_text(props, "spaceId") != id { return "" }
+            let _ = watch.named.insert(id.clone())
+            return place_user_title(field_text(props, "title"))
+        },
+        _ => {},
+    }
+    ""
+}
+
+// Answers a name for the task, when the agent inside gave one.
+priv fn space_heard(mut watch: SpaceWatch, mut p: Pages, mut index: SpaceIndex, note: SpaceNote, now: u64, mut said: Vec<str>) -> str {
+    let key = "${note.id}${note.path}"
+    let link = watch.links.get_cloned(key) ?? return ""
+    let id = note.id.clone()
+    match note.kind {
+        "connected" => {
+            if note.path == SPACE_EVENTS { space_stream_say(mut p, id, "connected", link.ever, now) } else {
+                let _ = watch.named.remove(id)
+                space_control_say(mut p, "openchamber:space-queue-stream", "\"spaceId\":\"$id\",\"status\":\"connected\"")
+                space_terminals_say(mut watch, mut p, id, now)
+            }
+            link.ever = true
+            link.up = true
+            link.failures = 0
+        },
+        "gone" => {
+            if note.path == SPACE_EVENTS && link.up && note.data != "stopped" { space_stream_say(mut p, id, "disconnected", true, now) }
+            link.live = false
+            link.up = false
+            link.failures += 1
+            link.due = now + space_retry(link.failures)
+            if !note.data.is_empty() && note.data != "stopped" {
+                said.push(if note.path == SPACE_EVENTS { "event stream of space $id: ${note.data}" } else { "stream ${note.path} of space $id: ${note.data}" })
+            }
+        },
+        "title" => { if !watch.named.contains(id) { return place_user_title(field_text(std.json.Value.parse(note.data) ?? .Null, "title")) } },
+        "unread" => said.push("could not read the status of space $id: ${note.data}"),
+        "status" => {
+            let rows = space_at(std.json.Value.parse(note.data) ?? .Null, "sessions")
+            if rows is .Object { keys, values } {
+                for i in 0..keys.len() {
+                    let status = field_text(values.get(i), "status")
+                    if status != "busy" && status != "idle" { continue }
+                    let chat = keys.get(i)
+                    let event = space_json("{\"type\":\"session.status\",\"data\":{\"sessionID\":${std.json.encode(chat)},\"status\":{\"type\":\"$status\"}}}")
+                    let code = space_event_take(mut index, space_hosts(p, [chat.clone()]), id, event)
+                    if code.is_empty() { space_inject(mut p, id, event, now / 1000000) } else { said.push("dropped an event of space $id: $code") }
+                }
+            }
+        },
+        "event" => {
+            let event = std.json.Value.parse(note.data) ?? return ""
+            if note.path != SPACE_EVENTS { return space_control_heard(mut watch, mut p, mut index, id, event, now, mut said) }
+            if field_text(event, "type") == "openchamber:space-progress" { said.push("dropped an event of space $id: space_progress_from_space"); return "" }
+            let code = space_event_take(mut index, space_hosts(p, space_event_chats(event) ?? []), id, event)
+            if code.is_empty() { space_inject(mut p, id, event, now / 1000000); return "" }
+            if code != "space_event_outside_root" || !space_event_home(event) { said.push("dropped an event of space $id: $code") }
+        },
+        _ => {},
+    }
+    watch.links.insert(key, link)
+    ""
+}
+
+priv fn space_notes() -> Vec<SpaceNote> needs { SpaceIO } {
+    let none = std.bytes.Bytes.zeroed(1)
+    let size = SpaceIO.follow_notes(mut none.slice_mut(0, 0))
+    if size == 0 { return [] }
+    let buf = std.bytes.Bytes.zeroed(size + 65536)
+    // More can arrive in between. Then nothing was handed over yet.
+    let taken = SpaceIO.follow_notes(mut buf.slice_mut(0, size + 65536))
+    if taken > size + 65536 { return [] }
+    std.json.decode<Vec<SpaceNote>>(std.text.from_utf8_slice(buf.slice_mut(0, taken)) ?? "[]") ?? []
+}
+
+// What the streams and the engine told since the last turn.
+priv fn space_tell_windows(hub: SpaceHub, pages: std.sync.Shared<std.sync.Mutex<Pages>>, watch: std.sync.Mutex<SpaceWatch>)
+    needs { SpaceIO, SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let notes = space_notes()
+    let now = machine_time() * 1000000
+    let said: Vec<str> = []
+    let names: Vec<(str, str)> = []
+    let events = hub.shared.with_mutex { mut s => std.mem.take(mut s.events) }
+    if !notes.is_empty() || !events.is_empty() || watch.with({ mut w => !w.terminals.is_empty() }) {
+        pages.with_mutex { mut p =>
+            for (id, event) in events { space_inject(mut p, id, space_json(event), now / 1000000) }
+            watch.with { mut w =>
+                let due: Vec<(str, bool)> = []
+                w.terminals.for_each { id, turn => if now >= turn.0 { due.push((id.clone(), turn.1)) } }
+                for (id, again) in due { let _ = w.terminals.remove(id); if again { space_terminals_say(mut w, mut p, id, now) } }
+                hub.shared.with_mutex { mut s =>
+                    for note in notes {
+                        let name = space_heard(mut w, mut p, mut s.index, note, now, mut said)
+                        if !name.is_empty() { names.push((note.id.clone(), name)) }
+                    }
+                }
+            }
+        }
+    }
+    for line in said { SpaceSide.log("[spaces] $line") }
+    for (id, name) in names {
+        space_hold(hub, "records")
+        let done: Result<SpaceRecordTitle, SpaceFault> = try space_record_title(hub.data, id, .Str(name.clone()), "agent")
+        space_unhold(hub, "records")
+        match done {
+            .Ok(set) => { if set.applied { space_say(hub, id, space_title_event(id, set.task_title.encode())) } },
+            .Err(fault) => SpaceSide.log("[spaces] could not save the task title of space $id: ${if fault.code.is_empty() { fault.message.clone() } else { fault.code.clone() }}"),
+        }
+    }
+}
+
+// Opens a stream for every space that can be reached and closes the others.
+priv fn space_follow_turn(hub: SpaceHub, watch: std.sync.Mutex<SpaceWatch>)
+    needs { SpaceIO, SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let now = machine_time() * 1000000
+    let changed = hub.shared.with_mutex { mut s => std.mem.replace(mut s.changed, false) }
+    if changed { space_known_forget(hub) }
+    if changed || watch.with({ mut w => now >= w.look }) {
+        let rows = space_known(hub)
+        let ids: Set<str> = Set.new()
+        for row in rows { let _ = ids.insert(row.id.clone()) }
+        let gone: Vec<str> = []
+        let stop: Vec<str> = []
+        watch.with { mut w =>
+            w.look = now + SPACE_LOOK
+            for id in w.followed.items_view() { if !ids.contains(id) { gone.push(id.clone()); stop.push(id.clone()) } }
+            for row in rows { if row.state == "unreachable" { stop.push(row.id.clone()) } }
+            for id in stop { for path in [SPACE_EVENTS, SPACE_CONTROL] { let _ = w.links.remove("$id$path") } }
+            w.followed = ids.clone()
+            for row in rows {
+                if row.state == "unreachable" { continue }
+                for path in [SPACE_EVENTS, SPACE_CONTROL] { if !w.links.contains("${row.id}$path") { w.links.insert("${row.id}$path", SpaceLink {}) } }
+            }
+        }
+        for id in stop { SpaceIO.unfollow(id) }
+        hub.shared.with_mutex { mut s => for id in gone { space_chats_forget(mut s.index, id) } }
+    }
+    let due: Vec<(str, str)> = []
+    watch.with { mut w => w.links.for_each { key, link => if !link.live && now >= link.due { due.push((key[0..12].clone(), key[12..key.len()].clone())) } } }
+    for (id, path) in due {
+        let found: Result<Vec<str>, SpaceFault> = try space_reach(hub, id)
+        let wait = ""
+        match found {
+            .Ok(argv) => { if SpaceIO.follow(std.json.encode(SpaceTarget { ID: id.clone(), Path: path.clone(), Argv: argv.clone() })) != 1 { wait = "busy" } },
+            .Err(fault) => wait = if fault.code.is_empty() { fault.message.clone() } else { fault.code.clone() },
+        }
+        watch.with { mut w =>
+            let link = w.links.get_cloned("$id$path") ?? return
+            link.live = wait.is_empty()
+            if !link.live { link.failures += 1; link.due = now + space_retry(link.failures) }
+            w.links.insert("$id$path", link)
+        }
+        if !wait.is_empty() && wait != "busy" { SpaceSide.log("[spaces] ${if path == SPACE_EVENTS { "event stream" } else { "stream $path" }} of space $id: stream_error $wait") }
+    }
+}
+
+// Logins.
+
+priv fn space_login_entry(rows: Vec<std.json.Value>, provider: str) -> Option<std.json.Value> {
+    let found: Option<std.json.Value> = .None
+    for row in rows { if field_text(row, "integrationID") == provider && field_text(space_at(row, "value"), "type") == "oauth" { found = .Some(row.clone()) } }
+    found
+}
+
+// A space never learns the refresh token.
+priv fn space_login_view(entry: std.json.Value) -> std.json.Value {
+    let value = space_at(entry, "value")
+    let meta = space_at(value, "metadata")
+    let out = std.json.object()
+    for key in ["methodID", "access", "expires"] { out.push(key, space_at(value, key)) }
+    out.push("metadata", if meta.is_null() { space_json("{}") } else { meta })
+    out.finish()
+}
+
+// The login as it stands, renewed when it ends within ten minutes.
+priv fn space_login_fresh(config: Access, hub: SpaceHub, provider: str, rows: Vec<std.json.Value>) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Random, http.Client, std.sys.Clock, std.sys.Stdio } {
+    let entry = space_login_entry(rows, provider) ?? return .Null
+    let login = space_login_view(entry)
+    let end = space_login_end(provider, login) ?? return login
+    if end > machine_time().to_i64() + 600000 { return login }
+    let expires = space_at(login, "expires").as_i64() ?? 0
+    space_hold(hub, "login:$provider")
+    defer space_unhold(hub, "login:$provider")
+    // Whoever held it may have renewed it.
+    if space_credentials(config) is .Ok(again) {
+        let next = space_login_entry(again, provider) ?? return .Null
+        if space_at(space_login_view(next), "expires") != space_at(login, "expires") { return space_login_view(next) }
+    }
+    if hub.shared.with_mutex({ mut s => s.refused.lookup(provider) }) == .Some(expires) { return login }
+    let said = renew_account(config, field_text(entry, "id"), renewal_send)
+    let status = field_text(std.json.Value.parse(said ?? "") ?? .Null, "status")
+    if status == "renewed" {
+        hub.shared.with_mutex { mut s => let _ = s.refused.remove(provider) }
+        if space_credentials(config) is .Ok(after) { if space_login_entry(after, provider) is .Some(next) { return space_login_view(next) } }
+        return login
+    }
+    if status == "needs_signin" { hub.shared.with_mutex { mut s => s.refused.insert(provider.clone(), expires) } }
+    std.sys.Stdio.eprintln("[spaces] the $provider login on this computer could not be renewed: ${if status == "needs_signin" { "login_refused" } else { "login_renewal_failed" }}")
+    login
+}
+
+// Running spaces that hold a login get it again when it changed.
+priv fn space_logins_keep(hub: SpaceHub, mut said: Map<str, str>) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    let logins: Map<str, std.json.Value> = Map.new()
+    let holding: Set<str> = Set.new()
+    for space in space_known(hub) {
+        if space.state != "running" { continue }
+        let record = space_record(hub, space.id)
+        let grants = space_at(record, "grants")
+        for i in 0..grants.len() {
+            let grant = grants.at(i) ?? .Null
+            if field_text(grant, "kind") != "login" { continue }
+            let _ = holding.insert(space.id.clone())
+            let provider = field_text(grant, "provider")
+            if !logins.contains(provider) { logins.insert(provider.clone(), SpaceSide.login(provider)) }
+            let login = logins.get_cloned(provider) ?? .Null
+            if login.is_null() || field_text(login, "methodID") != field_text(grant, "method") || space_login_over(provider, login) { continue }
+            let print = space_hex(field_text(login, "access"))
+            let key = "${space.id}/${field_text(grant, "id")}"
+            if said.lookup(key) == .Some(print.clone()) || space_busy(hub, space.id) { continue }
+            let _ = space_grant_again(hub, space.id, grant, login, field_text(record, "repository"))
+            said.insert(key, print)
+        }
+    }
+    said.retain { key, _ => holding.contains(key[0..12]) }
+}
+
+priv fn space_start(config: Access, hub: SpaceHub) needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } {
+    if space_at(limit_settings(config), "isolatedSpacesEnabled") != .Bool(true) { return }
+    let places: Result<Vec<SpaceDocker>, SpaceFault> = try SpaceSide.build()
+    match places {
+        .Ok(found) => {
+            space_state_new(hub, true, found.clone())
+            hub.shared.with_mutex { mut s => s.turning = false }
+            space_hub_begin(hub)
+        },
+        .Err(fault) => SpaceSide.log("[spaces] isolated spaces are unavailable this start: ${fault.code} ${fault.message}"),
+    }
+}
+
+priv fn space_closed(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool { pages.with_mutex { mut p => p.dispatch_closed } }
+
+priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub: SpaceHub)
+    needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
+    defer SpaceIO.shutdown()
+    let watch = std.sync.Mutex.new(SpaceWatch {})
+    defer { let _ = watch.into_inner() }
+    let asks = std.sync.Channel.new<SpaceJob>(1024)
+    let tasks = std.sync.Channel.new<SpaceTask>(256)
+    defer asks.release()
+    defer tasks.release()
+    provide { SpaceFacts(config, hub) } {
+        space_start(config, hub)
+        pages.with_mutex { mut p => p.spaces_on = space_on(hub) }
+        scope {
+            let lanes = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+            for _ in 0..4 {
+                lanes.push_linear(fork { loop {
+                    let ask = asks.recv() ?? break
+                    if SpaceIO.pending(ask.serial) == 1 { SpaceIO.resolve(ask.serial, space_grant_wire(hub, ask.id)) }
+                } })
+            }
+            for _ in 0..8 { lanes.push_linear(fork { loop { let task = tasks.recv() ?? break; space_job(hub, task) } }) }
+            lanes.push_linear(fork { while !space_closed(pages) { if space_on(hub) { space_follow_turn(hub, watch) }; space_sleep(200) } })
+            lanes.push_linear(fork {
+                let said: Map<str, str> = Map.new()
+                let next = std.sys.Clock.now() + SPACE_KEEP
+                while !space_closed(pages) {
+                    space_sleep(500)
+                    if !space_on(hub) { next = std.sys.Clock.now() + SPACE_KEEP; said = Map.new(); continue }
+                    if std.sys.Clock.now() < next { continue }
+                    space_logins_keep(hub, mut said)
+                    next = std.sys.Clock.now() + SPACE_KEEP
+                }
+            })
+            let was = space_on(hub)
+            let mode = ""
+            let look: u64 = 0
+            while !space_closed(pages) {
+                let on = space_on(hub)
+                if was && !on {
+                    // Nothing of the spaces outlives the switch.
+                    SpaceIO.revoke(0)
+                    watch.with { mut w => w.links = Map.new(); w.followed = Set.new(); w.look = 0; w.terminals = Map.new() }
+                }
+                was = on
+                for ask in pages.with_mutex({ mut p => std.mem.take(mut p.space_jobs) }) { let _ = asks.send(ask.clone()) }
+                for task in hub.shared.with_mutex({ mut s => std.mem.take(mut s.jobs) }) { let _ = tasks.send(task.clone()) }
+                space_tell_windows(hub, pages, watch)
+                let now = std.sys.Clock.now()
+                if on && now >= look {
+                    look = now + 2 * SPACE_SECOND
+                    let next = SpaceSide.mode().encode()
+                    if !mode.is_empty() && next != mode { space_later(hub, SpaceTask { kind: "mode" }) }
+                    mode = next
+                }
+                space_sleep(if on { 10 } else { 200 })
+            }
+            asks.close()
+            tasks.close()
+            lanes.drain_with { move lane => std.tasks.Task.join_ok<()>(move lane) }
+        }
+    }
+}

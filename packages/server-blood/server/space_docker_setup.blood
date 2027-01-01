@@ -1,0 +1,402 @@
+namespace server
+
+// What gets Docker going on this computer, the steps and commands of each action,
+// and the job a caller stores.
+// As spaces/places/docker-setup.ts of the old server.
+
+priv const SPACE_SETUP_INSTALL_MS: u64 = 1200000
+priv const SPACE_SETUP_START_MS: u64 = 900000
+priv const SPACE_SETUP_READ_MS: u64 = 10000
+priv const SPACE_SETUP_DESKTOP_END_MS: u64 = 180000
+priv const SPACE_SETUP_DESKTOP_POLL_MS: u64 = 3000
+priv const SPACE_SETUP_TAIL_CHARS: u64 = 4000
+priv const SPACE_SETUP_COLIMA_MEMORY: str = "6"
+priv const SPACE_SETUP_ENOUGH_BYTES: f64 = 4831838208.0
+
+priv struct SpaceSetupFault {
+    code: std.json.Value = .Null
+    message: std.json.Value = .Null
+    details: std.json.Value = .Null
+}
+
+priv struct SpaceSetupOptions {
+    platform: str = ""
+    home: str = ""
+    docker_path: str = "docker"
+    environment: std.json.Value = .Null
+}
+
+priv struct SpaceSetupJob {
+    action: str = ""
+    running: bool = false
+    failure: std.json.Value = .Null
+}
+
+priv fn space_dockset_obj(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let parts: Vec<str> = []
+    for (key, value) in pairs { parts.push("${std.json.encode(key)}:${value.encode()}") }
+    std.json.Value.parse("{${std.text.join(parts, ",")}}") ?? .Null
+}
+
+priv fn space_dockset_str(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+priv fn space_dockset_fault(code: str, message: str) -> SpaceSetupFault {
+    SpaceSetupFault { code: space_dockset_str(code), message: space_dockset_str(message), details: space_dockset_obj([("output", space_dockset_str(""))]) }
+}
+
+priv fn space_dockset_field(value: std.json.Value, key: str) -> std.json.Value {
+    value.get(key) ?? .Null
+}
+
+priv fn space_dockset_truthy(value: std.json.Value) -> bool {
+    if value.is_null() { return false }
+    if value.is_bool() { return value.as_bool() ?? false }
+    if value.is_str() { return !(value.as_str() ?? "").is_empty() }
+    if value.is_number() { return (value.as_f64() ?? 0.0) != 0.0 }
+    true
+}
+
+priv fn space_dockset_js_text(value: std.json.Value) -> str {
+    if value.is_str() { return (value.as_str() ?? "").clone() }
+    if value.is_null() { return "null" }
+    if value.is_bool() { return if (value.as_bool() ?? false) { "true" } else { "false" } }
+    if value.is_number() { return value.encode() }
+    if value.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..value.len() {
+            let item = value.at(i) ?? .Null
+            if !item.is_null() { parts.push(space_dockset_js_text(item)) }
+        }
+        return std.text.join(parts, ",")
+    }
+    "[object Object]"
+}
+
+priv fn space_dockset_env(base: std.json.Value) -> std.json.Value {
+    let pairs: Vec<(str, std.json.Value)> = []
+    if base.is_object() {
+        for key in space_keys(base) {
+            if key == "NONINTERACTIVE" || key == "HOMEBREW_NO_ENV_HINTS" { continue }
+            pairs.push((key.clone(), base.get(key) ?? .Null))
+        }
+    }
+    pairs.push(("NONINTERACTIVE".clone(), space_dockset_str("1")))
+    pairs.push(("HOMEBREW_NO_ENV_HINTS".clone(), space_dockset_str("1")))
+    space_dockset_obj(pairs)
+}
+
+priv fn space_dockset_basename(program: str) -> str {
+    let at: u64 = 0
+    for i in 0..program.len() {
+        if std.text.byte(program, i) == 47 { at = i + 1 }
+    }
+    program[at..program.len()].clone()
+}
+
+priv fn space_dockset_tail(text: str, limit: u64) -> str {
+    let kept = if text.len() > limit {
+        let start = text.floor_char_boundary(text.len() - limit)
+        text[start..text.len()].clone()
+    } else { text.clone() }
+    plain_trim(kept)
+}
+
+priv fn space_dockset_require_program(name: str, find_program: (str) -> Option<str>) -> Result<str, SpaceSetupFault> {
+    match find_program(name) {
+        .Some(path) => .Ok(path),
+        .None => .Err(SpaceSetupFault {
+            code: space_dockset_str("docker_setup_failed"),
+            message: space_dockset_str("$name was not found"),
+            details: space_dockset_obj([("output", space_dockset_str(""))]),
+        }),
+    }
+}
+
+priv fn space_dockset_run_step(
+    run: (str, Vec<str>, u64, std.json.Value) -> Result<SpaceResult, SpaceSetupFault>,
+    env: std.json.Value,
+    program: str,
+    args: Vec<str>,
+    timeout_ms: u64,
+) -> Result<SpaceResult, SpaceSetupFault> {
+    let result = match run(program, args, timeout_ms, env) {
+        .Ok(value) => value,
+        .Err(fault) => return .Err(fault),
+    }
+    if result.code != 0 {
+        let message = "${space_dockset_basename(program)} ${std.text.join(args, " ")} exited with code ${result.code}"
+        let output = space_dockset_tail("${result.out}\n${result.err}", SPACE_SETUP_TAIL_CHARS)
+        return .Err(SpaceSetupFault {
+            code: space_dockset_str("docker_setup_failed"),
+            message: space_dockset_str(message),
+            details: space_dockset_obj([("output", space_dockset_str(output))]),
+        })
+    }
+    .Ok(result)
+}
+
+priv fn space_dockset_is_colima_machine(text: str) -> bool {
+    if text == "colima" { return true }
+    if !text.starts_with("colima-") { return false }
+    let rest = text[7..text.len()]
+    if rest.is_empty() { return false }
+    for c in rest.chars() {
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn space_dockset_start_colima(
+    options: SpaceSetupOptions,
+    find_program: (str) -> Option<str>,
+    run: (str, Vec<str>, u64, std.json.Value) -> Result<SpaceResult, SpaceSetupFault>,
+    env: std.json.Value,
+) -> Result<(), SpaceSetupFault> {
+    let colima = match space_dockset_require_program("colima", find_program) {
+        .Ok(value) => value,
+        .Err(fault) => return .Err(fault),
+    }
+    let list_args: Vec<str> = ["list".clone(), "--json".clone()]
+    let listed = match space_dockset_run_step(run, env, colima, list_args, SPACE_SETUP_READ_MS) {
+        .Ok(value) => value,
+        .Err(fault) => return .Err(fault),
+    }
+    let profiles: Vec<str> = []
+    for raw in listed.out.split("\n") {
+        let line = plain_trim(raw)
+        if line.is_empty() { continue }
+        let parsed: Result<std.json.Value, std.json.Bad> = try std.json.Value.parse(line)
+        let doc = match parsed {
+            .Ok(value) => value,
+            .Err(_) => continue,
+        }
+        if doc.is_object() {
+            let value = doc.get("name") ?? .Null
+            if value.is_str() {
+                let name = value.as_str() ?? ""
+                if !name.is_empty() { profiles.push(name) }
+            }
+        }
+    }
+    let profile = if profiles.contains("default") { "default".clone() }
+        else if profiles.len() > 0 { profiles[0].clone() } else { "".clone() }
+    let start_args: Vec<str> = if profile.is_empty() {
+        ["start".clone(), "--memory".clone(), SPACE_SETUP_COLIMA_MEMORY.clone()]
+    } else { ["start".clone(), profile] }
+    match space_dockset_run_step(run, env, colima, start_args, SPACE_SETUP_START_MS) {
+        .Ok(_) => .Ok(()),
+        .Err(fault) => .Err(fault),
+    }
+}
+
+priv fn space_dockset_start_desktop(
+    run: (str, Vec<str>, u64, std.json.Value) -> Result<SpaceResult, SpaceSetupFault>,
+    check: () -> std.json.Value,
+    wait: (u64) -> (),
+    env: std.json.Value,
+) -> Result<(), SpaceSetupFault> {
+    let open_args: Vec<str> = ["-a".clone(), "Docker".clone()]
+    match space_dockset_run_step(run, env, "/usr/bin/open", open_args, SPACE_SETUP_READ_MS) {
+        .Ok(_) => (),
+        .Err(fault) => return .Err(fault),
+    }
+    let waited: u64 = 0
+    while waited < SPACE_SETUP_DESKTOP_END_MS {
+        wait(SPACE_SETUP_DESKTOP_POLL_MS)
+        let checked = check()
+        if space_dockset_truthy(space_dockset_field(checked, "available")) { return .Ok(()) }
+        waited += SPACE_SETUP_DESKTOP_POLL_MS
+    }
+    .Err(SpaceSetupFault {
+        code: space_dockset_str("docker_setup_timeout"),
+        message: space_dockset_str("Docker Desktop did not start within three minutes"),
+        details: space_dockset_obj([("output", space_dockset_str(""))]),
+    })
+}
+
+priv fn space_dockset_run_action(
+    options: SpaceSetupOptions,
+    action: str,
+    find_program: (str) -> Option<str>,
+    check: () -> std.json.Value,
+    run: (str, Vec<str>, u64, std.json.Value) -> Result<SpaceResult, SpaceSetupFault>,
+    wait: (u64) -> (),
+    env: std.json.Value,
+) -> Result<(), SpaceSetupFault> {
+    if action == "install_all" {
+        let brew = match space_dockset_require_program("brew", find_program) {
+            .Ok(value) => value,
+            .Err(fault) => return .Err(fault),
+        }
+        let args: Vec<str> = ["install".clone(), "colima".clone(), "docker".clone()]
+        match space_dockset_run_step(run, env, brew, args, SPACE_SETUP_INSTALL_MS) {
+            .Ok(_) => (),
+            .Err(fault) => return .Err(fault),
+        }
+        return space_dockset_start_colima(options, find_program, run, env)
+    }
+    if action == "install_cli" {
+        let brew = match space_dockset_require_program("brew", find_program) {
+            .Ok(value) => value,
+            .Err(fault) => return .Err(fault),
+        }
+        let args: Vec<str> = ["install".clone(), "docker".clone()]
+        match space_dockset_run_step(run, env, brew, args, SPACE_SETUP_INSTALL_MS) {
+            .Ok(_) => (),
+            .Err(fault) => return .Err(fault),
+        }
+        let checked = check()
+        if !space_dockset_truthy(space_dockset_field(checked, "available")) {
+            return space_dockset_start_colima(options, find_program, run, env)
+        }
+        return .Ok(())
+    }
+    if action == "start_colima" {
+        return space_dockset_start_colima(options, find_program, run, env)
+    }
+    space_dockset_start_desktop(run, check, wait, env)
+}
+
+priv fn space_dockset_read_memory(
+    options: SpaceSetupOptions,
+    run: (str, Vec<str>, u64, std.json.Value) -> Result<SpaceResult, SpaceSetupFault>,
+    env: std.json.Value,
+) -> std.json.Value {
+    let args: Vec<str> = ["info".clone(), "--format".clone(), "[{{json .MemTotal}},{{json .Name}},{{json .OperatingSystem}}]".clone()]
+    let result = match run(options.docker_path, args, SPACE_SETUP_READ_MS, env) {
+        .Ok(value) => value,
+        .Err(_) => return std.json.Value.Null,
+    }
+    if result.code != 0 { return std.json.Value.Null }
+    let parsed: Result<std.json.Value, std.json.Bad> = try std.json.Value.parse(result.out)
+    let doc = match parsed {
+        .Ok(value) => value,
+        .Err(_) => return std.json.Value.Null,
+    }
+    if !doc.is_array() || doc.len() == 0 { return std.json.Value.Null }
+    let bytes = doc.at(0) ?? .Null
+    if !bytes.is_number() { return std.json.Value.Null }
+    let size = bytes.as_f64() ?? 0.0
+    if size <= 0.0 { return std.json.Value.Null }
+    let name = doc.at(1) ?? .Null
+    let system = doc.at(2) ?? .Null
+    let engine = if space_dockset_is_colima_machine(space_dockset_js_text(name)) { "colima" }
+        else if system.is_str() && (system.as_str() ?? "") == "Docker Desktop" { "docker_desktop" }
+        else { "other" }
+    space_dockset_obj([
+        ("bytes", bytes),
+        ("engine", space_dockset_str(engine)),
+        ("low", .Bool { value: size < SPACE_SETUP_ENOUGH_BYTES }),
+    ])
+}
+
+priv fn space_dockset_remedy(
+    checked: std.json.Value,
+    options: SpaceSetupOptions,
+    find_program: (str) -> Option<str>,
+    path_exists: (str) -> bool,
+) -> std.json.Value {
+    if space_dockset_truthy(space_dockset_field(checked, "available")) { return std.json.Value.Null }
+    let has_colima = find_program("colima") is .Some(_)
+    let code = space_dockset_field(checked, "code")
+    let code_text = if code.is_str() { (code.as_str() ?? "").clone() } else { "".clone() }
+    if code_text == "docker_permission_denied" { return space_dockset_str("permission") }
+    if code_text == "docker_cli_missing" {
+        if options.platform == "darwin" {
+            if find_program("brew") is .None { return space_dockset_str("get_brew") }
+            return space_dockset_str(if has_colima { "install_cli" } else { "install_all" })
+        }
+        if options.platform == "linux" { return space_dockset_str("linux_install") }
+        if options.platform == "win32" { return space_dockset_str("windows_install") }
+        return std.json.Value.Null
+    }
+    if code_text == "docker_daemon_unreachable" {
+        if has_colima && options.platform != "win32" { return space_dockset_str("start_colima") }
+        if options.platform == "darwin" {
+            let home_app = if options.home.ends_with("/") { "${options.home}Applications/Docker.app" } else { "${options.home}/Applications/Docker.app" }
+            if path_exists("/Applications/Docker.app") || path_exists(home_app) { return space_dockset_str("start_desktop") }
+        }
+        if options.platform == "linux" { return space_dockset_str("linux_start") }
+        if options.platform == "win32" { return space_dockset_str("windows_start") }
+    }
+    std.json.Value.Null
+}
+
+priv fn space_dockset_job_json(job: Option<SpaceSetupJob>) -> std.json.Value {
+    match job {
+        .None => std.json.Value.Null,
+        .Some(value) => space_dockset_obj([
+            ("action", space_dockset_str(value.action.clone())),
+            ("running", .Bool { value: value.running }),
+            ("failure", value.failure.clone()),
+        ]),
+    }
+}
+
+priv fn space_dockset_describe(
+    options: SpaceSetupOptions,
+    checked: std.json.Value,
+    job: Option<SpaceSetupJob>,
+    find_program: (str) -> Option<str>,
+    path_exists: (str) -> bool,
+    run: (str, Vec<str>, u64, std.json.Value) -> Result<SpaceResult, SpaceSetupFault>,
+) -> std.json.Value {
+    let remedy = space_dockset_remedy(checked, options, find_program, path_exists)
+    let job_value = space_dockset_job_json(job)
+    let memory = if space_dockset_truthy(space_dockset_field(checked, "available")) {
+        let env = space_dockset_env(options.environment)
+        space_dockset_read_memory(options, run, env)
+    } else { std.json.Value.Null }
+    space_dockset_obj([("remedy", remedy), ("job", job_value), ("memory", memory)])
+}
+
+priv fn space_dockset_failure_value(fault: SpaceSetupFault) -> std.json.Value {
+    let code = if fault.code.is_null() { space_dockset_str("docker_setup_failed") } else { fault.code.clone() }
+    let output = if fault.details.is_object() {
+        let value = fault.details.get("output") ?? .Null
+        if value.is_null() { space_dockset_str("") } else { value.clone() }
+    } else { space_dockset_str("") }
+    space_dockset_obj([("code", code), ("message", fault.message.clone()), ("output", output)])
+}
+
+priv fn space_dockset_action_valid(action: str) -> bool {
+    action == "install_all" || action == "install_cli" || action == "start_colima" || action == "start_desktop"
+}
+
+// Runs one action to its end and returns its job after each change: the running job first,
+// then null on success or the failed job. Refusals fail before any change.
+priv fn space_dockset_start(
+    options: SpaceSetupOptions,
+    action: str,
+    current: Option<SpaceSetupJob>,
+    find_program: (str) -> Option<str>,
+    path_exists: (str) -> bool,
+    check: () -> std.json.Value,
+    run: (str, Vec<str>, u64, std.json.Value) -> Result<SpaceResult, SpaceSetupFault>,
+    wait: (u64) -> (),
+) -> Vec<Option<SpaceSetupJob>> fails { SpaceFault } {
+    match current {
+        .Some(job) if job.running => fail space_fault("docker_setup_running", "Docker is already being set up."),
+        _ => (),
+    }
+    if !space_dockset_action_valid(action) {
+        fail space_fault("invalid_request_body", "Unknown action '$action'.")
+    }
+    let offered = space_dockset_remedy(check(), options, find_program, path_exists)
+    let matches = offered.is_str() && (offered.as_str() ?? "") == action
+    if !matches { fail space_fault("docker_setup_not_offered", "Docker is in another state now. Check again.") }
+    let running_job = SpaceSetupJob { action: action.clone(), running: true, failure: std.json.Value.Null }
+    let env = space_dockset_env(options.environment)
+    let outcome = space_dockset_run_action(options, action, find_program, check, run, wait, env)
+    let final_state: Option<SpaceSetupJob> = match outcome {
+        .Ok(_) => .None,
+        .Err(fault) => .Some(SpaceSetupJob {
+            action: action.clone(),
+            running: false,
+            failure: space_dockset_failure_value(fault),
+        }),
+    }
+    let states: Vec<Option<SpaceSetupJob>> = [.Some(running_job), final_state]
+    states
+}

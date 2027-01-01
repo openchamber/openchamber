@@ -41,11 +41,8 @@ priv struct Access {
     related_work: bool = false,
     // Only recaps and suggestions. It opens no route, see assist_pin.
     assist_root: Profile = Profile {},
-    local_spaces: bool = false,
-    place_enabled: bool = false,
     // Files the host writes for the server inside a space.
     inside: SpaceInside = SpaceInside {},
-    place_writes: bool = false,
     native_voice: bool = false,
     api_only: bool = false,
     desktop_voice: bool = false,
@@ -457,7 +454,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if req.route_id == 2210 { return .Proceed }
     if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
     if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
-    if node_dispatched(req) { return node_admission(req,fields,config,session) }
+    if node_dispatched(req) || session.space { return node_admission(req,fields,config,session) }
     if old_signin(req, config) &&
         (forward_route(req.route_id) || req.route_id == 1708 || !request_folder(req).starts_with("/nodes/")) {
         return forward_admission(req, fields, config, session)
@@ -806,7 +803,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         }
         return .Proceed
     }
-    if space_route(req.route_id) { return space_admit(req,fields,config,valid) }
     if (req.route_id >= 740 && req.route_id <= 763) || hub_route(req.route_id) {
         if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
             return .Reply(problem(404, "Not found"))

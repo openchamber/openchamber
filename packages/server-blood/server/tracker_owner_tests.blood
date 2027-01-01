@@ -2,7 +2,7 @@ namespace server
 
 test "Linear follows admitted worktree and global events without leaking hidden, closed or isolated sessions" {
     provide { ocrepo.Native, tls.Unaudited, http.SseHub.Memory(http.SseHubConfig {}), std.sys.Host, std.os.Libc } {
-        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true, local_spaces: true }
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true }
         let state = pages_new("/a")
         state.places.roots = ["/a","/b"]
         for id in ["ses_b","ses_hidden","ses_tagged","ses_wrong"] {

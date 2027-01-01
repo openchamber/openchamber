@@ -55,7 +55,7 @@ priv fn forward_worker_case(mode: str, config: Access,
     search: std.sync.Shared<std.sync.Mutex<SearchOwner>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
     links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>) -> bool
-    needs { std.test.Asserts, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO,
+    needs { std.sys.Stdio, std.test.Asserts, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO, PreviewIO,
         octhemes.Transport, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names, ModelCollation,
         std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, ocgitdiff.Native, ocgitlog.Native,
         ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO, BranchRead,
@@ -80,8 +80,10 @@ priv fn forward_worker_case(mode: str, config: Access,
         routes.push(http.StubRoute.text(.Get, .Exact { path: "/api/integration/mcp_demo" }, 404, "missing"))
     }
     let stub = http.ClientStubConfig { routes }
+    let spaces = SpaceHub { data: "", tools: SpaceTools { web: "0", opencode: "0" }, shared: std.sync.Shared.new_mutex(SpaceShared {}) }
+    defer { let SpaceHub { shared, .. } = move spaces; shared.release_mutex() }
     provide { tls.Unaudited, ForwardNoWatch, http.SseHub.Memory(http.SseHubConfig {}), http.Client.Stub(move stub),
-        ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, "/tmp", todos, queue,
+        ReadWorker(spaces, walks, pending, reviews, review_wake, drafts, checks, refreshes, lists, account_turn, config, "/tmp", todos, queue,
             skills, search, theme_change, links, output, pages, reports, "", std.sys.EnvMap.empty()) } {
         if mode == "route27" {
             let auto = forward_worker_req("POST", "/api/session/ses_auto/model", "ses_auto", 27,
@@ -137,7 +139,7 @@ priv fn forward_worker_case(mode: str, config: Access,
 }
 
 priv fn forward_worker_state_case(mode: str, config: Access) -> bool
-    needs { std.test.Asserts, std.sys.Env, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO,
+    needs { std.sys.Stdio, std.test.Asserts, std.sys.Env, AccountGate, DesktopChannel, ocorchestrator.Native, ocsquad.Files, SpaceIO,
         PreviewIO, octhemes.Transport, ocdiagnostics.Native, LaunchImage, ProjectFiles, FileClone, ocskills.Names,
         ModelCollation, std.sys.Process, LoginIO, SyncIO, Sherpa, KokoroPcm, VoiceProcs, AutomationVM, ocgitdiff.Native,
         ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, std.tasks.Tasks, PushDisk, PushWire, MoveWriters, ImageData, TunnelIO,

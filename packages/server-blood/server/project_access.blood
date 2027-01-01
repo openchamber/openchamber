@@ -736,7 +736,6 @@ priv fn chat_home(places: ChatPlaces, config: Access, roots: Vec<str>, id: str, 
         return .Unknown
     }
     if !named.is_empty() && place.directory == named { return .In(named.clone()) }
-    if (config.local_spaces || config.place_enabled) && place.directory.starts_with("/spaces/") { return .In(config.root.clone()) }
     if place.canonical_chat && managed_chat_name(config, place.directory) { return .In(place.directory.clone()) }
     let home = project_nearest(roots, place.directory)
     if home.is_empty() && !place.primary.is_empty() { home = project_nearest(roots, place.primary) }

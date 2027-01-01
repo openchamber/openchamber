@@ -1,0 +1,9 @@
+namespace server
+
+test "a hub is one state everybody shares" {
+    let hub = SpaceHub { data: "/tmp/none", tools: SpaceTools { web: "1", opencode: "2" }, shared: std.sync.Shared.new_mutex(SpaceShared {}) }
+    defer { let SpaceHub { shared, .. } = move hub; shared.release_mutex() }
+    assert !space_on(hub)
+    space_later(hub, SpaceTask { kind: "mode" })
+    assert hub.shared.with_mutex({ mut s => s.jobs.len() }) == 1
+}

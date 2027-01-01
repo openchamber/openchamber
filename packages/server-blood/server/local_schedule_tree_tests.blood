@@ -44,7 +44,6 @@ git commit -qm next"#]
         provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
             managed.schedule_origin = schedule_origin(managed)
             let place = managed.clone()
-            place.place_enabled = true
             assert schedule_origin(place).is_none()
         }
         assert !managed.git_writes && managed.git_origin.is_none()

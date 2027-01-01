@@ -1,0 +1,590 @@
+namespace server
+
+// Tests of space_disk.blood, mirroring spaces/places/docker-disk.test.js.
+// The program of SpaceDocker is a shell script in a temporary folder, never real docker.
+
+priv const SPACE_DISK_TEST_OWNER: str = "install-a"
+priv const SPACE_DISK_TEST_TOOLS: str = "openchamber-tools-install-a-aaaaaaaaaaaaaaaa"
+priv const SPACE_DISK_TEST_OLD: str = "openchamber-tools-install-a-bbbbbbbbbbbbbbbb"
+priv const SPACE_DISK_TEST_OLDER: str = "openchamber-tools-install-a-cccccccccccccccc"
+priv const SPACE_DISK_TEST_FILL: str = "openchamber-tools-install-a-bbbbbbbbbbbbbbbb-fill"
+priv const SPACE_DISK_TEST_SPACE: str = "a1b2c3d4e5f6"
+priv const SPACE_DISK_TEST_WORK: str = "openchamber-space-a1b2c3d4e5f6-volume-work"
+priv const SPACE_DISK_TEST_HOME: str = "openchamber-space-a1b2c3d4e5f6-volume-home"
+priv const SPACE_DISK_TEST_IMAGE: str = "node@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0"
+priv const SPACE_DISK_TEST_RETIRED: str = "node@sha256:dd5847a04b0deee391fa145f1f4c6d214196668b6bcc7988ebed67249f226844"
+
+priv fn space_disk_test_fake_script() -> str {
+    r#"#!/bin/sh
+D=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+{
+  first=1
+  for a in "$@"; do
+    if [ "$first" -eq 1 ]; then printf '%s' "$a"; first=0; else printf '|%s' "$a"; fi
+  done
+  printf '\n'
+} >> "$D/$(basename -- "$0").log"
+
+emit_answer() {
+  code=0
+  if [ -f "$D/$1.code" ]; then code=$(cat "$D/$1.code"); fi
+  if [ -f "$D/$1.out" ]; then cat "$D/$1.out"; fi
+  if [ -f "$D/$1.err" ]; then cat "$D/$1.err" >&2; fi
+  exit "$code"
+}
+
+first="$1"
+second="$2"
+if [ "$first" = "system" ] && [ "$second" = "df" ]; then emit_answer df; fi
+if [ "$first" = "info" ]; then emit_answer info; fi
+if [ "$first" = "image" ] && [ "$second" = "inspect" ]; then
+  name="$3"
+  case "$name" in
+    *dd5847a04b0deee391fa145f1f4c6d214196668b6bcc7988ebed67249f226844*)
+      if [ -f "$D/retired-present" ]; then cat "$D/image-retired.json"; exit 0; fi
+      printf 'Error response from daemon: No such image: %s\n' "$name" >&2; exit 1 ;;
+    *)
+      if [ -f "$D/image-main-present" ]; then cat "$D/image-main.json"; exit 0; fi
+      printf 'Error response from daemon: No such image: %s\n' "$name" >&2; exit 1 ;;
+  esac
+fi
+if [ "$first" = "image" ] && [ "$second" = "rm" ]; then
+  name="$3"
+  if [ -f "$D/image-rm-fail.err" ]; then
+    cat "$D/image-rm-fail.err" >&2
+    if [ -f "$D/image-rm-fail.code" ]; then exit "$(cat "$D/image-rm-fail.code")"; fi
+    exit 1
+  fi
+  case "$name" in
+    *dd5847a04b0deee391fa145f1f4c6d214196668b6bcc7988ebed67249f226844*) rm -f "$D/retired-present" ;;
+    *) rm -f "$D/image-main-present" ;;
+  esac
+  printf 'Deleted: %s\n' "$name"
+  exit 0
+fi
+if [ "$first" = "volume" ] && [ "$second" = "ls" ]; then
+  joined="$*"
+  case "$joined" in
+    *openchamber.space.role=tools*)
+      if [ -f "$D/volumes-tools.names" ]; then cat "$D/volumes-tools.names"; fi
+      exit 0 ;;
+    *)
+      if [ -f "$D/volumes-all.names" ]; then cat "$D/volumes-all.names"; fi
+      exit 0 ;;
+  esac
+fi
+if [ "$first" = "volume" ] && [ "$second" = "inspect" ]; then
+  if [ -f "$D/volumes.inspect" ]; then cat "$D/volumes.inspect"; fi
+  exit 0
+fi
+if [ "$first" = "volume" ] && [ "$second" = "rm" ]; then
+  name="$3"
+  if [ -f "$D/in-use-volume" ] && [ "$(cat "$D/in-use-volume")" = "$name" ]; then
+    printf 'Error response from daemon: remove %s: volume is in use - [holder]\n' "$name" >&2
+    exit 1
+  fi
+  printf '%s\n' "$name"
+  exit 0
+fi
+if [ "$first" = "ps" ]; then
+  joined="$*"
+  case "$joined" in
+    *ancestor=*)
+      if [ -f "$D/ancestor-cleared" ]; then exit 0; fi
+      if [ -f "$D/ps-ancestor.out" ]; then cat "$D/ps-ancestor.out"; fi
+      exit 0 ;;
+    *role=tools-fill*)
+      if [ -f "$D/ps-fill.out" ]; then cat "$D/ps-fill.out"; fi
+      exit 0 ;;
+    *role=tools-check*)
+      if [ -f "$D/ps-check.out" ]; then cat "$D/ps-check.out"; fi
+      exit 0 ;;
+    *) exit 0 ;;
+  esac
+fi
+if [ "$first" = "inspect" ] && [ "$second" = "--type" ]; then
+  if [ -f "$D/containers.inspect" ]; then cat "$D/containers.inspect"; fi
+  exit 0
+fi
+if [ "$first" = "rm" ]; then
+  name="$2"
+  if [ -f "$D/in-use-container" ] && [ "$(cat "$D/in-use-container")" = "$name" ]; then
+    printf 'Error response from daemon: cannot remove container "/%s": container is running: stop the container before removing or force remove\n' "$name" >&2
+    exit 1
+  fi
+  if [ -f "$D/container-rm-fail.err" ]; then
+    cat "$D/container-rm-fail.err" >&2
+    exit 1
+  fi
+  if [ -f "$D/ancestor-cleared-by" ] && [ "$(cat "$D/ancestor-cleared-by")" = "$name" ]; then
+    touch "$D/ancestor-cleared"
+  fi
+  printf '%s\n' "$name"
+  exit 0
+fi
+printf 'fake docker: no answer for %s\n' "$*" >&2
+exit 1
+"#
+}
+
+priv fn space_disk_test_colima_script() -> str {
+    r#"#!/bin/sh
+D=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+{
+  first=1
+  for a in "$@"; do
+    if [ "$first" -eq 1 ]; then printf '%s' "$a"; first=0; else printf '|%s' "$a"; fi
+  done
+  printf '\n'
+} >> "$D/colima.log"
+if [ -f "$D/colima.err" ]; then cat "$D/colima.err" >&2; fi
+if [ -f "$D/colima.code" ]; then exit "$(cat "$D/colima.code")"; fi
+exit 0
+"#
+}
+
+priv fn space_disk_test_exec(dir: str, name: str, text: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${dir}/${name}"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.Truncate, 493)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+}
+
+priv fn space_disk_test_write(dir: str, name: str, text: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("${dir}/${name}", text)?
+}
+
+priv fn space_disk_test_setup(dir: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    space_disk_test_exec(dir, "docker", space_disk_test_fake_script())?
+    space_disk_test_exec(dir, "colima", space_disk_test_colima_script())?
+}
+
+priv fn space_disk_test_docker(dir: str) -> SpaceDocker {
+    SpaceDocker { program: "${dir}/docker", owner: SPACE_DISK_TEST_OWNER.clone() }
+}
+
+priv fn space_disk_test_docker_colima(dir: str) -> SpaceDocker {
+    SpaceDocker { program: "${dir}/docker", owner: SPACE_DISK_TEST_OWNER.clone(), colima: "${dir}/colima" }
+}
+
+priv fn space_disk_test_field(value: std.json.Value, key: str) -> std.json.Value {
+    if !value.is_object() { return .Null }
+    value.get(key) ?? .Null
+}
+
+priv fn space_disk_test_log(dir: str, name: str = "docker") -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text("${dir}/${name}.log") catch { _ => "" }
+}
+
+priv fn space_disk_test_remove(dir: str, name: str) -> () needs { std.sys.Fs } {
+    std.sys.Fs.remove("${dir}/${name}") catch { _ => () }
+}
+
+priv fn space_disk_test_labels_tools(key: str) -> str {
+    "{\"openchamber.space\":\"true\",\"openchamber.space.role\":\"tools\",\"openchamber.space.owner\":\"install-a\",\"openchamber.space.tools.key\":\"$key\",\"openchamber.space.tools.description\":\"web\",\"openchamber.space.created\":\"2026-09-30T08:00:00.000Z\"}"
+}
+
+priv fn space_disk_test_volume_entry(key: str, name: str) -> str {
+    "{\"Name\":\"$name\",\"Labels\":${space_disk_test_labels_tools(key)}}"
+}
+
+priv fn space_disk_test_space_labels(role: str) -> str {
+    "{\"openchamber.space\":\"true\",\"openchamber.space.id\":\"${SPACE_DISK_TEST_SPACE}\",\"openchamber.space.role\":\"$role\",\"openchamber.space.owner\":\"install-a\",\"openchamber.space.project\":\"0123456789abcdef\",\"openchamber.space.name\":\"Fix it\",\"openchamber.space.created\":\"2026-09-30T08:00:00.000Z\"}"
+}
+
+priv fn space_disk_test_fill_entry() -> str {
+    "{\"Id\":\"aaa\",\"Name\":\"/${SPACE_DISK_TEST_FILL}\",\"Config\":{\"Labels\":{\"openchamber.space\":\"true\",\"openchamber.space.role\":\"tools-fill\",\"openchamber.space.owner\":\"install-a\",\"openchamber.space.tools.key\":\"bbbbbbbbbbbbbbbb\",\"openchamber.space.tools.description\":\"web\",\"openchamber.space.created\":\"2026-09-30T08:00:00.000Z\"}}}"
+}
+
+test "parseDockerSize reads decimal units and counts anything else as nothing" {
+    provide { std.sys.Host } {
+    assert space_disk_size("438MB") == 438000000
+    assert space_disk_size("1.632GB") == 1632000000
+    assert space_disk_size("4.1kB") == 4100
+    assert space_disk_size("0B") == 0
+    assert space_disk_size("N/A") == 0
+    assert space_disk_size("") == 0
+    }
+}
+
+test "disk counts this owner's image, tools and space volumes, and frees only what nothing uses" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    let df = r#"{"Volumes":[
+      {"Name":"openchamber-tools-install-a-aaaaaaaaaaaaaaaa","Size":"438MB","Links":"0"},
+      {"Name":"openchamber-tools-install-a-bbbbbbbbbbbbbbbb","Size":"440MB","Links":"0"},
+      {"Name":"openchamber-tools-install-a-cccccccccccccccc","Size":"441MB","Links":"1"},
+      {"Name":"openchamber-space-a1b2c3d4e5f6-volume-work","Size":"1.2GB","Links":"1"},
+      {"Name":"openchamber-space-a1b2c3d4e5f6-volume-home","Size":"300MB","Links":"1"},
+      {"Name":"their-data","Size":"5GB","Links":"0"}
+    ],"Images":[{"ID":"sha256:0123","Size":"1.632GB","UniqueSize":"1.632GB"}]}"#
+    space_disk_test_write(dir, "df.out", df)?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n${SPACE_DISK_TEST_OLD}\n${SPACE_DISK_TEST_OLDER}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n${SPACE_DISK_TEST_OLD}\n${SPACE_DISK_TEST_OLDER}\n${SPACE_DISK_TEST_WORK}\n${SPACE_DISK_TEST_HOME}\n")?
+    let toolbox = "{\"openchamber.space\":\"true\",\"openchamber.space.role\":\"tools\",\"openchamber.space.owner\":\"install-b\",\"openchamber.space.tools.key\":\"bbbbbbbbbbbbbbbb\",\"openchamber.space.tools.description\":\"web\",\"openchamber.space.created\":\"2026-09-30T08:00:00.000Z\"}"
+    let inspect = "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)},${space_disk_test_volume_entry("bbbbbbbbbbbbbbbb", SPACE_DISK_TEST_OLD)},${space_disk_test_volume_entry("cccccccccccccccc", SPACE_DISK_TEST_OLDER)},{\"Name\":\"${SPACE_DISK_TEST_WORK}\",\"Labels\":${space_disk_test_space_labels("volume")}},{\"Name\":\"${SPACE_DISK_TEST_HOME}\",\"Labels\":${space_disk_test_space_labels("volume")}},{\"Name\":\"openchamber-tools-install-b-bbbbbbbbbbbbbbbb\",\"Labels\":$toolbox},{\"Name\":\"their-data\",\"Labels\":{}}]"
+    space_disk_test_write(dir, "volumes.inspect", inspect)?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "image-main-present", "1")?
+    space_disk_test_write(dir, "image-main.json", "[{\"Id\":\"sha256:0123\",\"Size\":408000000,\"RepoTags\":[\"${SPACE_DISK_TEST_IMAGE}\"]}]")?
+    space_disk_test_write(dir, "ps-ancestor.out", "openchamber-space-a1b2c3d4e5f6-space\n")?
+    let result = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert result.encode() == "{\"imageBytes\":1632000000,\"imagePulling\":false,\"imageFailure\":null,\"toolsBytes\":1319000000,\"spacesBytes\":1500000000,\"bytesBySpace\":{\"${SPACE_DISK_TEST_SPACE}\":1500000000},\"freeBytes\":440000000,\"freesImage\":false}"
+    let log = space_disk_test_log(dir)
+    assert log.contains("system|df|--verbose|--format|{{json .}}")
+    assert log.contains("volume|ls|--filter|label=openchamber.space=true|--filter|label=openchamber.space.owner=install-a|--filter|label=openchamber.space.role=tools|--format|{{.Name}}")
+    assert log.contains("image|inspect|${SPACE_DISK_TEST_IMAGE}")
+    assert log.contains("image|inspect|${SPACE_DISK_TEST_RETIRED}")
+    }
+}
+
+test "frees the image when no container was made from it and says nothing when it is not there" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"438MB\",\"Links\":\"0\"}],\"Images\":[{\"ID\":\"sha256:0123\",\"Size\":\"1.632GB\",\"UniqueSize\":\"1.632GB\"}]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "image-main-present", "1")?
+    space_disk_test_write(dir, "image-main.json", "[{\"Id\":\"sha256:0123\",\"Size\":408000000,\"RepoTags\":[\"${SPACE_DISK_TEST_IMAGE}\"]}]")?
+    space_disk_test_write(dir, "ps-ancestor.out", "")?
+    let first = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert space_disk_test_field(first, "imageBytes") == std.json.Value.from_u64(1632000000)
+    assert space_disk_test_field(first, "freeBytes") == std.json.Value.from_u64(1632000000)
+    assert (first.get("freesImage") ?? std.json.Value.Null) == .Bool { value: true }
+    space_disk_test_remove(dir, "image-main-present")
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"438MB\",\"Links\":\"0\"}],\"Images\":[]}")?
+    let second = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert (second.get("imageBytes") ?? std.json.Value.Null) == std.json.Value.Null
+    assert (second.get("freeBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(0)
+    assert (second.get("freesImage") ?? std.json.Value.Null) == .Bool { value: false }
+    }
+}
+
+test "reports pulling and the last failed download while the image is absent" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"438MB\",\"Links\":\"0\"}],\"Images\":[]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    let failure = std.json.Value.parse("{\"code\":\"image_pull_failed\",\"message\":\"no route to host\"}") ?? std.json.Value.Null
+    let pulling = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, true, .Null)?
+    assert (pulling.get("imagePulling") ?? std.json.Value.Null) == .Bool { value: true }
+    assert (pulling.get("imageFailure") ?? std.json.Value.Null) == std.json.Value.Null
+    let failed = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, failure.clone())?
+    assert (failed.get("imagePulling") ?? std.json.Value.Null) == .Bool { value: false }
+    assert (failed.get("imageFailure") ?? std.json.Value.Null) == failure
+    let cleared = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert (cleared.get("imageFailure") ?? std.json.Value.Null) == std.json.Value.Null
+    }
+}
+
+test "a failed read rejects rather than answering an empty disk" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.code", "1")?
+    space_disk_test_write(dir, "df.err", "Error response from daemon: boom\n")?
+    let result: Result<std.json.Value, SpaceFault> = try space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)
+    match result {
+        .Ok(_) => assert false,
+        .Err(fault) => {
+            assert fault.code == "docker_command_failed"
+            assert fault.message.contains("docker system df failed:")
+        },
+    }
+    }
+}
+
+test "clean-up removes unused old tools, stopped one-shots and the unused image without force" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"438MB\",\"Links\":\"0\"},{\"Name\":\"${SPACE_DISK_TEST_OLD}\",\"Size\":\"440MB\",\"Links\":\"0\"}],\"Images\":[{\"ID\":\"sha256:0123\",\"Size\":\"1.632GB\",\"UniqueSize\":\"1.632GB\"}]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n${SPACE_DISK_TEST_OLD}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n${SPACE_DISK_TEST_OLD}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)},${space_disk_test_volume_entry("bbbbbbbbbbbbbbbb", SPACE_DISK_TEST_OLD)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "${SPACE_DISK_TEST_FILL}\n")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "containers.inspect", "[${space_disk_test_fill_entry()}]")?
+    space_disk_test_write(dir, "image-main-present", "1")?
+    space_disk_test_write(dir, "image-main.json", "[{\"Id\":\"sha256:0123\",\"Size\":408000000,\"RepoTags\":[\"${SPACE_DISK_TEST_IMAGE}\"]}]")?
+    space_disk_test_write(dir, "ps-ancestor.out", "")?
+    let result = space_disk_clean(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS)?
+    assert result.encode() == "{\"freedBytes\":2072000000,\"kept\":[],\"machine\":{\"state\":\"skipped\"}}"
+    let log = space_disk_test_log(dir)
+    assert log.contains("rm|${SPACE_DISK_TEST_FILL}\n")
+    assert log.contains("volume|rm|${SPACE_DISK_TEST_OLD}\n")
+    assert log.contains("image|rm|${SPACE_DISK_TEST_IMAGE}\n")
+    assert !log.contains("--force")
+    assert !log.contains("volume|rm|${SPACE_DISK_TEST_TOOLS}")
+    assert !(std.sys.Fs.exists("${dir}/image-main-present")?)
+    }
+}
+
+test "never touches the current tools, another owner's tools, a stranger's volume, or anything in use" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"438MB\",\"Links\":\"0\"},{\"Name\":\"${SPACE_DISK_TEST_OLDER}\",\"Size\":\"441MB\",\"Links\":\"1\"}],\"Images\":[{\"ID\":\"sha256:0123\",\"Size\":\"1.632GB\",\"UniqueSize\":\"1.632GB\"}]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n${SPACE_DISK_TEST_OLDER}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n${SPACE_DISK_TEST_OLDER}\n${SPACE_DISK_TEST_WORK}\n${SPACE_DISK_TEST_HOME}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)},${space_disk_test_volume_entry("cccccccccccccccc", SPACE_DISK_TEST_OLDER)},{\"Name\":\"${SPACE_DISK_TEST_WORK}\",\"Labels\":${space_disk_test_space_labels("volume")}},{\"Name\":\"${SPACE_DISK_TEST_HOME}\",\"Labels\":${space_disk_test_space_labels("volume")}},{\"Name\":\"their-data\",\"Labels\":{}}]")?
+    space_disk_test_write(dir, "ps-fill.out", "${SPACE_DISK_TEST_FILL}\n")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "containers.inspect", "[${space_disk_test_fill_entry()}]")?
+    space_disk_test_write(dir, "in-use-container", SPACE_DISK_TEST_FILL)?
+    space_disk_test_write(dir, "in-use-volume", SPACE_DISK_TEST_OLDER)?
+    space_disk_test_write(dir, "image-main-present", "1")?
+    space_disk_test_write(dir, "image-main.json", "[{\"Id\":\"sha256:0123\",\"Size\":408000000,\"RepoTags\":[\"${SPACE_DISK_TEST_IMAGE}\"]}]")?
+    space_disk_test_write(dir, "image-rm-fail.err", "Error response from daemon: conflict: unable to delete 0123 (must be forced) - image is being used by stopped container deadbeef\n")?
+    space_disk_test_write(dir, "ps-ancestor.out", "openchamber-space-a1b2c3d4e5f6-space\ntheir-app\n")?
+    let result = space_disk_clean(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS)?
+    assert (result.get("freedBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(0)
+    let kept = space_disk_test_field(result, "kept")
+    assert kept.len() == 3
+    let first = kept.at(0) ?? std.json.Value.Null
+    let second = kept.at(1) ?? std.json.Value.Null
+    let third = kept.at(2) ?? std.json.Value.Null
+    assert (space_disk_test_field(first, "kind").as_str() ?? "") == "container"
+    assert (space_disk_test_field(first, "name").as_str() ?? "") == SPACE_DISK_TEST_FILL
+    assert (space_disk_test_field(first, "reason").as_str() ?? "") == "in_use"
+    assert (space_disk_test_field(second, "kind").as_str() ?? "") == "tools"
+    assert (space_disk_test_field(second, "name").as_str() ?? "") == SPACE_DISK_TEST_OLDER
+    assert (space_disk_test_field(second, "reason").as_str() ?? "") == "in_use"
+    assert (space_disk_test_field(third, "kind").as_str() ?? "") == "image"
+    assert (space_disk_test_field(third, "name").as_str() ?? "") == SPACE_DISK_TEST_IMAGE
+    assert (space_disk_test_field(third, "reason").as_str() ?? "") == "in_use"
+    let log = space_disk_test_log(dir)
+    let removals = log.split("\n").filter { line => line.starts_with("rm|") || line.starts_with("volume|rm|") || line.starts_with("image|rm|") }
+    assert removals.len() == 3
+    assert removals[0] == "rm|${SPACE_DISK_TEST_FILL}"
+    assert removals[1] == "volume|rm|${SPACE_DISK_TEST_OLDER}"
+    assert removals[2] == "image|rm|${SPACE_DISK_TEST_IMAGE}"
+    assert !log.contains("--force")
+    assert !log.contains("volume|rm|${SPACE_DISK_TEST_TOOLS}")
+    }
+}
+
+test "keeps the image while a stranger's container was made from it" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"438MB\",\"Links\":\"0\"}],\"Images\":[{\"ID\":\"sha256:0123\",\"Size\":\"1.632GB\",\"UniqueSize\":\"1.632GB\"}]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "image-main-present", "1")?
+    space_disk_test_write(dir, "image-main.json", "[{\"Id\":\"sha256:0123\",\"Size\":408000000,\"RepoTags\":[\"${SPACE_DISK_TEST_IMAGE}\"]}]")?
+    space_disk_test_write(dir, "image-rm-fail.err", "Error response from daemon: conflict: unable to delete 0123 (must be forced) - image is being used by stopped container deadbeef\n")?
+    space_disk_test_write(dir, "ps-ancestor.out", "their-app\n")?
+    let result = space_disk_clean(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS)?
+    let kept = space_disk_test_field(result, "kept")
+    assert kept.len() == 1
+    assert (space_disk_test_field(kept.at(0) ?? std.json.Value.Null, "kind").as_str() ?? "") == "image"
+    assert (space_disk_test_field(kept.at(0) ?? std.json.Value.Null, "reason").as_str() ?? "") == "in_use"
+    assert std.sys.Fs.exists("${dir}/image-main-present")?
+    }
+}
+
+test "a retired space image is counted in what clean-up frees and nowhere else, and removed without force" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"0B\",\"Links\":\"0\"}],\"Images\":[{\"ID\":\"sha256:45670\",\"Size\":\"1.6GB\",\"UniqueSize\":\"1.6GB\"}]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "retired-present", "1")?
+    space_disk_test_write(dir, "image-retired.json", "[{\"Id\":\"sha256:45670\",\"Size\":400000000,\"RepoTags\":[\"${SPACE_DISK_TEST_RETIRED}\"]}]")?
+    space_disk_test_write(dir, "ps-ancestor.out", "")?
+    let read = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert read.encode() == "{\"imageBytes\":null,\"imagePulling\":false,\"imageFailure\":null,\"toolsBytes\":0,\"spacesBytes\":0,\"bytesBySpace\":{},\"freeBytes\":1600000000,\"freesImage\":false}"
+    let cleaned = space_disk_clean(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS)?
+    assert cleaned.encode() == "{\"freedBytes\":1600000000,\"kept\":[],\"machine\":{\"state\":\"skipped\"}}"
+    assert !(std.sys.Fs.exists("${dir}/retired-present")?)
+    let log = space_disk_test_log(dir)
+    assert log.contains("image|rm|${SPACE_DISK_TEST_RETIRED}\n")
+    assert !log.contains("--force")
+    }
+}
+
+test "a retired image stays while a container made from it exists, and goes once that container is gone" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    let gatekeeper = "openchamber-space-${SPACE_DISK_TEST_SPACE}-gatekeeper"
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"0B\",\"Links\":\"0\"}],\"Images\":[{\"ID\":\"sha256:45670\",\"Size\":\"1.6GB\",\"UniqueSize\":\"1.6GB\"}]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "retired-present", "1")?
+    space_disk_test_write(dir, "image-retired.json", "[{\"Id\":\"sha256:45670\",\"Size\":400000000,\"RepoTags\":[\"${SPACE_DISK_TEST_RETIRED}\"]}]")?
+    space_disk_test_write(dir, "ps-ancestor.out", "${gatekeeper}\n")?
+    space_disk_test_write(dir, "ancestor-cleared-by", gatekeeper)?
+    space_disk_test_write(dir, "image-rm-fail.err", "Error response from daemon: conflict: unable to delete 45670 (must be forced) - image is being used by stopped container deadbeef\n")?
+    let before = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert (before.get("freeBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(0)
+    let kept = space_disk_clean(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS)?
+    assert (kept.get("freedBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(0)
+    let kept_list = space_disk_test_field(kept, "kept")
+    assert kept_list.len() == 1
+    assert (space_disk_test_field(kept_list.at(0) ?? std.json.Value.Null, "name").as_str() ?? "") == SPACE_DISK_TEST_RETIRED
+    assert (space_disk_test_field(kept_list.at(0) ?? std.json.Value.Null, "reason").as_str() ?? "") == "in_use"
+    assert std.sys.Fs.exists("${dir}/retired-present")?
+    let removed = space_docker_do(space_disk_test_docker(dir), ["rm".clone(), gatekeeper.clone()], 120000)?
+    assert removed.contains(gatekeeper)
+    let after = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert (after.get("freeBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(1600000000)
+    space_disk_test_remove(dir, "image-rm-fail.err")
+    let cleaned = space_disk_clean(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS)?
+    assert (cleaned.get("freedBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(1600000000)
+    assert !(std.sys.Fs.exists("${dir}/retired-present")?)
+    }
+}
+
+test "a retired image with a tag of its own is left alone, uncounted and never asked to go" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"0B\",\"Links\":\"0\"}],\"Images\":[{\"ID\":\"sha256:45670\",\"Size\":\"1.6GB\",\"UniqueSize\":\"1.6GB\"}]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "retired-present", "1")?
+    space_disk_test_write(dir, "image-retired.json", "[{\"Id\":\"sha256:45670\",\"Size\":400000000,\"RepoTags\":[\"${SPACE_DISK_TEST_RETIRED}\",\"node:22-bookworm\"]}]")?
+    space_disk_test_write(dir, "ps-ancestor.out", "")?
+    let read = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert (read.get("freeBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(0)
+    let cleaned = space_disk_clean(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS)?
+    assert cleaned.encode() == "{\"freedBytes\":0,\"kept\":[],\"machine\":{\"state\":\"skipped\"}}"
+    assert std.sys.Fs.exists("${dir}/retired-present")?
+    let log = space_disk_test_log(dir)
+    assert !log.contains("image|rm|")
+    assert !log.contains("rm|")
+    }
+}
+
+test "a retired image that is not there is counted as gone" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"0B\",\"Links\":\"0\"}],\"Images\":[]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    let read = space_disk_read(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS, false, .Null)?
+    assert (read.get("freeBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(0)
+    let cleaned = space_disk_clean(space_disk_test_docker(dir), SPACE_DISK_TEST_TOOLS)?
+    assert cleaned.encode() == "{\"freedBytes\":0,\"kept\":[],\"machine\":{\"state\":\"skipped\"}}"
+    let log = space_disk_test_log(dir)
+    assert !log.contains("image|rm|")
+    assert !log.contains("rm|")
+    }
+}
+
+test "on Colima asks the machine to trim its disks after something went, and on any other engine does not" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"438MB\",\"Links\":\"0\"}],\"Images\":[{\"ID\":\"sha256:0123\",\"Size\":\"1.632GB\",\"UniqueSize\":\"1.632GB\"}]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "image-main-present", "1")?
+    space_disk_test_write(dir, "image-main.json", "[{\"Id\":\"sha256:0123\",\"Size\":408000000,\"RepoTags\":[\"${SPACE_DISK_TEST_IMAGE}\"]}]")?
+    space_disk_test_write(dir, "ps-ancestor.out", "")?
+    space_disk_test_write(dir, "info.out", "\"colima-work\"\n")?
+    let colima = space_disk_clean(space_disk_test_docker_colima(dir), SPACE_DISK_TEST_TOOLS)?
+    assert space_disk_test_field(colima, "machine").encode() == "{\"state\":\"trimmed\"}"
+    let log = space_disk_test_log(dir, "colima")
+    assert log == "ssh|--profile|work|--|sudo|-n|fstrim|--all\n"
+
+    space_disk_test_remove(dir, "colima.log")
+    space_disk_test_write(dir, "image-main-present", "1")?
+    space_disk_test_write(dir, "info.out", "\"docker-desktop\"\n")?
+    let desktop = space_disk_clean(space_disk_test_docker_colima(dir), SPACE_DISK_TEST_TOOLS)?
+    assert space_disk_test_field(desktop, "machine").encode() == "{\"state\":\"skipped\"}"
+    assert space_disk_test_log(dir, "colima") == ""
+    }
+}
+
+test "a trim that fails or finds nothing to do never fails the clean-up" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("space-disk-")?
+    defer tmp.close_quiet()
+    let dir = tmp.path()
+    space_disk_test_setup(dir)?
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"438MB\",\"Links\":\"0\"}],\"Images\":[{\"ID\":\"sha256:0123\",\"Size\":\"1.632GB\",\"UniqueSize\":\"1.632GB\"}]}")?
+    space_disk_test_write(dir, "volumes-tools.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes-all.names", "${SPACE_DISK_TEST_TOOLS}\n")?
+    space_disk_test_write(dir, "volumes.inspect", "[${space_disk_test_volume_entry("aaaaaaaaaaaaaaaa", SPACE_DISK_TEST_TOOLS)}]")?
+    space_disk_test_write(dir, "ps-fill.out", "")?
+    space_disk_test_write(dir, "ps-check.out", "")?
+    space_disk_test_write(dir, "image-main-present", "1")?
+    space_disk_test_write(dir, "image-main.json", "[{\"Id\":\"sha256:0123\",\"Size\":408000000,\"RepoTags\":[\"${SPACE_DISK_TEST_IMAGE}\"]}]")?
+    space_disk_test_write(dir, "ps-ancestor.out", "")?
+    space_disk_test_write(dir, "info.out", "\"colima\"\n")?
+    space_disk_test_write(dir, "colima.code", "1")?
+    space_disk_test_write(dir, "colima.err", "sudo: a password is required\n")?
+    let failed = space_disk_clean(space_disk_test_docker_colima(dir), SPACE_DISK_TEST_TOOLS)?
+    assert (failed.get("freedBytes") ?? std.json.Value.Null) == std.json.Value.from_u64(1632000000)
+    let machine = space_disk_test_field(failed, "machine")
+    assert (space_disk_test_field(machine, "state").as_str() ?? "") == "failed"
+    assert (space_disk_test_field(machine, "message").as_str() ?? "") == "sudo: a password is required"
+    assert space_disk_test_log(dir, "colima") == "ssh|--profile|default|--|sudo|-n|fstrim|--all\n"
+
+    space_disk_test_remove(dir, "image-main-present")
+    space_disk_test_remove(dir, "colima.log")
+    space_disk_test_write(dir, "df.out", "{\"Volumes\":[{\"Name\":\"${SPACE_DISK_TEST_TOOLS}\",\"Size\":\"438MB\",\"Links\":\"0\"}],\"Images\":[]}")?
+    let idle = space_disk_clean(space_disk_test_docker_colima(dir), SPACE_DISK_TEST_TOOLS)?
+    assert space_disk_test_field(idle, "machine").encode() == "{\"state\":\"skipped\"}"
+    assert space_disk_test_log(dir, "colima") == ""
+    }
+}
+

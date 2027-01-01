@@ -1,16 +1,22 @@
 namespace server
 
+// Requests to the server inside an isolated space, as dispatcher.ts and
+// websocket.ts of the old server. Blood decides who may ask and for what; Go
+// (space_io.go) then carries the bytes both ways over `docker exec`.
+
 priv shareable extern service SpaceIO {
-    fn place(input: [u8], mut out: [u8]) -> u64 = "ocspaceio_place"
     fn open(fd: i32, head: [u8], early: [u8]) -> i32 = "ocspaceio_open"
     fn pending(serial: u64) -> i32 = "ocspaceio_pending"
-    fn resolve(serial: u64, argv: [u8]) = "ocspaceio_resolve"
+    fn resolve(serial: u64, grant: [u8]) = "ocspaceio_resolve"
     fn revoke(browser: u64) = "ocspaceio_revoke"
     fn active() -> i32 = "ocspaceio_active"
     fn shutdown() = "ocspaceio_shutdown"
-    fn setup_notes(mut out: [u8]) -> u64 = "ocspaceio_setup_notes"
     fn follow(target: [u8]) -> i32 = "ocspaceio_follow"
+    fn unfollow(id: [u8]) = "ocspaceio_unfollow"
     fn follow_notes(mut out: [u8]) -> u64 = "ocspaceio_follow_notes"
+    // Asks once and waits. The ticket is traded for the answer.
+    fn inside(ask: [u8]) -> u64 = "ocspaceio_inside"
+    fn answer(ticket: u64, mut out: [u8]) -> u64 = "ocspaceio_answer"
 }
 
 @derive(std.Json)
@@ -22,14 +28,19 @@ priv struct SpaceHead {
     pub ws: bool,
     pub expect: bool,
     pub body: bool,
-    pub desktopPreview: bool = false,
+    // The answer to a secret card, over a connection that may be read.
+    pub secret: bool = false,
+    // What every answer of this server says to its caller.
+    pub extra: Vec<Vec<str>> = [],
 }
 
 priv struct SpaceJob { serial: u64, id: str }
 
-priv fn space_reject(status: u16, code: str, message: str) -> http.Intercept {
-    .Reply(json(status,"{\"code\":${std.json.encode(code)},\"error\":${std.json.encode(message)}}"))
+priv fn space_denied(status: u16, code: str, message: str) -> http.Response {
+    json_plain(status,"{\"error\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}")
 }
+
+priv fn space_reject(status: u16, code: str, message: str) -> http.Intercept { .Reply(space_denied(status,code,message)) }
 
 priv fn space_under(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }
 
@@ -45,27 +56,51 @@ priv fn space_normal(value: str) -> str {
     "/${std.text.join(parts,"/")}"
 }
 
-priv fn dispatch_rule(path: str) -> Option<http.Intercept> {
-    let host: Vec<str> = ["provider","providers","integration","credential","auth","config/settings",
+priv fn space_rule(path: str) -> Option<http.Response> {
+    let host: Vec<str> = ["provider","providers","integration","credential","auth","config/settings","environment",
         "config/themes","themes","github","linear","tracker","voice","tts","dictation","guests",
         "projects","client-auth","system","push","notifications","openchamber/tunnel"]
     for name in host {
         if space_under(path,"/api/$name") {
-            return .Some(space_reject(403,"host_only_route","This route exists on the host only and is not forwarded to a space."))
+            return .Some(space_denied(403,"host_only_route","This route exists on the host only and is not forwarded to a space."))
         }
     }
     let parts = path.split("/")
-    let refused = parts.len() >= 5 && parts[2] == "session" && parts[4] == "move"
+    let refused = parts.len() >= 5 && parts[2] == "session" && !parts[3].is_empty() && parts[4] == "move"
     for name in ["git/worktrees","git/worktree-type","git/integrate","git/project-worktrees","fs/preview","fs/serve","preview/proxy"] {
         if space_under(path,"/api/$name") { refused = true }
     }
-    if refused {
-        return .Some(space_reject(403,"refused_across_boundary","This action does not cross the boundary of an isolated space."))
+    if !refused { return .None }
+    .Some(space_denied(403,"refused_across_boundary","This action does not cross the boundary of an isolated space."))
+}
+
+// The space a request names, by its address or its folder, and the path inside.
+priv struct SpaceAim { id: str, path: str }
+
+priv fn space_aim(req: http.Request) -> Option<SpaceAim> {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let lower = std.text.ascii_lower_str(path)
+    if !lower.starts_with("/api/") { return .None }
+    if lower.starts_with("/api/spaces/") {
+        let slash = path.find_from("/",12) ?? 0
+        if slash > 12 { return .Some(SpaceAim { id: path[12..slash].clone(), path: "/api${path[slash..path.len()]}" }) }
+    }
+    for folder in node_named_folders(req) {
+        let plain = space_normal(folder)
+        if plain.starts_with("/spaces/") {
+            return .Some(SpaceAim { id: plain.split("/").get_cloned(2) ?? "", path })
+        }
     }
     .None
 }
 
-priv fn space_headers(fields: http.ClientHeaders, ws: bool, preview: bool = false) -> str {
+// Routes here ask it of every request. Off means that nobody takes the
+// request away, and a folder under /spaces/ is then like any other.
+priv fn space_addressed(req: http.Request, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    pages.with_mutex({ mut p => p.spaces_on }) && space_aim(req).is_some()
+}
+
+priv fn space_wire_headers(fields: http.ClientHeaders, ws: bool) -> Option<str> {
     let drop: Vec<str> = ["cookie","authorization","proxy-authorization","host","connection","keep-alive",
         "transfer-encoding","content-length","te","trailer","upgrade","expect","origin","sec-fetch-site",
         "referer","accept-encoding","proxy-connection"]
@@ -74,129 +109,114 @@ priv fn space_headers(fields: http.ClientHeaders, ws: bool, preview: bool = fals
     if ws { out.push("Connection: Upgrade\r\nUpgrade: websocket\r\nOrigin: http://127.0.0.1:27600\r\n") }
     for h in fields.entries() {
         let name = std.text.ascii_lower_str(h.name)
-        if preview && (name == "x-opencode-directory" || name == "x-opencode-directory-encoding") { continue }
         if drop.contains(name) || name == RELAY_PROOF || name == RELAY_MARKER || name.starts_with("x-forwarded-") || name.starts_with("forwarded") ||
             name.starts_with("sec-websocket-") && !(ws && handshake.contains(name)) { continue }
-        let value = std.text.from_utf8_slice(h.value) ?? return ""
+        let value = std.text.from_utf8_slice(h.value) ?? return .None
+        if value.contains("\r") || value.contains("\n") { return .None }
         out.push("$name: $value\r\n")
     }
-    move out
+    .Some(out)
 }
 
-priv fn space_intercept(meta: http.RequestMeta, req: http.Request, config: Access, session: std.sync.Mutex<BrowserSession>,
+// The gate of check_head, for a socket that leaves before it is asked.
+priv fn space_entry(meta: http.RequestMeta, req: http.Request, fields: http.ClientHeaders, config: Access, scope: Access, ws: bool,
+    session: std.sync.Mutex<BrowserSession>, state: ScopeState) -> (http.ExchangeHeadVerdict, u64)
+    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let stale = key_stale(req,config)
+    key_passed(req,config)
+    session.with { mut current =>
+        current.stale = stale
+        current.space = true
+        defer { current.stale = false; current.space = false }
+        if state.scope is .Local && local(fields,config,req.route_id,path) {
+            if config.web_session && fields.get("cookie").is_some() { let _ = restore_browser(fields,config,mut current,ws) }
+            if (fields.get("authorization") ?? "").starts_with("Bearer oc_client_") {
+                restore_device(fields,if config.desktop_channel { scope } else { config },mut current)
+            }
+        }
+        let key: Option<UrlPass> = if state.scope is .Local { url_pass(req,config,mut current) } else { .None }
+        current.keyed = key
+        current.tunnel = state.tunnel_session
+        let first = key_admission(req,scope,mut current,state)
+        let verdict = account_settling(req,scope,move first)
+        current.keyed = .None
+        current.tunnel = false
+        let browser: u64 = if key is .Some(pass) { pass.browser }
+            else if browser_grant(fields,current,ws,std.sys.Clock.now()) is .Some(grant) { grant.id } else { 0 }
+        (move verdict,browser)
+    }
+}
+
+// What the middleware before this one adds to every answer.
+priv fn space_extra(rules: WebRules, ask: WebAsk) -> Vec<Vec<str>> {
+    let head = http.ResponseHead { status: 200, headers: http.ClientHeaders.new() }
+    web_head(rules,ask,true,mut head)
+    let out: Vec<Vec<str>> = []
+    for h in head.headers.entries() {
+        let name = std.text.ascii_lower_str(h.name)
+        if name != "x-robots-tag" && name != "x-content-type-options" && name != "referrer-policy" && name != "content-security-policy" &&
+            name != "vary" && !name.starts_with("access-control-") { continue }
+        out.push([name,std.text.from_utf8_slice(h.value) ?? ""])
+    }
+    out
+}
+
+priv fn space_intercept(meta: http.RequestMeta, req: http.Request, config: Access, scope: Access, rules: WebRules, session: std.sync.Mutex<BrowserSession>,
     captures: std.sync.Mutex<Map<u32,SpaceHead>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Intercept
-    needs { AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native } {
-    let path = std.text.from_utf8_slice(req.path()) ?? return .Reply(problem(400,"Invalid path"))
-    let lower = std.text.ascii_lower_str(path)
-    if !lower.starts_with("/api/") { return .Pass }
-    let fields = request_headers(req) ?? return .Reply(problem(400,"Invalid headers"))
-    if fields.get_all("x-opencode-directory").len() > 1 {
+    needs { std.sys.Stdio, AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native, SpaceIO, ocrepo.Native } {
+    if !pages.with_mutex({ mut p => p.spaces_on }) { return .Pass }
+    let fields = request_headers(req) ?? return .Pass
+    let ws = fields.get("upgrade").is_some()
+    let named = std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? "").starts_with("/api/")
+    if named && fields.get_all("x-opencode-directory").len() > 1 {
         return space_reject(400,"invalid_directory_header","x-opencode-directory header must appear at most once")
     }
-    let query = std.text.from_utf8_slice(req.query()) ?? return .Reply(problem(400,"Invalid query"))
-    let keep: Vec<str> = []
-    let dirs: Vec<str> = []
-    let preview = meta.route_id == 831 || meta.route_id == 832
-    for pair in query.split("&") {
-        if pair.is_empty() { continue }
-        let kv = http.parse_query_pairs(pair.replace("+","%20")) ?? return .Reply(problem(400,"Invalid query"))
-        if kv.len() != 1 { return .Reply(problem(400,"Invalid query")) }
-        let (key,value) = kv[0]
-        if key == "directory" || key == "location[directory]" {
-            dirs.push(space_normal(value))
-            if preview { continue }
-        }
-        if key != "oc_url_token" && key != "oc_client_token" { keep.push(pair.clone()) }
-    }
-    let header = fields.get("x-opencode-directory") ?? ""
-    if !header.is_empty() {
-        let dir = ""
-        std.url.decode_component(header.replace("+","%2B"),mut dir) ?? return .Reply(problem(400,"Invalid directory"))
-        dirs.push(space_normal(dir))
-    }
-    let id: Option<str> = .None
-    if lower.starts_with("/api/spaces/") {
-        let slash = path.find_from("/",12) ?? return space_reject(404,"space_not_found","There is no such space.")
-        id = .Some(path[12..slash].clone())
-        path = "/api${path[slash..path.len()]}"
-    }
-    for dir in dirs {
-        if id.is_none() && space_under(dir,"/spaces") { id = .Some(dir.split("/").get_cloned(2) ?? "") }
-    }
-    let .Some(selected) = id else { return .Pass }
-    if !config.place_enabled || !config.local_spaces || config.dist.is_empty() || config.supervised.is_some() ||
-        !config.move_session.is_empty() || !config.satellite.is_empty() || pages.with_mutex({ mut p => p.admission.closed }) {
-        return .Reply(problem(404,"Not found"))
-    }
-    if !local(fields,config,if preview { meta.route_id } else { 0 },path) || fields.get_all("cookie").len() > 1 ||
-        fields.get("cookie").is_some() && fields.get("authorization").is_some() {
-        return .Reply(problem(403,"Invalid request origin or credentials"))
-    }
-    let ws = fields.get("upgrade").is_some()
-    let bearer = authorized(fields,config.token)
-    let desktop = preview && fields.get("origin") == .Some("openchamber-ui://app")
-    if desktop && !bearer { return .Reply(problem(401,"Authentication required")) }
-    let browser: u64 = 0
-    if !bearer {
-        let (key, grant): (Option<UrlPass>, Option<BrowserGrant>) = session.with { mut current =>
-            if url_pass(req,config,mut current) is .Some(pass) { return (Option<UrlPass>.Some(pass),Option<BrowserGrant>.None) }
-            if fields.get("authorization").is_some() { restore_device(fields,config,mut current) }
-            else if !config.web_session || !restore_browser(fields,config,mut current,ws) { return (Option<UrlPass>.None,Option<BrowserGrant>.None) }
-            (Option<UrlPass>.None,browser_grant(fields,current,ws,std.sys.Clock.now()))
-        }
-        if key is .Some(pass) { browser = pass.browser }
-        else {
-            let .Some(g) = grant else { return .Reply(problem(401,"Authentication required")) }
-            browser = g.id
-            if g.client.is_empty() && req.method() != .Get && fields.get("origin").is_none() { return .Reply(problem(403,"Origin required")) }
-        }
-    }
-    let valid = selected.len() == 12
-    for ch in selected.chars() {
-        if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') { valid = false }
-    }
-    if !valid { return space_reject(404,"space_not_found","There is no such space.") }
-    let decoded = ""
-    std.url.decode_component(path,mut decoded) ?? return .Reply(problem(400,"Invalid path"))
-    let inner = std.text.ascii_lower_str(space_normal(decoded))
-    if dispatch_rule(inner) is .Some(denied) { return denied }
-    if !inner.starts_with("/api/") || decoded.contains("\\") || decoded.contains("//") ||
-        decoded.split("/").contains("..") || decoded.split("/").contains(".") {
-        return .Reply(problem(400,"Invalid path"))
-    }
-    for dir in dirs {
-        if !space_under(dir,"/spaces/$selected") {
-            return space_reject(400,"directory_outside_space","A request to space $selected may name a directory under /spaces/$selected only.")
-        }
-    }
-    let body = req.head.chunked || fields.get("content-length").is_some()
+    // A question about CORS never reached the spaces.
+    if req.method() == .Options && !fields.get("origin").is_none() { return .Pass }
+    let aim = space_aim(req) ?? return .Pass
+    let inner = std.text.ascii_lower_str(aim.path)
     if ws {
+        if !space_ident(aim.id) { return space_reject(404,"space_not_found","There is no such space.") }
+        if space_rule(inner) is .Some(answer) { return .Reply(answer) }
         let sockets: Vec<str> = ["/api/terminal/ws","/api/dev-tunnel","/api/event/ws","/api/global/event/ws"]
-        path = std.text.ascii_lower_str(path)
-        if !sockets.contains(path) { return space_reject(404,"space_socket_unknown","No socket of a space answers at this path.") }
-        if fields.get("origin").is_none() && !(bearer && path == "/api/dev-tunnel") { return .Reply(problem(403,"Origin required")) }
-        let key = fields.get("sec-websocket-key") ?? ""
-        if req.method() != .Get || body || !req.head.is_upgrade() || fields.get_all("upgrade").len() != 1 ||
-            !(fields.get("upgrade") ?? "").eq_ignore_ascii_case("websocket") ||
-            fields.get("sec-websocket-version") != .Some("13") || key.len() != 24 ||
-            (std.enc.base64_decode_vec(key,.Standard) ?? []).len() != 16 {
-            return .Reply(problem(400,"Invalid upgrade"))
+        if !sockets.contains(inner) { return space_reject(404,"space_socket_unknown","No socket of a space answers at this path.") }
+        aim.path = inner.clone()
+    }
+    let state = scope_state(pages,fields.clone(),meta.conn_id)
+    let (verdict,browser) = space_entry(meta,req,fields,config,scope,ws,session,state)
+    if move verdict is .Reply(answer) {
+        if !ws { return .Reply(move answer) }
+        if answer.status == 401 { return space_reject(401,"unauthorized","UI authentication required") }
+        return space_reject(403,"invalid_origin","Invalid origin")
+    }
+    if ws && inner == "/api/dev-tunnel" && (fields.get("origin") ?? "").trim().is_empty() && browser != 0 && fields.get("cookie").is_some() && fields.get("authorization").is_none() {
+        return space_reject(403,"client_auth_required","Client authentication required")
+    }
+    if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
+    if !space_ident(aim.id) { return space_reject(404,"space_not_found","There is no such space.") }
+    if space_rule(inner) is .Some(answer) { return .Reply(answer) }
+    for folder in node_named_folders(req) {
+        if !space_under(space_normal(folder),"/spaces/${aim.id}") {
+            return space_reject(400,"directory_outside_space","A request to space ${aim.id} may name a directory under /spaces/${aim.id} only.")
         }
     }
-    let method = match req.method() {
-        .Get => "GET", .Post => "POST", .Put => "PUT", .Patch => "PATCH", .Delete => "DELETE",
-        .Head => "HEAD", .Options => "OPTIONS", _ => return .Reply(problem(405,"Unsupported method")),
+    let keep: Vec<str> = []
+    for pair in (std.text.from_utf8_slice(req.query()) ?? "").split("&") {
+        if !pair.is_empty() && !pair.starts_with("oc_url_token=") && !pair.starts_with("oc_client_token=") { keep.push(pair.clone()) }
     }
+    let path = aim.path.clone()
     if !keep.is_empty() { path.push("?"); path.push(std.text.join(keep,"&")) }
-    // Discovery is per network namespace. A project folder selects its
-    // space on the host, but the inner server is rooted at /spaces/<id>.
-    let headers = space_headers(fields,ws,preview)
-    if headers.is_empty() { return .Reply(problem(400,"Invalid headers")) }
-    let wire = "$method $path HTTP/1.1\r\n$headers"
+    let body = req.head.chunked || fields.get("content-length").is_some()
+    let headers = space_wire_headers(fields,ws) ?? return .Reply(problem(400,"Invalid headers"))
+    let wire = "${http.method_name(req.method())} $path HTTP/1.1\r\n$headers"
     if req.head.chunked { wire.push("Transfer-Encoding: chunked\r\n") }
     else if body { wire.push("Content-Length: ${req.head.content_length}\r\n") }
     wire.push("\r\n")
-    let head = SpaceHead { id: selected.clone(), serial: meta.request_id, browser, wire, ws, body, expect: fields.get("expect").is_some(), desktopPreview: desktop }
+    let secret = req.method() == .Post && (inner == "/api/openchamber/secret/answer" || inner == "/api/openchamber/secret/answer/") &&
+        !secret_channel(fields,config,pages.with_mutex { mut p => peer_of(p.peers,meta.conn_id) })
+    let head = SpaceHead { id: aim.id.clone(), serial: meta.request_id, browser, wire, ws, body, expect: fields.get("expect").is_some(), secret,
+        extra: if ws { [] } else { space_extra(rules,web_ask(meta,req)) } }
     captures.with { mut m => m.insert(meta.conn_id.slot,head.clone()) }
     .Take
 }
@@ -208,35 +228,41 @@ priv fn space_take(head: SpaceHead, move detached: http.DetachedConn, pages: std
     }
 }
 
-priv fn dispatch_enabled(config: Access) -> bool needs { std.os.Libc, std.sys.Fs, occapabilities.Idna } {
-    let env = config.policy ?? return false
-    if !valid_profile(config) || env.policy().enterpriseMode || env.policy().policyError.is_some() { return false }
-    let pin = config.profile
-    let settings = ocsettings.Reader.new(pin.path).space_settings(pin.dev,pin.inode,config.place_enabled) ?? return false
-    (settings.get("isolatedSpacesEnabled") ?? .Null).as_bool() == .Some(true)
+// The addresses of the spaces themselves, and what the windows are told after.
+priv fn space_route(route: u32) -> bool { route >= 460 && route <= 489 }
+
+priv fn space_reply(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub: SpaceHub) -> http.Response
+    needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, SpaceIO, http.Client, occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Random } {
+    if meta.route_id == 465 {
+        let rows: Vec<std.json.Value> = []
+        for entry in space_archive_list(hub.data) { rows.push(space_archive_listed_json(entry)) }
+        return json_plain(200,"{\"archives\":${queue_list(rows).encode()}}")
+    }
+    let ask = SpaceAsking { route: meta.route_id, id: req.param(0) ?? "" }
+    for (key,value) in forward_query(std.text.from_utf8_slice(req.query()) ?? "") {
+        if key == "directory" && ask.directory.is_empty() { ask.directory = value.clone() }
+        if key == "unsavedChats" { ask.unsaved = value == "delete" }
+    }
+    if req.method() == .Post || req.method() == .Put {
+        ask.body = std.json.Value.parse_bytes(req.body_bytes()) ?? std.json.object().finish()
+    }
+    let done = provide { SpaceFacts(config,hub) } { space_desk(hub,ask) }
+    if meta.route_id == 489 { let on = space_on(hub); pages.with_mutex { mut p => p.spaces_on = on } }
+    json_plain(done.status,done.body)
 }
 
-priv fn space_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, SpaceIO, occapabilities.Idna } {
-    defer SpaceIO.shutdown()
-    let next: u64 = 0
-    let follow = SpaceFollow {}
-    loop {
-        let (closed,jobs) = pages.with_mutex { mut p => (p.dispatch_closed,std.mem.replace(mut p.space_jobs,[])) }
-        if closed { return }
-        space_setup_drain(pages)
-        let now = std.sys.Clock.now()
-        if !jobs.is_empty() || now >= next && SpaceIO.active() == 1 {
-            next = now + 250000000
-            if !dispatch_enabled(config) { SpaceIO.revoke(0); continue }
-        }
-        for job in jobs {
-            if SpaceIO.pending(job.serial) != 1 { continue }
-            let argv = space_bridge(config,job.id) ?? []
-            if !dispatch_enabled(config) { SpaceIO.revoke(0); break }
-            SpaceIO.resolve(job.serial,std.json.encode(argv))
-        }
-        space_follow(mut follow,config,pages)
-        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+// Chats of removed spaces are read, never written.
+priv fn place_archive_guard(req: http.Request, config: Access) -> Option<http.Response> needs { std.sys.Fs, std.sys.Stdio } {
+    if req.method() == .Get || req.method() == .Head || req.method() == .Options || config.profile.path.is_empty() { return .None }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if !std.text.ascii_lower_str(path).starts_with("/api/") { return .None }
+    let fields = request_headers(req)?
+    let names: Vec<str> = []
+    for value in fields.get_all("x-opencode-directory") { names.push(value.clone()) }
+    let env = std.sys.EnvMap.empty().set("HOME",occapabilities.found(config.shell_env,"HOME") ?? "") ?? std.sys.EnvMap.empty()
+    let found = provide { std.sys.Env.Fixed(move env) } {
+        space_archive_guard(config.profile.path,http.method_name(req.method()),path,std.text.from_utf8_slice(req.query()) ?? "",names,fields.get("x-opencode-directory-encoding") ?? "")
     }
+    if found.pass { return .None }
+    .Some(json_plain(found.status,"{\"code\":${std.json.encode(found.code)},\"message\":${std.json.encode(found.message)},\"details\":null}"))
 }

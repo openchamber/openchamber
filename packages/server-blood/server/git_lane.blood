@@ -27,6 +27,8 @@ priv enum GitPart {
 }
 
 priv fn git_part(id: u32) -> Option<GitPart> {
+    // Docker can take seconds to answer.
+    if space_route(id) { return .Some(.Control) }
     if (id >= 181 && id <= 183) || (id >= 2181 && id <= 2184) { return .Some(.Control) }
     if forward_slow(id) || id == 1299 { return .Some(.Forward) }
     if hub_route(id) { return .Some(.GitHub) }

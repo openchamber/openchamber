@@ -1,0 +1,787 @@
+namespace server
+
+// The work of a space as uncommitted changes of the user's project. Before a
+// patch goes in, the project is read back to learn what of the last round is
+// still there; after any doubt the space is applied as a branch only.
+// As the second half of code-out.ts in the old server.
+
+priv struct SpaceReading { kind: str = "absent", executable: bool = false, raw: str = "", clean: str = "" }
+
+priv struct SpacePatch { file: str, check: Option<SpaceResult> = .None }
+
+// What one call already learned.
+priv struct SpaceCall {
+    g: SpaceGit, top: str, until: u64, format: str = "", filemode: bool = true, symlinks: bool = true,
+    listings: Map<str, str> = Map.new(), patches: Map<str, SpacePatch> = Map.new(), readings: Map<str, SpaceReading> = Map.new(),
+    folders: Map<str, bool> = Map.new(), commits: Map<str, Map<str, bool>> = Map.new(),
+}
+
+priv fn space_undecided(why: str = "") -> SpaceFault {
+    if why.is_empty() { return SpaceFault { code: "changes_undecided", message: "Reading your project back took longer than 300 seconds, so it is not known how much of what was last applied from this space is still there.", details: space_json("{\"limitMs\":300000}") } }
+    SpaceFault { code: "changes_undecided", message: "Reading your project back failed, so it is not known how much of what was last applied from this space is still there. $why", details: space_json("{\"limitMs\":300000,\"cause\":\"read_back_failed\"}") }
+}
+
+// Every read of the project shares one time limit.
+priv fn space_back(call: SpaceCall, args: Vec<str>, asked: SpaceAsked) -> SpaceResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let now = std.sys.Clock.now()
+    if now >= call.until { fail space_undecided() }
+    let how = asked.clone()
+    how.group = true
+    how.ms = std.num.min(asked.ms, (call.until - now) / 1000000 + 1)
+    let done: Result<SpaceResult, SpaceFault> = try space_git(call.g, call.top, args, how)
+    if done is .Err(fault) { if fault.code == "command_timeout" || fault.code == "command_output_too_large" { fail space_undecided() } }
+    done?
+}
+
+priv fn space_back_out(call: SpaceCall, args: Vec<str>, asked: SpaceAsked) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let done = space_back(call, args, asked)?
+    if done.code == 0 { return done.out.clone() }
+    let name = if args[0] == "--literal-pathspecs" { args[1].clone() } else { args[0].clone() }
+    fail SpaceFault { code: "git_command_failed", message: "git $name failed: ${space_said(done)}", details: space_json("{\"exitCode\":${done.code}}") }
+}
+
+priv fn space_flag(g: SpaceGit, top: str, key: str, other: bool) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let found = space_git(g, top, ["config", "--bool", "--get", key.clone()], SpaceAsked {})?
+    if found.code == 0 { space_line(found.out) == "true" } else { other }
+}
+
+priv fn space_call(g: SpaceGit, top: str) -> SpaceCall needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let call = SpaceCall { g: g.clone(), top: top.clone(), until: std.sys.Clock.now() + 300000000000 }
+    call.format = space_git_line(g, top, ["rev-parse", "--show-object-format"])?
+    call.filemode = space_flag(g, top, "core.filemode", true)?
+    call.symlinks = space_flag(g, top, "core.symlinks", true)?
+    call
+}
+
+// `back` reads within the time limit of reading the project back.
+priv fn space_listed(mut call: SpaceCall, from: str, to: str, back: bool) -> Vec<SpaceEntry> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let key = "$from $to"
+    if call.listings.get_cloned(key) is .Some(text) { return space_entries(text) }
+    let text = if back { space_back_out(call, space_change_args(from, to), SpaceAsked { limit: SPACE_LISTING, ms: 600000 })? } else { space_change_list(call.g, call.top, from, to, false)? }
+    call.listings.insert(key, text.clone())
+    space_entries(text)
+}
+
+priv fn space_patch_file(mut call: SpaceCall, from: str, to: str, back: bool) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let key = "$from $to"
+    if call.patches.get_cloned(key) is .Some(patch) { return patch.file.clone() }
+    let file = "${call.g.folder}/change-${call.patches.len() + 1}.patch"
+    let args: Vec<str> = ["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--output=$file", from.clone(), to.clone()]
+    let _ = if back { space_back_out(call, args, SpaceAsked { ms: 600000 })? } else { space_git_out(call.g, call.top, args, SpaceAsked { ms: 600000 })? }
+    call.patches.insert(key, SpacePatch { file: file.clone() })
+    file
+}
+
+priv fn space_apply_args(more: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["-c", "apply.whitespace=nowarn", "-c", "apply.ignoreWhitespace=no", "apply", "--binary", "--whitespace=nowarn"]
+    space_args(mut out, more)
+    out
+}
+
+priv fn space_dry_run(call: SpaceCall, file: str, reverse: bool, back: bool) -> SpaceResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let args = space_apply_args(if reverse { ["--check", "--reverse", file.clone()] } else { ["--check", file.clone()] })
+    let asked = SpaceAsked { ms: 600000, limit: 65536, tail: true, group: true }
+    if back { space_back(call, args, asked)? } else { space_git(call.g, call.top, args, asked)? }
+}
+
+priv fn space_check(mut call: SpaceCall, from: str, to: str, back: bool) -> SpaceResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let file = space_patch_file(mut call, from, to, back)?
+    let key = "$from $to"
+    if call.patches.get_cloned(key) is .Some(patch) { if patch.check is .Some(done) { return done.clone() } }
+    let done = space_dry_run(call, file, false, back)?
+    call.patches.insert(key, SpacePatch { file, check: .Some(done.clone()) })
+    done
+}
+
+// What stands at a path now.
+priv fn space_compared(mut call: SpaceCall, from: str, to: str) -> Vec<SpaceEntry> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let out: Vec<SpaceEntry> = []
+    for entry in space_listed(mut call, from, to, true)? {
+        if entry.old_mode == "160000" || entry.new_mode == "160000" { continue }
+        if !call.filemode && entry.old_id == entry.new_id && entry.old_mode != "120000" && entry.new_mode != "120000" { continue }
+        out.push(entry.clone())
+    }
+    out
+}
+
+priv fn space_plain_way(mut call: SpaceCall, path: str) -> bool needs { std.sys.Fs } {
+    let parts = path.split("/")
+    let at = ""
+    for i in 0..parts.len() - 1 {
+        at = if at.is_empty() { parts[i].clone() } else { "$at/${parts[i]}" }
+        let known = call.folders.get_cloned(at)
+        let plain = if known is .Some(found) { found } else {
+            let info: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat("${call.top}/$at")
+            let found = if info is .Ok(stat) { stat.kind is .Dir } else { false }
+            call.folders.insert(at.clone(), found)
+            found
+        }
+        if !plain { return false }
+    }
+    true
+}
+
+priv fn space_blob_id(format: str, bytes: [u8]) -> str {
+    let data = std.bytes.Bytes.new()
+    data.push_str("blob ${bytes.len}\0")
+    data.push_bytes(bytes)
+    if format == "sha256" { std.enc.hex_str(std.crypto.sha256(data.view_of())) } else { std.enc.hex_str(std.crypto.sha1(data.view_of())) }
+}
+
+priv fn space_look(mut call: SpaceCall, path: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if call.readings.contains(path) { return }
+    let full = "${call.top}/$path"
+    let reading = SpaceReading {}
+    if space_plain_way(mut call, path) {
+        let info: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat(full)
+        if info is .Ok(stat) {
+            reading.kind = "other"
+            if stat.kind is .Symlink {
+                if (try std.sys.Fs.read_link(full)) is .Ok(target) { reading.kind = "link"; reading.raw = space_blob_id(call.format, std.bytes.of_str(target)) }
+            } else if stat.kind is .File {
+                reading = SpaceReading { kind: "file", executable: stat.mode % 128 >= 64, raw: space_file_id(call, path, full)? }
+            }
+        }
+    }
+    call.readings.insert(path.clone(), reading)
+}
+
+priv fn space_file_id(call: SpaceCall, path: str, full: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let named = (space_shown([path.clone()])).paths[0].clone()
+    let unreadable = space_undecided("$named could not be read as a plain file.")
+    for attempt in 0..4 {
+        if attempt > 0 { space_sleep(100) }
+        if std.sys.Clock.now() >= call.until { fail space_undecided() }
+        let info = std.sys.Fs.stat(full) catch { _ => fail unreadable }
+        if !(info.kind is .File) { fail unreadable }
+        // Git streams a large file, so this server never holds one in memory.
+        if info.len > 33554432 {
+            let done = space_back(call, ["hash-object", "--no-filters", "--", path.clone()], SpaceAsked { ms: 300000 })?
+            if done.code != 0 { fail unreadable }
+            return space_line(done.out)
+        }
+        let data = std.sys.Fs.read(full) catch { _ => fail unreadable }
+        if data.len() == info.len { return space_blob_id(call.format, data) }
+    }
+    fail space_undecided("$named kept changing while it was read.")
+}
+
+// Object ids after the project's own filters, for files whose bytes alone say nothing.
+priv fn space_clean(mut call: SpaceCall, paths: Vec<str>) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let (together, odd): (Vec<str>, Vec<str>) = ([], [])
+    for path in paths {
+        let reading = call.readings.get_cloned(path) ?? continue
+        if reading.kind != "file" || !reading.clean.is_empty() { continue }
+        if path.contains("\n") || path.contains("\r") || path.starts_with("\"") { odd.push(path.clone()) } else { together.push(path.clone()) }
+    }
+    let at: u64 = 0
+    for (count, input) in space_pieces(together, "\n") {
+        let ids = space_hashes(call, ["hash-object", "--stdin-paths"], input, count)?
+        for i in 0..count { space_clean_put(mut call, together[at + i], ids[i]) }
+        at += count
+    }
+    for path in odd {
+        let ids = space_hashes(call, ["hash-object", "--", path.clone()], "", 1)?
+        space_clean_put(mut call, path, ids[0])
+    }
+}
+
+priv fn space_clean_put(mut call: SpaceCall, path: str, id: str) {
+    let reading = call.readings.get_cloned(path) ?? return
+    reading.clean = id.clone()
+    call.readings.insert(path.clone(), reading)
+}
+
+priv fn space_hashes(call: SpaceCall, args: Vec<str>, input: str, count: u64) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let done = space_back(call, args, SpaceAsked { env: ["GIT_INDEX_FILE=${call.g.folder}/no-index"], input: input.clone(), limit: count * 65 + 65536, tail: true })?
+    let ids = space_lines(done.out, "\n")
+    if done.code != 0 || ids.len() != count { fail space_undecided("Git said: ${space_said(done)}") }
+    ids
+}
+
+priv fn space_regular(mode: str) -> bool { mode == "100644" || mode == "100755" }
+
+priv fn space_fits(call: SpaceCall, reading: SpaceReading, mode: str) -> bool {
+    if mode == "000000" { return reading.kind == "absent" }
+    if mode == "120000" { return reading.kind == "link" || (!call.symlinks && reading.kind == "file") }
+    reading.kind == "file" && (!call.filemode || reading.executable == (mode == "100755"))
+}
+
+priv fn space_raw(call: SpaceCall, path: str, mode: str, id: str) -> bool {
+    let reading = call.readings.get_cloned(path) ?? return false
+    space_fits(call, reading, mode) && (mode == "000000" || reading.raw == id)
+}
+
+priv fn space_cleaned(call: SpaceCall, path: str, mode: str, id: str) -> bool {
+    let reading = call.readings.get_cloned(path) ?? return false
+    space_regular(mode) && space_fits(call, reading, mode) && reading.clean == id
+}
+
+priv fn space_sides(mut call: SpaceCall, entries: Vec<SpaceEntry>) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    for entry in entries { space_look(mut call, entry.path)? }
+    let unsure: Vec<str> = []
+    for e in entries {
+        if (space_regular(e.new_mode) || space_regular(e.old_mode)) && !space_raw(call, e.path, e.new_mode, e.new_id) && !space_raw(call, e.path, e.old_mode, e.old_id) { unsure.push(e.path.clone()) }
+    }
+    space_clean(mut call, unsure)?
+    let out: Vec<str> = []
+    for e in entries {
+        out.push(if space_raw(call, e.path, e.new_mode, e.new_id) { "to" } else if space_raw(call, e.path, e.old_mode, e.old_id) { "from" }
+            else if space_cleaned(call, e.path, e.new_mode, e.new_id) { "to" } else if space_cleaned(call, e.path, e.old_mode, e.old_id) { "from" } else { "neither" })
+    }
+    out
+}
+
+// Paths the user committed since the last round went in.
+priv fn space_committed(mut call: SpaceCall, since: Option<str>, head: Option<str>, paths: Vec<str>) -> Map<str, bool> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let out: Map<str, bool> = Map.new()
+    let .Some(now) = head else { return out }
+    if since == .Some(now.clone()) || paths.is_empty() { return out }
+    let args: Vec<str> = ["--literal-pathspecs", "log", "--format=", "--name-only", "-z", "--no-renames", "--no-show-signature", now.clone()]
+    let key = now.clone()
+    if since is .Some(before) { args.push("^$before"); key = "$now ^$before" }
+    args.push("--")
+    if !call.commits.contains(key) {
+        let changed: Map<str, bool> = Map.new()
+        for name in space_lines(space_back_out(call, args, SpaceAsked { limit: SPACE_LISTING })?, "\0") {
+            changed.insert(name.clone(), true)
+            let at: u64 = 0
+            while at < name.len() && name.byte(at) == 10 { at += 1 }
+            changed.insert(name[at..name.len()].clone(), true)
+        }
+        call.commits.insert(key.clone(), changed)
+    }
+    let changed = call.commits.get_cloned(key) ?? return out
+    for path in paths { if changed.contains(path) { out.insert(path.clone(), true) } }
+    out
+}
+
+priv struct SpaceFate { kept: Vec<str> = [], edited: Vec<str> = [], thrown: Vec<str> = [] }
+
+priv fn SpaceFate.trace(fate: SpaceFate) -> bool { fate.kept.len() + fate.edited.len() > 0 || fate.thrown.is_empty() }
+
+priv fn space_fate(mut call: SpaceCall, before: str, applied: str, applied_head: Option<str>, head: Option<str>, until_trace: bool) -> SpaceFate needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let entries = space_compared(mut call, before, applied)?
+    let out = SpaceFate {}
+    let (at, size): (u64, u64) = (0, if until_trace { 1 } else { entries.len() + 1 })
+    while at < entries.len() {
+        let look: Vec<SpaceEntry> = []
+        for i in at..std.num.min(entries.len(), at + size) { look.push(entries[i].clone()) }
+        at += size
+        size *= 16
+        let held = space_sides(mut call, look)?
+        let back: Vec<str> = []
+        for i in 0..look.len() { if held[i] == "from" { back.push(look[i].path.clone()) } }
+        let committed = space_committed(mut call, applied_head, head, back)?
+        for i in 0..look.len() {
+            let path = look[i].path.clone()
+            if held[i] == "to" { out.kept.push(path) } else if held[i] == "neither" || committed.contains(path) { out.edited.push(path) } else { out.thrown.push(path) }
+        }
+        if until_trace && out.kept.len() + out.edited.len() > 0 { break }
+    }
+    out
+}
+
+priv fn space_cut_short(mut call: SpaceCall, from: str, to: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let held = space_sides(mut call, space_compared(mut call, from, to)?)?
+    if !held.any({ side => side != "to" }) { return "finished" }
+    if !held.any({ side => side != "from" }) { return "not_started" }
+    if !held.contains("to") { if space_check(mut call, from, to, true)?.code == 0 { return "not_started" } }
+    if !held.contains("from") { if space_dry_run(call, space_patch_file(mut call, from, to, true)?, true, true)?.code == 0 { return "finished" } }
+    "partly"
+}
+
+priv fn space_interrupted_state(mut call: SpaceCall, applying: str, base: str, others: Vec<Option<str>>) -> (str, str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let state = space_cut_short(mut call, base, applying)?
+    if state != "partly" { return (state, base.clone()) }
+    let seen: Vec<str> = [base.clone()]
+    for other in others {
+        let .Some(candidate) = other else { continue }
+        if seen.contains(candidate) { continue }
+        seen.push(candidate.clone())
+        let again = space_cut_short(mut call, candidate, applying)?
+        if again != "partly" { return (again, candidate.clone()) }
+    }
+    (state, base.clone())
+}
+
+// The refs that remember the rounds already applied.
+priv struct SpaceRounds { start: str, applied: Option<str>, from: Option<str>, applied_head: Option<str>, head: Option<str> }
+
+// The state the next patch starts from, or what of the last round was thrown away.
+priv fn space_base(mut call: SpaceCall, rounds: SpaceRounds) -> Result<str, SpaceFate> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let .Some(applied) = rounds.applied else { return .Ok(rounds.start.clone()) }
+    let .Some(from) = rounds.from else { return .Ok(applied.clone()) }
+    if from != rounds.start {
+        if !space_fate(mut call, rounds.start, applied, rounds.applied_head, rounds.head, true)?.trace() { return .Ok(rounds.start.clone()) }
+    }
+    let last = space_fate(mut call, from, applied, rounds.applied_head, rounds.head, false)?
+    if last.thrown.is_empty() { return .Ok(applied.clone()) }
+    if last.kept.is_empty() && last.edited.is_empty() { return .Ok(from.clone()) }
+    .Err(last)
+}
+
+priv fn space_rounds(g: SpaceGit, top: str, id: str) -> SpaceRounds needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let out = SpaceRounds { start: space_start_of(g, top, id)?, applied: space_ref_read(g, top, space_ref(id, "applied"))?, from: .None, applied_head: .None, head: space_ref_read(g, top, "HEAD")? }
+    if out.applied.is_some() {
+        out.from = space_ref_read(g, top, space_ref(id, "applied-from"))?
+        out.applied_head = space_ref_read(g, top, space_ref(id, "applied-head"))?
+    }
+    out
+}
+
+priv fn space_either(a: Option<str>, b: Option<str>, other: str) -> str {
+    if a is .Some(text) { text.clone() } else if b is .Some(text) { text.clone() } else { other.clone() }
+}
+
+priv fn space_state_base(mut call: SpaceCall, id: str, mut rounds: SpaceRounds, applying: Option<str>, closed: bool) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let partly = false
+    if applying is .Some(now) {
+        let recorded = space_ref_read(call.g, call.top, space_ref(id, "applying-from"))?
+        let (state, base) = space_interrupted_state(mut call, now, space_either(recorded, rounds.applied, rounds.start), [rounds.from.clone(), .Some(rounds.start.clone())])?
+        if state == "finished" {
+            rounds.applied = .Some(now.clone())
+            rounds.from = .Some(base)
+            rounds.applied_head = space_ref_read(call.g, call.top, space_ref(id, "applying-head"))?
+        }
+        partly = state == "partly"
+    }
+    let from = space_either(rounds.applied, .None, rounds.start)
+    if closed || partly { return from }
+    let decided = space_base(mut call, rounds)?
+    if decided is .Ok(base) { base.clone() } else { from }
+}
+
+priv fn space_state_with(g: SpaceGit, repository: str, id: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_id_required(id)?
+    space_git_new_enough(g, "Code out")?
+    let top = space_work_tree(g, repository)?
+    let call = space_call(g, top)?
+    let rounds = space_rounds(g, top, id)?
+    let last = rounds.applied.clone()
+    let result = space_ref_read(g, top, space_ref(id, "result"))?
+    let closed = space_ref_read(g, top, space_ref(id, "changes-closed"))?.is_some()
+    let applying: Option<str> = if closed { .None } else { space_ref_read(g, top, space_ref(id, "applying"))? }
+    let (undecided, count): (bool, Option<u64>) = (false, .None)
+    if result is .Some(now) {
+        let from: Result<str, SpaceFault> = try space_state_base(mut call, id, mut rounds, applying, closed)
+        if from is .Err(fault) { if fault.code != "changes_undecided" { fail fault.clone() }; undecided = true }
+        if !undecided {
+            let listed: Result<str, SpaceFault> = try space_git_out(g, top, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", from?, now.clone()], SpaceAsked { limit: SPACE_LISTING, ms: 600000 })
+            match listed {
+                .Ok(text) => { count = .Some(space_lines(text, "\0").len()) },
+                .Err(fault) => { if fault.code != "command_output_too_large" { fail fault.clone() } },
+            }
+        }
+    }
+    "{\"changesRoute\":\"${if closed { "closed" } else { "open" }}\",\"result\":${space_text(result)},\"lastApplied\":${space_text(last)},\"newPaths\":${if count is .Some(n) { "$n" } else { "null" }},\"newPathsOverLimit\":${result.is_some() && count.is_none() && !undecided},\"newPathsUndecided\":$undecided,\"interruptedApply\":${applying.is_some()}}"
+}
+
+priv fn space_apply_state(repository: str, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let g = space_session("code out", "code_out_failed")?
+    let done: Result<str, SpaceFault> = try space_state_with(g, repository, id)
+    let left = space_session_end(g)
+    if done is .Err(fault) { fail space_left_behind(fault, left) }
+    done?
+}
+
+// Names this computer cannot hold, or takes for one file.
+priv fn space_nfc(text: str) -> str {
+    let plain = true
+    for c in text.chars() { if c > 127 { plain = false; break } }
+    if plain { return text.clone() }
+    let marks: Vec<std.text.Char> = []
+    for c in text.chars() { space_decomposed(c, mut marks) }
+    // Canonical order of combining marks.
+    for i in 1..marks.len() {
+        let class = std.text.combining_class(marks[i])
+        let at = i
+        while class > 0 && at > 0 && std.text.combining_class(marks[at - 1]) > class {
+            let earlier = marks[at - 1]
+            marks[at - 1] = marks[at]
+            marks[at] = earlier
+            at -= 1
+        }
+    }
+    let out: Vec<std.text.Char> = []
+    let (starter, last): (Option<u64>, u8) = (.None, 0)
+    for c in marks {
+        let class = std.text.combining_class(c)
+        if starter is .Some(at) {
+            if last < class || (last == 0 && at + 1 == out.len()) {
+                if std.text.compose(out[at], c) is .Some(joined) { out[at] = joined; continue }
+            }
+        }
+        if class == 0 { starter = .Some(out.len()) }
+        last = class
+        out.push(c)
+    }
+    let result = ""
+    for c in out { result.push_char(c) }
+    result
+}
+
+priv fn space_decomposed(c: std.text.Char, mut out: Vec<std.text.Char>) {
+    match std.text.decompose(c) {
+        .None => out.push(c),
+        .Some(.Single(one)) => space_decomposed(one, mut out),
+        .Some(.Pair(first, second)) => { space_decomposed(first, mut out); space_decomposed(second, mut out) },
+    }
+}
+
+priv fn space_folded(name: str, ignore_case: bool) -> str {
+    let text = space_nfc(name)
+    if ignore_case { space_nfc(text.lower().upper().lower()) } else { text }
+}
+
+priv struct SpaceSpelling { name: str, present: bool, old: bool }
+
+priv fn space_spell(mut seen: Map<str, Vec<SpaceSpelling>>, path: str, ignore_case: bool, present: bool, old: bool) {
+    let at = ""
+    for name in path.split("/") {
+        at = "$at/${space_folded(name, ignore_case)}"
+        let rows = seen.get_cloned(at) ?? return
+        let found = false
+        for i in 0..rows.len() {
+            if rows[i].name == name { rows[i] = SpaceSpelling { name: name.clone(), present: rows[i].present || present, old: rows[i].old || old }; found = true }
+        }
+        if !found { rows.push(SpaceSpelling { name: name.clone(), present, old }) }
+        seen.insert(at.clone(), rows)
+    }
+}
+
+// The path, the rule it breaks, and the name it clashes with.
+priv fn space_name_refused(created: Vec<str>, all: Vec<str>, deleted: Vec<str>, top: str, ignore_case: bool, precompose: bool) -> Option<(str, str, str)> {
+    for path in created {
+        if top.len() + 1 + path.len() > 1023 { return .Some((path.clone(), "path_too_long", "")) }
+        for name in path.split("/") { if name.len() > 255 { return .Some((path.clone(), "name_too_long", "")) } }
+    }
+    if (!ignore_case && !precompose) || created.is_empty() { return .None }
+    let seen: Map<str, Vec<SpaceSpelling>> = Map.new()
+    let made: Map<str, bool> = Map.new()
+    for path in created {
+        made.insert(path.clone(), true)
+        let at = ""
+        for name in path.split("/") { at = "$at/${space_folded(name, ignore_case)}"; if !seen.contains(at) { seen.insert(at.clone(), []) } }
+    }
+    for path in all { space_spell(mut seen, path, ignore_case, true, !made.contains(path)) }
+    for path in created { space_spell(mut seen, path, ignore_case, true, false) }
+    for path in deleted { space_spell(mut seen, path, ignore_case, false, true) }
+    for path in created {
+        let (at, above) = ("", "")
+        for name in path.split("/") {
+            at = "$at/${space_folded(name, ignore_case)}"
+            let rows = seen.get_cloned(at) ?? []
+            let (own, staying, going): (bool, str, str) = (false, "", "")
+            for row in rows {
+                if row.name == name { own = row.old; continue }
+                if row.present { if staying.is_empty() { staying = row.name.clone() } } else if going.is_empty() { going = row.name.clone() }
+            }
+            if !own && !(staying.is_empty() && going.is_empty()) {
+                return .Some((path.clone(), if staying.is_empty() { "case_only_rename" } else { "differs_only_in_case" }, "$above${if staying.is_empty() { going } else { staying }}"))
+            }
+            above = "$above$name/"
+        }
+    }
+    .None
+}
+
+priv fn space_same_path(a: str, b: str, fold: bool, ignore_case: bool) -> bool {
+    if fold { space_folded(a, ignore_case) == space_folded(b, ignore_case) } else { a == b }
+}
+
+// The first folder on the way that is a link, or stands elsewhere under another name.
+priv fn space_redirected(top: str, change: SpaceChange, ignore_case: bool, precompose: bool) -> Option<str> needs { std.sys.Fs } {
+    let root = std.sys.Fs.resolve(top) ?? return .None
+    let kinds: Map<str, str> = Map.new()
+    let elsewhere: Map<str, bool> = Map.new()
+    let any = ignore_case || precompose
+    for path in change.paths {
+        let parts = path.split("/")
+        let (at, deepest) = ("", "")
+        for i in 0..parts.len() - 1 {
+            at = if at.is_empty() { parts[i].clone() } else { "$at/${parts[i]}" }
+            if !kinds.contains(at) {
+                let info: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat("$top/$at")
+                let kind = match info {
+                    .Ok(stat) => if stat.kind is .Symlink { if change.links.contains(at) { "absent" } else { "link" } } else if stat.kind is .Dir { "folder" } else { "other" },
+                    .Err(_) => "absent",
+                }
+                kinds.insert(at.clone(), kind)
+            }
+            let kind = kinds.get_cloned(at) ?? ""
+            if kind == "link" { return .Some(at) }
+            if kind != "folder" { break }
+            deepest = at.clone()
+        }
+        if deepest.is_empty() { continue }
+        if !elsewhere.contains(deepest) { elsewhere.insert(deepest.clone(), !space_same_path(std.sys.Fs.resolve("$top/$deepest") ?? "", "$root/$deepest", any, ignore_case)) }
+        if elsewhere.get_cloned(deepest) == .Some(true) {
+            let above = ""
+            for name in deepest.split("/") {
+                above = if above.is_empty() { name.clone() } else { "$above/$name" }
+                if !space_same_path(std.sys.Fs.resolve("$top/$above") ?? "", "$root/$above", any, ignore_case) { return .Some(above) }
+            }
+        }
+    }
+    .None
+}
+
+priv fn space_names_checked(call: SpaceCall, change: SpaceChange, result: str, ignore_case: bool, precompose: bool) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if change.created.is_empty() { return }
+    let all: Vec<str> = []
+    if ignore_case || precompose { all = space_lines(space_git_out(call.g, call.top, ["ls-tree", "-r", "-z", "--name-only", result.clone()], SpaceAsked { limit: SPACE_LISTING })?, "\0") }
+    let .Some((path, rule, other)) = space_name_refused(change.created, all, change.deleted, call.top, ignore_case, precompose) else { return }
+    let shown = (space_shown([path])).paths[0].clone()
+    let beside = if other.is_empty() { "" } else { (space_shown([other])).paths[0].clone() }
+    let details = space_json("{\"path\":${std.json.encode(shown)},\"rule\":\"$rule\",\"other\":${if beside.is_empty() { "null" } else { std.json.encode(beside) }}}")
+    if rule == "case_only_rename" {
+        fail SpaceFault { code: "case_only_rename", message: "The agent renamed $beside to $shown, changing only the case of the name, and on this computer that cannot be applied as uncommitted changes, so nothing was changed. The branch holds it: apply the work as a branch, or have the agent choose a new name and bring the work out again.", details }
+    }
+    let why = if rule == "differs_only_in_case" { "differs from $beside only in case, and this computer takes the two for one file" } else if rule == "path_too_long" { "is a path too long for this computer, in your project's folder" } else { "has a name this computer cannot hold" }
+    fail SpaceFault { code: "name_not_allowed_here", message: "The agent made $shown, which $why, so nothing was changed. Have the agent rename it, then bring the work out again.", details }
+}
+
+// Files with conflict markers the patch brings.
+priv fn space_conflicted(file: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let bytes = std.sys.Fs.read(file) ?? return out
+    let text = std.text.from_utf8_lossy(bytes)
+    let (name, header) = ("", false)
+    for line in text.split("\n") {
+        if line.starts_with("diff --git ") { name = ""; header = true } else if line.starts_with("@@ ") { header = false }
+        if header && line.starts_with("+++ ") {
+            let path = space_patch_path(line[4..line.len()].clone())
+            if path.starts_with("b/") { name = path[2..path.len()].clone() }
+        } else if !header && !name.is_empty() && line.starts_with("+<<<<<<< ") { out.push(name); name = "" }
+    }
+    out
+}
+
+// Git quotes a name with unusual bytes and ends one that holds a space with a tab.
+priv fn space_patch_path(raw: str) -> str {
+    let text = if raw.ends_with("\r") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+    if !text.starts_with("\"") { return if (try text.find("\t")) is .Ok(at) { text[0..at].clone() } else { text } }
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 1
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == 34 { break }
+        if b != 92 || at + 1 >= text.len() { out.push_byte(b); at += 1; continue }
+        let next = text.byte(at + 1)
+        if next >= 48 && next <= 55 && at + 3 < text.len() {
+            out.push_byte((((next - 48).to_u32() * 64 + (text.byte(at + 2) - 48).to_u32() * 8 + (text.byte(at + 3) - 48).to_u32()) % 256).to_u8())
+            at += 4
+            continue
+        }
+        out.push_byte(if next == 110 { 10 } else if next == 116 { 9 } else if next == 114 { 13 } else if next == 97 { 7 } else if next == 98 { 8 } else if next == 102 { 12 } else if next == 118 { 11 } else { next })
+        at += 2
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+// Why a patch may not fit: files git ignores, or ones a filter rewrites.
+priv fn space_ignored(call: SpaceCall, paths: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let out: Vec<str> = []
+    let asked: Vec<str> = []
+    for path in paths { asked.push("./$path") }
+    for (_, input) in space_pieces(asked, "\0") {
+        let done = space_git(call.g, call.top, ["check-ignore", "--stdin", "-z"], SpaceAsked { input: input.clone(), limit: SPACE_LISTING, ms: 600000 })?
+        if done.code != 0 && done.code != 1 { continue }
+        for name in space_lines(done.out, "\0") { out.push(name[2..name.len()].clone()) }
+    }
+    for path in paths {
+        if out.contains(path) || !(path.contains("*") || path.contains("?") || path.contains("[") || path.contains("\\")) { continue }
+        let found = space_git(call.g, call.top, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ":(literal)$path"], SpaceAsked { limit: SPACE_LISTING, ms: 600000 })?
+        if found.code == 0 && space_lines(found.out, "\0").contains(path) { out.push(path.clone()) }
+    }
+    out
+}
+
+priv fn space_filtered(mut call: SpaceCall, from: str, result: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let same: Vec<SpaceEntry> = []
+    for entry in space_compared(mut call, from, result)? {
+        if !space_regular(entry.old_mode) { continue }
+        space_look(mut call, entry.path)?
+        if space_raw(call, entry.path, entry.old_mode, entry.old_id) { same.push(entry.clone()) }
+    }
+    if same.is_empty() { return [] }
+    let drivers: Vec<str> = []
+    for row in space_lines(space_back(call, ["config", "-z", "--get-regexp", "^filter\\..*\\.(clean|process)$"], SpaceAsked {})?.out, "\0") {
+        let key = row.split("\n")[0]
+        let end = if key.ends_with(".clean") { key.len() - 6 } else if key.ends_with(".process") { key.len() - 8 } else { key.len() }
+        drivers.push(key[if key.starts_with("filter.") { 7 } else { 0 }..end].clone())
+    }
+    let names: Vec<str> = []
+    for entry in same { names.push(entry.path.clone()) }
+    let covered: Map<str, bool> = Map.new()
+    for (_, input) in space_pieces(names, "\0") {
+        let text = space_back_out(call, ["check-attr", "-z", "--stdin", "filter"], SpaceAsked { env: ["GIT_INDEX_FILE=${call.g.folder}/no-index"], input: input.clone() })?
+        let fields = text.split("\0")
+        let i: u64 = 0
+        while i + 2 < fields.len() { if drivers.contains(fields[i + 2]) { covered.insert(fields[i].clone(), true) }; i += 3 }
+    }
+    names.retain { path => covered.contains(path) }
+    space_clean(mut call, names)?
+    let out: Vec<str> = []
+    for entry in same { if covered.contains(entry.path) && (call.readings.get_cloned(entry.path) ?? continue).clean != entry.old_id { out.push(entry.path.clone()) } }
+    out
+}
+
+priv fn space_off_head(mut call: SpaceCall, head: Option<str>, paths: Vec<str>) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let sides: Map<str, (str, str)> = Map.new()
+    if head is .Some(now) {
+        for row in space_lines(space_back_out(call, ["ls-tree", "-r", "-z", "--full-tree", now.clone()], SpaceAsked { limit: SPACE_LISTING })?, "\0") {
+            let tab = row.find("\t") ?? continue
+            let front = row[0..tab].clone()
+            let parts = front.split(" ")
+            if parts.len() >= 3 { sides.insert(row[tab + 1..row.len()].clone(), (parts[0].clone(), parts[2].clone())) }
+        }
+    }
+    let unsure: Vec<str> = []
+    for path in paths {
+        let (mode, id) = sides.get_cloned(path) ?? ("000000", "")
+        if space_regular(mode) && !space_raw(call, path, mode, id) { unsure.push(path.clone()) }
+    }
+    space_clean(mut call, unsure)?
+    for path in paths {
+        let (mode, id) = sides.get_cloned(path) ?? ("000000", "")
+        if !space_raw(call, path, mode, id) && !space_cleaned(call, path, mode, id) { return true }
+    }
+    false
+}
+
+priv fn space_refs_write(call: SpaceCall, note: str, input: str) -> SpaceResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_git(call.g, call.top, ["update-ref", "-m", note.clone(), "--stdin"], SpaceAsked { input: input.clone() })?
+}
+
+// An apply under way, remembered in refs until it ends.
+priv struct SpaceIntent { at: str, base: Option<str>, head: Option<str> }
+
+priv fn space_intent_gone(id: str, intent: SpaceIntent) -> str {
+    let out = "delete ${space_ref(id, "applying")} ${intent.at}\n"
+    if intent.base is .Some(base) { out.push("delete ${space_ref(id, "applying-from")} $base\n") }
+    if intent.head is .Some(head) { out.push("delete ${space_ref(id, "applying-head")} $head\n") }
+    out
+}
+
+priv fn space_head_row(id: str, head: Option<str>) -> str { if head is .Some(now) { "update ${space_ref(id, "applied-head")} $now\n" } else { "delete ${space_ref(id, "applied-head")}\n" } }
+
+// From here on the space is applied as a branch.
+priv fn space_close_changes(call: SpaceCall, id: str, result: str, intent: Option<SpaceIntent>) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let note = "openchamber: the work of space $id is applied as a branch now"
+    if intent is .Some(open) { return space_refs_write(call, note, "update ${space_ref(id, "changes-closed")} ${open.at}\n${space_intent_gone(id, open)}")?.code == 0 }
+    space_git(call.g, call.top, ["update-ref", "-m", note, space_ref(id, "changes-closed"), result.clone()], SpaceAsked {})?.code == 0
+}
+
+priv fn space_sorted_out(mut call: SpaceCall, id: str, mut rounds: SpaceRounds, mut intent: Option<SpaceIntent>) -> Result<str, SpaceFate> needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if intent is .Some(found) {
+        let open = found.clone()
+        let (state, base) = space_interrupted_state(mut call, open.at, space_either(open.base, rounds.applied, rounds.start), [rounds.from.clone(), .Some(rounds.start.clone())])?
+        if state == "partly" {
+            let recorded = space_close_changes(call, id, "", .Some(open))?
+            fail SpaceFault { code: "changes_partly_applied", message: "An earlier apply of the work of this space was interrupted, and part of it is in your project: look at what changed. Your project is now in a state this cannot reason about. $SPACE_BRANCH_NOW", details: space_json("{\"interrupted\":true,\"recorded\":$recorded}") }
+        }
+        let input = space_intent_gone(id, open)
+        if state == "finished" { input = "update ${space_ref(id, "applied")} ${open.at}\nupdate ${space_ref(id, "applied-from")} $base\n${space_head_row(id, open.head)}$input" }
+        let done = space_refs_write(call, "openchamber: sorted out an interrupted apply of space $id", input)?
+        if done.code != 0 { fail SpaceFault { code: "git_command_failed", message: "git update-ref failed: ${space_said(done)}", details: space_json("{\"exitCode\":${done.code}}") } }
+        if state == "finished" { rounds.applied = .Some(open.at.clone()); rounds.from = .Some(base); rounds.applied_head = open.head.clone() }
+        intent = .None
+    }
+    space_base(mut call, rounds)?
+}
+
+priv fn space_changes_with(g: SpaceGit, repository: str, id: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_id_required(id)?
+    space_git_new_enough(g, "Code out")?
+    let top = space_work_tree(g, repository)?
+    let call = space_call(g, top)?
+    let start = space_start_of(g, top, id)?
+    let result = space_result_of(g, top, id)?
+    if space_ref_read(g, top, space_ref(id, "changes-closed"))?.is_some() {
+        fail space_fault("changes_route_closed", "The work of this space is no longer applied as uncommitted changes: it and your project went apart. $SPACE_BRANCH_NOW")
+    }
+    let rounds = space_rounds(g, top, id)?
+    let head = rounds.head.clone()
+    let intent: Option<SpaceIntent> = .None
+    if space_ref_read(g, top, space_ref(id, "applying"))? is .Some(at) {
+        intent = .Some(SpaceIntent { at, base: space_ref_read(g, top, space_ref(id, "applying-from"))?, head: space_ref_read(g, top, space_ref(id, "applying-head"))? })
+    }
+    let decided: Result<Result<str, SpaceFate>, SpaceFault> = try space_sorted_out(mut call, id, mut rounds, mut intent)
+    if decided is .Err(fault) {
+        if fault.code != "changes_undecided" { fail fault.clone() }
+        let recorded = space_close_changes(call, id, result, intent)?
+        fail SpaceFault { code: fault.code.clone(), message: "${fault.message} So nothing was changed. $SPACE_BRANCH_NOW", details: space_details_with(fault.details, "\"recorded\":$recorded") }
+    }
+    let base = decided?
+    if base is .Err(fate) {
+        let _ = space_close_changes(call, id, result, .None)?
+        let there = fate.kept.clone()
+        space_args(mut there, fate.edited)
+        let (gone, kept) = (space_shown(fate.thrown), space_shown(there))
+        let way: Result<bool, SpaceFault> = try space_off_head(mut call, head, there)
+        let in_the_way = if way is .Ok(off) { off } else { true }
+        fail SpaceFault { code: "changes_do_not_apply", message: "You threw away part of what was last applied from this space: ${space_some(gone)} ${if gone.count == 1 { "is" } else { "are" }} back as before, while ${space_some(kept)} ${if kept.count == 1 { "is" } else { "are" }} still there or changed since. An apply now would leave out what you threw away without a word, so nothing was changed. $SPACE_BRANCH_NOW${if in_the_way { " Before you merge that branch or switch to it, remove or commit the files of this space that are still in your project, or git will refuse." } else { "" }}",
+            details: space_json("{\"thrownAway\":${space_shown_json(gone)},\"stillThere\":${space_shown_json(kept)}}") }
+    }
+    let from = if base is .Ok(found) { found.clone() } else { start.clone() }
+    let change = space_measure(g, top, space_listed(mut call, from, result, false)?, false)?
+    if change.count == 0 { return "{\"status\":\"nothing_to_apply\"}" }
+    let (ignore_case, precompose) = (space_flag(g, top, "core.ignorecase", false)?, space_flag(g, top, "core.precomposeunicode", false)?)
+    space_names_checked(call, change, result, ignore_case, precompose)?
+    if space_redirected(top, change, ignore_case, precompose) is .Some(folder) {
+        let _ = space_close_changes(call, id, result, .None)?
+        let shown = (space_shown([folder])).paths[0].clone()
+        fail SpaceFault { code: "changes_blocked_by_link", message: "The work of the space writes into $shown, which in your project is a link to another place, so nothing was changed. $SPACE_BRANCH_NOW", details: space_json("{\"path\":${std.json.encode(shown)}}") }
+    }
+    let patch = space_patch_file(mut call, from, result, false) catch {
+        SpaceFault { code, message, .. } => fail SpaceFault { code: "patch_not_possible", message: "A patch of the work of the space could not be built, so nothing was changed. Apply it as a branch instead. Git said: $message", details: space_json("{\"cause\":${std.json.encode(code)}}") },
+    }
+    let checked: Result<SpaceResult, SpaceFault> = try space_check(mut call, from, result, false)
+    if checked is .Err(fault) {
+        if fault.code != "command_timeout" { fail fault.clone() }
+        let _ = space_close_changes(call, id, result, .None)?
+        fail SpaceFault { code: "changes_undecided", message: "Checking whether the work of the space fits your project took longer than 600 seconds, so nothing was changed. $SPACE_BRANCH_NOW", details: space_json("{\"limitMs\":600000}") }
+    }
+    let check = checked?
+    if check.code != 0 { fail space_misfit(mut call, id, start, from, result, change, check)? }
+    let intended = SpaceIntent { at: result.clone(), base: .Some(from.clone()), head: head.clone() }
+    let noted = space_refs_write(call, "openchamber: applying the work of space $id", "update ${space_ref(id, "applying")} $result\nupdate ${space_ref(id, "applying-from")} $from\n${if head is .Some(now) { "update ${space_ref(id, "applying-head")} $now\n" } else { "" }}")?
+    if noted.code != 0 { fail SpaceFault { code: "git_command_failed", message: "git update-ref failed: ${space_said(noted)}", details: space_json("{\"exitCode\":${noted.code}}") } }
+    let done = space_git(g, top, space_apply_args([patch.clone()]), SpaceAsked { ms: 600000, limit: 65536, tail: true, group: true })?
+    if done.code != 0 {
+        let recorded = space_close_changes(call, id, result, .Some(intended))?
+        fail SpaceFault { code: "changes_partly_applied", message: "Applying the work of the space stopped in the middle, so part of it may be in your project already: look at what changed. Your project is now in a state this cannot reason about. $SPACE_BRANCH_NOW Git said: ${space_said(done)}", details: space_json("{\"exitCode\":${done.code},\"recorded\":$recorded}") }
+    }
+    let kept = space_refs_write(call, "openchamber: applied the work of space $id", "update ${space_ref(id, "applied")} $result\nupdate ${space_ref(id, "applied-from")} $from\n${space_head_row(id, head)}${space_intent_gone(id, intended)}")?
+    "{\"status\":\"applied\",\"appliedPaths\":${change.count},\"remembered\":${kept.code == 0},\"nestedRepositories\":${space_shown_json(space_shown(change.nested))},\"conflicted\":${space_shown_json(space_shown(space_conflicted(patch)))}}"
+}
+
+priv fn space_misfit(mut call: SpaceCall, id: str, start: str, from: str, result: str, change: SpaceChange, check: SpaceResult) -> SpaceFault needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let _ = space_close_changes(call, id, result, .None)?
+    let there: Vec<str> = []
+    for path in change.created { if std.sys.Fs.exists("${call.top}/$path") ?? false { there.push(path.clone()) } }
+    let ignored = space_ignored(call, there) ?? []
+    let said = "Git said: ${space_said(check)}"
+    let filtered: Vec<str> = []
+    if ignored.is_empty() { filtered = space_filtered(mut call, from, result) ?? [] }
+    if !filtered.is_empty() {
+        let shown = space_shown(filtered)
+        return SpaceFault { code: "changes_do_not_apply", message: "The work of the space changes ${space_some(shown)} again, which a filter such as Git LFS handles in your project. Files like that cannot be updated as uncommitted changes a second time, so nothing was changed. $SPACE_BRANCH_NOW", details: space_json("{\"exitCode\":${check.code},\"filteredInTheWay\":${space_shown_json(shown)}}") }
+    }
+    if !ignored.is_empty() {
+        let shown = space_shown(ignored)
+        return SpaceFault { code: "changes_do_not_apply", message: "Your project already has ${shown.paths[0]}, which git ignores here, and the work of the space adds a file of the same name, so nothing was changed. $SPACE_BRANCH_NOW $said", details: space_json("{\"exitCode\":${check.code},\"ignoredInTheWay\":${space_shown_json(shown)}}") }
+    }
+    let since = if from == start { "since the space was made" } else { "since its work was last applied here" }
+    SpaceFault { code: "changes_do_not_apply", message: "The work of the space does not fit your project any more: your project changed $since, so nothing was changed now. $SPACE_BRANCH_NOW $said", details: space_json("{\"exitCode\":${check.code}}") }
+}
+
+priv fn space_apply_changes(repository: str, id: str) -> str needs { SpaceSide, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio } fails { SpaceFault } {
+    let g = space_session("code out", "code_out_failed")?
+    let done: Result<str, SpaceFault> = try space_changes_with(g, repository, id)
+    let left = space_session_end(g)
+    if done is .Err(fault) { fail space_left_behind(fault, left) }
+    done?
+}

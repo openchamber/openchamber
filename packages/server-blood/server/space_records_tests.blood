@@ -1,0 +1,355 @@
+namespace server
+
+priv fn space_test_rec_json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+priv fn space_test_rec_file(data_dir: str, id: str) -> str {
+    std.path.normalize("$data_dir/spaces/records/$id.json")
+}
+
+priv fn space_test_rec_dir(data_dir: str) -> str {
+    std.path.normalize("$data_dir/spaces/records")
+}
+
+priv fn space_test_rec_write_raw(data_dir: str, id: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let directory = space_test_rec_dir(data_dir)
+    std.sys.Fs.make_dir_all(directory)?
+    std.sys.write_text(space_test_rec_file(data_dir, id), text)?
+}
+
+priv fn space_test_rec_title(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+priv fn space_test_rec_find(entries: Vec<SpaceRecordListed>, id: str) -> Option<SpaceRecordListed> {
+    for entry in entries { if entry.id == id { return .Some(entry.clone()) } }
+    .None
+}
+
+test "records write read update remove" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("openchamber-space-records-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        assert space_record_read(data_dir, id)?.status == "missing"
+        assert space_record_read(data_dir, id)?.record.is_null()
+
+        let input = space_test_rec_json("{\"network\":{\"mode\":\"allowlist\",\"domains\":[\"api.anthropic.com\"]},\"repository\":\"/home/me/project\"}")
+        let written = space_record_write(data_dir, id, input)?
+        let expected = space_test_rec_json("{\"version\":1,\"placeId\":\"docker\",\"name\":null,\"taskTitle\":null,\"created\":null,\"network\":{\"mode\":\"allowlist\",\"domains\":[\"api.anthropic.com\"]},\"repository\":\"/home/me/project\",\"spacePath\":null,\"projectPath\":null,\"base\":null,\"history\":\"pending\",\"grants\":[],\"setup\":null}")
+        assert written == expected
+
+        let file = space_test_rec_file(data_dir, id)
+        let stat = std.sys.Fs.stat(file)?
+        let file_mode: u16 = stat.mode & 0o777
+        assert file_mode == 0o600
+        let directory_stat = std.sys.Fs.stat(space_test_rec_dir(data_dir))?
+        let directory_mode: u16 = directory_stat.mode & 0o777
+        assert directory_mode == 0o700
+        let entries = std.sys.Fs.list(space_test_rec_dir(data_dir))?
+        assert entries.len() == 1
+        assert entries[0].name == "$id.json"
+        let text = std.sys.Fs.read_text(file)?
+        let expected_text = "{\n  \"version\": 1,\n  \"placeId\": \"docker\",\n  \"name\": null,\n  \"taskTitle\": null,\n  \"created\": null,\n  \"network\": {\n    \"mode\": \"allowlist\",\n    \"domains\": [\n      \"api.anthropic.com\"\n    ]\n  },\n  \"repository\": \"/home/me/project\",\n  \"spacePath\": null,\n  \"projectPath\": null,\n  \"base\": null,\n  \"history\": \"pending\",\n  \"grants\": [],\n  \"setup\": null\n}\n"
+        assert text == expected_text
+
+        let base40 = std.text.repeat("a", 40)
+        let updates = space_test_rec_json("{\"spacePath\":\"/spaces/$id/project\",\"base\":\"$base40\"}")
+        let updated = space_record_update(data_dir, id, updates)?
+        assert updated.status == "ok"
+        assert field_text(updated.record, "spacePath") == "/spaces/$id/project"
+        assert field_text(updated.record, "base") == base40
+        assert field_text(updated.record, "history") == "pending"
+        let history = space_record_update(data_dir, id, space_test_rec_json("{\"history\":\"sent\"}"))?
+        assert field_text(history.record, "history") == "sent"
+        let read = space_record_read(data_dir, id)?
+        assert read.status == "ok"
+        assert field_text(read.record, "history") == "sent"
+        assert (read.record.get("network") ?? .Null) == space_test_rec_json("{\"mode\":\"allowlist\",\"domains\":[\"api.anthropic.com\"]}")
+
+        space_record_remove(data_dir, id)
+        assert space_record_read(data_dir, id)?.status == "missing"
+        space_record_remove(data_dir, id)
+        assert space_record_list(data_dir).is_empty()
+    }
+}
+
+test "records unreadable is never fresh and is not overwritten" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("openchamber-space-records-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        let file = space_test_rec_file(data_dir, id)
+        space_test_rec_write_raw(data_dir, id, "{ \"version\": 1, \"network\": { \"mode\": \"everything\" } }")?
+        let bad_mode = space_record_read(data_dir, id)?
+        assert bad_mode.status == "unreadable"
+        assert bad_mode.record.is_null()
+        space_test_rec_write_raw(data_dir, id, "not json")?
+        assert space_record_read(data_dir, id)?.status == "unreadable"
+        let updated = space_record_update(data_dir, id, space_test_rec_json("{\"history\":\"sent\"}"))?
+        assert updated.status == "unreadable"
+        assert updated.record.is_null()
+        assert (std.sys.Fs.read_text(file)?) == "not json"
+    }
+}
+
+test "records grants leave out values and refuse them under any name" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("openchamber-space-records-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        let model = "{\"kind\":\"model\",\"id\":\"anthropic\",\"provider\":\"anthropic\",\"upstream\":\"https://api.anthropic.com/v1\",\"header\":\"x-api-key\",\"source\":{\"kind\":\"env\",\"name\":\"ANTHROPIC_API_KEY\"}}"
+        let typed = "{\"kind\":\"model\",\"id\":\"openai\",\"provider\":\"openai\",\"upstream\":\"https://api.openai.com/v1\",\"header\":\"authorization\",\"source\":{\"kind\":\"typed\"}}"
+        let domain = "{\"kind\":\"domain\",\"id\":\"open-0a1b2c3d4e5f\",\"upstream\":\"https://registry.example.com/npm/\"}"
+        let login = "{\"kind\":\"login\",\"id\":\"openai\",\"provider\":\"openai\",\"method\":\"chatgpt-token-sharing\"}"
+        let custom = "{\"kind\":\"custom\",\"id\":\"ollama-local\",\"provider\":\"ollama-local\"}"
+        let grants_json = "[$model,$typed,$domain,$login,$custom]"
+        let record = space_test_rec_json("{\"network\":{\"mode\":\"open\"},\"grants\":$grants_json}")
+        let written = space_record_write(data_dir, id, record)?
+        assert (written.get("grants") ?? .Null) == space_test_rec_json(grants_json)
+        let read = space_record_read(data_dir, id)?
+        assert (read.record.get("grants") ?? .Null) == space_test_rec_json(grants_json)
+
+        let model_open = model[0..model.len() - 1].clone()
+        let login_open = login[0..login.len() - 1].clone()
+        let custom_open = custom[0..custom.len() - 1].clone()
+        let domain_open = domain[0..domain.len() - 1].clone()
+        let source_env = "{\"kind\":\"env\",\"name\":\"ANTHROPIC_API_KEY\"}"
+        let bads: Vec<str> = [
+            "$model_open,\"secret\":\"sk-live-1\"}",
+            "$login_open,\"access\":\"eyJ-live\"}",
+            "$login_open,\"upstream\":\"https://api.openai.com/v1\"}",
+            "{\"kind\":\"login\",\"id\":\"openai\",\"provider\":\"openai\",\"method\":\"not a method\"}",
+            "$custom_open,\"upstream\":\"http://localhost:11434/v1\"}",
+            "$custom_open,\"secret\":\"sk-live-1\"}",
+            "$model_open,\"value\":\"sk-live-1\"}",
+            std.text.replace(model, source_env, "{\"kind\":\"typed\",\"value\":\"sk-live-1\"}"),
+            std.text.replace(model, source_env, "{\"kind\":\"env\",\"name\":\"ANTHROPIC_API_KEY\",\"value\":\"sk-live-1\"}"),
+            "$domain_open,\"secret\":\"sk-live-1\"}",
+            "$domain_open,\"header\":\"authorization\"}",
+            std.text.replace(model, "https://api.anthropic.com/v1", "file:///etc/passwd"),
+            std.text.replace(model, "x-api-key", "X-Api-Key"),
+            std.text.replace(model, "\"id\":\"anthropic\"", "\"id\":\"../x\""),
+            std.text.replace(model, source_env, "{\"kind\":\"file\",\"name\":\"/tmp/key\"}"),
+        ]
+        for bad in bads {
+            let candidate = space_test_rec_json("{\"network\":{\"mode\":\"open\"},\"grants\":[$bad]}")
+            let result = try space_record_write(data_dir, id, candidate)
+            assert result.is_err()
+        }
+        let bad_url = space_test_rec_json("{\"network\":{\"mode\":\"open\"},\"grants\":[{\"kind\":\"domain\",\"id\":\"x\",\"upstream\":\"not a url\"}]}")
+        assert (try space_record_write(data_dir, id, bad_url)).is_err()
+
+        let later = std.r#test.TempDir.with_prefix("openchamber-space-records-")?
+        defer later.close_quiet()
+        let later_dir = later.path()
+        let later_id = "b1b2c3d4e5f6"
+        let unknown_grants = "{\"version\":1,\"network\":{\"mode\":\"allowlist\",\"domains\":[\"a.example.com\"]},\"repository\":\"/home/me/project\",\"history\":\"sent\",\"grants\":[{\"kind\":\"git\",\"id\":\"github\"},$domain]}"
+        space_test_rec_write_raw(later_dir, later_id, unknown_grants)?
+        let later_read = space_record_read(later_dir, later_id)?
+        assert later_read.status == "ok"
+        assert (later_read.record.get("network") ?? .Null) == space_test_rec_json("{\"mode\":\"allowlist\",\"domains\":[\"a.example.com\"]}")
+        assert field_text(later_read.record, "repository") == "/home/me/project"
+        assert field_text(later_read.record, "history") == "sent"
+        assert (later_read.record.get("grants") ?? .Null) == space_test_rec_json("[$domain]")
+
+        space_test_rec_write_raw(data_dir, id, "{\"version\":1,\"network\":{\"mode\":\"open\",\"domains\":[]}}")?
+        let older = space_record_read(data_dir, id)?
+        assert older.status == "ok"
+        assert (older.record.get("grants") ?? .Null) == space_test_rec_json("[]")
+    }
+}
+
+test "records keep setup and forget only an unreadable one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("openchamber-space-records-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        let _ = space_record_write(data_dir, id, space_test_rec_json("{\"network\":{\"mode\":\"open\"},\"grants\":[]}"))?
+        let failed_json = "{\"state\":\"failed\",\"total\":2,\"index\":1,\"command\":\"npm install\",\"exitCode\":1,\"timedOut\":false,\"output\":\"npm ERR! 403\",\"finishedAt\":\"2026-09-28T10:00:00.000Z\"}"
+        let setup_value = space_test_rec_json(failed_json)
+        let updated = space_record_update(data_dir, id, space_test_rec_json("{\"setup\":$failed_json}"))?
+        assert (updated.record.get("setup") ?? .Null) == setup_value
+        let read = space_record_read(data_dir, id)?
+        assert (read.record.get("setup") ?? .Null) == setup_value
+
+        let failed_open = failed_json[0..failed_json.len() - 1].clone()
+        let with_secret = space_test_rec_json("{\"setup\":$failed_open,\"secret\":\"x\"}}")
+        assert (try space_record_update(data_dir, id, with_secret)).is_err()
+        let big_output = std.text.repeat("x", 40960)
+        let big_setup = space_test_rec_json("{\"setup\":{\"state\":\"failed\",\"total\":2,\"index\":1,\"command\":\"npm install\",\"exitCode\":1,\"timedOut\":false,\"output\":\"$big_output\",\"finishedAt\":\"2026-09-28T10:00:00.000Z\"}}")
+        assert (try space_record_update(data_dir, id, big_setup)).is_err()
+
+        space_test_rec_write_raw(data_dir, id, "{\"version\":1,\"network\":{\"mode\":\"allowlist\",\"domains\":[\"a.example.com\"]},\"setup\":{\"state\":\"paused\"}}")?
+        let later = space_record_read(data_dir, id)?
+        assert later.status == "ok"
+        assert (later.record.get("network") ?? .Null) == space_test_rec_json("{\"mode\":\"allowlist\",\"domains\":[\"a.example.com\"]}")
+        assert (later.record.get("setup") ?? .Null).is_null()
+    }
+}
+
+test "records refuse a record that is not one and an id that is not a space id" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("openchamber-space-records-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        let bad_network = space_test_rec_json("{\"network\":{\"mode\":\"open\",\"domains\":[\"not a name\"]}}")
+        assert (try space_record_write(data_dir, id, bad_network)).is_err()
+        let empty = space_test_rec_json("{\"network\":{\"mode\":\"open\"}}")
+        let bad_id = try space_record_write(data_dir, "../etc", empty)
+        let .Err(write_err) = bad_id else { assert false; SpaceFault { code: "", message: "" } }
+        assert write_err.code == "invalid_space_id"
+        assert write_err.message.contains("space id")
+        let bad_read = try space_record_read(data_dir, "../etc")
+        let .Err(read_err) = bad_read else { assert false; SpaceRecordRead { status: "", record: .Null } }
+        assert read_err.code == "invalid_space_id"
+        assert read_err.message.contains("space id")
+    }
+}
+
+test "records take only allowlist domain names" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("openchamber-space-records-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        let accepted: Vec<str> = [
+            "{\"network\":{\"mode\":\"allowlist\",\"domains\":[\"api.anthropic.com\",\"registry.npmjs.org\",\"a-b.example\"]}}",
+            "{\"network\":{\"mode\":\"allowlist\",\"domains\":[]}}",
+        ]
+        for text in accepted {
+            assert (try space_record_write(data_dir, id, space_test_rec_json(text))).is_ok()
+        }
+        let bad_domains: Vec<str> = [
+            "localhost", "10.0.0.1", "Api.Example.com", "a_b.example", "-a.example",
+            "a.example.", "a..example", "https://a.example", "a.example/path",
+        ]
+        for domain in bad_domains {
+            let record = space_test_rec_json("{\"network\":{\"mode\":\"allowlist\",\"domains\":[${std.json.encode(domain)}]}}")
+            assert (try space_record_write(data_dir, id, record)).is_err()
+        }
+        let open = space_record_write(data_dir, id, space_test_rec_json("{\"network\":{\"mode\":\"open\"}}"))?
+        assert (open.get("network") ?? .Null) == space_test_rec_json("{\"mode\":\"open\",\"domains\":[]}")
+        let bad_mode = space_test_rec_json("{\"network\":{\"mode\":\"all\"}}")
+        assert (try space_record_write(data_dir, id, bad_mode)).is_err()
+    }
+}
+
+test "records list readable ones with place name and time" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("openchamber-space-records-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        assert space_record_list(data_dir).is_empty()
+        let record = space_test_rec_json("{\"placeId\":\"docker-ssh\",\"name\":\"On the box\",\"created\":\"2026-10-11T10:00:00.000Z\",\"network\":{\"mode\":\"open\"},\"repository\":\"/home/me/project\"}")
+        let _ = space_record_write(data_dir, id, record)?
+        space_test_rec_write_raw(data_dir, "b1b2c3d4e5f6", "{\"version\":1,\"network\":{\"mode\":\"open\",\"domains\":[]},\"repository\":\"/home/me/other\"}")?
+        let directory = space_test_rec_dir(data_dir)
+        std.sys.write_text("$directory/c1c2c3d4e5f6.json.1.tmp", "{")?
+        std.sys.write_text("$directory/notes.json", "{}")?
+        let listed = space_record_list(data_dir)
+        assert listed.len() == 2
+        let .Some(first) = space_test_rec_find(listed, id) else { assert false; SpaceRecordListed { id: "".clone(), record: .Null } }
+        assert field_text(first.record, "placeId") == "docker-ssh"
+        assert field_text(first.record, "name") == "On the box"
+        assert field_text(first.record, "created") == "2026-10-11T10:00:00.000Z"
+        let .Some(older) = space_test_rec_find(listed, "b1b2c3d4e5f6") else { assert false; SpaceRecordListed { id: "".clone(), record: .Null } }
+        assert field_text(older.record, "placeId") == "docker"
+        assert (older.record.get("name") ?? .Null).is_null()
+        assert (older.record.get("created") ?? .Null).is_null()
+    }
+}
+
+test "task title round trips agent replacement and user ownership" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("space-title-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        let _ = space_record_write(data_dir, id, space_test_rec_json("{\"network\":{\"mode\":\"allowlist\"},\"name\":\"Space\"}"))?
+        assert (space_record_read(data_dir, id)?.record.get("taskTitle") ?? .Null).is_null()
+        let _ = space_record_title(data_dir, id, space_test_rec_title("Agent first"), "agent")?
+        let _ = space_record_title(data_dir, id, space_test_rec_title("Agent next"), "agent")?
+        assert (space_record_read(data_dir, id)?.record.get("taskTitle") ?? .Null) == space_test_rec_json("{\"title\":\"Agent next\",\"by\":\"agent\"}")
+        let _ = space_record_title(data_dir, id, space_test_rec_title("Mine"), "user")?
+        let refused = space_record_title(data_dir, id, space_test_rec_title("Agent again"), "agent")?
+        assert !refused.applied
+        assert refused.task_title == space_test_rec_json("{\"title\":\"Mine\",\"by\":\"user\"}")
+        let _ = space_record_title(data_dir, id, space_test_rec_title("Mine again"), "user")?
+        assert (space_record_read(data_dir, id)?.record.get("taskTitle") ?? .Null) == space_test_rec_json("{\"title\":\"Mine again\",\"by\":\"user\"}")
+    }
+}
+
+test "task title sanitizes hostile text and ignores empty or non-string proposals" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("space-title-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        let _ = space_record_write(data_dir, id, space_test_rec_json("{\"network\":{\"mode\":\"allowlist\"},\"name\":\"Space\"}"))?
+        let hostile_bytes = std.bytes.Bytes.new()
+        hostile_bytes.push_str(" ")
+        hostile_bytes.push_byte(0)
+        hostile_bytes.push_byte(27)
+        hostile_bytes.push_str(std.text.from_scalar(0x202e))
+        hostile_bytes.push_str(std.text.from_scalar(0x2067))
+        hostile_bytes.push_str(std.text.repeat("x", 150))
+        hostile_bytes.push_byte(127)
+        hostile_bytes.push_str("\nSecond line")
+        let hostile = hostile_bytes.to_str()?
+        let _ = space_record_title(data_dir, id, .Str { value: hostile }, "agent")?
+        let x120 = std.text.repeat("x", 120)
+        assert (space_record_read(data_dir, id)?.record.get("taskTitle") ?? .Null) == space_test_rec_json("{\"title\":\"$x120\",\"by\":\"agent\"}")
+        let ignored: Vec<std.json.Value> = [
+            std.json.Value.Null,
+            space_test_rec_json("123"),
+            space_test_rec_json("{}"),
+            .Str { value: "${std.text.from_scalar(0x202e)}  " },
+        ]
+        for title in ignored {
+            let result = space_record_title(data_dir, id, title, "agent")?
+            assert !result.applied
+        }
+        assert space_sanitize_task_title("  Normal task  \nMore") == "Normal task"
+    }
+}
+
+test "task title keeps the previous record after a failed atomic write" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("space-title-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        let _ = space_record_write(data_dir, id, space_test_rec_json("{\"network\":{\"mode\":\"allowlist\"},\"name\":\"Space\"}"))?
+        let _ = space_record_title(data_dir, id, space_test_rec_title("Before"), "agent")?
+        let file = space_test_rec_file(data_dir, id)
+        let pid = std.sys.Process.pid()
+        let temporary = "$file.$pid.tmp"
+        std.sys.Fs.make_dir_all(temporary)?
+        let failed = try space_record_title(data_dir, id, space_test_rec_title("After"), "user")
+        assert failed.is_err()
+        assert (space_record_read(data_dir, id)?.record.get("taskTitle") ?? .Null) == space_test_rec_json("{\"title\":\"Before\",\"by\":\"agent\"}")
+    }
+}
+
+test "task title reads older records and drops malformed titles" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("space-title-")?
+        defer t.close_quiet()
+        let data_dir = t.path()
+        let id = "a1b2c3d4e5f6"
+        let _ = space_record_write(data_dir, id, space_test_rec_json("{\"network\":{\"mode\":\"allowlist\"},\"name\":\"Space\"}"))?
+        space_test_rec_write_raw(data_dir, id, "{\"version\":1,\"network\":{\"mode\":\"allowlist\"},\"name\":\"Space\"}")?
+        let older = space_record_read(data_dir, id)?
+        assert older.status == "ok"
+        assert (older.record.get("taskTitle") ?? .Null).is_null()
+        space_test_rec_write_raw(data_dir, id, "{\"version\":1,\"network\":{\"mode\":\"allowlist\"},\"taskTitle\":{\"title\":\"Broken owner\",\"by\":\"unknown\"}}")?
+        let broken = space_record_read(data_dir, id)?
+        assert broken.status == "ok"
+        assert (broken.record.get("taskTitle") ?? .Null).is_null()
+        assert field_text(broken.record.get("network") ?? .Null, "mode") == "allowlist"
+    }
+}
