@@ -33,6 +33,11 @@ foreign_write_taken	signin	server/access_image.blood	    if writing && !sc_inbou
 key_beats_session	signin	server/login.blood	{ "authorization" } else { "cookie" }	{ "cookie" } else { "authorization" }
 squad_worker_runs_free	sessions	server/agent_callbacks.blood	field_text(link, "kind") != "workflow-agent"	field_text(link, "kind") == "workflow-agent"
 moved_queue_left_behind	sessions	server/queue_api.blood	    owner.with_mutex { mut q => queue_moves(mut q, config) }	    owner.with_mutex { mut q => if false { queue_moves(mut q, config) } }
+chat_state_twice	quota	server/activity.blood	        notice_share(mut p, heard.changed)	        notice_share(mut p, heard.changed); notice_share(mut p, heard.each)
+limit_share_flipped	quota	domains/ocquota/providers.blood	if included > 0.0 { window.used = .Some(share(used, included)) }	if included > 0.0 { window.used = .Some(share(included, used)) }
+spend_tools_unasked	quota	server/usage_sync.blood	            path.push("&tools=${q.tools}")	            path.push("&tools=false")
+visibility_without_session	quota	server/push_runtime.blood	    if route == 1547 && req.header("cookie").is_none() {	    if false && req.header("cookie").is_none() {
+dead_phone_kept	quota	server/push_fanout.blood	    if browsers.len() == 0 && phones.len() == 0 { return }	    if browsers.len() == 0 || phones.len() == 0 { return }
 config_backup_lost	opencode	domains/occonfig/files.blood	if backup && !has_secrets(before)	if !backup && !has_secrets(before)
 plugin_conflict_code	opencode	server/plugin_config.blood	return problem(409, "Plugin file \"${target.name}\" already exists")	return problem(400, "Plugin file \"${target.name}\" already exists")
 plugin_source_open_to_hub	opencode	server/plugin_config.blood	if route == 1644 || (route == 1637 && paired)	if route == 1644 && paired
