@@ -85,7 +85,7 @@ priv fn outcome(result: Result<(), SpeechTreeError>) -> str {
         .Ok(_) => "ok",
         .Err(.Asset(name)) => "asset $name",
         .Err(.Changed(path)) => "changed $path",
-        .Err(.Io) => "io",
+        .Err(.Io(_)) => "io",
     }
 }
 

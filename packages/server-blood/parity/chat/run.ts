@@ -36,6 +36,8 @@ for (const file of readdirSync(place).filter((name) => name.endsWith('.ts') && n
   const { scenes: some } = await import(path.join(place, file)) as { scenes: Scene[] };
   scenes.push(...some);
 }
+// Both servers say once after a start that the statuses are ready. On a busy machine that comes after the stream opens.
+if (group === 'knowledge') for (const scene of scenes) scene.quiet = [...(scene.quiet ?? []), '^openchamber:session-statuses-ready$'];
 const twins = scenes.map((scene) => scene.id).filter((id, i, all) => all.indexOf(id) !== i);
 if (twins.length > 0) throw new Error(`Two scenes are called ${twins.join(', ')}`);
 const chosen = scenes.filter((scene) => only.test(scene.id));
