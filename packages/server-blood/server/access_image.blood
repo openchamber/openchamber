@@ -475,6 +475,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         let verdict = forward_admission(req, fields, config, session)
         // A file address the router does not take still never reaches OpenCode.
         if ext_open(config) && ext_stray(req, path) && (verdict is .Proceed || path.starts_with("/api/guest-files/")) { return .Reply(ext_plain(404)) }
+        // The socket was let in above. Without a password a key that opens nothing closes nothing either.
+        if config.open_ui && websocket && ws_allowed && verdict is .Reply(refusal) && refusal.status == 401 { return .Proceed }
         return move verdict
     }
     // Do not reveal whether a folder exists or matches a grant before login.

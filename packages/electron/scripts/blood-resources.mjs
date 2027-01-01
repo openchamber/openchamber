@@ -21,7 +21,8 @@ export async function checkBloodUI(dist) {
   await access(path.join(dist, 'mini-chat.html'));
 }
 
-export async function checkBloodResources(root, manifest) {
+/** `contents: false` skips the checksums of every file: development starts the same unpacked package again and again. */
+export async function checkBloodResources(root, manifest, { contents = true } = {}) {
   const arch = bloodTarget();
   const platform = process.platform;
   const pin = manifest.devDependencies['@opencode/server'];
@@ -41,8 +42,10 @@ export async function checkBloodResources(root, manifest) {
   }
   const resources = { platform, arch, version: manifest.version, opencode: pin, extensions: extensions.length };
   if (platform === 'win32') {
-    await checkWindowsFiles(root, arch, await readFile(file('SHA256SUMS'), 'utf8'), ['bin', 'lib', 'libexec']);
-    await checkWindowsFiles(file('data'), arch, await readFile(file('data/SHA256SUMS'), 'utf8'), ['espeak-ng-data']);
+    if (contents) {
+      await checkWindowsFiles(root, arch, await readFile(file('SHA256SUMS'), 'utf8'), ['bin', 'lib', 'libexec']);
+      await checkWindowsFiles(file('data'), arch, await readFile(file('data/SHA256SUMS'), 'utf8'), ['espeak-ng-data']);
+    }
     for (const name of ['libexec/git2.dll', 'libexec/sqlite3.dll', 'libexec/onnxruntime.dll', 'libexec/opencode-server/node.exe', 'data/espeak-ng-data/phontab']) {
       await access(file(name));
     }
@@ -91,7 +94,7 @@ export async function checkBloodResources(root, manifest) {
   ]) {
     if (readBinaryArchitecture(file(name), platform) !== arch) throw new Error(`Expected ${platform} ${arch}: ${name}`);
   }
-  for (const [cwd, sums] of [[root, account ? ['SHA256SUMS', 'ACCOUNT.sha256'] : ['SHA256SUMS']], [file('data'), ['SHA256SUMS']]]) {
+  for (const [cwd, sums] of !contents ? [] : [[root, account ? ['SHA256SUMS', 'ACCOUNT.sha256'] : ['SHA256SUMS']], [file('data'), ['SHA256SUMS']]]) {
     if (mac) execFileSync('/usr/bin/shasum', ['-a', '256', '-c', ...sums], { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
     else execFileSync(process.env.OC_NIX_SHA256SUM || '/usr/bin/sha256sum', ['--strict', '--quiet', '-c', ...sums], { cwd });
   }
