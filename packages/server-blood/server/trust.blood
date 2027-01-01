@@ -197,7 +197,7 @@ priv fn trust_guard(req: http.Request, config: Access) -> Option<http.Response> 
 // The folder a question is about, from the query or the body, never from the header.
 priv fn trust_path(raw: str, config: Access) -> str {
     let path = occonfig.js_trim(raw)
-    if path.is_empty() || ocdirlock.absolute(path) { return path }
+    if path.is_empty() || ocdirlock.accepted(path) { return path }
     std.path.normalize("${occapabilities.found(config.shell_env, "PWD") ?? "/"}/$path")
 }
 

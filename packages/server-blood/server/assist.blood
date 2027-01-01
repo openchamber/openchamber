@@ -238,14 +238,15 @@ priv fn assist_patch(row: std.json.Value, value: str, clear: bool) -> str {
     "$patch}"
 }
 
-priv fn assist_save(config: Access, id: str, value: str, row: std.json.Value, clear: bool) -> bool
+priv fn assist_save(config: Access, id: str, value: str, row: std.json.Value, clear: bool, mut told: Vec<str>) -> bool
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    assist_write(config, id, assist_patch(row, value, clear), row) == 200
+    assist_write(config, id, assist_patch(row, value, clear), row, mut told) == 200
 }
 
 // Saves a change of the session's own namespace if nobody changed the row it
 // was made from. 409 means somebody did.
-priv fn assist_write(config: Access, id: str, patch: str, row: std.json.Value) -> u16
+// `told` gets the saved metadata, for the windows.
+priv fn assist_write(config: Access, id: str, patch: str, row: std.json.Value, mut told: Vec<str>) -> u16
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let lock = work_owner(config) ?? return 503
     defer release_results(move lock)
@@ -258,27 +259,28 @@ priv fn assist_write(config: Access, id: str, patch: str, row: std.json.Value) -
     let .Call { call, continuation: finish } = next else { return 502 }
     if call.kind != .Update || call.id != id || call.directory != config.root { return 502 }
     let .Done(saved) = ocsession.resume(finish, work_write(config, call, previous)) else { return 502 }
+    if saved.status == 200 { told.push((queue_value(std.json.Value.parse(call.body) ?? .Null, "metadata")).encode()) }
     saved.status
 }
 
-priv fn assist_run(config: Access, job: AssistJob) -> Option<str>
+priv fn assist_run(config: Access, job: AssistJob, mut told: Vec<str>) -> Option<str>
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let id = job.id.clone()
     if job.renew {
-        assist_renew(config, id)
+        assist_renew(config, id, mut told)
         return .None
     }
-    if job.revert { assist_reverted(config, id) }
+    if job.revert { assist_reverted(config, id, mut told) }
     let row = assist_session(config, id)?
     if job.revert || !job.remove.is_empty() {
         let oc = context_field(context_field(row, "metadata"), "openchamber")
         let assist = context_field(oc, "assist")
         if job.revert {
             if !assist.is_null() || !context_field(oc, "lastRecap").is_null() {
-                let _ = assist_save(config, id, "null", row, true)
+                let _ = assist_save(config, id, "null", row, true, mut told)
             }
         } else if field_text(assist, "forMessageID") == job.remove {
-            let _ = assist_save(config, id, "null", row, false)
+            let _ = assist_save(config, id, "null", row, false, mut told)
         }
         return .None
     }
@@ -299,11 +301,11 @@ priv fn assist_run(config: Access, job: AssistJob) -> Option<str>
     if a.is_empty() && result.answer.quote.is_empty() && result.answer.replies.is_empty() { return .None }
     let first = result.answer.replies.get_cloned(0) ?? ""
     let text = "{\"recap\":${std.json.encode(a)},\"suggestion\":${std.json.encode(first)},\"replies\":${std.json.encode(result.answer.replies)},\"quote\":${std.json.encode(result.answer.quote)},\"asked\":${result.answer.asked},\"forMessageID\":${std.json.encode(context.last)},\"generatedAt\":${machine_time()}}"
-    if !assist_save(config, id, text, fresh, !a.is_empty()) { return .None }
+    if !assist_save(config, id, text, fresh, !a.is_empty(), mut told) { return .None }
     .Some(context.last.clone())
 }
 
-priv fn assist_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+priv fn assist_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
     if config.assist_root.path.is_empty() { return }
     while !queue.with_mutex({ mut q => q.stopped }) {
@@ -314,8 +316,10 @@ priv fn assist_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
             continue
         }
         let here = assist_scope(config, queue, job.id)
+        let told: Vec<str> = []
         if !job.revert && !job.renew && job.remove.is_empty() && job.due == 0 {
-            let allowed = provide { AssistGate(here, queue, job) } { assist_classify(here, queue, job) }
+            let allowed = provide { AssistGate(here, queue, job) } { assist_classify(here, queue, job, mut told) }
+            for metadata in told { marks_tell(pages, here.root, job.id, metadata) }
             queue.with_mutex { mut q =>
                 if !assist_current(q, job) { return }
                 if !q.agent.verdicts.contains(job.id) { notice_verdict(mut q, job.id, "", "") }
@@ -325,7 +329,8 @@ priv fn assist_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
             }
             continue
         }
-        let saved = provide { AssistGate(here, queue, job) } { assist_run(here, job) }
+        let saved = provide { AssistGate(here, queue, job) } { assist_run(here, job, mut told) }
+        for metadata in told { marks_tell(pages, here.root, job.id, metadata) }
         if job.renew {
             queue.with_mutex { mut q => if assist_current(q, job) { assist_forget(mut q, job.id) } }
             continue

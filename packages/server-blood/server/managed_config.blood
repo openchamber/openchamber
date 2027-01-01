@@ -16,10 +16,7 @@ priv fn managed_document(config: Access, disabled: Vec<str>) -> Option<str> need
     let plugins: Vec<std.json.Value> = [.Str("-opencode.browser"), .Str("-opencode.tool.codemode-agents")]
     if (tools.get("image") ?? .Null) == .Bool(true) { plugins.push(.Str("-opencode.tool.image-generate")) }
     if (tools.get("schedule") ?? .Null) == .Bool(true) || (tools.get("control") ?? .Null) == .Bool(true) { plugins.push(.Str("-opencode.tool.automation")) }
-    if !managed_tool_host(config) && !config.limit_token.is_empty() {
-        let dir = "${config.profile.path}/$TOOLS_PLUGIN"
-        if bridge_folder(dir, "${config.profile.path}/$TOOLS_FILE") { plugins.push(.Str(dir)) }
-    }
+    if !config.limit_token.is_empty() && tools_folder(config) { plugins.push(.Str("${config.profile.path}/$TOOLS_PLUGIN")) }
     let out = std.json.object()
     out.push("plugins", queue_list(plugins))
     let root = authoring_root(config)

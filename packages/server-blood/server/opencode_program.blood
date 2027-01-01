@@ -36,8 +36,8 @@ priv fn program_env(config: Access, binary: str) -> Vec<str> needs { std.sys.Pro
     out
 }
 
-// The folder of the program, and that of the Node or Bun its first line asks for, come first in PATH,
-// the last one in front.
+// The folder of the program, and that of the Node or Bun its first line asks for, come first in the PATH of this
+// server, the last one in front. What the login shell of the user names stays before them.
 priv fn program_variables(config: Access, binary: str) -> Vec<(str, str)> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if binary.is_empty() || program_bundled(binary) || (std.os.target() is .Windows) { return config.opencode_env.clone() }
     let folders: Vec<str> = [std.path.parent(binary) ?? ""]
@@ -47,9 +47,12 @@ priv fn program_variables(config: Access, binary: str) -> Vec<(str, str)> needs 
     let path = ""
     for (name, value) in config.opencode_env { if name == "PATH" { path = value.clone() } else { out.push((name.clone(), value.clone())) } }
     let parts: Vec<str> = []
+    let first: Vec<str> = []
     path_parts(path, mut parts)
+    path_parts(config.login_path, mut first)
     for folder in folders { if !folder.is_empty() && !parts.contains(folder) { parts.insert(0, folder.clone()) ?? () } }
-    out.push(("PATH", std.text.join(parts, ":")))
+    for part in parts { if !first.contains(part) { first.push(part.clone()) } }
+    out.push(("PATH", std.text.join(first, ":")))
     out
 }
 

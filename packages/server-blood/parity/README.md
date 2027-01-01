@@ -89,6 +89,22 @@ A scene in `chat/scenes/` starts chats in `chat/opencode.ts`, an OpenCode stand-
 
 Events are compared in order. Two kinds are compared as sets, because their order against the turn is chance in the old server too: notes about a chat (`aside`) and writes of such notes (`marks`).
 
+## OpenCode: configuration, sign-ins, start and restart
+
+Addresses that read and write the configuration of OpenCode are played as scenes: files before the first request, answers of OpenCode, requests. Compared are status, body, headers, files with their modes and links, and what OpenCode was asked.
+
+```sh
+parity/daily.sh opencode                                   # recorded old answers against a new build
+PARITY_RECORD=<old checkout> parity/daily.sh opencode      # compares both servers and writes the answers again
+./stands.sh 1 "$OLD" blood="$BLOOD" && bun opencode/run.ts out/state-1.json blood out/routes.json --only '^oauth'
+bun opencode/life.ts "$OLD" "$BLOOD" out/life.json --only 'background service'
+bun opencode/report.ts out/routes.json reports/opencode.md # one row per address
+```
+
+- `opencode/run.ts` plays the scenes of `opencode/*.ts` against running servers. Target `old` with a second old server on the stand shows what is noise. It also stands in for the outside world at `127.0.0.1:45871`: lists of models, a page a sign-in returns to, a classifier.
+- `opencode/life.ts` starts both servers in a namespace without OpenCode, puts `opencode/program.mjs` there as the program and watches it: how it is found, with which arguments, environment and configuration it starts, what happens when it exits, hangs, is too old or is killed, the shared service, chats left over from OpenCode 1.
+- There is no list of accepted differences. Scenes never ask a model or a public service.
+
 ## Sign-in
 
 Access depends on who asks and from where, so `signin` is compared as a full table, not only by search. All of it uses invented accounts from `fixtures.ts` and runs without a network (`unshare -rn`, then `ip link set lo up`).

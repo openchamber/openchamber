@@ -118,6 +118,8 @@ pub fn tick(reg: Registry) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.s
             i -= 1
             let last = state.terminals[i].active
             if time <= last || time - last < 1800000000000 { continue }
+            // A dev server an agent started runs until it is stopped or its chat ends.
+            if !state.terminals[i].exited && !state.terminals[i].agent.is_empty() { continue }
             if (state.clients.any { c => c.ids.contains(state.terminals[i].id) }) { continue }
             let .Some(t) = state.terminals.try_remove(i) else { continue }
             retired.push_linear(move t)

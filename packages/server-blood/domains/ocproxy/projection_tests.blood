@@ -83,3 +83,15 @@ test "tool envelopes retain card results and mark failed actions" {
     assert text(marker.get("envelope")?, "action") == "workflow.run"
     assert marker.get("envelope")?.get("ok")?.as_bool() == .Some(false)
 }
+
+test "chats show the mode and the metadata an older version kept beside OpenCode" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/profile")?
+        std.sys.write_text("/profile/settings.json", r#"{"permissionAutoAccept":{"sessions":{"a":"safety","b":true,"c":"auto","d":"odd"},"revision":1}}"#)?
+        std.sys.write_text("/profile/sessions-metadata.json", r#"{"b":{"openchamber":{"work":{"state":"open"},"knowledge_context_delivered":1}}}"#)?
+        let state = State.new()
+        let page = r#"{"data":[{"id":"a","metadata":{"x":1}},{"id":"b","metadata":{"y":1}},{"id":"c","metadata":{"permissions":{"mode":"ask"}}},{"id":"d"}]}"#
+        let body = project(mut state, Projection { path: "/api/session", data_dir: "/profile" }, page) ?? ""
+        assert body == r#"{"data":[{"id":"a","metadata":{"x":1,"permissions":{"mode":"safety"}}},{"id":"b","metadata":{"openchamber":{"work":{"state":"open"}},"permissions":{"mode":"auto"}}},{"id":"c","metadata":{"permissions":{"mode":"ask"}}},{"id":"d"}]}"#
+    }
+}

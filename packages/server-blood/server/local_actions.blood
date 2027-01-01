@@ -1,0 +1,419 @@
+namespace server
+
+// The saved commands of a project, run for an agent as the actions menu runs
+// them for the user. Follows openchamber-control/project-actions.ts.
+
+priv const ACTION_UNTRUSTED: str = "This shared action comes from the repository's .openchamber/project.json, which the user has not trusted on this computer yet. The user trusts it once by running one of these actions from the actions menu; until then it cannot run from here."
+priv const ACTION_BACKGROUND: str = " It runs in the background and shows in the user's actions menu as started by you. Read its output with actions.logs, and stop it with actions.stop once it is no longer needed. It also stops when this session is archived or OpenChamber quits."
+
+priv struct ActionRow { row: std.json.Value, directory: str, untrusted: bool }
+priv struct ActionList { rows: Vec<ActionRow> }
+
+priv enum ActionState {
+    Ready { url: str, status: u64 }
+    Exited { url: str, status: u64, code: Option<u32> }
+    Starting { url: str, status: u64 }
+    NoAddress
+}
+
+priv fn local_actions_enabled(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    queue_flag(service_settings(config), "agentActionsToolEnabled")
+}
+
+priv fn action_holds(outer: str, inner: str) -> bool { inner == outer || inner.starts_with("$outer/") }
+
+priv fn action_checkout(folder: str) -> str needs { std.sys.Fs } {
+    let place = folder.clone()
+    for _ in 0..64 {
+        if (try std.sys.Fs.stat(std.path.join(place, ".git"))).is_ok() { return place }
+        let up = std.path.parent(place) ?? return ""
+        if up == place || up.is_empty() { return "" }
+        place = up.clone()
+    }
+    ""
+}
+
+// The registered project a folder belongs to: the closest one around it in its
+// own checkout, or the same folder of the main checkout of its repository.
+priv fn action_project(config: Access, folder: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let rows = service_settings(config).get("projects") ?? .Null
+    let top = action_checkout(folder)
+    let best = ""
+    for i in 0..rows.len() {
+        let path = field_text(rows.at(i) ?? .Null, "path")
+        if path.is_empty() || !action_holds(path, folder) || (!top.is_empty() && !action_holds(top, path)) { continue }
+        if path.len() > best.len() { best = path }
+    }
+    if !best.is_empty() || top.is_empty() { return best }
+    let common = tree_common(folder) ?? return ""
+    if !common.ends_with("/.git") { return "" }
+    let primary = common[0..common.len() - 5].clone()
+    let inside = if folder == top { "" } else { folder[top.len() + 1..folder.len()].clone() }
+    for i in 0..rows.len() {
+        let path = field_text(rows.at(i) ?? .Null, "path")
+        if path.is_empty() || !action_holds(primary, path) { continue }
+        let part = if path == primary { "" } else { path[primary.len() + 1..path.len()].clone() }
+        if !part.is_empty() && !action_holds(part, inside) { continue }
+        if path.len() > best.len() { best = path }
+    }
+    best
+}
+
+priv fn action_platform() -> str { match std.os.target() { .Windows => "windows", .MacOs => "macos", _ => "linux" } }
+
+// None when the folder belongs to no project.
+priv fn action_rows(config: Access, folder: str) -> Option<ActionList> needs { ProjectFiles, std.sys.Fs, std.os.Libc } {
+    let project = action_project(config, folder)
+    if project.is_empty() { return .None }
+    let setup = project_setup(config, project)
+    let trusted = queue_flag(queue_value(setup, "trust"), "trusted")
+    let found = setup.get("projectActions") ?? .Null
+    let out = ActionList { rows: [] }
+    for i in 0..found.len() {
+        let row = found.at(i) ?? continue
+        let places = row.get("platforms") ?? .Null
+        let fits = places.len() == 0
+        for n in 0..places.len() { if (places.at(n) ?? .Null) == .Str(action_platform()) { fits = true } }
+        if !fits { continue }
+        let directory = if field_text(row, "runIn") == "parent" { project.clone() } else { folder.clone() }
+        out.rows.push(ActionRow { directory, untrusted: field_text(row, "source") == "shared" && !trusted, row })
+    }
+    .Some(out)
+}
+
+priv fn action_label(name: str) -> str {
+    let out = ""
+    let low = std.text.ascii_lower_str(name)
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) { out.push(low[i..i + 1]) }
+        else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+    }
+    if out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.len() <= 63 { return out }
+    let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(out)))[0..6].clone()
+    let head = out[0..56].clone()
+    while head.ends_with("-") { head = head[0..head.len() - 1].clone() }
+    "$head-$hash"
+}
+
+// Dots and dashes an empty value left in the host go away.
+priv fn action_host(authority: str) -> str {
+    let at = if (try authority.rfind("@")) is .Ok(mark) { mark + 1 } else { 0 }
+    let server = authority[at..authority.len()].clone()
+    if server.starts_with("[") { return authority.clone() }
+    let colon = server.rfind(":") ?? server.len()
+    let parts: Vec<str> = []
+    for raw in server[0..colon].clone().split(".") {
+        let part = raw.clone()
+        while part.starts_with("-") { part = part[1..part.len()].clone() }
+        while part.ends_with("-") { part = part[0..part.len() - 1].clone() }
+        if !part.is_empty() { parts.push(part) }
+    }
+    "${authority[0..at]}${std.text.join(parts, ".")}${server[colon..server.len()]}"
+}
+
+priv fn action_filled(template: str, branch: str, linked: bool) -> str {
+    let names = branch.split("/")
+    let tree = if linked && !branch.is_empty() && branch != "main" && branch != "master" { action_label(names[names.len() - 1]) } else { "" }
+    let full = template.replace("{worktree}", tree).replace("{branch}", action_label(branch))
+    let start: u64 = 0
+    if (try full.find("://")) is .Ok(mark) { if ready_scheme(full[0..mark].clone()) { start = mark + 3 } }
+    let end = start
+    while end < full.len() && full.byte(end) != 47 && full.byte(end) != 63 && full.byte(end) != 35 { end += 1 }
+    "${full[0..start]}${action_host(full[start..end].clone())}${full[end..full.len()]}"
+}
+
+priv fn action_url(config: Access, entry: ActionRow) -> str needs { std.sys.Process, std.sys.Clock } {
+    let url = field_text(entry.row, "openUrl")
+    if !url.contains("{worktree}") && !url.contains("{branch}") { return url }
+    let env = std.sys.EnvMap.empty().set("HOME", config.options.home) ?? std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(move env) } {
+        let .Some(head) = instructions_checkout(entry.directory) else { return "" }
+        action_filled(url, head.branch, instructions_linked(entry.directory))
+    }
+}
+
+priv fn action_starter(agent: str, session: str) -> str {
+    if agent.is_empty() { "the user" } else if agent == session { "you" } else { "another session" }
+}
+
+priv fn action_command(raw: str) -> str {
+    let out = ""
+    for c in raw.trim().replace("\r\n", "\n").replace("\r", "\n").chars() {
+        if c != 127 && (c >= 32 || c == 9 || c == 10) { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+priv fn action_listed(config: Access, rows: ActionList, session: str, reg: octerminal.Registry) -> std.json.Value needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let list: Vec<std.json.Value> = []
+    for entry in rows.rows {
+        let out = std.json.object()
+        let id = field_text(entry.row, "id")
+        out.push("id", .Str(id.clone()))
+        out.push("name", .Str(field_text(entry.row, "name")))
+        out.push("command", .Str(field_text(entry.row, "command")))
+        out.push("directory", .Str(entry.directory.clone()))
+        let url = action_url(config, entry)
+        if !url.is_empty() { out.push("url", .Str(url)) }
+        out.push("needsTrust", .Bool(entry.untrusted))
+        out.push("run", if octerminal.action_run(reg, path_here(entry.directory), id) is .Some(run) {
+            let row = std.json.object()
+            row.push("status", .Str(if run.running { "running" } else { "exited" }))
+            row.push("startedBy", .Str(action_starter(run.agent, session)))
+            row.push("startedAt", .from_u64(run.created.to_u64()))
+            row.finish()
+        } else { .Null })
+        list.push(out.finish())
+    }
+    let out = std.json.object()
+    out.push("platform", .Str(action_platform()))
+    out.push("actions", queue_list(list))
+    out.finish()
+}
+
+priv struct ActionStarted { id: str, fresh: bool }
+
+priv fn action_reason(reply: octerminal.Reply) -> str { field_text(std.json.Value.parse(reply.body) ?? .Null, "error") }
+
+priv fn action_start(config: Access, entry: ActionRow, session: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> Result<ActionStarted, str>
+    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc } {
+    let uuid = std.Uuid.v4() catch { std.os.Errno { .. } => return .Err("Failed to allocate terminal id") }
+    let id = "agent-${uuid.text()}"
+    let doc = service_settings(config)
+    let shell = field_text(doc, "terminalShell").trim()
+    if shell.is_empty() { shell = "auto" }
+    let login = false
+    let shells = doc.get("terminalLoginShells") ?? .Null
+    for i in 0..shells.len() { if (shells.at(i) ?? .Null) == .Str(shell.clone()) { login = true } }
+    let purpose = std.json.object()
+    purpose.push("type", .Str("project-action"))
+    purpose.push("actionId", .Str(field_text(entry.row, "id")))
+    purpose.push("executionId", .Str(id.clone()))
+    let body = std.json.object()
+    body.push("sessionId", .Str(id.clone()))
+    body.push("cwd", .Str(entry.directory.clone()))
+    body.push("cols", .from_u64(120))
+    body.push("rows", .from_u64(32))
+    body.push("shell", .Str(shell))
+    body.push("loginShell", .Bool(login))
+    body.push("mode", .Str("command"))
+    body.push("command", .Str(action_command(field_text(entry.row, "command"))))
+    body.push("purpose", purpose.finish())
+    let args = match octerminal.create_ask(body.finish()) { .Err(reply) => return .Err(action_reason(reply)), .Ok(asked) => asked }
+    args.agent = session.clone()
+    args.at = path_here(args.cwd)
+    let reply = match octerminal.adopt(reg, args) {
+        .Some(known) => known,
+        .None => {
+            if terminal_place(mut args, config) is .Some(wrong) { return .Err(wrong.text.clone()) }
+            args.env = environment_terminal(config, pages, args.at)
+            octerminal.create(reg, args)
+        },
+    }
+    if reply.status != 200 { return .Err(action_reason(reply)) }
+    let got = field_text(std.json.Value.parse(reply.body) ?? .Null, "sessionId")
+    .Ok(ActionStarted { id: got.clone(), fresh: got == id })
+}
+
+// None when the call ended first. The run goes on.
+priv fn action_wait(reg: octerminal.Registry, id: str, named: str, until_exit: bool, session: str) -> Option<ActionState>
+    needs { std.sys.Process, DispatchGate, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Dns, std.sys.TlsRoots } {
+    let wait = octerminal.wait_begin(reg, session)
+    defer octerminal.wait_end(reg, wait)
+    let until = std.sys.Clock.now() + READY_LIMIT_NS
+    let configured = ready_configured(named)
+    let url = configured.clone()
+    let status: u64 = 0
+    loop {
+        if std.tasks.scope_cancelled() || !octerminal.wait_open(reg, wait) || !DispatchGate.current() { return .None }
+        let code: Option<u32> = .None
+        let ended = true
+        if octerminal.run_output(reg, id, 262144.0) is .Some(seen) {
+            ended = !seen.running
+            code = seen.code
+            if configured.is_empty() {
+                let found = ready_url(seen.text)
+                if !found.is_empty() && found != url { url = found; status = 0 }
+            }
+        }
+        if ended && (url.is_empty() || code != .Some(0)) { return .Some(.Exited { url, status, code }) }
+        if !url.is_empty() {
+            if ready_probe(url) is .Some(answer) {
+                status = answer
+                let failed = true
+                if octerminal.run_output(reg, id, 1.0) is .Some(seen) { failed = !seen.running && seen.code != .Some(0) }
+                if !ready_building(url, answer) && !failed { return .Some(.Ready { url, status: answer }) }
+            }
+        } else if !until_exit { return .Some(.NoAddress) }
+        let now = std.sys.Clock.now()
+        if now >= until { return .Some(if ended { ActionState.Exited { url, status, code } } else { ActionState.Starting { url, status } }) }
+        std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(READY_POLL_NS, until - now).to_i64() })
+    }
+}
+
+priv fn action_answered(status: u64) -> str { if status == 0 { "does not answer yet" } else { "still answers HTTP $status" } }
+
+priv struct ActionOutcome { fields: Vec<(str, std.json.Value)>, url: str = "", note: str, exited: bool = false }
+
+priv fn action_outcome(reg: octerminal.Registry, id: str, state: ActionState) -> ActionOutcome {
+    let again = " Call actions.run again to keep waiting: it starts no second copy."
+    let text = if octerminal.run_output(reg, id, 4096.0) is .Some(run) { run.text.clone() } else { "" }
+    let output: std.json.Value = .Str(text)
+    match state {
+        .Ready { url, status } => ActionOutcome { fields: [("ready", .Bool(true))], url: url.clone(), note: "It is up: $url answered HTTP $status." },
+        .Exited { url, status, code } => {
+            let how = if code is .Some(number) { "with exit code $number" } else { "without an exit code" }
+            let note = if url.is_empty() { "It finished $how." }
+                else if code == .Some(0) { "Its command finished with exit code 0, but $url ${action_answered(status)} after 120 seconds." }
+                else { "It ended $how before $url answered." }
+            let number: std.json.Value = if code is .Some(known) { .from_u64(known.to_u64()) } else { .Null }
+            ActionOutcome { fields: [("ready", .Bool(false)), ("exitCode", number), ("output", output)], note: "$note output is the end of what it printed.", exited: true }
+        },
+        .NoAddress => ActionOutcome { fields: [("ready", .Bool(false))],
+            note: "It runs, and neither the action nor its output names an address, so OpenChamber cannot tell whether it is ready; read actions.logs." },
+        .Starting { url, status } => ActionOutcome { fields: [("ready", .Bool(false)), ("output", output)],
+            note: if url.is_empty() { "Still running after 120 seconds, and its output names no address. output is the end of what it printed.$again" }
+                else { "Still starting after 120 seconds: $url ${action_answered(status)}. output is the end of what it printed.$again" } },
+    }
+}
+
+priv fn action_run(config: Access, entry: ActionRow, session: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> ocdispatch.Reply
+    needs { DispatchGate, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let id = field_text(entry.row, "id")
+    let name = field_text(entry.row, "name")
+    if entry.untrusted { return dispatch_failure(403, ACTION_UNTRUSTED) }
+    if session.is_empty() { return dispatch_failure(400, "actions.run needs the calling session") }
+    let url = action_url(config, entry)
+    octerminal.run_starting(reg, session)
+    let result = action_start(config, entry, session, pages, reg)
+    let gone = octerminal.run_started(reg, session)
+    let started = match result { .Err(reason) => return dispatch_failure(400, "Could not start $name: $reason"), .Ok(run) => run }
+    if started.fresh && gone {
+        let _ = octerminal.close(reg, started.id)
+        return dispatch_failure(409, "$name was not started: this session was archived or deleted meanwhile")
+    }
+    let known: Option<octerminal.Run> = .None
+    if octerminal.action_run(reg, path_here(entry.directory), id) is .Some(found) { if found.id == started.id { known = .Some(found.clone()) } }
+    let by = if known is .Some(found) { action_starter(found.agent, session) } else { "" }
+    let .Some(state) = action_wait(reg, started.id, url, started.fresh || by == "you", session) else {
+        return dispatch_failure(499, "actions.run was cancelled while it waited for the run to be ready; the run goes on")
+    }
+    let outcome = action_outcome(reg, started.id, state)
+    let out = std.json.object()
+    let shown = if outcome.url.is_empty() { url.clone() } else { outcome.url.clone() }
+    if !started.fresh && known is .Some(found) {
+        out.push("started", .Bool(false))
+        out.push("startedBy", .Str(by.clone()))
+        out.push("directory", .Str(found.cwd.clone()))
+        if !shown.is_empty() { out.push("url", .Str(shown)) }
+        let whose = if by == "the user" { "The user" } else { "Another session" }
+        let note = if by == "you" { "Your run of this action is already going; it was not started again." }
+            else { "$whose already runs this action, so no second copy started. That run is theirs: use it and read its output with actions.logs, but do not stop or restart it." }
+        out.push("note", .Str("${outcome.note} $note"))
+        for (key, value) in outcome.fields { out.push(key, value.clone()) }
+    } else {
+        out.push("started", .Bool(true))
+        out.push("id", .Str(id))
+        out.push("directory", .Str(entry.directory.clone()))
+        if !shown.is_empty() { out.push("url", .Str(shown)) }
+        for (key, value) in outcome.fields { out.push(key, value.clone()) }
+        out.push("note", .Str(if outcome.exited { outcome.note.clone() } else { "${outcome.note}$ACTION_BACKGROUND" }))
+    }
+    ocdispatch.Reply { status: 200, json: out.finish().encode() }
+}
+
+priv fn local_actions(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> occaller.Reply
+    needs { ProjectFiles, DispatchGate, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    dispatch_finish(call, action_reply(config, call, pages, reg))
+}
+
+priv fn action_reply(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> ocdispatch.Reply
+    needs { ProjectFiles, DispatchGate, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    if !local_actions_enabled(config) { return dispatch_failure(403, "The project actions tool is turned off in OpenChamber settings") }
+    let folder = call.directory.clone()
+    if folder.is_empty() { return dispatch_failure(400, "This call carries no session folder, so it has no project's actions") }
+    if folder.starts_with("/spaces/") && !space_of(folder).is_empty() {
+        return dispatch_failure(400, "This session runs in an isolated space, where project actions do not run from here. The user runs them from the actions menu")
+    }
+    let .Some(rows) = action_rows(config, folder) else {
+        return dispatch_failure(404, "This session's folder belongs to no OpenChamber project, so it has no actions")
+    }
+    if call.action == "actions.list" { return ocdispatch.Reply { status: 200, json: action_listed(config, rows, call.session, reg).encode() } }
+    let asked = service_text(call.input, "name")
+    if asked.is_empty() { return dispatch_failure(400, "name is required: an action id or name from actions.list") }
+    let found: Option<ActionRow> = .None
+    for entry in rows.rows { if found.is_none() && field_text(entry.row, "id") == asked { found = .Some(entry.clone()) } }
+    let low = std.text.ascii_lower_str(asked)
+    for entry in rows.rows { if found.is_none() && std.text.ascii_lower_str(field_text(entry.row, "name")) == low { found = .Some(entry.clone()) } }
+    let .Some(entry) = found else {
+        let ids: Vec<str> = []
+        for row in rows.rows { ids.push(field_text(row.row, "id")) }
+        let names = if ids.is_empty() { "none" } else { std.text.join(ids, ", ") }
+        return dispatch_failure(404, "No action $asked for this platform. Use one of: $names")
+    }
+    if call.action == "actions.run" { return action_run(config, entry, call.session, pages, reg) }
+    let id = field_text(entry.row, "id")
+    let name = field_text(entry.row, "name")
+    let .Some(run) = octerminal.action_run(reg, path_here(entry.directory), id) else {
+        return dispatch_failure(404, "$name has not run in ${entry.directory}; actions.run starts it")
+    }
+    let by = action_starter(run.agent, call.session)
+    let out = std.json.object()
+    if call.action == "actions.logs" {
+        let .Some(read) = octerminal.run_output(reg, run.id, (call.input.get("maxBytes") ?? .Null).as_f64() ?? 0.0) else {
+            return dispatch_failure(404, "$name is no longer running and its output is gone")
+        }
+        out.push("id", .Str(id))
+        out.push("status", .Str(if read.running { "running" } else { "exited" }))
+        out.push("exitCode", if read.code is .Some(number) { .from_u64(number.to_u64()) } else { .Null })
+        out.push("startedBy", .Str(by))
+        out.push("text", .Str(read.text.clone()))
+        out.push("truncated", .Bool(read.truncated))
+    } else if !run.running {
+        out.push("stopped", .Bool(false))
+        out.push("id", .Str(id))
+        out.push("note", .Str("$name is not running"))
+    } else {
+        if by != "you" { return dispatch_failure(403, "$name was started by $by, so only they stop it. Ask the user if it has to stop") }
+        let _ = octerminal.close(reg, run.id)
+        out.push("stopped", .Bool(true))
+        out.push("id", .Str(id))
+    }
+    ocdispatch.Reply { status: 200, json: out.finish().encode() }
+}
+
+// A call of the actions tool that came by the address the plugin of OpenCode was given.
+priv fn action_callback(req: http.Request) -> bool {
+    req.route_id == 181 && field_text(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null, "tool") == "openchamber_actions"
+}
+
+priv fn action_called(req: http.Request, meta: http.RequestMeta, given: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) -> http.Response
+    needs { ProjectFiles, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    if !agent_signed(req, meta, given, pages) { return json(401, r#"{"error":"Unauthorized"}"#) }
+    let config = given.clone()
+    if config.managed {
+        let (port, auth) = pages.with_mutex { mut p => (p.opencode.port, p.opencode.auth.clone()) }
+        config.upstream = port
+        config.upstream_auth = auth
+    }
+    let call = match occaller.callback(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null) { .Ok(value) => value, .Err(reason) => return call_reply(reason.clone()) }
+    if callback_worker(config, call) is .Some(reason) { return call_reply(occaller.finish(call, .Error(reason.clone()))) }
+    if call.directory.is_empty() && !call.session.is_empty() { call.directory = control_home(config, call.session) }
+    provide { AnswerGate(meta, pages) } { call_reply(local_actions(config, call, pages, reg)) }
+}
+
+// The chats whose turn stopped and the ones that are gone, as their events come.
+priv fn action_event(mut p: Pages, payload: std.json.Value) {
+    let kind = field_text(payload, "type")
+    let gone = kind == "session.archived" || kind == "session.deleted"
+    if !gone && kind != "session.execution.interrupted" { return }
+    for id in event_ids(payload) { p.action_chats.push((id.clone(), gone)) }
+}
+
+priv fn action_tick(pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry) needs { pty.PtySys, std.os.Libc } {
+    for (id, gone) in pages.with_mutex({ mut p => std.mem.replace(mut p.action_chats, []) }) {
+        if gone { octerminal.stop_runs(reg, id) } else { octerminal.stop_waits(reg, id) }
+    }
+}
