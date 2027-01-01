@@ -4,6 +4,7 @@ import { password } from './play.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { awayScenes } from './away.ts';
 import { spaceScenes } from './spaces.ts';
 import { sweep } from './sweep.ts';
 import { startGit, type Server } from './world.ts';
@@ -55,9 +56,11 @@ export const scenes: { [name: string]: Scene } = {
     onDisk: (name) => onDisk(play.hub, name),
     git: (folder, ...args) => git(play.hub, folder, ...args),
   })),
+  ...awayScenes({ repository, open, git }),
   'status of this computer': async (play) => {
     await play.until('owner', play.hub, '/api/openchamber/node/status', (body) => Boolean(body?.icon));
     await play.ask('no machines', play.hub, 'GET', NODES);
+    await play.ask('chats without machines', play.hub, 'GET', '/api/session?limit=5');
     const made = await play.send(play.hub, 'POST', '/api/client-auth/clients', { body: { label: 'Other', clientKind: 'hub', hubServerId: play.peer.serverId } });
     await play.ask('another computer', play.hub, 'GET', '/api/openchamber/node/status', { who: made.body.token });
     await play.ask('its projects', play.hub, 'GET', '/api/openchamber/node/projects', { who: made.body.token });

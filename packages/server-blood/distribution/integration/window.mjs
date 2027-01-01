@@ -187,7 +187,7 @@ if (existsSync('/desktop')) {
         const origin = `http://127.0.0.1:${port}`;
         const health = await fetch(`${origin}/health`).catch(() => null);
         if (!health) return;
-        assert.equal((await health.json()).runtime, 'blood');
+        assert.equal((await health.json()).runtime, 'desktop');
         return origin;
       }, 'No live desktop server');
       assert.equal((await fetch(`${url}/api/session-warming`)).status, 401);

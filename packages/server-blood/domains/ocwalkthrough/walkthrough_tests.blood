@@ -176,3 +176,23 @@ test "generated files, duplicate hunk bodies and budgets" {
     assert(available("abcdef",6,parse(r#"{"inputCharBudget":9,"inputTokenCap":1}"#),false) == 0)
     assert(language("zh_tw") == "zh-TW" && language("pt") == "en")
 }
+
+test "after a restart the store drops its oldest files first" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("walk-store") catch { _ => { assert false; return } }
+        let dir = "${home.path()}/walkthroughs/entries"
+        std.sys.Fs.make_dir_all(dir) ?? ()
+        for i in 0u64..202 {
+            // The names run against the time the files were written.
+            std.sys.write_text("$dir/${std.enc.hex_32(std.crypto.sha256("$i"))}.json", "{}") ?? ()
+            if i < 2 { std.sys.Clock.sleep(std.time.Duration { ns: 20000000 }) }
+        }
+        let e = Engine.new(home.path())
+        evict(mut e)
+        let left = std.sys.Fs.list(dir) ?? []
+        let first = std.sys.Fs.exists("$dir/${std.enc.hex_32(std.crypto.sha256("0"))}.json") ?? true
+        let second = std.sys.Fs.exists("$dir/${std.enc.hex_32(std.crypto.sha256("1"))}.json") ?? true
+        home.close_quiet()
+        assert left.len() == 200 && !first && !second
+    }
+}

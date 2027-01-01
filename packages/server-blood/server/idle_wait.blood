@@ -8,9 +8,9 @@ namespace server
 priv const BELL_NS: u64 = 1000000000
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves }
 
-priv const BELL_COUNT: u64 = 33
+priv const BELL_COUNT: u64 = 34
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -47,6 +47,7 @@ priv fn bell_index(at: Bell) -> u64 {
         .Duties => 30,
         .Chat => 31,
         .Recovery => 32,
+        .Moves => 33,
     }
 }
 

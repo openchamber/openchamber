@@ -1,0 +1,334 @@
+namespace server
+
+// The journal of session moves and the writes it stops, port of
+// machine-work/moved-sessions.ts and the guard in move-participant.ts.
+// `machine-work/session-moves.json` keeps the format of the old server.
+
+priv const MOVE_FILE: str = "machine-work/session-moves.json"
+priv const MOVE_LOST: str = "journal-write"
+
+priv struct MoveState {
+    redirects: Map<str, std.json.Value> = Map.new(),
+    hub: Map<str, std.json.Value> = Map.new(),
+    jobs: Map<str, std.json.Value> = Map.new(),
+    participants: Map<str, std.json.Value> = Map.new(),
+}
+
+priv struct MoveMemory {
+    state: MoveState = MoveState {},
+    // A write that may or may not have reached the disk. Only a restart settles it.
+    broken: bool = false,
+    next: i64 = 1,
+    writes: Map<i64, str> = Map.new(),
+    taken: Set<str> = Set.new(),
+}
+
+priv enum MoveGate { Free, Taken(i64), Moved(str), Moving, Lost }
+
+priv shareable service MoveWriters {
+    fn enter(session: str) -> MoveGate
+    fn leave(token: i64)
+    fn writing(session: str) -> bool
+    fn state() -> Option<MoveState>
+    fn save(edit: MoveEdit) -> bool
+    fn take(key: str) -> bool
+    fn give(key: str)
+}
+
+priv enum MoveEdit {
+    Job(str, std.json.Value),
+    Done(str, std.json.Value),
+    Part(str, std.json.Value, std.json.Value),
+    // Nothing to change: confirms that what was written is on the disk.
+    Confirm,
+}
+
+priv fn move_held(entry: std.json.Value) -> bool {
+    let phase = field_text(entry, "phase")
+    phase != "released" && phase != "deleted"
+}
+
+priv fn move_moving(state: MoveState, session: str) -> bool {
+    for entry in state.participants.values_view() { if field_text(entry, "sessionId") == session && move_held(entry) { return true } }
+    false
+}
+
+priv fn move_rows(doc: std.json.Value, key: str, mut out: Map<str, std.json.Value>) -> bool {
+    let rows = doc.get(key) ?? .Null
+    if rows is .Object { keys, .. } {
+        for i in 0..keys.len() { out.insert(keys.get(i).clone(), rows.get(keys.get(i)) ?? .Null) }
+        return true
+    }
+    false
+}
+
+priv fn move_memory(config: Access) -> std.sync.Mutex<MoveMemory> needs { std.sys.Fs, std.os.Libc } {
+    std.sync.Mutex.new(move_journal(if config.managed { config.profile.path.clone() } else { "" }))
+}
+
+priv fn move_journal(path: str) -> MoveMemory needs { std.sys.Fs, std.os.Libc } {
+    let broken = MoveMemory { broken: true }
+    if path.is_empty() { return MoveMemory {} }
+    let file = "$path/$MOVE_FILE"
+    if repo_missing(file) { return MoveMemory {} }
+    let doc = std.json.Value.parse(std.sys.Fs.read_text(file) ?? return broken) ?? return broken
+    let state = MoveState {}
+    if (doc.get("version") ?? .Null).as_u64() != .Some(1) || !move_rows(doc, "redirects", mut state.redirects) ||
+        !move_rows(doc, "jobs", mut state.jobs) || !move_rows(doc, "participants", mut state.participants) { return broken }
+    let _ = move_rows(doc, "hubRedirects", mut state.hub)
+    MoveMemory { state }
+}
+
+priv fn move_object(rows: Map<str, std.json.Value>) -> std.json.Value {
+    let out = std.json.object()
+    for key in rows.keys_view() { out.push(key.clone(), rows.get_cloned(key) ?? .Null) }
+    out.finish()
+}
+
+priv fn move_text(state: MoveState) -> str {
+    squad_fields([("version", std.json.Value.from_u64(1)), ("redirects", move_object(state.redirects)), ("hubRedirects", move_object(state.hub)),
+        ("jobs", move_object(state.jobs)), ("participants", move_object(state.participants))]).encode()
+}
+
+priv layer MoveBook(config: Access): MoveWriters needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let held: std.sync.Mutex<MoveMemory> = move_memory(config)
+    fn enter(session: str) -> MoveGate {
+        if session.is_empty() { return .Free }
+        held.with { mut m =>
+            if m.state.redirects.get_view(session) is .Some(to) { return .Moved(field_text(to, "machine")) }
+            if move_moving(m.state, session) { return .Moving }
+            let token = m.next
+            m.next += 1
+            m.writes.insert(token, session.clone())
+            .Taken(token)
+        }
+    }
+    fn leave(token: i64) { held.with { mut m => let _ = m.writes.remove(token) } }
+    fn writing(session: str) -> bool {
+        held.with { mut m =>
+            for id in m.writes.values_view() { if id == session { return true } }
+            false
+        }
+    }
+    fn state() -> Option<MoveState> { held.with { mut m => if m.broken { .None } else { .Some(m.state.clone()) } } }
+    fn save(edit: MoveEdit) -> bool {
+        held.with { mut m =>
+            if m.broken { return false }
+            let next = m.state.clone()
+            let text = ""
+            match edit {
+                .Job(op, job) => next.jobs.insert(op.clone(), job.clone()),
+                .Done(op, to) => {
+                    if next.jobs.get_cloned(op) is .Some(job) {
+                        if !to.is_null() && !(job.get("source") ?? .Null).is_null() { next.hub.insert(field_text(job, "sessionId"), to.clone()) }
+                    }
+                    let _ = next.jobs.shift_remove(op)
+                },
+                .Part(op, entry, to) => {
+                    next.participants.insert(op.clone(), entry.clone())
+                    if !to.is_null() { next.redirects.insert(field_text(entry, "sessionId"), to.clone()) }
+                },
+                .Confirm => (),
+            }
+            if !(edit is .Confirm) { text = move_text(next) }
+            if move_native(config, "move-save", .Null, text, 64).is_none() {
+                m.broken = true
+                return false
+            }
+            m.state = next
+            true
+        }
+    }
+    fn take(key: str) -> bool { held.with { mut m => m.taken.insert(key.clone()) } }
+    fn give(key: str) { held.with { mut m => let _ = m.taken.remove(key) } }
+}
+
+// Where no journal is kept: before the server serves, and in tests.
+priv layer MoveFree: MoveWriters {
+    fn enter(session: str) -> MoveGate { let _ = session; .Free }
+    fn leave(token: i64) { let _ = token }
+    fn writing(session: str) -> bool { let _ = session; false }
+    fn state() -> Option<MoveState> { .Some(MoveState {}) }
+    fn save(edit: MoveEdit) -> bool { let _ = edit; false }
+    fn take(key: str) -> bool { let _ = key; true }
+    fn give(key: str) { let _ = key }
+}
+
+// Only the machine's own key, signatures and the disk barrier stay native.
+priv fn move_native(config: Access, op: str, fields: std.json.Value, content: str, size: u64) -> Option<str>
+    needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    if config.server_id.is_empty() && op != "move-save" && op != "move-checkpoint" { return .None }
+    let input = squad_fields([("op", .Str(op.clone())), ("serverId", .Str(config.server_id.clone())), ("content", .Str(content.clone())),
+        ("body", if fields.is_null() { std.json.object().finish() } else { fields.clone() })])
+    let bytes = std.bytes.Bytes.zeroed(size)
+    let dir = push_profile_lock(config)
+    if dir < 0 { return .None }
+    defer PushDisk.unlock(dir)
+    let count = provide { std.mem.Arena } {
+        let frame = std.ffi.CStr.from_str(input.encode()) ?? return .None
+        PushDisk.relay(dir, frame, mut bytes.slice_mut(0, size))
+    }
+    if count <= 0 { return .None }
+    .Some(std.text.from_utf8_slice(bytes.view_of()[0..count.to_u64()]) ?? return .None)
+}
+
+priv fn move_queue_idle(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str) -> bool {
+    queue.with_mutex { mut q =>
+        q.ready && !q.stopped && !q.holds.contains(session) && q.queue.ids(session).is_empty() && q.queue.sending(session).is_none()
+    }
+}
+
+priv fn move_writer_take(config: Access, session: str) -> MoveGate needs { MoveWriters } {
+    if config.managed { MoveWriters.enter(session) } else { .Free }
+}
+
+priv fn move_writer_leave(gate: MoveGate) needs { MoveWriters } { if gate is .Taken(token) { MoveWriters.leave(token) } }
+
+priv fn move_schedule_allowed(config: Access, session: str) -> bool needs { MoveWriters } {
+    let gate = move_writer_take(config, session)
+    move_writer_leave(gate)
+    move_writer_denied(gate).is_none()
+}
+
+priv fn move_writer_denied(gate: MoveGate) -> Option<http.Response> {
+    match gate {
+        .Moved(machine) => .Some(node_failure(409, "session_moved", "This session moved to $machine")),
+        .Moving => .Some(node_failure(409, "session_moving", "This session is moving right now")),
+        .Lost => .Some(node_failure(503, "move_journal_unavailable", "Cannot read the session move journal")),
+        .Free | .Taken(_) => .None,
+    }
+}
+
+// The session a path writes to. OpenChamber's own calls to OpenCode stop only
+// for work a session would do, so a move can still import and delete.
+priv fn move_path_session(path: str, own: bool) -> str {
+    let prefixes: Vec<str> = if own { ["/api/session/", "/api/experimental/session/"] } else {
+        ["/api/session/", "/api/experimental/session/", "/api/openchamber/sessions/", "/api/experimental/openchamber/sessions/",
+            "/api/message-queue/sessions/", "/api/experimental/message-queue/sessions/", "/api/auto-review/sessions/",
+            "/api/experimental/auto-review/sessions/", "/api/goals/objective/", "/api/experimental/goals/objective/"]
+    }
+    let low = if own { path.clone() } else { std.text.ascii_lower_str(path) }
+    for prefix in prefixes {
+        if !low.starts_with(prefix) { continue }
+        let parts = path[prefix.len()..path.len()].clone().split("/")
+        if own && (parts.len() < 2 || parts.len() > 3 || (parts.len() == 3 && !parts[2].is_empty()) ||
+            !"/prompt/synthetic/command/compact/skill/move/shell/".contains("/${parts[1]}/")) { return "" }
+        let id = ""
+        std.enc.push_percent_decode(mut id, parts[0]) ?? return ""
+        return id
+    }
+    ""
+}
+
+priv fn move_writer_enter(config: Access, req: http.Request) -> MoveGate needs { MoveWriters } {
+    if !config.managed || req.method() == .Get || req.method() == .Head || req.method() == .Options || node_dispatched(req) { return .Free }
+    let path = std.text.from_utf8_slice(req.path()) ?? return .Free
+    if path.ends_with("/view") { return .Free }
+    move_writer_take(config, move_path_session(path, false))
+}
+
+priv fn move_upstream_enter(config: Access, req: http.ClientRequest, own: bool = true) -> MoveGate needs { MoveWriters } {
+    if !config.managed || req.method == .Get || req.method == .Head || req.method == .Options ||
+        !req.url.starts_with("http://127.0.0.1:") { return .Free }
+    let start = req.url.find_from("/", "http://127.0.0.1:".len()) ?? return .Free
+    let path = req.url[start..req.url.len()].clone()
+    let named = path.split("?")[0].clone()
+    if named.ends_with("/view") { return .Free }
+    move_writer_take(config, move_path_session(named, own))
+}
+
+// Background senders and control actions can reach Core without going
+// through the public session routes. Fence their actual outbound requests.
+priv layer MoveClient(config: Access): http.Client needs { MoveWriters, http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let token = move_upstream_enter(config, req)
+        if move_writer_denied(token).is_some() { fail opencode_unreachable(req) }
+        defer move_writer_leave(token)
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        let allowed: Vec<http.ClientRequest> = []
+        let leases: Vec<MoveGate> = []
+        for req in reqs {
+            let token = move_upstream_enter(config, req)
+            if move_writer_denied(token).is_none() { allowed.push(req.clone()) }
+            leases.push(token)
+        }
+        defer { for token in leases { move_writer_leave(token) } }
+        let answers = http.Client.execute_all(allowed, max_in_flight)
+        let out: Vec<Result<http.ClientResponse, http.ClientError>> = []
+        let index: u64 = 0
+        for i in 0..reqs.len() {
+            if move_writer_denied(leases[i]).is_some() || index >= answers.len() { out.push(.Err(opencode_unreachable(reqs[i]))) }
+            else {
+                out.push(answers[index].clone())
+                index += 1
+            }
+        }
+        out
+    }
+}
+
+priv fn move_pipe_done(mut leases: Map<u64, MoveGate>, conn: http.ConnId) needs { MoveWriters } {
+    if leases.remove(conn.raw()) is .Some(token) { move_writer_leave(token) }
+}
+
+// Below Projected: a parked request may be dispatched much later than its
+// admission. Keep the reservation until completion, including cancellation.
+priv layer MovePipe(config: Access): http.PipeLane needs { MoveWriters, http.PipeLane } {
+    let leases: std.sync.Mutex<Map<u64, MoveGate>> = std.sync.Mutex.new(Map.new<u64, MoveGate>())
+    fn is_active() -> bool { http.PipeLane.is_active() }
+    fn claim_reactor(r: u64) -> bool { http.PipeLane.claim_reactor(r) }
+    fn release_reactor(r: u64, mut poll: std.sys.Poller) {
+        http.PipeLane.release_reactor(r, mut poll)
+        leases.with { mut held =>
+            for token in held.values_view() { move_writer_leave(token) }
+            held = Map.new()
+        }
+    }
+    fn next_deadline_ns(r: u64) -> Option<u64> { http.PipeLane.next_deadline_ns(r) }
+    fn enqueue(r: u64, conn: http.ConnId, meta: http.RequestMeta, move upstream: http.ClientRequest,
+        flight: http.FlightId, head_only: bool, minor: u8) -> bool {
+        let token = move_upstream_enter(config, upstream, false)
+        if move_writer_denied(token).is_some() { return false }
+        let ok = http.PipeLane.enqueue(r, conn, meta, move upstream, flight, head_only, minor)
+        if !ok { move_writer_leave(token) }
+        else if token is .Taken(_) { leases.with { mut held => held.insert(conn.raw(), token) } }
+        ok
+    }
+    fn cancel(r: u64, conn: http.ConnId) {
+        http.PipeLane.cancel(r, conn)
+        leases.with { mut held => move_pipe_done(mut held, conn) }
+    }
+    fn step(r: u64, mut poll: std.sys.Poller, ready: [std.sys.PollEvent], now: u64, mut out: Vec<http.PipeAction>) -> bool {
+        let start = out.len()
+        let more = http.PipeLane.step(r, mut poll, ready, now, mut out)
+        leases.with { mut held =>
+            if !held.is_empty() {
+                for i in start..out.len() {
+                    match out[i] {
+                        .OpenedHead { conn, has_body, head_only, .. } => if !has_body || head_only { move_pipe_done(mut held, conn) },
+                        .Chunk { conn, done, .. } => if done { move_pipe_done(mut held, conn) },
+                        .Abort { conn } => move_pipe_done(mut held, conn),
+                        .OpenFailed { conn, .. } => move_pipe_done(mut held, conn),
+                    }
+                }
+            }
+        }
+        more
+    }
+    fn refill(r: u64, mut poll: std.sys.Poller, ready: [http.ConnId], now: u64, mut aborts: Vec<http.ConnId>) -> bool {
+        let start = aborts.len()
+        let more = http.PipeLane.refill(r, mut poll, ready, now, mut aborts)
+        leases.with { mut held => for i in start..aborts.len() { move_pipe_done(mut held, aborts[i]) } }
+        more
+    }
+    fn finish_conn(r: u64, mut poll: std.sys.Poller, conn: http.ConnId, abort: bool, now: u64) {
+        http.PipeLane.finish_conn(r, mut poll, conn, abort, now)
+        leases.with { mut held => move_pipe_done(mut held, conn) }
+    }
+}

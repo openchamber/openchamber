@@ -57,7 +57,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
         let result = if pull_watch_route(meta.route_id) && !remote_wait {
             if meta.cancelled { return .Abort }
             let fence = move_writer_enter(config,req)
-            if fence < 0 { return .Reply(move_writer_denied(fence)) }
+            if move_writer_denied(fence) is .Some(answer) { return .Reply(answer) }
             defer move_writer_leave(fence)
             let scoped = match chat_scope_now(req,config,pages) {
                 .Ok(value) => value,
@@ -113,6 +113,10 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         if meta.cancelled { return .Abort }
         if image_guard(req, config, pages, writes, reader) is .Some(answer) { return answer }
         if node_dispatch(req, meta, config, pages, lists) is .Some(answer) { return move answer }
+        // A forwarded change is held again by MovePipe, for as long as OpenCode works on it.
+        let gate = move_writer_enter(config, req)
+        move_writer_leave(gate)
+        if move_writer_denied(gate) is .Some(answer) { return .Reply(answer) }
         if forward_route(meta.route_id) {
             if published_read(req, config) is .Some(answer) { return move answer }
             return forward(req, meta, config, pages, home)
@@ -141,7 +145,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             if forward_hold(req, meta, config, pages) is .Some(outcome) { return move outcome }
         }
         let fence = move_writer_enter(config, req)
-        if fence < 0 { return .Reply(move_writer_denied(fence)) }
+        if move_writer_denied(fence) is .Some(answer) { return .Reply(answer) }
         defer move_writer_leave(fence)
         if node_session_write(req) {
             if node_session_ended(req, config, pages) { return .Reply(problem(401, "Authentication required")) }
@@ -478,11 +482,7 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
             if account_machine_route(meta.route_id) { return .Reply(account_machines_request(req, meta, config, pages)) }
             if meta.route_id == 1929 { return .Reply(workflow_machine_host(req,meta,config,pages)) }
             if outbox_route(meta.route_id) { return .Reply(outbox_request(req,meta,config)) }
-            if meta.route_id == 1942 {
-                if trust_guard(req, config) is .Some(answer) { return .Reply(answer) }
-                return .Reply(move_peer(req, meta, config, pages, file_owner, queue))
-            }
-            return .Reply(node_session_move(req, meta, config, pages, file_owner, queue))
+            return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { node_session_move(req, meta, config, pages, queue) })
         }
         if meta.route_id == 192 { return .Reply(node_satellite_reply(config, pages, node_read(req, meta, config, pages, reader, rate, refreshes))) }
         if machine_read(meta.route_id) { return .Reply(node_read(req, meta, config, pages, reader, rate, refreshes)) }

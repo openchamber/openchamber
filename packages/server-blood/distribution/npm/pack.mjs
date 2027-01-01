@@ -149,6 +149,7 @@ try {
     './server/*': './build/server/*',
     './package.json': './package.json',
   };
+  copyFileSync(join(import.meta.dirname, 'README.md'), join(web, 'README.md'));
   copyFileSync(join(import.meta.dirname, 'select.mjs'), join(web, 'select.mjs'));
   writeFileSync(join(web, 'build/select.mjs'), "export * from '../select.mjs';\n");
   mkdirSync(join(web, 'bin'));

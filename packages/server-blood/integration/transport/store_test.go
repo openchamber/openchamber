@@ -60,30 +60,30 @@ if (main.query('SELECT metadata FROM session_v2 WHERE id = ?').get(session)?.met
 	if !s.Scan() || s.Text() != "busy" {
 		t.Fatal("missing reader")
 	}
-	pin, err := moveStoreFile(cmd.Process.Pid)
-	if err != nil {
-		t.Fatal(err)
+	checkpoint := func(session, operation, digest string) error {
+		_, err := moveCheckpoint(moveRequest{File: dir + "/opencode.db", Session: session, Operation: operation, Digest: digest})
+		return err
 	}
-	if moveStoreCheckpoint(pin, session, operation, digest) == nil {
+	if checkpoint(session, operation, digest) == nil {
 		t.Fatal("accepted blocked checkpoint")
 	}
 	fmt.Fprintln(in)
 	if !s.Scan() || s.Text() != "ready" {
 		t.Fatal("reader still busy")
 	}
-	if moveStoreCheckpoint(pin, session+"x", operation, digest) == nil ||
-		moveStoreCheckpoint(pin, session, "2"+operation[1:], digest) == nil ||
-		moveStoreCheckpoint(pin, session, operation, "b"+digest[1:]) == nil {
+	if checkpoint(session+"x", operation, digest) == nil ||
+		checkpoint(session, "2"+operation[1:], digest) == nil ||
+		checkpoint(session, operation, "b"+digest[1:]) == nil {
 		t.Fatal("accepted a different import")
 	}
-	if err := moveStoreCheckpoint(pin, session, operation, digest); err != nil {
+	if err := checkpoint(session, operation, digest); err != nil {
 		t.Fatal(err)
 	}
 	fmt.Fprintln(in)
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	if moveStoreCheckpoint(pin, session, operation, digest) == nil {
-		t.Fatal("accepted an expired launch")
+	if os.Remove(dir+"/opencode.db") != nil || checkpoint(session, operation, digest) == nil {
+		t.Fatal("accepted a database that is gone")
 	}
 }
