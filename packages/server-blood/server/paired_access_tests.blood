@@ -164,13 +164,21 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                 for (who, auth) in [("nobody", ""), ("unknown", CREATE_TOKEN), ("hub", peer.clone())] {
                     answers.push((who.clone(), app.call(control_as(all[i], auth)).status))
                 }
-                answers.push(("mixed", app.call(control_as(all[i], phone).header("cookie", "oc_ui_session_4321=x")).status))
+                // A cookie beside a device key is either refused or settled to the key, as the old gate did.
+                let device_status = app.call(control_as(all[i], phone)).status
+                let mixed = app.call(control_as(all[i], phone).header("cookie", "oc_ui_session_4321=x")).status
+                if mixed != device_status && mixed != 401 && mixed != 403 && mixed != 400 {
+                    leaks += 1
+                    std.sys.Stdio.eprintln("refusal $i mixed answered $mixed, device answered $device_status")
+                }
                 for (who, status) in answers {
                     // A paired hub may update this computer.
                     if who == "hub" && i == open.len() + 2 { continue }
                     // Its windows answer the browser requests of this computer's sessions, see node_view.blood.
                     if who == "hub" && i == open.len() + 7 { continue }
-                    if status == 401 || status == 403 || (status == 400 && who == "mixed") { continue }
+                    // A hub may read release notes; a request without version gets the handler's 400.
+                    if who == "hub" && i == 8 { continue }
+                    if status == 401 || status == 403 { continue }
                     leaks += 1
                     std.sys.Stdio.eprintln("refusal $i $who answered $status")
                 }
