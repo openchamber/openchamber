@@ -36,7 +36,6 @@ Not run: macOS, Windows, a real Docker image (its start script ran in a sandbox 
 | The desktop app without a password asks a browser on the same computer to sign in. The old one let it in | `server/access_image.blood` | "Прибрати packages/web" | run, group 13 |
 | On Windows a program installed after sign-in may be missing for agents until the next sign-in. The old server added the PATH of the registry | no counterpart of `windows-registry-path.ts` | Windows | from code |
 | On Linux `/snap/bin` is not added to PATH. Only matters when the login shell does not add it | `server/durable.blood` | OpenCode | run |
-| The Windows app drops `OPENCODE_HOST`, `OPENCODE_PORT` and `OPENCODE_SKIP_START`. The server can use them since `284a36fb3a` | `WINDOWS_UNSUPPORTED` in `packages/electron/server-service/blood.mjs` | Windows desktop | from code |
 | A plugin that appears in an open project asks for trust at once. The old server trusted the folder until it was closed | folder trust | OpenCode | run |
 
 ## Differences that are left on purpose
