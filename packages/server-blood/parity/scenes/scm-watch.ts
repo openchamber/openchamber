@@ -17,7 +17,7 @@ const add = (name: string, states: Record<string, Json>[], steps: (id: string) =
   const row = { data: { id, title: 'Tidy the shed', agent: 'build', model: { id: 'm', providerID: 'p' }, location, time: { created: 1, updated: 2, idle: 3 }, cost: 0, tokens: {} } };
   const graph = states.length > 0 ? { 'POST https://api.github.com/graphql': states.map(seen(n)) } : {};
   const scn = scene(`pull request watch: ${name}`, [...steps(id), { target: `/api/pr-watch/sessions/${id}`, method: 'DELETE' }, { target: '', events: [ev('session.deleted', { sessionID: id })], settle: 300 }],
-    { world: { ...world, ...graph, ...more.world } as World, mine: id, skip: 'tracked-items|lock\\.guard|^GET /api/session/', files: { 'data/pr-watch.json': null, ...repository({ origin: url('github') }), ...(more.out ? {} : signedIn([['github', one]])) } });
+    { world: { ...world, ...graph, ...more.world } as World, mine: id, skip: 'tracked-items|lock\\.guard|^GET /api/session/', files: { 'data/pr-watch.json': null, ...repository({ origin: url('github') }), ...(more.out ? {} : signedIn([['github', one]])), ...more.files } });
   out.push({ ...scn, core: { [`GET /api/session/${id}`]: { json: row }, [`GET /api/session/${id}/message`]: { json: { data: [], cursor: {} } }, 'GET /api/session/active': { json: { data: {} } }, [`POST /api/session/${id}/prompt`]: { json: { data: {} } }, 'GET /api/experimental/job': { json: { data: [] } } } });
 };
 const control = (id: string, action: string, input: Record<string, Json>, settle = 0): Step => ({ method: 'POST', target: '/api/openchamber/agent-tool', auth: 'none', headers: { authorization: 'Bearer {{agentToken}}' },
