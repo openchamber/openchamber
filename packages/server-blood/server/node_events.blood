@@ -14,6 +14,8 @@ priv struct NodeEvents {
     notices: Vec<str> = [],
     // What this host knows about the sessions of each machine it follows.
     remotes: Map<str,NodeRemote> = Map.new(),
+    // Machines whose stream ended, so what was heard may be over.
+    cut: Set<str> = Set.new(),
     // What chats there spent, until it is written down.
     spent: Map<(str,str),std.json.Value> = Map.new(),
     guest_rates: Map<str,NodeGuestRate> = Map.new(),
@@ -366,7 +368,10 @@ priv fn node_event_ended(pages: std.sync.Shared<std.sync.Mutex<Pages>>, read: No
         if read.control {
             let _ = p.node_events.controls.remove(read.id)
             let _ = p.node_events.hurry.insert(read.id.clone())
-        } else { node_stream_notice(mut p,read.id,"disconnected",",\"wasReady\":true,\"timestamp\":${machine_time()}") }
+        } else {
+            let _ = p.node_events.cut.insert(read.id.clone())
+            node_stream_notice(mut p,read.id,"disconnected",",\"wasReady\":true,\"timestamp\":${machine_time()}")
+        }
     }
 }
 
@@ -458,7 +463,7 @@ priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
                     if !read.control && !read.announced && read.since != 0 {
                         read.announced = true
                         let again = !before.insert(read.id.clone())
-                        pages.with_mutex { mut p => node_stream_notice(mut p,read.id,"connected",",\"wasReady\":${std.json.encode(again)},\"timestamp\":${machine_time()}") }
+                        pages.with_mutex { mut p => let _ = p.node_events.cut.remove(read.id); node_stream_notice(mut p,read.id,"connected",",\"wasReady\":${std.json.encode(again)},\"timestamp\":${machine_time()}") }
                     }
                     node_seed_turn(mut read,config,book,pages,now)
                     reads.push_linear(move read)

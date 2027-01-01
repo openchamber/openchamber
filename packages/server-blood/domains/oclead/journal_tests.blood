@@ -51,3 +51,17 @@ test "a prompt seen late leaves the newer assignment open, and a worker elsewher
         assert(result.is_some())
     }
 }
+
+test "an agent on another computer works, asks and becomes unknown with its stream" {
+    let t = new_team()
+    t.learn(parsed(r#"{"id":"ses_a","metadata":{"openchamber":{"lead":{"at":1}}}}"#),1)
+    t.restore([],Map.new(),1)
+    let row = Remote { node:"node-1",session:"ses_far",parent:"ses_a",linked:true,known:true,busy:true }
+    t.remotes([row.clone()],5)
+    assert(t.background("ses_a").lookup("node-1:ses_far") == .Some(5) && !t.asks("node-1:ses_far"))
+    row.held = true
+    t.remotes([row.clone()],6)
+    assert(t.background("ses_a").is_empty() && t.asks("node-1:ses_far") && t.known().contains("node-1:ses_far"))
+    t.remotes([Remote { node:"node-1",session:"ses_far",parent:"ses_a" }],7)
+    assert(t.background("ses_a").is_empty() && !t.asks("node-1:ses_far") && t.known().is_empty())
+}

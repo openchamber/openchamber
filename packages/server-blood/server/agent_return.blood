@@ -331,7 +331,11 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         if now < full && ended.is_empty() { continue }
         full = now + 1000
         provide { TimerGate(config,pages) } {
-            if !dispatch_allowed(config) { continue }
+            if !dispatch_allowed(config) {
+                // These chats are read once the server may work again.
+                pages.with_mutex { mut p => for chat in ended.items_view() { if !p.remote_ended.contains(chat) { p.remote_ended.insert(chat.clone(),now) } } }
+                continue
+            }
             team_pass(config,mut team)
             if config.server_id.is_empty() { continue }
             remote_pass(config,mut remote,ended,fresh)
@@ -398,6 +402,7 @@ priv fn return_roster(config: Access, owner: str) -> Vec<std.json.Value> needs {
         item.push("title",if row.title.is_empty() { .Null } else { .Str(row.title.clone()) })
         item.push("archived",.Bool(!row.closed.is_empty()))
         item.push("known",.Bool(config.lead_jobs.contains("known:$key")))
+        item.push("held",.Bool(config.lead_jobs.contains("held:$key")))
         if config.lead_jobs.lookup(key) is .Some(since) { item.push("live",std.json.Value.from_u64(since)) }
         if row.problem_at != 0 { item.push("deliveryProblemAt",std.json.Value.from_u64(row.problem_at)) }
         out.push(item.finish())

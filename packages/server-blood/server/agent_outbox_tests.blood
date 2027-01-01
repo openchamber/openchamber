@@ -197,3 +197,16 @@ test "a chat is read half a second after its turn ended, not before" {
     assert ready.contains("ses_a") && !ready.contains("ses_b") && fresh.contains("ses_b")
     assert ended.len() == 1
 }
+
+test "the first result of a new profile is announced to the computer that waits" {
+    provide { ocrepo.Native, std.sys.Host,std.os.Libc } {
+        return_pair() { _hub,node =>
+            let watch = RemoteWatch {}
+            assert(outbox_news(node,mut watch).is_empty())
+            let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" } }
+            assert(remote_start(node,work))
+            follow_remote(node,remote_core(remote_row(node.root,work.owner.metadata().encode()),REMOTE_TURN))
+            assert(outbox_news(node,mut watch) == [RETURN_HUB.clone()] && outbox_news(node,mut watch).is_empty())
+        }?
+    }
+}

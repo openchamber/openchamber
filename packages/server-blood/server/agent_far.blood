@@ -166,10 +166,11 @@ priv fn far_look(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) 
         let rows: Vec<oclead.Remote> = []
         for row in open {
             let item = oclead.Remote { node:row.node.clone(),session:row.session.clone(),parent:row.parent.clone() }
-            if p.node_events.remotes.get_view(row.node) is .Some(remote) {
+            if !p.node_events.cut.contains(row.node) && p.node_events.remotes.get_view(row.node) is .Some(remote) {
                 item.linked = true
                 item.known = remote.activity.knows(row.session)
-                item.busy = !(remote.activity.status(row.session) is .Idle) && !remote.activity.waiting(row.session)
+                item.busy = !(remote.activity.status(row.session) is .Idle)
+                item.held = remote.activity.waiting(row.session)
             }
             rows.push(item)
         }
@@ -200,7 +201,10 @@ priv fn far_jobs(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     far_look(config,pages)
     pages.with_mutex { mut p =>
         let out = p.lead_time.background(owner)
-        for key in p.lead_time.known().items_view() { out.insert("known:$key",0) }
+        for key in p.lead_time.known().items_view() {
+            out.insert("known:$key",0)
+            if p.lead_time.asks(key) { out.insert("held:$key",0) }
+        }
         out
     }
 }

@@ -140,6 +140,7 @@ priv struct RemoteWatch {
     busy: Set<str> = Set.new(),
     // The outbox as it was last read, and the results in it.
     stamp: str = "",
+    looked: bool = false,
     seen: Set<str> = Set.new(),
     // Whether another computer waits for a chat of this one.
     pending: bool = false,
@@ -160,11 +161,12 @@ priv fn outbox_hubs(config: Access) -> Vec<(str,str)> needs { std.sys.Fs,std.os.
 // The computers of results that appeared in the outbox. Several tasks write it, and so does another
 // server on this profile, so the file itself is watched.
 priv fn outbox_news(config: Access, mut watch: RemoteWatch) -> Vec<str> needs { std.sys.Fs,std.os.Libc } {
+    let first = !watch.looked
+    watch.looked = true
     let st = std.os.lstat("${config.profile.path}/$OUTBOX") ?? return []
     let time = std.sys.stat_mtime(st)
     let stamp = "${std.sys.stat_ino(st)}.${time.sec}.${time.nsec}.${std.sys.stat_meta(st).len}"
     if stamp == watch.stamp { return [] }
-    let first = watch.stamp.is_empty()
     watch.stamp = stamp
     let out: Vec<str> = []
     let now: Set<str> = Set.new()

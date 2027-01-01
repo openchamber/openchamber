@@ -49,6 +49,8 @@ pub struct Remote {
     pub linked: bool = false
     pub known: bool = false
     pub busy: bool = false
+    /// It waits for an answer or an approval.
+    pub held: bool = false
 }
 
 pub struct Team {
@@ -404,6 +406,7 @@ pub fn Team.remotes(mut t: Team, rows: Vec<Remote>, now: u64) {
         let _ = open.insert(key.clone())
         t.kin.insert(key.clone(),Kin { lead:false,parent:row.parent.clone(),archived:false })
         if row.known { let _ = t.seen.insert(key.clone()) } else if !row.linked { let _ = t.seen.remove(key) }
+        if row.held { t.held.insert(key.clone(),["elsewhere"]) } else { let _ = t.held.remove(key) }
         if row.busy { let _ = t.busy.insert(key.clone()) } else { let _ = t.busy.remove(key) }
         t.place(key,now)
     }
@@ -415,6 +418,9 @@ pub fn Team.remotes(mut t: Team, rows: Vec<Remote>, now: u64) {
         let _ = t.kin.remove(id)
     }
 }
+
+/// Whether a chat waits for an answer or an approval.
+pub fn Team.asks(t: Team, key: str) -> bool { t.held.contains(key) }
 
 /// Agents on other computers whose state is known.
 pub fn Team.known(t: Team) -> Set<str> { t.seen.clone() }
