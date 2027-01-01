@@ -2538,6 +2538,11 @@ frame. The press used to share its task with every reader of
 another navigation or a runtime switch replaces the pending one. For that
 frame and until the column catches up, the composer still belongs to the
 previous session. Mobile and every other caller use `setCurrentSession`.
+When the two sessions' directories have different panels open, only the row is
+highlighted with the press: the retained transcript shows when the session
+opens, in the same paint as its panels, which then stand at their size without
+the opening animation. Shown earlier, the chat wrapped again beside a panel
+that was still sliding in.
 
 `setCurrentSession` publishes `currentSessionId`/`currentSessionDirectory`
 synchronously, and the message fetch starts before that publication so the
@@ -2562,6 +2567,15 @@ the session there is wrong. A move is the main case: it already took the
 session out of the old directory's store, and a commit still naming that
 directory had the chat's load effect read the session and its transcript back
 into it.
+
+A switch between directories with different panels open is not deferred
+either (`switchMovesPanels`), and does not hold the previous timeline for a
+session whose messages are not in memory: the panel follows the live selection,
+so the previous chat stood beside the new panel for 4 to 7 frames in a browser
+and for up to the whole hold on a cold session. The press has already painted
+its highlight, the chat renders in the commit that moves the panel, and a cold
+session shows its loading state there. A transcript the desktop app already
+shows early stays deferred, since it is on screen with its panel.
 
 The deferred switch is capped at 300 ms (`STARVED_SWITCH_MS` in
 `useShownSessionSelection`). React restarts a deferred render whenever an urgent

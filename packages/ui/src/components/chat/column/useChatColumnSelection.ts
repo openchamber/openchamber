@@ -1,12 +1,19 @@
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { Message } from '@/lib/opencode/model';
+import { getPreviewedSessionId, switchMovesPanels } from '@/sync/session-select';
 import { useSessionMessagesSelector, useSessionRenderable } from '@/sync/sync-context';
 import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import { useShownSessionSelection } from '../useShownSessionSelection';
 import { usePinnedSessionDirectory } from '../usePinnedSessionDirectory';
 
 const SESSION_SWITCH_HOLD_MS = 400;
+
+type Selection = { sessionId: string | null; directory: string | null };
+
+const changesWithPanels = (shown: Selection, target: Selection): boolean => (
+    getPreviewedSessionId() !== target.sessionId && switchMovesPanels(shown.directory, target.directory)
+);
 
 const hasCachedTranscript = (messages: Message[]): boolean => messages.some(isCachedTranscriptRecord);
 
@@ -52,14 +59,15 @@ export const useChatColumnSelection = ({
         && liveSessionId !== materializedDraftSessionId
         && shownSelectionRef.current.sessionId !== null
         && shownSelectionRef.current.sessionId !== liveSessionId
-        && expiredHoldSessionId !== liveSessionId;
+        && expiredHoldSessionId !== liveSessionId
+        && (pinned || !changesWithPanels(shownSelectionRef.current, liveSelection));
     React.useEffect(() => {
         if (!holdPreviousTimeline || !liveSessionId) return;
         const timer = window.setTimeout(() => setExpiredHoldSessionId(liveSessionId), SESSION_SWITCH_HOLD_MS);
         return () => window.clearTimeout(timer);
     }, [holdPreviousTimeline, liveSessionId]);
     const targetSelection = holdPreviousTimeline ? shownSelectionRef.current : liveSelection;
-    const { sessionId: currentSessionId, directory: currentSessionDirectory } = useShownSessionSelection(targetSelection, draftOpen);
+    const { sessionId: currentSessionId, directory: currentSessionDirectory } = useShownSessionSelection(targetSelection, draftOpen, pinned ? undefined : changesWithPanels);
     shownSelectionRef.current = { sessionId: currentSessionId, directory: currentSessionDirectory };
 
     return {

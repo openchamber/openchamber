@@ -270,6 +270,11 @@ final width in the first frame while the column slides, as it does for the
 context panel. Without it the column's own width transition left the pin
 idle and the transcript re-wrapped on every frame of the slide.
 
+A switch to a session whose directory has a right panel open, with no room for
+both, takes the card away in the paint that shows that chat and its panel
+(`useGivesWayToPanel`), also when the chat column catches up with the switch
+only some frames later. Sliding out, the card covered the new chat's text.
+
 The card has the lowest priority in the row: it claims no room from the left
 zone and never makes the session sidebar fold. A panel dragged wider stops
 where the chat would drop under its own minimum next to the card, and the card

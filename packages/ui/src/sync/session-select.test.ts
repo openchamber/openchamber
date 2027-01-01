@@ -15,6 +15,7 @@ Object.assign(dom, {
 
 const { useSessionUIStore } = await import("./session-ui-store")
 const { useGlobalSessionsStore } = await import("@/stores/useGlobalSessionsStore")
+const { useUIStore } = await import("@/stores/useUIStore")
 const { useGlobalSessionStatusStore } = await import("./global-session-status")
 const { getHighlightedSessionId: highlighted, getPreviewedSessionId: previewed, isTranscriptCurrent, readTranscriptVersion, recordTranscript, retainTranscript, selectSession } = await import("./session-select")
 
@@ -180,5 +181,26 @@ test("a running session is shown as it was only when its transcript takes in the
     expect(previewed()).toBe(caughtUp ? "b" : null)
     selectSession("a", "/project")
     release()
+  }
+})
+
+test("a session with other panels open shows together with them, not before", () => {
+  const panels = useUIStore.getState().contextPanelByDirectory
+  hold(record())
+  useSessionUIStore.setState({ currentSessionDirectory: "/plain" })
+  selectSession("b", "/project")
+  paint()
+  selectSession("a", "/plain")
+  paint()
+  useUIStore.getState().openContextSurface("/project", "diff")
+  try {
+    selectSession("b", "/project")
+    expect(highlighted()).toBe("b")
+    expect(previewed()).toBeNull()
+    paint()
+    expect(opened.at(-1)).toBe("b")
+    expect(previewed()).toBe("b")
+  } finally {
+    useUIStore.setState({ contextPanelByDirectory: panels })
   }
 })

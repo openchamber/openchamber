@@ -84,6 +84,19 @@ test('the chat keeps its width for the frame of the click, then takes the end wi
     await nextFrame();
     expect(chat.style.width).toBe('');
 
+    // The panel already stands at its new size, as on a session switch: no frame at the old width.
+    panelWidth = 300;
+    const switched = toggle(0);
+    expect(chat.style.width).toBe('900px');
+    panelWidth = 0;
+    await act(async () => { panel.dataset.targetWidth = '6'; });
+    expect(chat.style.width).not.toBe('900px');
+    switched();
+    await nextFrame();
+    await nextFrame();
+    expect(chat.style.width).toBe('');
+    panelWidth = 300;
+
     // The gap beside a closing sidebar is still to open: the end width leaves room for it.
     const gap = find('.oc-chat-gap');
     gap.style.setProperty('--oc-chat-gap', '8px');

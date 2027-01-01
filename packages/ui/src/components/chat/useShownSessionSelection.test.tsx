@@ -66,6 +66,20 @@ test('switching between sessions still shows the previous one first', () => {
   expect(rendered).toEqual(['ses_a', 'ses_a', 'ses_b']);
 });
 
+test('a session whose panels differ renders in the commit that selects it', () => {
+  const rendered: Array<string | null> = [];
+  const movesPanels = (shown: Selection, target: Selection) => shown.directory !== target.directory;
+  const Probe = ({ target }: { target: Selection }) => {
+    rendered.push(useShownSessionSelection(target, false, movesPanels).sessionId);
+    return null;
+  };
+  act(() => root.render(<Probe target={{ sessionId: 'ses_a', directory: '/repo' }} />));
+  act(() => root.render(<Probe target={{ sessionId: 'ses_b', directory: '/other' }} />));
+
+  // The panel follows the live session; a lagging chat stood beside it for several frames.
+  expect(rendered.slice(1).every((sessionId) => sessionId === 'ses_b')).toBe(true);
+});
+
 test('a session moved to another directory renders there at once', () => {
   const rendered = renderShown([
     { sessionId: 'ses_a', directory: '/repo/worktree' },

@@ -20,7 +20,7 @@ interface UseContextPanelSpringParams {
   isVertical: boolean;
   isResizing: boolean;
   disabled: boolean;
-  coverChanged: boolean;
+  instant: boolean;
   size: number;
   closedSize: string;
   gutterSize: string;
@@ -42,7 +42,7 @@ export const useContextPanelSpring = ({
   isVertical,
   isResizing,
   disabled,
-  coverChanged,
+  instant,
   size,
   closedSize,
   gutterSize,
@@ -191,14 +191,14 @@ export const useContextPanelSpring = ({
 
     const draggedSize = sizeFromDragRef.current;
     const reduced = prefersReducedMotion();
-    const instant = coverChanged || draggedSize || layoutAnimationMs === 0 || reduced;
+    const snaps = instant || draggedSize || layoutAnimationMs === 0 || reduced;
 
-    if (instant) {
+    if (snaps) {
       stopFlight(true);
       closedSpring.snap(isOpen ? 0 : 100);
       sizeSpring.snap(size);
       paintSpring();
-      if (reduced && isOpen && !wasOpen && !coverChanged && layoutAnimationMs > 0) {
+      if (reduced && isOpen && !wasOpen && !instant && layoutAnimationMs > 0) {
         panel.animate?.({ opacity: [0, 1] }, { duration: 150, easing: 'ease-out' });
       }
       return;
@@ -252,7 +252,7 @@ export const useContextPanelSpring = ({
       stopFlightRef.current?.();
       land();
     });
-  }, [cardRef, closedSize, coverChanged, disabled, isOpen, isResizing, isVertical, layoutAnimationMs, paintSpring, panelRef, size, sizeFromDragRef, stopFlight]);
+  }, [cardRef, closedSize, disabled, instant, isOpen, isResizing, isVertical, layoutAnimationMs, paintSpring, panelRef, size, sizeFromDragRef, stopFlight]);
 
   React.useEffect(() => () => stopFlight(true), [stopFlight]);
 

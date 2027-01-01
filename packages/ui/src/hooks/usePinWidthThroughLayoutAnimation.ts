@@ -97,7 +97,11 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
       node.removeAttribute(FINAL_WIDTH_ATTRIBUTE);
     };
     const repin = (force = false, holdStartWidth = false) => {
-      if (!animating || dragging || cancelWrapFrame) return;
+      if (!animating || dragging) return;
+      if (cancelWrapFrame) {
+        if (Math.abs((node.parentElement?.getBoundingClientRect().width ?? startWidth) - startWidth) < 1) return;
+        cancelWrap();
+      }
       const nextTargetsKey = siblingTargetsKey(watchedSiblings);
       if (!force && nextTargetsKey === lastTargetsKey) return;
       lastTargetsKey = nextTargetsKey;
