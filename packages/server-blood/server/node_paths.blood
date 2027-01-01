@@ -63,7 +63,7 @@ priv fn node_create(req: http.Request) -> bool {
 priv fn node_save_allowed(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
     let env = config.policy ?? return false
     let policy = env.policy()
-    policy.policyError.is_none() && policy.remoteMachines && policy.remoteMachineFiles && !policy.devicesBlocked
+    policy.policyError.is_none() && policy.remoteMachines && policy.remoteMachineFiles
 }
 
 priv fn node_local_path(id: str, path: str) -> Option<str> {

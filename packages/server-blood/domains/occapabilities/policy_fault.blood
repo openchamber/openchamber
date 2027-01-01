@@ -1,0 +1,95 @@
+namespace occapabilities
+
+// The words the old server gave an administrator whose file it could not use.
+// They name the first fault in the order of its schema.
+
+// A token the reader did not expect would quote the text around it, and the file may hold a key. Those faults
+// stay without words, as do all faults of a file that is not text.
+priv fn json_words(text: str) -> str {
+    let fault = octasks.json_fault(text)
+    if fault.is_empty() || fault.starts_with("Unexpected token") { "not valid JSON" } else { "not valid JSON ($fault)" }
+}
+
+priv fn kind_of(v: std.json.Value) -> str {
+    if v.is_object() { return "object" }
+    if v.is_array() { return "array" }
+    if v.as_str().is_some() { return "string" }
+    if v.as_bool().is_some() { return "boolean" }
+    if v == .Null { "null" } else { "number" }
+}
+
+priv fn wrong_kind(expected: str, v: std.json.Value) -> str { "Invalid input: expected $expected, received ${kind_of(v)}" }
+
+priv fn at_field(path: str, message: str) -> str { "\"$path\": $message" }
+
+priv fn text_fault(path: str, v: std.json.Value) -> Option<str> {
+    if v.as_str().is_some() { return .None }
+    .Some(at_field(path, wrong_kind("string", v)))
+}
+
+priv fn switch_fault(path: str, v: std.json.Value) -> Option<str> {
+    if v.as_bool().is_some() { return .None }
+    .Some(at_field(path, wrong_kind("boolean", v)))
+}
+
+priv fn choice_fault(path: str, v: std.json.Value, options: Vec<str>) -> Option<str> {
+    if v.as_str() is .Some(text) { if options.contains(text) { return .None } }
+    let quoted: Vec<str> = []
+    for option in options { quoted.push("\"$option\"") }
+    .Some(at_field(path, "Invalid option: expected one of ${std.text.join(quoted, "|")}"))
+}
+
+priv fn modes_known() -> Vec<str> { ["ask", "safety", "auto"] }
+
+priv fn list_fault(path: str, v: std.json.Value) -> Option<str> {
+    if !v.is_array() { return .Some(at_field(path, wrong_kind("array", v))) }
+    for i in 0..v.len() {
+        let item = v.at(i) ?? .Null
+        if path == "permissionModes" {
+            if choice_fault("$path.$i", item, modes_known()) is .Some(message) { return .Some(message.clone()) }
+            continue
+        }
+        if text_fault("$path.$i", item) is .Some(message) { return .Some(message.clone()) }
+        if trim(item.as_str() ?? "").is_empty() { return .Some(at_field("$path.$i", "Too small: expected string to have >=1 characters")) }
+    }
+    if path == "permissionModes" && v.len() == 0 { return .Some(at_field(path, "Too small: expected array to have >=1 items")) }
+    if path == "allowedExtensions" && v.len() > 200 { return .Some(at_field(path, "Too big: expected array to have <=200 items")) }
+    .None
+}
+
+priv fn group_fault(path: str, v: std.json.Value) -> Option<str> {
+    if !v.is_object() { return .Some(at_field(path, wrong_kind("object", v))) }
+    let fields: Vec<str> = if path == "jev" { ["url", "model", "apiKey", "format"] } else { ["enabled", "autoApprove", "webhooksReadOnly"] }
+    for name in fields {
+        let item = v.get(name) ?? continue
+        let fault = if path == "jev" { text_fault("$path.$name", item) }
+            else if name == "autoApprove" { choice_fault("$path.$name", item, ["never", "leads", "always"]) }
+            else { switch_fault("$path.$name", item) }
+        if fault is .Some(message) { return .Some(message.clone()) }
+    }
+    .None
+}
+
+priv fn policy_fault(v: std.json.Value) -> str {
+    if !v.is_object() { return wrong_kind("object", v) }
+    for name in ["enterpriseMode", "organization", "relayUrl", "allowNetworkAccess", "allowWebhooks", "remoteMachines",
+        "remoteMachineFiles", "allowedExtensions", "allowLocalExtensions", "jev", "opencodeBinary", "hideBuiltinSkillCatalogs",
+        "desktopBackgroundServer", "accountSync", "accountSyncSecrets", "permissionModes", "permissionDefaultMode", "workflows"] {
+        let item = v.get(name) ?? continue
+        let fault = match name {
+            "organization" | "relayUrl" | "opencodeBinary" => text_fault(name, item),
+            "allowedExtensions" | "permissionModes" => list_fault(name, item),
+            "jev" | "workflows" => group_fault(name, item),
+            "permissionDefaultMode" => choice_fault(name, item, modes_known()),
+            _ => switch_fault(name, item),
+        }
+        if fault is .Some(message) { return message.clone() }
+    }
+    let jev = v.get("jev") ?? .Null
+    if jev.is_object() && trim((jev.get("url") ?? .Null).as_str() ?? "").is_empty() {
+        for name in ["model", "apiKey", "format"] {
+            if !trim((jev.get(name) ?? .Null).as_str() ?? "").is_empty() { return at_field("jev", "\"jev\" needs a \"url\"") }
+        }
+    }
+    at_field("permissionDefaultMode", "must be one of \"permissionModes\"")
+}

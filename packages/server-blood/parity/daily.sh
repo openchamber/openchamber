@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The daily check: recorded requests against the whole Blood server in memory.
 #   daily.sh [--accept] settings|files|quota|speech
-#   daily.sh account|machines|opencode
+#   daily.sh account|machines|opencode|devices
 #   daily.sh sessions|knowledge|workflows|load [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
@@ -11,7 +11,7 @@ if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
 if [[ $group == sessions || $group == knowledge || $group == workflows || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
-[[ -s cases/$group.jsonl || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
+[[ -s cases/$group.jsonl || -s cases/$group.json.gz || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 if [[ $group == quota || $group == scm || $group == speech ]]; then
   # These groups are about what the server asks others, so they need real connections: one Blood server, a
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
@@ -101,6 +101,18 @@ if [[ $group == extensions ]]; then
   for _ in $(seq 600); do [[ ! -s $out/state.json ]] || break; kill -0 "$stand" 2>/dev/null || { cat "$out/log" >&2; exit 2; }; sleep 0.1; done
   rc=0; bun extensions/run.ts "$out/state.json" blood "${PARITY_OUT:-$out/result.json}" "$mode" "${PARITY_CASES:-cases/extensions.jsonl}" ${PARITY_ONLY:+--only "$PARITY_ONLY"} || rc=$?
   exit "$rc"
+fi
+if [[ $group == devices ]]; then
+  # The rules of an organization and connected devices, from the command that starts the server to the last request:
+  # each scene is a server of its own in a network of its own with its own /etc/openchamber.
+  #   PARITY_RECORD=<old checkout> daily.sh devices   writes down what the old server did
+  #   PARITY_ONLY=<regexp>                            plays some scenes
+  only=(${PARITY_ONLY:+--only "$PARITY_ONLY"})
+  if [[ -n ${PARITY_RECORD:-} ]]; then exec bun devices/run.ts "$PARITY_RECORD" '' --pair old-old --record cases/devices.json.gz "${only[@]}"; fi
+  server=${PARITY_SERVER:-$(cd ../../.. && bun run --silent build:blood | grep '^/' | tail -1)}
+  [[ -x $server ]] || { echo 'No built server' >&2; exit 2; }
+  export PARITY_VERSION=2.12.1
+  exec bun devices/run.ts "$(cd ../../.. && pwd -P)" "$server" --replay cases/devices.json.gz --accepted cases/devices.accepted.tsv "${only[@]}"
 fi
 if [[ $group == machines ]]; then
   # Two computers, the relay between them and a Docker: real connections again, in a network of their own.

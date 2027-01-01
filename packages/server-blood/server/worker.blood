@@ -411,7 +411,9 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         if warming_route(meta.route_id) {
             return reader.with { mut _state => http.Outcome.Reply(warming_request(req, meta, config, pages)) }
         }
-        if meta.route_id == 1745 { return writes.with { mut _guard => http.Outcome.Reply(environment_save(req, meta, config, pages)) } }
+        if meta.route_id == 141 { return .Reply(user_environment_view(req, meta, config, pages)) }
+        if meta.route_id == 1755 { return .Reply(claude_sign_in(req, config, pages.with_mutex({ mut p => p.opencode.shared }))) }
+        if meta.route_id == 1745 || meta.route_id == 1749 { return writes.with { mut _guard => http.Outcome.Reply(environment_save(req, meta, config, pages)) } }
         if session_project_route(meta.route_id) {
             if meta.route_id == 1741 { identities_follow(config, pages) }
             let reply = session_project_request(req, meta, config, pages, writes, reader, metadata)
