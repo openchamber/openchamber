@@ -63,9 +63,24 @@ const lines = (at: string, a: string[], b: string[], found: string[]) => {
 // A server that keeps one more internal name shifts the number of every later one. Within a line, or within one answer, the numbers start anew.
 const fresh = (text: string) => { const known = new Map<string, number>(); return text.replace(/<(uuid|msg|ses|squad|secret|nonce) \d+>/g, (name, kind: string) => { if (!known.has(name)) known.set(name, known.size + 1); return `<${kind} ${known.get(name)}>`; }); };
 const renumbered = (t: Transcript): Transcript => ({
-  ...t, took: t.took.map((step) => JSON.parse(fresh(JSON.stringify(step))) as typeof step),
-  events: t.events.map(fresh), queue: t.queue.map(fresh), aside: t.aside.map(fresh), sent: t.sent.map(fresh), marks: t.marks.map(fresh), reads: t.reads.map(fresh),
+  ...t, // A squad's revision only counts internal writes.
+  took: t.took.map((step) => JSON.parse(fresh(JSON.stringify(step)).replace(/"revision":\d+/g, '"revision":0').replace(/"id":"[0-9a-f]{24}"/g, '"id":"<client>"')
+    // Whether the look at the brief is over when the switch answers is a race. The overview after it tells.
+    .replace(/^(?!.*"stats").*$/s, (whole) => whole.replace(',"reason":"brief"', ''))) as typeof step),
+  events: t.events.map(fresh), queue: t.queue.map(fresh), // Both servers call a chat idle two seconds after its turn, and check on a silent agent at the same moment.
+  aside: t.aside.filter((event) => !/"phase":"idle".*openchamber:session-activity/.test(event)).map(fresh), sent: t.sent.map(fresh), marks: t.marks.map(fresh), reads: t.reads.map(fresh),
 });
+// Names and counters inside a table that no answer shows, and rows that count how often a background pass looked.
+const inside = (name: string, value: Json | undefined): Json | undefined => {
+  if (name === 'table pool_schedule') return undefined;
+  const bare = (item: Json): Json => Array.isArray(item) ? item.map(bare) : !item || typeof item !== 'object' ? item
+    : Object.fromEntries(Object.entries(item).filter(([key, one]) => !['batchWakes', 'revision', 'token'].includes(key) && !(key === 'muted' && one === false) && !(key === 'failures' && one === 0)).map(([key, one]) => [key, bare(one as Json)]));
+  if (!Array.isArray(value)) return value === undefined ? undefined : bare(value);
+  const rows = value.filter((row) => !(name === 'table lead_facts' && JSON.stringify(row).includes('"source":"pool"'))).map(bare);
+  const shape = (row: Json) => JSON.stringify(row).replace(/<(uuid|msg|ses|squad|secret|nonce) \d+>/g, '<$1>');
+  const sorted = [...rows].sort((x, y) => (shape(x) < shape(y) ? -1 : 1));
+  return sorted.length === 0 ? undefined : sorted.map((row) => JSON.parse(fresh(JSON.stringify(row))) as Json);
+};
 export function compare(a: Transcript, b: Transcript): string[] {
   const found: string[] = [];
   const files = new Set<string>();
@@ -91,11 +106,11 @@ export function compare(a: Transcript, b: Transcript): string[] {
     // When a background pass writes a row against the answer before it is chance. What the tables end with is not.
     const last = (t: Transcript) => Object.fromEntries(t.took.flatMap((step) => Object.entries(step.files ?? {})).filter(([name]) => name.startsWith('table ')));
     const [before, after] = [last(a), last(b)];
-    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) differ(`end ${name}`, before[name], after[name], found);
+    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) differ(`end ${name}`, inside(name, before[name]), inside(name, after[name]), found);
   }
   if (group === 'leads') {
     // "Read it again" may come more than once for a change. What counts is that one comes after the last change.
-    const signal = /"type":"(openchamber:lead-overview-changed|openchamber:source-control\.activity)"/;
+    const signal = /"type":"(openchamber:lead-overview-changed|openchamber:watch-changed|openchamber:source-control\.activity)"/;
     const last = (list: string[], kind: string) => { const at = list.findLastIndex((line) => line.includes(kind)); return at < 0 ? -1 : list.slice(0, at).filter((line) => !signal.test(line)).length; };
     for (const kind of new Set([...a.events, ...b.events].flatMap((line) => signal.exec(line)?.[1] ?? []))) {
       const [before, after] = [last(a.events, kind), last(b.events, kind)];
