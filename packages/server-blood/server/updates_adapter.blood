@@ -192,6 +192,8 @@ priv fn update_shells_response(config: Access, pages: std.sync.Shared<std.sync.M
     json(200, "{\"pid\":${LaunchImage.pid()},\"unit\":$unit_json,\"state\":\"$state\"}").with_header("Cache-Control", "no-store")
 }
 
+// The old server's fetchFreeZenModels is a compatibility stub returning an
+// empty list after provider retirement. It makes no request and has no error answer.
 priv fn zen_models_response() -> http.Response {
     http.Response { status: 200, content_type: "application/json; charset=utf-8", headers: "Cache-Control: public, max-age=300\r\n",
         body: .Text("{\"models\":[]}") }

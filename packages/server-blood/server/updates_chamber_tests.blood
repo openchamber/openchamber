@@ -233,3 +233,10 @@ test "external diagnostics are recorded when the Core answers, not at startup" {
         assert external_diagnostic_actions(pages, folder.path()) == ["external connected", "bootstrap ready", "external unavailable", "external connected"]
     }
 }
+
+test "zen models keeps the old server's compatibility empty list" {
+    let reply = zen_models_response()
+    assert reply.status == 200
+    assert (std.text.from_utf8_slice(reply.body.as_bytes()) ?? "") == "{\"models\":[]}"
+    assert reply.headers.contains("Cache-Control: public, max-age=300")
+}
