@@ -7,7 +7,12 @@ priv const EXT_READ: u32 = 3
 priv const EXT_READ_MAX: u64 = 8000000
 priv const EXT_READ_MS: u64 = 20000
 
-priv fn ext_read_refused(status: u16, code: str, message: str) -> http.Response { ext_call_text(status, ext_call_error(status, code, message)) }
+priv fn ext_read_refused(status: u16, code: str, message: str) -> http.Response {
+    let inner = std.json.object()
+    inner.push("code", .Str(code.clone()))
+    inner.push("message", .Str(message.clone()))
+    ext_call_text(status, ocext.one("error", inner.finish()))
+}
 priv fn ext_read_over() -> http.Response { ext_read_refused(403, "NOT_GRANTED", "OpenCode access is no longer approved.") }
 
 priv fn ext_id(part: str, prefix: str) -> bool {
@@ -19,9 +24,9 @@ priv fn ext_id(part: str, prefix: str) -> bool {
 }
 
 priv fn ext_listed_read(path: str) -> bool {
-    if ["/api/project", "/api/session", "/api/session/active", "/api/event"].contains(path) { return true }
+    if "/api/project /api/session /api/session/active /api/event".split(" ").contains(path) { return true }
     if !path.starts_with("/api/session/") { return false }
-    let parts = path[13..path.len()].split("/")
+    let parts = path[13..path.len()].clone().split("/")
     if !ext_id(parts[0], "ses_") || parts.len() > 3 { return false }
     parts.len() == 1 || (parts[1] == "message" && (parts.len() == 2 || ext_id(parts[2], "msg_")))
 }
@@ -76,7 +81,7 @@ priv fn ext_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     if got.status >= 300 && got.status < 400 { return .Reply(ext_read_refused(502, "UPSTREAM_REDIRECT", "OpenCode redirected the request; redirects are not followed.")) }
     let body = got.body.clone()
     let rewritten = body.len() > EXT_READ_MAX
-    if rewritten && list && got.status < 300 && std.json.Value.parse_bytes(body.clone()) is .Ok(value) { body = ext_bytes(ext_short_list(value).encode()) }
+    if rewritten && list && got.status < 300 && ext_json(body.clone()) is .Some(value) { body = ext_bytes(ext_short_list(value).encode()) }
     if body.len() > EXT_READ_MAX { return .Reply(move large) }
     let kind = ""
     let headers = ""

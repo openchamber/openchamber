@@ -267,9 +267,9 @@ priv fn ext_start(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     }
     if known { vars.push("OPENCHAMBER_SERVICE_SOCKETS=${sockets.finish().encode()}") }
     vars.push("OPENCHAMBER_HOST_CALLBACK_URL=http://127.0.0.1:$callback")
-    let reads = ext_reads(.Some(guest))
+    let reads = ext_reads(.Some(guest.clone()))
     if reads { vars.push("OPENCHAMBER_OPENCODE_URL=http://127.0.0.1:$callback") }
-    pages.with_mutex { mut p => if reads { let _ = p.extensions.services.readers.insert(id) } else { let _ = p.extensions.services.readers.remove(id) } }
+    pages.with_mutex { mut p => if reads { let _ = p.extensions.services.readers.insert(id.clone()) } else { let _ = p.extensions.services.readers.remove(id.clone()) } }
     let program = ext_node(config, pages)
     if program.is_empty() { return ext_refused("SERVICE_FAILED", "The extension's service failed to start. Node.js was not found.") }
     let args: Vec<str> = []

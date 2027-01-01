@@ -151,7 +151,7 @@ priv fn upload_head(meta: http.RequestMeta, req: http.Request, fields: http.Clie
 // because the reactor would start buffering the body right after it.
 priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Access, session: std.sync.Mutex<BrowserSession>,
     waiting: std.sync.Mutex<Map<u32, UploadHead>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Intercept
-    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { std.sys.Stdio, AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     if pages.with_mutex({ mut p =>
         p.diagnostic_routes.insert(meta.request_id, ("POST", ocdiagnostics.route(path)))

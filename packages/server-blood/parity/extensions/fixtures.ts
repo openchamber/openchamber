@@ -154,6 +154,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/crash') { send(200, {}); setTimeout(() => process.exit(3), 30); return; }
   if (url.pathname === '/opencode') {
     const headers = url.searchParams.get('auth') === 'bad' ? { authorization: 'Bearer wrong' } : { authorization: 'Bearer ' + token };
+    if (url.searchParams.get('events')) headers.accept = 'text/event-stream';
     if (url.searchParams.get('origin')) headers.origin = 'http://127.0.0.1';
     try {
       const answer = await fetch(process.env.OPENCHAMBER_OPENCODE_URL + url.searchParams.get('path'), { method: url.searchParams.get('method') || 'GET', headers, redirect: 'manual' });
@@ -179,7 +180,7 @@ const server = http.createServer(async (req, res) => {
       write('outbound ' + answer.status + ' ' + await answer.text());
       return answer.status;
     };
-    await outbound(handle, { method: 'GET', path: '/user', headers: { accept: 'application/json', authorization: 'mine' } });
+    await outbound(handle, { method: 'GET', path: '/user', headers: { accept: 'application/json' } });
     await outbound(handle, { method: 'GET', path: 'https://elsewhere.example.com/user' });
     await outbound('wrong', { method: 'GET', path: '/user' });
     if (mode === 'denied') return send(200, { ok: false, error: { message: 'No such token', status: 401 } });
@@ -187,7 +188,7 @@ const server = http.createServer(async (req, res) => {
     if (body.method === 'notify') return send(200, { ok: true, data: { delivered: true } });
     return send(200, { ok: true, data: { account: { id: 'U1', login: 'mona', name: 'Mona' } } });
   }
-  return send(200, { ok: true, v: 1 });
+  return send(200, { ok: true });
 });
 server.listen(Number(process.env.OPENCHAMBER_SERVICE_PORT), '127.0.0.1');
 `;

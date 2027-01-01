@@ -31,7 +31,7 @@ const zipFixture = packageOfZip({ id: 'zipguest', name: 'Zip guest' }, { 'text.t
 // Files of the running process, Git's own checkout internals, the plugin secret key fixture and other infrastructure.
 const quiet = [
   /^data\/(logs|run|bin|plugins|backups|chats|worktrees|guest-services)\//, /^data\/guest-plugin-secret-bindings\.json$/,
-  /^data\/(runtime-bridge|projects|session-|sessions|message-|queue|notif|push|update|usage|models|skills-catalog-cache|dispatch|relay|jwt|ui-|remote|client|cloudflare|satellites)/,
+  /^data\/(runtime-bridge|project-identities|projects|session-|sessions|message-|queue|notif|push|update|usage|models|skills-catalog-cache|dispatch|relay|jwt|ui-|remote|client|cloudflare|satellites)/,
   /\.sqlite(-shm|-wal)?$|\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp\b/, /^home\/\.(cache|npm|local\/state)\//, /^tmp\//, /^home\/\.claude/,
   /(^|\/)\.git(\/|$)/, /^home\/plugin-key$/,
 ];
@@ -354,6 +354,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       }));
       const results = await Promise.all(pair.map((server, n) => ask(server, step, before[n] as Map<string, Entry>)));
       const seen = results.map((result) => result.seen);
+      if (scene.ownOnly) for (const item of seen) item.sent = [];
       const saved = kept.get(scene.id)?.[i];
       if (replay && saved?.mark !== mark(step)) throw new Error('The scene changed since it was recorded');
       const [a, b] = (replay ? [saved?.seen, short(seen[0])] : seen) as [Seen, Seen];

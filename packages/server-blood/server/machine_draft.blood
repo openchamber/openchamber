@@ -23,7 +23,7 @@ priv fn draft_input(body: std.json.Value, confirm: bool) -> Option<DraftInput> {
 priv fn draft_origin(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, directory: str) -> str
     needs { PushDisk, std.sys.Fs, std.os.Libc, ocsatellite.Native } {
     let scoped = project_for_folder(config,directory)
-    if scoped.root != directory || refusal(scoped,directory,false).is_some() { return "" }
+    if scoped.root != directory { return "" }
     let root = ocfiles.Root.pin(directory) ?? return ""
     let raw = project_native(scoped,root,"project-origin","",std.json.object().finish()) ?? ""
     let url = field_text(std.json.Value.parse(raw) ?? .Null,"url")
@@ -214,7 +214,7 @@ priv fn draft_choose(job: DraftJob, config: Access, pages: std.sync.Shared<std.s
                 local = path.clone()
             }
         }
-    } else if project_roots(config).contains(query.directory) && refusal(config,query.directory,false).is_none() {
+    } else {
         local = query.directory.clone()
         origin = draft_origin(config,pages,local)
     }

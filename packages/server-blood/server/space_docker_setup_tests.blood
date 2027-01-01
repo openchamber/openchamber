@@ -1,0 +1,430 @@
+namespace server
+
+// Tests of space_docker_setup.blood, mirroring spaces/places/docker-setup.test.js.
+
+priv fn space_dockset_test_options(platform: str = "darwin", home: str = "/Users/me") -> SpaceSetupOptions {
+    SpaceSetupOptions { platform: platform.clone(), home: home.clone(), docker_path: "/opt/homebrew/bin/docker", environment: .Null }
+}
+
+priv fn space_dockset_test_check(available: bool, code: str = "") -> std.json.Value {
+    if available {
+        std.json.Value.parse("{\"available\":true,\"version\":\"29.1.0\",\"os\":\"linux\",\"arch\":\"arm64\",\"hostIsolation\":true}") ?? .Null
+    } else {
+        std.json.Value.parse("{\"available\":false,\"code\":${std.json.encode(code)},\"message\":\"\"}") ?? .Null
+    }
+}
+
+priv fn space_dockset_test_ok(out: str = "") -> Result<SpaceResult, SpaceSetupFault> {
+    .Ok(SpaceResult { code: 0, out: out.clone(), err: "" })
+}
+
+priv fn space_dockset_test_line(file: str, args: Vec<str>) -> str {
+    "${file}|${std.text.join(args, "|")}"
+}
+
+priv fn space_dockset_test_last_json(states: Vec<Option<SpaceSetupJob>>) -> std.json.Value {
+    let out: std.json.Value = .Null
+    if states.len() > 0 {
+        let last = states[states.len() - 1]
+        out = space_dockset_job_json(last)
+    }
+    out
+}
+
+priv fn space_dockset_test_found(name: str) -> Option<str> {
+    if name == "brew" || name == "colima" || name == "docker" { Option.Some("/opt/homebrew/bin/$name") } else { Option.None }
+}
+
+priv fn space_dockset_test_none(_name: str) -> Option<str> { Option.None }
+priv fn space_dockset_test_no_path(_path: str) -> bool { false }
+priv fn space_dockset_test_any_path(_path: str) -> bool { true }
+priv fn space_dockset_test_wait(_ms: u64) -> () { () }
+priv fn space_dockset_test_check_missing() -> std.json.Value { space_dockset_test_check(false, "docker_cli_missing") }
+priv fn space_dockset_test_check_down() -> std.json.Value { space_dockset_test_check(false, "docker_daemon_unreachable") }
+priv fn space_dockset_test_check_up() -> std.json.Value { space_dockset_test_check(true) }
+
+priv fn space_dockset_test_ok_run(_file: str, _args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> {
+    space_dockset_test_ok("")
+}
+
+priv fn space_dockset_test_remedy(platform: str, programs: Vec<str>, paths: Vec<str>, checked: std.json.Value) -> std.json.Value {
+    let options = space_dockset_test_options(platform, "/Users/me")
+    let result = space_dockset_describe(options, checked, .None,
+        { (name: str) -> Option<str> => if programs.contains(name) { Option.Some("/opt/homebrew/bin/$name") } else { Option.None } },
+        { (path: str) -> bool => paths.contains(path) },
+        { (_file: str, _args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => space_dockset_test_ok("") })
+    space_dockset_field(result, "remedy")
+}
+
+test "a Mac with Homebrew and nothing else offers install_all" {
+    let remedy = space_dockset_test_remedy("darwin", ["brew".clone()], [], space_dockset_test_check(false, "docker_cli_missing"))
+    assert (remedy.as_str() ?? "") == "install_all"
+}
+
+test "a Mac with Colima but no docker CLI offers install_cli" {
+    let remedy = space_dockset_test_remedy("darwin", ["brew".clone(), "colima".clone()], [], space_dockset_test_check(false, "docker_cli_missing"))
+    assert (remedy.as_str() ?? "") == "install_cli"
+}
+
+test "a Mac without Homebrew offers get_brew" {
+    let remedy = space_dockset_test_remedy("darwin", [], [], space_dockset_test_check(false, "docker_cli_missing"))
+    assert (remedy.as_str() ?? "") == "get_brew"
+}
+
+test "a Mac whose Colima is stopped offers start_colima" {
+    let remedy = space_dockset_test_remedy("darwin", ["colima".clone()], [], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    assert (remedy.as_str() ?? "") == "start_colima"
+}
+
+test "a Mac whose Docker Desktop is closed offers start_desktop" {
+    let remedy = space_dockset_test_remedy("darwin", [], ["/Applications/Docker.app".clone()], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    assert (remedy.as_str() ?? "") == "start_desktop"
+}
+
+test "Docker Desktop in the home Applications folder offers start_desktop" {
+    let remedy = space_dockset_test_remedy("darwin", [], ["/Users/me/Applications/Docker.app".clone()], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    assert (remedy.as_str() ?? "") == "start_desktop"
+}
+
+test "a Mac with neither running nor installed engine to start offers nothing" {
+    let remedy = space_dockset_test_remedy("darwin", [], [], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    assert remedy.is_null()
+}
+
+test "Linux without Docker offers linux_install" {
+    let remedy = space_dockset_test_remedy("linux", [], [], space_dockset_test_check(false, "docker_cli_missing"))
+    assert (remedy.as_str() ?? "") == "linux_install"
+}
+
+test "Linux with the daemon down offers linux_start" {
+    let remedy = space_dockset_test_remedy("linux", [], [], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    assert (remedy.as_str() ?? "") == "linux_start"
+}
+
+test "Linux where the user may not use the socket offers permission" {
+    let remedy = space_dockset_test_remedy("linux", [], [], space_dockset_test_check(false, "docker_permission_denied"))
+    assert (remedy.as_str() ?? "") == "permission"
+}
+
+test "Windows without Docker offers windows_install" {
+    let remedy = space_dockset_test_remedy("win32", [], [], space_dockset_test_check(false, "docker_cli_missing"))
+    assert (remedy.as_str() ?? "") == "windows_install"
+}
+
+test "Windows with Docker Desktop closed offers windows_start even with Colima" {
+    let remedy = space_dockset_test_remedy("win32", ["colima".clone()], [], space_dockset_test_check(false, "docker_daemon_unreachable"))
+    assert (remedy.as_str() ?? "") == "windows_start"
+}
+
+test "offers nothing and reads the memory while Docker answers" {
+    let options = space_dockset_test_options()
+    let commands: Vec<str> = []
+    let result = space_dockset_describe(options, space_dockset_test_check(true), .None,
+        space_dockset_test_none, space_dockset_test_no_path,
+        { (file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            commands.push(space_dockset_test_line(file, args))
+            space_dockset_test_ok("[2147483648,\"colima\",\"Ubuntu 24.04\"]")
+        } })
+    assert result.encode() == "{\"remedy\":null,\"job\":null,\"memory\":{\"bytes\":2147483648,\"engine\":\"colima\",\"low\":true}}"
+    assert commands.len() == 1
+    assert commands[0] == "/opt/homebrew/bin/docker|info|--format|[{{json .MemTotal}},{{json .Name}},{{json .OperatingSystem}}]"
+}
+
+test "calls a large engine enough and names Docker Desktop" {
+    let options = space_dockset_test_options()
+    let result = space_dockset_describe(options, space_dockset_test_check(true), .None,
+        space_dockset_test_none, space_dockset_test_no_path,
+        { (_file: str, _args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> =>
+            space_dockset_test_ok("[8589934592,\"docker-desktop\",\"Docker Desktop\"]") })
+    let memory = space_dockset_field(result, "memory")
+    assert memory.encode() == "{\"bytes\":8589934592,\"engine\":\"docker_desktop\",\"low\":false}"
+}
+
+test "has no memory to show when the engine does not say" {
+    let options = space_dockset_test_options()
+    let result = space_dockset_describe(options, space_dockset_test_check(true), .None,
+        space_dockset_test_none, space_dockset_test_no_path,
+        { (_file: str, _args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> =>
+            .Ok(SpaceResult { code: 1, out: "", err: "boom" }) })
+    assert space_dockset_field(result, "memory").is_null()
+}
+
+test "has no memory for malformed engine answers" {
+    let options = space_dockset_test_options()
+    let outs: Vec<str> = ["null".clone(), "{}".clone(), "\"123\"".clone(), "[]".clone(), "[\"1024\"]".clone(), "[0]".clone(), "[-1]".clone(), "not JSON".clone()]
+    for out in outs {
+        let result = space_dockset_describe(options, space_dockset_test_check(true), .None,
+            space_dockset_test_none, space_dockset_test_no_path,
+            { (_file: str, _args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+                .Ok(SpaceResult { code: 0, out: out.clone(), err: "" })
+            } })
+        assert space_dockset_field(result, "memory").is_null()
+    }
+}
+
+test "coerces the machine name without requiring the other JSON fields to be strings" {
+    let options = space_dockset_test_options()
+    let result = space_dockset_describe(options, space_dockset_test_check(true), .None,
+        space_dockset_test_none, space_dockset_test_no_path,
+        { (_file: str, _args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> =>
+            space_dockset_test_ok("[1024,42,{}]") })
+    assert space_dockset_field(result, "memory").encode() == "{\"bytes\":1024,\"engine\":\"other\",\"low\":true}"
+}
+
+test "reads no memory while Docker cannot take a space" {
+    let options = space_dockset_test_options()
+    let commands: Vec<str> = []
+    let result = space_dockset_describe(options, space_dockset_test_check(false, "docker_daemon_unreachable"), .None,
+        { (name: str) -> Option<str> => if name == "colima" { Option.Some("/opt/homebrew/bin/colima") } else { Option.None } },
+        space_dockset_test_no_path,
+        { (file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            commands.push(space_dockset_test_line(file, args))
+            space_dockset_test_ok("")
+        } })
+    assert space_dockset_field(result, "memory").is_null()
+    assert commands.len() == 0
+}
+
+test "installs Colima and docker with Homebrew, then finds Colima and starts it with room for a space" {
+    let options = space_dockset_test_options()
+    let commands: Vec<str> = []
+    let colima_seen: u64 = 0
+    let states = space_dockset_start(options, "install_all", .None,
+        { (name: str) -> Option<str> => {
+            if name == "brew" { return Option.Some("/opt/homebrew/bin/brew") }
+            if name == "colima" {
+                colima_seen += 1
+                if colima_seen >= 2 { return Option.Some("/opt/homebrew/bin/colima") }
+            }
+            Option.None
+        } },
+        space_dockset_test_no_path, space_dockset_test_check_missing,
+        { (file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            commands.push(space_dockset_test_line(file, args))
+            space_dockset_test_ok("")
+        } }, space_dockset_test_wait)?
+    assert commands.len() == 3
+    assert commands[0] == "/opt/homebrew/bin/brew|install|colima|docker"
+    assert commands[1] == "/opt/homebrew/bin/colima|list|--json"
+    assert commands[2] == "/opt/homebrew/bin/colima|start|--memory|6"
+    assert space_dockset_test_last_json(states).is_null()
+}
+
+test "says so when Homebrew could not install" {
+    let options = space_dockset_test_options()
+    let states = space_dockset_start(options, "install_all", .None,
+        { (name: str) -> Option<str> => if name == "brew" { Option.Some("/opt/homebrew/bin/brew") } else { Option.None } },
+        space_dockset_test_no_path, space_dockset_test_check_missing,
+        { (_file: str, _args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> =>
+            .Ok(SpaceResult { code: 1, out: "", err: "Error: No such file or directory" }) }, space_dockset_test_wait)?
+    let last = space_dockset_test_last_json(states)
+    assert (space_dockset_field(last, "action").as_str() ?? "") == "install_all"
+    let running = space_dockset_field(last, "running")
+    assert running.is_bool() && !(running.as_bool() ?? true)
+    let failure = space_dockset_field(last, "failure")
+    assert (space_dockset_field(failure, "code").as_str() ?? "") == "docker_setup_failed"
+    assert (space_dockset_field(failure, "output").as_str() ?? "") == "Error: No such file or directory"
+}
+
+test "starts a new Colima machine with 6 GB when the user has none" {
+    let options = space_dockset_test_options()
+    let commands: Vec<str> = []
+    let envs: Vec<std.json.Value> = []
+    let states = space_dockset_start(options, "start_colima", .None,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_down,
+        { (file: str, args: Vec<str>, _timeout: u64, env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            commands.push(space_dockset_test_line(file, args))
+            envs.push(env.clone())
+            space_dockset_test_ok("")
+        } }, space_dockset_test_wait)?
+    assert commands.len() == 2
+    assert commands[0] == "/opt/homebrew/bin/colima|list|--json"
+    assert commands[1] == "/opt/homebrew/bin/colima|start|--memory|6"
+    assert (space_dockset_field(envs[1], "NONINTERACTIVE").as_str() ?? "") == "1"
+    assert space_dockset_test_last_json(states).is_null()
+}
+
+test "starts the user's own Colima as it is" {
+    let options = space_dockset_test_options()
+    let commands: Vec<str> = []
+    space_dockset_start(options, "start_colima", .None,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_down,
+        { (file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            commands.push(space_dockset_test_line(file, args))
+            if args[0] == "list" {
+                space_dockset_test_ok("{\"name\":\"work\",\"status\":\"Stopped\"}\n{\"name\":\"default\",\"status\":\"Stopped\"}\n")
+            } else { space_dockset_test_ok("") }
+        } }, space_dockset_test_wait)?
+    assert commands.len() == 2
+    assert commands[1] == "/opt/homebrew/bin/colima|start|default"
+}
+
+test "starts another profile when the user has no default one" {
+    let options = space_dockset_test_options()
+    let commands: Vec<str> = []
+    space_dockset_start(options, "start_colima", .None,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_down,
+        { (file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            commands.push(space_dockset_test_line(file, args))
+            if args[0] == "list" { space_dockset_test_ok("{\"name\":\"work\"}\n") } else { space_dockset_test_ok("") }
+        } }, space_dockset_test_wait)?
+    assert commands[1] == "/opt/homebrew/bin/colima|start|work"
+}
+
+test "skips malformed profile lines and keeps a nonempty string name" {
+    let options = space_dockset_test_options()
+    let commands: Vec<str> = []
+    let listing = "null\n42\n\"work\"\n{}\n{\"name\":42}\n{\"name\":\"\"}\nnot JSON\n{\"name\":\"constructor\"}\n"
+    space_dockset_start(options, "start_colima", .None,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_down,
+        { (file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            commands.push(space_dockset_test_line(file, args))
+            if args[0] == "list" { space_dockset_test_ok(listing.clone()) } else { space_dockset_test_ok("") }
+        } }, space_dockset_test_wait)?
+    assert commands[1] == "/opt/homebrew/bin/colima|start|constructor"
+}
+
+test "passes unchecked failure fields through without promising strings" {
+    let options = space_dockset_test_options()
+    let states = space_dockset_start(options, "start_colima", .None,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_down,
+        { (_file: str, _args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> =>
+            .Err(SpaceSetupFault {
+                code: std.json.Value.parse("42") ?? .Null,
+                message: std.json.Value.parse("{\"reason\":\"failed\"}") ?? .Null,
+                details: std.json.Value.parse("{\"output\":[\"tail\"]}") ?? .Null,
+            }) }, space_dockset_test_wait)?
+    let last = space_dockset_test_last_json(states)
+    assert last.encode() == "{\"action\":\"start_colima\",\"running\":false,\"failure\":{\"code\":42,\"message\":{\"reason\":\"failed\"},\"output\":[\"tail\"]}}"
+}
+
+test "installs only the CLI, and starts Colima only when Docker still does not answer" {
+    let options = space_dockset_test_options()
+    let running_commands: Vec<str> = []
+    let running_checks: u64 = 0
+    let running = space_dockset_start(options, "install_cli", .None,
+        space_dockset_test_found, space_dockset_test_no_path,
+        { () -> std.json.Value => {
+            let value = if running_checks == 0 { space_dockset_test_check(false, "docker_cli_missing") } else { space_dockset_test_check(true) }
+            running_checks += 1
+            value
+        } },
+        { (file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            running_commands.push(space_dockset_test_line(file, args))
+            space_dockset_test_ok("")
+        } }, space_dockset_test_wait)?
+    assert running_commands.len() == 1
+    assert running_commands[0] == "/opt/homebrew/bin/brew|install|docker"
+    assert space_dockset_test_last_json(running).is_null()
+
+    let stopped_commands: Vec<str> = []
+    let stopped_checks: u64 = 0
+    let stopped = space_dockset_start(options, "install_cli", .None,
+        space_dockset_test_found, space_dockset_test_no_path,
+        { () -> std.json.Value => {
+            let value = if stopped_checks == 0 { space_dockset_test_check(false, "docker_cli_missing") } else { space_dockset_test_check(false, "docker_daemon_unreachable") }
+            stopped_checks += 1
+            value
+        } },
+        { (file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            stopped_commands.push(space_dockset_test_line(file, args))
+            space_dockset_test_ok("")
+        } }, space_dockset_test_wait)?
+    assert stopped_commands.len() == 3
+    assert stopped_commands[0] == "/opt/homebrew/bin/brew|install|docker"
+    assert stopped_commands[1] == "/opt/homebrew/bin/colima|list|--json"
+    assert stopped_commands[2] == "/opt/homebrew/bin/colima|start|--memory|6"
+    assert space_dockset_test_last_json(stopped).is_null()
+}
+
+test "keeps the end of the output of a command that failed" {
+    let options = space_dockset_test_options()
+    let states = space_dockset_start(options, "start_colima", .None,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_down,
+        { (_file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            if args[0] == "start" { .Ok(SpaceResult { code: 1, out: "starting", err: "vz: not enough memory" }) } else { space_dockset_test_ok("") }
+        } }, space_dockset_test_wait)?
+    let last = space_dockset_test_last_json(states)
+    assert (space_dockset_field(last, "action").as_str() ?? "") == "start_colima"
+    let failure = space_dockset_field(last, "failure")
+    assert (space_dockset_field(failure, "code").as_str() ?? "") == "docker_setup_failed"
+    assert (space_dockset_field(failure, "output").as_str() ?? "").contains("vz: not enough memory")
+}
+
+test "opens Docker Desktop and waits until it answers" {
+    let options = space_dockset_test_options()
+    let commands: Vec<str> = []
+    let checks: u64 = 0
+    let states = space_dockset_start(options, "start_desktop", .None,
+        space_dockset_test_none,
+        { (path: str) -> bool => path == "/Applications/Docker.app" },
+        { () -> std.json.Value => {
+            let value = if checks >= 3 { space_dockset_test_check(true) } else { space_dockset_test_check(false, "docker_daemon_unreachable") }
+            checks += 1
+            value
+        } },
+        { (file: str, args: Vec<str>, _timeout: u64, _env: std.json.Value) -> Result<SpaceResult, SpaceSetupFault> => {
+            commands.push(space_dockset_test_line(file, args))
+            space_dockset_test_ok("")
+        } }, space_dockset_test_wait)?
+    assert commands.len() == 1
+    assert commands[0] == "/usr/bin/open|-a|Docker"
+    assert space_dockset_test_last_json(states).is_null()
+}
+
+test "gives up on Docker Desktop that never answers" {
+    let options = space_dockset_test_options()
+    let states = space_dockset_start(options, "start_desktop", .None,
+        space_dockset_test_none, space_dockset_test_any_path, space_dockset_test_check_down,
+        space_dockset_test_ok_run, space_dockset_test_wait)?
+    let last = space_dockset_test_last_json(states)
+    assert (space_dockset_field(last, "action").as_str() ?? "") == "start_desktop"
+    let running = space_dockset_field(last, "running")
+    assert running.is_bool() && !(running.as_bool() ?? true)
+    assert (space_dockset_field(space_dockset_field(last, "failure"), "code").as_str() ?? "") == "docker_setup_timeout"
+}
+
+test "runs only what the place offers now" {
+    let options = space_dockset_test_options()
+    let offered: Result<Vec<Option<SpaceSetupJob>>, SpaceFault> = try space_dockset_start(options, "start_colima", .None,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_up, space_dockset_test_ok_run, space_dockset_test_wait)
+    match offered {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.code == "docker_setup_not_offered",
+    }
+    let invalid: Result<Vec<Option<SpaceSetupJob>>, SpaceFault> = try space_dockset_start(options, "rm -rf", .None,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_up, space_dockset_test_ok_run, space_dockset_test_wait)
+    match invalid {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.code == "invalid_request_body",
+    }
+}
+
+test "runs one action at a time" {
+    let options = space_dockset_test_options()
+    let states = space_dockset_start(options, "start_colima", .None,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_down,
+        space_dockset_test_ok_run, space_dockset_test_wait)?
+    let running = states[0].clone()
+    let busy: Result<Vec<Option<SpaceSetupJob>>, SpaceFault> = try space_dockset_start(options, "start_colima", running,
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_check_down,
+        space_dockset_test_ok_run, space_dockset_test_wait)
+    match busy {
+        .Ok(_) => assert false,
+        .Err(fault) => assert fault.code == "docker_setup_running",
+    }
+    assert space_dockset_test_last_json(states).is_null()
+}
+
+test "includes the stored job in what describe returns" {
+    let options = space_dockset_test_options()
+    let job = SpaceSetupJob {
+        action: "start_colima".clone(),
+        running: false,
+        failure: std.json.Value.parse("{\"code\":\"docker_setup_failed\",\"message\":\"x\",\"output\":\"\"}") ?? .Null,
+    }
+    let result = space_dockset_describe(options, space_dockset_test_check(false, "docker_daemon_unreachable"), .Some(job),
+        space_dockset_test_found, space_dockset_test_no_path, space_dockset_test_ok_run)
+    let shown = space_dockset_field(result, "job")
+    assert shown.encode() == "{\"action\":\"start_colima\",\"running\":false,\"failure\":{\"code\":\"docker_setup_failed\",\"message\":\"x\",\"output\":\"\"}}"
+}

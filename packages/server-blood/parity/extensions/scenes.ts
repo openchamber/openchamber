@@ -36,6 +36,8 @@ export type Scene = {
   world?: Answers;
   repos?: Record<string, Record<string, string>>;
   wait?: number;
+  // What other parts of the server read from OpenCode after an event is not this group's business.
+  ownOnly?: boolean;
   steps: Step[];
 };
 export const get = (target: string, more: Partial<Step> = {}): Step => ({ method: 'GET', target, ...more });

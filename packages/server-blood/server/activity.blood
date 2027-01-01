@@ -59,7 +59,7 @@ priv fn status_snapshot(mut p: Pages, req: http.Request, config: Access, nodes: 
     }
     let result = ocsync.Snapshot.new(now, query)
     // An own session comes last and wins over a machine's with the same ID.
-    if nodes { p.node_events.remotes.for_each { id, remote => result.add(remote.activity, .Some(id.clone())) } }
+    if nodes { p.node_events.remotes.for_each { id, remote => result.add(remote.activity, if remote.binding == "space" { .None } else { .Some(id.clone()) }) } }
     result.add(p.activity, .None)
     json(200, result.sessions_json())
 }

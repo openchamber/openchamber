@@ -53,7 +53,7 @@ priv struct ExtPanels {
     seq: u64 = 0
     panels: Map<str, ExtPanel> = Map.new()
     work: Vec<ExtPanelWork> = []
-    running: u64 = 0
+
 }
 
 // Viewers whose panel ended, until their socket has said so.
@@ -469,20 +469,31 @@ priv fn ext_worker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     loop {
         let task = ready.recv() ?? return
         ext_task(config, pages, queue, reports, env, bells, task)
-        pages.with_mutex { mut p => p.extensions.panels.running -= 1 }
     }
 }
 
-// A worker for every request that is under way. A free one is used again.
+priv const EXT_CREW: u64 = 24
+
+// A job forked from a loop that never waits for it is never begun, so the workers have one waiter of their own.
+priv fn ext_crew(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>, ready: std.sync.Channel<ExtTask>)
+    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    scope {
+        let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..EXT_CREW { workers.push_linear(fork { ext_worker(config, pages, queue, reports, env, bells, ready) }) }
+        workers.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
+    }
+}
+
+// Hands out what is to be asked of the services.
 priv fn ext_workers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reports: std.sync.Shared<std.sync.Mutex<Reports>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>)
     needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let ready = std.sync.Channel.unbounded<ExtTask>()
     defer ready.release()
     scope {
-        let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let crew = fork { ext_crew(config, pages, queue, reports, env, bells, ready) }
         loop {
             let now = std.sys.Clock.now()
-            let (closed, work, running, none) = pages.with_mutex { mut p =>
+            let (closed, work, none) = pages.with_mutex { mut p =>
                 for id in p.extensions.panels.panels.keys() {
                     let .Some(panel) = p.extensions.panels.panels.lookup(id) else { continue }
                     if panel.agent_until == 0 || panel.agent_until > now { continue }
@@ -493,16 +504,14 @@ priv fn ext_workers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
                 let work = std.mem.replace(mut p.extensions.duties.tasks, [])
                 for row in std.mem.replace(mut p.extensions.panels.work, []) { work.push(.Panel(row.clone())) }
                 if p.extensions.services.closed { work = [] }
-                p.extensions.panels.running += work.len()
-                (p.extensions.services.closed, work, p.extensions.panels.running, p.extensions.panels.panels.is_empty())
+                (p.extensions.services.closed, work, p.extensions.panels.panels.is_empty())
             }
-            while workers.len_linear() < running { workers.push_linear(fork { ext_worker(config, pages, queue, reports, env, bells, ready) }) }
             for row in work { let _ = ready.send(row.clone()) }
             if closed { break }
             bells_rest(bells, .Panels, true, 1000000, if none { BELL_NS } else { 50000000 })
         }
         ready.close()
-        workers.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
+        std.tasks.Task.join_ok<()>(move crew)
     }
 }
 

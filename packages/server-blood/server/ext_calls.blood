@@ -53,7 +53,7 @@ priv layer ExtCallDoor(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exch
         if meta.route_id == EXT_READ { for name in ["set-cookie", "clear-site-data", "www-authenticate"] { head.headers.remove(name) } }
     }
     fn pipe_chunk(meta: http.RequestMeta, _flight: http.FlightId, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep { ext_read_piece(pages, meta.conn_id.raw(), chunk, done, mut out) }
-    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { pages.with_mutex { mut p => p.extensions.services.piped.remove(meta.conn_id.raw()) } }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { pages.with_mutex { mut p => let _ = p.extensions.services.piped.remove(meta.conn_id.raw()) } }
 }
 
 priv layer ExtCallTicks(pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Ticker {
@@ -77,14 +77,14 @@ priv layer ExtCallWork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 // Runs until the services are closed.
 priv fn ext_calls_serve(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, env: std.sys.EnvMap, pool: http.WorkerPool)
-    needs { std.sys.Stdio, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks, occapabilities.Idna } {
+    needs { std.sys.TlsRoots, std.sys.Stdio, http.Client, http.SseHub, FetchNative, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks, occapabilities.Idna } {
     let (listener, handle): (http.BoundServer, http.ServerHandle) = http.BoundServer.bind(http.ServerConfig { addr: http.LOOPBACK, port: 0, drain_ms: 500, tick_ms: .Some(50) }) ?? {
         std.sys.Stdio.eprintln("No listener for extension services")
         return
     }
     defer handle.release()
     pages.with_mutex { mut p => p.extensions.services.callback = handle.port() }
-    provide { ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }), ExtCallTicks(pages) } {
+    provide { tls.Unaudited, http.LiteralLookup, ExtCallDoor(pages), ExtCallWork(config, pages, queue, env), http.WorkerLane.FromPool(pool), http.PipeLane.Live(http.PipeConfig { client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }), ExtCallTicks(pages) } {
         // The hub belongs to the main listener, and a hub serves one.
         provide { http.SseHub.None } { scope {
             let workers = fork { pool.run() }
