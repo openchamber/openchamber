@@ -22,12 +22,12 @@ stop.
 
 Kokoro and Piper/VITS run in the speech worker via sherpa-onnx OfflineTts, with
 espeak-ng phonemes from `piper-phonemize-node`. HolosTTS runs in its own local
-process with a Ukrainian stress dictionary and IPA converter. Supertonic 3
-and Qwen3-TTS also run locally in separate processes. All use
+process with a Ukrainian stress dictionary and IPA converter. Supertonic 3,
+Qwen3-TTS and ZONOS3-Mini also run locally in separate processes. All use
 `POST /api/dictation/tts/speak` (JSON
 `{text, speakerId?, speed?, pitch?, model?, language?, languageSample?, languageVoices?}` → WAV bytes; 503 with
 `reasonCode` while the model is downloading). TTS models live in the same
-catalog/downloader as STT models (`local/model-catalog.js`
+catalog/downloader as STT models (`local/model-catalog.ts`
 `LOCAL_TTS_MODEL_CATALOG`) and are managed by the same status/download/delete
 routes.
 
@@ -46,7 +46,8 @@ In auto mode a matching `languageVoices` entry (`language`, `model`, `speakerId`
 takes priority over the general selection. Validate the language, bank and
 speaker together. Ignore missing installations except for the default Kokoro
 bank, which supports first-use downloads. Kokoro 1.0 can switch speakers within
-the same model for a different language.
+the same model for a different language. ZONOS3-Mini offers 27 preset voices
+after manual installation. It requires a local llama-server with ZONOS support.
 Ukrainian defaults to HolosTTS. Supertonic 3 is available to automatic selection
 only after installation. Its download POST requires JSON
 `{"acceptedLicense":"OpenRAIL-M-2022-08-18"}`. An existing matching Piper

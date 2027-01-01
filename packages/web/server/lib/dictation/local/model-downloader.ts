@@ -32,7 +32,7 @@ function speechDownloads(spec: ReturnType<typeof getLocalSttModelSpec>) {
   const platform = holosAssets[host];
   const files: Record<string, [string, number, string]> = {};
   if ('bundle' in spec) Object.assign(files, speechAssets[spec.bundle]);
-  if ('backend' in spec || ('bundle' in spec && spec.bundle !== 'kokoro')) {
+  if ('backend' in spec || ('bundle' in spec && spec.bundle !== 'kokoro' && spec.bundle !== 'zonos')) {
     if (!platform) throw new Error('Speech runtime unavailable on this platform');
     const backend = 'backend' in spec ? spec.backend : spec.bundle === 'qwenMlx' ? 'mlx' : 'onnx';
     Object.assign(files, platform, holosAssets[`${host}-${backend}`]);
@@ -249,7 +249,7 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
         }
         completed += file.bytes;
       }
-      if ('backend' in spec || ('bundle' in spec && spec.bundle !== 'kokoro')) {
+      if ('backend' in spec || ('bundle' in spec && spec.bundle !== 'kokoro' && spec.bundle !== 'zonos')) {
         await extractTarArchive(path.join(stagingDir, 'python.tar.gz'), stagingDir);
         await rm(path.join(stagingDir, 'python.tar.gz'));
         const python = spec.files.python;

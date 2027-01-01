@@ -4,7 +4,7 @@ import { release } from 'node:os';
 import { speechModels } from './speech-models.js';
 
 export type LocalModelCatalogEntry = {
-  type: 'nemo_transducer' | 'whisper' | 'qwen3_asr' | 'kokoro' | 'vits' | 'holos' | 'supertonic' | 'qwen';
+  type: 'nemo_transducer' | 'whisper' | 'qwen3_asr' | 'kokoro' | 'vits' | 'holos' | 'supertonic' | 'qwen' | 'zonos';
   speakers?: string[];
   extractedDir: string;
   replacesDirs?: string[];
@@ -16,7 +16,7 @@ export type LocalModelCatalogEntry = {
 } & (
   | { archiveUrl: string; archiveSha256?: string }
   | { type: 'holos'; backend: 'mlx' | 'onnx' }
-  | { bundle: 'kokoro' | 'supertonic' | 'qwenMlx' | 'qwenOnnx'; speakers: string[] }
+  | { bundle: 'kokoro' | 'supertonic' | 'qwenMlx' | 'qwenOnnx' | 'zonos'; speakers: string[] }
   | { filesUrl: string; downloads: Record<string, { bytes: number; sha256: string }> }
   | { type: 'vits'; piperUrl: string; modelSha256: string; configSha256: string; files: { model: string; tokens: string } }
 );
@@ -145,8 +145,39 @@ export function holosBackend(platform: string, arch: string, kernel: string) {
 }
 
 const backend = holosBackend(process.platform, process.arch, release());
+
+const zonosSpeakers = [
+  'Savannah_en-American_F_1', 'Ananya_hi_F_1', 'Arjun_hi_M_1', 'Chaitanya_te_M_1',
+  'Cillian_en-Irish_M_1', 'Gaspard_fr_M_1', 'Ginevra_it_F_1', 'Haoran_zh-energetic_M_1',
+  'Imogen_en-British_F_1', 'Jett_en-energetic_M_1', 'Leonor_pt_F_1', 'Liesel_de_F_1',
+  'Lorenzo_it_M_1', 'Meilin_zh-energetic_F_1', 'Minjun_ko_M_1', 'Morgana_en-witch_F_1',
+  'Rodrigo_es_M_1', 'Rupert_en-British_M_1', 'Sakura_en-anime_F_1', 'Seoyeon_ko_F_1',
+  'Sravya_te_F_1', 'Thaddeus_en-announcervoice_M_1', 'Thiago_pt_M_1', 'Willow_en-asrm_F_1',
+  'Wolfgang_de_M_1', 'Wyatt_en-American_M_1', 'Ximena_es_F_1',
+];
+const zonosDefaultSpeakerByLanguage: Record<string, number> = {};
+for (const [index, voice] of zonosSpeakers.entries()) {
+  const language = voice.match(/_([a-z]{2})(?:-|_)/)?.[1] ?? 'en';
+  if (zonosDefaultSpeakerByLanguage[language] === undefined) {
+    zonosDefaultSpeakerByLanguage[language] = index;
+  }
+}
+
 export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
   ...speechModels(backend),
+  'zonos3-mini': {
+    type: 'zonos',
+    bundle: 'zonos',
+    extractedDir: 'zonos3-mini-q8',
+    description: 'ZONOS3-Mini · 27 voices · requires llama-server',
+    speakers: zonosSpeakers,
+    languages: Object.keys(zonosDefaultSpeakerByLanguage),
+    defaultSpeakerByLanguage: zonosDefaultSpeakerByLanguage,
+    files: {
+      model: 'ZONOS3-Mini-Q8_0.gguf',
+      mmproj: 'mmproj-ZONOS3-Mini-F32.gguf',
+    },
+  },
   'kokoro-en-v0_19': {
     type: 'kokoro',
     languages: ['en'],
@@ -406,7 +437,8 @@ export function resolveLocalTtsModelForLanguage(language: string, preferredModel
   const speaks = (modelId: string) => LOCAL_TTS_MODEL_CATALOG[modelId]?.languages?.includes(language) === true;
   if (preferredModelId && speaks(preferredModelId)) return preferredModelId;
   if (language === 'uk') return 'holos-uk-v1';
-  const candidate = LOCAL_TTS_MODEL_IDS.find(speaks);
+  // A separate llama-server installation is required. Only use ZONOS when selected.
+  const candidate = LOCAL_TTS_MODEL_IDS.find(id => id !== 'zonos3-mini' && speaks(id));
   return candidate ?? null;
 }
 

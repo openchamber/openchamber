@@ -7,6 +7,7 @@ import { createDictationService, preferredSpeaker, languageVoicesSchema } from '
 import { vi } from 'vitest';
 import { DictationWorkerClient } from './local/worker-client.js';
 import { getLocalSttModelSpec } from './local/model-catalog.js';
+import { createZonosEngine } from './local/zonos.js';
 
 async function installModel(modelsDir, modelId, dirName = getLocalSttModelSpec(modelId).extractedDir) {
   const spec = getLocalSttModelSpec(modelId);
@@ -32,6 +33,32 @@ describe('dictation model choice', () => {
   });
 
   const activeModel = async (localModel) => (await service.getStatus({ provider: 'local', localModel })).activeModel;
+
+  it('rejects oversized ZONOS requests before starting the local runtime', async () => {
+    const engine = createZonosEngine(modelsDir);
+    try {
+      await expect(engine.synthesize('x'.repeat(4001))).rejects.toThrow('4000 characters');
+    } finally {
+      engine.close();
+    }
+  });
+
+  it('does not launch a ZONOS server after shutdown while the model check is pending', async () => {
+    await installModel(modelsDir, 'zonos3-mini');
+    const pending = service.synthesizeSpeech({ model: 'zonos3-mini', text: 'Ready.' });
+    service.shutdown();
+    await expect(pending).rejects.toThrow('Speech service is closed');
+  });
+
+  it('requires explicit ZONOS installation and exposes only the two pinned model files', async () => {
+    const model = 'zonos3-mini';
+    const result = await service.synthesizeSpeech({ model, text: 'Ready.' });
+    expect(result).toMatchObject({ reasonCode: 'models_missing', retryable: false });
+    const spec = getLocalSttModelSpec(model);
+    expect([...spec.requiredFiles].sort()).toEqual(['ZONOS3-Mini-Q8_0.gguf', 'mmproj-ZONOS3-Mini-F32.gguf']);
+    expect(spec.speakers[spec.defaultSpeakerByLanguage.en]).toBe('Savannah_en-American_F_1');
+    expect(spec.speakers[spec.defaultSpeakerByLanguage.de]).toBe('Liesel_de_F_1');
+  });
 
   it('applies only matching, available speakers in auto mode, including another speaker within one bank', async () => {
     const model = 'kokoro-v1_0';

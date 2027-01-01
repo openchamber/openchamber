@@ -60,6 +60,11 @@ describe('local STT catalog', () => {
 });
 
 describe('local TTS catalog', () => {
+  it('requires an explicit selection for a model that needs a local llama-server', () => {
+    expect(resolveLocalTtsModelForLanguage('te', DEFAULT_LOCAL_TTS_MODEL)).not.toBe('zonos3-mini');
+    expect(resolveLocalTtsModelForLanguage('te', 'zonos3-mini')).toBe('zonos3-mini');
+  });
+
   it('requires macOS 14 and Apple Silicon for the MLX wheels', () => {
     expect(holosBackend('darwin', 'arm64', '22.6.0')).toBe('onnx');
     expect(holosBackend('darwin', 'arm64', '23.0.0')).toBe('mlx');
@@ -98,7 +103,7 @@ describe('local TTS catalog', () => {
     for (const [id, spec] of Object.entries(LOCAL_TTS_MODEL_CATALOG)) {
       expect(spec.languages.length, id).toBeGreaterThan(0);
       if ('bundle' in spec) {
-        expect(new Set(spec.speakers).size).toBe(({kokoro: 54, supertonic: 10, qwenMlx: 9, qwenOnnx: 9})[spec.bundle]);
+        expect(new Set(spec.speakers).size).toBe(({kokoro: 54, supertonic: 10, qwenMlx: 9, qwenOnnx: 9, zonos: 27})[spec.bundle]);
         for (const speaker of Object.values(spec.defaultSpeakerByLanguage ?? {})) expect(spec.speakers[speaker]).toBeTruthy();
       } else if ('backend' in spec) {
         expect(['mlx', 'onnx']).toContain(spec.backend);

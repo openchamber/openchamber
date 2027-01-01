@@ -40,6 +40,10 @@ The pinned assets include the upstream Supertonic license and the IPADIC
 copyright file. Verify each file's size and SHA-256 before extracting wheels
 or executing model code. Keep machine-specific directories separate.
 
+### ZONOS3-Mini native voice
+
+Install `zonos3-mini` in Voice settings after installing a ZONOS-capable `llama-server`. The installer verifies the Q8 model and F32 projection against the pinned checksums. Set `OPENCHAMBER_LLAMA_SERVER` to select a specific executable. On macOS the engine checks Homebrew before PATH. It launches a local server on loopback for the 27 built-in voices and converts 44.1 kHz float PCM to the shared signed 16-bit WAV format. An idle server stops after five minutes. Deleting the model or closing the service also stops it.
+
 ### Why Parakeet Ukrainian v3 installs four files
 
 [Yurii Ihnatov's Ukrainian fine-tune](https://huggingface.co/ihnatov-yuri/parakeet-tdt-0.6b-v3-uk)

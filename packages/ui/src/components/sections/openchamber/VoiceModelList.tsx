@@ -51,7 +51,7 @@ function VoiceModelRow({ model, languages, request, requestingId, selected, onSe
                     {...(hasDetails ? { type: 'button' as const, 'aria-expanded': expanded, 'aria-label': name, onClick: () => setExpanded(!expanded) } : {})}>
                     {!hasDetails ? <span className="size-3.5 shrink-0" />
                         : <Icon name="arrow-down-s" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !expanded && '-rotate-90 rtl:rotate-90')} />}
-                    <span className="typography-ui-label truncate">
+                    <span className={cn('typography-ui-label', model.id === 'zonos3-mini' ? 'min-w-0 break-words' : 'truncate')}>
                         <span className="@xl:hidden">{shortName}</span>
                         <span className="hidden @xl:inline">{name}</span>
                     </span>

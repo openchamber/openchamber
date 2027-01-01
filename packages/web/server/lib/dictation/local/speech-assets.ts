@@ -1,4 +1,4 @@
-type SpeechAssets = Record<'kokoro' | 'qwenMlx' | 'qwenOnnx' | 'supertonic' | 'tokenizer', Record<string, [url: string, bytes: number, sha256: string]>>;
+type SpeechAssets = Record<'kokoro' | 'qwenMlx' | 'qwenOnnx' | 'supertonic' | 'tokenizer' | 'zonos', Record<string, [url: string, bytes: number, sha256: string]>>;
 export const speechAssets = {
   kokoro: {
     'Adj.csv': ["https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Adj.csv", 2644701, "5a654779dd6e5eb8e4c1309779bc4b344298a6418c982a357cf49ea7ae425f36"],
@@ -112,6 +112,10 @@ export const speechAssets = {
     'voice_styles/M3.json': ["https://huggingface.co/supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/M3.json", 290198, "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b"],
     'voice_styles/M4.json': ["https://huggingface.co/supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/M4.json", 291522, "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303"],
     'voice_styles/M5.json': ["https://huggingface.co/supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/voice_styles/M5.json", 291469, "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2"],
+  },
+  zonos: {
+    'ZONOS3-Mini-Q8_0.gguf': ["https://huggingface.co/ggml-org/ZONOS3-Mini-GGUF/resolve/932e429e3c75b5eda8325bf9c21f6c3d2b3059e2/ZONOS3-Mini-Q8_0.gguf", 854726208, "60568efc88e2f9231f4f5c061e246421f575986642d72ab9ae68f77d6cf76be4"],
+    'mmproj-ZONOS3-Mini-F32.gguf': ["https://huggingface.co/ggml-org/ZONOS3-Mini-GGUF/resolve/932e429e3c75b5eda8325bf9c21f6c3d2b3059e2/mmproj-ZONOS3-Mini-F32.gguf", 1142502880, "aeeb92325b4b6927bef656390b78e1246148065f947d8b59c2663557a809414d"],
   },
   tokenizer: {
     'darwin-arm64': ["https://files.pythonhosted.org/packages/b2/72/01e49f032bb346e5aaf06c10c74fe8aeec847173adbadd66eb7c53054bf2/tokenizers-0.23.3-cp310-abi3-macosx_11_0_arm64.whl", 3101381, "68649e97d5b43c44c031d8d848874a6eecae8f8fe40ea989aa777a5a83aca716"],

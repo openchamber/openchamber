@@ -1,6 +1,6 @@
 import type { SayVoice } from './capability-runtime.js';
 
-type Script = 'hangul' | 'kana' | 'han' | 'cyrillic' | 'greek' | 'arabic' | 'hebrew' | 'thai' | 'devanagari' | 'latin';
+type Script = 'hangul' | 'kana' | 'han' | 'cyrillic' | 'greek' | 'arabic' | 'hebrew' | 'thai' | 'devanagari' | 'telugu' | 'latin';
 
 export interface DetectedTextLanguage {
   language: string;
@@ -18,6 +18,7 @@ const SCRIPT_RANGES: [Script, RegExp][] = [
   ['hebrew', /[֐-׿]/g],
   ['thai', /[฀-๿]/g],
   ['devanagari', /[ऀ-ॿ]/g],
+  ['telugu', /[\u0C00-\u0C7F]/g],
   ['latin', /[A-Za-zÀ-ɏ]/g],
 ];
 
@@ -28,6 +29,7 @@ const SCRIPT_LANGUAGE = {
   hebrew: 'he',
   thai: 'th',
   devanagari: 'hi',
+  telugu: 'te',
 };
 
 const hasScriptLanguage = (script: Script): script is keyof typeof SCRIPT_LANGUAGE => script in SCRIPT_LANGUAGE;
