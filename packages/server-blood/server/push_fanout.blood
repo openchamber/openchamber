@@ -118,7 +118,7 @@ priv fn push_content(payload: std.json.Value, plan: PushPlan, phone: bool, seale
         for key in ["type","sessionId","messageId","nid","url","sessionName"] {
             let v = push_get(data,key)
             if v.is_null() || (plan.enterprise && key == "sessionName") { continue }
-            if plan.enterprise && key == "url" && push_text(data,key).starts_with("/?extension=") {
+            if plan.enterprise && key == "url" && (push_text(data,key).starts_with("/?extension=") || push_text(data,key).starts_with("/?item=")) {
                 fields.push(key,.Str("/"))
             } else { fields.push(key,v) }
         }

@@ -19,7 +19,7 @@ priv fn status_call(path: str, auth: str) -> http.TestReq {
     if auth.is_empty() { req } else { req.bearer(auth) }
 }
 
-test "the owner sees what runs on a paired machine, and a paired hub only this project's own chats" {
+test "the owner sees what runs on a paired machine, and a paired hub every chat of this one" {
     if !(std.os.target() is .Linux) { return }
     provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
         let config = file_fixture("node-status")?
@@ -55,7 +55,7 @@ test "the owner sees what runs on a paired machine, and a paired hub only this p
             assert owner.contains("ses_there") && owner.contains("ses_here") && !owner.contains("ses_claimed")
             let paired = app.call(status_call(STATUS_PATH,key))
             let shown = std.text.from_utf8_lossy(paired.body)
-            assert paired.status == 200 && shown.contains("ses_here") && !shown.contains("ses_away") && !shown.contains("ses_there")
+            assert paired.status == 200 && shown.contains("ses_here") && shown.contains("ses_away") && !shown.contains("ses_there")
             assert app.call(status_call(STATUS_PATH,"")).status == 401
             assert app.call(status_call(STATUS_PATH,"oc_client_${"a".repeat(43)}")).status == 401
             assert store.revoke(store.authenticate(key,false)?.client_id)?

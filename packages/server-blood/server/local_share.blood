@@ -80,7 +80,7 @@ priv fn local_share_announce(config:Access,queue:std.sync.Shared<std.sync.Mutex<
 }
 
 priv fn local_share_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
-    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,account:bool,mut cursor:str)
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,account:bool,mut cursor:str,mut refused:Map<str,u64>)
     needs { ocrepo.Native, DispatchGate,LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock } {
     let event = ""
     defer { if !event.is_empty() { local_page_events(pages,[event.trim()]) } }
@@ -88,6 +88,8 @@ priv fn local_share_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
     let .Some(row) = pending else { return }
     let answer = page_answer_from(row)
     let session = answer.session
+    // A chat that did not take the answer, as a deleted one, is asked again in a minute.
+    if (refused.lookup(answer.message) ?? 0) > machine_time() { return }
     if !lead_id(session) || !safe_id(answer.message) || !answer.message.starts_with("msg_") ||
         !local_share_target(config,session,account) || !DispatchGate.current() { return }
     let body = queue_value(row,"body")
@@ -98,7 +100,11 @@ priv fn local_share_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
     let accepted = if queue_fetch(config,"/api/session/$session/synthetic",.Some(body.encode())) is .Some(reply) {
         reply.status >= 200 && reply.status < 300
     } else { false }
-    if !accepted && !timer_history(config,session,answer.message,"synthetic",body) { return }
+    if !accepted && !timer_history(config,session,answer.message,"synthetic",body) {
+        if refused.len() >= 256 { refused = Map.new() }
+        refused.insert(answer.message.clone(),machine_time() + 60000)
+        return
+    }
     if !DispatchGate.current() { return }
     let saved = if account { page_pending(config,row,mut event) } else { pin_pending(config,row,mut event,mut cursor) }
     if saved == .Some(.Bool(true)) {
@@ -117,6 +123,7 @@ priv fn local_share_loop(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
     access.writer_pin = pin.clone()
     access.writer_generation = generation.clone()
     let cursor = ""
+    let refused:Map<str,u64> = Map.new()
     while stop.recv_timeout(1000000000) is .Err(.Timeout) {
         let current = opencode_here(access,pages)
         if current.upstream == 0 { continue }
@@ -124,8 +131,8 @@ priv fn local_share_loop(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
             if !DispatchGate.current() { return }
             local_share_announce(current,queue,machine_time())
             if !(std.sys.Fs.exists("${current.profile.path}/share-pages") ?? false) { continue }
-            if ACCOUNT_IMAGE { local_share_pass(current,pages,queue,true,mut cursor) }
-            local_share_pass(current,pages,queue,false,mut cursor)
+            if ACCOUNT_IMAGE { local_share_pass(current,pages,queue,true,mut cursor,mut refused) }
+            local_share_pass(current,pages,queue,false,mut cursor,mut refused)
         }
     }
 }

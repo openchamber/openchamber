@@ -158,12 +158,12 @@ if (process.env.ACCOUNT) {
 const theirs = `${skip}|^(GET|PATCH) /api/|^POST /api/session/`;
 const shed = { id: 'goal_1', objective: 'Tidy the shed', status: 'active', createdAt: 1, updatedAt: 1 } as Record<string, Json>;
 const progress = (all_done: number, remaining: number, needs_user: number): Record<string, Answer> => ({ ...world, 'POST https://gateway.example.com/jev': { json: { answers: Object.fromEntries(Object.entries({ all_done, remaining, needs_user }).map(([key, noul]) => [key, { noul }])) } } });
-const goal = (name: string, more: Record<string, Json>, set: Record<string, Json> = {}, reply: Record<string, Json> = {}, answers = world, row: Record<string, Json> = {}) => scene(`goal, ${name}`, { sessionGoalEnabled: true, sessionGoalChecker: 'classifier', ...set }, (kit) => {
+const goal = (name: string, more: Record<string, Json>, set: Record<string, Json> = {}, reply: Record<string, Json> = {}, answers = world, row: Record<string, Json> = {}, open?: Step) => scene(`goal, ${name}`, { sessionGoalEnabled: true, sessionGoalChecker: 'classifier', ...set }, (kit) => {
   Object.assign(kit.files, judge);
   Object.assign(kit.core, kit.row(kit.id, { metadata: { openchamber: { goal: { ...shed, ...more } } }, ...row }), { [`PATCH /api/session/${kit.id}`]: { status: 204 } });
   kit.core[`GET /api/session/${kit.id}/message`] = { json: { data: [{ id: 'msg_reply', type: 'assistant', finish: 'stop', agent: 'build', model: { id: 'claude-opus-4-6', providerID: 'p' }, content: [{ type: 'text', text: 'The shed is tidy.' }], tokens: { input: 900, output: 200, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 20, completed: 30 }, ...reply },
     { id: 'msg_ask', type: 'user', text: 'Tidy it', time: { created: 10 } }], cursor: {} } };
-  return [...both, { ...wait(kit.turn(), 5500), world: answers }, { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 700 }];
+  return [...both, ...(open ? [open] : []), { ...wait(kit.turn(), 5500), world: answers }, { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 700 }];
 }, { skip: theirs });
 const failed = { finish: 'error', error: { type: 'ProviderError', message: 'It broke' } };
 goal('over its budget', { tokenBudget: 1000 });
@@ -188,7 +188,7 @@ const review = (name: string, outcome: string, text: string, set: Record<string,
   const core = { ...kit.core, [`GET /api/session/${other}/message`]: { json: { data: [idle, { id: 'msg_verdict', type: 'assistant', finish: 'stop', agent: 'build', model: { id: 'claude-opus-4-6', providerID: 'p' }, content: text ? [{ type: 'text', text }] : [], time: { created: 30, completed: 35 }, ...(error ? { error } : {}) }], cursor: {} } } } as Scene['core'];
   return [...both, { ...post('/api/auto-review/runs', { originalSessionID: kit.id, reviewSessionID: other, directory: '/p/project', prompts }), settle: 9000 },
     { ...wait(kit.turn('succeeded', {}, { id: other }), settle), ...(core ? { core } : {}) }, { method: 'DELETE', target: `/api/auto-review/runs/${kit.id}` }];
-}, process.env.LOUD ? { skip: '^$' } : { skip: theirs });
+}, { ...(process.env.LOUD ? { skip: '^$' } : { skip: theirs }), ...(settle > 2500 ? { listen: false } : {}) });
 const clean = 'FINAL_REVIEW_STATUS: no_remaining_findings', disputed = 'FINAL_REVIEW_STATUS: disputed';
 review('clean', 'succeeded', clean);
 review('clean, in Ukrainian', 'succeeded', clean, { locale: 'uk' });
@@ -234,7 +234,7 @@ scene('own status for another machine', { projects: [project, second] }, (kit) =
   Object.assign(kit.core, kit.row(kit.child, { title: 'Elsewhere', location: { directory: '/p/other' } }));
   const own = (auth: NonNullable<Step['auth']>): Step => ({ target: '/api/sessions/status?origin=own', auth });
   const ask = [form(kit.id), { ...(form(kit.child) as Record<string, Json>), location: { directory: '/p/other' } }, form('global', { id: `workflow:panel:${run}:q` })];
-  return [...both, wait(ask, 2500), own('hub'), own('device'), own('owner'), wait(ask.map((one) => { const { id, sessionID } = (one as { data: { form: { id: string; sessionID: string } } }).data.form; return ev('form.replied', { id, sessionID }); }), 900), own('hub')];
+  return [...both, ...ask.map((one) => wait([one], 1200)), own('hub'), own('device'), own('owner'), wait(ask.map((one) => { const { id, sessionID } = (one as { data: { form: { id: string; sessionID: string } } }).data.form; return ev('form.replied', { id, sessionID }); }), 900), own('hub')];
 });
 // push.example.com leads to this machine too, so these only add addresses that say so themselves.
 scene('browsers of private addresses', {}, (kit) => {
@@ -247,6 +247,16 @@ scene('a second project', { projects: [project, second] }, (kit) => {
   for (const id of [kit.id, kit.child]) Object.assign(kit.core, kit.row(id, { title: 'Elsewhere', location: { directory: '/p/other' } }));
   return [...both, wait(there(kit.turn()), 1500), wait(there([form(kit.id)]), 1500), wait(there([permission(kit.id)]), 1500), wait(there(kit.turn('failed', { error: { type: 'ProviderError', message: 'It broke' } }, { id: kit.child, message: 'msg_2' })), 1500), ...leave];
 });
+// OpenCode names no folder when a turn ends, so the chat has to be asked.
+scene('a second project, events without a folder', { projects: [project, second] }, (kit) => {
+  const bare = (events: Json[]) => events.map((one) => { const { location: _, ...rest } = one as Record<string, Json>; return rest; });
+  kit.files['other/shed.txt'] = 'A folder of a second project';
+  for (const id of [kit.id, kit.child]) Object.assign(kit.core, kit.row(id, { title: 'Elsewhere', location: { directory: '/p/other' } }));
+  return [...both, wait(bare(kit.turn()), 1500), wait(bare(kit.turn('failed', { error: { type: 'ProviderError', message: 'It broke' } }, { id: kit.child, message: 'msg_2' })), 1500), ...leave];
+});
+// A phone that is open hears of a goal too, a window on the computer silences the browsers.
+goal('over its budget, a phone is open', { tokenBudget: 1000 }, {}, {}, world, {}, post('/api/push/visibility', { visible: true, clientId: 'phone', platform: 'ios' }));
+goal('over its budget, a window is open', { tokenBudget: 1000 }, {}, {}, world, {}, post('/api/push/visibility', { visible: true, clientId: 'window', platform: 'web' }));
 scene('ten devices of one session', {}, (kit) => [...Array.from({ length: 12 }, (_, i) => phone(`bb${i}`)), phone('bb5'), wait(kit.turn()), ...Array.from({ length: 12 }, (_, i) => post('/api/push/apns-token', { token: `bb${i}` }, 'DELETE'))]);
 scene('the same phone for the owner and the device', {}, (kit) => [{ ...browser(), auth: 'owner' }, { ...browser(), auth: 'device' }, { ...phone(), auth: 'owner' }, { ...phone(), auth: 'device' }, wait(kit.turn()), { ...(leave[0] as Step), auth: 'device' }, { ...(leave[1] as Step), auth: 'device' }, ...leave]);
 scene('files of a stranger', {}, (kit) => { Object.assign(kit.files, { 'data/push-subscriptions.json': '{broken', 'data/apns-tokens.json': { version: 2, tokensBySession: {} } }); return [...both, wait(kit.turn()), ...leave]; });

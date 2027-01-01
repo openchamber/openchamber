@@ -65,7 +65,7 @@ test "a failed npm lookup keeps the old error words and install stays unavailabl
 }
 
 test "a local update stub and npm registry feed the update check" {
-    provide { std.sys.Host, std.os.Libc, FetchNative } {
+    provide { std.sys.Host, std.os.Libc, FetchNative, occapabilities.Idna } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let folder = std.r#test.TempDir.with_prefix("update-home")?
         defer folder.close_quiet()
@@ -102,7 +102,7 @@ test "a local update stub and npm registry feed the update check" {
 }
 
 test "the update payload trusts a client app type and its platform, arch and install id" {
-    provide { std.sys.Host, std.os.Libc, FetchNative } {
+    provide { std.sys.Host, std.os.Libc, FetchNative, occapabilities.Idna } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let folder = std.r#test.TempDir.with_prefix("update-client")?
         defer folder.close_quiet()

@@ -343,8 +343,9 @@ priv fn notice_paused(config: Access, id: str, since: u64 = std.u64.MAX) -> bool
     notice_working(config,id,active)
 }
 
-priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+priv fn notice_run(launch: Access, heard: NoticeEvent, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
+    let event = heard.clone()
     if queue.with_mutex({ mut q => notice_stale(q,event) }) { return }
     // Notification reads use the same live grant as the chat itself, even
     // when the profile has no durable per-project message queue.
@@ -381,7 +382,15 @@ priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<st
     if work_id(event.session) {
         // A hidden or foreign session stays quiet. One that cannot be read still rings.
         if queue_target(config,event.session,2000) is .Some(found) { session = found }
-        else if queue_read(config,"/api/session/${event.session}",2000).is_some() { return }
+        else if queue_read(config,"/api/session/${event.session}",2000) is .Some(found) {
+            // An event without a folder stands under the launch folder until its chat names the real one.
+            let home = push_text(push_get(found,"location"),"directory")
+            if home.is_empty() { home = push_text(found,"directory") }
+            if home.is_empty() || home == config.root || queue_flag(push_get(found,"metadata"),"hidden") { return }
+            config = chat_work_scope(launch,home,event.session) ?? return
+            event.directory = home
+            session = found
+        }
         if !push_text(notice_link(session),"poolId").is_empty() { return }
     }
     let owner = notice_owner(session)
@@ -422,7 +431,6 @@ priv fn notice_send(event: NoticeEvent, settings: std.json.Value, notice: PushNo
     let now = machine_time()
     queue.with_mutex { mut q =>
         if q.stopped || notice_stale(q,event) { return }
-        if (event.kind == "review" || event.kind == "goal") && away && notice_visible(q,now) { return }
         if !event.cause.is_empty() && event.kind == "permission" { notice_handled(mut q,event.session,event.cause) }
         if push_yes(settings,"nativeNotificationsEnabled") && !(away && notice_visible(q,now)) {
             if q.agent.frames.len() < 128 { q.agent.frames.push(notice_window(event,notice,away)) }
