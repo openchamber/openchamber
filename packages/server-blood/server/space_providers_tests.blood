@@ -124,12 +124,12 @@ test "knows the header of each SDK the window can serve, and no other" {
     assert space_provider_header_of_package(space_providers_test_str("aisdk:@ai-sdk/openai")).encode() == "\"authorization\""
     assert space_provider_header_of_package(space_providers_test_str("aisdk:@ai-sdk/anthropic")).encode() == "\"x-api-key\""
     for package in [
-        "@opencode/ai/providers/openai-compatible".clone(),
-        "@opencode/ai/providers/openai-compatible/responses".clone(),
-        "@opencode/ai/providers/openai-compatible-responses".clone(),
-        "@opencode/ai/providers/openai".clone(),
-        "@opencode/ai/providers/openai/chat".clone(),
-        "@opencode/ai/providers/openai/responses".clone(),
+        "@opencode/ai/providers/openai-compatible",
+        "@opencode/ai/providers/openai-compatible/responses",
+        "@opencode/ai/providers/openai-compatible-responses",
+        "@opencode/ai/providers/openai",
+        "@opencode/ai/providers/openai/chat",
+        "@opencode/ai/providers/openai/responses",
     ] {
         assert space_provider_header_of_package(space_providers_test_str(package)).encode() == "\"authorization\""
     }

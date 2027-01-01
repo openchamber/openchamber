@@ -28,7 +28,7 @@ The daily player differs from the stand in known setup ways only: `/health` comp
 What matters here is what the server asks providers, push services and OpenCode, so this group plays scenes against running servers. A scene sets the files of the profile, the answers of OpenCode and of the providers, sends requests and events, and compares the answers, the requests to the providers and to OpenCode, the files and what an open window hears.
 
 ```sh
-PARITY_SERVER="$BLOOD" packages/server-blood/parity/daily.sh quota     # one Blood server against the recorded old answers
+PARITY_SERVER="$BLOOD" packages/server-blood/parity/daily.sh quota     # one Blood server against the recorded old answers, `speech` too
 PARITY_RECORD="$OLD" packages/server-blood/parity/daily.sh quota       # records them again, old against old
 cd packages/server-blood/parity
 bun stand.ts out/quota.json "$OLD" --world blood="$BLOOD" &
@@ -108,6 +108,20 @@ bun opencode/report.ts out/routes.json reports/opencode.md # one row per address
 - `opencode/life.ts` starts both servers in a namespace without OpenCode, puts `opencode/program.mjs` there as the program and watches it: how it is found, with which arguments, environment and configuration it starts, what happens when it exits, hangs, is too old or is killed, the shared service, chats left over from OpenCode 1.
 - There is no list of accepted differences. Scenes never ask a model or a public service.
 
+## Extensions
+
+Extensions are played as scenes too: what is installed, which permissions were given, then requests of the owner, a paired device, another computer and somebody who is not signed in. Compared are status, body, headers, files with their modes and links, what GitHub, npm and OpenCode were asked, and the words of a panel over its WebSocket.
+
+```sh
+parity/daily.sh extensions                                 # recorded old answers against a new build, 4 minutes
+PARITY_ONLY='schedule|panel' parity/daily.sh extensions    # some scenes
+PARITY_RECORD=<old checkout> parity/daily.sh extensions    # compares both servers and writes the answers again
+bun extensions/report.ts <result.json> reports/extensions.md # one row per address; PARITY_OUT of daily.sh names the result
+```
+
+- `extensions/background.ts` holds the work nobody asks for: session events, services that always run, schedules, changed files, notification channels. The service of these scenes keeps a diary in its own folder, and the diary is compared.
+- There is no list of accepted differences.
+
 ## Sign-in
 
 Access depends on who asks and from where, so `signin` is compared as a full table, not only by search. All of it uses invented accounts from `fixtures.ts` and runs without a network (`unshare -rn`, then `ip link set lo up`).
@@ -157,7 +171,7 @@ After another recording with another Git, put its version and the scenes that di
 | `harvest.ts`, `values.ts`, `prepare.ts` | Request values: literals beside a key in the old source and its tests, zod schemas, boundaries, broken types |
 | `model.ts`, `parity.tear.ts` | What a request is, and the tear model |
 | `compare.ts` | Status, body, headers, files, requests to OpenCode, and the name of a difference |
-| `scenes.ts`, `scenes/`, `world.ts`, `world.mjs`, `unseal.ts` | The scenes of `quota`, the stand-in for public services and the keys that open its pushes |
+| `scenes.ts`, `scenes/`, `world.ts`, `world.mjs`, `unseal.ts` | The scenes of `quota` and `speech`, the stand-in for public services and the keys that open its pushes |
 | `matrix.ts`, `scenarios.ts`, `doors.ts` | The table, the sequences and the tunnel and socket doors of `signin` |
 | `scenes/` | The Git scenes, their repositories, the HTTP remote, the runner and the recorder |
 | `hunt.ts` | The loop: find, shrink, collect other symptoms of the same cause, switch it off, go on |
@@ -178,3 +192,5 @@ After a known difference the other servers get the old server's state files, oth
 Shared web behaviour lives in `server/web_answer.blood`, not in the group. A group joins `web_json()` there after its handlers have been compared, so it gets the same body rules. `web_private()` decides which paths keep `Cache-Control: no-store`, and 415 checks go through `web_json_request`. Error pages are compared only as pages, not by their text. A setting the old server saves but this server keeps inactive belongs in `cases/<group>.accepted.tsv`, not quieted.
 
 Recorded requests are public. They come from the old source and invented values. Never record from a real profile.
+
+`desktop-host.ts` starts both servers the way the desktop app does, with a stand-in app behind them, and compares update check, install, restart and the SSH port of a linked machine. The command is at the top of the file. The unpacked package must lie in a folder only you can write to.

@@ -80,7 +80,7 @@ priv fn speech_pick(input: std.json.Value, models: Vec<SpeechModel>, language: s
 }
 
 priv fn speak_http(config: Access, req: http.Request, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, Sherpa, KokoroPcm } {
+    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, KokoroPcm } {
     let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
     let text = occlassify.trim(field_text(input, "text"))
     if text.is_empty() { return problem(400, "Text is required") }
@@ -93,8 +93,8 @@ priv fn speak_http(config: Access, req: http.Request, meta: http.RequestMeta, pa
     if !model_here(config, model) { return voice_missing(model, pages) }
     let speed = (input.get("speed") ?? .Null).as_f64() ?? 1.0
     let pitch = (input.get("pitch") ?? .Null).as_f64() ?? 1.0
-    let spoken = if voice_engines().contains(model.id) { voice_speak_http(config, model, text, pick.speaker ?? 0, detected, speed, pitch, pages) }
-        else { sherpa_speak(config, model, text, pick.speaker ?? 0, speed, pitch, pages) }
+    let spoken = if voice_engines().contains(model.id) { voice_speak_http(config, model, text, pick.speaker ?? 0, detected, speed, pitch, pages, || call_live(pages, meta)) }
+        else { sherpa_speak(config, model, text, pick.speaker ?? 0, speed, pitch, pages, || call_live(pages, meta)) }
     let wav = match spoken {
         .Ok(bytes) => bytes,
         .Err(answer) => return answer,
@@ -104,7 +104,7 @@ priv fn speak_http(config: Access, req: http.Request, meta: http.RequestMeta, pa
     http.Response { status: 200, content_type: "audio/wav", headers: "X-Speech-Model: ${model.id}\r\n$language", body: .Bytes(move wav) }
 }
 
-priv fn sherpa_speak(config: Access, model: SpeechModel, text: str, speaker: i64, speed: f64, pitch: f64, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<Vec<u8>, http.Response>
+priv fn sherpa_speak(config: Access, model: SpeechModel, text: str, speaker: i64, speed: f64, pitch: f64, pages: std.sync.Shared<std.sync.Mutex<Pages>>, live: () -> bool) -> Result<Vec<u8>, http.Response>
     needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process } {
     let own = model.id == KOKORO
     let who = if own { kokoro_speaker(speaker) } else { speaker }
@@ -115,7 +115,7 @@ priv fn sherpa_speak(config: Access, model: SpeechModel, text: str, speaker: i64
     out.push("speaker", .from_i64(who))
     out.push("speed", .from_f64(speed))
     out.push("pitch", .from_f64(pitch))
-    match speech_work(config, out.finish(), pages, 120000000000) {
+    match speech_work(config, out.finish(), pages, 120000000000, live) {
         .Ok(answer) => .Ok(std.enc.base64_decode_vec(field_text(answer, "result"), .Standard) ?? return .Err(problem(500, "Failed to synthesize speech"))),
         .Err(message) => .Err(problem(500, message)),
     }

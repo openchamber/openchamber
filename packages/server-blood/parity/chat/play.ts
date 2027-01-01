@@ -39,6 +39,10 @@ export type Step = Ask
   | { pass: number }
   | { answer: string }
   | { together: Ask[] }
+  // All of `load` at once. `meanwhile` is asked one by one before the first of them ends.
+  | { load: Ask[]; meanwhile?: Ask[] }
+  // The most threads the Blood server may have now.
+  | { threads: number }
   // A socket of its own. Frames since the last look are compared.
   | { socket: string; path: string; as?: Role; say?: Json[]; close?: boolean }
   | { stream: string; path: string; as?: Role; close?: boolean }
@@ -324,6 +328,10 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     child.kill('SIGKILL');
     await child.exited;
   };
+  const threads = () => {
+    const below = (pid: string) => { try { return readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(' ')[0]!; } catch { return ''; } };
+    return Number(/^Threads:\s+(\d+)/m.exec(readFileSync(`/proc/${below(below(String(child?.pid)))}/status`, 'utf8'))?.[1] ?? 0);
+  };
   const mint = async (role: Role) => {
     if (tokens.has(role) || !['device', 'hub', 'revoked'].includes(role)) return;
     const made = await fetch(`${url}/api/client-auth/clients`, { method: 'POST', headers: { ...head('owner'), 'content-type': 'application/json' },
@@ -472,7 +480,22 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
       else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })).sort((a, b) => `${a.at} ${a.status}`.localeCompare(`${b.at} ${b.status}`)) : all), { at: 'after all', files: scene.racing ? unnamed(filesNow()) : filesNow() }); }
-      else if ('socket' in step) {
+      else if ('load' in step) {
+        const begun = Date.now();
+        const all = step.load.map(ask);
+        await Bun.sleep(400);
+        const busy = threads();
+        for (const one of step.meanwhile ?? []) { const from = Date.now(); const { at, status } = await ask(one); took.push({ at: `meanwhile ${at}`, status }); if (process.env.PARITY_TIME) console.error(`${scene.id}: ${at} ${status} ${Date.now() - from} ms`); }
+        const ended = new Map<string, number>();
+        for (const { at, status } of await Promise.all(all)) { const line = `${at.replace(/\?limit=\d+/, '')} ${status}`; ended.set(line, (ended.get(line) ?? 0) + 1); }
+        for (const [line, count] of [...ended].sort()) took.push({ at: `${count} of ${line}` });
+        if (process.env.PARITY_TIME) console.error(`${scene.id}: ${all.length} at once in ${Date.now() - begun} ms, ${busy} threads`);
+      } else if ('threads' in step) {
+        await Bun.sleep(1000);
+        const now = threads();
+        if (process.env.PARITY_TIME) console.error(`${scene.id}: ${now} threads`);
+        took.push({ at: 'threads', ...(binary && now > step.threads ? { missed: `${now} threads, and ${step.threads} are the most` } : {}) });
+      } else if ('socket' in step) {
         if (step.close) { open.get(step.socket)?.close(); continue; }
         const list = (gather.sockets[step.socket] ??= []);
         await mint(step.as ?? 'owner');

@@ -328,9 +328,7 @@ or speech synthesis weights.
 
 The host supplies a private profile. `bin/desktop` uses the packaged Core
 through normal launcher discovery unless the host supplies `bin/opencode`.
-Install moves a verified local model from `speech-inbox` into `speech-models`.
-Remove moves it back while the inbox folder exists. Without an inbox copy,
-Kokoro downloads from its pinned addresses. Parakeet never does.
+Voice settings downloads the models into `speech-models` of that profile.
 
 ## Linux commands from the repository root
 
@@ -511,13 +509,15 @@ Keep the cursor under `XDG_STATE_HOME` (or `HOME` when unset). Changing
 the catalog or moving installed SDKs requires a profile migration.
 
 The archive targets the build host's Linux x86_64 CPU and glibc ABI. The host
-supplies glibc, `/lib64/ld-linux-x86-64.so.2`, `/bin/sh` and GNU
-`/usr/bin/sha256sum`. The launcher verifies the manifest even with an empty
-`PATH` and preserves the caller's `PATH` for discovery and the server.
+supplies glibc, `/lib64/ld-linux-x86-64.so.2` and `/bin/sh`. The launcher works
+with an empty `PATH` and preserves the caller's `PATH` for discovery and the server.
 The launcher sets `LD_LIBRARY_PATH` for the server and executes it directly
-so `/proc/self/exe` resolves to the server rather than the loader. The
-launcher checks every bundled dependency before exec so a system copy cannot
-hide a broken install. Checksums diagnose incomplete copies, not authenticity.
+so `/proc/self/exe` resolves to the server rather than the loader. No
+launcher reads `SHA256SUMS`: hashing the whole package took one to two seconds
+of every start. Checksums diagnose incomplete copies, not authenticity, so they
+are checked where a copy is made: packaging on every system, the archive
+installer, npm and the npm owner by the digest of the package, and desktop
+updates by the digest in their manifest.
 Use a private trusted directory. Loader paths cannot contain `:`, `;` or `$`.
 
 Pass absolute `bin/openchamber-server` to HOST and `dist` for UI mode.

@@ -1,6 +1,5 @@
 namespace server
 
-priv const NOTICE_STREAMS: u64 = 64
 priv const NOTICE_BEAT: u64 = 20000000000
 
 // 1760 stream, 1761 emit, 1762 retired auto-accept, 1763 and 1764 channel account.
@@ -51,7 +50,7 @@ priv fn notice_open(meta: http.RequestMeta, req: http.Request, config: Access, p
     let ready = "{\"type\":\"openchamber:notification-stream-ready\",\"properties\":{\"uiToken\":${std.json.encode(id)}}}"
     let now = std.sys.Clock.now()
     let full = pages.with_mutex { mut p =>
-        if p.notice_streams.len() >= NOTICE_STREAMS { return true }
+        if p.notice_streams.len() >= OPEN_VIEWS { return true }
         // Ready goes first: a notification can follow as soon as the lock opens.
         let stream = NoticeStream { due: now + NOTICE_BEAT }
         stream.pending.push_str("data: $ready\n\n")

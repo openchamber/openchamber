@@ -109,7 +109,7 @@ priv fn service_keep(doc: std.json.Value, key: str, move value: std.json.Value) 
     let found = false
     if doc is .Object { keys, values } {
         for i in 0..keys.len() {
-            if keys.get(i) == key { found = true; out.push(key,value.clone()) } else { out.push(keys.get(i),values.get(i)) }
+            if keys.get(i) == key { found = true; out.push(key,value) } else { out.push(keys.get(i),values.get(i)) }
         }
     }
     if !found { out.push(key,value) }

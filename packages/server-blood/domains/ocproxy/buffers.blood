@@ -4,7 +4,7 @@ namespace ocproxy
 priv const MAX_INPUT: u64 = 16 * 1024 * 1024
 priv const MAX_OUTPUT: u64 = 32 * 1024 * 1024
 priv const MAX_BUFFERED: u64 = 64 * 1024 * 1024
-priv const MAX_READS: u64 = 64
+priv const MAX_READS: u64 = 1024
 priv const PIECE_SIZE: u64 = 16384
 
 @derive(Copy, Eq)
