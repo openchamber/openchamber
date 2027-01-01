@@ -57,6 +57,11 @@ type spaceHead struct {
 	Extra [][2]string
 	// The server would compress a text answer at this address.
 	Squeeze bool
+	// Where another machine answers on this computer; 0 for a space.
+	Port uint16
+	// The address a desktop window wants live updates from, see realtime_proxy.go.
+	Realtime bool
+	Target   string
 }
 
 // What Blood decided about a request: the command that reaches the space, or
@@ -206,7 +211,7 @@ func ocspaceio_revoke(browser C.uint64_t) {
 		spaceRegistry.generation++
 	}
 	for _, c := range spaceRegistry.calls {
-		if browser != 0 && c.Browser != uint64(browser) {
+		if browser == 0 && (c.Port != 0 || c.Realtime) || browser != 0 && c.Browser != uint64(browser) {
 			continue
 		}
 		if browser == 0 && !c.granted {
@@ -341,6 +346,14 @@ func (c *spaceCall) run(early []byte) {
 			c.refuse(400, "invalid_request", "Invalid request")
 			return
 		}
+	}
+	if c.Realtime {
+		c.realtime(req, src)
+		return
+	}
+	if c.Port != 0 {
+		c.machine(req, src)
+		return
 	}
 	if c.Secret && !c.withoutSecret(req) {
 		return

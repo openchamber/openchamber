@@ -157,8 +157,8 @@ function windowChannel(socket, { onDesktopNotification, onWindowTrusted }) {
 // Long enough for the answer to reach the browser that asked for the update.
 const RESTART_DELAY_MS = 1000;
 
-export function desktopHostCalls({ desktopUpdater, desktopSshForward }, restartDelayMs = RESTART_DELAY_MS) {
-  if (!desktopUpdater && !desktopSshForward) return undefined;
+export function desktopHostCalls({ desktopUpdater, desktopSshForward, getDesktopRuntimeConfig }, restartDelayMs = RESTART_DELAY_MS) {
+  if (!desktopUpdater && !desktopSshForward && !getDesktopRuntimeConfig) return undefined;
   let restartError = null;
   const restart = async () => {
     try {
@@ -170,6 +170,7 @@ export function desktopHostCalls({ desktopUpdater, desktopSshForward }, restartD
   };
   return (stream) => answerHostCalls(stream, {
     forward: desktopSshForward,
+    runtime: getDesktopRuntimeConfig,
     updater: desktopUpdater && {
       check: () => desktopUpdater.check(),
       install: () => {

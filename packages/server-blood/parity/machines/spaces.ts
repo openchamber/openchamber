@@ -25,7 +25,10 @@ const told = (play: Play, docker: Docker, step: string, settled = false) => {
   const list = docker.calls.splice(0).filter((call) => !quiet(call.args) && !clockwork(call.args, call.stdin));
   const lines = [...new Set(list.map((call) => short(String(play.calm([...call.args, ...(call.stdin ? ['<', call.stdin] : [])].join(' '))))))];
   const history = (line: string) => /openchamber-history|is-shallow-repository|\/bin\/cat \S+\/token$/.test(line);
-  play.note(`${step}: docker`, lines.filter((line) => !history(line)));
+  // What is done for one space keeps its order; two at a time mix freely.
+  const space = (line: string) => /openchamber-space-([0-9a-f]+)|space\.id=([0-9a-f]+)/.exec(line)?.slice(1).find(Boolean) ?? '';
+  const grouped = [...new Set(lines.map(space))].map((id) => lines.filter((line) => space(line) === id)).sort((a, b) => b.length - a.length).flat();
+  play.note(`${step}: docker`, grouped.filter((line) => !history(line)));
   late.set(docker, [...(late.get(docker) ?? []), ...lines.filter(history)]);
   if (settled) play.note(`${step}: history`, [...new Set(late.get(docker))].sort());
   const asked = docker.inside.splice(0).filter((item) => !timed.has(item.path) && !(item.method === 'GET' && /^\/api\/session(\?|$)/.test(item.path)));
@@ -53,7 +56,7 @@ const socket = (play: Play, target: string, more: { [name: string]: string }) =>
   request.end();
 });
 // A setup that still runs in the background is part of the answer, so it is waited for where it matters.
-const settled = (id: string) => (body: any) => { const row = body?.spaces?.find((one: any) => one.id === id); return Boolean(row) && !['creating', 'starting', 'stopping', 'removing'].includes(row.state) && !row.step; };
+const settled = (id: string) => (body: any) => { const row = body?.spaces?.find((one: any) => one.id === id); return Boolean(row) && !['creating', 'starting', 'stopping', 'removing', 'unreachable'].includes(row.state) && !row.step; };
 const make = async (play: Play, tools: Tools, body: { [name: string]: Json } = {}): Promise<Made> => {
   const docker = await daemon(play);
   await tools.app('app', { 'src/b.txt': 'new\n' });
@@ -101,6 +104,15 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     await play.ask('docker away: create', play.hub, 'POST', SPACES, { body: { projectDirectory: '/p/project', name: 'x' } });
     await play.ask('broken body', play.hub, 'POST', SPACES, { raw: '{"a":' });
     await play.ask('off again', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: false } });
+    // The next scene starts without what this one could not finish.
+    docker.down.all = false;
+    for (let left = 40; left > 0; left -= 1) {
+      const rows = (await play.send(play.hub, 'GET', SPACES)).body?.spaces ?? [];
+      if (rows.length === 0) break;
+      for (const row of rows) await play.send(play.hub, 'DELETE', `${SPACES}/${row.id}?unsavedChats=delete`);
+      await Bun.sleep(500);
+    }
+    await play.ask('off at last', play.hub, 'PUT', `${SPACES}/switch`, { body: { enabled: false } });
     docker.stop();
   },
   'the life of a space': async (play) => {
@@ -121,7 +133,11 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
     await change('model', 'POST', `${at}/grants`, { kind: 'model', provider: 'anthropic', secret: { kind: 'typed', value: 'invented-key' } });
     await change('grant domain', 'POST', `${at}/grants`, { kind: 'domain', upstream: 'https://api.example.com' });
     await change('unknown login', 'POST', `${at}/grants`, { kind: 'login', provider: 'openai' });
-    await change('setup', 'POST', `${at}/setup`, { commands: ['sleep 1; echo again', 'exit 3'] });
+    // The answer already names the command that runs, and that is a matter of time.
+    const again = await play.send(play.hub, 'POST', `${at}/setup`, { body: { commands: ['sleep 1; echo again', 'exit 3'] } });
+    play.note('setup', { status: again.status, state: again.body?.setup?.state ?? null, count: again.body?.setup?.count ?? null });
+    await play.until('setup: after', play.hub, SPACES, settled(id), 30);
+    told(play, docker, 'setup');
     await play.until('setup result', play.hub, `${at}/setup`, (body) => body?.setup?.state === 'failed');
     await change('idle', 'PUT', `${SPACES}/idle-stop`, { enabled: true, hours: 9 });
     await change('restart opencode', 'POST', `${at}/restart-opencode`);
@@ -172,6 +188,10 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
       ['GET', '/api/echo/odd', { 'x-opencode-directory': '/spaces/odd' }], ['GET', '/api/echo/both?directory=%2Fp%2Fproject', into], ['GET', '/api/config/settings', into], ['GET', '/api/environment', into], ['POST', '/api/session/ses_inside_1/move', into, {}], ['GET', '/api/git/worktrees', into],
       ['GET', '/api/session/ses_inside_1/message', {}], ['POST', '/api/session/ses_inside_1/prompt', {}, { text: 'hi' }], ['GET', '/api/fs/list?path=%2Fspaces', into], ['GET', '/api/git/status', into], ['GET', '/api/openchamber/spaces', into]];
     for (const who of ['owner', 'none']) for (const [method, target, headers, body] of asks) await play.ask(`${who}: ${method} ${target.replace(encodeURIComponent(folder), 'FOLDER')} ${Object.values(headers).join().replace(id, 'ID')}`, play.hub, method, target, { headers, body, who });
+    const shake = { upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', origin: play.hub.url };
+    for (const [step, target, more] of [['unknown space', '/api/terminal/ws?directory=%2Fspaces%2Fbbbbbbbbbbbb%2Fapp', {}], ['another path', '/api/none', into], ['a path that stays here', '/api/config/settings', into], ['a foreign page', '/api/terminal/ws', { ...into, origin: 'https://foreign.example' }], ['signed out', '/api/terminal/ws', into]] as [string, string, { [name: string]: string }][]) {
+      await play.ask(`socket refused: ${step}`, play.hub, 'GET', target, { headers: { ...shake, ...more }, who: step === 'signed out' ? 'none' : 'owner' });
+    }
     told(play, docker, 'requests');
     await play.until('chats', play.hub, '/api/session?limit=50', (body) => JSON.stringify(body).includes('ses_inside'), 15);
     await play.ask('status', play.hub, 'GET', '/api/sessions/status');
