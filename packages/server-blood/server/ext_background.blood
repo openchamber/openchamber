@@ -13,6 +13,9 @@ priv enum ExtTask {
     Folder { root: str },
     Scheduled { id: str, entry: str, at: u64 },
     Notice { provider: str },
+    Start { ticket: u64, guest: std.json.Value, overrides: std.json.Value, epoch: u64 },
+    Ready(ExtReadying),
+    Said { then: ExtThen, said: Result<ocextauth.Got, (str, str)> },
 }
 
 priv struct ExtKept { starting: bool = false, failures: u64 = 0, next: u64 = 0 }
@@ -325,7 +328,11 @@ priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 priv fn ext_task_event(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, bells: std.sync.Shared<Bells>, id: str, delivery: ocextevents.Delivery)
     needs { FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
     let ask = ExtAsk { method: "POST", path: delivery.path.clone(), body: .Some(ext_bytes(delivery.body.encode())), timeout_ms: delivery.timeout_ms, idle_ms: delivery.idle_ms, max: delivery.max_bytes }
-    let row = match ext_service(config, pages, env, delivery.guest, ask, || false) {
+    if ext_enroll(config, pages, delivery.guest, ask, .Event { id: id.clone(), delivery: delivery.clone() }) is .Some(wrong) { ext_task_event_said(pages, bells, id, delivery, .Err(wrong)) }
+}
+
+priv fn ext_task_event_said(pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>, id: str, delivery: ocextevents.Delivery, said: Result<ocextauth.Got, (str, str)>) {
+    let row = match said {
         .Ok(got) => ExtAnswered { id: id.clone(), delivery: delivery.clone(), status: got.status, body: std.text.from_utf8_lossy(got.body.view_of()) },
         .Err((code, message)) => ExtAnswered { id: id.clone(), delivery: delivery.clone(), code: code.clone(), message: message.clone() },
     }
@@ -336,7 +343,11 @@ priv fn ext_task_event(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 priv fn ext_task_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap, id: str)
     needs { ocext.Host, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let guest = ext_find(config, pages, id) ?? .Null
-    let said: Result<ocextauth.Got, (str, str)> = if guest.is_null() { .Err(("DISABLED", "")) } else { ext_service(config, pages, env, guest, ExtAsk { method: "GET", path: "/health", max: 4096 }, || false) }
+    let wrong: Option<(str, str)> = if guest.is_null() { .Some(("DISABLED", "")) } else { ext_enroll(config, pages, guest, ExtAsk { method: "GET", path: "/health", max: 4096 }, .Keep { id: id.clone() }) }
+    if wrong is .Some(fault) { ext_task_keep_said(pages, id, .Err(fault)) }
+}
+
+priv fn ext_task_keep_said(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, said: Result<ocextauth.Got, (str, str)>) needs { std.sys.Clock } {
     let now = machine_time()
     let first = pages.with_mutex { mut p =>
         let .Some(row) = p.extensions.duties.kept.lookup(id) else { return "" }
@@ -368,7 +379,11 @@ priv fn ext_task_scheduled(config: Access, pages: std.sync.Shared<std.sync.Mutex
     body.push("id", .Str(entry.clone()))
     body.push("at", std.json.Value.from_u64(at))
     let ask = ExtAsk { method: "POST", path: "/schedule", body: .Some(ext_bytes(body.finish().encode())), timeout_ms: 10000, max: 4096, idle_ms: ext_panel_idle(guest) }
-    match ext_service(config, pages, env, guest, ask, || false) {
+    if ext_enroll(config, pages, guest, ask, .Scheduled { id: id.clone(), entry: entry.clone() }) is .Some(wrong) { ext_task_scheduled_said(pages, id, entry, .Err(wrong)) }
+}
+
+priv fn ext_task_scheduled_said(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, entry: str, said: Result<ocextauth.Got, (str, str)>) needs { std.sys.Clock } {
+    match said {
         .Ok(got) => if got.status < 200 || got.status >= 300 { ext_warn(pages, "[service-lifetime] $id: the scheduled run \"$entry\" was answered with HTTP ${got.status}") },
         .Err((code, _)) => ext_warn(pages, "[service-lifetime] $id: the scheduled run \"$entry\" failed (${if code.is_empty() { "error" } else { code.clone() }})"),
     }
@@ -378,12 +393,25 @@ priv fn ext_task(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
     needs { occrypt.Crypto, http.Client, FetchNative, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     provide { ExtHost(config, pages, env) } {
         match task {
-            .Panel(work) => if work.pump { ext_surface_pump(config, pages, env, work) } else { ext_surface_drain(config, pages, env, work) },
+            .Panel(work) => if work.pump { ext_surface_pump(config, pages, work) } else { ext_surface_drain(config, pages, work) },
             .Event { id, delivery } => ext_task_event(config, pages, env, bells, id, delivery),
             .Folder { root } => ext_folder_changed(config, pages, root),
             .Keep { id } => ext_task_keep(config, pages, env, id),
             .Scheduled { id, entry, at } => ext_task_scheduled(config, pages, env, id, entry, at),
             .Notice { provider } => ext_channel_deliver(config, pages, queue, reports, env, provider),
+            .Start { ticket, guest, overrides, epoch } => match ext_launch(config, pages, env, guest, overrides, epoch, ticket) {
+                .Ok(row) => pages.with_mutex { mut p => p.extensions.room.readying.push(row.clone()) },
+                .Err((code, message)) => ext_started(pages, ocext.text(guest, "id"), ticket, .Err((code.clone(), message.clone()))),
+            },
+            .Ready(row) => ext_started(pages, row.id, row.ticket, ext_ready_end(pages, row)),
+            .Said { then, said } => match then {
+                .Event { id, delivery } => ext_task_event_said(pages, bells, id, delivery, said),
+                .Keep { id } => ext_task_keep_said(pages, id, said),
+                .Scheduled { id, entry } => ext_task_scheduled_said(pages, id, entry, said),
+                .Frame { work, after } => ext_surface_seen(config, pages, work, after, said),
+                .Job { work, job } => { ext_surface_answered(pages, work, job, said); ext_surface_drain(config, pages, work) },
+                .Reply { .. } => (),
+            },
         }
     }
 }

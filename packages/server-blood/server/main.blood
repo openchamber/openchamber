@@ -173,7 +173,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let services = fork { if ext_open(config) { ext_supervise(config, pages, bells) } }
             let asked_env = worker_env()
             let panel_env = worker_env()
-            let panels = fork { if ext_open(config) { ext_workers(config, pages, queue, reports, panel_env, bells) } }
+            let panels = fork { if ext_open(config) { ext_workers(config, upload_rules, pages, queue, reports, panel_env, bells) } }
             let duty_zone = report_zone(reports)
             let duties = fork { if ext_open(config) { ext_duties(config, pages, queue, reports, panel_env, duty_zone, bells) } }
             let events = fork { if ext_open(config) { ext_events(config, pages, queue, panel_env, bells) } }
@@ -491,7 +491,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move services)
                 pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
             }
-            provide { GitLane(helpers,.Extension,jobs) } { provide { GitLane(calls,.Control,jobs) } { provide { GitLane(forwards,.Forward,jobs) } { provide { GitLane(voices,.Speech,jobs) } { provide { GitLane(transfers,.Network,jobs) } {
+            let ext_parked = std.sync.Shared.new_mutex(Set.new<u64>())
+            defer ext_parked.release_mutex()
+            provide { GitLane(helpers,.Extension,jobs) } { provide { ExtParking(pages,bells,ext_parked) } { provide { GitLane(calls,.Control,jobs) } { provide { GitLane(forwards,.Forward,jobs) } { provide { GitLane(voices,.Speech,jobs) } { provide { GitLane(transfers,.Network,jobs) } {
                 provide { GitLane(repositories,.Repository,jobs) } { provide { GitLane(checkouts,.Worktree,jobs) } {
                     provide { GitLane(cancels,.Cancel,jobs) } { provide { GitLane(usage,.Usage,jobs) } {
                         provide { WaitLane(line,handle), WaitHead(line) } {
@@ -515,7 +517,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                         }
                     } }
                 } }
-            } } } } }
+            } } } } } }
         }
     }
 }
