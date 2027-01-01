@@ -141,30 +141,6 @@ priv fn account_return(path: str, name: str, value: str) -> str {
 
 // ---- Addresses the account service may send a browser back to ----
 
-priv fn origin_of(raw: str) -> str {
-    let value = raw.trim()
-    let url = http.parse_url(value) ?? return ""
-    let secure = std.text.ascii_lower_str(value).starts_with("https://")
-    if !secure && !std.text.ascii_lower_str(value).starts_with("http://") { return "" }
-    let port = if url.port == (if secure { 443 } else { 80 }) { "" } else { ":${url.port}" }
-    "${if secure { "https" } else { "http" }}://${std.text.ascii_lower_str(url.host)}$port"
-}
-
-priv fn lan_origins(config: Access) -> Vec<str> needs { PushDisk } {
-    let network = config.desktop_lan || config.embedded_network || !(config.foreground_host.is_empty() || config.foreground_host == "127.0.0.1")
-    let data = relay_call(-1,"machine-addresses",.Null)
-    let set = origin_of(field_text(data,"url"))
-    if !set.is_empty() { return [set] }
-    if !network { return [] }
-    let found: Vec<str> = []
-    let rows = sync_get(data,"addresses")
-    for i in 0..(if rows.is_array() { rows.len() } else { 0 }) {
-        let address = (rows.at(i) ?? .Null).as_str() ?? continue
-        found.push("http://$address:${config.port}")
-    }
-    move found
-}
-
 priv fn account_origins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, lan: Vec<str>) -> Vec<str>
     needs { std.sys.Fs, std.os.Libc } {
     let named: Vec<str> = [field_text(account_settings(config) ?? .Null,"publicOrigin"),

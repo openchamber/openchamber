@@ -207,6 +207,31 @@ priv fn relay_loop(config: Access, stop: std.sync.Channel<u8>)
     }
 }
 
+priv fn origin_of(raw: str) -> str {
+    let value = raw.trim()
+    let url = http.parse_url(value) ?? return ""
+    let secure = std.text.ascii_lower_str(value).starts_with("https://")
+    if !secure && !std.text.ascii_lower_str(value).starts_with("http://") { return "" }
+    let port = if url.port == (if secure { 443 } else { 80 }) { "" } else { ":${url.port}" }
+    "${if secure { "https" } else { "http" }}://${std.text.ascii_lower_str(url.host)}$port"
+}
+
+// The addresses other devices of this network reach this computer at.
+priv fn lan_origins(config: Access) -> Vec<str> needs { PushDisk } {
+    let network = config.desktop_lan || config.embedded_network || !(config.foreground_host.is_empty() || config.foreground_host == "127.0.0.1")
+    let data = relay_call(-1,"machine-addresses",.Null)
+    let set = origin_of(field_text(data,"url"))
+    if !set.is_empty() { return [set] }
+    if !network { return [] }
+    let found: Vec<str> = []
+    let rows = queue_value(data,"addresses")
+    for i in 0..(if rows.is_array() { rows.len() } else { 0 }) {
+        let address = (rows.at(i) ?? .Null).as_str() ?? continue
+        found.push("http://$address:${config.port}")
+    }
+    move found
+}
+
 // The address this caller already reached comes first.
 priv fn lan_first(all: Vec<str>, host: str) -> Vec<str> {
     let reached = "http://$host"
