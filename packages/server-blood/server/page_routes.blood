@@ -1,16 +1,27 @@
 namespace server
 
-priv fn local_page_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+// Every address is listed on its own: what the pages do not know goes on to
+// OpenCode. Addresses of one kind share an ID, page_step tells them apart.
+// The paired router keeps the same addresses under IDs of its own.
+priv fn local_page_routes(mut b: http.RouterBuilder, first: u32 = 601) fails { http.RouteConflict } {
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
-    let write = http.BodyPlan.Worker { max_bytes: .Some(32768) }
-    b.add_with_plan(http.Method.Get, "/api/openchamber/received-pages", 601, read)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/received-pages", 602, write)?
-    b.add_with_plan(http.Method.Get, "/api/openchamber/received-pages/*path", 603, read)?
-    b.add_with_plan(http.Method.Post, "/api/openchamber/received-pages/*path", 604, write)?
-    b.add_with_plan(http.Method.Get, "/api/openchamber/share-pages/*path", 605, read)?
-    b.add(http.Method.Post, "/api/openchamber/share-pages/walkthrough", 608,
-        http.RoutePolicy { max_body: .Some(41943040), body_plan: .Worker { max_bytes: .Some(41943040) } })?
-    b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/share-pages/*path", 606, read)?
-    b.add(http.Method.Post, "/api/openchamber/sessions/{id}/share-pages/*path", 607,
-        http.RoutePolicy { max_body: .Some(41943040), body_plan: .Worker { max_bytes: .Some(41943040) } })?
+    let received = "/api/openchamber/received-pages"
+    b.add(http.Method.Get, received, first, named_read(read))?
+    b.add(http.Method.Post, received, first + 1, named_body(WEB_WIRE))?
+    for path in ["/config", "/{id}", "/{id}/document"] { b.add(http.Method.Get, "$received$path", first + 2, named_read(read))? }
+    for step in ["archive", "status", "open", "answer"] { b.add(http.Method.Post, "$received/{id}/$step", first + 3, named_body(WEB_WIRE))? }
+    for path in ["sent", "waiting"] { b.add(http.Method.Get, "/api/openchamber/share-pages/$path", first + 4, named_read(read))? }
+    let group = "/api/openchamber/sessions/{session}/share-pages/{call}"
+    for path in ["", "/preview"] { b.add(http.Method.Get, "$group$path", first + 5, named_read(read))? }
+    for step in ["archive", "document", "send"] { b.add(http.Method.Post, "$group/$step", first + 6, named_body(WEB_WIRE))? }
+    for step in ["cancel", "dismiss", "resend", "contact"] {
+        b.add(http.Method.Post, "$group/recipients/{recipient}/$step", first + 6, named_body(WEB_WIRE))?
+    }
+    for id in first..first + 7 {
+        b.take_any_tail(id)
+        b.share_id(id)
+    }
+    if first != 601 { return }
+    b.add(http.Method.Post, "/api/openchamber/share-pages/walkthrough", 608, named_body(WEB_WIRE))?
+    b.take_any_tail(608)
 }

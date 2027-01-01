@@ -43,6 +43,9 @@ pub struct Ticket {
     priv label: str
 }
 
+// The top of the repository. Every local read starts there.
+pub fn Ticket.top(t: Ticket) -> str { t.scope.root.clone() }
+
 pub struct Collected {
     pub changes: Changes = Changes {}
     pub versions: std.json.Value = .Null
@@ -121,11 +124,12 @@ pub fn Engine.begin(mut e: Engine, auth: Authority, method: str, path: str, inpu
         let msg = if method == "POST" { "directory is required" } else { "directory parameter is required" }
         return .Done(error(400,msg,""))
     }
-    if directory != auth.directory || auth.root == "" { return .Done(error(403,"Forbidden","")) }
+    // The host names the folder a read starts from.
+    directory = auth.directory.clone()
     let v = if method == "GET" { parse(raw(input,"source")) } else { get(input,"source") }
     let context = ""
     if !direct {
-        context = match binding(auth,input,v) {
+        context = match binding(auth,v) {
             .Err(r) => return .Done(r.clone()), .Ok(c) => c.clone(),
         }
     }
@@ -145,7 +149,7 @@ pub fn Engine.begin(mut e: Engine, auth: Authority, method: str, path: str, inpu
             if raw(input,"binary") == "true" { options.push(",\"binary\":true") }
             options.push("}")
         }
-        context = match binding(auth,input,v) {
+        context = match binding(auth,v) {
             .Err(r) => return .Done(r.clone()), .Ok(c) => c.clone(),
         }
     }

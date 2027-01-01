@@ -50,16 +50,16 @@ func TestPageRelayOrigin(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.URL.Path {
-		case "/p":
+		case "/w":
 			blob, _ = io.ReadAll(r.Body)
 			if json.Unmarshal(pageBytes(r.Header.Get("X-OpenChamber-Share")), &meta) != nil || len(meta.AuthHash) != 43 || bytes.Contains(blob, []byte("<p>Private</p>")) {
 				t.Error("unsealed upload or invalid access metadata")
 			}
 			origin := "https://" + r.Host
 			if foreign {
-				origin = "https://other.invalid"
+				origin = "http://other.invalid"
 			}
-			w.Write(pageJSON(pageObject{"id": id, "url": origin + "/p/" + id}))
+			w.Write(pageJSON(pageObject{"id": id, "url": origin + "/w/" + id}))
 		case "/p/" + id + "/open":
 			var proof struct{ Auth string }
 			if closed {
@@ -85,14 +85,15 @@ func TestPageRelayOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := relayFrame{Op: "publication", ServerID: relayIdentity(signer), Path: relay.URL, Content: "absent",
-		Body: pageJSON(pageObject{"action": "create", "kind": "page", "access": "pin", "document": pageObject{"v": 1, "html": "<p>Private</p>"}})}
+		Body: pageJSON(pageObject{"action": "create", "access": "pin", "document": pageObject{"v": 1, "html": "<p>Private</p>"}})}
 	reply, err := relayCall(int(profile.Fd()), frame)
 	mu.Lock()
 	compensated := closed
 	foreign, closed = false, false
 	id = page64(pageRandom(16))
 	mu.Unlock()
-	if err == nil || reply != nil || !compensated {
+	var refused publicationFailure
+	if err != nil || json.Unmarshal(reply, &refused) != nil || refused.Failure == "" || bytes.Contains(reply, []byte("key")) || !compensated {
 		t.Fatal("foreign viewer link retained or returned with the page key")
 	}
 	reply, err = relayCall(int(profile.Fd()), frame)
@@ -116,7 +117,7 @@ func TestPageRelayOrigin(t *testing.T) {
 	if link.Pin == wrong {
 		wrong = "000001"
 	}
-	if row := open(wrong); row["pinRejected"] != true || row["document"] != nil || row["secrets"] != nil {
+	if row := open(wrong); row["httpStatus"] != 403.0 || row["error"] != "wrong-pin" || row["document"] != nil || row["secrets"] != nil {
 		t.Fatal("wrong PIN opened the page")
 	}
 	row := open(link.Pin)

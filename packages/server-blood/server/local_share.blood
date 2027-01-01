@@ -67,11 +67,11 @@ priv fn local_share_announce(config:Access,queue:std.sync.Shared<std.sync.Mutex<
 }
 
 priv fn local_share_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
-    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,account:bool,mut cursor:str)
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>)
     needs { ocrepo.Native, DispatchGate,LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock } {
     let event = ""
     defer { if !event.is_empty() { local_page_events(pages,[event.trim()]) } }
-    let pending = if account { page_pending(config,.Null,mut event) } else { pin_pending(config,.Null,mut event,mut cursor) }
+    let pending = page_pending(config,.Null,mut event)
     let .Some(row) = pending else { return }
     let answer = page_answer_from(row)
     let session = answer.session
@@ -87,23 +87,23 @@ priv fn local_share_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
     } else { false }
     if !accepted && !timer_history(config,session,answer.message,"synthetic",body) { return }
     if !DispatchGate.current() { return }
-    let saved = if account { page_pending(config,row,mut event) } else { pin_pending(config,row,mut event,mut cursor) }
+    let saved = page_pending(config,row,mut event)
     if saved == .Some(.Bool(true)) {
         queue.with_mutex { mut q =>
-            if q.agent.shared.admitting == session { local_share_add(mut q.agent.shared,answer,account,machine_time()) }
+            if q.agent.shared.admitting == session { local_share_add(mut q.agent.shared,answer,true,machine_time()) }
         }
     }
 }
 
 priv fn local_share_loop(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
     queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,answers:std.sync.Mutex<AnswerOwner>,stop:std.sync.Channel<u8>)
-    needs { ocrepo.Native, LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock } {
+    needs { ocrepo.Native, LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock,std.sys.Random } {
     if !local_answer_listener(config) { return }
     let access = config.clone()
     let .Some((pin,generation)) = answers.with({ mut owner => owner.writer.clone() }) else { return }
     access.writer_pin = pin.clone()
     access.writer_generation = generation.clone()
-    let cursor = ""
+    let poll = PagePoll {}
     while stop.recv_timeout(1000000000) is .Err(.Timeout) {
         let current = opencode_here(access,pages)
         if current.upstream == 0 { continue }
@@ -111,8 +111,8 @@ priv fn local_share_loop(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
             if !DispatchGate.current() { return }
             local_share_announce(current,queue,machine_time())
             if !(std.sys.Fs.exists("${current.profile.path}/share-pages") ?? false) { continue }
-            if ACCOUNT_IMAGE { local_share_pass(current,pages,queue,true,mut cursor) }
-            local_share_pass(current,pages,queue,false,mut cursor)
+            if ACCOUNT_IMAGE { local_share_pass(current,pages,queue) }
+            page_poll(current,pages,queue,mut poll)
         }
     }
 }

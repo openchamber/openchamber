@@ -1,0 +1,211 @@
+namespace ocmemory
+
+// One memory as the background pass finds it.
+pub struct Survey {
+    pub ready: bool = false
+    pub bound: bool = false
+    pub last: Option<f64> = .None
+    pub titles: Vec<str> = []
+    priv failed: bool = false
+    priv entries: Vec<Entry> = []
+}
+
+priv struct Change {
+    priv before: Entry
+    priv after: Option<Entry>
+}
+
+priv struct Store {
+    priv scope: str
+    priv place: Binding
+    priv dir: str
+    priv entries: Vec<Entry>
+    priv changes: Map<str, Change> = Map.new()
+}
+
+// The memories a hidden session may change, with what it changed so far.
+pub struct Pass {
+    priv conflict: bool = false
+    priv stores: Vec<Store> = []
+}
+
+// Sessions that ran a pass. One that is over may change nothing any more.
+pub struct Passes { priv open: Map<str, Option<Pass>> = Map.new() }
+
+pub fn Passes.begin(mut p: Passes, session: str, move pass: Pass) { p.open.insert(session.clone(), .Some(move pass)) }
+
+pub fn Passes.end(mut p: Passes, session: str) -> Option<Pass> {
+    let pass = p.open.lookup(session) ?? .None
+    p.open.insert(session.clone(), .None)
+    pass
+}
+
+priv fn place(ctx: Context) -> Target fails { Fault } {
+    if !ocdirlock.below_root(ctx.profile) { fail .Unavailable }
+    if ctx.scope == "global" { return Target { dir: ctx.profile.clone(), limit: 60, now: ctx.now_ms.to_f64() } }
+    project(ctx)?
+}
+
+pub fn survey(ctx: Context) -> Survey needs { std.sys.Fs } {
+    let out = Survey {}
+    let t = place(ctx) ?? return out
+    let state = dream(t)
+    out.last = field(std.json.Value.parse("{\"last\":${state.last}}") ?? .Null, "last").as_f64()
+    out.failed = text(state.record, "status") == "failed"
+    out.bound = (binding(t) ?? .None).is_some()
+    out.entries = read_entries(t, false) ?? return out
+    out.ready = true
+    for e in out.entries { out.titles.push(e.title.clone()) }
+    out
+}
+
+/// Whether enough changed since the last pass, or titles no longer fit.
+pub fn Survey.due(s: Survey, now: u64, overflow: bool) -> bool {
+    if !s.ready || s.entries.is_empty() { return false }
+    let last = s.last ?? 0.0
+    if s.last.is_some() && now.to_f64() - last < (if s.failed { 21600000.0 } else { 86400000.0 }) { return false }
+    let changed: u64 = 0
+    for e in s.entries { if e.updated > last { changed += 1 } }
+    overflow || changed >= 10
+}
+
+/// Takes the memory of `ctx` into the pass as it is now.
+pub fn Pass.take(mut p: Pass, ctx: Context) -> bool needs { std.sys.Fs } {
+    let t = place(ctx) ?? return false
+    let .Some(found) = binding(t) ?? .None else { return false }
+    let entries = read_entries(t, false) ?? return false
+    p.stores.push(Store { scope: ctx.scope.clone(), place: found, dir: t.dir.clone(), entries })
+    true
+}
+
+priv fn Pass.at(p: Pass, dir: str) -> Option<u64> {
+    for i in 0..p.stores.len() { if p.stores[i].dir == dir { return .Some(i) } }
+    .None
+}
+
+pub fn Pass.current(p: Pass, now: u64) -> bool needs { std.sys.Fs } {
+    for s in p.stores { if !s.holds(now) { return false } }
+    true
+}
+
+priv fn Store.holds(s: Store, now: u64) -> bool needs { std.sys.Fs } {
+    (binding(Target { dir: s.dir.clone(), limit: 60, now: now.to_f64() }) ?? .None) == .Some(s.place.clone())
+}
+
+pub fn Pass.titles(p: Pass, scope: str) -> Option<Vec<str>> {
+    for s in p.stores {
+        if s.scope != scope { continue }
+        let out: Vec<str> = []
+        for e in s.entries { out.push(e.title.clone()) }
+        return .Some(out)
+    }
+    .None
+}
+
+/// The entries of one scope, a JSON line each, as the prompt lists them.
+pub fn Pass.lines(p: Pass, scope: str, day: f64 -> str) -> Option<str> {
+    let matcher = detector() ?? return .None
+    for s in p.stores {
+        if s.scope != scope { continue }
+        let rows: Vec<str> = []
+        for e in s.entries {
+            rows.push("{\"memoryId\":${std.json.encode(e.id)},\"type\":${std.json.encode(e.kind)},\"title\":${std.json.encode(e.title)},\"body\":${std.json.encode(e.body)},\"updated\":${std.json.encode(day(e.updated))},\"flagged\":${flagged(matcher, "${e.title}\n${e.body}")}}")
+        }
+        return .Some(if rows.is_empty() { "(empty)" } else { std.text.join(rows, "\n") })
+    }
+    .None
+}
+
+// A session of a pass changes only what the pass took, where it took it.
+pub fn Passes.check(mut p: Passes, session: str, t: Target, fresh: bool) -> bool needs { std.sys.Fs } fails { Fault } {
+    if session.is_empty() || !p.open.contains(session) { return false }
+    let .Some(.Some(pass)) = p.open.lookup(session) else { fail .Outside }
+    let held: Option<u64> = if fresh { .None } else { pass.at(t.dir) }
+    let good = match held { .Some(i) => !pass.conflict && pass.stores[i].holds(t.now.to_u64()), .None => false }
+    if !good {
+        pass.conflict = true
+        p.open.insert(session.clone(), .Some(move pass))
+        fail .Outside
+    }
+    true
+}
+
+pub fn Passes.note(mut p: Passes, session: str, t: Target, before: Entry, after: Option<Entry>) {
+    let .Some(.Some(pass)) = p.open.lookup(session) else { return }
+    let i = pass.at(t.dir) ?? return
+    let first = match pass.stores[i].changes.lookup(before.id) { .Some(old) => old.before.clone(), .None => before.clone() }
+    pass.stores[i].changes.insert(before.id.clone(), Change { before: first, after: after.clone() })
+    p.open.insert(session.clone(), .Some(move pass))
+}
+
+/// What the hidden session said about its own work.
+pub struct Said {
+    pub failure: str = ""
+    pub project: u64 = 0
+    pub global: u64 = 0
+    pub docs: Vec<str> = []
+}
+
+/// Writes down how the pass ended for each memory. Gives the scopes to tell about,
+/// and whether every memory took its record.
+pub fn Pass.record(p: Pass, said: Said, now: u64) -> (Vec<str>, bool) needs { std.sys.Fs } {
+    let told: Vec<str> = []
+    let matcher = detector() ?? return (told, false)
+    let (failure, lost) = (said.failure.clone(), false)
+    let away: Vec<bool> = []
+    for s in p.stores { away.push(!s.holds(now)) }
+    if p.conflict || away.contains(true) { failure = "Memory target changed or is outside the dreaming pass" }
+    for i in 0..p.stores.len() {
+        let s = p.stores[i].clone()
+        if away[i] && s.changes.is_empty() { continue }
+        let previous: Vec<Entry> = []
+        let seen: Set<str> = Set.new()
+        for e in s.entries {
+            let _ = seen.insert(e.id.clone())
+            previous.push(if s.changes.lookup(e.id) is .Some(change) { change.before.clone() } else { e.clone() })
+        }
+        for id in s.changes.keys() { if !seen.contains(id) && s.changes.lookup(id) is .Some(change) { previous.push(change.before.clone()) } }
+        let after: Vec<Entry> = []
+        let (deleted, rewritten) = (0u64, 0u64)
+        for e in previous {
+            let now_is: Option<Entry> = if s.changes.lookup(e.id) is .Some(change) { change.after.clone() } else { .Some(e.clone()) }
+            let .Some(row) = now_is else { deleted += 1; continue }
+            if row.title != e.title || row.body != e.body || row.kind != e.kind { rewritten += 1 }
+            after.push(row)
+        }
+        let merged = if failure.is_empty() { std.num.min(if s.scope == "project" { said.project } else { said.global }, deleted) } else { 0 }
+        let links: Vec<str> = []
+        if failure.is_empty() && s.scope == "project" {
+            for id in said.docs { for e in after { if e.id == id { links.push(std.json.encode(id)) } } }
+        }
+        if links.len() > 200 { links = [] }
+        let (snapshot, versions) = ("null", "null")
+        if deleted + rewritten > 0 {
+            let rows: Vec<str> = []
+            for e in after { rows.push("{\"id\":${std.json.encode(e.id)},\"updatedAt\":${std.json.encode(e.updated)}}") }
+            snapshot = render(previous, matcher)
+            versions = "[${std.text.join(rows, ",")}]"
+        }
+        let status = if failure.is_empty() { "done" } else { "failed" }
+        let why = if failure.is_empty() { "null" } else { std.json.encode(clip(failure, 500)) }
+        let record = "{\"finishedAt\":$now,\"status\":\"$status\",\"merged\":$merged,\"removed\":${deleted - merged},\"rewritten\":$rewritten,\"undone\":false,\"error\":$why,\"toDocs\":[${std.text.join(links, ",")}]}"
+        if !s.write(dream_document(s.place.memory, "$now", record, snapshot, versions), away[i]) { lost = true; break }
+        told.push(s.scope.clone())
+    }
+    (told, !lost)
+}
+
+priv fn Store.write(s: Store, text_of: str, away: bool) -> bool needs { std.sys.Fs } {
+    let found = load(s.place.target) ?? return false
+    if found is .Some(doc) {
+        if foreign(doc) { return false }
+        let bound = doc.get_view("memoryFile").is_some()
+        if (bound || away) && text(doc, "memoryFile") != s.place.memory { return false }
+    }
+    if (landing(s.place.file) ?? "") != s.place.target { return false }
+    (try save(s.place.target, text_of)).is_ok()
+}
+
+pub fn Pass.new() -> Pass { Pass {} }
+
+pub fn Passes.new() -> Passes { Passes {} }

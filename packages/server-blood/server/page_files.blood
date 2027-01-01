@@ -1,0 +1,218 @@
+namespace server
+
+// The files behind pages sent to people and received from them. Anything that
+// does not read as one is moved aside, and fields nobody knows are dropped
+// with the next save.
+
+priv const PAGE_STEP: str = "id:s title:s detail:s?"
+priv const PAGE_SOURCE: str = "format:=ui|html|message|plan text:s summary:s? steps:@step*~"
+
+priv fn page_form(name: str) -> str {
+    match name {
+        "step" => PAGE_STEP,
+        "source" => PAGE_SOURCE,
+        "group" => "version:1 id:#sp sessionId:t callId:t title:s kind:=questionnaire|page|message|plan expectAnswer:b summary:s? createdAt:n archivedAt:n?~ expiresAt:n relayBase:t documentState:=preparing|ready documentSource:@source?~ message:s?~ plan:@step*?~ recipients:@recipient*",
+        "recipient" => "recipientId:t label:t pin:p linkKey:t shareId:s? url:s? status:=draft|preparing|confirm|no-account|open|locked|answered|expired|cancelled|failed opens:n* answeredAt:n? answer:@reply? delivery:@delivery? relayClosed:b error:s? sentAt:n~ expiresAt:n~ dismissed:b~ reached:b~ via:=link|account~ email:s?~ account:@account?~ withdrawing:@withdrawing*~",
+        "reply" => "summary:s data:u submittedAt:n? via:=link|account~",
+        "delivery" => "messageId:s delivered:b",
+        "account" => "ownAccountId:s? contactAccountId:s? shareId:s? pageKey:s? context:s? manifest:s? wrappedDeviceIds:s* wraps:r signature:s? posted:b attempted:b sealedOnDisk:b confirm:@confirm?~",
+        "confirm" => "reason:=first-contact|keys-changed",
+        "withdrawing" => "shareId:t ownAccountId:t contactAccountId:t pageKey:t context:t manifest:t wrappedDeviceIds:s* deadline:n",
+        "received" => "version:1 id:#r base:t shareId:t host:t linkKey:s secrets:@secrets? createdAt:n archivedAt:n?~ updatedAt:n status:=open|locked|answered|expired|cancelled|missing kind:s? wantsAnswer:b expiresAt:n? attemptsLeft:n? title:s? source:@source? answer:@sent? via:=link|account~ account:@inbox?~",
+        "secrets" => "auth:t enc:t",
+        "sent" => "summary:s data:u submittedAt:n",
+        "inbox" => "ownAccountId:t deviceId:t fromAccountId:t senderLabel:s contact:=confirmed|unconfirmed|keys-changed pageKey:t context:t manifest:t",
+        "state" => "id:s status:=open|locked|answered|expired|cancelled|missing|unavailable opens:n*~ answer:s?~ answeredAt:n?~ closed:b~",
+        "publication" => "id:#w access:=pin|public expiresAt:n url:l base:s key:s pin:s? title:s",
+        _ => "",
+    }
+}
+
+priv fn page_hex(id: str) -> bool {
+    if id.len() != 35 { return false }
+    for c in id[3..35].chars() { if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false } }
+    true
+}
+
+priv fn page_link(text: str) -> bool {
+    let at = text.find(":") catch { _ => return false }
+    at > 0 && text.len() > at + 1 && !text.contains(" ") && (text.starts_with("https://") || text.starts_with("http://") || !text[at..text.len()].starts_with("://"))
+}
+
+priv fn page_fit(value: std.json.Value, kind: str) -> Option<std.json.Value> {
+    if kind.ends_with("?") { return if value.is_null() { .Some(.Null) } else { page_fit(value, kind[0..kind.len() - 1]) } }
+    if kind.ends_with("*") {
+        if !value.is_array() { return .None }
+        let rows: Vec<std.json.Value> = []
+        for i in 0..value.len() { rows.push(page_fit(value.at(i) ?? .Null, kind[0..kind.len() - 1])?) }
+        return .Some(queue_list(rows))
+    }
+    if kind.starts_with("@") { return page_shape(value, kind[1..kind.len()]) }
+    let ok = if kind.starts_with("=") { value.is_str() && kind[1..kind.len()].clone().split("|").contains(value.as_str() ?? "") } else { match kind {
+        "s" => value.is_str(),
+        "t" => value.is_str() && !(value.as_str() ?? "").is_empty(),
+        "b" => value.as_bool().is_some(),
+        "n" => (value.as_f64() ?? (1.0 / 0.0)).is_finite(),
+        "1" => value.as_f64() == .Some(1.0),
+        "p" => value.is_str() && page_pin(value.as_str() ?? ""),
+        "l" => value.is_str() && page_link(value.as_str() ?? ""),
+        "#sp" => (value.as_str() ?? "").starts_with("sp_") && page_hex(value.as_str() ?? ""),
+        "#r" => ((value.as_str() ?? "").starts_with("rp_") || (value.as_str() ?? "").starts_with("ra_")) && page_hex(value.as_str() ?? ""),
+        "#w" => page_token(value.as_str() ?? "", 22),
+        "r" => {
+            let .Object { keys, values } = value else { return .None }
+            for i in 0..keys.len() { if !values[i].is_str() { return .None } }
+            true
+        },
+        _ => true,
+    } }
+    if ok { .Some(value.clone()) } else { .None }
+}
+
+priv fn page_shape(value: std.json.Value, name: str) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let out = std.json.object()
+    for item in page_form(name).split(" ") {
+        let cut = item.find(":") ?? return .None
+        let (key, kind) = (item[0..cut].clone(), item[cut + 1..item.len()].clone())
+        let free = kind.ends_with("~")
+        if free { kind = kind[0..kind.len() - 1].clone() }
+        let .Some(field) = page_maybe(value, key) else {
+            if free || kind == "u" { continue }
+            return .None
+        }
+        out.push(key, page_fit(field, kind)?)
+    }
+    let result = out.finish()
+    if name == "group" && queue_value(result, "recipients").len() == 0 { return .None }
+    if name == "recipient" && field_text(result, "status") == "confirm" &&
+        field_text(queue_value(queue_value(result, "account"), "confirm"), "reason") == "first-contact" {
+        return .Some(page_set(result, "status", .Str("no-account")))
+    }
+    .Some(result)
+}
+
+priv fn page_pin(text: str) -> bool {
+    if text.len() != 6 { return false }
+    for c in text.chars() { if c < 48 || c > 57 { return false } }
+    true
+}
+
+priv fn page_parse(raw: str) -> std.json.Value {
+    let value: std.json.Value = std.json.Value.parse(raw) ?? .Null
+    if web_twice(value) { web_once(value) } else { value }
+}
+
+priv fn page_folder(config: Access, received: bool) -> str { "${config.profile.path}/${if received { "received-pages" } else { "share-pages" }}" }
+
+priv fn page_read(path: str) -> Result<Option<str>, str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 268435456) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Ok(.None),
+        std.sys.IoError { .. } => return .Err(if (try std.sys.Fs.list(path)).is_ok() { "EISDIR: illegal operation on a directory, read" } else { "EACCES: permission denied, open '$path'" }),
+    }
+    .Ok(.Some(std.text.from_utf8_lossy(bytes.view_of())))
+}
+
+// Every page the folder holds. The pages of the native account keep their own
+// form and stay with its handlers.
+priv fn page_load(config: Access, received: bool) -> Result<Vec<std.json.Value>, str> needs { std.sys.Fs, std.sys.Clock } {
+    let folder = page_folder(config, received)
+    let names = std.sys.Fs.list(folder) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Ok([]),
+        std.sys.IoError { .. } => return .Err("${if (try std.sys.Fs.read_regular_bounded(folder, 268435456)).is_ok() { "ENOTDIR: not a directory" } else { "EACCES: permission denied" }}, scandir '$folder'"),
+    }
+    names.sort_by { a, b => a.name.cmp(b.name) }
+    let rows: Vec<std.json.Value> = []
+    for file in names {
+        let name = file.name.clone()
+        if !name.ends_with(".json") || (!received && !name.starts_with("sp_")) { continue }
+        let path = "$folder/$name"
+        let raw = match page_read(path) { .Ok(found) => found, .Err(text) => return .Err(text.clone()) }
+        let .Some(text) = raw else { continue }
+        let doc = page_parse(text)
+        if ACCOUNT_IMAGE && (queue_flag(doc, "nativeAccount") || (name.starts_with("ra_") && field_text(doc, "via") == "account")) { continue }
+        let .Some(row) = page_shape(doc, if received { "received" } else { "group" }) else {
+            let aside = "$path.corrupt-${machine_time()}"
+            std.sys.Fs.rename(path, aside) ?? ()
+            continue
+        }
+        let id = field_text(row, "id")
+        rows = rows.filter { other => field_text(other, "id") != id }
+        rows.push(row)
+    }
+    .Ok(rows)
+}
+
+priv fn page_write(path: str, text: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let folder = std.path.parent(path) ?? return false
+    if !(std.sys.Fs.exists(folder) ?? false) {
+        let home = std.os.DirFd.open_dir(std.path.parent(folder) ?? return false) ?? return false
+        defer home.close_quiet()
+        home.mkdir_at_bytes(std.bytes.of_str(std.path.file_name(folder) ?? return false), 0o700) ?? ()
+    }
+    std.sys.write_text(path, text) ?? return false
+    true
+}
+
+priv fn page_finished(group: std.json.Value) -> bool {
+    let rows = queue_value(group, "recipients")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if !"answered expired cancelled failed".split(" ").contains(field_text(row, "status")) { return false }
+        let delivery = queue_value(row, "delivery")
+        if delivery.is_object() && !queue_flag(delivery, "delivered") { return false }
+    }
+    true
+}
+
+// Saves one page and lets the oldest go once there are more than a hundred.
+priv fn page_store(config: Access, received: bool, row: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(clean) = page_shape(row, if received { "received" } else { "group" }) else { return false }
+    let folder = page_folder(config, received)
+    let id = field_text(clean, "id")
+    if !page_write("$folder/$id.json", clean.encode()) { return false }
+    let .Ok(all) = page_load(config, received) else { return true }
+    let via = if field_text(clean, "via") == "account" { "account" } else { "link" }
+    let total: u64 = 0
+    let old: Vec<std.json.Value> = []
+    for other in all {
+        if received && (if field_text(other, "via") == "account" { "account" } else { "link" }) != via { continue }
+        total += 1
+        if field_text(other, "id") != id && (received || page_finished(other)) { old.push(other.clone()) }
+    }
+    if total <= 100 { return true }
+    let key = if received { "updatedAt" } else { "createdAt" }
+    old.sort_by { a, b =>
+        let (one, two) = (queue_value(a, key).as_f64() ?? 0.0, queue_value(b, key).as_f64() ?? 0.0)
+        if one > two { .Greater } else if one < two { .Less } else { .Equal }
+    }
+    for i in 0..std.num.min(total - 100, old.len()) {
+        let gone = field_text(old[i], "id")
+        std.sys.Fs.remove("$folder/$gone.json") ?? ()
+        std.sys.Fs.remove("$folder/$gone.html") ?? ()
+        let rows = queue_value(old[i], "recipients")
+        for n in 0..rows.len() { std.sys.Fs.remove(page_sealed(folder, gone, rows.at(n) ?? .Null)) ?? () }
+    }
+    true
+}
+
+priv fn page_sealed(folder: str, id: str, row: std.json.Value) -> str {
+    let name = ""
+    for c in field_text(row, "recipientId").chars() {
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95 { name.push_char(c) }
+    }
+    "$folder/$id.$name.sealed"
+}
+
+// One change of a page at a time. Reading never waits for it.
+priv fn page_turn(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str) -> bool {
+    pages.with_mutex { mut p => p.page_turns.insert(key.clone()) }
+}
+
+priv fn page_wait(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str) needs { std.sys.Clock } {
+    while !page_turn(pages, key) { std.sys.Clock.sleep(std.time.Duration { ns: 5000000 }) }
+}
+
+priv fn page_done(pages: std.sync.Shared<std.sync.Mutex<Pages>>, key: str) {
+    pages.with_mutex { mut p => let _ = p.page_turns.remove(key) }
+}
