@@ -1,6 +1,6 @@
 // Agents of a workflow on another computer. Both computers have the stand-in for OpenCode of the chat scenes.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startOpenCode } from '../chat/opencode.ts';
@@ -30,7 +30,7 @@ type Far = { id: string; name: string; run: string; hubFrom: number; peerFrom: n
 const ready = async (play: Play, script: string): Promise<Far> => {
   for (const server of [play.hub, play.peer]) origin(server);
   mkdirSync(path.join(play.hub.dir, 'project/.openchamber/workflows'), { recursive: true });
-  await play.send(play.hub, 'PUT', '/api/config/settings', { body: { agentWorkflowToolEnabled: true } });
+  for (const server of [play.hub, play.peer]) await play.send(server, 'PUT', '/api/config/settings', { body: { agentWorkflowToolEnabled: true } });
   const added = await play.send(play.hub, 'POST', NODES, { body: { method: 'password', url: play.door.url, password } });
   const id = String(added.body?.node?.id ?? 'aaaaaaaaaaaa');
   let name = '';
@@ -73,8 +73,12 @@ const finish = async (play: Play, far: Far) => {
   play.note('kept', JSON.parse(readFileSync(path.join(play.hub.dir, 'data/workflow-runs', `${far.run}.json`), 'utf8')) as Json);
   play.note('asked there', worked(play.peer, far.peerFrom));
   play.note('asked here', worked(play.hub, far.hubFrom));
-  const left = path.join(play.peer.dir, 'data/machine-work');
-  play.note('kept there', existsSync(left) ? readdirSync(left).filter((name) => !/lock|tmp/.test(name)).sort() : 'nothing');
+  const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Json;
+  const turns = path.join(play.peer.dir, 'data/node-workflow-turns');
+  const files = existsSync(turns) ? readdirSync(turns).filter((name) => name.endsWith('.json')).map((name) => path.join(turns, name)).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs) : [];
+  play.note('turns kept there', files.map(read));
+  const box = path.join(play.peer.dir, 'data/dispatch-outbox.json');
+  if (existsSync(box)) play.note('outbox there', ((read(box) as any).entries ?? []).filter((item: any) => item.recipient?.runId === far.run));
   await play.send(play.hub, 'DELETE', `${NODES}/${far.id}`);
 };
 const prompts = (play: Play) => chats(play.peer).log.filter((item) => item.method === 'POST' && /\/prompt/.test(item.path)).length;
