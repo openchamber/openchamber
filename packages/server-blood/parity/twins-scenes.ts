@@ -13,6 +13,22 @@ const both = async (place: Place) => {
 };
 const health = async (twin: Twin) => (await twin.ask('GET', '/health')).body ?? {};
 
+const sent = async (twin: Twin, session: string, word: string) => {
+  const list = (await twin.ask('GET', `/api/session/${session}/message`)).body;
+  return ((list?.data ?? list ?? []) as any[]).filter((row) => (row?.info?.role ?? row?.role ?? row?.type) === 'user' && JSON.stringify(row).includes(word)).length;
+};
+const busy = (place: Place, twin: Twin, session: string, text: string) => twin.ask('POST', `/api/session/${session}/prompt`, { text });
+const enqueue = (place: Place, twin: Twin, session: string, word: string) => twin.ask('POST', `/api/message-queue/sessions/${session}/items`, { directory: place.project, item: { content: word, text: word, context: [], attachments: [], sendConfig: { providerID: 'lab', modelID: 'lab', agent: 'build' } } });
+// Turns whose newest user message holds the word. Only a turn of a chat offers tools, a title does not.
+const asked = (place: Place, word: string) => place.model.asked.filter((body: any) => body?.tools?.length > 0
+  && JSON.stringify((body.messages ?? []).filter((row: any) => row.role === 'user').at(-1) ?? '').includes(word)).length;
+const tasksAt = (place: Place) => `/api/projects/${encodeURIComponent(place.projectId)}/scheduled-tasks`;
+const soon = (name: string, prompt: string) => {
+  const at = new Date(Date.now() + 75_000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return { name, enabled: true, schedule: { kind: 'daily', times: [`${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`], timezone: 'UTC' }, execution: { prompt, providerID: 'lab', modelID: 'lab' } };
+};
+
 export const scenes: Scene[] = [
   {
     // The reference of a real Mac: app and CLI on one profile, a chat of one opens in the other, either may leave.
@@ -90,6 +106,64 @@ export const scenes: Scene[] = [
       place.model.hold = 0;
       const sent = async (twin: Twin, session: string, word: string) => JSON.stringify((await twin.ask('GET', `/api/session/${session}/message`)).body ?? '').split(`"${word}"`).length - 1;
       for (const [twin, session, word] of sides) note(`${word} sent`, [await until(async () => await sent(twin, session, word) > 0, 25), await sent(twin, session, word)]);
+    },
+  },
+  {
+    // The second server took a message and is killed with the first. Whoever starts next sends it once.
+    name: 'queue after a crash',
+    async play(place, note) {
+      const [first, second] = await both(place);
+      note('ready', [await first.ready(), await second.ready()]);
+      place.model.hold = 60_000;
+      const session = await chat(place, second);
+      await busy(place, second, session, 'start');
+      note('queued', (await enqueue(place, second, session, 'kept-word')).status);
+      await Bun.sleep(1500);
+      await Promise.all([place.stop(first, 'SIGKILL'), place.stop(second, 'SIGKILL')]);
+      place.model.hold = 0;
+      const again = await place.start();
+      note('back', [again.exit(), await again.ready()]);
+      // The turn was cut off by the crash, so the chat is free once its OpenCode is gone.
+      note('sent', [await until(async () => await sent(again, session, 'kept-word') > 0, 60), await sent(again, session, 'kept-word')]);
+      await Bun.sleep(3000);
+      note('sent once', await sent(again, session, 'kept-word'));
+    },
+  },
+  {
+    name: 'schedule once',
+    async play(place, note) {
+      const [first, second] = await both(place);
+      note('ready', [await first.ready(), await second.ready()]);
+      note('made', (await second.ask('PUT', tasksAt(place), { task: soon('both alive', 'fire-both-alive') })).status);
+      note('fired', [await until(() => asked(place, 'fire-both-alive') > 0, 130)]);
+      await Bun.sleep(8000);
+      note('times', asked(place, 'fire-both-alive'));
+      note('made again', (await first.ask('PUT', tasksAt(place), { task: soon('one dies', 'fire-one-dies') })).status);
+      await place.stop(first, 'SIGKILL');
+      note('fired by the other', [await until(() => asked(place, 'fire-one-dies') > 0, 130)]);
+      await Bun.sleep(8000);
+      note('times again', asked(place, 'fire-one-dies'));
+      const state = ((await second.ask('GET', tasksAt(place))).body?.tasks ?? []).map((task: any) => [task.name, task.state?.lastStatus]);
+      note('state', state);
+    },
+  },
+  {
+    // A timer that was set before both started wakes its chat once.
+    name: 'timer wait',
+    async play(place, note) {
+      const before = await place.start();
+      note('ready', await before.ready());
+      const session = await chat(place, before);
+      await place.stop(before);
+      const now = Date.now();
+      place.file('extension-waits.json', { version: 1, revision: now, savedAt: now, waits: [{ id: 'wait_0123456789abcdef', sessionID: session, directory: place.project, guestId: null, extensionName: null, type: 'timer', title: 'Timer', label: '1 minute', args: { minutes: 1, note: 'ring-the-bell' }, state: null, startedAt: now - 30_000, nextCheckAt: now + 30_000, failingSince: null, wake: null }] });
+      const [first, second] = await both(place);
+      note('both', [await first.ready(), await second.ready()]);
+      const rang = () => asked(place, 'ring-the-bell');
+      note('rang', await until(() => rang() > 0, 90));
+      await Bun.sleep(8000);
+      note('left', [((await first.ask('GET', '/api/extension-waits')).body?.waits ?? []).length]);
+      note('times', rang());
     },
   },
 ];

@@ -8,7 +8,9 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { scenes } from './twins-scenes.ts';
+import { scenes as base } from './twins-scenes.ts';
+import { stores } from './twins-stores.ts';
+const scenes = [...base, ...stores];
 
 process.umask(0o077);
 const [checkout = '', blood = '', out = '', ...rest] = process.argv.slice(2);
