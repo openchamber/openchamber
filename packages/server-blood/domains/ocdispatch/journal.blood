@@ -272,7 +272,7 @@ priv fn envelope(l: Live, state: str, status: str, silent: bool, notice: str, wa
     }
     if l.chosen_by_auto { meta.push("chosenByAuto", .Bool(true)) }
     if !l.assignment.is_null() { meta.push("assignment", l.assignment.clone()) }
-    if status == "" && !l.at_cursor {
+    if status == "" && !once && !l.at_cursor && l.turn != "" {
         meta.push("lastReply", .Str(if capped(l.reply,1999) is .Some(start) && capped(l.reply,2000).is_some() { "${std.text.trim_end(start)}…" } else { l.reply.clone() }))
     }
     if notice != "" {

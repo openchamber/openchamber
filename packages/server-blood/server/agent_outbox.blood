@@ -78,14 +78,38 @@ priv fn remote_put(config: Access, remote: ocdispatch.Remote, post: ocdispatch.P
     outbox_put(config,dir,entry,now)
 }
 
+// The caller holds the lock of this profile.
+priv fn remote_taken(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, before: std.json.Value, after: std.json.Value)
+    needs { std.sys.Clock, std.sys.Fs,std.os.Libc } {
+    let old = queue_value(queue_value(before,"openchamber"),"remoteOwner")
+    let now = queue_value(after,"openchamber")
+    let remote = ocdispatch.remote_owner(old) ?? return
+    if !queue_value(now,"remoteOwner").is_null() || !field_text(now,"parentID").is_empty() { return }
+    for scope in remote_scopes(config) {
+        let raw = std.sys.Fs.read_text("${config.profile.path}/${project_state(scope,scope.root,RESULTS)}") ?? continue
+        let rows = queue_value(queue_value(std.json.Value.parse(raw) ?? .Null,"journal"),"entries")
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? continue
+            // Its follower tells it with the next pass.
+            if field_text(row,"child") == id && field_text(row,"parent") == remote.key() && queue_flag(row,"follow") { return }
+        }
+    }
+    let at = machine_time()
+    let entry = ocdispatch.taken_over(remote,id,server_label(),queue_flag(old,"chosenByAuto"),at,ocnodes.stamp(at)) ?? return
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer dir.close_quiet()
+    if !outbox_put(config,dir,entry,at) { return }
+    pages.with_mutex { mut p => p.socket_events.push("{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(remote.hub)}}}") }
+}
+
 // The session was deleted here or the user took it over.
-priv fn remote_end(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, notice: str) -> bool
+priv fn remote_end(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, notice: str, last: ocdispatch.Parting = ocdispatch.Parting {}) -> bool
     needs { std.sys.Fs,std.os.Libc,std.sys.Clock } {
     let remote = entry.remote ?? return false
     if owner.file.journal.minted(entry.parent,entry.child) is .Some(post) {
         if !remote_put(config,remote,post,true,false) { return false }
     }
-    if !remote_put(config,remote,ocdispatch.closing(remote,entry.child,entry.cursor,notice),true,true) { return false }
+    if !remote_put(config,remote,ocdispatch.closing(remote,entry.child,entry.cursor,notice,last),true,true) { return false }
     owner.file.journal.retire(entry.parent,entry.child)
     save_results(mut owner,config)
 }

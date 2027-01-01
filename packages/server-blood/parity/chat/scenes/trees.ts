@@ -109,6 +109,14 @@ scenes.push(
     { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Waiting' } }, { sleep: 100000 }, hub('session.status', { sessionId: '{{id}}', remoteOwner: far }),
     { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Nothing came' } }, { sleep: 20000 },
   ])),
+  // The user of this computer takes the chat over. The other one hears of it, followed or not.
+  ...[true, false].map((follows) => scene(`hub-loses-a-chat${follows ? '' : '-it-asked-once'}`, [
+    hub('session.create', { directory: '/p/project', title: 'Part', prompt: 'Do a part', remoteOwner: { ...far, ...(!follows && { ownWork: false }) } }, mine), { sleep: 500 }, { opencode: { do: 'end', id: 'ses_stub00000001', text: 'Done' } }, { sleep: 3000 },
+    { method: 'POST', path: '/api/openchamber/sessions/{{id}}/metadata', body: { patch: { openchamber: { remoteOwner: null, kind: null } } } }, { sleep: 20000 }, hub('session.status', { sessionId: '{{id}}', remoteOwner: far }),
+  ])),
+  scene('hub-loses-a-chat-nobody-follows', [
+    { method: 'POST', path: `/api/openchamber/sessions/${S}/metadata`, body: { patch: { openchamber: { remoteOwner: null, kind: null } } } }, { sleep: 2000 },
+  ], { chats: [chat(S, { metadata: { openchamber: { kind: 'operator-child', remoteOwner: { hub: 'parity-hub-server-01', hubLabel: 'parity-hub', sessionId: 'ses_remote01', chosenByAuto: true } } } })] }),
   scene('hub-owned-chat-variants', [
     hub('session.create', { directory: '/p/project', prompt: 'a', remoteOwner: { sessionId: 'ses_remote01', ownWork: false } }), hub('session.create', { directory: '/p/project', prompt: 'b', remoteOwner: { sessionId: 'ses_remote01', returnResult: false } }),
     hub('session.create', { directory: '/p/project', remoteOwner: { sessionId: 'ses_remote01' } }), hub('session.create', { directory: '/p/project', prompt: 'c', remoteOwner: 'x' }), hub('session.create', { directory: '/p/project', prompt: 'c', requireSlot: 'yes' }),

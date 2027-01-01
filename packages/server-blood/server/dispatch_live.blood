@@ -307,7 +307,16 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived {
             if entry.remote.is_some() && entry.follow && !child.archived {
                 let notice = "Taken over on ${server_label()}: the user works in this session there now, so its answers no longer come here."
-                if !remote_end(config,mut owner,entry,notice) { return false }
+                let last = ocdispatch.Parting { title: child.title.clone(), chosen_by_auto: if entry.remote is .Some(remote) { remote.auto } else { false } }
+                if entry.saved_turn.is_empty() && dispatch_history(config,entry.child,entry.cursor) is .Some(rows) {
+                    let live = ocdispatch.Live { child: entry.child.clone(), parent: entry.parent.clone(), owner: "", allowed: true, idle: true,
+                        previous: entry.cursor.clone(), turn: "", outcome: "", answer: "", message: "" }
+                    if live.read(rows,true) {
+                        live.fold(rows,"")
+                        last.answer = live.answer.clone()
+                    }
+                }
+                if !remote_end(config,mut owner,entry,notice,last) { return false }
                 continue
             }
             owner.file.journal.retire(entry.parent, entry.child)
@@ -343,7 +352,7 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
             live.fold(rows,entry.saved_turn)
         }
         let links = queue_value(queue_value(child.row,"metadata"),"openchamber")
-        live.chosen_by_auto = queue_flag(if entry.remote.is_some() { queue_value(links,"remoteOwner") } else { links },"chosenByAuto")
+        live.chosen_by_auto = if entry.remote is .Some(remote) { remote.auto || queue_flag(queue_value(links,"remoteOwner"),"chosenByAuto") } else { queue_flag(links,"chosenByAuto") }
         if found && entry.saved_turn.is_empty() {
             live.assignment = ocdispatch.measured(rows,live.turn)
             if live.assignment.is_null() && !boundary.is_empty() {
