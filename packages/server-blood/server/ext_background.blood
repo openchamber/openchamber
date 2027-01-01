@@ -133,13 +133,13 @@ priv fn ext_server_error(error: std.json.Value) -> std.json.Value {
 
 priv layer ExtEventWorld(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>): ocextevents.World
     needs { ocext.Host, FetchNative, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
-    fn opencode(method: str, path: str, directory: str) -> Option<(u16, std.json.Value)> { ext_own(config, method, path, .None, directory, 2000) }
+    fn opencode(method: str, path: str, directory: str) -> Option<(u16, std.json.Value)> { ext_own(desktop_now(config, pages), method, path, .None, directory, 2000) }
     fn last_reply(session_id: str, directory: str) -> str {
-        let .Some((status, said)) = ext_own(config, "GET", "/api/session/${service_part(session_id)}/message?limit=5", .None, directory, 3000) else { return "" }
+        let .Some((status, said)) = ext_own(desktop_now(config, pages), "GET", "/api/session/${service_part(session_id)}/message?limit=5", .None, directory, 3000) else { return "" }
         if status == 200 { notice_reply_of(said, "") } else { "" }
     }
     fn metadata(session_id: str, directory: str) -> std.json.Value {
-        let .Some((status, said)) = ext_own(config, "GET", "/api/session/${service_part(session_id)}", .None, directory, 2000) else { return .Null }
+        let .Some((status, said)) = ext_own(desktop_now(config, pages), "GET", "/api/session/${service_part(session_id)}", .None, directory, 2000) else { return .Null }
         if status != 200 { return .Null }
         ocext.field(if ocext.field(said, "data").is_object() { ocext.field(said, "data") } else { said }, "metadata")
     }
