@@ -262,6 +262,12 @@ static bool same_path(int dir, const char *path, FileId id) {
     return !fstatat(dir, path, &s, 0) && equal_id(id, (FileId){s.st_dev, s.st_ino});
 }
 
+static bool process_folder(int pid, char out[PATH_MAX]) {
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/cwd", pid);
+    return realpath(path, out) && !access(out, X_OK);
+}
+
 // The program file is not compared: an update replaces it while the server of the release before keeps running,
 // and the person stops or restarts that one with the new command.
 static bool matches(const Record *rec) {

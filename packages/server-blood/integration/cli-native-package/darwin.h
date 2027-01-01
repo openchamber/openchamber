@@ -21,6 +21,13 @@ static bool current_directory(int pid, FileId id) {
         equal_id(id, (FileId){s->vst_dev, s->vst_ino});
 }
 
+static bool process_folder(int pid, char out[PATH_MAX]) {
+    struct proc_vnodepathinfo paths;
+    if (proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &paths, sizeof paths) != sizeof paths) return false;
+    paths.pvi_cdir.vip_path[sizeof paths.pvi_cdir.vip_path - 1] = 0;
+    return *paths.pvi_cdir.vip_path == '/' && realpath(paths.pvi_cdir.vip_path, out) && !access(out, X_OK);
+}
+
 // See registry.h: the program file can be a newer one by now, so the signed image the process runs is compared.
 static bool matches(const Record *rec) {
     struct vnode_fdinfo log;
