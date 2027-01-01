@@ -56,7 +56,12 @@ priv fn embedded_update(install: bool, poll: bool) -> http.Response needs { Desk
     let reply = embedded_call(if install { "install" } else { "check" }, if poll { "status" } else { "" })
         ?? return problem(503,"Desktop host disconnected")
     if update_field(reply,"restartFailed") == .Bool(true) {
-        return json(503,r#"{"code":"DESKTOP_UPDATE_RESTART_FAILED","error":"Failed to restart after desktop update"}"#)
+        let failed = std.json.Value.parse(r#"{"code":"DESKTOP_UPDATE_RESTART_FAILED"}"#) ?? .Null
+        return json(503,push_change(failed,"error",.Str(update_text(reply,"error"))).encode())
+    }
+    if update_field(reply,"error") is .Str(error) {
+        if install { return problem(500,error) }
+        return json(500,push_change(std.json.Value.parse(r#"{"available":false}"#) ?? .Null,"error",.Str(error.clone())).encode())
     }
     let info = update_field(reply,"info")
     if !info.is_object() { return problem(500,"Desktop update failed") }
@@ -69,8 +74,11 @@ priv fn embedded_update(install: bool, poll: bool) -> http.Response needs { Desk
         return json(409,r#"{"code":"DESKTOP_UPDATE_LOCAL_ONLY","error":"Update OpenChamber on the computer it runs on."}"#)
     }
     let body = std.json.Value.parse(r#"{"success":true,"message":"Desktop update downloaded, host will restart shortly","packageManager":"electron","updateOwner":"electron-updater","autoRestart":true,"restartManager":"electron-updater"}"#) ?? .Null
-    json(200,push_change(body,"version",update_field(info,"version")).encode())
-        .with_header("X-OpenChamber-Embedded-Restart",update_text(reply,"ticket"))
+    let done = json(200,push_change(body,"version",update_field(info,"version")).encode())
+    // The npm host restarts once it has passed this answer on. The app's
+    // service restarts by itself.
+    let ticket = update_text(reply,"ticket")
+    if ticket.is_empty() { done } else { done.with_header("X-OpenChamber-Embedded-Restart",ticket) }
 }
 
 priv fn update_shells_linux_children(pid: u64) -> Option<Vec<u64>> needs { std.sys.Fs, std.os.Libc } {
@@ -393,7 +401,7 @@ priv fn update_host_arch() -> str needs { std.sys.Env } {
 priv fn update_install_id(scope: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc } {
     let normalized = if scope == "desktop-electron" || scope == "vscode" || scope == "web" || scope == "mobile-capacitor" {
         scope.clone()
-    } else { "web".clone() }
+    } else { "web" }
     let home = if std.os.target() is .Windows {
         (std.sys.Env.var("USERPROFILE") ?? "").trim()
     } else {

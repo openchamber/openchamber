@@ -2,22 +2,13 @@
 #include <stdint.h>
 #include <stdatomic.h>
 
-// One request/reply at a time on the embedded host's inherited fd.
-// Never reuse a desynchronised stream after an incomplete exchange.
-static atomic_int embedded_state;
-int32_t oclaunch_embedded_claim(void) {
-    int expected = 0;
-    return atomic_compare_exchange_strong(&embedded_state, &expected, 1) ? 1 : (expected == 1 ? 0 : -1);
-}
-void oclaunch_embedded_release(int32_t complete) {
-    atomic_store(&embedded_state, complete ? 0 : -1);
-}
 #ifndef _WIN32
 #include <unistd.h>
 #endif
 #include <string.h>
 #include <sys/stat.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <limits.h>
 #ifdef _WIN32
@@ -28,8 +19,9 @@ void oclaunch_embedded_release(int32_t complete) {
 
 // libuv passes the client end of a synchronous duplex named pipe in the
 // inherited CRT descriptor table. It is not a Winsock socket or HANDLE 3.
-static HANDLE desktop_pipe = INVALID_HANDLE_VALUE;
-static HANDLE embedded_output = INVALID_HANDLE_VALUE;
+typedef struct { HANDLE in, out; } channel;
+static channel desktop = {INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE};
+static channel calls = {INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE};
 
 static int desktop_user(HANDLE process, TOKEN_USER *user, DWORD size) {
     HANDLE token;
@@ -82,23 +74,20 @@ static int embedded_pipes(void) {
     if (!GetNamedPipeServerProcessId(in, &reader) || !GetNamedPipeServerProcessId(out, &writer) ||
         reader != writer || !SetHandleInformation(in, HANDLE_FLAG_INHERIT, 0) ||
         !SetHandleInformation(out, HANDLE_FLAG_INHERIT, 0)) return 0;
-    desktop_pipe = in;
-    embedded_output = out;
+    calls = (channel){in, out};
     return 1;
 }
 
-int32_t oclaunch_desktop_open(void) {
-    if (!GetEnvironmentVariableW(L"OPENCHAMBER_LOCAL_DESKTOP_CHANNEL", NULL, 0) &&
-        GetEnvironmentVariableW(L"OPENCHAMBER_EMBEDDED_LAUNCHER", NULL, 0)) return embedded_pipes();
+static int channel_open(channel *to, int fd) {
     STARTUPINFOW startup = {.cb = sizeof startup};
     GetStartupInfoW(&startup);
     // _get_osfhandle invokes the CRT invalid parameter handler on missing fds.
     int count;
     if (!startup.lpReserved2 || startup.cbReserved2 < sizeof count) return 0;
     memcpy(&count, startup.lpReserved2, sizeof count);
-    if (count < 4 || (size_t)count > (startup.cbReserved2 - sizeof count) / (1 + sizeof(intptr_t)) ||
-        !(startup.lpReserved2[sizeof count + 3] & 1)) return 0;
-    HANDLE pipe = (HANDLE)_get_osfhandle(3);
+    if (count <= fd || (size_t)count > (startup.cbReserved2 - sizeof count) / (1 + sizeof(intptr_t)) ||
+        !(startup.lpReserved2[sizeof count + fd] & 1)) return 0;
+    HANDLE pipe = (HANDLE)_get_osfhandle(fd);
     DWORD flags, mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
     ULONG pid;
     if (pipe == INVALID_HANDLE_VALUE || GetFileType(pipe) != FILE_TYPE_PIPE ||
@@ -107,29 +96,35 @@ int32_t oclaunch_desktop_open(void) {
         (flags & (PIPE_SERVER_END | PIPE_TYPE_MESSAGE)) ||
         !GetNamedPipeServerProcessId(pipe, &pid) || !desktop_parent(pid) ||
         !SetNamedPipeHandleState(pipe, &mode, NULL, NULL)) return 0;
-    desktop_pipe = pipe;
+    *to = (channel){pipe, pipe};
     return 1;
 }
 
-int64_t oclaunch_desktop_recv(void *buf, uint64_t len) {
+static int calls_open(int window) {
+    if (!window && GetEnvironmentVariableW(L"OPENCHAMBER_EMBEDDED_LAUNCHER", NULL, 0)) return embedded_pipes();
+    return channel_open(&calls, window ? 4 : 3);
+}
+
+static int64_t channel_recv(channel *from, void *buf, uint64_t len) {
     DWORD n;
     if (len > MAXDWORD) return -1;
-    if (embedded_output != INVALID_HANDLE_VALUE) {
+    if (from->in != from->out) {
         DWORD ready;
-        if (!PeekNamedPipe(desktop_pipe, NULL, 0, NULL, &ready, NULL)) return -1;
+        if (!PeekNamedPipe(from->in, NULL, 0, NULL, &ready, NULL)) return -1;
         if (!ready) return 0;
         if (len > ready) len = ready;
     }
-    if (ReadFile(desktop_pipe, buf, (DWORD)len, &n, NULL)) return n ? (int64_t)n : -1;
+    if (ReadFile(from->in, buf, (DWORD)len, &n, NULL)) return n ? (int64_t)n : -1;
     return GetLastError() == ERROR_NO_DATA ? 0 : -1;
 }
 
-int64_t oclaunch_desktop_send(const void *buf, uint64_t len) {
+static int64_t channel_send(channel *to, const void *buf, uint64_t len) {
     DWORD n;
-    HANDLE out = embedded_output == INVALID_HANDLE_VALUE ? desktop_pipe : embedded_output;
-    if (len > MAXDWORD || !WriteFile(out, buf, (DWORD)len, &n, NULL)) return -1;
+    if (len > MAXDWORD || !WriteFile(to->out, buf, (DWORD)len, &n, NULL)) return -1;
     return n;
 }
+
+static void channel_wait(void) { Sleep(1); }
 #else
 #include <fcntl.h>
 #include <sys/socket.h>
@@ -139,8 +134,11 @@ int64_t oclaunch_desktop_send(const void *buf, uint64_t len) {
 
 // Only the desktop service owns the other end. Claim its socket before
 // spawning any children. The reactor uses nonblocking reads on this fd.
-int32_t oclaunch_desktop_open(void) {
-    const int fd = 3;
+typedef int channel;
+static channel desktop = -1, calls = -1;
+
+static int channel_open(channel *to, int fd) {
+    *to = fd;
 #ifdef __linux__
     struct ucred peer;
     socklen_t len = sizeof peer;
@@ -172,21 +170,135 @@ int32_t oclaunch_desktop_open(void) {
 #endif
 }
 
-static int64_t desktop_progress(ssize_t n) {
+static int calls_open(int window) { return channel_open(&calls, window ? 4 : 3); }
+
+static int64_t channel_progress(ssize_t n) {
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
     return n <= 0 ? -1 : n;
 }
-int64_t oclaunch_desktop_recv(void *buf, uint64_t len) {
-    return desktop_progress(recv(3, buf, len, 0));
+static int64_t channel_recv(channel *from, void *buf, uint64_t len) {
+    return channel_progress(recv(*from, buf, len, 0));
 }
-int64_t oclaunch_desktop_send(const void *buf, uint64_t len) {
+static int64_t channel_send(channel *to, const void *buf, uint64_t len) {
 #ifdef __APPLE__
-    return desktop_progress(send(3, buf, len, 0)); // SO_NOSIGPIPE above
+    return channel_progress(send(*to, buf, len, 0)); // SO_NOSIGPIPE above
 #else
-    return desktop_progress(send(3, buf, len, MSG_NOSIGNAL));
+    return channel_progress(send(*to, buf, len, MSG_NOSIGNAL));
 #endif
 }
+
+static void channel_wait(void) { usleep(1000); }
 #endif
+
+int32_t oclaunch_desktop_open(void) { return channel_open(&desktop, 3); }
+int64_t oclaunch_desktop_recv(void *buf, uint64_t len) { return channel_recv(&desktop, buf, len); }
+int64_t oclaunch_desktop_send(const void *buf, uint64_t len) { return channel_send(&desktop, buf, len); }
+
+// Calls from workers to the program that owns this server. Each line carries
+// the call's number, so a slow update check never holds up an SSH port, and
+// the answer to an abandoned call is dropped.
+enum { CALL_SLOTS = 32, CALL_ANSWER = 262144 };
+static struct { uint64_t id; char *text; uint64_t len; } call_slots[CALL_SLOTS];
+static atomic_flag call_lock = ATOMIC_FLAG_INIT;
+static int call_open;
+static uint64_t call_last;
+static char call_line[CALL_ANSWER + 32];
+static uint64_t call_used;
+
+static void call_enter(void) { while (atomic_flag_test_and_set(&call_lock)) channel_wait(); }
+static void call_leave(void) { atomic_flag_clear(&call_lock); }
+
+static int call_slot(uint64_t id) {
+    for (int i = 0; i < CALL_SLOTS; i++) if (call_slots[i].id == id) return i;
+    return -1;
+}
+
+static void call_free(int slot) {
+    free(call_slots[slot].text);
+    call_slots[slot].text = NULL;
+    call_slots[slot].id = 0;
+}
+
+static void call_deliver(const char *text, uint64_t len) {
+    uint64_t id = 0, at = 0;
+    while (at < len && at < 19 && text[at] >= '0' && text[at] <= '9') id = id * 10 + (uint64_t)(text[at++] - '0');
+    if (!id || at == len || text[at] != ' ') { call_open = 0; return; }
+    int slot = call_slot(id);
+    if (slot < 0 || call_slots[slot].text) return;
+    len -= ++at;
+    char *copy = malloc(len + 1);
+    if (!copy) return;
+    memcpy(copy, text + at, len);
+    call_slots[slot].text = copy;
+    call_slots[slot].len = len;
+}
+
+static void call_pump(void) {
+    while (call_open) {
+        int64_t n = channel_recv(&calls, call_line + call_used, sizeof call_line - call_used);
+        if (n < 0) call_open = 0;
+        if (n <= 0) return;
+        call_used += (uint64_t)n;
+        char *end;
+        while (call_open && (end = memchr(call_line, '\n', call_used))) {
+            uint64_t len = (uint64_t)(end - call_line);
+            call_deliver(call_line, len);
+            call_used -= len + 1;
+            memmove(call_line, end + 1, call_used);
+        }
+        if (call_used == sizeof call_line) call_open = 0;
+    }
+}
+
+int32_t oclaunch_calls_open(int32_t window) { return call_open = calls_open(window); }
+
+// The number of the call, 0 when all slots are taken, -1 when the owner is gone.
+int64_t oclaunch_call(const void *buf, uint64_t len) {
+    char line[4096];
+    if (len > sizeof line - 32) return -1;
+    call_enter();
+    int slot = call_slot(0);
+    int64_t id = !call_open ? -1 : slot < 0 ? 0 : (int64_t)++call_last;
+    if (id > 0) {
+        uint64_t size = (uint64_t)snprintf(line, 32, "%lld ", (long long)id), sent = 0;
+        memcpy(line + size, buf, len);
+        size += len;
+        line[size++] = '\n';
+        for (int tries = 0; sent < size && tries < 1000; ) {
+            int64_t n = channel_send(&calls, line + sent, size - sent);
+            if (n < 0) break;
+            sent += (uint64_t)n;
+            if (!n) { tries++; channel_wait(); }
+        }
+        // A half-written line would corrupt the next call.
+        if (sent < size) { call_open = 0; id = -1; }
+        else call_slots[slot].id = (uint64_t)id;
+    }
+    call_leave();
+    return id;
+}
+
+// The length of the answer, 0 while there is none, -1 when none will come.
+int64_t oclaunch_call_answer(uint64_t id, void *buf, uint64_t len) {
+    call_enter();
+    call_pump();
+    int slot = call_slot(id);
+    int64_t n = slot < 0 ? -1 : 0;
+    if (slot >= 0 && call_slots[slot].text) {
+        n = call_slots[slot].len && call_slots[slot].len <= len ? (int64_t)call_slots[slot].len : -1;
+        if (n > 0) memcpy(buf, call_slots[slot].text, (size_t)n);
+    } else if (!call_open) n = -1;
+    if (n && slot >= 0) call_free(slot);
+    call_leave();
+    return n;
+}
+
+void oclaunch_call_drop(uint64_t id) {
+    call_enter();
+    int slot = call_slot(id);
+    if (slot >= 0) call_free(slot);
+    call_leave();
+}
 
 #ifdef __APPLE__
 #define st_ctim st_ctimespec

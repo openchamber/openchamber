@@ -24,13 +24,26 @@ cd packages/server-blood
 bash process-check.sh "$binary" unread activity quiet admission
 ```
 
-For Vite and the API, set `OPENCHAMBER_LOCAL_UI_PASSWORD` to a private
-password of at least 32 bytes and run `bun run dev:blood`. For the API
-alone use `bun run start:blood`. Type `rs` to rebuild from disk and
-restart with the same temporary profile. Set `OPENCHAMBER_HMR_API_PORT`
-and `OPENCHAMBER_HMR_UI_PORT` separately for concurrent instances.
-`OPENCHAMBER_HMR_BLOOD` explicitly selects an unpacked release and skips
-checkout builds, including on restart.
+`bun run dev:blood` starts Vite and the API on every system. On Linux with the
+build kit it compiles this checkout, makes a temporary profile and prints a
+new password for it. Set `OPENCHAMBER_LOCAL_UI_PASSWORD` to at least 32
+bytes to choose the password. `rs` rebuilds from disk and restarts with the
+same profile.
+
+Blood does not compile on macOS, Windows or Linux without the kit. There
+`bun run dev:blood` runs a prebuilt server: the folder named in
+`OPENCHAMBER_HMR_BLOOD`, else the `@openchamber/web-<system>-<cpu>` package
+from npm in the version of the checkout or the newest one, else the server
+inside the installed OpenChamber app. Without any of them it stops and says
+what to install. Changes to the server sources show up only in a Linux
+build. This server keeps settings and chats in `~/.config/openchamber-dev`,
+because one profile belongs to one running server. Set
+`OPENCHAMBER_DATA_DIR` to choose another folder.
+
+For the API alone use `bun run start:blood`. Set `OPENCHAMBER_HMR_API_PORT`
+and `OPENCHAMBER_HMR_UI_PORT` separately for concurrent instances. On Linux
+`OPENCHAMBER_HMR_BLOOD` selects an unpacked release under `/tmp/opencode`
+and skips checkout builds, including on restart.
 
 ## Dependencies and cache
 
