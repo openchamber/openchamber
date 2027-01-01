@@ -291,8 +291,9 @@ priv fn identities_start(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     // Settings of an earlier version get what it did not know yet. A new profile is filled by its first save.
     if std.sys.Fs.exists("${config.profile.path}/settings.json") ?? false {
         let reader = ocsettings.Reader.new(config.profile.path)
+        let home = if config.options.home.is_empty() { config.profile.path.clone() } else { config.options.home.clone() }
         let _ = reader.migrate_templates(config.profile.dev, config.profile.inode,
-            ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }, machine_time(), occomposer.profile_key)
+            ocsettings.Options { home, cwd: config.root.clone(), chats_root: chats_root(config) }, machine_time(), occomposer.profile_key)
     }
     identities_follow(config, pages)
     for project in listed_projects(limit_settings(config).get("projects") ?? .Null) {

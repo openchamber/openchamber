@@ -31,7 +31,7 @@ const zipFixture = packageOfZip({ id: 'zipguest', name: 'Zip guest' }, { 'text.t
 // Files of the running process, Git's own checkout internals, the plugin secret key fixture and other infrastructure.
 const quiet = [
   /^data\/(logs|run|bin|plugins|backups|chats|worktrees|guest-services)\//, /^data\/guest-plugin-secret-bindings\.json$/,
-  /^data\/(runtime-bridge|projects|session-|sessions|message-|queue|notif|push|update|usage|models|skills-catalog-cache|dispatch|relay|jwt|ui-|remote|client|cloudflare|satellites)/,
+  /^data\/(runtime-bridge|project-identities|projects|session-|sessions|message-|queue|notif|push|update|usage|models|skills-catalog-cache|dispatch|relay|jwt|ui-|remote|client|cloudflare|satellites)/,
   /\.sqlite(-shm|-wal)?$|\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp\b/, /^home\/\.(cache|npm|local\/state)\//, /^tmp\//, /^home\/\.claude/,
   /(^|\/)\.git(\/|$)/, /^home\/plugin-key$/,
 ];
@@ -66,11 +66,13 @@ const restore = (root: string, want: Map<string, Entry>) => {
 };
 const near = (value: number, span = 86_400_000) => Math.abs(value - Date.now()) < span;
 const hashed = (text: string) => createHash('sha256').update(text).digest('hex');
-const calmText = (text: string, server: Server) => {
+const calmText = (text: string, server: Server, exact = false) => {
   // Large payloads (extension storage, a big API answer) are compared as they are, apart from the server address.
   const own = text.replaceAll(server.url, '<server>').replaceAll(new URL(server.url).port, '<port>');
   if (own.length > 100_000) return own;
-  return own
+  const said = own
+  // The same function, printed from another build of the SDK.
+  .replace(/(<script data-openchamber-guest-scrollbar>)[^]*?(<\/script>)/g, '$1<scrollbar>$2')
   .replaceAll(`http://127.0.0.1:${gitWorld.port}`, '<git-url>').replaceAll(String(gitWorld.port), '<git-port>')
   .replaceAll(/[^"\s]*\/opencode-server(?=["/])/g, '<bundled>')
   .replaceAll(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => (near(Date.parse(at)) ? '<now>' : at))
@@ -83,12 +85,13 @@ const calmText = (text: string, server: Server) => {
   .replaceAll(/"grant":"[A-Za-z0-9_-]{32}"/g, '"grant":"<grant>"')
   .replaceAll(/(\/api\/guest-files\/)[A-Za-z0-9_-]{32}/g, '$1<grant>')
   // The package revision counts file changes since the host started; folder watching sees fixture writes at its own moment.
-  .replaceAll(/"revision":\d+/g, '"revision":<revision>')
+  .replaceAll(/"revision":\d+/g, (at) => (exact ? at : '"revision":<revision>'))
   // PKCE verifier, challenge and OAuth state are random per sign-in.
   .replaceAll(/([?&](?:state|code_challenge)=)[A-Za-z0-9_-]+/g, '$1<random>')
   .replaceAll(/(code_verifier=)[^&\s"']+/g, '$1<random>')
   // A callback port is chosen free by the server.
   .replaceAll(/(callback_port\\*": ?)(?!45871)\d+/g, '$1<free port>');
+  return said;
 };
 
 type Seen = { status: number; headers: Record<string, string>; text: string; files: Record<string, string>; sent: string[]; world: Json[] };
@@ -148,6 +151,25 @@ const rawRequest = (server: Server, step: Step, vars: Record<string, string>, be
     ...auth(server, step.who), ...stepHeaders,
   };
   let buffer = Buffer.alloc(0);
+  let listening = false;
+  const wsText = (data: Buffer) => {
+    const rows: string[] = [];
+    for (let at = 0; at + 2 <= data.length;) {
+      const kind = (data[at] as number) & 15;
+      let size = (data[at + 1] as number) & 127;
+      at += 2;
+      if (size === 126) { size = data.readUInt16BE(at); at += 2; } else if (size === 127) { size = Number(data.readBigUInt64BE(at)); at += 8; }
+      const body = data.subarray(at, at + size);
+      at += size;
+      rows.push(kind === 1 ? body.toString('utf8') : kind === 2 ? `binary ${body.toString('hex')}` : kind === 8 ? `close ${body.length >= 2 ? body.readUInt16BE(0) : ''} ${body.subarray(2)}` : `kind ${kind}`);
+    }
+    return rows.join('\n');
+  };
+  const wsFrame = (text: string) => {
+    const body = Buffer.from(text);
+    const head = body.length < 126 ? Buffer.from([0x81, 0x80 | body.length]) : Buffer.from([0x81, 0xfe, body.length >> 8, body.length & 255]);
+    return Buffer.concat([head, Buffer.alloc(4), body]);
+  };
   const finish = async (status: number, responseHeaders: Record<string, string>, text: string) => {
     socket.destroy();
     // A surface viewer starts the service pump; give the folder its first step creates a moment to appear.
@@ -180,7 +202,14 @@ const rawRequest = (server: Server, step: Step, vars: Record<string, string>, be
       if (name in quietHeaders) continue;
       responseHeaders[name] = calmText(line.slice(colon + 1).trim(), server);
     }
-    void finish(status, responseHeaders, '');
+    if (status !== 101 || !step.listen) return void finish(status, responseHeaders, '');
+    if (listening) return;
+    listening = true;
+    void (async () => {
+      for (const message of step.say ?? []) { await Bun.sleep(150); socket.write(wsFrame(typeof message === 'string' ? message : JSON.stringify(message))); }
+      await Bun.sleep(step.listen ?? 0);
+      await finish(status, responseHeaders, wsText(buffer.subarray(split + 4)));
+    })();
   });
   socket.on('error', () => { clearTimeout(timer); void finish(0, {}, 'error'); });
   socket.on('close', () => { clearTimeout(timer); if (buffer.indexOf('\r\n\r\n') < 0) void finish(0, {}, 'closed'); });
@@ -189,7 +218,7 @@ const stubRequests = async (server: Server, target: string) => {
   const log = await (await fetch(server.stub)).json() as { method: string; path: string; body: string; headers: Record<string, string> }[];
   return log.filter((item) => !/^\/api\/(info|health|event|location|plugin|project|session|session\/active|experimental\/automation)(\?|$)/.test(item.path) || item.method !== 'GET')
     // Model and provider lists are warmed in the background after approval.
-    .filter((item) => item.method !== 'GET' || !/^\/api\/(model|provider|config|skill|agent)(\/|\?|$)/.test(item.path) || target.includes('/generate'))
+    .filter((item) => item.method !== 'GET' || !/^\/api\/(model|provider|config|skill|agent)(\/|\?|$)/.test(item.path))
     .map((item) => `${item.method} ${item.path}${item.body ? ` ${item.body}` : ''}`).sort();
 };
 const worldRequests = async (server: Server) => {
@@ -237,7 +266,7 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>) => {
   const after = look(server.dir);
   const seen: Seen = { status: answer.status, headers: {}, text: '', files: {}, sent: [], world: [] };
   for (const [name, value] of answer.headers) if (!(name in quietHeaders)) seen.headers[name] = name === 'etag' ? '<etag>' : calmText(value, server);
-  seen.text = rawText.startsWith('base64:') ? rawText : calmText(rawText, server);
+  seen.text = rawText.startsWith('base64:') ? rawText : calmText(rawText, server, step.exact);
   for (const [name, entry] of after) if (!same(before.get(name), entry)) seen.files[name] = calmText(describe(entry), server);
   for (const name of before.keys()) if (!after.has(name)) seen.files[name] = '<removed>';
   before.clear(); for (const [name, entry] of after) before.set(name, entry);
@@ -304,7 +333,7 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
       if (resolved.startsWith('-> ')) { rmSync(full, { force: true }); symlinkSync(resolved.slice(3), full); }
       else writeFileSync(full, resolved, mode === undefined ? {} : { mode });
     }
-    await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, ...scene.opencode }) });
+    await fetch(server.stub, { method: 'PUT', body: JSON.stringify({ 'GET /api/plugin': { body: { location: { directory: '/p/project' }, data: [{ id: 'openchamber' }] } }, 'POST /api/experimental/generate/text': { body: { location: { directory: '/p/project' }, data: { text: ' Said ' } } }, ...scene.opencode }) });
     await putWorld(server.world as string, { ...defaultWorldAnswers(zipFixture), ...scene.world });
     if (scene.wait) await Bun.sleep(scene.wait);
     await fetch(server.stub);
@@ -318,8 +347,14 @@ for (const scene of scenes.filter((item: Scene) => only.test(item.id))) {
     const request = `${step.who && step.who !== 'owner' ? `[${step.who}] ` : ''}${step.method} ${step.target}${step.headers ? ` ${JSON.stringify(step.headers)}` : ''}${step.raw !== undefined ? ` raw ${step.raw.slice(0, 120)}` : step.bytes !== undefined ? ` bytes ${step.bytes.length}` : step.body !== undefined ? ` ${JSON.stringify(step.body).slice(0, 300)}` : ''}`;
     asked += 1;
     try {
+      if (step.write || step.events) await Promise.all(pair.map(async (server) => {
+        for (const [name, value] of Object.entries(step.write ?? {})) writeFileSync(path.join(server.dir, name), typeof value === 'string' ? value : value.text);
+        if (step.events) await fetch(`${server.stub}/events`, { method: 'POST', body: JSON.stringify(step.events) });
+        await Bun.sleep(step.write ? 1500 : 50);
+      }));
       const results = await Promise.all(pair.map((server, n) => ask(server, step, before[n] as Map<string, Entry>)));
       const seen = results.map((result) => result.seen);
+      if (scene.ownOnly) for (const item of seen) item.sent = [];
       const saved = kept.get(scene.id)?.[i];
       if (replay && saved?.mark !== mark(step)) throw new Error('The scene changed since it was recorded');
       const [a, b] = (replay ? [saved?.seen, short(seen[0])] : seen) as [Seen, Seen];

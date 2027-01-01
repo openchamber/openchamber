@@ -198,7 +198,7 @@ bash integration/cli-native-package/build.sh "$work"
     BLOOD="$blood" bash integration/profile-handoff/build-managed.sh --prepare-only
     [[ -s include/oc_account.inc && -s include/owner_image.h ]]
   fi
-  [[ -s include/oc_shell.inc && -s include/oc_builtin.inc ]]
+  [[ -s include/oc_shell.inc && -s include/oc_builtin.inc && -s include/oc_page.inc ]]
   if (( $# )); then [[ -s include/oc_guests.inc ]]; fi
   bash "$server/isolated.sh" bun --no-install "$here/stage.mjs" --inputs "$work" "${OC_PRIVATE_WORKFLOW:-paired}" "$mode"
   oc_native_key=$(find "$work/include" "$work/lib" integration/darwin-channel/local.h -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)

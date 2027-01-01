@@ -122,7 +122,7 @@ priv fn stream_breaks(before: u8, chunk: [u8]) -> u8 {
 
 // Requests that stay open on their own: sockets given away and event streams.
 priv fn endless_route(id: u32) -> bool {
-    id == 9 || event_socket(id) || id == 442 || id == 832 || id == 407 || id == 410 || id == 1597 || id == 1760
+    id == 9 || event_socket(id) || id == 442 || id == 832 || id == EXT_SURFACE || id == 407 || id == 410 || id == 1597 || id == 1760
 }
 
 priv fn stream_follow(mut s: LiveStreams, action: http.PipeAction) {

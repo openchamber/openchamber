@@ -1,0 +1,410 @@
+namespace oclead
+
+// A private look at how a lead organizes the work, after every three hours its
+// team worked. Here is what the adviser reads and what becomes of the advice.
+
+pub fn review_tables(db: ocorchestrator.Db) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.run("CREATE TABLE IF NOT EXISTS lead_review_status(owner TEXT PRIMARY KEY, reason TEXT, pending TEXT)",[])?
+    db.run("CREATE TRIGGER IF NOT EXISTS lead_review_cleanup AFTER DELETE ON lead_strategy BEGIN DELETE FROM lead_review_status WHERE owner=OLD.owner; END",[])?
+}
+
+/// Advice an older server could not deliver. Once after a start.
+pub fn review_recover(db: ocorchestrator.Db) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    review_tables(db)?
+    db.run("INSERT OR IGNORE INTO lead_review_status(owner,reason,pending) SELECT owner,'delivery',advice FROM lead_strategy WHERE enabled=1 AND error IS NOT NULL AND advice IS NOT NULL",[])?
+}
+
+pub struct Course {
+    pub enabled: bool = false
+    pub elapsed: u64 = 0
+    pub left: u64 = REVIEW_MS
+    pub error: str = ""
+    pub reason: str = ""
+    pub advice: str = ""
+    /// Advice that waits for its delivery.
+    pub pending: str = ""
+    priv last: std.json.Value = .Null
+}
+
+pub fn review_state(db: ocorchestrator.Db, owner: str, unsaved: u64) -> Course needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    review_tables(db)?
+    let found = db.all("SELECT json_object('enabled',s.enabled,'elapsed',s.elapsed,'reviewed',s.reviewed,'last',s.lastReview,'error',s.error,'advice',s.advice,'reason',r.reason,'pending',r.pending) FROM lead_strategy s LEFT JOIN lead_review_status r ON r.owner=s.owner WHERE s.owner=?",[.Text(owner.clone())])?
+    if found.is_empty() { return Course {} }
+    let v = parsed(string_cell(found[0],0)?)
+    let enabled = count(v,"enabled") == 1
+    let elapsed = count(v,"elapsed") + if enabled { unsaved } else { 0 }
+    let until = count(v,"reviewed") + REVIEW_MS
+    Course { enabled,elapsed,left:if until > elapsed { until - elapsed } else { 0 },error:text(v,"error"),reason:text(v,"reason"),
+        advice:text(v,"advice"),pending:text(v,"pending"),last:field(v,"last") }
+}
+
+priv fn course_shown(p: Course, running: bool) -> std.json.Value {
+    let out = parsed("{\"enabled\":${p.enabled},\"activeMs\":${p.elapsed},\"nextReviewInMs\":${p.left},\"running\":$running,\"lastReviewAt\":${p.last.encode()},\"error\":${if p.error == "" { "null" } else { quoted(p.error) }}}")
+    if p.reason == "" { out } else { put(out,"reason",.Str(p.reason.clone())) }
+}
+
+pub fn review_toggle(db: ocorchestrator.Db, owner: str, enabled: bool, now: u64) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    review_tables(db)?
+    if !enabled { db.run("DELETE FROM lead_review_status WHERE owner=?",[.Text(owner.clone())])? }
+    db.run("""
+        INSERT INTO lead_strategy(owner,enabled,windowStart) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET
+        windowStart=COALESCE(windowStart,excluded.windowStart),enabled=excluded.enabled,error=CASE WHEN excluded.enabled=0 THEN NULL ELSE error END,
+        advice=CASE WHEN excluded.enabled=0 THEN NULL ELSE advice END
+        """,[.Text(owner.clone()),.Integer(if enabled { 1 } else { 0 }),if enabled { .Integer(now.to_i64()) } else { .Null }])?
+}
+
+/// Leads that want to be looked at: their time came or advice waits for delivery.
+pub fn review_due(db: ocorchestrator.Db) -> Vec<(str,bool)> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    review_tables(db)?
+    let out: Vec<(str,bool)> = []
+    for row in db.all("SELECT s.owner,r.pending IS NOT NULL FROM lead_strategy s LEFT JOIN lead_review_status r ON r.owner=s.owner WHERE s.enabled=1 AND (r.pending IS NOT NULL OR s.elapsed>=s.reviewed+?)",[.Integer(REVIEW_MS.to_i64())])? {
+        out.push((string_cell(row,0)?,cell_count(row,1) != 0))
+    }
+    out
+}
+
+// Both ends of a long text.
+priv fn ends_of(raw: str, limit: u64) -> str {
+    if units(raw) <= limit && units(quoted(raw)) <= limit + 2 { return raw.clone() }
+    let half = (limit - 5) / 2
+    while half > 0 {
+        let total = units(raw)
+        let part = "${cut(raw,half)}\n…\n${tail(raw,total - std.num.min(half,total))}"
+        if units(quoted(part)) <= limit + 2 { return part }
+        half = half * 8 / 10
+    }
+    "…"
+}
+
+priv fn tail(raw: str, skip: u64) -> str {
+    let n: u64 = 0
+    let at: u64 = 0
+    for c in raw.chars() {
+        if n >= skip { break }
+        n += if c > 65535 { 2 } else { 1 }
+        at += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    raw[at..raw.len()].clone()
+}
+
+priv fn evidence_name(id: str) -> str {
+    if id.starts_with("pool:pool_") { return "squad:squad_${id[10..id.len()]}" }
+    if id.starts_with("pool:") { return "squad:${id[5..id.len()]}" }
+    id.clone()
+}
+
+priv fn short_report(fact: std.json.Value, limit: u64) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id",.Str(evidence_name(text(fact,"id"))))
+    out.push("source",.Str(if text(fact,"source") == "pool" { "squad" } else { text(fact,"source") }))
+    for key in ["state","at","sessionId","machineId"] { if has(fact,key) { out.push(key,field(fact,key)) } }
+    let body = report_text(fact)
+    out.push("text",.Str(if units(body) > 750 { cut("${cut(body,749)}…",limit) } else { cut(body,limit) }))
+    let pool = text(fact,"poolId")
+    if pool != "" { out.push("squadId",.Str(shown_pool(pool))) }
+    out.finish()
+}
+
+priv fn json_row(db: ocorchestrator.Db, sql: str, args: Vec<ocorchestrator.Value>) -> std.json.Value needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let found = db.all(sql,args)?
+    if found.is_empty() { .Null } else { parsed(string_cell(found[0],0)?) }
+}
+
+// How the interval went in numbers, and the longest waits with their first reason.
+priv fn review_window(db: ocorchestrator.Db, owner: str, through: u64, end: u64, mut starts: Vec<std.json.Value>) -> std.json.Value
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let who: ocorchestrator.Value = .Text(owner.clone())
+    let begun = db.all("SELECT windowStart FROM lead_strategy WHERE owner=? AND windowStart IS NOT NULL",[who.clone()])?
+    let since: u64 = if begun.is_empty() { 0 } else { cell_count(begun[0],0) }
+    let (upto,from,until): (ocorchestrator.Value,ocorchestrator.Value,ocorchestrator.Value) = (.Integer(through.to_i64()),.Integer(since.to_i64()),.Integer(end.to_i64()))
+    let interval = "owner=? AND sequence<=? AND json_extract(body,'$$.at') BETWEEN ? AND ?"
+    let bounds: Vec<ocorchestrator.Value> = [who.clone(),upto.clone(),from.clone(),until.clone()]
+    let counts: Vec<std.json.Value> = []
+    for row in db.all("SELECT json_object('source',source,'state',state,'n',n) FROM (SELECT REPLACE(json_extract(body,'$$.source'),'pool','squad') AS source,json_extract(body,'$$.state') AS state,COUNT(*) AS n FROM lead_facts WHERE $interval GROUP BY source,state)",bounds.clone())? {
+        counts.push(parsed(string_cell(row,0)?))
+    }
+    let queue = json_row(db,"""
+        WITH changes AS (SELECT json_extract(body,'$$.queue.done') AS done,
+        json_extract(body,'$$.queue.blocked') AS blocked,json_extract(body,'$$.poolId') AS pool FROM lead_facts
+        WHERE $interval AND json_extract(body,'$$.source')='pool')
+        SELECT json_object('squads',COUNT(*),'observedCompletions',SUM(progress),'maxBlockedInOneSquad',MAX(blocked)) FROM
+        (SELECT pool,MAX(done)-MIN(done) AS progress,MAX(blocked) AS blocked FROM changes GROUP BY pool)
+        """,bounds)?
+    let sessions = json_row(db,"""
+        SELECT json_object('executingSessions',COUNT(DISTINCT CASE WHEN member NOT LIKE 'job:%' AND member NOT LIKE 'pool:%' THEN member END),
+        'backgroundOwners',COUNT(DISTINCT CASE WHEN member LIKE 'job:%' THEN member END),
+        'backgroundJobMsSummed',SUM(CASE WHEN member LIKE 'job:%' THEN MIN(ended,?)-MAX(started,?) ELSE 0 END))
+        FROM lead_intervals WHERE owner=? AND started<? AND ended>?
+        """,[until.clone(),from.clone(),who.clone(),until.clone(),from.clone()])?
+    let found = db.all("""
+        WITH reports AS (
+          SELECT body,json_extract(body,'$.at') AS at,json_extract(body,'$.state') AS state,
+            COALESCE(json_extract(body,'$.machineId')||':','')||json_extract(body,'$.sessionId') AS member,sequence
+          FROM lead_facts WHERE owner=? AND sequence<=? AND json_extract(body,'$.source')='session' AND json_extract(body,'$.at')<=?
+        ), groups AS (
+          SELECT *, SUM(state!='waiting') OVER(PARTITION BY member ORDER BY at,sequence) AS episode,
+            MIN(CASE WHEN state!='waiting' THEN at END) OVER(PARTITION BY member ORDER BY at,sequence ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS closed FROM reports
+        ), spans AS (
+          SELECT member,episode,closed,MIN(at) AS first,MAX(at) AS last,MIN(sequence) AS firstSeq,COUNT(*) AS repeats FROM groups WHERE state='waiting' GROUP BY member,episode
+        ), relevant AS MATERIALIZED (
+          SELECT * FROM spans WHERE closed IS NULL OR closed>=?
+        ), totals AS (SELECT COUNT(*) AS episodes,MAX(repeats) AS maxReportsInOneEpisode,
+          MAX(last-first) AS longestSpanBetweenWaitingReportsMs,MAX(closed-MAX(first,?)) AS longestClosedStatusMs,
+          MAX(CASE WHEN closed IS NULL THEN ?-first END) AS oldestUnresolvedStatusAgeMs
+          FROM relevant), longest AS (SELECT * FROM relevant ORDER BY COALESCE(closed,?)-first DESC LIMIT 6)
+        SELECT json_object('episodes',episodes,'maxReportsInOneEpisode',maxReportsInOneEpisode,'longestSpanBetweenWaitingReportsMs',longestSpanBetweenWaitingReportsMs,
+          'longestClosedStatusMs',longestClosedStatusMs,'oldestUnresolvedStatusAgeMs',oldestUnresolvedStatusAgeMs),
+          body,json_object('first',first,'last',last,'closed',closed,'repeats',repeats) FROM totals LEFT JOIN longest ON true
+          LEFT JOIN lead_facts ON sequence=firstSeq ORDER BY COALESCE(closed,?)-first DESC
+        """,[who,upto,until.clone(),from.clone(),from,until.clone(),until.clone(),until])?
+    let waits: std.json.Value = .Null
+    for row in found {
+        waits = parsed(string_cell(row,0)?)
+        if !(row.get_view(1) is .Some(.Text(_))) { continue }
+        let item = short_report(parsed(string_cell(row,1)?),320)
+        let span = parsed(string_cell(row,2)?)
+        for key in ["first","last","closed","repeats"] { item = put(item,key,field(span,key)) }
+        starts.push(item)
+    }
+    let out = std.json.object()
+    out.push("since",if begun.is_empty() { .Null } else { number(since) })
+    out.push("until",number(end))
+    out.push("counts",parsed(std.json.encode(counts)))
+    out.push("sessions",sessions)
+    out.push("queue",queue)
+    out.push("waits",waits)
+    out.push("interpretation",.Str("Wall timestamps are observations. Waiting status lasts until the next non-wait report; not proof of continuous inactivity. Unresolved age is not elapsed work. Missing history is unknown. Job milliseconds overlap. Queue progress is change between observed snapshots."))
+    out.finish()
+}
+
+pub struct Review {
+    pub prompt: str
+    /// What the calls of the adviser are checked against.
+    pub state: std.json.Value
+}
+
+priv fn review_prompt(interval: std.json.Value, activity: std.json.Value, earlier: std.json.Value, goal: str, board: std.json.Value, notes: std.json.Value,
+    partial: bool, open: u64, lists: Vec<Vec<std.json.Value>>) -> str {
+    let out = std.json.object()
+    out.push("interval",interval.clone())
+    out.push("waitingStarts",parsed(std.json.encode(lists[0])))
+    if !activity.is_null() { out.push("activity",activity.clone()) }
+    out.push("originalObjective",earlier.clone())
+    out.push("goal",if goal == "" { .Null } else { .Str(goal.clone()) })
+    out.push("decisions",parsed(std.json.encode(lists[1])))
+    out.push("board",board.clone())
+    out.push("teamRules",notes.clone())
+    out.push("openQuestions",parsed(std.json.encode(lists[2])))
+    out.push("publishedReplies",parsed(std.json.encode(lists[3])))
+    out.push("partialSources",.Bool(partial))
+    out.push("squads",parsed(std.json.encode(lists[4])))
+    out.push("evidence",parsed(std.json.encode(lists[5])))
+    out.push("omittedSquads",number(open - lists[4].len()))
+    out.finish().encode()
+}
+
+/// Everything the adviser reads at the start. `rules` are the team rules, Null
+/// when there are none and `.None` when the file could not be read.
+pub fn review_context(db: ocorchestrator.Db, s: Scope, brief: str, session: std.json.Value, roster: std.json.Value, runs: std.json.Value,
+    rules: Option<str>, activity: std.json.Value, io: Request -> Reply) -> Review needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let owner = s.session.clone()
+    let who: ocorchestrator.Value = .Text(owner.clone())
+    let seen = inputs(db,owner,s.now)?
+    let board = project(db,s,gather(db,s,roster,runs,false,"")?,false)?
+    let starts: Vec<std.json.Value> = []
+    let interval = review_window(db,owner,seen.through,s.now,mut starts)?
+    let first = db.all("SELECT brief FROM lead_objectives WHERE owner=?",[who.clone()])?
+    let original = if first.is_empty() { "" } else { direction(string_cell(first[0],0)?).trim() }
+    let goal = ends_of(brief,12000)
+    let decisions: Vec<std.json.Value> = []
+    for d in rows(field(parsed(page(db,owner,9007199254740991,true,"")?),"decisions")) {
+        if decisions.len() == 5 { break }
+        let row = std.json.object()
+        let limits: Vec<(str,u64)> = [("id",0),("at",0),("authority",0),("topic",200),("decision",600),("reason",400),("note",400)]
+        for (key,size) in limits {
+            let value = field(d,key)
+            if !has(d,key) { continue }
+            row.push(key,if size == 0 || value.is_null() { value } else { .Str(ends_of(text(d,key),size)) })
+        }
+        decisions.push(row.finish())
+    }
+    let pools: Vec<std.json.Value> = []
+    for row in db.all("SELECT id,body FROM pools WHERE owner=? OR active=1 ORDER BY rowid DESC",[who.clone()])? {
+        let .Some(.Text(raw)) = row.get_view(1) else { continue }
+        pools.push(std.json.Value.parse(raw) ?? continue)
+    }
+    let scoped: Vec<std.json.Value> = []
+    let open: u64 = 0
+    for pool in seen.pools {
+        if text(pool,"state") == "done" || text(pool,"state") == "stopped" { continue }
+        open += 1
+        if scoped.len() == 12 { continue }
+        let row = std.json.object()
+        row.push("id",.Str(evidence_name("pool:${text(pool,"poolId")}:${count(pool,"revision")}")))
+        row.push("goal",.Str(cut(text(pool,"goal"),400)))
+        for key in ["state","running","blocked","done","total"] { row.push(key,field(pool,key)) }
+        let wanted: std.json.Value = .Null
+        for full in pools {
+            if !seen.stale && text(full,"poolId") == text(pool,"poolId") && count(full,"revision") == count(pool,"revision") { wanted = ocsquad.demand(full,pools) }
+        }
+        row.push("demand",wanted)
+        scoped.push(row.finish())
+    }
+    let reports: Vec<std.json.Value> = []
+    for fact in seen.facts {
+        if reports.len() == 3 { break }
+        let row = std.json.object()
+        row.push("id",.Str(evidence_name(text(fact,"id"))))
+        row.push("source",.Str(if text(fact,"source") == "pool" { "squad" } else { text(fact,"source") }))
+        row.push("state",field(fact,"state"))
+        row.push("at",field(fact,"at"))
+        row.push("text",.Str(cut(text(fact,"text"),400)))
+        for key in ["sessionId","machineId"] { if has(fact,key) { row.push(key,field(fact,key)) } }
+        reports.push(row.finish())
+    }
+    let replies: Vec<std.json.Value> = []
+    let partial = seen.stale || !board.complete || !board.unread.is_empty() || rules.is_none()
+    let snap = Snapshot {}
+    capture(mut snap,session)
+    for id in snap.published {
+        if units(id) > 250 { partial = true; continue }
+        let found = publication(owner,id,io) ?? { partial = true; continue }
+        replies.push(put(put(put(.Null,"id",.Str(id.clone())),"at",field(found,"at")),"text",.Str(ends_of(text(found,"text"),600))))
+    }
+    let questions: Vec<std.json.Value> = []
+    let lead = lead_of(session)
+    let keys = strings(field(lead,"answered"))
+    for q in rows(field(field(lead,"digest"),"questions")) {
+        if answered(q,keys) || questions.len() == 12 { continue }
+        let row = std.json.object()
+        row.push("id",.Str("question:${count(q,"at")}:${questions.len()}"))
+        row.push("at",field(q,"at"))
+        row.push("title",.Str(ends_of(text(q,"title"),80)))
+        row.push("question",.Str(ends_of(text(q,"question"),160)))
+        questions.push(row.finish())
+    }
+    let board_id = "board:${board.at}"
+    let earlier: std.json.Value = if original != "" && original != brief.trim() { .Str(ends_of(original,4500)) } else { .Null }
+    let notes: std.json.Value = if rules is .Some(raw) && raw != "" { .Str(ends_of(raw,2400)) } else { .Null }
+    let picture = std.json.object()
+    picture.push("id",.Str(board_id.clone()))
+    picture.push("at",number(board.at))
+    picture.push("text",.Str(ends_of(board_text(board,[],"",""),6000)))
+    picture.push("spend",board.spend.clone())
+    let shown = picture.finish()
+    let excess = units(review_prompt(interval,activity,earlier,goal,shown,notes,partial,open,[starts.clone(),decisions.clone(),questions.clone(),replies.clone(),scoped.clone(),reports.clone()])).to_i64() - 48000
+    for i in 0..scoped.len() {
+        let n = scoped.len() - 1 - i
+        let need = field(scoped[n],"demand")
+        if excess <= 0 || need.is_null() { continue }
+        let list = rows(field(need,"candidates"))
+        trim_rows(mut list,mut excess)
+        scoped[n] = put(scoped[n],"demand",put(need,"candidates",parsed(std.json.encode(list))))
+    }
+    trim_rows(mut scoped,mut excess)
+    if excess > 0 && !earlier.is_null() {
+        earlier = .Null
+        excess = units(review_prompt(interval,activity,earlier,goal,shown,notes,partial,open,[starts.clone(),decisions.clone(),questions.clone(),replies.clone(),scoped.clone(),reports.clone()])).to_i64() - 48000
+    }
+    trim_rows(mut decisions,mut excess)
+    trim_rows(mut starts,mut excess)
+    trim_rows(mut reports,mut excess)
+    let known: Vec<str> = []
+    for list in [reports.clone(),scoped.clone(),starts.clone()] { for row in list { if !known.contains(text(row,"id")) { known.push(text(row,"id")) } } }
+    known.push(board_id.clone())
+    for list in [questions.clone(),replies.clone(),decisions.clone()] { for row in list { known.push(text(row,"id")) } }
+    let sources: Vec<std.json.Value> = [parsed("{\"id\":${quoted(board_id)},\"kind\":\"board\"}")]
+    for (list,kind,key) in [(questions.clone(),"question","question"),(replies.clone(),"reply","text"),(scoped.clone(),"squad","goal")] {
+        for row in list { sources.push(parsed("{\"id\":${quoted(text(row,"id"))},\"kind\":\"$kind\",\"text\":${quoted(text(row,key))}}")) }
+    }
+    let state = std.json.object()
+    state.push("owner",.Str(owner))
+    state.push("goal",.Str(goal.clone()))
+    state.push("decisions",parsed(std.json.encode(decisions)))
+    state.push("squads",parsed(std.json.encode(scoped)))
+    state.push("starts",parsed(std.json.encode(starts)))
+    state.push("reports",parsed(std.json.encode(reports)))
+    state.push("ids",parsed(std.json.encode(known)))
+    state.push("sources",parsed(std.json.encode(sources)))
+    state.push("through",number(seen.through))
+    state.push("since",if field(interval,"since").is_null() { number(0) } else { field(interval,"since") })
+    state.push("until",number(s.now))
+    Review { prompt:review_prompt(interval,activity,earlier,goal,shown,notes,partial,open,[starts.clone(),decisions.clone(),questions.clone(),replies.clone(),scoped.clone(),reports.clone()]),state:state.finish() }
+}
+
+priv fn trim_rows(mut list: Vec<std.json.Value>, mut excess: i64) {
+    while !list.is_empty() && excess > 0 {
+        let last = list[list.len()-1].clone()
+        excess -= units(last.encode()).to_i64()
+        list = list.slice(0,list.len()-1)
+    }
+}
+
+/// The lead has no goal yet, so there is nothing to compare the work with. Tells whether this is news.
+pub fn review_no_brief(db: ocorchestrator.Db, owner: str) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if review_state(db,owner,0)?.reason == "brief" { return false }
+    db.run("UPDATE lead_strategy SET error=NULL WHERE owner=?",[.Text(owner.clone())])?
+    db.run("INSERT OR REPLACE INTO lead_review_status(owner,reason) VALUES(?,'brief')",[.Text(owner.clone())])?
+    true
+}
+
+pub fn review_started(db: ocorchestrator.Db, owner: str, unsaved: u64) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let elapsed = review_state(db,owner,unsaved)?.elapsed
+    db.run("UPDATE lead_strategy SET reviewed=?,error=NULL WHERE owner=?",[.Integer((elapsed - elapsed % REVIEW_MS).to_i64()),.Text(owner.clone())])?
+    db.run("INSERT OR REPLACE INTO lead_review_status(owner) VALUES(?)",[.Text(owner.clone())])?
+}
+
+/// Saves what the adviser said. Returns the advice to deliver, "" for none or the same as before.
+pub fn review_finished(db: ocorchestrator.Db, owner: str, id: str, at: u64, model: str, variant: str, state: std.json.Value) -> str
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let report = field(state,"result")
+    let list = field(report,"recommendations")
+    let prior = review_state(db,owner,0)?.advice
+    let repeated = prior != "" && field(parsed(prior),"recommendations") == list
+    let advice = if list.len() == 0 { "" } else { "{\"reviewId\":${quoted(id)},\"recommendations\":${list.encode()}}" }
+    let cited: Vec<str> = []
+    for item in rows(list) { for one in strings(field(item,"evidenceIds")) { cited.push(one.clone()) } }
+    let sources: Vec<std.json.Value> = []
+    for one in rows(field(state,"sources")) { if cited.contains(text(one,"id")) { sources.push(one.clone()) } }
+    let evidence = "{\"ids\":${field(state,"ids").encode()},\"sources\":${std.json.encode(sources)}}"
+    db.run("INSERT INTO lead_reviews(owner,id,at,model,variant,evidence,body) VALUES(?,?,?,?,?,?,?)",
+        [.Text(owner.clone()),.Text(id.clone()),.Integer(at.to_i64()),.Text(model.clone()),if variant == "" { .Null } else { .Text(variant.clone()) },.Text(evidence),.Text(report.encode())])?
+    db.run("UPDATE lead_strategy SET lastReview=?,windowStart=?,error=NULL,advice=? WHERE owner=?",
+        [.Integer(at.to_i64()),.Integer(count(state,"until").to_i64()),if advice == "" || prior == "" { .Null } else { .Text(prior) },.Text(owner.clone())])?
+    if advice == "" || repeated { return "" }
+    db.run("UPDATE lead_review_status SET pending=? WHERE owner=?",[.Text(advice.clone()),.Text(owner.clone())])?
+    advice
+}
+
+/// The text a lead gets with its advice and the message it is sent as.
+pub fn review_letter(staged: str) -> Option<(str,str,str)> {
+    let v = parsed(staged)
+    let review = text(v,"reviewId")
+    if review == "" || !field(v,"recommendations").is_array() { return .None }
+    let advice = "{\"reviewId\":${quoted(review)},\"recommendations\":${field(v,"recommendations").encode()}}"
+    .Some((if text(v,"messageId") == "" { review.clone() } else { text(v,"messageId") },review,advice))
+}
+
+/// The name of the message was taken, so the advice gets another one.
+pub fn review_renamed(db: ocorchestrator.Db, owner: str, staged: str, id: str) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let next = put(parsed(staged),"messageId",.Str(id.clone())).encode()
+    db.run("UPDATE lead_review_status SET pending=? WHERE owner=? AND pending=?",[.Text(next.clone()),.Text(owner.clone()),.Text(staged.clone())])?
+    next
+}
+
+pub fn review_delivered(db: ocorchestrator.Db, owner: str, advice: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.run("UPDATE lead_strategy SET advice=?,error=NULL WHERE owner=?",[.Text(advice.clone()),.Text(owner.clone())])?
+    db.run("UPDATE lead_review_status SET pending=NULL,reason=NULL WHERE owner=?",[.Text(owner.clone())])?
+}
+
+pub fn review_failed(db: ocorchestrator.Db, owner: str, error: str, silent: bool) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let waiting = review_state(db,owner,0)?.pending != ""
+    let reason: ocorchestrator.Value = if waiting { .Text("delivery") } else if silent { .Text("no-response") } else { .Null }
+    db.run("UPDATE lead_strategy SET error=? WHERE owner=?",[.Text(error.clone()),.Text(owner.clone())])?
+    db.run("INSERT INTO lead_review_status(owner,reason) VALUES(?,?) ON CONFLICT(owner) DO UPDATE SET reason=excluded.reason",[.Text(owner.clone()),reason])?
+}
+
+/// Keeps the first brief of a lead, so later reviews see what it began with.
+pub fn remember_objective(db: ocorchestrator.Db, owner: str, brief: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.run("INSERT OR IGNORE INTO lead_objectives VALUES(?,?)",[.Text(owner.clone()),.Text(brief.clone())])?
+}

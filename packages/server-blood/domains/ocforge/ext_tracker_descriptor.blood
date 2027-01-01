@@ -1,0 +1,416 @@
+namespace ocforge
+
+// Descriptors of trackers that extensions bring, as extension-descriptor.ts and
+// extension-trackers.ts build them. There is no tracker registry in memory.
+
+pub struct EtkContext {
+    pub id: str,
+    pub guest: std.json.Value,
+    pub guest_id: str,
+    pub contribution: std.json.Value,
+    pub descriptor: std.json.Value,
+    pub label: str,
+    pub instances: std.json.Value,
+    pub fixed_origin: str,
+    pub token_auth: std.json.Value,
+    pub oauth_auth: std.json.Value,
+    pub service_login: std.json.Value,
+}
+
+pub struct EtkTemplate {
+    pub path: str,
+    pub has_query: bool,
+    pub query_name: str,
+    pub template: str,
+    pub kind: str,
+}
+
+const ETK_SEGMENT: str = "[^/]{1,256}"
+const ETK_QUERY: str = "([A-Za-z0-9_.-]{1,64})=\\{id\\}"
+
+pub fn etk_js_string(v: std.json.Value) -> str {
+    if is_text(v) { return text(v) }
+    if is_undef(v) { return "undefined" }
+    if v.is_null() { return "null" }
+    if v.as_bool() is .Some(x) { return if x { "true" } else { "false" } }
+    show(v)
+}
+
+pub fn etk_identifier_group(kind: str) -> str {
+    match kind {
+        "key-number" => "[A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16}",
+        "number" => "\\d{1,16}",
+        "short-code" => "[A-Za-z0-9][A-Za-z0-9_-]{0,63}",
+        _ => "",
+    }
+}
+
+pub fn etk_identifier_pattern(kind: str) -> str {
+    let group = etk_identifier_group(kind)
+    if group.is_empty() { return "^undefined$" }
+    "^$group$"
+}
+
+fn etk_letter(c: u8) -> bool { c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' }
+fn etk_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+fn etk_alnum(c: u8) -> bool { etk_letter(c) || etk_digit(c) }
+
+pub fn etk_identifier_ok(kind: str, value: str) -> bool {
+    let n = value.len()
+    if kind == "number" {
+        if n < 1 || n > 16 { return false }
+        for i in 0..n { if !etk_digit(value.byte(i)) { return false } }
+        return true
+    }
+    if kind == "short-code" {
+        if n < 1 || n > 64 { return false }
+        if !etk_alnum(value.byte(0)) { return false }
+        for i in 1..n { let c = value.byte(i); if !(etk_alnum(c) || c == '_' || c == '-') { return false } }
+        return true
+    }
+    if kind == "key-number" {
+        let dash: i64 = -1
+        for i in 0..n {
+            if value.byte(i) == '-' {
+                if dash >= 0 { return false }
+                dash = i.to_i64()
+            }
+        }
+        let at = dash
+        if at < 1 { return false }
+        let prefix = at.to_u64()
+        if prefix < 2 || prefix > 32 { return false }
+        if !etk_letter(value.byte(0)) { return false }
+        for i in 1..prefix { let c = value.byte(i); if !(etk_alnum(c) || c == '_') { return false } }
+        let tail = n - prefix - 1
+        if tail < 1 || tail > 16 { return false }
+        for i in prefix + 1..n { if !etk_digit(value.byte(i)) { return false } }
+        return true
+    }
+    false
+}
+
+fn etk_literal_ok(seg: str) -> bool {
+    if seg.is_empty() { return false }
+    for i in 0..seg.len() {
+        let c = seg.byte(i)
+        if !(etk_alnum(c) || c == '.' || c == '_' || c == '~' || c == '-') { return false }
+    }
+    true
+}
+
+fn etk_escape_literal(seg: str) -> str {
+    seg.replace(".", "\\.")
+}
+
+fn etk_query_name(part: str) -> Option<str> {
+    if !part.ends_with("={id}") { return .None }
+    let name = cut(part, 0, part.len() - 5)
+    if name.is_empty() || name.len() > 64 { return .None }
+    let first = name.byte(0)
+    if !(etk_alnum(first) || first == '_' || first == '.' || first == '-') { return .None }
+    for i in 1..name.len() {
+        let c = name.byte(i)
+        if !(etk_alnum(c) || c == '_' || c == '.' || c == '-') { return .None }
+    }
+    .Some(name)
+}
+
+pub fn etk_compile_template(template: str, kind: str) -> Result<EtkTemplate, str> {
+    if !template.starts_with("/") || units(template) > 256 { return .Err("link template must be a path") }
+    let group = etk_identifier_group(kind)
+    if group.is_empty() { return .Err("unknown identifier shape: $kind") }
+    let query_at = (try template.find("?")).ok()
+    let path_part = if query_at is .Some(i) { cut(template, 0, i) } else { template.clone() }
+    let query_part: Option<str> = if query_at is .Some(i) { .Some(tail(template, i + 1)) } else { .None }
+    let segments: Vec<str> = if path_part == "/" { [] } else { cut(path_part, 1, path_part.len()).split("/") }
+    let seg_count = segments.len()
+    let ids: u64 = 0
+    let multi: u64 = 0
+    let source = ""
+    for seg in segments {
+        if seg == "{id}" {
+            ids += 1
+            source.push("/($group)")
+        } else if seg == "{segment}" {
+            source.push("/$ETK_SEGMENT")
+        } else if seg == "{segments+}" {
+            multi += 1
+            source.push("/$ETK_SEGMENT(?:/$ETK_SEGMENT){0,19}")
+        } else if seg.is_empty() || seg == "." || seg == ".." || seg.contains("{") || seg.contains("}") || !etk_literal_ok(seg) {
+            return .Err("link template has an invalid segment: $seg")
+        } else {
+            source.push("/${etk_escape_literal(seg)}")
+        }
+    }
+    if multi > 1 { return .Err("link template uses {segments+} more than once") }
+    match query_part {
+        .None => {
+            if ids != 1 { return .Err("link template names {id} once") }
+            .Ok(EtkTemplate { path: "^${source}(?:/|$)", has_query: false, query_name: "", template: template.clone(), kind: kind.clone() })
+        },
+        .Some(part) => {
+            if ids != 0 { return .Err("a query template is \"?name={id}\" with no {id} in the path") }
+            let name = etk_query_name(part) ?? return .Err("a query template is \"?name={id}\" with no {id} in the path")
+            let path = if seg_count == 0 { "^/$" } else { "^${source}(?:/|$)" }
+            .Ok(EtkTemplate { path, has_query: true, query_name: name, template: template.clone(), kind: kind.clone() })
+        },
+    }
+}
+
+fn etk_host_of(origin: str) -> Result<str, str> {
+    let url = parse_url(origin) ?? return .Err("Invalid URL")
+    let host = lower(url.hostname)
+    if host.starts_with("www.") { return .Ok(tail(host, 4)) }
+    .Ok(host)
+}
+
+fn etk_instances_of(stored: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if stored.is_object() {
+        for row in arr(g(stored, "accounts")) {
+            let site = g(row, "instance")
+            if is_text(site) && !text(site).is_empty() && !out.contains(text(site)) { out.push(text(site)) }
+        }
+        let client = g(stored, "client")
+        if client.is_object() && is_text(g(client, "instance")) && !text(g(client, "instance")).is_empty() && !out.contains(text(g(client, "instance"))) {
+            out.push(text(g(client, "instance")))
+        }
+        let pinned = g(stored, "pinnedInstance")
+        if is_text(pinned) && !text(pinned).is_empty() && !out.contains(text(pinned)) { out.push(text(pinned)) }
+    }
+    out.sort()
+    out
+}
+
+fn etk_build_into(guest_id: str, contribution: std.json.Value, instances: Vec<str>) -> Result<std.json.Value, str> {
+    let bad = "Tracker contribution of $guest_id is invalid: "
+    let id = etk_provider_id(guest_id) ?? return .Err("${bad}the guest id cannot name a provider")
+    if int(g(contribution, "wire")) != .Some(1) { return .Err("${bad}unsupported wire version") }
+    let label = g(contribution, "label")
+    let capabilities = g(contribution, "capabilities")
+    let auth = g(contribution, "auth")
+    let identifier_value = g(contribution, "identifier")
+    if !is_text(identifier_value) || etk_identifier_group(text(identifier_value)).is_empty() {
+        return .Err("${bad}unknown identifier shape: ${etk_js_string(identifier_value)}")
+    }
+    let identifier_kind = text(identifier_value)
+    if !truthy(g(auth, "token")) && !truthy(g(auth, "oauth")) && !truthy(g(auth, "login")) { return .Err("${bad}the tracker declares no way to sign in") }
+    let urls = g(contribution, "urls")
+    let templates_raw = g(urls, "item")
+    if !templates_raw.is_array() || templates_raw.len() == 0 || templates_raw.len() > 8 { return .Err("${bad}link templates are invalid") }
+    if !g(contribution, "instances").is_object() { return .Err("${bad}Cannot read properties of ${if g(contribution, "instances").is_null() { "null" } else { "undefined" }} (reading 'kind')") }
+    let contribution_instances = g(contribution, "instances")
+    let origins: Vec<str> = []
+    if t(contribution_instances, "kind") == "fixed" {
+        let origin = g(contribution_instances, "origin")
+        origins.push(if is_text(origin) { text(origin) } else { "" })
+    } else {
+        // instances arrives already unique and sorted for user-typed servers
+        for value in instances { if !value.is_empty() { origins.push(value.clone()) } }
+    }
+    let sites_count = std.num.min(origins.len(), 64u64)
+    let sites: Vec<(str, str)> = []
+    for i in 0..sites_count {
+        let origin = origins[i].clone()
+        let host = match etk_host_of(origin.clone()) {
+            .Ok(value) => value,
+            .Err(_) => return .Err("${bad}Invalid URL"),
+        }
+        sites.push((origin, host))
+    }
+    let compiled: Vec<EtkTemplate> = []
+    for template_raw in arr(templates_raw) {
+        let template = if is_text(template_raw) { text(template_raw) } else { "" }
+        let compiled_one = match etk_compile_template(template, identifier_kind.clone()) {
+            .Ok(value) => value,
+            .Err(reason) => return .Err("${bad}${reason}"),
+        }
+        compiled.push(compiled_one)
+    }
+    let patterns: Vec<std.json.Value> = []
+    for site in sites {
+        for pat in compiled {
+            if pat.has_query {
+                patterns.push(obj([("host", s(site.1)), ("path", s(pat.path)), ("query", obj([("name", s(pat.query_name))])), ("origin", s(site.0))]))
+            } else {
+                patterns.push(obj([("host", s(site.1)), ("path", s(pat.path)), ("origin", s(site.0))]))
+            }
+            if patterns.len() >= 512 { break }
+        }
+        if patterns.len() >= 512 { break }
+    }
+    let auth_methods: Vec<std.json.Value> = []
+    if truthy(g(auth, "oauth")) { auth_methods.push(s("oauth")) }
+    if truthy(g(auth, "token")) { auth_methods.push(s("token")) }
+    if !capabilities.is_object() { return .Err("${bad}Cannot read properties of ${if capabilities.is_null() { "null" } else { "undefined" }} (reading 'multipleAccounts')") }
+    let filters = g(capabilities, "filters")
+    let caps = obj([
+        ("multipleAccounts", b(flag(capabilities, "multipleAccounts"))),
+        ("stateUpdate", b(flag(capabilities, "stateUpdate"))),
+        ("children", b(flag(capabilities, "children"))),
+        ("labels", b(flag(capabilities, "labels"))),
+        ("priority", b(flag(capabilities, "priority"))),
+        ("fields", b(flag(capabilities, "fields"))),
+        ("filters", obj([("people", b(flag(filters, "people"))), ("priority", b(flag(filters, "priority"))), ("saved", b(flag(filters, "saved")))])),
+        ("projectMapping", b(flag(capabilities, "projectMapping"))),
+        ("sessionComments", b(flag(capabilities, "sessionComments"))),
+        ("comments", b(flag(capabilities, "comments"))),
+        ("hostAccess", b(false)),
+    ])
+    let state_filters = g(contribution, "stateFilters")
+    if !state_filters.is_array() { return .Err("${bad}stateFilters is not iterable") }
+    let filters_out: Vec<std.json.Value> = [x.clone() for x in arr(state_filters)]
+    .Ok(obj([
+        ("id", s(id)),
+        ("name", label),
+        ("authMethods", list(auth_methods)),
+        ("capabilities", caps),
+        ("stateFilters", list(filters_out)),
+        ("urlPatterns", list(patterns)),
+        ("identifierPattern", s(etk_identifier_pattern(identifier_kind))),
+    ]))
+}
+
+
+pub fn etk_provider_id(guest_id: str) -> Option<str> {
+    if !etk_provider_id_part(guest_id) { return .None }
+    let id = "ext-$guest_id"
+    if !etk_provider_id_part(id) { return .None }
+    .Some(id)
+}
+
+fn etk_provider_id_part(value: str) -> bool {
+    if value.is_empty() || value.len() > 32 { return false }
+    let first = value.byte(0)
+    if first < 'a' || first > 'z' { return false }
+    for i in 1..value.len() {
+        let c = value.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+fn etk_requested_capabilities(guest: std.json.Value) -> Vec<str> {
+    let declared: Vec<str> = []
+    for cap in arr(g(guest, "capabilities")) { if is_text(cap) && !declared.contains(text(cap)) { declared.push(text(cap)) } }
+    if etk_needs_conversation(g(guest, "actions")) && !declared.contains("conversation") { declared.push("conversation".clone()) }
+    if truthy(g(guest, "service")) && !declared.contains("service") { declared.push("service".clone()) }
+    if tf_has(g(g(guest, "service"), "provides"), "opencode") && !declared.contains("opencode") { declared.push("opencode".clone()) }
+    if truthy(g(guest, "integration")) && !declared.contains("network") { declared.push("network".clone()) }
+    if etk_nonempty_list(g(guest, "filesystem")) && !declared.contains("filesystem") { declared.push("filesystem".clone()) }
+    if etk_nonempty_list(g(guest, "origins")) && !declared.contains("origins") { declared.push("origins".clone()) }
+    if etk_nonempty_list(g(guest, "urlSchemes")) && !declared.contains("urlSchemes") { declared.push("urlSchemes".clone()) }
+    if (truthy(g(g(guest, "sessionEvents"), "content")) || truthy(g(g(guest, "sessionControl"), "content"))) && !declared.contains("transcript") { declared.push("transcript".clone()) }
+    if truthy(g(guest, "sessionControl")) && !declared.contains("sessionControl") { declared.push("sessionControl".clone()) }
+    if truthy(g(g(guest, "sessionControl"), "answers")) && !declared.contains("sessionAnswers") { declared.push("sessionAnswers".clone()) }
+    if truthy(g(guest, "instructions")) && !declared.contains("instructions") { declared.push("instructions".clone()) }
+    if truthy(g(guest, "skills")) && !declared.contains("skills") { declared.push("skills".clone()) }
+    if truthy(g(guest, "opencodePlugin")) && !declared.contains("opencodePlugin") { declared.push("opencodePlugin".clone()) }
+    if truthy(g(guest, "links")) && !declared.contains("links") { declared.push("links".clone()) }
+    if etk_nonempty_list(g(guest, "inlineWidgets")) && !declared.contains("inlineWidgets") { declared.push("inlineWidgets".clone()) }
+    if etk_nonempty_list(g(guest, "waits")) && !declared.contains("wake") { declared.push("wake".clone()) }
+    if truthy(g(guest, "marks")) && !declared.contains("marks") { declared.push("marks".clone()) }
+    if truthy(g(guest, "providerAccounts")) && !declared.contains("providerAccounts") { declared.push("providerAccounts".clone()) }
+    let out: Vec<str> = []
+    for cap in ["prompt", "sessions", "files", "model", "shells", "knowledge", "workflows", "microphone", "notify", "conversation", "service", "network", "filesystem", "origins", "urlSchemes", "transcript", "sessionControl", "sessionAnswers", "instructions", "skills", "opencodePlugin", "opencode", "links", "inlineWidgets", "wake", "marks", "providerAccounts"] {
+        if declared.contains(cap) { out.push(cap.clone()) }
+    }
+    out
+}
+
+fn etk_nonempty_list(value: std.json.Value) -> bool {
+    if value.is_array() { return value.len() > 0 }
+    if is_text(value) { return !text(value).is_empty() }
+    false
+}
+
+fn etk_needs_conversation(actions: std.json.Value) -> bool {
+    for action in arr(actions) {
+        let payload = g(action, "payload")
+        if payload.is_array() {
+            for x in arr(payload) { if is_text(x) && text(x) == "messages" { return true } }
+        } else if is_text(payload) && text(payload).contains("messages") { return true }
+    }
+    false
+}
+fn tf_has(list_value: std.json.Value, wanted: str) -> bool {
+    if is_text(list_value) { return text(list_value).contains(wanted.clone()) }
+    for x in arr(list_value) { if is_text(x) && text(x) == wanted { return true } }
+    false
+}
+
+pub fn etk_is_tracker_guest(guest: std.json.Value) -> bool {
+    if !guest.is_object() { return false }
+    if g(guest, "enabled").as_bool() == .Some(false) { return false }
+    if !tf_has(g(g(guest, "service"), "provides"), "tracker") { return false }
+    if !truthy(g(guest, "tracker")) { return false }
+    let grants = g(guest, "capabilityGrants")
+    if !grants.is_array() { return false }
+    let granted: Vec<str> = if grants.is_array() { [x.as_str() ?? "" for x in arr(grants)] } else { [] }
+    let has_service = false
+    for x in granted { if x == "service" { has_service = true } }
+    if !has_service { return false }
+    for wanted in etk_requested_capabilities(guest) { if !granted.contains(wanted) { return false } }
+    let id = g(guest, "id")
+    if !is_text(id) { return false }
+    etk_provider_id(text(id)).is_some()
+}
+
+pub fn etk_build_descriptor(guest_id: str, contribution: std.json.Value, instances: Vec<str>) -> Result<std.json.Value, str> {
+    etk_build_into(guest_id, contribution, instances)
+}
+
+// The descriptor of one extension, None when it is not an eligible tracker.
+pub fn ext_tracker_descriptor(guest: std.json.Value, stored: std.json.Value) -> Option<std.json.Value> needs { Host } {
+    if !etk_is_tracker_guest(guest) { return .None }
+    let guest_id = t(guest, "id")
+    let contribution = g(guest, "tracker")
+    let instances = etk_instances_of(stored)
+    match etk_build_into(guest_id, contribution, instances) {
+        .Ok(value) => .Some(value),
+        .Err(reason) => {
+            Host.log("[trackers] $guest_id cannot serve a tracker: $reason")
+            .None
+        },
+    }
+}
+
+pub fn etk_instances_list(stored: std.json.Value) -> Vec<str> { etk_instances_of(stored) }
+
+// Descriptors of all eligible extensions, in the order the catalog lists them.
+pub fn ext_trackers() -> Vec<std.json.Value> needs { Host } {
+    let guests = match try Host.guests() {
+        .Ok(rows) => rows,
+        .Err(why) => {
+            Host.log("[trackers] the extension catalog could not be read: ${why.message}")
+            return []
+        },
+    }
+    let ids: Vec<str> = []
+    let chosen: Map<str, std.json.Value> = Map.new()
+    for guest in guests {
+        if !etk_is_tracker_guest(guest) { continue }
+        let id = etk_provider_id(t(guest, "id")) ?? continue
+        if !chosen.contains(id) { ids.push(id.clone()) }
+        chosen.insert(id.clone(), guest.clone())
+    }
+    let out: Vec<std.json.Value> = []
+    for id in ids {
+        let guest = (try chosen.get(id.clone())).ok() ?? continue
+        let stored: std.json.Value = .Null
+        match try ext_tracker_account_stored(id.clone()) {
+            .Ok(.Some(value)) => stored = value,
+            .Ok(.None) => {},
+            .Err(why) => Host.log("[trackers] $id: the account store could not be read: ${why.message}"),
+        }
+        let instances = if stored.is_object() { etk_instances_of(stored) } else { [] }
+        let contribution = g(guest, "tracker")
+        match etk_build_into(t(guest, "id"), contribution, instances) {
+            .Ok(value) => out.push(value),
+            .Err(reason) => Host.log("[trackers] ${t(guest, "id")} cannot serve a tracker: $reason"),
+        }
+    }
+    out
+}
+

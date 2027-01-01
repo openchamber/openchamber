@@ -1,0 +1,552 @@
+namespace server
+
+priv fn cl_trim(s: str) -> str { s.trim() }
+
+priv fn cl_field(doc: std.json.Value, key: str) -> std.json.Value { doc.get(key) ?? .Null }
+
+// Old chat/src/chat-directories/runtime.ts: remove only chat folders the
+// server saw deleted and no session list refers to.
+
+priv struct ChatCleanupEvent { kind: str, id: str, directory: str }
+
+priv struct ChatCleanup {
+    events: Vec<ChatCleanupEvent> = [],
+    connected: bool = false,
+    owner: u64 = 0,
+    wake: bool = false,
+    connect: bool = false,
+    revision: u64 = 0,
+}
+
+priv struct ChatCapture {
+    root: str,
+    target: str,
+    parent: str,
+    dev: u64,
+    inode: u64,
+    pdev: u64,
+    pino: u64,
+    aliases: Vec<str>,
+}
+
+priv struct ChatClaim { quarantine: str, path: str, target: str, capture: ChatCapture }
+
+priv struct ChatState {
+    owner: u64 = 0,
+    dirs: Map<str, str> = Map.new(),
+    pending: Vec<str> = [],
+    captured: Map<str, ChatCapture> = Map.new(),
+    failed: Vec<str> = [],
+    retry: bool = false,
+    connect_pending: bool = false,
+}
+
+priv fn cl_owner(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u64 {
+    if !config.managed || config.external_core || config.skip_opencode_start { return 0 }
+    pages.with_mutex { mut p =>
+        if p.opencode.shared || p.opencode.port == 0 { 0 } else { p.opencode.pid.to_u64() }
+    }
+}
+
+priv fn chat_cleanup_calls(p: Pages) -> bool { p.chat_cleanup.wake || !p.chat_cleanup.events.is_empty() || p.chat_cleanup.connect }
+
+priv fn chat_cleanup_connect(mut p: Pages, config: Access) {
+    if !config.managed || config.external_core || config.skip_opencode_start || p.opencode.shared || p.opencode.port == 0 { return }
+    let owner = p.opencode.pid.to_u64()
+    if owner == 0 { return }
+    p.chat_cleanup.connected = true
+    p.chat_cleanup.owner = owner
+    p.chat_cleanup.connect = true
+    p.chat_cleanup.wake = true
+    p.chat_cleanup.revision += 1
+}
+
+priv fn chat_cleanup_disconnect(mut p: Pages) {
+    p.chat_cleanup.connected = false
+    p.chat_cleanup.wake = true
+    p.chat_cleanup.revision += 1
+}
+
+priv fn chat_cleanup_observe(mut p: Pages, config: Access, payload: std.json.Value) {
+    if !p.chat_cleanup.connected || p.chat_cleanup.owner == 0 { return }
+    if !config.managed || config.external_core || config.skip_opencode_start { return }
+    // The old server saw translated OpenCode events: renamed/moved become
+    // session.updated, and raw session.updated is ignored.
+    let kind = field_text(payload, "type")
+    if kind != "session.created" && kind != "session.moved" && kind != "session.renamed" &&
+        kind != "session.forked" && kind != "session.deleted" { return }
+    let data = payload.get("data") ?? .Null
+    let id = cl_trim(field_text(data, "sessionID"))
+    if id.is_empty() { return }
+    let dir = ""
+    if kind == "session.deleted" {
+        p.chat_cleanup.events.push(ChatCleanupEvent { kind: "deleted", id: id, directory: "" })
+        p.chat_cleanup.wake = true
+        p.chat_cleanup.revision += 1
+        return
+    }
+    if kind == "session.forked" {
+        if cl_trim(field_text(data, "parentID")).is_empty() { return }
+        p.chat_cleanup.events.push(ChatCleanupEvent { kind: "forked", id: id, directory: "" })
+        p.chat_cleanup.wake = true
+        p.chat_cleanup.revision += 1
+        return
+    }
+    if kind == "session.moved" {
+        dir = cl_trim(field_text(cl_field(data, "location"), "directory"))
+    } else if kind == "session.renamed" {
+        dir = cl_trim(field_text(cl_field(payload, "location"), "directory"))
+    } else {
+        dir = cl_trim(field_text(cl_field(data, "location"), "directory"))
+        if dir.is_empty() { dir = cl_trim(field_text(cl_field(payload, "location"), "directory")) }
+    }
+    if dir.is_empty() { return }
+    if !dir.starts_with("/") && !(std.os.target() is .Windows) { return }
+    p.chat_cleanup.events.push(ChatCleanupEvent { kind: "seen", id: id, directory: dir })
+    p.chat_cleanup.wake = true
+    p.chat_cleanup.revision += 1
+}
+
+priv fn cl_parent(path: str) -> str {
+    let at = path.rfind("/") ?? 0
+    if at <= 0 { "/" } else { path[0..at].clone() }
+}
+
+priv fn cl_join(base: str, name: str) -> str {
+    if base == "/" { "/$name" } else { "$base/$name" }
+}
+
+priv fn cl_digits(text: str) -> bool {
+    if text.is_empty() { return false }
+    for c in text.chars() { if c < '0' || c > '9' { return false } }
+    true
+}
+
+priv fn cl_uuid_tail(text: str) -> bool {
+    let lower = std.text.ascii_lower_str(text)
+    if lower.len() != 36 { return false }
+    for i in 0..36 {
+        let b = lower.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != '-' { return false }
+        } else if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+priv fn cl_counted_tail(text: str) -> bool {
+    let lower = std.text.ascii_lower_str(text)
+    let dash = lower.find("-") ?? return false
+    if dash == 0 || dash + 1 >= lower.len() { return false }
+    if !cl_digits(lower[0..dash].clone()) { return false }
+    for i in dash + 1..lower.len() {
+        let b = lower.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')) { return false }
+    }
+    true
+}
+
+priv fn cl_relative_chat(root: str, path: str) -> str {
+    let rel = std.path.relative(std.path.normalize(root), std.path.normalize(path))
+    if rel.is_empty() { return "" }
+    let parts = rel.split("/")
+    if parts.len() < 2 { return "" }
+    let day = parts[0].clone()
+    if day.len() != 10 || day.byte(4) != '-' || day.byte(7) != '-' { return "" }
+    if !cl_digits(day[0..4].clone()) || !cl_digits(day[5..7].clone()) || !cl_digits(day[8..10].clone()) { return "" }
+    let leaf = parts[1].clone()
+    let lower = std.text.ascii_lower_str(leaf.clone())
+    if !lower.starts_with("session-") { return "" }
+    let tail = leaf[8..leaf.len()].clone()
+    if !cl_uuid_tail(tail.clone()) && !cl_counted_tail(tail) { return "" }
+    "$day/$leaf"
+}
+
+priv fn cl_canonical_directory(directory: str) -> str needs { std.sys.Fs } {
+    let ancestor = std.path.normalize(directory)
+    let missing: Vec<str> = []
+    loop {
+        let resolved = std.sys.Fs.resolve(ancestor) catch { _ => "" }
+        if !resolved.is_empty() {
+            let out = resolved.clone()
+            for i in 0..missing.len() {
+                let name = missing[missing.len() - 1 - i].clone()
+                out = cl_join(out, name)
+            }
+            return out
+        }
+        let parent = cl_parent(ancestor)
+        if parent == ancestor { return directory.clone() }
+        let at = ancestor.rfind("/") ?? 0
+        missing.push(ancestor[at + 1..ancestor.len()].clone())
+        ancestor = parent
+    }
+    directory.clone()
+}
+
+priv fn cl_capture(directory: str, roots: Vec<str>) -> Option<ChatCapture> needs { std.sys.Fs, std.os.Libc } {
+    let canonical_dir = cl_canonical_directory(directory)
+    for root in roots {
+        let canonical_root = std.sys.Fs.resolve(root) catch { _ => continue }
+        if canonical_root.is_empty() { continue }
+        let rel = cl_relative_chat(root, directory)
+        if rel.is_empty() { rel = cl_relative_chat(canonical_root, directory) }
+        if rel.is_empty() { rel = cl_relative_chat(canonical_root, canonical_dir) }
+        if rel.is_empty() { continue }
+        let target = cl_join(canonical_root, rel.clone())
+        let parent = cl_parent(target)
+        let target_st = std.sys.Fs.lstat(target) catch { _ => continue }
+        let parent_st = std.sys.Fs.lstat(parent) catch { _ => continue }
+        if !(target_st.kind is .Dir) || !(parent_st.kind is .Dir) { return .None }
+        let aliases: Vec<str> = [target.clone(), cl_join(root.clone(), rel), directory.clone()]
+        return .Some(ChatCapture { root: canonical_root, target, parent,
+            dev: target_st.dev, inode: target_st.inode, pdev: parent_st.dev, pino: parent_st.inode, aliases })
+    }
+    .None
+}
+
+priv fn cl_same(directory: str, parent: str, capture: ChatCapture) -> bool needs { std.sys.Fs } {
+    let target = std.sys.Fs.lstat(directory) catch { _ => return false }
+    let up = std.sys.Fs.lstat(parent) catch { _ => return false }
+    target.kind is .Dir && up.kind is .Dir && target.dev == capture.dev && target.inode == capture.inode &&
+        up.dev == capture.pdev && up.inode == capture.pino
+}
+
+priv fn cl_release(claim: ChatClaim) needs { std.sys.Fs, std.sys.Stdio } {
+    let made = true
+    std.sys.Fs.create_dir_mode(claim.target.clone(), 0o700) catch { _ => made = false }
+    if !made {
+        std.sys.Stdio.eprintln("[chat-directories] kept a chat folder at ${claim.path} because its path is in use")
+        return
+    }
+    let moved = true
+    std.sys.Fs.rename(claim.path.clone(), claim.target.clone()) catch { _ => moved = false }
+    if !moved {
+        std.sys.Fs.remove(claim.target.clone()) catch { _ => () }
+        let second = true
+        std.sys.Fs.rename(claim.path.clone(), claim.target.clone()) catch { _ => second = false }
+        if !second {
+            std.sys.Stdio.eprintln("[chat-directories] kept a chat folder at ${claim.path} because its path is in use")
+            return
+        }
+    }
+    std.sys.Fs.remove(claim.quarantine.clone()) catch { _ => () }
+}
+
+priv fn cl_remove(quarantine: str, mut failed: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } {
+    let removed = true
+    std.sys.Fs.remove_tree(quarantine) catch { _ => removed = false }
+    if removed { return }
+    let exists = true
+    let _ = std.sys.Fs.lstat(quarantine) catch { _ => { exists = false; std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } } }
+    if !exists { return }
+    if !failed.contains(quarantine.clone()) { failed.push(quarantine.clone()) }
+    std.sys.Stdio.eprintln("[chat-directories] could not finish removing $quarantine; retrying on the next check")
+}
+
+priv fn cl_claim(capture: ChatCapture, random: std.sync.Mutex<u64>) -> Option<ChatClaim> needs { std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } {
+    if !cl_same(capture.target, capture.parent, capture.clone()) { return .None }
+    let seeded = random.with { mut state =>
+        state += 1
+        let bytes = std.sys.Random.bytes(16) ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        (std.enc.hex_str(bytes), state)
+    }
+    let quarantine = "${capture.root}/.reclaiming-${seeded.0}"
+    let made = true
+    std.sys.Fs.create_dir_mode(quarantine.clone(), 0o700) catch { _ => made = false }
+    if !made { return .None }
+    let at = capture.target.rfind("/") ?? 0
+    let leaf = capture.target[at + 1..capture.target.len()].clone()
+    let claimed_path = cl_join(quarantine.clone(), leaf)
+    let renamed = true
+    std.sys.Fs.rename(capture.target.clone(), claimed_path.clone()) catch { _ => renamed = false }
+    if !renamed {
+        std.sys.Fs.remove(quarantine.clone()) catch { _ => () }
+        return .None
+    }
+    let matched = false
+    let st = std.sys.Fs.lstat(claimed_path.clone()) catch { _ => std.sys.Stat { kind: .File, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } }
+    if st.kind is .Dir && st.dev == capture.dev && st.inode == capture.inode { matched = true }
+    if matched {
+        return .Some(ChatClaim { quarantine, path: claimed_path, target: capture.target.clone(), capture: capture.clone() })
+    }
+    let claim = ChatClaim { quarantine, path: claimed_path, target: capture.target.clone(), capture: capture.clone() }
+    cl_release(claim)
+    .None
+}
+
+priv fn cl_resolve_refs(sessions: Map<str, str>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let seen = Set.new<str>()
+    for key in sessions.keys_view() {
+        let directory = sessions.lookup(key.clone()) ?? continue
+        if seen.insert(directory.clone()) {
+            out.push(directory.clone())
+            let canonical = cl_canonical_directory(directory)
+            if !canonical.is_empty() && seen.insert(canonical.clone()) { out.push(canonical) }
+        }
+    }
+    out
+}
+
+priv fn cl_inside(root: str, path: str) -> bool {
+    let rel = std.path.relative(root, path)
+    rel.is_empty() || (rel != ".." && !rel.starts_with("../") && !rel.starts_with("..\\"))
+}
+
+priv fn cl_referenced(capture: ChatCapture, refs: Vec<str>) -> bool {
+    for reference in refs {
+        for alias in capture.aliases {
+            if cl_inside(alias.clone(), reference.clone()) { return true }
+        }
+    }
+    false
+}
+
+priv fn cl_roots(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec<str> needs { std.sys.Fs } {
+    let roots: Vec<str> = []
+    let first = chats_root(config)
+    if !first.is_empty() && !roots.contains(first.clone()) { roots.push(std.path.normalize(first)) }
+    let second = "${config.profile.path}/chats"
+    if !config.profile.path.is_empty() && !roots.contains(second.clone()) { roots.push(std.path.normalize(second)) }
+    let home = config.options.home.clone()
+    if !home.is_empty() {
+        let legacy = std.path.normalize("$home/.config/openchamber/chats")
+        if !roots.contains(legacy.clone()) { roots.push(legacy) }
+    }
+    roots
+}
+
+priv fn cl_list_sessions(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<Map<str, str>> needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let here = opencode_here(config, pages)
+    here.root = ""
+    let sessions = Map.new<str, str>()
+    let seen_cursors = Set.new<str>()
+    let cursor = ""
+    let pages_read: u64 = 0
+    loop {
+        pages_read += 1
+        if pages_read > 1000 { return .None }
+        let path = if cursor.is_empty() { "/api/session?order=asc&limit=200" } else { "/api/session?cursor=${service_part(cursor)}&limit=200" }
+        let doc = service_call(here, path) catch { _ => return .None }
+        let list = doc.get("data") ?? return .None
+        if !list.is_array() { return .None }
+        for i in 0..list.len() {
+            let .Some(row) = list.at_view(i) else { return .None }
+            if !row.is_object() { return .None }
+            let id = field_text(row, "id")
+            let location = row.get("location") ?? .Null
+            let directory = field_text(location, "directory")
+            if id.is_empty() || directory.is_empty() || !directory.starts_with("/") && !(std.os.target() is .Windows) { return .None }
+            sessions.insert(id.clone(), std.path.normalize(directory))
+        }
+        let next = field_text(doc.get("cursor") ?? .Null, "next")
+        if next.is_empty() { break }
+        if list.len() == 0 || !seen_cursors.insert(next.clone()) { return .None }
+        cursor = next
+    }
+    .Some(sessions)
+}
+
+priv fn cl_read_fork(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<str> needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let here = opencode_here(config, pages)
+    here.root = ""
+    let .Some(reply) = execute(here, "/api/session/${service_part(id)}", .None) else { return .None }
+    if reply.status == 404 { return .None }
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    let row = doc.get("data") ?? .Null
+    if !row.is_object() || field_text(row, "id") != id { return .None }
+    let directory = field_text(row.get("location") ?? .Null, "directory")
+    if directory.is_empty() || !directory.starts_with("/") && !(std.os.target() is .Windows) { return .None }
+    .Some(std.path.normalize(directory))
+}
+
+priv fn cl_pending_add(mut state: ChatState, directory: str) {
+    if !state.pending.contains(directory.clone()) { state.pending.push(directory.clone()) }
+}
+
+priv fn cl_pending_drop(mut state: ChatState, directory: str) {
+    let _ = state.captured.remove(directory.clone())
+    let kept: Vec<str> = []
+    for item in state.pending {
+        if item != directory { kept.push(item.clone()) }
+    }
+    state.pending = kept
+}
+
+priv fn cl_current(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: u64, revision: u64) -> bool {
+    if cl_owner(config, pages) != owner { return false }
+    pages.with_mutex { mut p => p.chat_cleanup.connected && p.chat_cleanup.revision == revision }
+}
+
+priv fn cl_release_claims(mut claims: Vec<ChatClaim>) needs { std.sys.Fs, std.sys.Stdio } {
+    while claims.len() > 0 {
+        let claim = claims.pop() ?? break
+        cl_release(claim)
+    }
+}
+
+priv fn cl_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut state: ChatState, reason: str, random: std.sync.Mutex<u64>)
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.os.Libc, std.sys.Stdio } {
+    state.retry = false
+    let (queued, start_rev) = pages.with_mutex { mut p =>
+        (!p.chat_cleanup.events.is_empty(), p.chat_cleanup.revision)
+    }
+    if queued { state.retry = true; return }
+    let roots = cl_roots(config, pages)
+    // Retry quarantines left earlier.
+    let left: Vec<str> = []
+    for quarantine in state.failed {
+        cl_remove(quarantine.clone(), mut left)
+    }
+    let still: Vec<str> = []
+    for item in left { if !still.contains(item.clone()) { still.push(item.clone()) } }
+    state.failed = still
+
+    // Capture any directory that was queued without a capture yet.
+    let to_capture: Vec<str> = []
+    for directory in state.pending {
+        if !state.captured.contains(directory.clone()) { to_capture.push(directory.clone()) }
+    }
+    for directory in to_capture {
+        let found = cl_capture(directory.clone(), roots.clone())
+        match found {
+            .Some(capture) => state.captured.insert(directory.clone(), capture),
+            .None => cl_pending_drop(mut state, directory.clone()),
+        }
+    }
+    if state.pending.is_empty() && reason != "connect" { return }
+    let owner = cl_owner(config, pages)
+    if owner == 0 || owner != state.owner { return }
+    if !cl_current(config, pages, owner, start_rev) { state.retry = true; return }
+    let .Some(sessions) = cl_list_sessions(config, pages) else {
+        state.connect_pending = false
+        std.sys.Stdio.eprintln("[chat-directories] could not verify chat folder references")
+        return
+    }
+    if !cl_current(config, pages, owner, start_rev) { state.retry = true; return }
+    state.connect_pending = false
+    state.dirs = sessions.clone()
+    if state.pending.is_empty() { return }
+    let refs = cl_resolve_refs(sessions)
+    let claims: Vec<ChatClaim> = []
+    let pending_snapshot: Vec<str> = state.pending.clone()
+    for directory in pending_snapshot {
+        let .Some(capture) = state.captured.lookup(directory.clone()) else { continue }
+        if cl_referenced(capture.clone(), refs.clone()) {
+            cl_pending_drop(mut state, directory)
+            continue
+        }
+        if !cl_current(config, pages, owner, start_rev) { state.retry = true; break }
+        let claimed = cl_claim(capture.clone(), random)
+        if claimed is .Some(one) { claims.push(one) }
+    }
+    if !cl_current(config, pages, owner, start_rev) {
+        cl_release_claims(mut claims)
+        state.retry = true
+        return
+    }
+    if claims.is_empty() { return }
+    let .Some(fresh_sessions) = cl_list_sessions(config, pages) else {
+        cl_release_claims(mut claims)
+        std.sys.Stdio.eprintln("[chat-directories] could not verify chat folder references")
+        return
+    }
+    if !cl_current(config, pages, owner, start_rev) {
+        cl_release_claims(mut claims)
+        state.retry = true
+        return
+    }
+    let fresh = cl_resolve_refs(fresh_sessions)
+    while claims.len() > 0 {
+        let claim = claims.pop() ?? break
+        if !cl_current(config, pages, owner, start_rev) {
+            cl_release(claim)
+            cl_release_claims(mut claims)
+            state.retry = true
+            return
+        }
+        // The pending key is the directory path the event named, which may be
+        // another spelling of the captured target.
+        let stale: Vec<str> = []
+        for dir in state.pending {
+            let .Some(capture) = state.captured.lookup(dir.clone()) else { continue }
+            if capture.target == claim.capture.target { stale.push(dir.clone()) }
+        }
+        for dir in stale { cl_pending_drop(mut state, dir) }
+        if cl_referenced(claim.capture.clone(), fresh.clone()) {
+            cl_release(claim)
+        } else {
+            cl_remove(claim.quarantine.clone(), mut state.failed)
+        }
+    }
+}
+
+priv fn chat_cleanup_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc, std.sys.Stdio } {
+    let state = ChatState {}
+    let random: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    defer { let _ = random.into_inner() }
+    loop {
+        if queue.with_mutex({ mut q => q.stopped }) { break }
+        let events: Vec<ChatCleanupEvent> = []
+        let connect = false
+        let connected = false
+        let owner = 0
+        pages.with_mutex { mut p =>
+            connect = p.chat_cleanup.connect
+            p.chat_cleanup.connect = false
+            p.chat_cleanup.wake = false
+            connected = p.chat_cleanup.connected
+            owner = p.chat_cleanup.owner
+            events = std.mem.take(mut p.chat_cleanup.events)
+        }
+        if connect && connected && owner != 0 && owner != state.owner {
+            state.owner = owner
+            state.dirs = Map.new()
+            state.pending = []
+            state.captured = Map.new()
+            state.retry = false
+        }
+        // Process events against the directory map that was current when they
+        // arrived, before a connect refresh can replace it.
+        let deleted = false
+        for event in events {
+            if event.kind == "seen" {
+                state.dirs.insert(event.id.clone(), std.path.normalize(event.directory))
+            } else if event.kind == "deleted" {
+                let directory = state.dirs.lookup(event.id.clone()) ?? ""
+                let _ = state.dirs.remove(event.id.clone())
+                if !directory.is_empty() {
+                    cl_pending_add(mut state, directory)
+                    deleted = true
+                }
+            } else if event.kind == "forked" {
+                if !state.dirs.contains(event.id.clone()) {
+                    let directory = cl_read_fork(config, pages, event.id.clone())
+                    if directory is .Some(found) { state.dirs.insert(event.id.clone(), found) }
+                }
+            }
+        }
+        let refreshed = false
+        if connect {
+            if connected && owner != 0 {
+                state.owner = owner
+                state.connect_pending = true
+                cl_refresh(config, pages, mut state, "connect", random)
+                refreshed = true
+            } else {
+                state.owner = 0
+                state.connect_pending = false
+            }
+        }
+        if !refreshed && (deleted || state.retry) && state.owner != 0 && connected {
+            let why = if state.connect_pending { "connect" } else { "delete" }
+            cl_refresh(config, pages, mut state, why, random)
+        }
+        let quiet = !pages.with_mutex({ mut p => chat_cleanup_calls(p) })
+        bells_rest(bells, .Chat, quiet, 50000000)
+    }
+}

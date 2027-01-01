@@ -1,0 +1,511 @@
+namespace ocforge
+
+// Shapes the tracker service and its stored files accept, as the zod schemas do:
+// strict where zod is strict, lengths, trims and stripped unknown keys of plain objects.
+
+pub struct EtkEnvelope {
+    pub ok: bool,
+    pub data: std.json.Value,
+    pub message: str,
+    pub status: i64,
+    pub code: str,
+    pub health: std.json.Value,
+}
+
+pub fn etk_only(v: std.json.Value, required: Vec<str>, optional: Vec<str>) -> bool {
+    if !v.is_object() { return false }
+    for key in required { if !has(v, key) { return false } }
+    for key in names(v) { if !required.contains(key) && !optional.contains(key) { return false } }
+    true
+}
+
+pub fn etk_len_ok(x: str, min: u64, max: u64) -> bool {
+    let n = units(x)
+    n >= min && n <= max
+}
+
+pub fn etk_text(v: std.json.Value, key: str, min: u64, max: u64, trimmed: bool) -> Option<str> {
+    let raw = g(v, key)
+    if !is_text(raw) { return .None }
+    let x = if trimmed { trim(text(raw)) } else { text(raw) }
+    if !etk_len_ok(x, min, max) { return .None }
+    .Some(x)
+}
+
+pub fn etk_opt_value(v: std.json.Value, key: str, min: u64, max: u64, nullable: bool, trimmed: bool) -> Option<std.json.Value> {
+    if !has(v, key) { return .Some(undef()) }
+    let raw = g(v, key)
+    if raw.is_null() { return if nullable { .Some(.Null) } else { .None } }
+    if !is_text(raw) { return .None }
+    let x = if trimmed { trim(text(raw)) } else { text(raw) }
+    if !etk_len_ok(x, min, max) { return .None }
+    .Some(s(x))
+}
+
+fn etk_str(v: std.json.Value, key: str, min: u64, max: u64, trimmed: bool) -> Option<str> {
+    etk_text(v, key, min, max, trimmed)
+}
+
+fn etk_http_url(v: std.json.Value) -> Option<str> {
+    if !is_text(v) { return .None }
+    let x = text(v)
+    if !etk_len_ok(x, 1, 2048) { return .None }
+    let low = lower(cut(x, 0, std.num.min(x.len(), 8u64)))
+    if !low.starts_with("http://") && !low.starts_with("https://") { return .None }
+    if parse_url(x.clone()).is_none() { return .None }
+    .Some(x)
+}
+
+fn etk_trimmed_field(v: std.json.Value, key: str, max: u64) -> Option<std.json.Value> {
+    let x = etk_text(v, key, 1, max, true) ?? return .None
+    .Some(s(x))
+}
+
+fn etk_enum(v: std.json.Value, allowed: Vec<str>) -> Option<str> {
+    if !is_text(v) { return .None }
+    let x = text(v)
+    if allowed.contains(x) { .Some(x) } else { .None }
+}
+
+pub fn etk_bool(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let raw = g(v, key)
+    if !has(v, key) { return .None }
+    if raw.as_bool() is .Some(x) { .Some(b(x)) } else { .None }
+}
+
+
+pub fn etk_req_nullable_text(v: std.json.Value, key: str, min: u64, max: u64, trimmed: bool) -> Option<std.json.Value> {
+    if !has(v, key) { return .None }
+    let raw = g(v, key)
+    if raw.is_null() { return .Some(std.json.Value.Null) }
+    if !is_text(raw) { return .None }
+    let x = if trimmed { trim(text(raw)) } else { text(raw) }
+    if !etk_len_ok(x, min, max) { return .None }
+    .Some(s(x))
+}
+
+pub fn etk_int_field(v: std.json.Value, key: str, min: i64, max: i64) -> Option<std.json.Value> {
+    let raw = g(v, key)
+    if !has(v, key) { return .None }
+    let x = int(raw) ?? return .None
+    if x < min || x > max { return .None }
+    .Some(raw)
+}
+
+pub fn etk_envelope(value: std.json.Value) -> Option<EtkEnvelope> {
+    if !value.is_object() { return .None }
+    let ok_raw = g(value, "ok")
+    let ok = match ok_raw.as_bool() { .Some(x) => x, .None => return .None }
+    if ok {
+        if !etk_only(value, ["ok", "data"], ["health"]) { return .None }
+        let health: std.json.Value = if has(value, "health") { etk_health_report(g(value, "health")) ?? return .None } else { .Null }
+        return .Some(EtkEnvelope { ok: true, data: g(value, "data"), message: "", status: 0, code: "", health })
+    }
+    if !etk_only(value, ["ok", "error"], []) { return .None }
+    let error = g(value, "error")
+    if !error.is_object() { return .None }
+    if !etk_only(error, ["message"], ["status", "code"]) { return .None }
+    let message = etk_text(error, "message", 1, 2000, false) ?? return .None
+    let status: i64 = 0
+    if has(error, "status") {
+        let raw = g(error, "status")
+        let x = int(raw) ?? return .None
+        if x < 400 || x > 599 { return .None }
+        status = x
+    }
+    let code = ""
+    if has(error, "code") {
+        let raw = g(error, "code")
+        if !is_text(raw) { return .None }
+        let x = text(raw)
+        if x.len() < 1 || x.len() > 64 { return .None }
+        for i in 0..x.len() { let c = x.byte(i); if !(c >= 'A' && c <= 'Z' || c == '_') { return .None } }
+        code = x
+    }
+    .Some(EtkEnvelope { ok: false, data: .Null, message, status, code, health: .Null })
+}
+
+pub fn etk_health_report(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let state = etk_enum(g(value, "state"), ["ok", "needs-attention"]) ?? return .None
+    if state == "ok" {
+        if !etk_only(value, ["state"], []) { return .None }
+        return .Some(obj([("state", s("ok"))]))
+    }
+    if !etk_only(value, ["state", "reason"], []) { return .None }
+    let reason = etk_text(value, "reason", 1, 256, true) ?? return .None
+    .Some(obj([("state", s("needs-attention")), ("reason", s(reason))]))
+}
+
+fn etk_person(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["name", "avatarUrl"], []) { return .None }
+    let name = etk_req_nullable_text(value, "name", 0, 256, false) ?? return .None
+    let avatar = etk_req_nullable_text(value, "avatarUrl", 0, 2048, false) ?? return .None
+    .Some(obj([("name", name), ("avatarUrl", avatar)]))
+}
+
+fn etk_category(v: std.json.Value) -> Option<std.json.Value> {
+    let x = etk_enum(v, ["triage", "backlog", "todo", "in-progress", "done", "canceled"]) ?? return .None
+    .Some(s(x))
+}
+
+fn etk_priority(v: std.json.Value) -> Option<std.json.Value> {
+    let x = etk_enum(v, ["none", "urgent", "high", "medium", "low"]) ?? return .None
+    .Some(s(x))
+}
+
+fn etk_state(value: std.json.Value) -> Option<std.json.Value> {
+    if value.is_null() { return .Some(.Null) }
+    if !value.is_object() { return .None }
+    if !has(value, "id") || !has(value, "name") || !has(value, "category") { return .None }
+    let id_raw = g(value, "id")
+    let id: std.json.Value = if id_raw.is_null() { .Null } else {
+        if !is_text(id_raw) { return .None }
+        if !etk_len_ok(text(id_raw), 1, 1024) { return .None }
+        id_raw.clone()
+    }
+    let name = etk_text(value, "name", 0, 256, false) ?? return .None
+    let cat_raw = g(value, "category")
+    let category: std.json.Value = if cat_raw.is_null() { .Null } else { etk_category(cat_raw) ?? return .None }
+    .Some(obj([("id", id), ("name", s(name)), ("category", category)]))
+}
+
+fn etk_label(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["id", "name", "color"], []) { return .None }
+    let id = etk_text(value, "id", 1, 1024, false) ?? return .None
+    let name = etk_text(value, "name", 1, 256, false) ?? return .None
+    let color = etk_req_nullable_text(value, "color", 0, 32, false) ?? return .None
+    .Some(obj([("id", s(id)), ("name", s(name)), ("color", color)]))
+}
+
+fn etk_field(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["id", "label", "value"], []) { return .None }
+    let id = etk_trimmed_field(value, "id", 1024) ?? return .None
+    let label = etk_trimmed_field(value, "label", 128) ?? return .None
+    let val = etk_trimmed_field(value, "value", 1024) ?? return .None
+    .Some(obj([("id", id), ("label", label), ("value", val)]))
+}
+
+fn etk_progress(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["total", "done", "more"], []) { return .None }
+    let total = etk_int_field(value, "total", 0, 9007199254740991) ?? return .None
+    let done = etk_int_field(value, "done", 0, 9007199254740991) ?? return .None
+    let more = etk_bool(value, "more") ?? return .None
+    .Some(obj([("total", total), ("done", done), ("more", more)]))
+}
+
+fn etk_container_ref(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["id", "key", "name"], []) { return .None }
+    let id = etk_text(value, "id", 1, 1024, false) ?? return .None
+    let key = etk_req_nullable_text(value, "key", 0, 64, false) ?? return .None
+    let name = etk_text(value, "name", 1, 256, false) ?? return .None
+    .Some(obj([("id", s(id)), ("key", key), ("name", s(name))]))
+}
+
+fn etk_container(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["id", "key", "name"], ["kind", "parent"]) { return .None }
+    let id = etk_text(value, "id", 1, 1024, false) ?? return .None
+    let key = etk_req_nullable_text(value, "key", 0, 64, false) ?? return .None
+    let name = etk_text(value, "name", 1, 256, false) ?? return .None
+    let kind: std.json.Value = if has(value, "kind") {
+        let x = etk_enum(g(value, "kind"), ["project", "board", "sprint"]) ?? return .None
+        s(x)
+    } else { undef() }
+    let parent: std.json.Value = if has(value, "parent") {
+        let raw = g(value, "parent")
+        if raw.is_null() { .Null } else { etk_container_ref(raw) ?? return .None }
+    } else { undef() }
+    .Some(obj([("id", s(id)), ("key", key), ("name", s(name)), ("kind", kind), ("parent", parent)]))
+}
+
+fn etk_comment(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["id", "body", "createdAt", "author"], []) { return .None }
+    let id = etk_text(value, "id", 1, 1024, false) ?? return .None
+    let body = etk_text(value, "body", 0, 65536, false) ?? return .None
+    let created = etk_req_nullable_text(value, "createdAt", 0, 64, false) ?? return .None
+    let author_raw = g(value, "author")
+    let author: std.json.Value = if author_raw.is_null() { .Null } else { etk_person(author_raw) ?? return .None }
+    .Some(obj([("id", s(id)), ("body", s(body)), ("createdAt", created), ("author", author)]))
+}
+
+fn etk_field_list(raw: std.json.Value) -> Option<std.json.Value> {
+    if !raw.is_array() { return .None }
+    if raw.len() > 20 { return .None }
+    let seen: Set<str> = Set.new()
+    let out: Vec<std.json.Value> = []
+    for row in arr(raw) {
+        let one = etk_field(row) ?? return .None
+        let id = t(one, "id")
+        if !seen.insert(id) { return .None }
+        out.push(one)
+    }
+    .Some(list(out))
+}
+
+fn etk_item_base(value: std.json.Value, strict_keys: Vec<str>, optional: Vec<str>) -> Option<std.json.Value> {
+    if !etk_only(value, strict_keys, optional) { return .None }
+    let id = etk_text(value, "id", 1, 1024, false) ?? return .None
+    let identifier = etk_text(value, "identifier", 1, 128, false) ?? return .None
+    let title = etk_text(value, "title", 0, 4096, false) ?? return .None
+    let url = etk_http_url(g(value, "url")) ?? return .None
+    let state_raw = g(value, "state")
+    let state: std.json.Value = if state_raw.is_null() { .Null } else { etk_state(state_raw) ?? return .None }
+    let priority: std.json.Value = if has(value, "priority") {
+        let raw = g(value, "priority")
+        if raw.is_null() { .Null } else { etk_priority(raw) ?? return .None }
+    } else { undef() }
+    let labels: std.json.Value = if has(value, "labels") {
+        let raw = g(value, "labels")
+        if !raw.is_array() || raw.len() > 100 { return .None }
+        let rows: Vec<std.json.Value> = []
+        for row in arr(raw) { rows.push(etk_label(row) ?? return .None) }
+        list(rows)
+    } else { undef() }
+    let fields: std.json.Value = if has(value, "fields") { etk_field_list(g(value, "fields")) ?? return .None } else { undef() }
+    let assignee: std.json.Value = if has(value, "assignee") {
+        let raw = g(value, "assignee")
+        if raw.is_null() { .Null } else { etk_person(raw) ?? return .None }
+    } else { undef() }
+    let container: std.json.Value = if has(value, "container") {
+        let raw = g(value, "container")
+        if raw.is_null() { .Null } else { etk_container(raw) ?? return .None }
+    } else { undef() }
+    let progress: std.json.Value = if has(value, "progress") {
+        let raw = g(value, "progress")
+        if raw.is_null() { .Null } else { etk_progress(raw) ?? return .None }
+    } else { undef() }
+    let updated: std.json.Value = if has(value, "updatedAt") { etk_opt_value(value, "updatedAt", 0, 64, true, false) ?? return .None } else { undef() }
+    .Some(obj([("id", s(id)), ("identifier", s(identifier)), ("title", s(title)), ("url", s(url)), ("state", state),
+        ("priority", priority), ("labels", labels), ("fields", fields), ("assignee", assignee), ("container", container),
+        ("progress", progress), ("updatedAt", updated)]))
+}
+
+fn etk_related(value: std.json.Value) -> Option<std.json.Value> {
+    let out = etk_item_base(value, ["id", "identifier", "title", "url", "state"], ["priority", "labels", "fields", "assignee", "container", "progress", "updatedAt", "parent"]) ?? return .None
+    if has(value, "parent") {
+        if !g(value, "parent").is_null() { return .None }
+        out = with(out, "parent", .Null)
+    }
+    .Some(out)
+}
+
+fn etk_summary(value: std.json.Value) -> Option<std.json.Value> {
+    let out = etk_item_base(value, ["id", "identifier", "title", "url", "state"], ["priority", "labels", "fields", "assignee", "container", "progress", "updatedAt", "parent"]) ?? return .None
+    if has(value, "parent") {
+        let raw = g(value, "parent")
+        out = with(out, "parent", if raw.is_null() { .Null } else { etk_related(raw) ?? return .None })
+    }
+    .Some(out)
+}
+
+fn etk_item(value: std.json.Value) -> Option<std.json.Value> {
+    let out = etk_summary(value) ?? return .None
+    // summary already enforced the item's base keys; check and strip the long fields
+    if has(value, "description") {
+        let raw = g(value, "description")
+        let val: std.json.Value = if raw.is_null() { .Null } else {
+            if !is_text(raw) || !etk_len_ok(text(raw), 0, 262144) { return .None }
+            raw.clone()
+        }
+        out = with(out, "description", val)
+    }
+    if has(value, "comments") {
+        let raw = g(value, "comments")
+        if !raw.is_array() || raw.len() > 100 { return .None }
+        let rows: Vec<std.json.Value> = []
+        for row in arr(raw) { rows.push(etk_comment(row) ?? return .None) }
+        out = with(out, "comments", list(rows))
+    }
+    if has(value, "children") {
+        let raw = g(value, "children")
+        if !raw.is_array() || raw.len() > 100 { return .None }
+        let rows: Vec<std.json.Value> = []
+        for row in arr(raw) { rows.push(etk_related(row) ?? return .None) }
+        out = with(out, "children", list(rows))
+    }
+    if has(value, "childrenMore") {
+        let x = etk_bool(value, "childrenMore") ?? return .None
+        out = with(out, "childrenMore", x)
+    }
+    // summary() rejects unknown keys from the extended item, so re-validate keys here
+    .Some(out)
+}
+
+fn etk_probe(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let supported = etk_bool(value, "supported") ?? return .None
+    let version: std.json.Value = if has(value, "version") {
+        s(etk_text(value, "version", 0, 128, false) ?? return .None)
+    } else { undef() }
+    let message: std.json.Value = if has(value, "message") {
+        s(etk_text(value, "message", 0, 2000, false) ?? return .None)
+    } else { undef() }
+    .Some(obj([("supported", supported), ("version", version), ("message", message)]))
+}
+
+fn etk_user(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["id", "login"], ["name", "avatarUrl"]) { return .None }
+    let id = etk_text(value, "id", 1, 256, false) ?? return .None
+    let login_raw = g(value, "login")
+    let login: std.json.Value = if login_raw.is_null() { .Null } else {
+        if !is_text(login_raw) || !etk_len_ok(text(login_raw), 1, 256) { return .None }
+        login_raw.clone()
+    }
+    let name: std.json.Value = if has(value, "name") { s(etk_text(value, "name", 0, 1024, false) ?? return .None) } else { undef() }
+    let avatar: std.json.Value = if has(value, "avatarUrl") { s(etk_text(value, "avatarUrl", 0, 2048, false) ?? return .None) } else { undef() }
+    .Some(obj([("id", s(id)), ("login", login), ("name", name), ("avatarUrl", avatar)]))
+}
+
+fn etk_account_data(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["account"], []) { return .None }
+    let account = etk_user(g(value, "account")) ?? return .None
+    .Some(obj([("account", account)]))
+}
+
+fn etk_status_data(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["account"], ["instance"]) { return .None }
+    let raw = g(value, "account")
+    let account: std.json.Value = if raw.is_null() { .Null } else { etk_user(raw) ?? return .None }
+    let instance: std.json.Value = if has(value, "instance") { s(etk_text(value, "instance", 1, 2048, false) ?? return .None) } else { undef() }
+    .Some(obj([("account", account), ("instance", instance)]))
+}
+
+fn etk_list_data(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["items", "cursor", "hasMore"], []) { return .None }
+    let raw = g(value, "items")
+    if !raw.is_array() || raw.len() > 100 { return .None }
+    let rows: Vec<std.json.Value> = []
+    for row in arr(raw) { rows.push(etk_summary(row) ?? return .None) }
+    let cursor = etk_req_nullable_text(value, "cursor", 1, 2048, false) ?? return .None
+    let more = etk_bool(value, "hasMore") ?? return .None
+    .Some(obj([("items", list(rows)), ("cursor", cursor), ("hasMore", more)]))
+}
+
+fn etk_item_data(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["item"], []) { return .None }
+    let raw = g(value, "item")
+    let item: std.json.Value = if raw.is_null() { .Null } else {
+        // items.get/updateState items may carry description, comments, children; strict keys include them
+        if !etk_only(raw, ["id", "identifier", "title", "url", "state"], ["priority", "labels", "fields", "assignee", "container", "progress", "updatedAt", "parent", "description", "comments", "children", "childrenMore"]) { return .None }
+        let base = etk_item_base(raw, ["id", "identifier", "title", "url", "state"], ["priority", "labels", "fields", "assignee", "container", "progress", "updatedAt", "parent", "description", "comments", "children", "childrenMore"]) ?? return .None
+        let out = base
+        if has(raw, "parent") {
+            let parent = g(raw, "parent")
+            out = with(out, "parent", if parent.is_null() { .Null } else { etk_related(parent) ?? return .None })
+        }
+        if has(raw, "description") {
+            let d = g(raw, "description")
+            let val: std.json.Value = if d.is_null() { .Null } else {
+                if !is_text(d) || !etk_len_ok(text(d), 0, 262144) { return .None }
+                d
+            }
+            out = with(out, "description", val)
+        }
+        if has(raw, "comments") {
+            let c = g(raw, "comments")
+            if !c.is_array() || c.len() > 100 { return .None }
+            let rows: Vec<std.json.Value> = []
+            for row in arr(c) { rows.push(etk_comment(row) ?? return .None) }
+            out = with(out, "comments", list(rows))
+        }
+        if has(raw, "children") {
+            let c = g(raw, "children")
+            if !c.is_array() || c.len() > 100 { return .None }
+            let rows: Vec<std.json.Value> = []
+            for row in arr(c) { rows.push(etk_related(row) ?? return .None) }
+            out = with(out, "children", list(rows))
+        }
+        if has(raw, "childrenMore") {
+            out = with(out, "childrenMore", etk_bool(raw, "childrenMore") ?? return .None)
+        }
+        out
+    }
+    .Some(obj([("item", item)]))
+}
+
+fn etk_states_data(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["states"], []) { return .None }
+    let raw = g(value, "states")
+    if !raw.is_array() || raw.len() > 200 { return .None }
+    let rows: Vec<std.json.Value> = []
+    for row in arr(raw) {
+        if !etk_only(row, ["id", "name", "category", "position"], []) { return .None }
+        let id = etk_text(row, "id", 1, 1024, false) ?? return .None
+        let name = etk_text(row, "name", 1, 256, false) ?? return .None
+        let cat_raw = g(row, "category")
+        let category: std.json.Value = if cat_raw.is_null() { .Null } else { etk_category(cat_raw) ?? return .None }
+        let pos_raw = g(row, "position")
+        if pos_raw.as_f64().is_none() { return .None }
+        rows.push(obj([("id", s(id)), ("name", s(name)), ("category", category), ("position", pos_raw)]))
+    }
+    .Some(obj([("states", list(rows))]))
+}
+
+fn etk_live_data(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["items"], []) { return .None }
+    let raw = g(value, "items")
+    if !raw.is_array() || raw.len() > 50 { return .None }
+    let rows: Vec<std.json.Value> = []
+    for row in arr(raw) {
+        if !etk_only(row, ["identifier", "title", "state"], []) { return .None }
+        let identifier = etk_text(row, "identifier", 1, 128, false) ?? return .None
+        let title = etk_text(row, "title", 0, 4096, false) ?? return .None
+        let state_raw = g(row, "state")
+        if !etk_only(state_raw, ["name", "category"], []) { return .None }
+        let name = etk_text(state_raw, "name", 0, 256, false) ?? return .None
+        let cat = etk_category(g(state_raw, "category")) ?? return .None
+        rows.push(obj([("identifier", s(identifier)), ("title", s(title)), ("state", obj([("name", s(name)), ("category", cat)]))]))
+    }
+    .Some(obj([("items", list(rows))]))
+}
+
+fn etk_containers_data(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["containers"], []) { return .None }
+    let raw = g(value, "containers")
+    if !raw.is_array() || raw.len() > 500 { return .None }
+    let rows: Vec<std.json.Value> = []
+    for row in arr(raw) { rows.push(etk_container(row) ?? return .None) }
+    .Some(obj([("containers", list(rows))]))
+}
+
+fn etk_filters_data(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["filters"], []) { return .None }
+    let raw = g(value, "filters")
+    if !raw.is_array() || raw.len() > 100 { return .None }
+    let rows: Vec<std.json.Value> = []
+    for row in arr(raw) {
+        if !etk_only(row, ["id", "name"], []) { return .None }
+        let id = etk_text(row, "id", 1, 1024, false) ?? return .None
+        let name = etk_text(row, "name", 1, 256, false) ?? return .None
+        rows.push(obj([("id", s(id)), ("name", s(name))]))
+    }
+    .Some(obj([("filters", list(rows))]))
+}
+
+fn etk_comment_data(value: std.json.Value) -> Option<std.json.Value> {
+    if !etk_only(value, ["comment"], []) { return .None }
+    let raw = g(value, "comment")
+    let comment: std.json.Value = if raw.is_null() { .Null } else {
+        if !etk_only(raw, ["id"], []) { return .None }
+        let id = etk_text(raw, "id", 1, 1024, false) ?? return .None
+        obj([("id", s(id))])
+    }
+    .Some(obj([("comment", comment)]))
+}
+
+pub fn etk_parse_answer(method: str, value: std.json.Value) -> Option<std.json.Value> {
+    match method {
+        "auth.probe" => etk_probe(value),
+        "auth.verify" => etk_account_data(value),
+        "auth.status" => etk_status_data(value),
+        "items.list" => etk_list_data(value),
+        "items.get" => etk_item_data(value),
+        "items.updateState" => etk_item_data(value),
+        "items.liveSummaries" => etk_live_data(value),
+        "states.list" => etk_states_data(value),
+        "containers.list" => etk_containers_data(value),
+        "filters.list" => etk_filters_data(value),
+        "comments.create" => etk_comment_data(value),
+        _ => .None,
+    }
+}

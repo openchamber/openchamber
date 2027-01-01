@@ -1,0 +1,32 @@
+namespace server
+
+priv fn json_value(text: str) -> std.json.Value {
+    std.json.Value.parse(text) ?? .Null
+}
+
+test "chat cleanup accepts only the session events the old translator produced" {
+    let pages = pages_new()
+    let config = Access { root: "", port: 0, token: "", upstream: 0, managed: true, options: octrust.Options { home: "/p/home", global_dirs: [] } }
+    pages.chat_cleanup.connected = true
+    pages.chat_cleanup.owner = 1
+    chat_cleanup_observe(mut pages, config.clone(), json_value(r#"{"type":"session.created","data":{"sessionID":"s1","location":{"directory":"/p/data/chats/a"}}}"#))
+    chat_cleanup_observe(mut pages, config.clone(), json_value(r#"{"type":"session.updated","data":{"sessionID":"s2","location":{"directory":"/p/data/chats/b"}}}"#))
+    chat_cleanup_observe(mut pages, config.clone(), json_value(r#"{"type":"session.renamed","location":{"directory":"/p/data/chats/c"},"data":{"sessionID":"s3","title":"x"}}"#))
+    chat_cleanup_observe(mut pages, config.clone(), json_value(r#"{"type":"session.moved","data":{"sessionID":"s4","location":{"directory":"/p/data/chats/d"}}}"#))
+    chat_cleanup_observe(mut pages, config.clone(), json_value(r#"{"type":"session.forked","data":{"sessionID":"s5"}}"#))
+    chat_cleanup_observe(mut pages, config.clone(), json_value(r#"{"type":"session.forked","data":{"sessionID":"s6","parentID":"s1"}}"#))
+    chat_cleanup_observe(mut pages, config.clone(), json_value(r#"{"type":"session.deleted","data":{"sessionID":"s7"}}"#))
+    let events = pages.chat_cleanup.events
+    assert(events.len() == 5)
+    assert(events[0].kind == "seen" && events[0].id == "s1" && events[0].directory == "/p/data/chats/a")
+    assert(events[1].kind == "seen" && events[1].id == "s3" && events[1].directory == "/p/data/chats/c")
+    assert(events[2].kind == "seen" && events[2].id == "s4" && events[2].directory == "/p/data/chats/d")
+    assert(events[3].kind == "forked" && events[3].id == "s6")
+    assert(events[4].kind == "deleted" && events[4].id == "s7")
+    let chat = "/root/2026-01-01/session-11111111-1111-4111-8111-111111111111"
+    assert(cl_relative_chat("/root", chat) == "2026-01-01/session-11111111-1111-4111-8111-111111111111")
+    assert(cl_relative_chat("/root", "/root/2026-01-01/session-12-abc123") == "2026-01-01/session-12-abc123")
+    assert(cl_relative_chat("/root", "/root/2026-01-01/other").is_empty())
+    assert(cl_relative_chat("/root", "/root/2026-01-01/session-bad").is_empty())
+}
+

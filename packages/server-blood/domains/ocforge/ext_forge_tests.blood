@@ -1,0 +1,296 @@
+namespace ocforge
+
+priv fn xf_test_put(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, key: str, value: str) {
+    state.with_mutex { mut m => m.insert(key.clone(), value.clone()); () }
+}
+priv fn xf_test_get(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, key: str) -> str {
+    state.with_mutex { m => (try m.get(key.clone())).ok() } ?? ""
+}
+
+layer xf_Host(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): Host {
+    fn send(ask: Ask) -> Heard { Heard { error: "network" } }
+    fn send_all(asks: Vec<Ask>) -> Vec<Heard> { [Heard { error: "network" } for _ in asks] }
+    fn now() -> u64 { 1800000000000 }
+    fn sleep(ms: u64) {}
+    fn random(n: u64) -> Vec<u8> { [7 for _ in 0..n] }
+    fn sha256(text: str) -> Vec<u8> { [] }
+    fn load(name: str) -> Option<str> fails { Fail } { let _ = name; .None }
+    fn save(name: str, text: str) fails { Fail } { let _ = name; let _ = text; () }
+    fn exists(path: str) -> bool { let _ = path; false }
+    fn lock(name: str) fails { Fail } { let _ = name; }
+    fn unlock(name: str) { let _ = name; }
+    fn recall(key: str) -> Option<str> { let _ = key; .None }
+    fn keep(key: str, value: Option<str>) { let _ = key; let _ = value; }
+    fn enter(name: str) { let _ = name; }
+    fn leave(name: str) { let _ = name; }
+    fn settings() -> std.json.Value { .Null }
+    fn remotes(directory: str) -> std.json.Value fails { Fail } { let _ = directory; list([]) }
+    fn tracking(directory: str) -> str { let _ = directory; "" }
+    fn contributor(directory: str) -> std.json.Value { let _ = directory; .Null }
+    fn repository(directory: str) -> std.json.Value fails { Fail } {
+        let _ = directory
+        let raw = xf_test_get(state, "repo")
+        if raw.is_empty() { .Null } else { std.json.Value.parse(raw) ?? .Null }
+    }
+    fn ssh_name(alias: str, user: str) -> str { let _ = user; alias.clone() }
+    fn ssh_key(reference: str) -> Option<str> { let _ = reference; .None }
+    fn auxiliary(directory: str, parent: str, remote: str, kind: str, path: str) -> std.json.Value fails { Fail } {
+        let _ = directory; let _ = parent; let _ = remote; let _ = kind; let _ = path; .Null
+    }
+    fn redact(url: str) -> str { url.clone() }
+    fn fingerprint(url: str) -> str { url.clone() }
+    fn identities(account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>) { let _ = account; let _ = user; let _ = renewed; }
+    fn git(directory: str, args: Vec<str>, input: str, env: Vec<(str, str)>) -> Ran { let _ = directory; let _ = args; let _ = input; let _ = env; Ran {} }
+    fn cli(tool: str, args: Vec<str>, env: Vec<(str, str)>, ms: u64) -> Ran { let _ = tool; let _ = args; let _ = env; let _ = ms; Ran {} }
+    fn env(name: str) -> str { let _ = name; "" }
+    fn read(path: str) -> Option<str> { let _ = path; .None }
+    fn home() -> str { "/home/me" }
+    fn log(text: str) { xf_test_put(state, "log", text) }
+    fn until(ms: u64) { let _ = ms; }
+    fn event(name: str, detail: std.json.Value) fails { Fail } { let _ = name; let _ = detail; () }
+    fn guests() -> Vec<std.json.Value> fails { Fail } {
+        let raw = xf_test_get(state, "guests")
+        if raw.is_empty() { return [] }
+        let v = std.json.Value.parse(raw) ?? return []
+        arr(v)
+    }
+    fn guest_call(guest: std.json.Value, call: GuestCall) -> GuestHeard {
+        let _ = guest
+        xf_test_put(state, "call", call.body.clone())
+        let status = std.num.parse_u64(xf_test_get(state, "status")) ?? 200
+        GuestHeard { status: status.to_u16(), body: xf_test_get(state, "body"), why: xf_test_get(state, "why"), message: xf_test_get(state, "message") }
+    }
+    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64, tracker: bool) -> str {
+        let seen = obj([("guest", s(guest)), ("origin", s(origin)), ("header", s(header)), ("value", s(value)), ("methods", texts(methods)), ("end", n(end))])
+        xf_test_put(state, "grant", dump(seen))
+        "handle-1"
+    }
+    fn ungrant(handle: str) -> Vec<(str, u16)> {
+        let _ = handle
+        let raw = xf_test_get(state, "outbound")
+        if raw.is_empty() { return [] }
+        let v = std.json.Value.parse(raw) ?? return []
+        let out: Vec<(str, u16)> = []
+        for x in arr(v) { out.push((t(x, "method"), (int(g(x, "status")) ?? 0).to_u16())) }
+        out
+    }
+    fn ungrant_guest(guest: str) { let _ = guest; }
+}
+
+priv fn xf_test_contribution(wire: i64 = 1) -> std.json.Value {
+    let caps = obj([
+        ("projects", b(true)), ("issues", b(true)), ("changeRequests", b(true)), ("draftChangeRequests", b(false)),
+        ("merge", obj([("methods", list([s("merge")]))])), ("ci", b(false)), ("comments", b(true)), ("commentEdit", b(false)),
+        ("reviews", b(false)), ("state", b(true)), ("labels", b(false)), ("reviewers", b(false)),
+        ("changeRequestPatch", b(false)), ("liveSummaries", b(true)),
+    ])
+    let presentation = obj([
+        ("abbreviation", s("PR")), ("promptNoun", s("pull request")), ("sharedNumberSpace", b(true)),
+        ("iconPath", s("M2 6h15v5.5z")),
+        ("urls", obj([("changeRequest", list([s("/{owner}/{repo}/pulls/{number}")])), ("issue", list([s("/{owner}/{repo}/issues/{number}")]))])),
+        ("features", obj([("authorCanReview", b(true)), ("issueCloseReason", b(false))])),
+        ("changeRequestTemplates", list([s(".forge/pull_request_template.md")])),
+    ])
+    obj([
+        ("wire", n(wire.to_u64())), ("label", s("Forge")),
+        ("terminology", obj([("changeRequest", s("pullRequest")), ("ci", s("checks"))])),
+        ("referencePrefix", obj([("changeRequest", s("#")), ("issue", s("#"))])),
+        ("repositoryPath", s("owner/name")),
+        ("instances", obj([("defaultInstances", list([s("https://forge.example.com")])), ("custom", b(false)), ("allowLoopbackHttp", b(true)), ("allowPort", b(true)), ("placeholder", s("https://forge.example.com"))])),
+        ("capabilities", caps),
+        ("token", obj([("header", s("authorization")), ("scheme", s("token")), ("scopes", list([s("repo")])), ("createPath", s("/user/settings/applications"))])),
+        ("transport", obj([("httpsUsername", obj([("kind", s("login"))])), ("appendDotGitToHttpsClone", b(false))])),
+        ("limits", obj([("commentMaxLength", n(65536)), ("reviewerId", s("login")), ("labelsMax", n(20)), ("reviewersMax", n(10))])),
+        ("trackedItems", obj([("batchLimit", n(25))])),
+        ("presentation", presentation),
+    ])
+}
+priv fn xf_test_guest(id: str = "forge", wire: i64 = 1) -> std.json.Value {
+    obj([
+        ("id", s(id)), ("name", s("Forge for OpenChamber")), ("version", s("1.2.0")), ("enabled", b(true)), ("packageRoot", s("/pkg")),
+        ("service", obj([("entry", s("service/main.js")), ("runtime", s("host")), ("provides", list([s("source-control")]))])),
+        ("capabilityGrants", list([s("service")])),
+        ("sourceControl", xf_test_contribution(wire)),
+    ])
+}
+priv fn xf_test_session() -> Session {
+    Session { provider: "ext-forge", instance: "https://forge.example.com", account: "acc-1", revision: 1, persisted: true,
+        token: "secret-token", login: "mona", user: obj([("id", n(7)), ("login", s("mona"))]) }
+}
+priv fn xf_test_context() -> Context {
+    Context { directory: "/repo", repository: "repo-1", provider: "ext-forge", instance: "https://forge.example.com", account: "acc-1", revision: 1, remote: "origin" }
+}
+priv fn xf_test_project() -> std.json.Value { obj([("id", s("1")), ("owner", s("mona")), ("name", s("teapot"))]) }
+priv fn xf_test_reply(data: std.json.Value) -> std.json.Value { obj([("ok", b(true)), ("data", data.clone())]) }
+priv fn xf_test_refusal(message: str, status: u16) -> std.json.Value {
+    obj([("ok", b(false)), ("error", obj([("message", s(message)), ("status", n(status.to_u64()))]))])
+}
+
+test "an extension descriptor matches the published row, and a broken contribution logs and gives none" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { xf_Host(state) } {
+        let guest = xf_test_guest()
+        assert ext_forge_descriptor(guest.clone()).is_some()
+        let d = ext_forge_descriptor(guest.clone()) ?? .Null
+        assert t(d, "id") == "ext-forge"
+        assert t(d, "label") == "Forge"
+        assert text(gg(d, "public.extension.guestId")) == "forge"
+        assert text(gg(d, "extension.token.header")) == "authorization"
+        assert text(gg(d, "extension.token.scheme")) == "token"
+        assert arr(gg(d, "public.settings.fields")).len() == 2
+        assert same(g(d, "guest"), guest)
+        assert same(gg(d, "public.auth.methods"), list([s("pat")]))
+        assert t(d, "reviewerId") == t(describe("github"), "reviewerId")
+        let broken = xf_test_guest("break", 2)
+        assert ext_forge_descriptor(broken).is_none()
+        assert xf_test_get(state, "log").contains("unsupported wire version")
+    }
+}
+
+test "the endpoint of a resolved source must name the head project on the instance" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { xf_Host(state) } {
+        xf_test_put(state, "guests", dump(list([xf_test_guest()])))
+        xf_test_put(state, "status", "200")
+        xf_test_put(state, "outbound", dump(list([obj([("method", s("GET")), ("status", n(200))])])))
+        let sha = "b".repeat(40)
+        let project = xf_test_project()
+        let source = obj([("sourceProject", project.clone()), ("targetProject", project.clone()), ("classification", s("same-repository")),
+            ("headSha", s(sha)), ("headRef", s("refs/heads/feature")), ("endpoint", s("https://forge.example.com/mona/teapot.git"))])
+        xf_test_put(state, "body", dump(xf_test_reply(source)))
+        let got = ext_forge_source(xf_test_session(), xf_test_context(), 2, project.clone(), sha, "pr-2")?
+        assert t(got, "endpoint") == "https://forge.example.com/mona/teapot.git"
+        assert t(got, "requestedRemoteName") == "pr-2"
+        let call = std.json.Value.parse(xf_test_get(state, "call")) ?? .Null
+        assert t(call, "method") == "resolveChangeRequestSource"
+        assert t(call, "provider") == "ext-forge"
+        assert t(gg(call, "session.user"), "login") == "mona"
+        assert has(gg(call, "input"), "project")
+        assert !has(gg(call, "input"), "requestedRemoteName")
+        assert t(gg(call, "input"), "remote") == "origin"
+        let grant = std.json.Value.parse(xf_test_get(state, "grant")) ?? .Null
+        assert t(grant, "value") == "token secret-token"
+        assert t(grant, "header") == "authorization"
+        let bad = obj([("sourceProject", project.clone()), ("targetProject", project.clone()), ("classification", s("same-repository")),
+            ("headSha", s(sha)), ("headRef", s("refs/heads/feature")), ("endpoint", s("https://evil.example/mona/teapot.git"))])
+        xf_test_put(state, "body", dump(xf_test_reply(bad)))
+        let why = ext_forge_source(xf_test_session(), xf_test_context(), 2, project, sha, "pr-2") catch { Fail { code, status, .. } => obj([("code", s(code)), ("status", n(status.to_u64()))]) }
+        assert t(why, "code") == "MALFORMED_PROVIDER_RESPONSE"
+        assert int(g(why, "status")) == .Some(502)
+    }
+}
+
+test "a 401 the forge did not give is malformed, while one it gave names the account" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { xf_Host(state) } {
+        xf_test_put(state, "guests", dump(list([xf_test_guest()])))
+        xf_test_put(state, "status", "200")
+        xf_test_put(state, "body", dump(xf_test_refusal("token refused", 401)))
+        xf_test_put(state, "outbound", dump(list([obj([("method", s("GET")), ("status", n(200))])])))
+        let why = ext_forge_issue_read(xf_test_session(), xf_test_context(), 1, xf_test_project(), false) catch { Fail { code, status, .. } => obj([("code", s(code)), ("status", n(status.to_u64()))]) }
+        assert t(why, "code") == "MALFORMED_PROVIDER_RESPONSE"
+        assert int(g(why, "status")) == .Some(502)
+        xf_test_put(state, "outbound", dump(list([obj([("method", s("GET")), ("status", n(401))])])))
+        let refused = ext_forge_issue_read(xf_test_session(), xf_test_context(), 1, xf_test_project(), false) catch { Fail { code, status, kind, extra, .. } => obj([("code", s(code)), ("status", n(status.to_u64())), ("kind", s(kind)), ("extra", extra)]) }
+        assert int(g(refused, "status")) == .Some(401)
+        assert t(refused, "kind") == "invalid-token"
+        assert t(g(g(refused, "extra"), "identity"), "accountId") == "acc-1"
+        assert flag(g(refused, "extra"), "persistedAccount")
+        let call = std.json.Value.parse(xf_test_get(state, "call")) ?? .Null
+        assert t(gg(call, "session.user"), "login") == "mona"
+    }
+}
+
+test "a mutation target must match the asked target and the expected head" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { xf_Host(state) } {
+        xf_test_put(state, "guests", dump(list([xf_test_guest()])))
+        let sha = "a".repeat(40)
+        let other = "b".repeat(40)
+        let context = Context { directory: "/repo", repository: "repo-1", provider: "ext-forge", instance: "https://forge.example.com", account: "acc-1", revision: 1, remote: "origin",
+            key: "key-1", target: obj([("project", obj([("owner", s("mona")), ("name", s("teapot"))])), ("number", n(2))]) }
+        let intent = Intent { kind: "change-request-merge", input: obj([("method", s("merge"))]), digest: obj([]) }
+        let work = Work { session: xf_test_session(), context: context.clone(), route: "/pr/merge", intent: intent, record: .Null, resolved: Resolved {} }
+        let target = obj([("repositoryId", s("repo-1")), ("bindingRevision", n(1)), ("primaryRemote", s("origin")), ("project", xf_test_project()), ("number", n(3)), ("headSha", s(sha))])
+        xf_test_put(state, "status", "200")
+        xf_test_put(state, "body", dump(xf_test_reply(obj([("providerTarget", obj([("n", n(2))])), ("target", target.clone())]))))
+        match try ext_forge_resolve(work.clone()) {
+            .Ok(_) => assert false,
+            .Err(why) => {
+                assert why.code == "MALFORMED_PROVIDER_RESPONSE"
+                assert why.status == 502
+            },
+        }
+        let good = target.clone()
+        let good_target = with(good, "number", n(2))
+        xf_test_put(state, "body", dump(xf_test_reply(obj([("providerTarget", obj([("n", n(2))])), ("target", good_target.clone())]))))
+        let resolved = ext_forge_resolve(work)? 
+        assert int(g(resolved.at, "n")) == .Some(2) && int(g(resolved.target, "number")) == .Some(2)
+        let head_work = Work { session: xf_test_session(), context: context.clone(), route: "/pr/update-branch",
+            intent: Intent { kind: "change-request-update-branch", input: obj([("expectedHeadSha", s(other))]), digest: obj([]) }, record: .Null, resolved: Resolved {} }
+        let stale_target = with(good_target.clone(), "headSha", s(sha))
+        xf_test_put(state, "body", dump(xf_test_reply(obj([("providerTarget", obj([])), ("target", stale_target)]))))
+        match try ext_forge_resolve(head_work) {
+            .Ok(_) => assert false,
+            .Err(stale) => {
+                assert stale.code == "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH"
+                assert stale.status == 409
+            },
+        }
+    }
+}
+
+test "classifyError reads the failure marks and what went out" {
+    let try_one = Fail { message: "x", extra: obj([("notReached", b(true))]) }
+    assert ext_forge_error(try_one) == "failed"
+    let login = Fail { message: "x", extra: obj([("notReached", b(false)), ("serviceLogin", b(true)), ("outbound", list([]))]) }
+    assert ext_forge_error(login) == "outcome-unknown"
+    let refused_write = Fail { message: "x", extra: obj([("notReached", b(false)), ("outbound", list([obj([("method", s("GET")), ("status", n(200))]), obj([("method", s("POST")), ("status", n(422))])]))]) }
+    assert ext_forge_error(refused_write) == "failed"
+    let landed = Fail { message: "x", extra: obj([("notReached", b(false)), ("outbound", list([obj([("method", s("POST")), ("status", n(201))])]))]) }
+    assert ext_forge_error(landed) == "outcome-unknown"
+    let no_answer = Fail { message: "x", extra: obj([("notReached", b(false)), ("outbound", list([obj([("method", s("PUT")), ("status", n(0))])]))]) }
+    assert ext_forge_error(no_answer) == "outcome-unknown"
+    let bare = Fail { message: "x" }
+    assert ext_forge_error(bare) == "outcome-unknown"
+}
+
+test "a probe sends no token and a service login never grants forge access" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { xf_Host(state) } {
+        let guest = obj([
+            ("id", s("forge")), ("name", s("Forge")), ("version", s("1.2.0")), ("enabled", b(true)), ("packageRoot", s("/pkg")),
+            ("service", obj([("entry", s("service/main.js")), ("runtime", s("host")), ("provides", list([s("source-control")]))])),
+            ("capabilityGrants", list([s("service")])),
+            ("sourceControl", obj([("wire", n(1)), ("label", s("Forge")), ("terminology", obj([("changeRequest", s("pullRequest")), ("ci", s("checks"))])),
+                ("referencePrefix", obj([("changeRequest", s("#")), ("issue", s("#"))])), ("repositoryPath", s("owner/name")),
+                ("instances", obj([("defaultInstances", list([])), ("custom", b(true)), ("allowLoopbackHttp", b(true)), ("allowPort", b(true)), ("placeholder", s("https://forge.example.com"))])),
+                ("capabilities", obj([("projects", b(true)), ("issues", b(true)), ("changeRequests", b(true)), ("draftChangeRequests", b(false)), ("merge", b(false)), ("ci", b(false)), ("comments", b(true)), ("commentEdit", b(false)), ("reviews", b(false)), ("state", b(true)), ("labels", b(false)), ("reviewers", b(false)), ("changeRequestPatch", b(false)), ("liveSummaries", b(true))])),
+                ("login", obj([("kind", s("service")), ("hint", s("Run forge auth login"))])),
+                ("transport", obj([("httpsUsername", obj([("kind", s("login"))])), ("appendDotGitToHttpsClone", b(false))])),
+                ("limits", obj([("commentMaxLength", n(65536)), ("reviewerId", s("login")), ("labelsMax", n(20)), ("reviewersMax", n(10))])),
+                ("trackedItems", obj([("batchLimit", n(25))])),
+                ("presentation", obj([("abbreviation", s("PR")), ("promptNoun", s("pull request")), ("sharedNumberSpace", b(true)), ("urls", obj([("changeRequest", list([s("/{owner}/{repo}/pulls/{number}")])), ("issue", list([s("/{owner}/{repo}/issues/{number}")]))])), ("features", obj([("authorCanReview", b(false)), ("issueCloseReason", b(false))])), ("changeRequestTemplates", list([]))])),
+            ])),
+        ])
+        xf_test_put(state, "guests", dump(list([guest])))
+        xf_test_put(state, "status", "200")
+        xf_test_put(state, "body", dump(xf_test_reply(obj([("supported", b(true))]))))
+        let seen = ext_forge_probe("ext-forge", "https://forge.example.com", "ignored-token", "")?
+        assert seen.supported
+        let grant = std.json.Value.parse(xf_test_get(state, "grant")) ?? .Null
+        assert t(grant, "header") == "" && t(grant, "value") == ""
+        xf_test_put(state, "body", dump(xf_test_reply(obj([("user", obj([("id", s("7")), ("login", s("mona"))]))]))))
+        let user = ext_forge_service_user("ext-forge", "https://forge.example.com")?
+        assert t(user, "login") == "mona"
+        let grant2 = std.json.Value.parse(xf_test_get(state, "grant")) ?? .Null
+        assert arr(g(grant2, "methods")).is_empty()
+        let call = std.json.Value.parse(xf_test_get(state, "call")) ?? .Null
+        assert t(call, "method") == "auth.status" && g(gg(call, "session"), "user").is_null()
+    }
+}

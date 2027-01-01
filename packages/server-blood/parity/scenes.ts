@@ -30,6 +30,8 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
   look?: string[];
   // What a neighbour of this group does meanwhile: requests to OpenCode and files by this pattern.
   skip?: string;
+  // The same for the bodies of requests: what the server still does for an earlier scene.
+  hush?: string;
   // Listens to /api/notifications/stream meanwhile.
   listen?: boolean;
   // A read that fails halfway: how many of the requests sent beside the failed one still go out is a race.
@@ -39,11 +41,12 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
 type Seen = { answers: Json; asked: Json; core: Json; files: Json; heard?: Json };
 export type Difference = { scene: string; place: string; old: string; now: string };
 
-// One list holds the other: the rest is what went out before the failure was known.
+// What went out before the failure was known is a race on both sides. A write never is.
 const settle = (scene: Scene, old: Seen, now: Seen): Seen => {
   if (!scene.loose || !Array.isArray(old.asked) || !Array.isArray(now.asked)) return now;
-  const within = (few: Json[], many: Json[]) => { const left = many.map(ordered); return few.every((item) => { const at = left.indexOf(ordered(item)); if (at >= 0) left.splice(at, 1); return at >= 0; }); };
-  return within(now.asked, old.asked) || within(old.asked, now.asked) ? { ...now, asked: old.asked } : now;
+  const odd = (a: Json[], b: Json[]) => { const left = b.map(ordered); return a.filter((item) => { const at = left.indexOf(ordered(item)); if (at >= 0) left.splice(at, 1); return at < 0; }); };
+  const reads = (list: Json[]) => list.every((item) => (item as { request: string }).request.startsWith('GET '));
+  return reads(odd(now.asked, old.asked)) && reads(odd(old.asked, now.asked)) ? { ...now, asked: old.asked } : now;
 };
 
 const wide = Number(process.env.WIDE ?? 220);
@@ -203,6 +206,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const cut = JSON.stringify([scene.world, scene.steps]).includes('"drop":true');
   const core = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
   const skip = scene.skip ? new RegExp(scene.skip) : null;
+  const hush = scene.hush ? new RegExp(scene.hush) : null;
   const ours = (text: string) => !scene.mine || !text.includes('ses_') || text.includes(scene.mine);
   const files: Record<string, Json> = {};
   const after = walk(data);
@@ -210,7 +214,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     // A lock may be gone by the time it is read.
     try { files[name] = { mode: mark.split(':')[3] ?? '', content: calm(parse(readFileSync(path.join(data, name), 'utf8')).value, server) }; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
-  for (const name of Object.keys(before)) if (!(name in after)) files[name] = 'removed';
+  for (const name of Object.keys(before)) if (!(name in after) && !skip?.test(name)) files[name] = 'removed';
   for (const name of scene.look ?? []) files[name] = existsSync(path.join(server.dir, name)) ? calm(parse(readFileSync(path.join(server.dir, name), 'utf8')).value, server) : 'missing';
   // The session of the browser is a secret of each server. Push registrations go by its hash.
   const token = server.cookie.slice(server.cookie.indexOf('=') + 1).split(';')[0] ?? '';
@@ -220,7 +224,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     .replace(/\bidentity-\d{13}-[a-z0-9]+/g, 'identity-<id>')
     .replace(/plugin-([0-9a-f]{16})/g, (whole, tag) => (pluginTags.includes(tag as string) ? whole : 'plugin-<random>'));
   const plain = (value: Json) => JSON.parse(hide(JSON.stringify(value)).replaceAll(token, '<session>').replaceAll(key, '<session hash>').replaceAll(uuid, '<uuid>').replace(moment, (text) => (Math.abs(Number(text) - Date.now()) < 300_000 ? '<now>' : text))) as Json;
-  return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body) && !skip?.test(`${item.method} ${item.url}`)).map(unseal).map(phones)
+  return { answers: plain(answers), asked: plain(asked.filter((item) => ours(item.body) && !hush?.test(item.body) && !skip?.test(`${item.method} ${item.url}`)).map(unseal).map(phones)
       .filter((item, i, all) => !cut || item.request.startsWith('POST') || all.findIndex((one) => one.request === item.request) === i)
       // Requests that run at once arrive in any order.
       .sort((x, y) => (ordered(x) < ordered(y) ? -1 : 1))),

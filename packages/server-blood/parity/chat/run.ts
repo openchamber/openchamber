@@ -4,7 +4,7 @@
 //   bun chat/run.ts record <old checkout> <cases.jsonl>      writes what the old server did
 //   bun chat/run.ts check  <old checkout> <cases.jsonl> <server binary>
 // --report <file.md> writes a row per address of the group.
-// Options: --only <regexp>, --jobs <n>, --out <file with every difference>, --accepted <file>
+// Options: --only <regexp>, --jobs <n>, --out <file with every difference>, --accepted <file>, --seen <file for what the checked server did>
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Json } from '../model.ts';
@@ -22,6 +22,8 @@ const jobs = Number(option('jobs') ?? 6);
 const out = option('out');
 const acceptedPath = option('accepted');
 const reportPath = option('report');
+const seenPath = option('seen');
+const seen: Transcript[] = [];
 const place = path.join(import.meta.dir, folder);
 const [mode = '', old = '', casesPath = '', binary = ''] = args;
 if (!['twice', 'record', 'check'].includes(mode) || !old || (mode !== 'twice' && !casesPath) || (mode === 'check' && !binary)) throw new Error('Usage: see the head of chat/run.ts');
@@ -55,9 +57,16 @@ const lines = (at: string, a: string[], b: string[], found: string[]) => {
     else { found.push(`${at} ${j + 1} added: ${(b[j] as string).slice(0, 400)}`); j += 1; }
   }
 };
+// A server that keeps one more internal name shifts the number of every later one. Within a line, or within one answer, the numbers start anew.
+const fresh = (text: string) => { const known = new Map<string, number>(); return text.replace(/<(uuid|msg|ses|squad|secret|nonce) \d+>/g, (name, kind: string) => { if (!known.has(name)) known.set(name, known.size + 1); return `<${kind} ${known.get(name)}>`; }); };
+const renumbered = (t: Transcript): Transcript => ({
+  ...t, took: t.took.map((step) => JSON.parse(fresh(JSON.stringify(step))) as typeof step),
+  events: t.events.map(fresh), queue: t.queue.map(fresh), aside: t.aside.map(fresh), sent: t.sent.map(fresh), marks: t.marks.map(fresh), reads: t.reads.map(fresh),
+});
 export function compare(a: Transcript, b: Transcript): string[] {
   const found: string[] = [];
   const files = new Set<string>();
+  if (group === 'leads') [a, b] = [renumbered(a), renumbered(b)];
   for (const [i, first] of a.took.entries()) {
     const second = b.took[i];
     const at = `${i + 1} ${first.at}`;
@@ -68,11 +77,18 @@ export function compare(a: Transcript, b: Transcript): string[] {
     if (first.missed !== second.missed) found.push(`${at}: ${first.missed ?? 'came'} -> ${second.missed ?? 'came'}`);
     // A file that differs once differs in every later step too.
     for (const name of new Set([...Object.keys(first.files ?? {}), ...Object.keys(second.files ?? {})])) {
+      if (group === 'leads' && name.startsWith('table ')) continue;
       if (files.has(name)) continue;
       const before = found.length;
       differ(`${at} file ${name}`, first.files?.[name], second.files?.[name], found);
       if (found.length > before) files.add(name);
     }
+  }
+  if (group === 'leads') {
+    // When a background pass writes a row against the answer before it is chance. What the tables end with is not.
+    const last = (t: Transcript) => Object.fromEntries(t.took.flatMap((step) => Object.entries(step.files ?? {})).filter(([name]) => name.startsWith('table ')));
+    const [before, after] = [last(a), last(b)];
+    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) differ(`end ${name}`, before[name], after[name], found);
   }
   lines('event', a.events, b.events, found);
   lines('queue event', a.queue, b.queue, found);
@@ -123,6 +139,7 @@ await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async (_
       played += 1;
       if (mode === 'record') { recorded.set(scene.id, first); continue; }
       const second = await play(scene, old, mode === 'check' ? binary : '', outside);
+      if (seenPath) seen.push(second);
       const mine = accepted.get(scene.id) ?? [];
       const found = compare(first, second);
       for (const item of found) if (!mine.includes(item)) wrong.push(`${scene.id}\t${item}`);
@@ -143,6 +160,7 @@ if (reportPath) {
   });
   writeFileSync(reportPath, `| Address | Requests | Scenes | Callers | Differences | Accepted |\n|---|---:|---:|---|---:|---:|\n${body.join('\n')}\n`);
 }
+if (seenPath) writeFileSync(seenPath, seen.map((item) => `${JSON.stringify(item)}\n`).join(''));
 if (out) writeFileSync(out, `${wrong.join('\n')}\n`);
 for (const line of wrong.slice(0, 80)) console.log(line.slice(0, 700));
 if (wrong.length > 80) console.log(`… ${wrong.length - 80} more${out ? ` in ${out}` : ', use --out'}`);

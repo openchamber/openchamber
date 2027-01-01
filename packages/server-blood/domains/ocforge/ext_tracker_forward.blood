@@ -1,0 +1,392 @@
+namespace ocforge
+
+// Calls into an extension's tracker service with grants and handles, as
+// extension-tracker.ts forwards them, and picks the account and server to use.
+
+pub struct EtkAnswered {
+    pub data: std.json.Value,
+    pub health: std.json.Value,
+}
+
+pub struct EtkServed {
+    pub data: std.json.Value,
+    pub site: str,
+}
+
+const ETK_READ_TIMEOUT_MS: u16 = 20000
+const ETK_AUTH_TIMEOUT_MS: u16 = 15000
+const ETK_WRITE_TIMEOUT_MS: u16 = 30000
+const ETK_RESPONSE_MAX: u64 = 2000000
+const ETK_IDLE_MS: u64 = 600000
+const ETK_REFRESH_LEEWAY_MS: i64 = 60000
+
+pub fn etk_trackers_changed() needs { Host } {
+    match try Host.event("trackers-changed", obj([])) {
+        .Ok(_) => (),
+        .Err(_) => (),
+    }
+}
+
+pub fn etk_gone_key(guest_id: str) -> str { "ext-tracker:gone:$guest_id" }
+
+pub fn etk_require_live(ctx: EtkContext) needs { Host } fails { Fail } {
+    if Host.recall(etk_gone_key(ctx.guest_id)).is_some() {
+        fail err("${ctx.label} is no longer available", "UNKNOWN_TRACKER", 404)
+    }
+}
+
+pub fn etk_accounts_read(ctx: EtkContext) -> std.json.Value needs { Host } fails { Fail } {
+    match try ext_tracker_account_stored(ctx.id.clone()) {
+        .Ok(.Some(value)) => value,
+        .Ok(.None) => .Null,
+        .Err(why) => fail why,
+    }
+}
+
+pub fn etk_context_for(guest: std.json.Value) -> Result<EtkContext, Fail> needs { Host } {
+    let guest_id = if is_text(g(guest, "id")) { text(g(guest, "id")) } else { "" }
+    let id = etk_provider_id(guest_id) ?? return .Err(err("Unknown tracker", "UNKNOWN_TRACKER", 404))
+    let contribution = g(guest, "tracker")
+    let stored: std.json.Value = .Null
+    match try ext_tracker_account_stored(id.clone()) {
+        .Ok(.Some(value)) => stored = value,
+        .Ok(.None) => {},
+        .Err(_) => {},
+    }
+    let instances = if stored.is_object() { etk_instances_list(stored) } else { [] }
+    let descriptor = match etk_build_descriptor(guest_id.clone(), contribution.clone(), instances) {
+        .Ok(value) => value,
+        .Err(_) => return .Err(err("Unknown tracker", "UNKNOWN_TRACKER", 404)),
+    }
+    let auth = g(contribution, "auth")
+    let label = t(contribution, "label")
+    let fixed = if t(g(contribution, "instances"), "kind") == "fixed" { text(g(g(contribution, "instances"), "origin")) } else { "" }
+    .Ok(EtkContext {
+        id,
+        guest: guest.clone(),
+        guest_id,
+        contribution: contribution.clone(),
+        descriptor,
+        label,
+        instances: g(contribution, "instances"),
+        fixed_origin: fixed,
+        token_auth: if gone(g(auth, "token")) { .Null } else { g(auth, "token") },
+        oauth_auth: if gone(g(auth, "oauth")) { .Null } else { g(auth, "oauth") },
+        service_login: if gone(g(auth, "login")) { .Null } else { g(auth, "login") },
+    })
+}
+
+pub fn etk_call_error(message: str, code: str, status: u16, kind: str) -> Fail {
+    if status >= 400 && status <= 599 {
+        let named = if code.is_empty() { "PROVIDER_ERROR".clone() } else { code.clone() }
+        return Fail { message: message.clone(), code: named, status, kind: kind.clone() }
+    }
+    Fail { message: message.clone(), code: code.clone(), status: 0, kind: kind.clone() }
+}
+
+pub fn etk_eligible_guest(ctx: EtkContext) -> std.json.Value needs { Host } fails { Fail } {
+    let guests = match try Host.guests() {
+        .Ok(rows) => rows,
+        .Err(why) => {
+            fail etk_call_error("${ctx.label} could not answer: the extension catalog could not be read: ${why.message}", "NO_SERVICE", 503, "unavailable")
+        },
+    }
+    for guest in guests {
+        if is_text(g(guest, "id")) && text(g(guest, "id")) == ctx.guest_id {
+            if etk_is_tracker_guest(guest) { return guest.clone() }
+            break
+        }
+    }
+    fail etk_call_error("${ctx.label} could not answer: the extension may no longer serve this tracker", "NO_SERVICE", 503, "unavailable")
+}
+
+fn etk_is_write_method(method: str) -> bool {
+    method == "items.updateState" || method == "comments.create"
+}
+
+fn etk_timeout(method: str) -> u16 {
+    if method == "auth.probe" || method == "auth.verify" || method == "auth.status" { return ETK_AUTH_TIMEOUT_MS }
+    if etk_is_write_method(method) { return ETK_WRITE_TIMEOUT_MS }
+    ETK_READ_TIMEOUT_MS
+}
+
+pub fn etk_credential_of(ctx: EtkContext, credential: std.json.Value) -> std.json.Value fails { Fail } {
+    if t(credential, "kind") == "oauth" {
+        return obj([("token", g(credential, "accessToken")), ("header", s("authorization")), ("scheme", s("bearer"))])
+    }
+    if !ctx.token_auth.is_object() {
+        fail Fail { message: "Cannot read properties of null (reading 'header')", code: "", status: 0, kind: "internal" }
+    }
+    let value = obj([("token", g(credential, "token")), ("header", g(ctx.token_auth, "header")), ("scheme", g(ctx.token_auth, "scheme"))])
+    if t(ctx.token_auth, "scheme") == "basic" { value = with(value, "login", g(credential, "login")) }
+    value
+}
+
+fn etk_provider_username(value: std.json.Value) -> bool {
+    if !is_text(value) { return false }
+    let x = text(value)
+    if !etk_units_between(x, 1, 256) || trim(x) != x { return false }
+    for i in 0..x.len() {
+        let c = x.byte(i)
+        if c < 0x20 || c > 0x7e || c == ':' { return false }
+    }
+    true
+}
+
+fn etk_units_between(x: str, least: u64, most: u64) -> bool {
+    let n = units(x)
+    n >= least && n <= most
+}
+
+fn etk_header_value(value: std.json.Value) -> std.json.Value {
+    let token = t(value, "token")
+    let scheme = t(value, "scheme")
+    if scheme == "bearer" { return s("Bearer $token") }
+    if scheme == "token" { return s("token $token") }
+    if scheme == "basic" {
+        let login = t(value, "login")
+        return s("Basic ${std.enc.base64_str(std.bytes.of_str("$login:$token"), .Standard)}")
+    }
+    s(token)
+}
+
+fn etk_body_send(ctx: EtkContext, current: std.json.Value, method: str, instance: std.json.Value, handle: str, account: std.json.Value, input: std.json.Value) -> std.json.Value needs { Host } {
+    obj([
+        ("v", n(1)),
+        ("requestId", s(etk_uuid())),
+        ("method", s(method.clone())),
+        ("provider", s(ctx.id.clone())),
+        ("session", obj([("instance", instance.clone()), ("handle", s(handle.clone())), ("account", account.clone())])),
+        ("input", input.clone()),
+    ])
+}
+
+pub fn etk_forward_answer(ctx: EtkContext, method: str, instance: std.json.Value, credential: std.json.Value, account: std.json.Value, input: std.json.Value, service_owned: bool) -> EtkAnswered needs { Host } fails { Fail } {
+    let current = etk_eligible_guest(ctx.clone())?
+    let timeout = etk_timeout(method)
+    let methods: Vec<str> = []
+    if !service_owned {
+        if etk_is_write_method(method) {
+            methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+        } else { methods.push("GET".clone()) }
+    }
+    let header = ""
+    let value = ""
+    if credential.is_object() {
+        header = t(credential, "header")
+        if t(credential, "scheme") == "basic" && !etk_provider_username(g(credential, "login")) {
+            fail Fail { message: "This Git host signs in with a username, and the account has none OpenChamber can send", code: "", status: 0, kind: "internal" }
+        }
+        value = text(etk_header_value(credential).clone())
+    }
+    let origin = if is_text(instance) { text(instance) } else { "" }
+    let handle = Host.grant(ctx.guest_id.clone(), origin, header, value, methods, Host.now() + timeout.to_u64(), true)
+    let body = etk_body_send(ctx.clone(), current.clone(), method.clone(), instance.clone(), handle.clone(), account.clone(), input.clone())
+    let granted = g(current, "capabilityGrants")
+    let called = if is_undef(granted) { ctx.guest.clone() } else { with(ctx.guest.clone(), "capabilityGrants", granted) }
+    let heard = Host.guest_call(called, GuestCall { path: "/tracker", body: dump(body), ms: timeout.to_u64(), max: ETK_RESPONSE_MAX, idle_ms: ETK_IDLE_MS })
+    let outbound = Host.ungrant(handle)
+    if !heard.why.is_empty() {
+        let code = heard.why.clone()
+        let kind = if one_of(code.clone(), ["SERVICE_FAILED", "NO_SERVICE", "DISABLED", "REQUEST_FAILED", "CANCELLED"]) { "unavailable" } else { "provider-error" }
+        let shown = if code.is_empty() { "error".clone() } else { code.clone() }
+        fail etk_call_error("${ctx.label} could not answer ($shown): ${heard.message}", code, 503, kind)
+    }
+    if heard.status != 200 { fail etk_malformed(ctx.clone(), "HTTP ${heard.status}") }
+    let value_parsed = (try std.json.Value.parse(heard.body)).ok() ?? fail etk_malformed(ctx.clone(), "not JSON")
+    let envelope = etk_envelope(value_parsed) ?? fail etk_malformed(ctx.clone(), "not a tracker answer")
+    if !envelope.ok {
+        let message = envelope.message.clone()
+        let status = if envelope.status >= 400 && envelope.status <= 599 { envelope.status.to_u16() } else { 0u16 }
+        let code = envelope.code.clone()
+        if status == 401 && !service_owned {
+            let seen = false
+            for attempt in outbound { if attempt.1 == 401 { seen = true } }
+            if !seen { fail etk_malformed(ctx.clone(), "a 401 the server did not give") }
+            fail etk_call_error(message, code, 401, "invalid-token")
+        }
+        fail etk_call_error(message, code, status, "provider-error")
+    }
+    let data = etk_parse_answer(method.clone(), envelope.data) ?? fail etk_malformed(ctx.clone(), "$method does not match its schema")
+    let health: std.json.Value = if envelope.health.is_object() { envelope.health } else { std.json.Value.Null }
+    EtkAnswered { data, health }
+}
+
+fn etk_malformed(ctx: EtkContext, detail: str) -> Fail {
+    etk_call_error("${ctx.label} answered something OpenChamber cannot use: $detail", "MALFORMED_PROVIDER_RESPONSE", 502, "malformed")
+}
+
+pub struct EtkSender {
+    pub instance: str,
+    pub account_id: str,
+    pub login: std.json.Value,
+    pub key: str = "",
+    pub revision: str = "",
+    pub credential: std.json.Value = .Null,
+    pub service_owned: bool = false,
+}
+
+fn etk_connect_failure(ctx: EtkContext, why: Fail) -> Fail {
+    if why.kind == "invalid-token" { return err("${ctx.label} refused this credential.", "TOKEN_REFUSED", 401) }
+    if why.kind == "unavailable" { return err(why.message, "TRACKER_UNAVAILABLE", 503) }
+    if why.kind == "malformed" { return err(why.message, why.code, 502) }
+    let status: u16 = if why.status >= 400 && why.status <= 599 { why.status } else { 400 }
+    let code = if why.code.is_empty() { "CONNECT_FAILED".clone() } else { why.code.clone() }
+    err(why.message, code, status)
+}
+
+fn etk_not_connected_on(ctx: EtkContext, instance: str) -> Fail {
+    err("${ctx.label} has no usable account on $instance; connect one on that server first.", "INSTANCE_NOT_CONNECTED", 409)
+}
+
+fn etk_account_changed(write: bool) -> Fail {
+    if write { err("The tracker account changed while this write was in flight. Write again.", "ACCOUNT_MISMATCH", 409) }
+    else { err("The tracker account changed while this read was in flight. Read again.", "ACCOUNT_MISMATCH", 409) }
+}
+
+fn etk_service_account(ctx: EtkContext) -> std.json.Value needs { Host } fails { Fail } {
+    if !ctx.service_login.is_object() { return .Null }
+    let instance: std.json.Value = if ctx.fixed_origin.is_empty() { .Null } else { s(ctx.fixed_origin.clone()) }
+    let answer = etk_forward_answer(ctx.clone(), "auth.status", instance, .Null, .Null, obj([]), true)?
+    let account_value = g(answer.data, "account")
+    if !account_value.is_object() { return .Null }
+    let instance_text = ""
+    if !ctx.fixed_origin.is_empty() {
+        instance_text = ctx.fixed_origin.clone()
+        if has(answer.data, "instance") {
+            let answered = etk_normalize_instance(g(answer.data, "instance")) ?? fail etk_malformed(ctx.clone(), "auth.status names no server it can use")
+            if answered != instance_text { fail etk_malformed(ctx.clone(), "auth.status names no server it can use") }
+        }
+    } else {
+        if !has(answer.data, "instance") { fail etk_malformed(ctx.clone(), "auth.status names no server it can use") }
+        let answered = etk_normalize_instance(g(answer.data, "instance")) ?? fail etk_malformed(ctx.clone(), "auth.status names no server it can use")
+        instance_text = answered
+    }
+    etk_require_live(ctx.clone())?
+    let pinned = etk_accounts_pin_server(ctx.id.clone(), instance_text.clone())?
+    if pinned.changed { etk_trackers_changed() }
+    if pinned.instance != instance_text { return .Null }
+    obj([("account", account_value), ("instance", s(instance_text))])
+}
+
+pub fn etk_fresh_account(ctx: EtkContext, account: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let credential = g(account, "credential")
+    if t(credential, "kind") != "oauth" { return account.clone() }
+    let refresh_token = g(credential, "refreshToken")
+    if !is_text(refresh_token) || text(refresh_token).is_empty() { return account.clone() }
+    let expires_value = g(credential, "expiresAt")
+    if expires_value.is_null() { return account.clone() }
+    let expires = int(expires_value) ?? -1
+    let now = Host.now().to_i64()
+    if expires - now > ETK_REFRESH_LEEWAY_MS { return account.clone() }
+    let client = etk_accounts_read_client(ctx.id.clone(), g(credential, "target"))? ?? return account.clone()
+    let tokens = match etk_oauth_refresh(t(g(credential, "target"), "tokenUrl"), text(refresh_token), client) {
+        .Ok(value) => value,
+        .Err(why) => {
+            Host.log("[trackers] ${ctx.id}: the access token could not be renewed: ${why.message}")
+            return account.clone()
+        },
+    }
+    let renewed_refresh: std.json.Value = if is_text(tokens.refresh) { s(text(tokens.refresh)) } else { g(credential, "refreshToken") }
+    let renewed = obj([("kind", s("oauth")), ("accessToken", s(tokens.access)), ("refreshToken", renewed_refresh),
+        ("expiresAt", n(tokens.expires_at)), ("target", g(credential, "target"))])
+    let revision = etk_accounts_update_credential(ctx.id.clone(), t(account, "key"), renewed.clone(), t(account, "revision"))?
+    let Some(rev) = revision else {
+        let latest = etk_accounts_read(ctx)?
+        for row in arr(g(latest, "accounts")) {
+            if t(row, "key") == t(account, "key") && t(row, "status") == "valid" { return row.clone() }
+        }
+        return .Null
+    }
+    with(with(account.clone(), "revision", s(rev)), "credential", renewed)
+}
+
+pub fn etk_sender_send(ctx: EtkContext, sender: EtkSender, method: str, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let account_json = obj([("id", s(sender.account_id.clone())), ("login", sender.login.clone())])
+    if sender.service_owned {
+        return etk_forward_answer(ctx, method, s(sender.instance.clone()), .Null, account_json, input, true)?.data
+    }
+    match try etk_forward_answer(ctx.clone(), method, s(sender.instance.clone()), sender.credential.clone(), account_json, input, false) {
+        .Ok(answer) => {
+            if answer.health.is_object() {
+                let report = match try etk_accounts_set_health(ctx.id.clone(), sender.key.clone(), answer.health.clone(), sender.revision.clone()) {
+                    .Ok(value) => value,
+                    .Err(why) => {
+                        Host.log("[trackers] ${ctx.id}: the account's health report could not be kept: ${why.message}")
+                        std.json.Value.Null
+                    },
+                }
+                if report.is_object() && flag(report, "changed") { etk_trackers_changed() }
+            }
+            answer.data
+        },
+        .Err(why) => {
+            if why.kind == "invalid-token" {
+                let invalidated = match try etk_accounts_mark_invalid(ctx.id.clone(), sender.key.clone(), "unauthorized", sender.revision.clone()) {
+                    .Ok(value) => value,
+                    .Err(_) => false,
+                }
+                if invalidated { Host.log("[trackers] ${ctx.id}: the server refused the account's credential; connect it again in Settings → Integrations") }
+            }
+            fail why
+        },
+    }
+}
+
+pub fn etk_resolve_sender(ctx: EtkContext, instance: std.json.Value, expected_account: std.json.Value, write: bool) -> Option<EtkSender> needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    let stored = etk_accounts_read(ctx.clone())?
+    let current = etk_account_on_site(stored.clone(), instance.clone())
+    let account: std.json.Value = if current.is_object() { etk_fresh_account(ctx.clone(), current)? } else { .Null }
+    if account.is_object() {
+        if !expected_account.is_null() && t(account, "key") != text(expected_account) { fail etk_account_changed(write) }
+        let credential = etk_credential_of(ctx.clone(), g(account, "credential"))?
+        return .Some(EtkSender { instance: t(account, "instance"), account_id: t(account, "providerId"), login: g(account, "login"),
+            key: t(account, "key"), revision: t(account, "revision"), credential, service_owned: false })
+    }
+    let service = etk_service_account(ctx.clone())?
+    if service.is_object() {
+        let user = g(service, "account")
+        if !expected_account.is_null() && t(user, "id") != text(expected_account) { fail etk_account_changed(write) }
+        return .Some(EtkSender { instance: t(service, "instance"), account_id: t(user, "id"), login: g(user, "login"), service_owned: true })
+    }
+    if is_text(instance) && !text(instance).is_empty() && etk_current_account(stored).is_object() {
+        fail etk_not_connected_on(ctx, text(instance))
+    }
+    .None
+}
+
+pub fn etk_sender_on(ctx: EtkContext, instance: std.json.Value, expected_account: std.json.Value, write: bool) -> Option<EtkSender> needs { Host } fails { Fail } {
+    let sender = etk_resolve_sender(ctx.clone(), instance.clone(), expected_account, write)?
+    let Some(one) = sender else { return .None }
+    if is_text(instance) && !text(instance).is_empty() && one.instance != text(instance) {
+        fail etk_not_connected_on(ctx, text(instance))
+    }
+    .Some(one)
+}
+
+pub fn etk_forward_on(ctx: EtkContext, method: str, input: std.json.Value, instance: std.json.Value, expected_account: std.json.Value) -> Option<EtkServed> needs { Host } fails { Fail } {
+    let sender = etk_sender_on(ctx.clone(), instance, expected_account, etk_is_write_method(method.clone()))?
+    let Some(one) = sender else { return .None }
+    let site = one.instance.clone()
+    let data = etk_sender_send(ctx, one, method, input)?
+    .Some(EtkServed { data, site })
+}
+
+pub fn etk_forward_as(ctx: EtkContext, method: str, input: std.json.Value, instance: std.json.Value, expected_account: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let served = etk_forward_on(ctx, method, input, instance, expected_account)?
+    let Some(one) = served else { return .Null }
+    one.data
+}
+
+pub fn etk_connected_now(ctx: EtkContext) -> bool needs { Host } fails { Fail } {
+    let stored = etk_accounts_read(ctx.clone())?
+    if etk_current_account(stored).is_object() { return true }
+    if ctx.service_login.is_object() {
+        let service = etk_service_account(ctx)?
+        return service.is_object()
+    }
+    false
+}
+
+pub fn etk_connect_failure_public(ctx: EtkContext, why: Fail) -> Fail { etk_connect_failure(ctx, why) }
