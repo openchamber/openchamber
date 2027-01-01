@@ -73,10 +73,10 @@ test "a local update stub and npm registry feed the update check" {
         provide { std.sys.Env.Fixed(move env), http.Client.Stub(http.ClientStubConfig.empty()) } {
             http.ClientStubCtrl.on_post("/api/update", 200, r#"{"latestVersion":"2.0.0","updateAvailable":true,"releaseNotes":"new","nextSuggestedCheckInSec":60}"#)
             http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.1.0-canary.1.1"}}"#)
-            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", launch_env:[occapabilities.Variable { name:"npm_config_registry", value:"http://127.0.0.1:9" }] }
             let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
             let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0"}"#) ?? .Null
-            let feed = update_network_feed("",config,host,801,query,true)
+            let feed = update_network_feed("",config,host,801,query)
             assert update_text(update_field(feed,"tags"),"latest") == "2.0.0"
             assert update_text(update_field(feed,"remote"),"latestVersion") == "2.0.0"
             assert update_text(update_field(feed,"remote"),"releaseNotes") == "new"
@@ -110,10 +110,10 @@ test "the update payload trusts a client app type and its platform, arch and ins
         provide { std.sys.Env.Fixed(move env), http.Client.Stub(http.ClientStubConfig.empty()) } {
             http.ClientStubCtrl.on_post("/api/update", 500, "{}")
             http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.0.0-canary.1.1"}}"#)
-            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", launch_env:[occapabilities.Variable { name:"npm_config_registry", value:"http://127.0.0.1:9" }] }
             let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
             let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0","appType":"vscode","platform":"windows","arch":"arm64","installId":"11111111-2222-4333-8444-555555555555","instanceMode":"remote"}"#) ?? .Null
-            let _ = update_network_feed("Mozilla/5.0 (iPhone)", config, host, 801, query, false)
+            let _ = update_network_feed("Mozilla/5.0 (iPhone)", config, host, 801, query)
             let sent = http.ClientStubCtrl.requests()
             assert sent.len() == 2
             let .Json { data } = sent[0].body else { assert false; return }
@@ -129,10 +129,10 @@ test "the update payload trusts a client app type and its platform, arch and ins
         provide { std.sys.Env.Fixed(move env2), http.Client.Stub(http.ClientStubConfig.empty()) } {
             http.ClientStubCtrl.on_post("/api/update", 200, "{}")
             http.ClientStubCtrl.on_get("/@openchamber%2Fweb", 200, r#"{"dist-tags":{"latest":"2.0.0","canary":"2.0.0-canary.1.1"}}"#)
-            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", npm_registry:"http://127.0.0.1:9" }
+            let config = Access { root:"/", port:1, token:"owner", upstream:0, update_api_url:"http://127.0.0.1:9/api/update", launch_env:[occapabilities.Variable { name:"npm_config_registry", value:"http://127.0.0.1:9" }] }
             let host = UpdateRuntime { version:"1.0.0", manager:"manual" }
             let query = std.json.Value.parse(r#"{"currentVersion":"1.0.0","appType":"web","arch":"arm64","platform":"macos"}"#) ?? .Null
-            let _ = update_network_feed("", config, host, 801, query, true, false)
+            let _ = update_network_feed("", config, host, 801, query, false)
             let sent = http.ClientStubCtrl.requests()
             assert sent.len() == 2
             let .Json { data } = sent[0].body else { assert false; return }

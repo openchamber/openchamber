@@ -1,9 +1,8 @@
 namespace server
 
 // GET /api/quota/{provider}: one fresh read for the owner. The credential list
-// comes from the current Core. The Claude Code, Codex CLI and managed usage
-// logins come from the files of the OpenCode this server runs and of its own
-// profile, never from the home or the environment of the server's user.
+// comes from the current Core, the other logins from `quota_env.blood` and
+// from this server's own profile.
 priv fn quota_slow(id: u32) -> bool { id == 1825 || id == 1295 || id == 1297 || id == 1298 }
 
 // The old server forbade keeping only the two account lists.
@@ -15,8 +14,6 @@ priv const QUOTA_BUDGET: u64 = 25000000000
 // How long a read outlives its closed page, so that a reloaded page can join it.
 priv const QUOTA_ALONE: u64 = 1000000000
 priv const QUOTA_OFF: str = "Usage is not available on this server"
-// Web's digest of the Claude settings directory. This server has only the default one.
-priv const CLAUDE_SELECTION: str = "[null,null]"
 
 priv struct QuotaAsk {
     url: str,
@@ -29,6 +26,9 @@ priv struct QuotaAsk {
     ms: u64 = 15000,
     // Whether a redirect is followed, or ends the read.
     follow: bool = true,
+    // Empty stands for POST with a body and GET without one.
+    method: str = "",
+    limit: u64 = 1048576,
 }
 
 priv struct QuotaHeard {
@@ -38,6 +38,8 @@ priv struct QuotaHeard {
     retry: str = "",
     // Where a redirect points.
     next: str = "",
+    // Why a proxied request failed, as Node.js names it.
+    code: str = "",
     // The page is closed and nobody joined, or the login changed. The caller abandons the read.
     dropped: bool = false,
 }
@@ -51,6 +53,10 @@ priv struct QuotaLogin {
     owner: str = "",
     plan: str = "",
     file: bool = false,
+    // From the variables of this server, not from a store.
+    outside: bool = false,
+    // The Claude folder the user chose, read or not.
+    home: str = "",
 }
 
 priv fn quota_json(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
@@ -91,31 +97,23 @@ priv fn quota_ms(value: std.json.Value) -> f64 {
     if n < 1000000000000.0 { n * 1000.0 } else { n }
 }
 
-priv fn claude_file(config: Access) -> QuotaLogin needs { std.sys.Fs, std.os.Libc } {
-    let home = config.options.home
-    if home.is_empty() { return QuotaLogin {} }
-    let oauth = quota_file("$home/.claude/.credentials.json").get("claudeAiOauth") ?? .Null
-    let key = field_text(oauth, "accessToken").trim()
-    if key.is_empty() { return QuotaLogin {} }
-    QuotaLogin { key, refresh: field_text(oauth, "refreshToken").trim(), expires: quota_ms(oauth.get("expiresAt") ?? .Null),
-        plan: field_text(oauth, "subscriptionType").trim(), file: true }
-}
-
-priv fn claude_login(config: Access, entries: std.json.Value) -> QuotaLogin needs { std.sys.Fs, std.os.Libc } {
+priv fn claude_login(config: Access, entries: std.json.Value) -> QuotaLogin needs { std.sys.Clock, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.os.Libc } {
     let connected = false
     for id in ["anthropic", "claude", "claude-agent", "claude-code"] {
         if quota_row(entries, id).is_some() { connected = true }
     }
     if !connected { return QuotaLogin {} }
     let local = claude_file(config)
-    if local.file { return local }
+    // A chosen folder is the only source.
+    if local.file || !local.home.is_empty() { return local }
     for id in ["anthropic", "claude"] {
         let .Some(row) = quota_row(entries, id) else { continue }
         let login = quota_oauth(row)
         login.expires = quota_ms((row.get("value") ?? .Null).get("expires") ?? .Null)
-        return login
+        if !login.key.is_empty() { return login }
+        break
     }
-    QuotaLogin {}
+    QuotaLogin { key: occonfig.js_trim(quota_variable(config, "CLAUDE_CODE_OAUTH_TOKEN")), outside: true }
 }
 
 priv fn codex_login(entries: std.json.Value) -> QuotaLogin {
@@ -125,13 +123,6 @@ priv fn codex_login(entries: std.json.Value) -> QuotaLogin {
         if !login.key.is_empty() { return login }
     }
     QuotaLogin {}
-}
-
-priv fn codex_file(config: Access) -> QuotaLogin needs { std.sys.Fs, std.os.Libc } {
-    let home = config.options.home
-    if home.is_empty() { return QuotaLogin {} }
-    let tokens = quota_file("$home/.codex/auth.json").get("tokens") ?? .Null
-    QuotaLogin { key: field_text(tokens, "access_token").trim(), owner: field_text(tokens, "account_id").trim(), file: true }
 }
 
 // The name in the sign-in itself, for an answer that carries no email.
@@ -151,14 +142,20 @@ priv fn quota_mark(secret: str) -> u64 {
     mark + 1
 }
 
-priv fn quota_identity(id: str, login: QuotaLogin, now: u64) -> ocquota.Identity {
+// Web's digest of the chosen Claude folder.
+priv fn claude_selection(home: str) -> str {
+    let chosen = if home.is_empty() { "null" } else { std.json.encode(home) }
+    std.enc.hex_32(std.crypto.sha256("[$chosen,null]"))[0..16].clone()
+}
+
+priv fn quota_identity(id: str, login: QuotaLogin, now: u64, home: str = "") -> ocquota.Identity {
     let identity = ocquota.Identity {}
-    if id == "claude" { identity.selection = std.enc.hex_32(std.crypto.sha256(CLAUDE_SELECTION))[0..16].clone() }
+    if id == "claude" { identity.selection = claude_selection(home) }
     if login.key.is_empty() { return identity }
     identity.fingerprint = quota_mark("${login.key}\0${login.refresh}")
     identity.account = login.label.clone()
     identity.plan = login.plan.clone()
-    if login.file { identity.source = "claude-code" }
+    if login.file { identity.source = "claude-code" } else if id == "claude" && login.outside { identity.source = "claude-env" }
     // A login known to be expired is answered before any cooldown.
     if id != "claude" || login.expires <= 0.0 || login.expires > now.to_f64() { identity.token_id = quota_mark(login.key) }
     identity
@@ -171,6 +168,7 @@ priv struct QuotaSources {
     cli: QuotaLogin = QuotaLogin {},
     managed: str = "",
     setting: str = "",
+    home: str = "",
     // A digest of the logins above. It never leaves the process.
     mark: str = "",
 }
@@ -239,10 +237,10 @@ priv fn quota_limits(config: Access) -> std.json.Value needs { http.Client, std.
     doc.get("data") ?? .Null
 }
 
-priv fn quota_sources(config: Access, id: str, aliases: Vec<str>) -> Option<QuotaSources> needs { http.Client, std.sys.Fs, std.os.Libc } {
+priv fn quota_sources(config: Access, id: str, aliases: Vec<str>) -> Option<QuotaSources> needs { std.sys.Clock, std.sys.Process, occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc } {
     // These three keep their login here, not in OpenCode.
     let own = id == "cursor" || id == "exe-dev" || id == "zenmux"
-    let entries = if own { std.json.Value.parse("[]") ?? .Null } else { quota_entries(config) }
+    let entries = if own { std.json.Value.parse("[]") ?? .Null } else { login_entries(config) }
     if !entries.is_array() { return .None }
     // These two once kept a login here. The old server removed it at every read.
     if (id == "opencode-go" || id == "ollama-cloud") && valid_profile(config) {
@@ -261,8 +259,9 @@ priv fn quota_sources(config: Access, id: str, aliases: Vec<str>) -> Option<Quot
             parts = [src.login.key.clone(), src.login.refresh.clone(), std.json.encode(src.login.expires)]
         },
         "claude" => {
+            src.home = claude_home(config)
             src.login = claude_login(config, src.entries)
-            parts = [src.login.key.clone(), src.login.refresh.clone(), src.login.label.clone(), src.login.plan.clone(), "${src.login.expires}", "${src.login.file}"]
+            parts = [src.login.key.clone(), src.login.refresh.clone(), src.login.label.clone(), src.login.plan.clone(), "${src.login.expires}", "${src.login.file}", "${src.login.outside}", src.home.clone()]
         },
         "codex" => {
             src.login = codex_login(src.entries)
@@ -275,6 +274,7 @@ priv fn quota_sources(config: Access, id: str, aliases: Vec<str>) -> Option<Quot
                 "zenmux" => { src.managed = quota_managed(config, id, "platformApiKey") },
                 "openrouter" => { src.setting = quota_setting(quota_settings(config, ["openrouter"]), ["baseURL", "api"]) },
                 "kilo" => { src.setting = quota_setting(quota_settings(config, ["kilo", "kilocode"]), ["kilocodeOrganizationId", "organizationId"]) },
+                "zhipuai-coding-plan" => { src.setting = zhipu_key(config) },
                 _ => {},
             }
             src.mark = quota_key_mark(src.entries, aliases, src.managed, src.setting)
@@ -317,13 +317,14 @@ priv fn quota_setting(rows: Vec<std.json.Value>, names: Vec<str>) -> str {
 }
 
 // What this server can tell about logins outside the credential list.
-priv fn quota_logins(config: Access) -> ocquota.Local needs { std.sys.Fs, std.os.Libc } {
+priv fn quota_logins(config: Access) -> ocquota.Local needs { std.sys.Clock, occapabilities.Idna, std.sys.Process, std.sys.Fs, std.os.Libc } {
+    let claude = claude_file(config)
     ocquota.Local {
-        claude: claude_file(config).file,
-        cursor: !quota_managed(config, "cursor", "accessToken").is_empty() || !quota_managed(config, "cursor", "refreshToken").is_empty(),
+        claude: claude.file || !claude.home.is_empty() || !occonfig.js_trim(quota_variable(config, "CLAUDE_CODE_OAUTH_TOKEN")).is_empty(),
+        cursor: cursor_outside(config).is_some() || !quota_managed(config, "cursor", "accessToken").is_empty() || !quota_managed(config, "cursor", "refreshToken").is_empty(),
         exe_dev: !quota_managed(config, "exe-dev", "usageToken").is_empty(),
         zenmux: !quota_managed(config, "zenmux", "platformApiKey").is_empty(),
-        zhipu: !quota_setting(quota_settings(config, ["zhipuai-coding-plan", "zhipuai", "zhipu"]), ["apiKey"]).is_empty(),
+        zhipu: !zhipu_key(config).is_empty(),
     }
 }
 
@@ -355,7 +356,7 @@ priv fn quota_native(ask: QuotaAsk, ms: u64, proxy: str) -> QuotaHeard needs { F
     let failed = QuotaHeard { read: .Failed }
     let request = std.json.object()
     request.push("url", .Str(ask.url.clone()))
-    request.push("method", .Str(if ask.body is .Some(_) { "POST" } else { "GET" }))
+    request.push("method", .Str(if !ask.method.is_empty() { ask.method.clone() } else if ask.body is .Some(_) { "POST" } else { "GET" }))
     let headers: buf<std.json.Value> = std.buf.new()
     if ask.authorize {
         let pair: buf<std.json.Value> = std.buf.new()
@@ -379,14 +380,15 @@ priv fn quota_native(ask: QuotaAsk, ms: u64, proxy: str) -> QuotaHeard needs { F
     }
     request.push("timeout_ms", std.json.Value.from_u64(ms))
     request.push("proxy", .Str(proxy.clone()))
+    request.push("limit", std.json.Value.from_u64(ask.limit))
     let raw = request.finish().encode()
-    let cap: u64 = 2097152
+    let cap: u64 = ask.limit * 2
     let output = std.bytes.Bytes.zeroed(cap)
     let n = FetchNative.quota(std.bytes.of_str(raw), mut output.slice_mut(0, cap))
     if n == 0 || n > cap { return failed }
     let reply = std.json.Value.parse_bytes(output.view_of()[0..n]) ?? return failed
     if (reply.get("timeout") ?? .Null).as_bool() == .Some(true) { return QuotaHeard { read: .Timeout } }
-    if (reply.get("failed") ?? .Null).as_bool() == .Some(true) { return failed }
+    if (reply.get("failed") ?? .Null).as_bool() == .Some(true) { return QuotaHeard { read: .Failed, code: field_text(reply, "code") } }
     let status_value = (reply.get("status") ?? .Null).as_u64() ?? return failed
     let encoded = field_text(reply, "body")
     let bytes: Vec<u8> = if encoded.is_empty() { [] } else { std.enc.base64_decode_vec(encoded, .Standard) ?? return failed }
@@ -450,7 +452,7 @@ priv fn quota_once(ask: QuotaAsk, left: u64, config: Access) -> QuotaHeard
     if left == 0 { return QuotaHeard { read: .Timeout } }
     if ask.key.is_empty() || ask.key.len() > 16384 || !ask.url.starts_with("https://") { return failed }
     for i in 0..ask.key.len() {
-        if ask.key.byte(i) < 33 || ask.key.byte(i) > 126 { return failed }
+        if ask.key.byte(i) < 32 || ask.key.byte(i) > 126 { return failed }
     }
     let ms = std.num.min(ask.ms, left)
     match outbound_proxy_target(config, ask.url) {
@@ -632,8 +634,10 @@ priv fn zhipu_read(a: ocquota.Adapter, first: QuotaAsk, at: ocquota.At, quota: s
 }
 
 priv fn claude_read(a: ocquota.Adapter, login: QuotaLogin, at: ocquota.At, ask: QuotaAsk -> QuotaHeard) -> ocquota.Response {
-    if login.key.is_empty() { return .Missing }
-    let gone = ocquota.Response.LoginExpired(if login.file { .ClaudeCode } else { .OpenCode })
+    if login.key.is_empty() {
+        return if login.home.is_empty() { .Missing } else { .Failed("Claude usage is unavailable for CLAUDE_CONFIG_DIR. Sign in to Claude Code using that directory.") }
+    }
+    let gone = ocquota.Response.LoginExpired(if login.outside || !login.home.is_empty() { .Unspecified } else if login.file { .ClaudeCode } else { .OpenCode })
     if login.expires > 0.0 && login.expires <= at.ms.to_f64() { return if login.refresh.is_empty() { gone } else { .Renewable } }
     let heard = ask(QuotaAsk { url: "https://api.anthropic.com/api/oauth/usage", key: login.key.clone(),
         headers: [("anthropic-beta", "oauth-2025-04-20")] })
@@ -645,7 +649,7 @@ priv fn claude_read(a: ocquota.Adapter, login: QuotaLogin, at: ocquota.At, ask: 
         let named = sample.clone()
         named.plan = login.plan.clone()
         named.account = login.label.clone()
-        if login.file { named.source = "claude-code" }
+        if login.file { named.source = "claude-code" } else if login.outside { named.source = "claude-env" }
         return .Success(named)
     }
     answer
@@ -783,7 +787,7 @@ priv fn copilot_host(address: str) -> Option<str> {
 }
 
 priv fn quota_fetch(a: ocquota.Adapter, config: Access, src: QuotaSources, at: ocquota.At,
-    quota: std.sync.Mutex<ocquota.Registry>, ask: QuotaAsk -> QuotaHeard) -> ocquota.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    quota: std.sync.Mutex<ocquota.Registry>, ask: QuotaAsk -> QuotaHeard) -> ocquota.Response needs { occapabilities.Idna, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let entries = src.entries.clone()
     match a.id {
         "cursor" => return cursor_read(a, config, src.login, at, ask),
@@ -822,7 +826,7 @@ priv fn quota_fetch(a: ocquota.Adapter, config: Access, src: QuotaSources, at: o
             }
         }
     }
-    // A key kept only in the OpenCode config may be a reference this server does not resolve.
+    if a.id == "zhipuai-coding-plan" && key.is_empty() { key = src.setting.clone() }
     if key.is_empty() { return off }
     let first = quota_plain(a.id, key) ?? return off
     if a.id == "openrouter" {
@@ -868,7 +872,7 @@ priv fn quota_wait(quota: std.sync.Mutex<ocquota.Registry>, id: str, turn: u64, 
 
 priv fn quota_direct(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, zone: str) -> http.Response
-    needs { http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.sys.Process, http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     if meta.route_id == 1295 { return quota_accounts(req, meta, config, pages, quota, reader, ocusage.offset(zone, machine_time().to_i64())) }
     let id = ""
     std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid provider ID")
@@ -882,7 +886,7 @@ priv fn quota_direct(req: http.Request, meta: http.RequestMeta, config: Access, 
 
 priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, offset: i64, direct: bool, until: u64) -> BalanceResult
-    needs { http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.sys.Process, http.Client, FetchNative, std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     let aliases = quota.with { mut r => r.aliases(id) }
     let selection = ""
     // A round that ends with status 0 met a new login or the end of the page that read. The next one starts from the logins.
@@ -892,7 +896,7 @@ priv fn quota_provider(id: str, meta: http.RequestMeta, config: Access, pages: s
         let src = quota_sources(config, id, aliases) ?? return .Unavailable
         let now = machine_time()
         let at = ocquota.At { ms: now, offset }
-        let identity = quota_identity(id, src.login, now)
+        let identity = quota_identity(id, src.login, now, src.home)
         selection = identity.selection.clone()
         let turn: Option<u64> = quota.with { mut r => r.choose(id, src.mark, look) }
         identity.turn = turn ?? continue

@@ -37,7 +37,7 @@ const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
 });
-type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
+type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean; answers?: Record<string, unknown> };
 type Life = { name: string; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
 type Row = { name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
 type Run = {
@@ -112,7 +112,28 @@ const moved = async (run: Run) => {
   run.note('chats', run.chats());
   run.note('left behind', run.leftovers());
 };
+// A sign-in that is over and cannot be renewed is answered without asking anybody, so it names its source here.
+const ended = JSON.stringify({ claudeAiOauth: { accessToken: 'invented', refreshToken: '', expiresAt: 1700000000000, subscriptionType: 'max' } });
+const link = (id: string, ...names: string[]) => ({ id, name: id, connections: names.map((name) => ({ type: 'env', name })) });
+const KEYS = { '/api/credential': { data: [{ id: 'cred_1', integrationID: 'deepseek', label: 'Work', active: true, value: { type: 'key', key: 'stored' } }] },
+  '/api/integration': { data: [link('openrouter', 'OPENROUTER_API_KEY'), link('deepseek', 'DEEPSEEK_API_KEY'), link('zai-coding-plan', 'NONE', 'ZAI_KEY'), link('mistral', 'BLANK_KEY'), link('nano-gpt', 'NO_SUCH_KEY'), { id: 'kilo', name: 'kilo', connections: [{ type: 'credential', id: 'x' }] }] } };
+const usage = (run: Run, id: string) => run.get(`/api/quota/${id}`);
 const lives: Life[] = [
+  { name: 'logins of the environment', env: { OPENROUTER_API_KEY: ' one ', DEEPSEEK_API_KEY: 'two', ZAI_KEY: 'three', BLANK_KEY: ' ' }, plan: { answers: KEYS }, steps: async (run) => {
+    run.note('running', await run.until(run.up));
+    run.note('providers', await run.get('/api/quota/providers'));
+    for (const id of ['openrouter', 'deepseek', 'zai-coding-plan', 'mistral', 'nano-gpt', 'kilo']) run.note(id, await usage(run, id));
+  } },
+  // Saving the variable belongs to the routes of the environment page, so here it is saved before the start.
+  ...[undefined, '/p/home/settings', '/p/home/nowhere', ''].map((value): Life => ({ name: `folder of Claude, ${value ?? 'not'} saved`, env: { CLAUDE_CONFIG_DIR: '/p/home/launch' }, ...(value === undefined ? {} : { variables: { CLAUDE_CONFIG_DIR: value } }), steps: async (run) => {
+    run.note('running', await run.until(run.up));
+    const look = async (label: string) => { run.note(label, [await usage(run, 'claude'), await run.get('/api/quota/providers')]); };
+    await look('nobody signed in');
+    for (const name of ['launch', 'settings', 'service', '.claude']) run.file(`home/${name}/.credentials.json`, name === 'settings' ? ended.replace('max', 'pro') : name === 'service' ? ended.replace('invented', 'other') : ended);
+    await look('signed in everywhere');
+    run.file('home/.config/opencode/service.json', JSON.stringify({ env: { CLAUDE_CONFIG_DIR: '/p/home/service' } }));
+    await look('a folder of the service');
+  } })),
   { name: 'chats of OpenCode 1', chats: CHATS, steps: moved },
   { name: 'chats of OpenCode 1 stop halfway', chats: CHATS, plan: { stop: 'ses_c' }, steps: moved },
   { name: 'chats of OpenCode 1 and a newer program', chats: CHATS, plan: { ahead: true }, steps: moved },

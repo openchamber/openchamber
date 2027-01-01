@@ -727,12 +727,13 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         let watched = pages.with_mutex { mut p => p.desktop_notices.enabled || !p.browser_commands.beats.is_empty() || !p.notice_streams.is_empty() }
         let (queued,scheduled,agent,visible) = queue.with_mutex { mut owner =>
             let focused = !merges.is_empty() && notice_visible(owner,machine_time())
+            for (_,_,job) in merges { if !owner.stopped && owner.push_jobs.len() < 128 { owner.push_jobs.push(job.clone()) } }
             (queue_drain(mut owner, config),std.mem.take(mut owner.schedule_notices),std.mem.take(mut owner.agent.frames),focused)
         }
         // The socket frames also carry what plugins and the agent's tool sent.
         let shown = pages.with_mutex { mut p =>
-            for (frame,require_hidden) in merges {
-                if !require_hidden || !visible { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
+            for (frame,require_hidden,_) in merges {
+                if !frame.is_empty() && (!require_hidden || !visible) { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
             }
             for frame in agent { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
             std.mem.take(mut p.notice_frames)
@@ -756,7 +757,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if flush || context_pending || !notices.is_empty() || !scheduled.is_empty() {
             pages.with_mutex { mut p => control_tick(mut p, notices, scheduled, config.root) }
         }
-        if flush { pages.with_mutex { mut p => notice_tick(mut p) } }
         // A restored queue needs the same live evidence even before a browser connects.
         let wanted = links.with_mutex { mut owner => children_needed(owner) }
         let indexing = pages.with_mutex { mut p => p.indexing.generation != 0 && !p.connected }
@@ -1011,10 +1011,11 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
 
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
         if flight.raw() != meta.request_id || !call_live(pages, meta) { return .Abort }
-        // A waiting body is asked again on every turn. Desktop work comes from the feed.
-        if meta.route_id != 1597 { pace_hot(pace,std.sys.Clock.now() / 1000000) }
+        // A waiting body is asked again on every turn. Desktop work and notices come from the feed.
+        if meta.route_id != 1597 && meta.route_id != 1760 { pace_hot(pace,std.sys.Clock.now() / 1000000) }
         if meta.route_id == 18 || meta.route_id == 1783 { return chat_pull(pages, meta.request_id, mut out) }
         if meta.route_id == 2 || meta.route_id == 407 { return node_event_pull(meta,config,pages,mut out) }
+        if meta.route_id == 1760 { return pages.with_mutex { mut p => notice_pull(mut p,meta.request_id,std.sys.Clock.now(),mut out) } }
         if meta.route_id == 410 { return tool_pull(meta, config, pages, mut out) }
         if meta.route_id == 1597 {
             return events.with { mut feeds =>

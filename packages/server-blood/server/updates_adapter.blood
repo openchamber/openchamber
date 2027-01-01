@@ -1,5 +1,8 @@
 namespace server
 
+priv const UPDATE_VERSIONS: str = "version and since must be OpenChamber versions"
+priv const UPDATE_MIRROR: str = "https://downloads.openchamber.dev/desktop/canary/"
+
 priv fn update_route(id: u32) -> bool { id >= 801 && id <= 808 }
 
 priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
@@ -199,62 +202,169 @@ priv fn zen_models_response() -> http.Response {
         body: .Text("{\"models\":[]}") }
 }
 
-priv struct NpmTags {
-    ok: bool = false
-    latest: str = ""
-    canary: str = ""
-    error: str = ""
+// What a public service answered. `code` names why nothing came, as Node.js does.
+priv struct OutsideAnswer {
+    status: u16 = 0,
+    body: str = "",
+    code: str = "",
 }
 
-priv fn npm_registry_url(base: str) -> str {
-    let url = base.trim()
-    let cut = url.len()
-    for suffix in ["?", "#"] {
-        match (try url.find(suffix)) {
-            .Ok(at) => if at < cut { cut = at },
-            .Err(_) => (),
+priv struct OutsideAsk {
+    url: str,
+    method: str = "GET",
+    headers: Vec<(str, str)> = [],
+    body: Option<str> = .None,
+    ms: u64 = 10000,
+    // False leaves the proxy of the settings out and keeps the one of the launch environment.
+    saved: bool = true,
+}
+
+priv fn outside_ok(answer: OutsideAnswer) -> bool { answer.status >= 200 && answer.status < 300 }
+
+priv fn outside_moved(from: str, to: str) -> Option<str> {
+    if to.starts_with("http://") { return .Some(to.clone()) }
+    quota_moved(from, to)
+}
+
+// Follows redirects as fetch does. Another site never sees the login.
+priv fn outside_fetch(config: Access, first: OutsideAsk) -> OutsideAnswer
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let ask = first.clone()
+    let began = std.sys.Clock.now()
+    for _ in 0..21 {
+        let spent = (std.sys.Clock.now() - began) / 1000000
+        if spent >= ask.ms { return OutsideAnswer { code: "TimeoutError" } }
+        let (answer, next) = outside_once(config, ask, ask.ms - spent)
+        if next.is_empty() || (answer.status != 301 && answer.status != 302 && answer.status != 303 && answer.status != 307 && answer.status != 308) { return answer }
+        let url = outside_moved(ask.url, next) ?? return OutsideAnswer { code: "TypeError" }
+        if quota_site(url) != quota_site(ask.url) { ask.headers = ask.headers.filter { row => !row.0.eq_ignore_ascii_case("authorization") } }
+        ask.url = url.clone()
+        if answer.status <= 303 && ask.body.is_some() {
+            ask.body = .None
+            ask.method = "GET"
+            ask.headers = ask.headers.filter { row => !row.0.eq_ignore_ascii_case("content-type") }
         }
     }
-    url = url[0..cut].clone()
-    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
-    "$url/@openchamber%2Fweb"
+    OutsideAnswer { code: "TypeError" }
 }
 
-priv fn update_api_fetch(url: str, payload: str) -> std.json.Value needs { http.Client } {
-    if !(url.starts_with("http://") || url.starts_with("https://")) { return .Null }
-    let request = http.ClientRequest.post(url).with_json_body(payload)
-    let request = request.with_header("Accept", "application/json") ?? return .Null
-    let reply = http.Client.execute(request.with_max_response_bytes(4194304).with_timeout(http.ClientTimeout {
-        connect_ms: 10000, headers_ms: 10000, idle_ms: 10000, total_ms: 10000 })) catch {
-        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return .Null,
+priv fn outside_once(config: Access, ask: OutsideAsk, ms: u64) -> (OutsideAnswer, str)
+    needs { http.Client, FetchNative, std.sys.Fs, occapabilities.Idna } {
+    let route = if ask.saved { outbound_proxy_target(config, ask.url) } else { outbound_proxy_decide(config.proxy_env, "", ask.url, false) }
+    let headers = ask.headers.clone()
+    if !(headers.any { row => row.0 == "User-Agent" }) { headers.push(("User-Agent", QUOTA_CLIENT)) }
+    if !(headers.any { row => row.0 == "Accept" }) { headers.push(("Accept", "*/*")) }
+    if route is .Proxy(proxy) {
+        let heard = quota_native(QuotaAsk { url: ask.url.clone(), key: "", scheme: "", authorize: false, headers, body: ask.body.clone(),
+            method: ask.method.clone(), limit: 33554432 }, ms, proxy)
+        return match heard.read {
+            .Answer { status, body } => (OutsideAnswer { status, body: body.clone() }, heard.next.clone()),
+            .Timeout => (OutsideAnswer { code: "TimeoutError" }, ""),
+            _ => (OutsideAnswer { code: heard.code.clone() }, ""),
+        }
     }
-    if reply.status < 200 || reply.status >= 300 { return .Null }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Null
-    if !doc.is_object() { return .Null }
-    doc
+    let req = if ask.method == "HEAD" { http.ClientRequest.head(ask.url) }
+        else if ask.body is .Some(body) { http.ClientRequest.post(ask.url).with_bytes_body(std.bytes.of_str(body)) }
+        else { http.ClientRequest.get(ask.url) }
+    headers.push(("Accept-Encoding", "identity"))
+    for (name, value) in headers { req = req.with_header(name, value) ?? return (OutsideAnswer { code: "TypeError" }, "") }
+    let reply = http.Client.execute(req.with_max_response_bytes(33554432).with_timeout(http.ClientTimeout {
+        connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms })) catch {
+        http.ClientError.Request { kind: http.RequestError.Dns { .. }, .. } => return (OutsideAnswer { code: "EAI_AGAIN" }, ""),
+        http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => return (OutsideAnswer { code: "TimeoutError" }, ""),
+        http.ClientError.Request { kind: http.RequestError.Connect { .. }, .. } => return (OutsideAnswer { code: "ECONNREFUSED" }, ""),
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return (OutsideAnswer { code: "UND_ERR_SOCKET" }, ""),
+    }
+    (OutsideAnswer { status: reply.status, body: std.text.from_utf8_lossy(reply.body) }, reply.header("location") ?? "")
 }
 
-priv fn npm_fetch_tags(base: str) -> NpmTags needs { http.Client } {
-    let url = npm_registry_url(base)
-    if !(url.starts_with("http://") || url.starts_with("https://")) { return NpmTags { error: "Unable to read the latest version from the npm registry (Error)" } }
-    let request = http.ClientRequest.get(url).with_header("Accept", "application/json") ?? return NpmTags { error: "Unable to read the latest version from the npm registry (Error)" }
-    let reply = http.Client.execute(request.with_max_response_bytes(4194304).with_timeout(http.ClientTimeout {
-        connect_ms: 10000, headers_ms: 10000, idle_ms: 10000, total_ms: 10000 })) catch {
-        http.ClientError.Request { kind: http.RequestError.Dns { .. }, .. } =>
-            return NpmTags { error: "Unable to read the latest version from the npm registry (EAI_AGAIN)" },
-        http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } =>
-            return NpmTags { error: "Unable to read the latest version from the npm registry (TimeoutError)" },
-        http.ClientError.Request { kind: http.RequestError.Connect { .. }, .. } =>
-            return NpmTags { error: "Unable to read the latest version from the npm registry (ECONNREFUSED)" },
-        http.ClientError.Request { .. } | http.ClientError.Response { .. } =>
-            return NpmTags { error: "Unable to read the latest version from the npm registry (Error)" },
+// The JSON of a good answer, or null.
+priv fn outside_json(config: Access, ask: OutsideAsk) -> std.json.Value
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let answer = outside_fetch(config, ask)
+    if outside_ok(answer) { std.json.Value.parse(answer.body) ?? .Null } else { .Null }
+}
+
+priv fn npm_ask(config: Access, rest: str = "") -> Option<OutsideAsk> needs { std.sys.Fs } {
+    let request = npm_request(config, "@openchamber/web") catch { NpmBroken { .. } => return .None }
+    let headers: Vec<(str, str)> = [("Accept", "application/json")]
+    if !request.authorization.is_empty() { headers.push(("Authorization", request.authorization.clone())) }
+    .Some(OutsideAsk { url: "${request.url}$rest", headers })
+}
+
+// The release tags, or why they could not be read.
+priv fn npm_tags(config: Access) -> Result<std.json.Value, str>
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let why = "Error"
+    if npm_ask(config) is .Some(ask) {
+        let answer = outside_fetch(config, ask)
+        if outside_ok(answer) {
+            if (try std.json.Value.parse(answer.body)) is .Ok(doc) {
+                let tags: std.json.Value = update_field(doc, "dist-tags")
+                return .Ok(if tags.is_object() { tags } else { std.json.object().finish() })
+            }
+            why = "SyntaxError"
+        } else { why = if answer.status == 0 { answer.code.clone() } else { "HTTP ${answer.status}" } }
     }
-    if reply.status != 200 { return NpmTags { error: "Unable to read the latest version from the npm registry (HTTP ${reply.status})" } }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return NpmTags { error: "Unable to read the latest version from the npm registry (SyntaxError)" }
-    if !doc.is_object() { return NpmTags { error: "Unable to read the latest version from the npm registry (SyntaxError)" } }
-    let tags = doc.get("dist-tags") ?? .Null
-    if !tags.is_object() { return NpmTags { error: "Unable to read the latest version from the npm registry (SyntaxError)" } }
-    NpmTags { ok: true, latest: update_text(tags, "latest"), canary: update_text(tags, "canary") }
+    .Err("Unable to read the latest version from the npm registry ($why)")
+}
+
+// The release notes, from the first place that has them.
+priv fn update_notes_feed(config: Access, move feed: std.json.Value, version: str, saved: bool) -> std.json.Value
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let canary = update_canary(version)
+    let (first, second) = if canary { ("${UPDATE_MIRROR}canary-notes.json", "https://github.com/openchamber/openchamber/releases/download/canary/canary-notes.json") }
+        else { ("https://api.openchamber.dev/v1/changelog/full", "https://raw.githubusercontent.com/openchamber/openchamber/main/changelog/index.json") }
+    let near = outside_json(config, OutsideAsk { url: first, ms: 5000, saved })
+    if canary {
+        if near.is_array() { return push_change(feed, "mirror", near) }
+    } else {
+        let rows = update_field(near, "entries")
+        for i in 0..rows.len() {
+            if update_field(rows.at(i) ?? .Null, "groups").is_object() { return push_change(feed, "entries", rows) }
+        }
+    }
+    let far = outside_json(config, OutsideAsk { url: second, saved })
+    if far.is_array() { push_change(feed, if canary { "nights" } else { "index" }, far) } else { feed }
+}
+
+// The newest Android build of the canary release, and whether the mirror has it.
+priv fn update_android_feed(config: Access, move feed: std.json.Value) -> std.json.Value
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let answer = outside_fetch(config, OutsideAsk { url: "https://api.github.com/repos/openchamber/openchamber/releases/tags/canary",
+        headers: [("Accept", "application/vnd.github+json"), ("User-Agent", "openchamber-update-check")] })
+    let doc: std.json.Value = .Null
+    let status = answer.status
+    if outside_ok(answer) {
+        match (try std.json.Value.parse(answer.body)) {
+            .Ok(value) => doc = value,
+            .Err(_) => status = 0,
+        }
+    }
+    let out = push_change(push_change(feed, "androidStatus", std.json.Value.from_u64(status.to_u64())), "assets", update_field(doc, "assets"))
+    let (_, name, _) = update_apk(out)
+    if name.is_empty() { return out }
+    push_change(out, "mirrored", .Bool(outside_ok(outside_fetch(config, OutsideAsk { url: "$UPDATE_MIRROR$name", method: "HEAD", ms: 3000 }))))
+}
+
+// What only an available update needs: its notes and the OpenCode it asks for.
+priv fn update_details(config: Access, host: UpdateRuntime, move feed: std.json.Value, route: u32, query: std.json.Value) -> std.json.Value
+    needs { UpdateInstaller, http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let install = route == 803
+    let found = std.json.Value.parse(update_check(host, feed, 801, if install { std.json.object().finish() } else { query }).body) ?? return feed
+    if update_field(found, "available") != .Bool(true) { return feed }
+    let version = update_text(found, "version")
+    let out = if update_field(feed, "remote").is_object() { feed } else { update_notes_feed(config, feed, version, true) }
+    let target = update_target(version)
+    if target.is_empty() || !(install || update_text(query, "appType").trim() == "web") { return out }
+    let rest = "/"
+    std.enc.push_percent(mut rest, target, .Component)
+    let ask = npm_ask(config, rest) ?? return out
+    let engine = update_field(update_field(outside_json(config, ask), "engines"), "opencode")
+    if engine.is_null() { return out }
+    let floors = std.json.object()
+    floors.push(target, .Str(update_string(engine)))
+    push_change(out, "requirements", floors.finish())
 }
 
 priv fn update_host_platform() -> str {
@@ -307,8 +417,8 @@ priv fn update_install_id(scope: str) -> Option<str> needs { std.sys.Env, std.sy
     .Some(move generated)
 }
 
-priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime, route: u32, query: std.json.Value, web: bool, usage_allowed: bool = true)
-    -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Random } {
+priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime, route: u32, query: std.json.Value, usage_allowed: bool = true)
+    -> std.json.Value needs { http.Client, FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Random } {
     let requested = if route == 803 { host.version.clone() } else { update_text(query, "currentVersion").trim() }
     let current = if requested.is_empty() { host.version.clone() } else { requested }
     let app = update_text(query, "appType").trim()
@@ -351,14 +461,20 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
     let mode = update_text(query, "instanceMode").trim()
     payload.push("instanceMode", .Str(if mode.is_empty() { "unknown" } else { mode.clone() }))
     payload.push("reportUsage", .Bool(report))
-    let remote = if remote_allowed { update_api_fetch(config.update_api_url, payload.finish().encode()) } else { std.json.Value.Null }
+    let known = current != "unknown"
+    let remote = if remote_allowed && known {
+        outside_json(config, OutsideAsk { url: config.update_api_url.clone(), method: "POST", body: .Some(payload.finish().encode()),
+            headers: [("Accept", "application/json"), ("Content-Type", "application/json")] })
+    } else { std.json.Value.Null }
+    // The canary release on GitHub answers an Android app, whatever the service says.
+    if app_type == "mobile-capacitor" && platform == "android" && known { return update_android_feed(config, std.json.object().finish()) }
     let remote_row: std.json.Value = .Null
     let needs_tags = false
     if remote.is_object() {
         let latest = update_text(remote, "latestVersion")
         if !latest.is_empty() && !(update_order(latest, current.clone(), "notes") is .Less) {
             let newer = update_order(latest, current.clone(), "notes") is .Greater
-            let available = (remote.get("updateAvailable") ?? .Null) == .Bool(true) && newer
+            let available = occonfig.truthy(remote.get("updateAvailable") ?? .Null) && newer
             let row = std.json.object()
             row.push("latestVersion", .Str(latest.clone()))
             row.push("updateAvailable", .Bool(available))
@@ -369,25 +485,24 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
             let next = remote.get("nextSuggestedCheckInSec") ?? .Null
             if next.is_number() { row.push("nextSuggestedCheckInSec", next) }
             remote_row = row.finish()
-            needs_tags = available && web
+            needs_tags = available && app_type == "web"
         } else {
             needs_tags = true
         }
     } else {
         needs_tags = true
     }
-    let server_channel = host.channel == "canary" || (host.channel != "stable" && current.contains("-canary."))
-    if server_channel { needs_tags = true }
+    // A server on canary, or leaving it, follows the tags alone.
+    if app_type == "web" && known && (host.channel == "canary" || current.contains("-canary.")) {
+        needs_tags = true
+        remote_row = .Null
+    }
     let tags: std.json.Value = .Null
     let npm_error = ""
     if needs_tags {
-        let got = npm_fetch_tags(config.npm_registry)
-        if !got.ok { npm_error = got.error.clone() }
-        else {
-            let row = std.json.object()
-            row.push("latest", .Str(got.latest.clone()))
-            row.push("canary", .Str(got.canary.clone()))
-            tags = row.finish()
+        match npm_tags(config) {
+            .Ok(found) => tags = found,
+            .Err(why) => npm_error = why,
         }
     }
     let feed = std.json.object()
@@ -398,10 +513,10 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
 }
 
 priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, FetchNative, DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc } {
     let route = req.route_id
     if route == 808 { return update_shells_response(config, pages) }
-    let .Some(params) = parameters(req) else { return problem(400,"Invalid query") }
+    let .Some(params) = parameters(req) else { return problem(400,if route == 802 { UPDATE_VERSIONS } else { "Invalid query" }) }
     let fields = std.json.object()
     for (key,value) in params {
         if (key == "directory" || key == "location[directory]") && value != config.root { return problem(403,"Directory not authorized") }
@@ -427,27 +542,23 @@ priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared
     }
     let profile = config.profile.path
     let feed: std.json.Value = .Null
-    if !host.enterprise_hub && (route <= 803 || route == 807) {
-        feed = update_snapshot("$profile/update-catalog.json")
-    }
+    if !host.enterprise_hub && route == 807 { feed = update_snapshot("$profile/update-catalog.json") }
+    let web = route == 801 && update_text(query,"appType").trim() == "web"
     if route == 801 || route == 803 {
         host.channel = update_text(update_snapshot("$profile/settings.json"),"serverUpdateChannel")
         host.failed = std.sys.Fs.exists("$profile/update-install.failed") ?? false
-        if npm {
-            feed = .Null
-            if host.manager == "npm" && (route == 803 || update_text(query,"appType") == "web") &&
-                !(route == 801 && host.failed && update_text(query,"updateStatus") == "true") {
-                let canary = host.channel == "canary" || (host.channel != "stable" && host.version.contains("-canary."))
-                let buf = std.bytes.Bytes.zeroed(1024)
-                let n = LaunchImage.update_tag(if canary { 1 } else { 0 },mut buf.slice_mut(0,1024))
-                feed = std.json.Value.parse_bytes(buf.slice_mut(0,n)) ?? .Null
-            }
-        }
     }
-    let web = route == 801 && update_text(query,"appType").trim() == "web"
-    if (route == 801 || route == 803) && feed.is_null() && !host.enterprise_hub && !host.desktop {
-        let usage_allowed = !hub(req, config).is_some() && !policy.enterpriseMode && !policy.doNotTrack
-        feed = update_network_feed(req.header("user-agent") ?? "", config, host, route, query, update_text(query,"appType").trim().is_empty() || update_text(query,"appType").trim() == "web", usage_allowed)
+    let electron = (host.desktop || config.embedded_updates) && (web || route == 803)
+    let told = route == 801 && host.failed && update_text(query,"updateStatus") == "true"
+    // A company registry is often on the private network and without TLS.
+    provide { StandaloneUpdates, tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if (route == 801 || route == 803) && !host.enterprise_hub && !electron && !told {
+            let usage_allowed = !hub(req, config).is_some() && !policy.enterpriseMode && !policy.doNotTrack
+            feed = update_network_feed(req.header("user-agent") ?? "", config, host, route, query, usage_allowed)
+            feed = update_details(config, host, feed, route, query)
+        }
+        // The old server reads the page of release notes without the proxy of the settings.
+        if route == 802 && update_notes_asked(query) { feed = update_notes_feed(config, std.json.object().finish(), update_text(query,"version"), false) }
     }
     if config.embedded_updates && !host.enterprise_hub && (web || route == 803) {
         return embedded_update(route == 803, update_text(query,"updateStatus") == "true")

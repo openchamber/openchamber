@@ -86,6 +86,8 @@ priv struct Access {
     shell_token: str = ""
     shell_generation: str = ""
     shell_env: Vec<occapabilities.Variable> = []
+    // Everything this server was started with. Keys may be in it: never show or pass it on.
+    launch_env: Vec<occapabilities.Variable> = []
     // What macOS and Windows programs such as `say` get, see helper_env.
     helper_env: Vec<str> = []
     // Where the desktop of this computer is, see file_reveal.blood.
@@ -103,7 +105,6 @@ priv struct Access {
     systemd_unit: str = "",
     skip_opencode_start: bool = false,
     update_api_url: str = "https://api.openchamber.dev/v1/update/check",
-    npm_registry: str = "https://registry.npmjs.org",
     pub root: str,
     pub upstream: u16,
     move_pid: u32 = 0,

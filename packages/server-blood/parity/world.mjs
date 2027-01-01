@@ -6,11 +6,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
 import { createSecureServer } from 'node:http2';
+import { connect } from 'node:net';
 
 const [keyPath, certPath, portFile, ...addresses] = process.argv.slice(2);
 // Headers a client library adds by itself. They say nothing about the server.
 const quiet = new Set(['host', 'connection', 'content-length', 'accept-encoding', 'accept-language', 'sec-fetch-mode', 'transfer-encoding', 'keep-alive', 'te']);
-const worlds = addresses.map(() => ({ log: [], answers: {} }));
+const worlds = addresses.map((address) => ({ address, log: [], answers: {} }));
+// Ports of connections that came through the stand-in proxy.
+const tunnels = new Set();
 
 const serve = (world) => async (req, res) => {
   const chunks = [];
@@ -20,7 +23,8 @@ const serve = (world) => async (req, res) => {
   const url = `https://${host}${req.url}`;
   const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => !name.startsWith(':') && !quiet.has(name)).sort(([a], [b]) => (a < b ? -1 : 1)));
   const text = body.toString('utf8');
-  world.log.push({ method: req.method, url, headers, body: text.includes('\ufffd') ? `base64:${body.toString('base64')}` : text, http: req.httpVersionMajor });
+  world.log.push({ method: req.method, url, headers, body: text.includes('\ufffd') ? `base64:${body.toString('base64')}` : text, http: req.httpVersionMajor,
+    ...(tunnels.has(`${world.address}:${(req.stream?.session?.socket ?? req.socket).remotePort}`) ? { proxy: true } : {}) });
   // The exact address first, then the one without its query. A list answers one request after another.
   const key = [`${req.method} ${url}`, `${req.method} ${url.split('?')[0]}?*`, `${req.method} https://${host}/*`].find((name) => Object.hasOwn(world.answers, name));
   let answer = key === undefined ? undefined : world.answers[key];
@@ -37,6 +41,16 @@ const serve = (world) => async (req, res) => {
 };
 const tls = { key: readFileSync(keyPath), cert: readFileSync(certPath), allowHTTP1: true };
 await Promise.all(addresses.map((address, i) => new Promise((done, fail) => createSecureServer(tls, serve(worlds[i])).on('error', fail).listen(443, address, done))));
+// http://proxy.example.com:3128 opens tunnels to the stand-in itself, whatever name is asked.
+await Promise.all(addresses.map((address, i) => new Promise((done, fail) => createHttp((_req, res) => { res.statusCode = 405; res.end(); }).on('connect', (_req, socket, head) => {
+  const line = connect({ port: 443, host: address, localAddress: address }, () => {
+    tunnels.add(`${address}:${line.localPort}`);
+    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    line.write(head);
+    line.pipe(socket).pipe(line);
+  });
+  for (const end of [line, socket]) end.on('error', () => { line.destroy(); socket.destroy(); });
+}).on('error', fail).listen(3128, address, done))));
 const control = createHttp(async (req, res) => {
   const world = worlds[Number(req.url.slice(1))];
   if (!world) { res.statusCode = 404; res.end(); return; }

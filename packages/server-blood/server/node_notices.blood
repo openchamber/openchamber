@@ -103,27 +103,6 @@ priv fn node_status_paired(req: http.Request, config: Access, pages: std.sync.Sh
     auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) && device_key(auth,config,false).is_none()
 }
 
-// Hides every session the machine's event stream would not carry. False while
-// a running or waiting one has no known folder: the hub asks again, because a
-// shorter list would read as a request that was answered.
-priv fn node_status_scope(mut p: Pages, root: str, mut hidden: Vec<str>) -> bool {
-    let complete = true
-    let now_hidden = p.buffers.hidden_ids()
-    for id in p.activity.session_ids() {
-        if p.places.known.get_view(id) is .Some(place) {
-            if place.directory != root || place.gone { hidden.push(id.clone()) }
-            continue
-        }
-        hidden.push(id.clone())
-        if now_hidden.contains(id) || p.places.absent.contains(id) { continue }
-        if !(p.activity.status(id) is .Idle) || p.activity.waiting(id) {
-            chat_want(mut p.places,id)
-            complete = false
-        }
-    }
-    complete
-}
-
 priv struct NodeRemote {
     // A new pairing never inherits what the old one said.
     binding: str,

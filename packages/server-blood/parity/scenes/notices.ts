@@ -150,6 +150,53 @@ if (process.env.ACCOUNT) {
   play('the computer is in use', () => list(['phone-1']), sent('phone-1'), (kit) => [post('/api/push/visibility', { visible: true, clientId: 'window', platform: 'web' }), wait(kit.turn(), 1300)]);
 }
 
+// A goal that ends by itself. The tick comes three seconds after the turn.
+// What goals and reviews ask OpenCode is theirs. Here only the notice counts.
+const theirs = `${skip}|^(GET|PATCH) /api/|^POST /api/session/`;
+const shed = { id: 'goal_1', objective: 'Tidy the shed', status: 'active', createdAt: 1, updatedAt: 1 } as Record<string, Json>;
+const progress = (all_done: number, remaining: number, needs_user: number): Record<string, Answer> => ({ ...world, 'POST https://gateway.example.com/jev': { json: { answers: Object.fromEntries(Object.entries({ all_done, remaining, needs_user }).map(([key, noul]) => [key, { noul }])) } } });
+const goal = (name: string, more: Record<string, Json>, set: Record<string, Json> = {}, reply: Record<string, Json> = {}, answers = world, row: Record<string, Json> = {}) => scene(`goal, ${name}`, { sessionGoalEnabled: true, sessionGoalChecker: 'classifier', ...set }, (kit) => {
+  Object.assign(kit.files, judge);
+  Object.assign(kit.core, kit.row(kit.id, { metadata: { openchamber: { goal: { ...shed, ...more } } }, ...row }), { [`PATCH /api/session/${kit.id}`]: { status: 204 } });
+  kit.core[`GET /api/session/${kit.id}/message`] = { json: { data: [{ id: 'msg_reply', type: 'assistant', finish: 'stop', agent: 'build', model: { id: 'claude-opus-4-6', providerID: 'p' }, content: [{ type: 'text', text: 'The shed is tidy.' }], tokens: { input: 900, output: 200, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 20, completed: 30 }, ...reply },
+    { id: 'msg_ask', type: 'user', text: 'Tidy it', time: { created: 10 } }], cursor: {} } };
+  return [...both, { ...wait(kit.turn(), 5500), world: answers }, { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 700 }];
+}, { skip: theirs });
+const failed = { finish: 'error', error: { type: 'ProviderError', message: 'It broke' } };
+goal('over its budget', { tokenBudget: 1000 });
+goal('over its budget, in Ukrainian', { tokenBudget: 1000 }, { locale: 'uk' });
+goal('over its budget, completion off', { tokenBudget: 1000 }, { notifyOnCompletion: false });
+goal('over its budget, no pop-ups', { tokenBudget: 1000 }, { nativeNotificationsEnabled: false });
+goal('over its budget, always', { tokenBudget: 1000 }, { notificationMode: 'always' });
+goal('a failed turn', {}, {}, failed);
+goal('too many turns', { turnsUsed: 500 });
+goal('a long objective', { tokenBudget: 1000, objective: 'Tidy the shed. '.repeat(30).trim() });
+goal('done', {}, {}, {}, progress(0.95, 0.05, 0.05));
+goal('needs the reader', {}, {}, {}, progress(0.05, 0.9, 0.95));
+goal('goes on', {}, {}, {}, progress(0.05, 0.95, 0.05));
+goal('of a pool worker', { tokenBudget: 1000 }, {}, {}, world, { metadata: { openchamber: { poolId: 'pool_1', goal: { ...shed, tokenBudget: 1000 } } } });
+// A review between two chats. Each ending is its own notice.
+const prompts = { reviewStart: 'Review it', reviewRules: 'Rules', feedbackToImplementer: 'Fix {{review_feedback}}', responseToReviewer: 'Answer {{implementation_response}}' };
+const review = (name: string, outcome: string, text: string, set: Record<string, Json> = {}, error?: Json) => scene(`review, ${name}`, set, (kit) => {
+  const other = `${kit.id}r`;
+  Object.assign(kit.core, kit.row(other, { title: 'Reviewer' }), { [`GET /api/session/${other}/message`]: { json: { data: [], cursor: {} } } });
+  const idle = { id: 'msg_idle2', type: 'idle', outcome, time: { created: 40 } };
+  for (const [verb, route] of [['POST', 'prompt'], ['POST', 'synthetic']]) kit.core[`${verb} /api/session/${other}/${route}`] = kit.core[`${verb} /api/session/${kit.id}/${route}`] = { json: { data: { id: 'msg_sent' } } };
+  const core = { ...kit.core, [`GET /api/session/${other}/message`]: { json: { data: [idle, { id: 'msg_verdict', type: 'assistant', finish: 'stop', agent: 'build', model: { id: 'claude-opus-4-6', providerID: 'p' }, content: text ? [{ type: 'text', text }] : [], time: { created: 30, completed: 35 }, ...(error ? { error } : {}) }], cursor: {} } } } as Scene['core'];
+  return [...both, { ...post('/api/auto-review/runs', { originalSessionID: kit.id, reviewSessionID: other, directory: '/p/project', prompts }), settle: 9000 },
+    { ...wait(kit.turn('succeeded', {}, { id: other }), 2500), ...(core ? { core } : {}) }, { method: 'DELETE', target: `/api/auto-review/runs/${kit.id}` }];
+}, process.env.LOUD ? { skip: '^$' } : { skip: theirs });
+const clean = 'FINAL_REVIEW_STATUS: no_remaining_findings', disputed = 'FINAL_REVIEW_STATUS: disputed';
+review('clean', 'succeeded', clean);
+review('clean, in Ukrainian', 'succeeded', clean, { locale: 'uk' });
+review('clean, no pop-ups', 'succeeded', clean, { nativeNotificationsEnabled: false });
+review('clean, completion off', 'succeeded', clean, { notifyOnCompletion: false });
+review('clean with remarks', 'succeeded', `Rename the shed.\n${clean}`);
+review('disputed', 'succeeded', `Disputed findings:\nThe shed is fine\n${disputed}`);
+review('findings', 'succeeded', 'The door is open.');
+review('a failed turn', 'failed', '', {}, { type: 'ProviderError', message: 'It **broke** '.repeat(30) });
+review('no words', 'succeeded', '');
+review('stopped', 'interrupted', '');
 // What plugins send.
 const emit = (body: Json, settle = 400, more: Partial<Step> = {}): Step => ({ method: 'POST', target: '/api/notifications/emit', body, settle, ...more });
 scene('a plugin notice', {}, (kit) => [...both, emit({ title: 'Deployed', body: 'All **good**', tag: 'deploy', sessionId: kit.id, directory: '/p/project' }), emit({ title: 'Deployed', body: 'Again', tag: 'deploy', sessionId: kit.id }), { method: 'POST', target: `/api/sessions/${kit.id}/view`, settle: 600 }]);

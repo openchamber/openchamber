@@ -47,31 +47,6 @@ int32_t oclaunch_update_attach(void) {
     return mode;
 }
 
-// Only the npm owner resolves registry tags. Consume the entire framed
-// response under the submission lock, so it cannot become an install ACK.
-uint64_t oclaunch_update_tag(int32_t canary, char *out, uint64_t cap) {
-    if (pthread_mutex_lock(&update_gate)) return 0;
-    uint64_t size = 0;
-    if (update_fd >= 0) {
-        int ok = 0;
-#ifdef __linux__
-        struct pollfd p = {update_fd, POLLIN, 0};
-        if (send(update_fd, canary ? "canary\n" : "latest\n", 7, MSG_NOSIGNAL | MSG_DONTWAIT) == 7 &&
-            poll(&p, 1, 15000) == 1) {
-            while (size < cap && recv(update_fd, out + size, 1, MSG_DONTWAIT) == 1) {
-                if (out[size] == '\n') { ok = 1; break; }
-                size++;
-            }
-        }
-#else
-        (void)canary; (void)out; (void)cap;
-#endif
-        if (!ok) { update_fd = -1; size = 0; }
-    }
-    pthread_mutex_unlock(&update_gate);
-    return size;
-}
-
 int32_t oclaunch_update_submit(const char *target, uint64_t size) {
     char line[129];
     if (!size || size >= sizeof(line) || pthread_mutex_trylock(&update_gate)) return 0;
@@ -92,7 +67,6 @@ int32_t oclaunch_update_submit(const char *target, uint64_t size) {
     return result == 1;
 }
 #else
-uint64_t oclaunch_update_tag(int32_t canary, char *out, uint64_t cap) { (void)canary; (void)out; (void)cap; return 0; }
 int32_t oclaunch_update_attach(void) { return 0; }
 int32_t oclaunch_update_submit(const char *target, uint64_t size) { (void)target; (void)size; return 0; }
 #endif

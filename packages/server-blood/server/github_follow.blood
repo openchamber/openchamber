@@ -93,27 +93,39 @@ priv fn hub_publish(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     let events = hub_observed(config,hub_follow_key(b,b.owner,b.repo,number),summary,requested)
     if events.is_empty() { return }
     let settings = assist_settings(config) ?? return
-    if change_field(settings,"notifyOnPullRequests") == .Bool(false) || change_field(settings,"nativeNotificationsEnabled") != .Bool(true) { return }
+    if change_field(settings,"notifyOnPullRequests") == .Bool(false) { return }
+    let shown = change_field(settings,"nativeNotificationsEnabled") == .Bool(true)
     let hidden = field_text(settings,"notificationMode") != "always"
     let body = "${b.owner}/${b.repo}#$number"
     let digest = std.enc.hex_32(std.crypto.sha256("${b.instance}\n$body"))
+    let item = "https://${b.instance}/${b.owner}/${b.repo}/pull/$number"
     for event in events {
+        let title = hub_notice_title(field_text(settings,"locale"),event)
+        let tag = "pull-request-${digest[0..16]}-$event"
         let payload = std.json.object()
+        hub_put(mut payload,"title",title.clone())
+        hub_put(mut payload,"body",body.clone())
+        hub_put(mut payload,"tag",tag.clone())
         hub_put(mut payload,"kind","pull-request")
-        hub_put(mut payload,"title",hub_notice_title(field_text(settings,"locale"),event))
-        hub_put(mut payload,"body",body)
-        hub_put(mut payload,"tag","pull-request-${digest[0..16]}-$event")
-        hub_put(mut payload,"itemUrl","https://${b.instance}/${b.owner}/${b.repo}/pull/$number")
-        hub_put(mut payload,"directory",b.directory)
         payload.push("requireHidden",.Bool(hidden))
-        payload.push("showWhenFocused",.Bool(!hidden))
+        hub_put(mut payload,"itemUrl",item)
+        if !b.directory.is_empty() { hub_put(mut payload,"directory",b.directory) }
         payload.push("desktopNotificationDelivered",.Bool(false))
         payload.push("desktopStdoutActive",.Bool(false))
-        let frame = "{\"type\":\"openchamber:notification\",\"properties\":${payload.finish().encode()}}"
+        let frame = if shown { "{\"type\":\"openchamber:notification\",\"properties\":${payload.finish().encode()}}" } else { "" }
+        let job = PushJob { event: "", session: "", kind: "pull-request", notice: .Some(PushNotice { title: title.clone(), body: body.clone(), tag,
+            phone: "$title: $body", url: hub_item_link("/?item=",item,"itemDir",b.directory),
+            link: hub_item_link("openchamber://tracker-item?url=",item,"dir",b.directory) }) }
         pages.with_mutex { mut p =>
-            if !p.admission.closed && p.merge_notices.len() < 64 { p.merge_notices.push((frame.clone(),hidden)) }
+            if !p.admission.closed && p.merge_notices.len() < 64 { p.merge_notices.push((frame,hidden,job)) }
         }
     }
+}
+
+// The web page and the phone name the same item in their own words.
+priv fn hub_item_link(start: str, item: str, field: str, directory: str) -> str {
+    let folder = if directory.is_empty() { "" } else { "&$field=${forward_form_encode(directory)}" }
+    "$start${forward_form_encode(item)}$folder"
 }
 
 // Only the private peer already authorized for this checkout may answer.

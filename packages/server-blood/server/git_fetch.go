@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unsafe"
 )
@@ -1106,6 +1107,8 @@ type quotaRequest struct {
 	Body      []byte      `json:"body,omitempty"`
 	TimeoutMS uint64      `json:"timeout_ms"`
 	Proxy     string      `json:"proxy"`
+	// The largest body, 1 MiB when it is not given.
+	Limit int64 `json:"limit,omitempty"`
 }
 
 type quotaReply struct {
@@ -1116,6 +1119,19 @@ type quotaReply struct {
 	Location   string `json:"location,omitempty"`
 	Timeout    bool   `json:"timeout,omitempty"`
 	Failed     bool   `json:"failed,omitempty"`
+	Code       string `json:"code,omitempty"`
+}
+
+// Names a failure as Node.js would.
+func quotaCode(err error) string {
+	var dns *net.DNSError
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "ECONNREFUSED"
+	case errors.As(err, &dns):
+		return "ENOTFOUND"
+	}
+	return "UND_ERR_SOCKET"
 }
 
 func quotaHeaderSafe(name, value string) bool {
@@ -1138,7 +1154,10 @@ func quotaHeaderSafe(name, value string) bool {
 
 func quotaFetch(q quotaRequest) quotaReply {
 	failed := quotaReply{Failed: true}
-	if q.Method != http.MethodGet && q.Method != http.MethodPost || q.TimeoutMS == 0 || q.TimeoutMS > 60000 ||
+	if q.Limit <= 0 {
+		q.Limit = 1 << 20
+	}
+	if q.Method != http.MethodGet && q.Method != http.MethodPost && q.Method != http.MethodHead || q.TimeoutMS == 0 || q.TimeoutMS > 60000 ||
 		len(q.Headers) > 64 || strings.TrimSpace(q.Proxy) == "" {
 		return failed
 	}
@@ -1147,7 +1166,7 @@ func quotaFetch(q quotaRequest) quotaReply {
 		return failed
 	}
 	u, err := url.Parse(q.URL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
 		return failed
 	}
 	var body io.Reader
@@ -1177,17 +1196,17 @@ func quotaFetch(q quotaRequest) quotaReply {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
 			return quotaReply{Timeout: true}
 		}
-		return failed
+		return quotaReply{Failed: true, Code: quotaCode(err)}
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, q.Limit+1))
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
 			return quotaReply{Timeout: true}
 		}
 		return failed
 	}
-	if len(raw) > 1<<20 {
+	if int64(len(raw)) > q.Limit {
 		return failed
 	}
 	return quotaReply{Status: res.StatusCode, Body: raw, RetryAfter: res.Header.Get("Retry-After"), GRPCStatus: res.Header.Get("Grpc-Status"), Location: res.Header.Get("Location")}
@@ -1195,7 +1214,7 @@ func quotaFetch(q quotaRequest) quotaReply {
 
 //export ocfetch_quota
 func ocfetch_quota(input unsafe.Pointer, n C.uint64_t, output unsafe.Pointer, capacity C.uint64_t) C.uint64_t {
-	if n > 8<<20 || capacity == 0 || capacity > 8<<20 || input == nil || output == nil {
+	if n > 8<<20 || capacity == 0 || capacity > 64<<20 || input == nil || output == nil {
 		return 0
 	}
 	var q quotaRequest

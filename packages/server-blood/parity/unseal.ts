@@ -90,5 +90,5 @@ export function unseal(item: { method: string; url: string; headers: Record<stri
       fields.publicKeyJwk = { ...jwk, x: '<x>', y: '<y>' };
     }
   }
-  return { request: `${item.method} ${item.url}`, headers: headers as Json, body: stamps(body) };
+  return { request: `${item.method} ${item.url}`, headers: headers as Json, body: stamps(body), ...((item as { proxy?: boolean }).proxy ? { proxy: true } : {}) };
 }

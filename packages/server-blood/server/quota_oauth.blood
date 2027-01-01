@@ -44,6 +44,7 @@ priv fn cursor_credentials(doc: std.json.Value) -> QuotaLogin {
 }
 
 priv fn cursor_login(config: Access) -> QuotaLogin needs { std.sys.Fs, std.os.Libc } {
+    if cursor_outside(config) is .Some(login) { return login.clone() }
     if !valid_profile(config) { return QuotaLogin {} }
     cursor_credentials(quota_file("${config.profile.path}/quota/cursor.json"))
 }
@@ -120,7 +121,7 @@ priv fn cursor_read(a: ocquota.Adapter, config: Access, login: QuotaLogin, at: o
         .Ok(key) => key.clone(),
         .Err(reason) => return reason.clone(),
     }
-    if token != login.key && !cursor_save(config, login, token) { return .Failed("Failed to save Cursor credentials") }
+    if token != login.key && !login.outside && !cursor_save(config, login, token) { return .Failed("Failed to save Cursor credentials") }
     let reads: Vec<ocquota.Read> = []
     for method in ["GetCurrentPeriodUsage", "GetPlanInfo", "GetCreditGrantsBalance"] {
         let response = ask(cursor_call(token, method))

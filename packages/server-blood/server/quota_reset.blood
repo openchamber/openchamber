@@ -113,7 +113,7 @@ priv fn claude_verdict(answer: ocquota.Read, quota: std.sync.Mutex<ocquota.Regis
 
 priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, zone: str) -> http.Response
-    needs { http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.sys.Process, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     let id = req.param(0) ?? ""
     if ocquota.resets_refusal(id) is .Some(reply) { return json(reply.status, reply.body.clone()) }
     let spend = meta.route_id == 1298
@@ -138,7 +138,7 @@ priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Acces
     }
     defer { if spend { quota.with { mut r => r.end_reset(id) } } }
     if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
-    let entries = quota_entries(config)
+    let entries = login_entries(config)
     if !entries.is_array() { return reset_lost(spend, .Failed) }
     let key = provider_label_key(pages)
     if key.is_empty() { return reset_lost(spend, .Failed) }

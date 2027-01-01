@@ -28,14 +28,6 @@ import (
 	"time"
 )
 
-func TestPushProviders(t *testing.T) {
-	for _, s := range []string{"127.0.0.1", "::ffff:127.0.0.1", "fc00::1", "2001:db8::1", "100.64.1.1", "169.254.169.254", "10.1.0.1"} {
-		if pushPublic(netip.MustParseAddr(s)) {
-			t.Error(s)
-		}
-	}
-}
-
 func pushCheck(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

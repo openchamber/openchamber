@@ -32,6 +32,12 @@ priv fn host_environment() -> Vec<occapabilities.Variable> needs { std.sys.Env }
     out
 }
 
+priv fn launch_environment() -> Vec<occapabilities.Variable> needs { std.sys.Env } {
+    let out: Vec<occapabilities.Variable> = []
+    for (name, value) in std.sys.Env.vars() { out.push(occapabilities.Variable { name: name.clone(), value: value.clone() }) }
+    out
+}
+
 // A loopback proxy must overwrite both forwarded headers and preserve Origin.
 priv fn browser_proxy_allowed() -> bool needs { std.sys.Env } {
     (std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND") ?? "127.0.0.1") == "127.0.0.1" &&
@@ -88,38 +94,6 @@ priv fn systemd_unit_env() -> str needs { std.sys.Env } {
 priv fn update_api_env() -> str needs { std.sys.Env } {
     let value = (std.sys.Env.var("OPENCHAMBER_UPDATE_API_URL") ?? "").trim()
     if value.is_empty() { "https://api.openchamber.dev/v1/update/check" } else { value }
-}
-
-priv fn unquote_npm(value: str) -> str {
-    let v = value.trim()
-    if v.len() >= 2 && (v.starts_with("\"") || v.starts_with("'")) && v[0..1] == v[v.len() - 1..v.len()] { return v[1..v.len() - 1].clone() }
-    v
-}
-
-priv fn npm_registry_env() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
-    for key in ["npm_config_@openchamber:registry", "NPM_CONFIG_@openchamber:REGISTRY", "npm_config_registry", "NPM_CONFIG_REGISTRY"] {
-        let value = (std.sys.Env.var(key) ?? "").trim()
-        if !value.is_empty() { return value }
-    }
-    let configured = (std.sys.Env.var("npm_config_userconfig") ?? "").trim()
-    if configured.is_empty() { configured = (std.sys.Env.var("NPM_CONFIG_USERCONFIG") ?? "").trim() }
-    if configured.is_empty() {
-        let home = (std.sys.Env.var("HOME") ?? "").trim()
-        if !home.is_empty() { configured = "$home/.npmrc" }
-    }
-    if configured.is_empty() { return "https://registry.npmjs.org" }
-    let text = std.sys.Fs.read_text(configured) ?? ""
-    for raw in text.lines() {
-        let line = raw.trim()
-        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
-        let at = line.find("=") ?? continue
-        if at < 1 { continue }
-        if line[0..at].trim() == "registry" {
-            let value = unquote_npm(line[at + 1..line.len()].clone())
-            if !value.is_empty() { return value }
-        }
-    }
-    "https://registry.npmjs.org"
 }
 
 priv fn desktop_notify_enabled() -> bool needs { std.sys.Env, std.sys.Fs } {
@@ -182,6 +156,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         git_writes: git_opened(direct || (desktop && kept)),
         policy: .Some(occapabilities.PolicyEnv.capture()),
         shell_env: host_environment(),
+        launch_env: launch_environment(),
         helper_env: helper_capture(),
         window_env: reveal_capture(),
         classifier_pin: occapabilities.ClassifierPin.capture(),
@@ -194,7 +169,6 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         skip_opencode_start: (std.sys.Env.var("OPENCODE_SKIP_START") ?? "") == "true" ||
             (std.sys.Env.var("OPENCHAMBER_SKIP_OPENCODE_START") ?? "") == "true",
         update_api_url: update_api_env(),
-        npm_registry: npm_registry_env(),
         password_configured: !password.is_empty(),
         proxy_origin: if proxy_allowed { browser_proxy_env() } else { "" },
         proxy_allowed,

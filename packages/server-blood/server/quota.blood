@@ -1,8 +1,6 @@
 namespace server
 
 priv fn quota_entries(config: Access) -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc } {
-    // This launcher passes no provider keys and has no guest grants.
-    // Neither the host environment nor a client's headers are a source.
     if config.upstream == 0 || !valid_profile(config) || refusal(config, config.root, false).is_some() { return .Null }
     let req = signed_request(config, "/api/credential", .None) ?? return .Null
     let response = opencode_execute(req.with_timeout(http.ClientTimeout { total_ms: 2500 }).with_max_response_bytes(16777216)) ?? return .Null
@@ -15,7 +13,7 @@ priv fn quota_entries(config: Access) -> std.json.Value needs { http.Client, std
 
 priv fn control_usage(call: occaller.Call, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.sys.Process, std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     let id = field_text(call.input, "providerId").trim()
     let known = quota.with { mut registry => registry.usage_page() }
     if !id.is_empty() {
@@ -52,7 +50,7 @@ priv fn quota_guard(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 
 priv layer CoreBalance(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, until: u64): UsageBalance
-    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.sys.Process, std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     fn read(a: ocquota.Adapter) -> BalanceResult {
         quota_provider(a.id, meta, config, pages, quota, reader, 0, false, until)
     }
@@ -60,10 +58,10 @@ priv layer CoreBalance(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pag
 
 priv fn quota_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
     quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, id: str) -> http.Response
-    needs { std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { std.sys.Process, std.tasks.Tasks, http.Client, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
     if quota_guard(config, pages, meta, reader, false) is .Some(answer) { return answer }
     let known = quota.with { mut registry => registry.usage_page() }
-    let entries = quota_entries(config)
+    let entries = login_entries(config)
     let discovery = ocquota.discovery(entries, [], quota_logins(config))
     let balances = provide { CoreBalance(config, pages, meta, quota, reader, std.sys.Clock.now() + QUOTA_BUDGET) } {
         usage_balances(known, id, discovery)
@@ -75,11 +73,11 @@ priv fn quota_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 priv fn quota_providers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
-    registry: ocquota.Registry) -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    registry: ocquota.Registry) -> http.Response needs { occapabilities.Idna, std.sys.Process, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) || config.upstream == 0 { return problem(503, "OpenCode unavailable") }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     if refusal(config, config.root, false) is .Some(answer) { return answer }
-    let discovery = ocquota.discovery(quota_entries(config), [], quota_logins(config))
+    let discovery = ocquota.discovery(login_entries(config), [], quota_logins(config))
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     if refusal(config, config.root, false) is .Some(answer) { return answer }

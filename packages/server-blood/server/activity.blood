@@ -37,7 +37,7 @@ priv fn notice_plain(payload: str) -> str {
 }
 
 // `nodes`: this caller also sees paired machines. `paired`: the caller is a
-// machine itself and gets only the sessions its event stream carries.
+// machine itself and gets everything of this one, in whatever folder.
 priv fn status_snapshot(mut p: Pages, req: http.Request, config: Access, nodes: bool = false, paired: bool = false) -> http.Response needs { std.sys.Clock } {
     let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
     p.activity.cleanup(now)
@@ -54,10 +54,7 @@ priv fn status_snapshot(mut p: Pages, req: http.Request, config: Access, nodes: 
         if name == "machines" { query.machines = .Some(value.clone()) }
         if name == "origin" && value == "own" { query.own = true }
     }
-    if paired {
-        query.own = true
-        if !node_status_scope(mut p, config.root, mut query.hidden) { query.connected = false }
-    }
+    if paired { query.own = true }
     let result = ocsync.Snapshot.new(now, query)
     // An own session comes last and wins over a machine's with the same ID.
     if nodes { p.node_events.remotes.for_each { id, remote => result.add(remote.activity, .Some(id.clone())) } }

@@ -53,20 +53,13 @@ priv fn update_required(host: UpdateRuntime, feed: std.json.Value, version: str)
     if update_plain(required) && update_order(host.cli,required,"release") is .Less { required } else { "" }
 }
 
-priv fn update_android(feed: std.json.Value, current: str) -> UpdateReply {
-    let status = update_field(feed,"androidStatus").as_u64() ?? 200
-    let out = std.json.object()
-    out.push("currentVersion",.Str(current.clone()))
-    if status != 404 && (status < 200 || status >= 300) {
-        out.push("available",.Bool(false))
-        out.push("error",.Str("Unable to determine versions"))
-        return update_answer(200,out.finish().encode())
-    }
+// The newest build: its version, file name and address.
+priv fn update_apk(feed: std.json.Value) -> (str,str,str) {
     let assets = update_field(feed,"assets")
     let version = ""
     let name = ""
     let url = ""
-    if status != 404 && assets.is_array() {
+    if assets.is_array() {
         for i in 0..assets.len() {
             let .Some(asset) = assets.at_view(i) else { continue }
             let file = update_text(asset,"name")
@@ -80,6 +73,19 @@ priv fn update_android(feed: std.json.Value, current: str) -> UpdateReply {
             url = update_text(asset,"browser_download_url")
         }
     }
+    (version,name,url)
+}
+
+priv fn update_android(feed: std.json.Value, current: str) -> UpdateReply {
+    let status = update_field(feed,"androidStatus").as_u64() ?? 200
+    let out = std.json.object()
+    out.push("currentVersion",.Str(current.clone()))
+    if status != 404 && (status < 200 || status >= 300) {
+        out.push("available",.Bool(false))
+        out.push("error",.Str("Unable to determine versions"))
+        return update_answer(200,out.finish().encode())
+    }
+    let (version,name,url) = update_apk(feed)
     let available = !version.is_empty() && update_order(version,current) is .Greater
     out.push("available",.Bool(available))
     out.push("releaseUrl",.Str("https://github.com/openchamber/openchamber/releases/tag/canary"))
@@ -178,11 +184,17 @@ priv fn update_check(host: UpdateRuntime, feed: std.json.Value, route: u32, quer
     update_answer(200,out.finish().encode())
 }
 
+priv fn update_notes_asked(query: std.json.Value) -> bool {
+    let version = update_text(query,"version")
+    let since = update_text(query,"since")
+    (update_plain(version) || update_canary(version)) && (query.get_view("since").is_none() || update_plain(since) || update_canary(since))
+}
+
 priv fn update_dispatch(host: UpdateRuntime, feed: std.json.Value, route: u32, query: std.json.Value) -> UpdateReply needs { UpdateInstaller } {
     if route == 802 {
         let version = update_text(query,"version")
         let since = update_text(query,"since")
-        if !(update_plain(version) || update_canary(version)) || (query.get_view("since").is_some() && !(update_plain(since) || update_canary(since))) {
+        if !update_notes_asked(query) {
             return update_answer(400,r#"{"error":"version and since must be OpenChamber versions"}"#)
         }
         let .Some(body) = update_notes(feed,version,since,false) else { return update_answer(502,r#"{"error":"Release notes are unavailable"}"#) }

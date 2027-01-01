@@ -89,7 +89,7 @@ priv struct Pages {
     priv tool_streams: Map<u64, ToolStream> = Map.new(),
     priv notice_streams: Map<u64, NoticeStream> = Map.new(),
     // Merge frames wait for the reactor to check window visibility before delivery.
-    priv merge_notices: Vec<(str,bool)> = [],
+    priv merge_notices: Vec<(str,bool,PushJob)> = [],
     // For the event WebSocket, where windows read notices.
     priv notice_frames: Vec<str> = [],
     priv admission: HostAdmission = HostAdmission {},
@@ -211,9 +211,8 @@ priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancella
         if p.browser_commands.beats.remove(ticket.id) is .Some(beat) {
             p.revoked.insert(beat.conn.raw(), beat.conn)
         }
-        if p.notice_streams.remove(ticket.id) is .Some(stream) {
-            p.revoked.insert(stream.conn.raw(), stream.conn)
-        }
+        // Its next pull finds nothing and closes the connection.
+        let _ = p.notice_streams.remove(ticket.id)
     }
     let kept: Vec<u64> = []
     p.archiving.for_each { conn, ticket => if ticket.browser == browser { kept.push(conn) } }

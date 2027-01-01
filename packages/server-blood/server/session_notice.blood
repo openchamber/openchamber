@@ -366,6 +366,7 @@ priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<st
         let phone = if body.is_empty() { title.clone() } else { notice_phone(title,body) }
         let notice = PushNotice { title, body, phone, session: event.session.clone(), tag: "review-${event.session}",
             url: "/?session=${event.session}" }
+        if queue_target(config,event.session,2000) is .Some(session) { notice.name = push_text(session,"title").trim() }
         notice_send(event,settings,notice,queue)
         return
     }
