@@ -166,7 +166,7 @@ priv fn lead_answered(config: Access, input: std.json.Value, pages: std.sync.Sha
 }
 
 priv fn lead_icon(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reference: Vec<str>) -> Option<bool>
-    needs { FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
+    needs { occrypt.Crypto, FetchNative, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, occapabilities.Idna } {
     let guest = provide { ExtHost(config,pages,std.sys.EnvMap.empty()) } { ext_find(config,pages,reference[0])? }
     if guest.is_null() || !ocext.enabled(guest) || !ocext.approved(guest) { return .Some(false) }
     let packs = queue_value(guest,"iconPacks")
@@ -178,7 +178,7 @@ priv fn lead_icon(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
 }
 
 priv fn lead_face(config: Access, input: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
-    needs { FetchNative, DispatchGate, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
+    needs { occrypt.Crypto, FetchNative, DispatchGate, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } fails { ServiceStop } {
     let id = field_text(input,"sessionId")
     let icon = field_text(input,"icon")
     let at = queue_value(input,"at")
@@ -272,7 +272,7 @@ priv fn lead_overview_shape(input: std.json.Value) fails { ServiceStop } {
 
 priv fn lead_user(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { FetchNative, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock, occapabilities.Idna } {
+    needs { occrypt.Crypto, FetchNative, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock, occapabilities.Idna } {
     provide { AnswerGate(meta,pages) } {
         let answer = lead_user_run(call,config,pages,queue) catch { ServiceStop { status, message, code, .. } =>
             return service_error(ServiceStop { status, message:if message.is_empty() { "Failed to execute ${call.action}" } else { message }, code },true)
@@ -283,7 +283,7 @@ priv fn lead_user(call: occaller.Call, config: Access, meta: http.RequestMeta, p
 
 priv fn lead_user_run(call: occaller.Call, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
-    needs { FetchNative, DispatchGate, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock, occapabilities.Idna } fails { ServiceStop } {
+    needs { occrypt.Crypto, FetchNative, DispatchGate, http.Client, std.sys.Process, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock, occapabilities.Idna } fails { ServiceStop } {
     let input = if call.input.is_object() { call.input.clone() } else { std.json.object().finish() }
     match call.action {
         "lead.answer" => return lead_answered(config,input,pages,queue)?,

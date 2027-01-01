@@ -119,7 +119,7 @@ export class Names {
   constructor(private given: ReadonlyMap<string, string> = new Map(), private posted: ReadonlyMap<string, string> = new Map()) {}
   // Events name a message as the stand-in counts it.
   event(value: string): string {
-    for (const [id, name] of this.posted) value = value.replaceAll(id, name);
+    for (const [id, name] of this.posted) value = value.replaceAll(`"inboxID":"${id}"`, `"inboxID":"${name}"`);
     return value;
   }
   text(value: string): string {

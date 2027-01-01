@@ -1,7 +1,7 @@
 namespace server
 
 priv layer BindingApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get,"/api/source-control/repository-context",682)?
         b.add(http.Method.Get,"/api/source-control/binding",683)?
@@ -65,7 +65,7 @@ test "chat binding reports a missing repository only to its browser and owner" {
 }
 
 test "ordinary repository HTTP binding starts empty, persists without a fixture account and rejects stale writes" {
-    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, http.Client.Stub(http.ClientStubConfig.empty()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("binding-store")? }
@@ -308,7 +308,7 @@ test "unmatched terminal requests delegate to the machine outside the checkout, 
 }
 
 test "SSH inventory checks the private key rather than its public sibling and refuses mixed protocols" {
-    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let home = std.r#test.TempDir.with_prefix("binding-keys")?
         defer home.close_quiet()
         let root = std.sys.Fs.resolve(home.path())?
@@ -364,7 +364,7 @@ test "provider edits preserve other associations and never approve a moved endpo
 }
 
 test "mixed Git transport grants survive profile reload and conflicts, reset leaves a tombstone" {
-    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
         let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("bindings")? }

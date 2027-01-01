@@ -1,12 +1,12 @@
 namespace server
 
-priv fn tunnel_active(owner: TunnelOwner, port: u16, ttl: TunnelTtl) -> str {
+priv fn tunnel_active(owner: TunnelOwner, port: u16, ttl: TunnelTtl) -> str needs { occrypt.Crypto } {
     let active = tunnel_optional(owner.mode)
     "\"url\":${std.json.encode(tunnel_optional(owner.url))},\"providerMetadata\":${owner.metadata},\"bootstrapExpiresAt\":${std.json.encode(owner.deadline)},\"policy\":\"tunnel-gated\",\"activeTunnelMode\":${std.json.encode(active)},\"activeSessions\":${remote_summary(owner)},\"localPort\":$port,\"ttlConfig\":${std.json.encode(ttl)}"
 }
 
 priv fn tunnel_status(owner: TunnelOwner, config: Access, port: u16, settings: std.json.Value, book: TunnelBook, provider: str) -> http.Response
-    needs { occapabilities.Idna, std.sys.Fs } {
+    needs { occrypt.Crypto, occapabilities.Idna, std.sys.Fs } {
     let entries: Vec<TunnelSummary> = []
     for row in book.entries { entries.push(TunnelSummary { id: row.id.clone(), name: row.name.clone(), hostname: row.hostname.clone() }) }
     let has_token = !entries.is_empty() || !tunnel_first(settings,["managedRemoteTunnelToken","namedTunnelToken"]).is_empty()
@@ -47,7 +47,7 @@ priv fn tunnel_validate(mut input: TunnelInput, body: std.json.Value, settings: 
 
 priv fn tunnel_request(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: TunnelOwner) -> http.Response
-    needs { TunnelIO, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { occrypt.Crypto, TunnelIO, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if !call_live(pages,meta) { return problem(401,"Authentication required") }
     let route = meta.route_id
     let start = route == 1346
@@ -154,7 +154,7 @@ priv fn tunnel_request(req: http.Request, meta: http.RequestMeta, config: Access
     let issued = (std.sys.Clock.wall().ns / 1000000).to_u64()
     owner.deadline = if ttl.bootstrapTtlMs is .Some(duration) { .Some(issued + duration) } else { .None }
     let bootstrap = std.enc.base64_str(random,.UrlNoPad)
-    owner.bootstrap = std.enc.hex_32(std.crypto.sha256(bootstrap))
+    owner.bootstrap = std.enc.hex_32(occrypt.sha256(bootstrap))
     owner.linked = true
     owner.claim = pages.with_mutex { mut p =>
         let ticket = p.calls.lookup(meta.conn_id.slot)?

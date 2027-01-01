@@ -137,7 +137,7 @@ priv fn discover_reason(kind: http.RequestError, url: std.url.Url) -> str {
 }
 
 priv fn discover_fetch(config: Access, url: std.url.Url, address: str, headers: Vec<(str, str)>, certificate: Option<DiscoverCertificate>) -> (u16, Vec<u8>)
-    needs { FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.sys.Fs } fails { DiscoverFail } {
+    needs { FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.sys.Fs } fails { DiscoverFail } {
     let failed = "Provider model endpoint failed:"
     if certificate.is_some() {
         fail DiscoverFail { why: "The client certificate cannot be used: this server cannot present one while it looks for models.", code: "client_certificate" }
@@ -159,7 +159,7 @@ priv fn discover_fetch(config: Access, url: std.url.Url, address: str, headers: 
         for (old, _value) in headers { if old.eq_ignore_ascii_case(name) { given = true } }
         if !given { req = req.with_header(name, value) ?? fail provider_lost("$failed fetch failed") }
     }
-    let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    let reply = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         http.Client.execute(req.with_max_response_bytes(5242880).with_timeout(http.ClientTimeout { total_ms: 8000, connect_ms: 8000, headers_ms: 8000, idle_ms: 8000 })) catch {
             http.ClientError.Request { kind, .. } => fail provider_lost("$failed ${discover_reason(kind, url)}"),
             http.ClientError.Response { kind, .. } => {
@@ -181,7 +181,7 @@ priv fn discover_catalog(config: Access, models: std.sync.Mutex<ModelsCache>, tu
 
 priv fn discover_models(config: Access, body: std.json.Value, stored: DiscoverStored, models: std.sync.Mutex<ModelsCache>, turn: std.sync.Mutex<bool>,
     reader: std.sync.Mutex<ocsettings.Reader>, order: (str, str) -> Ordering) -> std.json.Value
-    needs { FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.sys.Fs, std.os.Libc } fails { DiscoverFail } {
+    needs { FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.sys.Fs, std.os.Libc } fails { DiscoverFail } {
     if !body.is_object() { fail DiscoverFail { why: "Request body is required" } }
     let (url, address) = discover_address(body)?
     let key = occonfig.js_trim(occonfig.text(body, "apiKey"))
@@ -210,7 +210,7 @@ priv fn discover_models(config: Access, body: std.json.Value, stored: DiscoverSt
 
 priv fn provider_discover(req: http.Request, call: ProviderCall, body: std.json.Value, models: std.sync.Mutex<ModelsCache>, turn: std.sync.Mutex<bool>,
     reader: std.sync.Mutex<ocsettings.Reader>, order: (str, str) -> Ordering) -> http.Response
-    needs { FetchNative, http.Client, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.sys.Fs, std.os.Libc } {
+    needs { FetchNative, http.Client, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.sys.Fs, std.os.Libc } {
     let id = occonfig.js_trim(occonfig.text(body, "providerID"))
     let stored = DiscoverStored { env: call.config.shell_env.clone() }
     if !id.is_empty() {
@@ -254,11 +254,11 @@ priv fn ocproviderconfig.Owner.key(owner: ocproviderconfig.Owner, env: Vec<occap
 // an address this key was confirmed for.
 priv struct ProjectEndpoint { key: str, file: str, mark: str }
 
-priv fn provider_pair(a: str, b: str) -> str {
-    std.enc.hex_32(std.crypto.sha256("[${std.json.encode(a)},${std.json.encode(b)}]"))
+priv fn provider_pair(a: str, b: str) -> str needs { occrypt.Crypto } {
+    std.enc.hex_32(occrypt.sha256("[${std.json.encode(a)},${std.json.encode(b)}]"))
 }
 
-priv fn project_endpoint(call: ProviderCall, id: str, address: str) -> Option<ProjectEndpoint> needs { http.Client, std.sys.Fs } fails { FolderWrong } {
+priv fn project_endpoint(call: ProviderCall, id: str, address: str) -> Option<ProjectEndpoint> needs { occrypt.Crypto, http.Client, std.sys.Fs } fails { FolderWrong } {
     let active: Vec<std.json.Value> = []
     for row in provider_credentials(call.config)? {
         if field_text(row, "integrationID") == id && occonfig.field(row, "active") == .Bool(true) { active.push(row.clone()) }
@@ -276,7 +276,7 @@ priv fn ProjectEndpoint.confirmed(e: ProjectEndpoint) -> bool needs { std.sys.Fs
 
 priv fn provider_discover_machine(call: ProviderCall, body: std.json.Value, models: std.sync.Mutex<ModelsCache>, turn: std.sync.Mutex<bool>,
     reader: std.sync.Mutex<ocsettings.Reader>, order: (str, str) -> Ordering) -> http.Response
-    needs { FetchNative, http.Client, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.sys.Fs, std.os.Libc } {
+    needs { occrypt.Crypto, FetchNative, http.Client, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, std.sys.Random, std.sys.Dns, std.sys.Fs, std.os.Libc } {
     if !ocproviderconfig.machine_discovery(body) {
         return problem(400, "Use an HTTP(S) provider address and literal credentials for remote discovery.")
     }

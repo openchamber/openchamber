@@ -121,7 +121,7 @@ priv fn work_here(config: Access, call: occaller.Call) -> bool needs { std.sys.F
 
 priv fn lead_work(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native } {
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, ModelCollation, ocorchestrator.Native } {
     let here = occaller.target(call.input) is .Ok(.Local)
     let asked = call.clone()
     if here { asked.input = agent_without(call.input,"target") }
@@ -134,7 +134,7 @@ priv fn lead_work(call: occaller.Call, config: Access, meta: http.RequestMeta, p
 
 priv fn lead_worked(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native } fails { ServiceStop } {
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, ModelCollation, ocorchestrator.Native } fails { ServiceStop } {
     let sent = machine_time()
     let parent = call.session
     let lead = ocknowledge.lead_mark(control_exists(config,parent)?)

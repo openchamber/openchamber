@@ -7,7 +7,7 @@ priv fn system_header(res: http.TestRes, name: str) -> str {
 
 // The live admission and handlers. Only OpenCode and the dev server are stand-ins.
 priv layer SystemApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
-    needs { AccountGate, PreviewIO, TunnelIO, http.Client, ocuisecret.Native, occapabilities.Idna, ocpairing.Native, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, AccountGate, PreviewIO, TunnelIO, http.Client, ocuisecret.Native, occapabilities.Idna, ocpairing.Native, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let sessions: std.sync.Mutex<BrowserSession> = browser_sessions(false)
     let settings: std.sync.Mutex<ocsettings.Reader> = settings_reader(config)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { system_routes(mut b)? }

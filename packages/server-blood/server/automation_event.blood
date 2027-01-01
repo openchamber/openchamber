@@ -73,7 +73,7 @@ priv fn event_pull_step(wait: EventWait, directory: str, args: std.json.Value, a
 }
 
 priv fn event_pull(config: Access, timer: AutomationTimer, wait: EventWait) -> Option<EventStep>
-    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots,
+    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls,
         std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
     let args = timer.rule.get("args") ?? return .None
     let url = field_text(args,"url").trim()
@@ -244,8 +244,8 @@ priv fn event_active(pages: std.sync.Shared<std.sync.Mutex<Pages>>, timer: Autom
 }
 
 priv fn automation_event_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { AutomationLease, AutomationVM, GuestWait, http.Client, ocrepo.Native, FetchNative, occapabilities.Idna,
-        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    needs { occrypt.Crypto, AutomationLease, AutomationVM, GuestWait, http.Client, ocrepo.Native, FetchNative, occapabilities.Idna,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
     provide { ClockVM } {
         automation_queue_pass(config,pages)
         event_step(config,pages)
@@ -256,7 +256,7 @@ priv fn automation_event_pass(config: Access, pages: std.sync.Shared<std.sync.Mu
 // restart at any point neither loses the event nor starts it twice.
 priv fn event_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { AutomationLease, ClockScript, GuestWait, http.Client, ocrepo.Native, FetchNative,
-        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
     let now = machine_time()
     let timer = pages.with_mutex({ mut p => event_select(mut p,now) }) ?? return
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return

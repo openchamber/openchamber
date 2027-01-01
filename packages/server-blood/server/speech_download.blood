@@ -3,7 +3,7 @@ namespace server
 // One task per voice, so a large download never delays another. The caller
 // cancels this at shutdown, which also ends a download from a silent server.
 priv fn voice_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
+    needs { VoiceProcs, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.tasks.Tasks } {
     let ready = std.sync.Channel.new<str>(3)
     defer ready.release()
     scope {
@@ -19,11 +19,11 @@ priv fn voice_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 }
 
 priv fn voice_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, ready: std.sync.Channel<str>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls, std.sys.Dns, std.tasks.Tasks } {
     loop {
         let id = ready.recv() ?? break
         let .Some(tree) = voice_tree(id) else { continue }
-        let error = provide { tls.Unaudited, http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } {
+        let error = provide { http.DnsLookup, http.Client.Live, http.Client.Redirects(http.RedirectConfig {}) } {
             voice_install(voice_root(config), tree, { done => pages.with_mutex { mut p =>
                 if p.voice_files.jobs.lookup(id) is .Some(job) {
                     p.voice_files.jobs.insert(id.clone(), VoiceJob { running: true, done, total: job.total })

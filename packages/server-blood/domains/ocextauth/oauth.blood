@@ -699,7 +699,7 @@ priv fn start_guest_core(
     guest: std.json.Value,
     integration: std.json.Value,
     origin: str,
-) -> std.json.Value needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } fails { Fault } {
+) -> std.json.Value needs { occrypt.Crypto, std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } fails { Fault } {
     let oauth = ocext.field(integration, "oauth")
     if resolve_auth(integration) != "oauth" || !occonfig.truthy(oauth) {
         fail oauth_fault("NO_INTEGRATION", "This guest does not declare OAuth.")
@@ -718,7 +718,7 @@ priv fn start_guest_core(
     }
     let verifier_bytes = std.sys.Random.bytes(32) ?? fail Fault.Internal
     let verifier = std.enc.base64_str(verifier_bytes.view_of(), .UrlNoPad)
-    let challenge = std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad)
+    let challenge = std.enc.base64_str(occrypt.sha256(verifier), .UrlNoPad)
     let state_bytes = std.sys.Random.bytes(32) ?? fail Fault.Internal
     let state = std.enc.base64_str(state_bytes.view_of(), .UrlNoPad)
     let redirect_uri = guest_redirect_uri(origin, id.clone())
@@ -767,7 +767,7 @@ pub fn start(
     file: str,
     guest: std.json.Value,
     origin: Option<str>,
-) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } {
+) -> Answer needs { occrypt.Crypto, std.sys.Fs, std.sys.Random, std.sys.Clock, Wire } {
     if !occonfig.truthy(ocext.field(guest, "integration")) {
         return answer_json(404, error_body("not-found"))
     }

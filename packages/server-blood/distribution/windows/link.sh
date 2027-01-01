@@ -26,6 +26,17 @@ fi
   GOOS=windows GOARCH=$arch CGO_ENABLED=0 GOPROXY=off GOWORK=off \
     go build -mod=readonly -trimpath -buildvcs=false -o "$tmp/bin/openchamber-server.exe" .
 )
+# The objects of AWS-LC name the Microsoft libraries in capitals, and the C++ one
+# although they use nothing of it.
+mkdir "$tmp/lib"
+for name in MSVCRT OLDNAMES; do
+  lower=${name,,}
+  [[ -e $kit/lib/$name.lib ]] || ln -s "$kit/lib/$lower.lib" "$tmp/lib/$name.lib"
+done
+export OC_LINK_FLAGS="-Wl,-libpath:$tmp/lib -Wl,-nodefaultlib:msvcprt.lib"
+# A kit without the Windows SDK keeps all of stdio in one object, which then
+# meets the same inline functions of the UCRT in AWS-LC.
+if grep -aq 'stdio\.obj/' "$kit/lib/legacy_stdio_definitions.lib" 2>/dev/null; then OC_LINK_FLAGS+=" -Wl,-force:multiple"; fi
 # The MinGW UCRT headers rely on inline definitions for e.g. SecureZeroMemory.
 # Keep the fast Blood dev link while optimizing only the C compilation steps.
 {
@@ -46,8 +57,10 @@ CC
     cat <<'CC'
 if [[ " $* " != *" --target=$OC_WINDOWS_TARGET "* ]]; then exec clang-18 "$@"; fi
 if [[ " $* " == *".c "* ]]; then
-  args=()
+  # The kit has the headers of OpenSSL too: those of a package go first.
+  args=() files=()
   for flag in "$@"; do
+    if [[ ${#files[@]} != 0 || $flag == -- ]]; then files+=("$flag"); continue; fi
     case "$flag" in
       --target=*) args+=("--target=${OC_WINDOWS_TARGET%%-*}-w64-windows-gnu") ;;
       -fms-runtime-lib=*) ;;
@@ -56,12 +69,21 @@ if [[ " $* " == *".c "* ]]; then
   done
   exec clang-18 -D_WIN32_WINNT=0x0A00 -D_UCRT -D__USE_MINGW_ANSI_STDIO=0 \
     -DU_DISABLE_RENAMING=1 -fno-emulated-tls -Werror=implicit-function-declaration \
-    -I"$OC_LINK_TEMP" -I"$OC_STAGE_INCLUDE" -I"$OC_LINK_ROOT/include" \
-    -isystem "$OC_LINK_ROOT/mingw" "${args[@]}"
+    -I"$OC_LINK_TEMP" -I"$OC_STAGE_INCLUDE" "${args[@]}" \
+    -isystem "$OC_LINK_ROOT/include" -isystem "$OC_LINK_ROOT/mingw" "${files[@]}"
 fi
-exec clang-18 "-B$OC_LINK_TEMP" "-Wl,-libpath:$OC_LINK_ROOT/lib" "$@"
+exec clang-18 "-B$OC_LINK_TEMP" "-Wl,-libpath:$OC_LINK_ROOT/lib" $OC_LINK_FLAGS "$@"
 CC
   else
+    cat <<'CC'
+# A frozen kit puts its OpenSSL headers first. occrypt needs those of AWS-LC.
+if [[ " $* " == *"/occrypt/"*.c" "* ]]; then
+  for flag in "$@"; do
+    if [[ $flag == -I*/native/*/include ]]; then export CCC_OVERRIDE_OPTIONS="#^$flag"; fi
+  done
+fi
+CC
+    printf 'if [[ " $* " != *" -c "* ]]; then set -- %s "$@"; fi\n' "$OC_LINK_FLAGS"
     printf 'exec %q -I%q -I%q "$@"\n' "$kit/bin/cc" "$tmp" "$stage/include"
   fi
 } > "$tmp/cc"

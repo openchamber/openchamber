@@ -28,7 +28,7 @@ priv fn account_client(entry: std.json.Value) -> str {
 }
 
 priv fn account_start(mut flows: AccountFlows, permit: ocguestservice.Permit, generation: (u64,u64),
-    row: ServiceSnapshot, entry: std.json.Value, uri: str) -> http.Response needs { std.sys.Random, std.sys.Clock } {
+    row: ServiceSnapshot, entry: std.json.Value, uri: str) -> http.Response needs { occrypt.Crypto, std.sys.Random, std.sys.Clock } {
     let client = field_text(entry,"clientId")
     if client.is_empty() || !account_matches(entry.get("clientTarget") ?? .Null,row) {
         return json(400,r#"{"error":"CLIENT_MISSING","message":"Client id is missing. Save it in Integrations first."}"#)
@@ -36,7 +36,7 @@ priv fn account_start(mut flows: AccountFlows, permit: ocguestservice.Permit, ge
     if flows.sequence == std.u64.MAX { return service_unavailable() }
     let state = std.enc.base64_str(std.sys.Random.bytes(32) ?? return service_unavailable(),.UrlNoPad)
     let verifier = std.enc.base64_str(std.sys.Random.bytes(32) ?? return service_unavailable(),.UrlNoPad)
-    let challenge = std.enc.base64_str(std.crypto.sha256(verifier),.UrlNoPad)
+    let challenge = std.enc.base64_str(occrypt.sha256(verifier),.UrlNoPad)
     let target = oauth_target(row)
     flows.sequence += 1
     let handle = flows.sequence
@@ -144,7 +144,7 @@ priv fn account_live(config: Access, guests: std.sync.Mutex<GuestOwner>, owner: 
 priv fn account_flow(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>, generation: (u64,u64),
     row: ServiceSnapshot, cmd: ocguestservice.Command, callback: AccountCallback, uri: str) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna, tls.Tls } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna, tls.Tls } {
     let p = cmd.permit
     let id = p.id
     if p.op is .Start {

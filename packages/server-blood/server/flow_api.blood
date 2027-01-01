@@ -133,7 +133,7 @@ priv fn flow_input(req: http.Request, action: str, root: str) -> Result<std.json
 
 priv fn flow_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: FlowOwner) -> http.Response
-    needs { FlowHost, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { occrypt.Crypto, FlowHost, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     let action = flow_action(req)
     if action == "" { return problem(404, "Unknown workflow action: ${req.param(1) ?? ""}") }
     let input = match flow_input(req, action, config.root) {
@@ -240,7 +240,7 @@ priv fn flow_history_hooks(config: Access) -> Option<std.json.Value> needs { std
 // Only the live directory list grant can disclose a direct delivery. A
 // missing parent is not such a grant. Session queries never enter this path.
 priv fn flow_history(config: Access, scope: ocflow.Scope, row: std.json.Value, hooks: std.json.Value)
-    -> bool needs { std.os.Libc } {
+    -> bool needs { occrypt.Crypto, std.os.Libc } {
     if scope.caller != "ui" || !scope.allowed || !scope.enabled || !scope.policy ||
         scope.trusted || scope.worker || scope.lead || scope.session != "" || scope.directory != config.root ||
         field_text(row,"directory") != config.root || !(row.get("parentSessionId") ?? return false).is_null() { return false }
@@ -275,7 +275,7 @@ priv fn flow_history(config: Access, scope: ocflow.Scope, row: std.json.Value, h
     let identity = scope.clone()
     identity.saved_name = saved.clone()
     identity.delivery_id = proof.delivery.clone()
-    if std.crypto.ct_eq(seal,automation_seal(config,hook,identity,proof.digest)) { return true }
+    if occrypt.same(seal,automation_seal(config,hook,identity,proof.digest)) { return true }
 
     // Legacy deliveries and rotated keys cannot verify the original seal.
     // Keep the previous exact-source requirement and independently require

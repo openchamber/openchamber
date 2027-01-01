@@ -235,12 +235,12 @@ priv fn browser_site(fields: http.ClientHeaders) -> bool {
 
 // Over the network only a key issued to one device or computer may come, and
 // each can be ended by itself. The server's own token stays on this machine.
-priv fn lan_key(fields: http.ClientHeaders, config: Access) -> bool {
+priv fn lan_key(fields: http.ClientHeaders, config: Access) -> bool needs { occrypt.Crypto } {
     let .Some(auth) = fields.get("authorization") else { return true }
     auth.starts_with("Bearer oc_client_") && !auth.starts_with("Bearer oc_client_desktop_") && !authorized(fields, config.token)
 }
 
-priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool needs { std.sys.Fs } {
+priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool needs { occrypt.Crypto, std.sys.Fs } {
     let proxy_origin = pinned_proxy_origin(fields, config)
     let proxy = !proxy_origin.is_empty()
     if proxy && route == 33 && fields.get("origin") != .Some(proxy_origin.clone()) { return false }
@@ -320,7 +320,7 @@ priv fn tunnel_locked(pages_ready: bool) -> http.Response {
 }
 
 // The password session of a browser, a device key, or an address key either of them took.
-priv fn holds_session(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> bool {
+priv fn holds_session(fields: http.ClientHeaders, session: BrowserSession, now: u64) -> bool needs { occrypt.Crypto } {
     cookie_authorized(fields, session, now) || session.keyed is .Some(_) ||
         (browser_grant(fields, session, false, now) is .Some(grant) && !grant.client.is_empty())
 }
@@ -354,7 +354,7 @@ priv fn ws_invalid_origin() -> http.Response {
     ws_plain(403, "Invalid origin")
 }
 
-priv fn admission(req: http.Request, config: Access, session: BrowserSession, owned: bool = false, scope_state: ScopeState = ScopeState {}) -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+priv fn admission(req: http.Request, config: Access, session: BrowserSession, owned: bool = false, scope_state: ScopeState = ScopeState {}) -> http.ExchangeHeadVerdict needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Some(fields) = request_headers(req) else { return .Reply(problem(400, "Invalid headers")) }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
     let upgrade = fields.get("upgrade").is_some() || fields.get("sec-websocket-key").is_some()

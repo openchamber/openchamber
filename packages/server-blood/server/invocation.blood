@@ -37,7 +37,7 @@ priv fn attach_source(mut state: Executions, child: ocinvocation.Child, token: s
 }
 
 priv fn begin_execute(mut state: Executions, child: ocinvocation.Child, frame: ocinvocation.Execution, authorization: str)
-    -> Result<ocinvocation.Accepted, ocinvocation.Failure> needs { ExecuteSource } {
+    -> Result<ocinvocation.Accepted, ocinvocation.Failure> needs { occrypt.Crypto, ExecuteSource } {
     if !ExecuteSource.trusted_and_alive(child) {
         retire_source(mut state, child)
         return .Err(.Denied)
@@ -51,7 +51,7 @@ priv fn begin_execute(mut state: Executions, child: ocinvocation.Child, frame: o
 // The only supported dispatch is a synchronous, local projection. Never
 // accept a second body or forward the ticket to the HTTP control route.
 priv fn execute_private(owner: std.sync.Mutex<Executions>, child: ocinvocation.Child,
-    frame: ocinvocation.Execution, authorization: str) -> Result<occaller.Reply, ocinvocation.Failure> needs { ExecuteSource } {
+    frame: ocinvocation.Execution, authorization: str) -> Result<occaller.Reply, ocinvocation.Failure> needs { occrypt.Crypto, ExecuteSource } {
     let accepted = owner.with { mut state => begin_execute(mut state, child, frame, authorization) }
     let pending = match accepted {
         .Ok(value) => value,

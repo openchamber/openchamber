@@ -273,7 +273,7 @@ ${play.fixture}")
             ("OPENCHAMBER_LOCAL_TOKEN",PARITY_TOKEN),("OPENCHAMBER_LOCAL_DIST","/p/dist")] { env = env.set(name,value)? }
         let shared = std.sync.Shared.new_mutex(move play)
         defer shared.release_mutex()
-        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("/p/libexec/server"), NoSockets, FilesFront(shared) } { launch() }
+        let code = provide { std.sys.Env.Fixed(move env), InstalledAt("/p/libexec/server"), octls.Sys, octls.Live, NoSockets, FilesFront(shared) } { launch() }
         shared.with_mutex { mut done =>
             for line in done.wrong { std.sys.Stdio.eprintln("DIFFERENT\t$line") }
             std.sys.Stdio.eprintln("parity files: ${done.asked} requests, ${done.same} same, ${done.wrong.len()} different, server code $code")

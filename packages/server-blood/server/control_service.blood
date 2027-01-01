@@ -15,7 +15,7 @@ priv fn control_serves(action: str) -> bool {
 
 priv fn control_service(call: occaller.Call, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str = "", label: str = "") -> http.Response
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native } {
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, ModelCollation, ocorchestrator.Native } {
     let input = if call.input.is_object() { call.input.clone() } else { std.json.object().finish() }
     let answer = control_served(call, input, config, meta, pages, writes, queue, hub, label) catch { ServiceStop { status, message, code, partial, session, folder } =>
         return service_error(ServiceStop { status, message: if message.is_empty() { "Failed to execute ${call.action}" } else { message }, code, partial, session, folder }, true)
@@ -25,7 +25,7 @@ priv fn control_service(call: occaller.Call, config: Access, meta: http.RequestM
 
 priv fn control_served(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, ModelCollation, ocorchestrator.Native }
     fails { ServiceStop } {
     if peer_run(call, input, config, meta, pages, writes, queue, hub, label)? is .Some(done) { return done }
     control_run(call, input, config, meta, pages, writes, queue)?
@@ -235,7 +235,7 @@ priv fn control_payload(input: std.json.Value, folder: str) -> std.json.Value {
 priv fn control_submit(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     remote: Option<RemoteWork> = .None, returned: bool = false) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, ModelCollation, ocorchestrator.Native }
     fails { ServiceStop } {
     control_flags(call.action, input, call.session)?
     let id = service_text(input, "sessionId")
@@ -718,7 +718,7 @@ priv fn control_look(call: occaller.Call, input: std.json.Value, config: Access,
 
 priv fn control_run(call: occaller.Call, input: std.json.Value, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> std.json.Value
-    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, ModelCollation, ocorchestrator.Native }
+    needs { SessionTrees, ProjectFiles, std.sys.Process, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, ModelCollation, ocorchestrator.Native }
     fails { ServiceStop } {
     match call.action {
         "session.create" | "session.send" | "session.fork" => control_submit(call, input, config, meta, pages, writes, queue)?,

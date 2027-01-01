@@ -97,7 +97,7 @@ priv fn service_installed(row: ServiceSnapshot) -> Option<ocguestservice.Install
 
 priv fn service_request(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>)
-    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna, ActionWire, tls.Tls } {
+    -> http.Response needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna, ActionWire, tls.Tls } {
     let .Some(op) = service_op(meta.route_id) else { return problem(404, "Not found") }
     let widget = meta.route_id == 383 || meta.route_id == 384
     let action = meta.route_id == 384

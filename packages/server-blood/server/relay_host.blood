@@ -91,7 +91,7 @@ priv fn relay_open(config: Access) -> bool needs { std.sys.Fs, occapabilities.Id
 }
 
 // The identity file has both keys once Relay was prepared here.
-priv fn relay_encryption(config: Access) -> Option<std.json.Value> needs { std.sys.Fs } {
+priv fn relay_encryption(config: Access) -> Option<std.json.Value> needs { occrypt.Crypto, std.sys.Fs } {
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/relay-identity.json",1048576) ?? return .None
     let doc = std.json.Value.parse_bytes(bytes.view_of()) ?? return .None
     let key = ocsettings.relay_public(doc.get("encryptionKey") ?? .Null)
@@ -101,7 +101,7 @@ priv fn relay_encryption(config: Access) -> Option<std.json.Value> needs { std.s
     .Some(out.finish())
 }
 
-priv fn relay_prepare(config: Access, at: RelayPlace) -> Option<str> needs { PushDisk, std.sys.Fs, std.os.Libc } {
+priv fn relay_prepare(config: Access, at: RelayPlace) -> Option<str> needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc } {
     let .Ok(id) = relay_identity(config,at.key) else { return .None }
     if !id.is_empty() && at.key.is_null() && relay_encryption(config).is_some() { return .Some(id) }
     let dir = push_profile_lock(config)
@@ -132,7 +132,7 @@ priv fn relay_save(config: Access, state: ocsettings.Reader, enabled: bool, url:
     valid_profile(config) && state.save_relay(config.profile.dev,config.profile.inode,enabled,url)
 }
 
-priv fn relay_offer(config: Access, at: RelayPlace, id: str) -> Option<str> needs { std.sys.Fs } {
+priv fn relay_offer(config: Access, at: RelayPlace, id: str) -> Option<str> needs { occrypt.Crypto, std.sys.Fs } {
     let key = relay_encryption(config)?
     .Some("{\"type\":\"relay\",\"relayUrl\":${std.json.encode(at.url)},\"serverId\":${std.json.encode(id)},\"hostEncPubJwk\":${key.encode()},\"priority\":30}")
 }
@@ -140,7 +140,7 @@ priv fn relay_offer(config: Access, at: RelayPlace, id: str) -> Option<str> need
 // An invitation switches Relay on. It does not wait for the connection: the
 // host keeps trying, and the address and keys in the invitation stay the same.
 priv fn relay_ensure(config: Access, _turn: RelayTurn, port: u16) -> Option<str>
-    needs { PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
     let state = ocsettings.Reader.new(config.profile.path)
     let at = relay_place(config,mut state)?
     let id = relay_prepare(config,at)?
@@ -151,7 +151,7 @@ priv fn relay_ensure(config: Access, _turn: RelayTurn, port: u16) -> Option<str>
 
 /// The route for a device that is already paired. It never switches Relay on.
 priv fn relay_candidate(config: Access, _turn: RelayTurn) -> Option<str>
-    needs { PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
     let state = ocsettings.Reader.new(config.profile.path)
     let at = relay_place(config,mut state)?
     if !at.enabled { return .None }
@@ -176,7 +176,7 @@ priv fn relay_demand(config: Access) -> Option<bool>
 
 // Relay runs exactly while a device or an invitation needs it.
 priv fn relay_settle(config: Access, turn: RelayTurn, port: u16)
-    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
     let needed = relay_demand(config) ?? return
     if needed && relay_open(config) {
         let _ = relay_ensure(config,turn,port)
@@ -190,7 +190,7 @@ priv fn relay_settle(config: Access, turn: RelayTurn, port: u16)
 }
 
 priv fn relay_reconcile(config: Access, port: u16)
-    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
     if !relay_owner_host(config) { return }
     let turn = relay_turn(config) ?? return
     defer turn.close_quiet()
@@ -199,7 +199,7 @@ priv fn relay_reconcile(config: Access, port: u16)
 
 /// Runs until the server stops. An invitation can expire without a request.
 priv fn relay_loop(config: Access, stop: std.sync.Channel<u8>)
-    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
     if !relay_owner_host(config) || !valid_profile(config) { return }
     loop {
         relay_reconcile(config,config.port)
@@ -248,7 +248,7 @@ priv fn lan_first(all: Vec<str>, host: str) -> Vec<str> {
 
 /// Devices and invitations, with Relay following them.
 priv fn relay_pairing(req: http.Request, config: Access, rate: std.sync.Mutex<Rate>, mut ended: Vec<str>, port: u16, tunnel_owner: bool = false, peer: str = "") -> http.Response
-    needs { AccountGate, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    needs { occrypt.Crypto, AccountGate, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
     let route = req.route_id
     let lan = if route == 1809 || route == 1810 { lan_first(lan_origins(config), req.header("host") ?? "") } else { [] }
     if relay_owner_host(config) && (route == 1810 || (route == 42 && owner_request(req,config))) {
@@ -274,7 +274,7 @@ priv fn relay_pairing(req: http.Request, config: Access, rate: std.sync.Mutex<Ra
 }
 
 priv fn relay_request(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>, port: u16 = 0) -> http.Response
-    needs { PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    needs { occrypt.Crypto, PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
     let turn = relay_turn(config) ?? return problem(503,"Private profile unavailable")
     defer turn.close_quiet()
     let .Some(env) = config.policy else { return problem(503,"Policy unavailable") }

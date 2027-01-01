@@ -17,12 +17,12 @@ priv layer StartupLease(config: Access, children: std.sync.Mutex<Vec<ocprocess.C
 }
 
 priv fn automation_ready(config: Access, children: std.sync.Mutex<Vec<ocprocess.Child>>)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, AutomationVM } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, AutomationVM } {
     provide { StartupLease(config,children), ClockVM } { automation_recover(config) }
 }
 
 priv fn automation_recover(config: Access)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ClockScript, AutomationLease } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ClockScript, AutomationLease } {
     if !automation_owner(config) || !valid_profile(config) || automation_blocked(config) { return }
     let journal = private_directory("${config.profile.path}/workflow-runs-native")
     if journal.path == "" || !AutomationLease.current() { return }
@@ -44,7 +44,7 @@ priv fn automation_recover(config: Access)
 }
 
 priv fn automation_resume(config: Access, runs: std.os.DirFd, id: str)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ClockScript, AutomationLease } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ClockScript, AutomationLease } {
     let generation = result_raw(runs,"$id.generation") ?? return
     if !generation.starts_with("v2:") { return }
     let raw = result_raw(runs,"$id.json") ?? return
@@ -68,7 +68,7 @@ priv fn automation_resume(config: Access, runs: std.os.DirFd, id: str)
         enabled: true, policy: true, auto: "never", lead: false, worker: false, now: machine_time(),
         fresh: id.clone(), message: "", saved_name: move name, source: move source,
         catalog: "[]", approvals: [], machines: [], trusted: true, delivery_id: move delivery }
-    if !std.crypto.ct_eq(generation,automation_seal(config,hook,grant,std.enc.hex_32(std.crypto.sha256(raw)))) { return }
+    if !occrypt.same(generation,automation_seal(config,hook,grant,std.enc.hex_32(occrypt.sha256(raw)))) { return }
     let slot = ocflow.trigger_slot(config.profile.path,grant) ?? return
     if slot.pending != id || slot.id != id || slot.notification == "" { return }
     let _ = automation_consume(config,grant,id,slot.notification)

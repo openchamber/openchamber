@@ -70,7 +70,7 @@ priv fn node_event_ticket(mut p: Pages, meta: http.RequestMeta) -> bool {
 }
 
 priv fn node_event_export(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, client: str) -> http.Outcome needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, client: str) -> http.Outcome needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
     if !node_event_host(config) || refusal(config,config.root,false).is_some() {
         return .Reply(transit())
     }

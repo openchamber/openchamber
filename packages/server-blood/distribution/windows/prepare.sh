@@ -21,6 +21,11 @@ cd "$server"
 cp workspace.blood package.lock "$work/"
 bash distribution/sources.sh "$work" standalone
 cp -R integration/native-workflow-host/src "$work/wfhost"
+# The patched standard library reaches ntdll through these functions. The server
+# has them from ocdirlock, and the workflow host is a program of its own.
+cp "$here/overlay/domains/ocdirlock/nt.c" "$work/wfhost/nt.c"
+sed -i 's/^\( *\)common: Link.*/&\n\1windows: Link { c_sources: ["nt.c"] }/' "$work/wfhost/package.blood"
+grep -Fq '"nt.c"' "$work/wfhost/package.blood"
 while read -r hash; do
   [[ -d $pkgs/$hash && ! -L $pkgs/$hash ]]
 done < <(sed -n 's/.*hash: "blake3:\([0-9a-f]*\)".*/\1/p' package.lock | sort -u)

@@ -124,7 +124,7 @@ priv fn space_named(config: Access) -> bool { !config.inside.agent_title.is_empt
 // Every caller web lets in may read the title: the owner, a paired device and
 // a paired computer. It is the agent's proposal, never the person's own name.
 priv fn space_title_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { occrypt.Crypto, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
         return .Reply(problem(400,"Ambiguous credentials"))
     }

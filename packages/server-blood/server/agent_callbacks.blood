@@ -23,19 +23,19 @@ priv fn agent_callback_routes(mut b: http.RouterBuilder) fails { http.RouteConfl
     b.add_with_plan(http.Method.Post, "/api/openchamber/agent-tool/lead-compaction", 2184, .Worker { max_bytes: .Some(16384) })?
 }
 
-priv fn agent_signed(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+priv fn agent_signed(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { occrypt.Crypto } {
     if config.limit_token.len() < 32 { return false }
     let near = if config.embedded_dir.is_empty() {
         pages.with_mutex({ mut p => peer_of(p.peers, meta.conn_id) }) is .Some(ip) && loopback_ip(ip)
     } else { req.header("x-openchamber-embedded-network").is_none() }
     if !near { return false }
     let sent = req.header("authorization") ?? return false
-    sent.starts_with("Bearer ") && std.crypto.ct_eq(sent, "Bearer ${config.limit_token}")
+    sent.starts_with("Bearer ") && occrypt.same(sent, "Bearer ${config.limit_token}")
 }
 
 priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
-    needs { http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     if !agent_signed(req, meta, config, pages) {
         return if meta.route_id == AGENT_REVIEW { web_send_status(401) } else { json(401, r#"{"error":"Unauthorized"}"#) }
     }
@@ -57,7 +57,7 @@ priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config
 
 priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
-    needs { http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, http.SseHub, SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let (squad, fence) = squad_claim(config, body)
     let call = match occaller.callback(body, squad, fence) { .Ok(value) => value, .Err(reason) => return call_reply(reason.clone()) }
     if callback_worker(config, call) is .Some(reason) { return call_reply(occaller.finish(call, .Error(reason.clone()))) }
@@ -230,7 +230,7 @@ priv fn callback_read(config: Access, path: str, ms: u64) -> Option<std.json.Val
 }
 
 priv fn permission_evaluate(body: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     if !permission_event(body) { return json(400, r#"{"error":"Invalid permission event"}"#) }
     if field_text(body, "effect") == "allow" { return json(200, r#"{"effect":"allow"}"#) }
     let action = ocrouting.safety_action(body, permission_tool(config, body))
@@ -267,7 +267,7 @@ priv fn permission_evaluate(body: std.json.Value, config: Access, pages: std.syn
 
 // The answer, and why the classifier could not give one.
 priv fn permission_ask(config: Access, action: std.json.Value) -> (std.json.Value, str)
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, tls.Tls, std.sys.Random } {
     let unavailable = ocrouting.Verdict { effect: "ask", reason: "unavailable" }.json()
     let state = classification_load(config) ?? return (unavailable, "")
     let target = state.target() ?? return (unavailable, "")

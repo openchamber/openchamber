@@ -26,8 +26,8 @@ priv fn tree_pin_list_valid(value: str) -> bool {
 priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, tree: Option<TreeScope>,
     config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
     creating: bool = false) -> http.Response
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let ticket = q.enqueue()
     let pending = true
     defer { if pending { let _ = q.cancel(ticket) } }
@@ -72,8 +72,8 @@ priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitinde
 priv fn git_write(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>, control_move: Option<std.json.Value> = .None,
     name_root: str = "", creating: bool = false) -> http.Response
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let pin = ""
     git_write_pinned(req,meta,config,home,pages,owner,mut pin,control_move,name_root,creating)
 }
@@ -200,8 +200,8 @@ priv fn legacy_git_error(route: u32, message: str) -> http.Response {
 priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>, mut pin: str,
     control_move: Option<std.json.Value> = .None, name_root: str = "", creating: bool = false) -> http.Response
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let config = original.clone()
     if !pin.is_empty() { config.git_live.pin = pin.clone() }
     let integrate = meta.route_id >= 262 && meta.route_id <= 268

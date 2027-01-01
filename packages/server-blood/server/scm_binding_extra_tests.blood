@@ -1,7 +1,7 @@
 namespace server
 
 test "SSH discovery verifies encrypted snapshots through stdin and rechecks the supplied phrase on import" {
-    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let home = std.r#test.TempDir.with_prefix("encrypted-binding")?
         defer home.close_quiet()
         let root = std.sys.Fs.resolve(home.path())?

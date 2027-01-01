@@ -58,7 +58,7 @@ priv fn t_has_pending(file: str, version: str) -> bool needs { std.sys.Fs } {
 }
 
 test "options validation, storage, replacement and exact file format" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -172,7 +172,7 @@ test "options validation, storage, replacement and exact file format" {
 }
 
 test "options restart, unavailable vault and missing value" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -221,7 +221,7 @@ test "options restart, unavailable vault and missing value" {
 }
 
 test "failed staged write, failed unset and pending cleanup" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -272,7 +272,7 @@ test "failed staged write, failed unset and pending cleanup" {
 }
 
 test "unset detaches, queues and a later save survives old cleanup" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -321,7 +321,7 @@ test "unset detaches, queues and a later save survives old cleanup" {
 }
 
 test "manifest cleanup, forgotten guests and old values" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -399,7 +399,7 @@ test "manifest cleanup, forgotten guests and old values" {
 }
 
 test "renamed manifest drops old secret and keeps stale ordinary options" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -432,7 +432,7 @@ test "renamed manifest drops old secret and keeps stale ordinary options" {
 }
 
 test "mounted options lock, unreadable repair and unset" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -522,7 +522,7 @@ test "mounted options lock, unreadable repair and unset" {
 }
 
 test "mounted vault decrypts an old node fixture" {
-    provide { std.sys.Host } {
+    provide { occrypt.Crypto, std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
@@ -547,7 +547,7 @@ test "mounted vault decrypts an old node fixture" {
 }
 
 test "default vault comes from the options folder" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { occrypt.Crypto, std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("ocplugin")?
         defer tmp.close_quiet()
         let base = ocext.real(ocext.folder_of(tmp.join("x")?)) ?? ""
