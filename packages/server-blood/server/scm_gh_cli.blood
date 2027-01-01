@@ -109,8 +109,8 @@ priv struct GhList {
     available: bool = false
 }
 
-priv fn gh_list(host: GhHost, state: SiState, origin: str, all: bool, pinned: str) -> GhList
-    needs { std.os.Libc, http.Client, std.sys.Process, std.sys.Clock } {
+priv fn gh_list(config: Access, host: GhHost, state: SiState, origin: str, all: bool, pinned: str) -> GhList
+    needs { std.os.Libc, http.Client, std.sys.Process, std.sys.Clock, FetchNative, std.sys.Fs, occapabilities.Idna } {
     let list = GhList {}
     let selectors: Vec<str> = [""]
     if all {
@@ -125,7 +125,7 @@ priv fn gh_list(host: GhHost, state: SiState, origin: str, all: bool, pinned: st
         let .Some(token) = answer else { list.uncertain = true; continue }
         if token.is_empty() { continue }
         list.available = true
-        let user = match pat_verify(state,origin,"",token,false) {
+        let user = match pat_verify(config,state,origin,"",token,false) {
             .Ok(value) => value,
             .Err(err) => { if err.status != 401 { list.uncertain = true }; continue },
         }
@@ -171,7 +171,7 @@ priv fn gh_row(instance: str, entry: GhLogin) -> std.json.Value {
 }
 
 priv fn gh_cli_row(dir: std.os.DirFd, config: Access, instance: str, account: str) -> Option<std.json.Value>
-    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, FetchNative, occapabilities.Idna } {
     let prefix = "$instance#cli:"
     if !account.starts_with(prefix) { return .None }
     let uid = std.num.parse_u64(account[prefix.len()..]) ?? return .None
@@ -182,7 +182,7 @@ priv fn gh_cli_row(dir: std.os.DirFd, config: Access, instance: str, account: st
     let choice = gh_choice(dir,state)?
     if !choice.active || !repo_missing("${config.profile.path}/$file.lock") ||
         (instance == "github.com" && !repo_missing("${config.profile.path}/settings.json.lock")) { return .None }
-    let list = gh_list(gh_host(instance,gh_home(config)),state,origin,true,choice.login)
+    let list = gh_list(config,gh_host(instance,gh_home(config)),state,origin,true,choice.login)
     if result_raw(dir,file) != .Some(state.raw.clone()) || gh_choice(dir,state)?.raw != choice.raw ||
         !repo_missing("${config.profile.path}/$file.lock") || !writer_dir(config,dir) ||
         (instance == "github.com" && !repo_missing("${config.profile.path}/settings.json.lock")) { return .None }
