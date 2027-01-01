@@ -126,9 +126,10 @@ func SameEntry(dir int, name string, fd int) bool {
 func RelayFile(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, os.O_RDONLY|Safe, 0)
 }
-func RelayOwner(f *os.File, info os.FileInfo, identity bool) bool {
+// The old server asked nothing of the rights of these files, and a restored copy leaves 0644.
+func RelayOwner(_ *os.File, info os.FileInfo, _ bool) bool {
 	st := info.Sys().(*syscall.Stat_t)
-	return st.Nlink == 1 && st.Uid == uint32(os.Geteuid()) && (!identity || info.Mode().Perm() == 0600)
+	return st.Nlink == 1 && st.Uid == uint32(os.Geteuid())
 }
 
 // Bridge starts cmd and joins its input and output into one stream. `ended`

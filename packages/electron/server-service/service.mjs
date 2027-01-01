@@ -158,7 +158,8 @@ const activateBlood = async (token, main) => {
     handle = await startDesktopBlood(launch, {
       port: chosenPort, host: config.bindHost, uiPassword: config.uiPassword, lanActive: config.lanActive,
       lanBlockedReason: config.lanBlockedReason,
-      desktopClientToken: token, signal: lifetime.signal, service: true, ...desktopHost,
+      onLine: log.info, desktopClientToken: token, signal: lifetime.signal, service: true, ...desktopHost,
+      getDesktopRuntimeConfig: () => hostState.runtimeConfig,
       onWindowTrusted: () => { windowMain = attachingMain; },
       onDesktopNotification: (payload) => {
         if (!stopping && !control.notifyMain(windowMain, payload) && !control.hasMain()) showWithoutMain(payload);
@@ -171,9 +172,10 @@ const activateBlood = async (token, main) => {
     await ready();
     return true;
   } catch (error) {
-    startError = error.message;
+    startError = error instanceof Error ? error.message : String(error);
+    log.warn('[service] the server failed to start:', startError);
     publishState();
-    setImmediate(() => void stop('Blood desktop handshake failed'));
+    setImmediate(() => void stop('start failed'));
     throw error;
   } finally {
     attachingMain = null;

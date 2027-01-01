@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -219,6 +220,7 @@ func previewServe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := fmt.Sprintf("127.0.0.1:%d", local)
+	asked := previewPlain.Replace(r.Host + r.RequestURI)
 	(&httputil.ReverseProxy{
 		Transport: previewTransport,
 		Rewrite: func(p *httputil.ProxyRequest) {
@@ -230,9 +232,7 @@ func previewServe(w http.ResponseWriter, r *http.Request) {
 					delete(p.Out.Header, name)
 				}
 			}
-			if cookies != "" {
-				p.Out.Header.Set("Cookie", cookies)
-			}
+			p.Out.Header.Set("Cookie", cookies)
 			p.Out.URL.RawQuery = p.In.URL.RawQuery
 		},
 		ModifyResponse: func(res *http.Response) error {
@@ -252,11 +252,20 @@ func previewServe(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		FlushInterval: -1,
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			previewRefuse(w, 502, "The dev server did not answer.")
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			status := 504
+			if strings.Contains(err.Error(), "malformed") {
+				status = 502
+			}
+			// Without this Go would name a type the old server never named.
+			w.Header()["Content-Type"] = nil
+			w.WriteHeader(status)
+			io.WriteString(w, "Error occurred while trying to proxy: "+asked)
 		},
 	}).ServeHTTP(w, r)
 }
+
+var previewPlain = strings.NewReplacer("<", "%3C", ">", "%3E")
 
 var previewTransport = &http.Transport{DisableCompression: true, ResponseHeaderTimeout: 30 * time.Second, MaxIdleConnsPerHost: 8, IdleConnTimeout: 20 * time.Second}
 

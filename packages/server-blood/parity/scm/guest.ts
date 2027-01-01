@@ -32,6 +32,10 @@ http.createServer(async (req, res) => {
 `;
 export type Rule = { data?: Json; error?: Json; raw?: Json; status?: number; still?: boolean; verb?: string; path?: string; more?: Json; health?: Json };
 export type Guest = { id: string; name?: string; provides: string[]; contributes: Record<string, Json>; rules: Record<string, Rule>; off?: boolean; grants?: string[] };
+// The old server takes the service of an extension into use when its permission is given, not when a file says so.
+export const granted = (one: Guest) => ({ method: 'PUT', target: `/api/guests/${one.id}/capabilities`, body: { granted: one.grants ?? ['service'], urlSchemes: [] } });
+// Ends the service too, so the next scene starts one with its own answers.
+export const dropped = (one: Guest) => ({ method: 'PUT', target: `/api/guests/${one.id}/enabled`, body: { enabled: false } });
 export const installed = (...guests: Guest[]): NonNullable<Scene['files']> => {
   const store: Record<string, any> = { paths: [], installedIds: {}, sources: {}, capabilityGrants: {}, storageIds: {} };
   const out: NonNullable<Scene['files']> = {};

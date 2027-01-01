@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { launchBloodChild } from '../../server-blood/host/controller.mjs';
 import { desktopEnvironment, desktopShellEnvironment } from './blood.mjs';
 
 const launch = (source, platform = 'linux', options = {}) => desktopEnvironment(
@@ -61,7 +65,7 @@ test('inherited launch settings, passwords and channels never reach the server',
   assert.equal('OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE' in env, false);
 });
 
-test('settings of another launch stay out, an OpenCode of the person is passed on where the server can use it', () => {
+test('settings of another launch stay out, an OpenCode of the person is passed on', () => {
   const source = {
     OPENCHAMBER_HOST: '0.0.0.0', OPENCHAMBER_DIST_DIR: '/old', HTTPS_PROXY: 'http://127.0.0.1:9',
     OPENCHAMBER_INJECTED_ENV: 'OPENCHAMBER_HOST,OPENCHAMBER_DIST_DIR',
@@ -72,7 +76,7 @@ test('settings of another launch stay out, an OpenCode of the person is passed o
   for (const name of ['OPENCHAMBER_HOST', 'OPENCHAMBER_DIST_DIR']) assert.equal(name in env, false, name);
   for (const name of ['OPENCODE_HOST', 'OPENCODE_PORT', 'OPENCODE_SKIP_START']) {
     assert.equal(env[name], source[name], name);
-    assert.equal(name in windows, false, name);
+    assert.equal(windows[name], source[name], name);
   }
   assert.equal(windows.OPENCODE_JWT_SECRET, 'x');
   assert.equal(env.OPENCODE_JWT_SECRET, 'x');
@@ -109,4 +113,17 @@ test('the desktop server gets the account service the app was started with', () 
   } finally {
     names.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; });
   }
+});
+
+test('a server that leaves before it is ready says why, without the key of the window', { skip: process.platform === 'win32' }, async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-start-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const binary = path.join(directory, 'server');
+  fs.writeFileSync(binary, '#!/bin/sh\necho "first" >&2\necho "Profile unavailable: window-key" >&2\nexit 78\n', { mode: 0o755 });
+  const lines = [];
+  await assert.rejects(
+    launchBloodChild({ binary, directory, onLine: (line) => lines.push(line) }, { desktopClientToken: 'window-key' }, () => ({})),
+    { message: 'Blood exited before startup completed (code 78): Profile unavailable: ***' },
+  );
+  assert.deepEqual(lines, ['first', 'Profile unavailable: ***']);
 });

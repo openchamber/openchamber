@@ -488,11 +488,11 @@ priv fn profile_now(config: Access, root: str) -> Profile needs { std.sys.Fs, st
     durable_profile(config.durable, project)
 }
 
-// Only the interface shipped with this server. Windows also asks that nobody else can write to it.
+// Only the interface shipped with this server, as web served it on every drive and folder.
 priv fn durable_dist(dist: str) -> bool needs { std.sys.Fs, std.os.Libc } {
     let exe = builtin_exe() ?? return false
     let base = std.path.parent(std.path.parent(exe) ?? return false) ?? return false
-    dist == "$base/dist" && (if std.os.target() is .Windows { durable_walk(dist, false).is_none() } else { !directory(dist).is_empty() })
+    dist == "$base/dist" && !directory(dist).is_empty()
 }
 
 // web: config-files.ts and managed-config-file.ts. The user can name the folder, one more file and a text.

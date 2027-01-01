@@ -200,17 +200,28 @@ priv fn relay_reconcile(config: Access, port: u16)
     relay_settle(config,turn,port)
 }
 
+// What policy says about Relay now.
+priv fn relay_seen(config: Access) -> str needs { std.sys.Fs, occapabilities.Idna } {
+    let env = config.policy ?? return ""
+    let (revision,_) = publication_policy(env,config.relay_pin)
+    if relay_open(config) { revision } else { "closed:$revision" }
+}
+
 /// Runs until the server stops. An invitation can expire without a request.
 priv fn relay_loop(config: Access, stop: std.sync.Channel<u8>)
     needs { occrypt.Crypto, PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
     if !relay_owner_host(config) || !valid_profile(config) { return }
     loop {
+        // Devices that come through Relay wait for the moment policy allows it again.
+        // A file closed and opened again between two looks is another file.
+        let seen = relay_seen(config)
         relay_reconcile(config,config.port)
         let (leading,called) = (leads(config),leader_called(config))
-        for _ in 0..60 {
+        for at in 0..60 {
             if !(stop.recv_timeout(1000000000) is .Err(.Timeout)) { return }
             let now = leads(config)
             if now != leading || now && leader_called(config) != called { break }
+            if at % 10 == 9 && relay_seen(config) != seen { break }
         }
     }
 }

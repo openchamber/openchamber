@@ -209,10 +209,12 @@ priv fn copy_fields(guest: std.json.Value, mut out: std.json.ObjectBuilder, keys
 // A row of GET /api/guests. `note` says what the extension still needs, `tool_links` its saved addresses for tool cards.
 pub fn public_guest(guest: std.json.Value, note: str = "", tool_links: std.json.Value = .Null) -> std.json.Value {
     let out = std.json.object()
-    for key in ["id", "name", "icon", "source", "path"] { out.push(key, field(guest, key)) }
+    for key in ["id", "name", "icon", "source"] { out.push(key, field(guest, key)) }
+    out.push("path", if field(guest, "path").as_str() is .Some(path) { .Str(native(path)) } else { field(guest, "path") })
     out.push("enabled", .Bool(enabled(guest)))
     if is_true(guest, "notifyEnabled") { out.push("notifyEnabled", .Bool(true)) }
-    for key in ["enterpriseBlocked", "folders"] { if filled_list(guest, key) { out.push(key, field(guest, key)) } }
+    if filled_list(guest, "enterpriseBlocked") { out.push("enterpriseBlocked", field(guest, "enterpriseBlocked")) }
+    if filled_list(guest, "folders") { out.push("folders", respelled(field(guest, "folders")) { folder => native(folder) }) }
     copy_fields(guest, mut out, ["entry", "entryDock", "entrySize", "entryMobile", "backgroundEntry", "version"])
     if (field(guest, "revision").as_u64() ?? 0) > 0 { out.push("revision", field(guest, "revision")) }
     let origin = field(guest, "gitOrigin")

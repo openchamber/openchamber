@@ -148,8 +148,14 @@ priv fn iso(ms: i64) -> str {
 }
 
 priv fn timestamp(s: str) -> i64 {
-    let t = std.time.parse_rfc3339(s) catch { std.Malformed { .. } => return 0 }
+    let t = std.time.parse_rfc3339(if s.len() == 10 { "${s}T00:00:00Z" } else { s.clone() }) catch { std.Malformed { .. } => return 0 }
     t.ns / 1000000
+}
+
+// A key without a date, or with something that is not a text there, has no end. A text that is no date ends the key.
+priv fn ended(row: Map<str, std.json.Value>, at: i64) -> bool {
+    let until = trim(text(row, "expiresAt"))
+    !until.is_empty() && timestamp(until) <= at
 }
 
 pub fn Store.issue(store: Store, options: Options) -> Pairing

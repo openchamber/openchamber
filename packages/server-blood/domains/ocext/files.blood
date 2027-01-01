@@ -1,12 +1,16 @@
 namespace ocext
 
-priv fn wire_path(path: str) -> str {
-    if std.os.target() is .Windows { path.replace("\\", "/") } else { path }
-}
+// Inside the server a Windows path is spelled C:/dir/name, see ocdirlock. This is the spelling of files, programs
+// and answers that the old server shared with others: C:\dir\name.
+pub fn native(path: str) -> str { if std.os.target() is .Windows { native_windows(path) } else { path.clone() } }
+pub fn native_windows(path: str) -> str { if ocdirlock.drive(path) { path.replace("/", "\\") } else { path.clone() } }
+
+// A folder below a home or a package, as Node's path.join and path.resolve name it.
+pub fn below(root: str, name: str) -> str { ocdirlock.joined(root, ocdirlock.wire(name)) }
 
 pub fn real(path: str) -> Option<str> needs { std.sys.Fs } {
     if path.is_empty() { return .None }
-    .Some(wire_path(std.sys.Fs.resolve(path) ?? return .None))
+    .Some(ocdirlock.wire(std.sys.Fs.resolve(path) ?? return .None))
 }
 
 // What stands at a path after its links are followed.

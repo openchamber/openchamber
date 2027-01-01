@@ -115,6 +115,12 @@ export async function startDocker(): Promise<Docker> {
         return { code: 0, stdout: `${lines.join('\r\n')}\r\n\r\n${await reply.text()}`, stderr: '' };
       }
     }
+    if (args[0] === 'stop' || args[0] === 'rm') {
+      // Streams into a container end with it.
+      const own = await entry(args[args.length - 1] ?? '');
+      const id = own?.Config.Labels['openchamber.space.id'] ?? '';
+      if (own && own.Config.Labels['openchamber.space.role'] !== 'gatekeeper') { await servers.get(id)?.stop(true); servers.delete(id); }
+    }
     return fake.runCommand('docker', args, { stdin }).catch((error): Result => ({ code: 1, stdout: '', stderr: String(error) }));
   };
   const host = Bun.serve({

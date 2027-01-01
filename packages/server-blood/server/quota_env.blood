@@ -138,7 +138,7 @@ priv fn config_key(config: Access, raw: str) -> str needs { std.sys.Fs } {
     if text.len() < 8 || !std.text.ascii_lower_str(text).starts_with("{file:") || !text.ends_with("}") || text.contains("\n") { return text }
     let path = occonfig.js_trim(text[6..text.len() - 1].clone())
     if path == "~" || path.starts_with("~/") { path = "${config.options.home}${path[1..path.len()]}" }
-    else if !path.starts_with("/") { path = "${entity_config_dir(config)}/$path" }
+    else if !ocdirlock.rooted(path) { path = "${entity_config_dir(config)}/$path" }
     occonfig.js_trim(occonfig.read_text(path) ?? "")
 }
 

@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -349,22 +348,20 @@ func (r *acctRuntime) wakeInstance(token, instance string) string {
 	return status
 }
 
-// The proxy for addresses outside the account service.
-var acctOutside atomic.Pointer[string]
-
 // The picture of a profile. Any failure keeps the one that is there.
 func (r *acctRuntime) fetchAvatar(source string) (raw []byte, kind string) {
 	u, err := url.Parse(source)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, ""
 	}
+	// The rest of the server knows the proxy and the hosts that go past it.
+	via, known := r.consult("route", source).(string)
+	if !known {
+		return nil, ""
+	}
 	r.await(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), acctRequestLimit)
 		defer cancel()
-		via := ""
-		if value := acctOutside.Load(); value != nil {
-			via = *value
-		}
 		client, ok := loginClientVia(via)
 		if !ok {
 			return

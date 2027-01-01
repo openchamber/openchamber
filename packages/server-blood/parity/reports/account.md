@@ -1,6 +1,6 @@
 # Account
 
-40 addresses, 599 requests. Written by `account/run.ts --report`.
+40 addresses, 604 requests. Written by `account/run.ts --report`.
 
 Besides the answers the scenes compare the files of both computers, the requests to the account service, what the
 account holds after it is opened with the keys, and the events.
@@ -30,11 +30,11 @@ account holds after it is opened with the keys, and the events.
 | POST | `/api/openchamber-account/accounts/{}/sign-out` | 12 | owner, device, none | 200 ×9, 400 ×1, 401 ×2 | none |
 | GET | `/api/openchamber-account/keys` | 28 | owner, device, none | 200 ×26, 401 ×2 | none |
 | POST | `/api/openchamber-account/keys/refresh` | 7 | owner, device, none | 200 ×5, 401 ×2 | none |
-| POST | `/api/openchamber-account/refresh` | 20 | owner, device, none | 200 ×18, 401 ×2 | none |
+| POST | `/api/openchamber-account/refresh` | 23 | owner, device, none | 200 ×21, 401 ×2 | none |
 | DELETE | `/api/openchamber-account/sign-in` | 9 | owner, device, none | 200 ×7, 401 ×2 | none |
 | POST | `/api/openchamber-account/sign-in` | 38 | owner, device, none | 200 ×19, 400 ×3, 401 ×3, 403 ×1, 413 ×1, 415 ×1, 502 ×9, 503 ×1 | none |
 | GET | `/api/openchamber-account/sign-ins` | 8 | owner, device, none | 200 ×6, 401 ×2 | none |
-| GET | `/api/openchamber-account/status` | 27 | owner, device, none | 200 ×25, 401 ×2 | none |
+| GET | `/api/openchamber-account/status` | 28 | owner, device, none | 200 ×26, 401 ×2 | none |
 | POST | `/api/openchamber-account/sync/confirm-deletes` | 9 | owner, device, none | 200 ×2, 400 ×5, 401 ×2 | none |
 | GET | `/api/openchamber-account/sync/conflict` | 12 | owner, device, none | 200 ×2, 401 ×2, 404 ×8 | none |
 | POST | `/api/openchamber-account/sync/export` | 11 | owner, device, none | 200 ×3, 400 ×1, 401 ×2, 409 ×4, 502 ×1 | none |

@@ -213,10 +213,23 @@ priv fn ext_node(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) 
     let known = pages.with_mutex { mut p => p.extensions.services.node.clone() }
     if !known.is_empty() && program_runs(known) { return known }
     let found = opencode_node(config, config.opencode_binary)
+    if found.is_empty() { found = ext_bundled_node(config) }
     if found.is_empty() { found = program_runtime(config, "node") }
     if found.is_empty() { found = program_runtime(config, "bun") }
     pages.with_mutex { mut p => p.extensions.services.node = found.clone() }
     found
+}
+
+// The one that came with this program, whatever OpenCode a person chose.
+priv fn ext_bundled_node(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
+    let dir = (occapabilities.found(config.opencode_names, "OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR") ?? "").trim()
+    for path in [config.opencode_binary.clone(), config.opencode_hint.clone(), if dir.is_empty() { "" } else { "$dir/serve.mjs" }] {
+        let plain = path.replace("\\", "/")
+        if !program_bundled(plain) { continue }
+        let beside = program_beside(plain)
+        if program_runs(beside) { return beside }
+    }
+    ""
 }
 
 // Stopped since the request began, or the server is ending.
@@ -245,8 +258,8 @@ priv fn ext_launch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     if (pages.with_mutex { mut p => p.extensions.services.closed }) { return ext_unready("NO_SERVICE", "The host is shutting down.") }
     ext_wait_ending(pages, id)
     ext_discard(pages, id)
-    let root = std.path.normalize(ocext.text(guest, "packageRoot"))
-    let entry = std.path.normalize(std.path.join(root, ocext.text(ocext.field(guest, "service"), "entry")))
+    let root = ocext.text(guest, "packageRoot")
+    let entry = ocext.below(root, ocext.text(ocext.field(guest, "service"), "entry"))
     if !ocext.inside(root, entry) { return ext_unready("NO_SERVICE", "Service entry must stay inside the package.") }
     if !ocext.exists(entry) { return ext_unready("NO_SERVICE", "Service entry is missing.") }
     if ext_halted(pages, id, epoch) { return ext_unready("NO_SERVICE", EXT_CUT) }
@@ -262,7 +275,7 @@ priv fn ext_launch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let vars = ext_service_env(env)
     vars.push("OPENCHAMBER_SERVICE_PORT=$port")
     vars.push("OPENCHAMBER_SERVICE_TOKEN=$token")
-    vars.push("OPENCHAMBER_SERVICE_DATA_DIR=$data")
+    vars.push("OPENCHAMBER_SERVICE_DATA_DIR=${ocext.native(data)}")
     vars.push("OPENCHAMBER_LOCALE=${ext_locale(config, "")}")
     vars.push("ELECTRON_RUN_AS_NODE=1")
     let sockets = std.json.object()
@@ -279,14 +292,14 @@ priv fn ext_launch(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let program = ext_node(config, pages)
     if program.is_empty() { return ext_unready("SERVICE_FAILED", "The extension's service failed to start. Node.js was not found.") }
     let args: Vec<str> = []
-    let name = std.path.file_name(program) ?? ""
+    let name = std.path.file_name(ocdirlock.wire(program)) ?? ""
     if !name.starts_with("bun") { args.push("--title=OpenChamber Extension $id") }
-    args.push(entry.clone())
+    args.push(ocext.native(entry))
     if ext_halted(pages, id, epoch) { return ext_unready("NO_SERVICE", EXT_CUT) }
     let seq = pages.with_mutex { mut p =>
         p.extensions.services.seq += 1
-        p.extensions.services.runs.push(ExtRun { seq: p.extensions.services.seq, id: id.clone(), port, token: token.clone(), entry: entry.clone(),
-            launch: .Some(ExtLaunch { program: program.clone(), args: args.clone(), cwd: root.clone(), env: vars.clone() }) })
+        p.extensions.services.runs.push(ExtRun { seq: p.extensions.services.seq, id: id.clone(), port, token: token.clone(), entry: ocext.native(entry),
+            launch: .Some(ExtLaunch { program: ocext.native(program), args: args.clone(), cwd: ocext.native(root), env: vars.clone() }) })
         p.extensions.services.current.insert(id.clone(), p.extensions.services.seq)
         p.extensions.services.seq
     }

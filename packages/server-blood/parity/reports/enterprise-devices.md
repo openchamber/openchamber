@@ -1,0 +1,55 @@
+# Enterprise mode and connected devices: old server at ee5b826bb2 against Blood
+
+Run: `parity/daily.sh devices`. It plays 111 scenes against the recorded answers of the old server (`cases/devices.json.gz`). Both servers start from their own command. Differences somebody decided about are in `cases/devices.accepted.tsv`, one reason a line. Anything else fails the check.
+
+Results: *same*, *differs* (named here), *not compared*.
+
+## Enterprise mode
+
+The policy came from a file, from variables, from both, from a file changed while the server runs, and from a broken, empty, unreadable or oversized file.
+
+| What | Result | Note |
+|---|---|---|
+| Listening on a network address | same | The server refuses by itself. With that check removed on purpose `--host 0.0.0.0` listened, and the scene failed |
+| Network closed by policy while the server runs | same | New and open connections from other computers end |
+| Tunnel | same | No real tunnel provider was called |
+| Relay under policy | differs | Blood leaves the relay when policy closes it and says why. The old server stayed connected until its next start. After policy allows it again Blood is back in about 10 seconds |
+| Pairing, device kinds | same | A blocked device that asks for a link gets 401 instead of 403 |
+| Machines and their keys | same | |
+| Providers and keys | same | |
+| Account | same | Only what answers without a real account |
+| Pages for people, usage reports | same | |
+| Updates | differs | Blood asks npm about OpenCode only when it could install it. A real update was not compared |
+| Webhooks | same | The key of a machine gets the answer of anybody: 404, or 403 from policy, instead of 401 |
+| Words of a policy fault | same | File content is never quoted |
+
+## Connected devices
+
+| What | Result | Note |
+|---|---|---|
+| Profile with devices of the old server | same | Every key works without pairing again |
+| File of another version, without one, with damaged rows, empty, not JSON | same | A row that cannot be used is left out |
+| Files and folders at 0644, 0664, 0755, 0775 | same | |
+| End of a key that is no ISO date | differs | Blood keeps the key closed. The old server never wrote such a date |
+| Link, QR content, redeeming, limits | same | |
+| What a phone, browser, desktop, machine and stranger may do | same | |
+| Chat events, control events, notifications | same | |
+| Terminal and dictation sockets | same | Opening and closing. No speech was recognised |
+| Revoking while connected | same | |
+| Key that expires, is replaced or loses its issuer, sign out everywhere | differs | Blood also ends the open streams. The old server left them open until they broke |
+| Server restart, the device returns by itself | same | Directly and through the relay |
+| Phone through the relay | same | With the tunnel client of the app and a relay of the stand, which saw no plain text |
+| Signing key, another password | same | |
+| Last use of a device without a password | differs | Blood writes it down, the old server did not |
+
+## Faults planted on purpose
+
+Each was built into the server, and the scenes caught all five: a revoked key accepted, the ban on the address removed, network connections left open, the ban on machines removed, secrets accepted over plain HTTP.
+
+## Not compared
+
+- Windows and macOS.
+- A profile folder that belongs to another user, such as a container volume.
+- Real accounts, tunnel providers, push services and updates.
+- Files of the profile that are hard links.
+- `connect-url`: the shipped native command does not have it, so on Linux and macOS a device is connected from the app, not from the command.

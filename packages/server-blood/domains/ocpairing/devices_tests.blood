@@ -137,3 +137,20 @@ test "devices are created, listed, limited by the policy and ended" {
         assert(result.is_some())
     }
 }
+
+test "a damaged row leaves every other device its access" {
+    let good = r#"{"id":"a","tokenHash":"ff","clientKind":"mobile"}"#
+    provide { Native, std.sys.Host, std.os.Libc } {
+        for raw in [r#"{"clients":[null,5,{"id":"broken"},$good]}"#, r#"{"version":7,"clients":[$good,{"id":7,"tokenHash":""}]}"#] {
+            let body = raw.replace("$$good", good)
+            let rows = readable_rows(std.bytes.of_str(body).view_of(), CLIENTS)
+            assert(rows.len() == 1 && text(rows[0], "id") == "a")
+        }
+        for raw in ["", "no json", "[]", "{}", r#"{"clients":5}"#] { assert(readable_rows(std.bytes.of_str(raw).view_of(), CLIENTS).is_empty()) }
+        let unnamed = readable_rows(std.bytes.of_str(r#"{"clients":[{"tokenHash":"ff"}]}"#).view_of(), CLIENTS)
+        assert(unnamed.len() == 1 && text(unnamed[0], "id").len() == 24)
+        let odd = readable_rows(std.bytes.of_str(r#"{"clients":[{"id":"a","tokenHash":"ff","revokedAt":false,"issuedBy":"","agentsOff":"yes"}]}"#).view_of(), CLIENTS)
+        assert(odd[0].contains("revokedAt"))
+        assert(absent(odd[0], "revokedAt") && absent(odd[0], "issuedBy") && absent(odd[0], "agentsOff"))
+    }
+}

@@ -187,7 +187,7 @@ priv fn write_private_atomic(path: str, text: str) -> bool needs { std.sys.Fs, s
 
 priv fn ensure_private_dir(path: str) -> bool needs { std.sys.Fs } {
     if ocext.exists(path) { return ocext.is_dir(path) }
-    let parent = ocext.folder_of(path)
+    let parent = node_dirname(path)
     if !parent.is_empty() && !ocext.is_dir(parent) && !ensure_private_dir(parent) { return false }
     (try std.sys.Fs.create_dir_mode(path, 0o700)).is_ok() || ocext.is_dir(path)
 }

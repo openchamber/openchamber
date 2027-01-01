@@ -209,10 +209,10 @@ priv fn bridge_extension_skills(roots: Vec<str>, mut taken: Vec<str>) -> Vec<std
         let folders: Vec<str> = [root.clone()]
         for entry in std.sys.Fs.list(root) ?? [] { if entry.kind == .Dir { folders.push("$root/${entry.name}") } }
         for folder in folders {
-            let id = folder[(folder.rfind("/") ?? 0) + 1..folder.len()].clone()
+            let id = std.path.file_name(ocdirlock.wire(folder)) ?? ""
             let text = std.sys.Fs.read_text("$folder/SKILL.md") ?? continue
             if taken.contains(id) { continue }
-            out.push(bridge_skill(id, "$folder/SKILL.md", text))
+            out.push(bridge_skill(id, ocext.native("$folder/SKILL.md"), text))
             taken.push(id)
         }
     }

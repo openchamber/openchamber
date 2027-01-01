@@ -524,7 +524,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                                                     provide { WebAnswer(rules) } {
                                                         if embedded { provide { EmbeddedSockets } { listener.run_unix_on_signals(signals)? } }
                                                         else if !Front.listens() { listener.close(); front_serve()? }
-                                                        else { provide { PeerPoll(pages) } { listener.run_on_signals(signals)? } }
+                                                        else { provide { PeerPoll(config,pages) } { listener.run_on_signals(signals)? } }
                                                     }
                                                 }
                                             }
@@ -659,6 +659,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_CHANNEL").is_some() ||
                     private_directory(socket_dir).path.is_empty() { return startup_refused("embedded socket") }
                 config.embedded_dir = move socket_dir
+                config.foreground_host = ""
                 config.embedded_network = std.sys.Env.var("OPENCHAMBER_EMBEDDED_NETWORK") == .Some("1")
                 config.embedded_updates = std.sys.Env.var("OPENCHAMBER_EMBEDDED_UPDATES") == .Some("1")
                 config.embedded_forward = std.sys.Env.var("OPENCHAMBER_EMBEDDED_FORWARD") == .Some("1")
@@ -802,7 +803,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 }
             }
             config.started = std.time.format_rfc3339(std.sys.Clock.wall())
-            let home = path_env("HOME") ?? ""
+            let home = ocdirlock.admitted(git_home())
             let diagnostics = ocdiagnostics.Journal.new()
             let shortage: std.json.Value = .Null
             // web: lifecycle.ts. An OpenCode that does not start leaves the server running without it.

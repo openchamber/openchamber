@@ -152,8 +152,8 @@ priv fn tunnel_config(mut input: TunnelInput, home: str, path: str) -> bool need
     let explicit = !path.is_empty()
     let resolved = if !explicit { "$home/.cloudflared/config.yml" } else if path.starts_with("~/") || path.starts_with("~\\") {
         "$home/${path[2..path.len()]}"
-    } else if path.starts_with("/") { path.clone() } else { "$home/$path" }
-    input.path = std.path.normalize(resolved)
+    } else if ocdirlock.rooted(path) { path.clone() } else { "$home/$path" }
+    input.path = ocdirlock.normalized(ocdirlock.wire(resolved))
     if home.is_empty() || !input.path.starts_with("$home/") || input.path.contains("\0") { return false }
     let label = if explicit { "Managed local tunnel config" } else { "Managed local tunnel default config" }
     input.issue = "$label file was not found. Select a valid cloudflared config file."

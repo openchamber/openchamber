@@ -104,6 +104,13 @@ priv fn private_file(st: std.sys.CStat) -> bool {
     std.os.current_euid() == .Some(std.sys.stat_uid(st)) && (std.sys.stat_mode(st) & 0o7777) == 0o600
 }
 
+// A file the old server may have written or a backup restored. It asked nothing of the rights,
+// and some of its files follow the umask.
+priv fn own_file(fd: std.os.BorrowedFd, st: std.sys.CStat) -> bool {
+    if std.os.target() is .Windows { return private_file(st) && ocdirlock.owned(fd, st, 0o077) }
+    ocdirlock.owned(fd, st, 0)
+}
+
 priv fn writer_stat(st: std.sys.CStat, pin: Profile) -> bool {
     std.sys.stat_meta(st).kind == .File && std.sys.stat_nlink(st) == 1 &&
         private_file(st) &&

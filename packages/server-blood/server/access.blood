@@ -11,7 +11,14 @@ priv fn resolved_path(path: str) -> str needs { std.sys.Fs } {
 priv fn directory(path: str) -> str needs { std.sys.Fs } {
     if !ocdirlock.rooted(path) || path.contains("\0") { return "" }
     if std.os.target() is .Windows {
-        if !ocdirlock.absolute(path) || path.len() == 3 { return "" }
+        // Windows paths from a shell can use backslashes, a junction or a drive
+        // root. Keep the stored spelling so later comparisons are exact.
+        let plain = ocdirlock.wire(path)
+        if !ocdirlock.absolute(plain) { return "" }
+        let resolved = ocdirlock.windows_path(resolved_path(plain))
+        if resolved.is_empty() { return "" }
+        let stat = std.sys.Fs.stat(resolved) catch { std.sys.IoError { .. } => return "" }
+        return if stat.kind == std.sys.FileKind.Dir { resolved } else { "" }
     }
     let resolved = resolved_path(path)
     if resolved != path || resolved == "/" { return "" }
@@ -43,6 +50,13 @@ priv fn browser_proxy_allowed() -> bool needs { std.sys.Env } {
     bind_loopback(std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND") ?? "127.0.0.1") &&
         std.sys.Env.var("OPENCHAMBER_DOCKER_BIND") != .Some("1") &&
         std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") != .Some("true")
+}
+
+// The address of the network the owner told this server to take. Workers start before the socket does, so it comes from here.
+priv fn network_host() -> str needs { std.sys.Env } {
+    let host = std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND") ?? ""
+    if http.parse_ip(host) is .Some(.V4 { addr }) { if addr != http.LOOPBACK { return host.clone() } }
+    ""
 }
 
 priv fn browser_proxy_env() -> str needs { std.sys.Env } {
@@ -168,6 +182,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         proxy_origin: if proxy_allowed { browser_proxy_env() } else { "" },
         proxy_allowed,
         proxy_env: outbound_proxy_env(),
+        foreground_host: network_host(),
         lan_host: sc_lan_hostname(std.sys.Env.var("OPENCHAMBER_LAN_URL") ?? ""),
         trusted_proxies: std.sys.Env.var("OPENCHAMBER_TRUSTED_PROXIES") ?? "",
         rate_max: sc_env_number(std.sys.Env.var("OPENCHAMBER_RATE_LIMIT_MAX_ATTEMPTS") ?? "", 10),

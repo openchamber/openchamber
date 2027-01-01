@@ -127,12 +127,13 @@ function desktopCallbacks(options, active) {
 // Answers the calls a server makes to the program that owns it. Each line is
 // the call's number and its JSON, and the answer repeats the number. `installed`
 // runs after an installed update and may return a ticket for the server.
-export function answerHostCalls(stream, { updater, forward, restartError = () => null, installed }) {
+export function answerHostCalls(stream, { updater, forward, runtime, restartError = () => null, installed }) {
   const answer = async (method, argument) => {
     if (method === 'forward' && forward) {
       const port = await forward(argument);
       return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
     }
+    if (method === 'runtime' && runtime) return runtime();
     if (method === 'check' && updater) {
       const failed = argument === 'status' && restartError();
       return failed ? { restartFailed: true, error: failed } : { info: await updater.check() };
@@ -201,6 +202,14 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
     });
     const deadline = new AbortController();
     const lines = createInterface({ input: child.stderr });
+    const secrets = [options.desktopClientToken, options.uiPassword, env.OPENCHAMBER_LOCAL_TOKEN].filter(Boolean);
+    let said = '';
+    lines.on('line', line => {
+      for (const secret of secrets) line = line.replaceAll(secret, '***');
+      if (!line.trim()) return;
+      said = line.slice(0, 500);
+      config.onLine?.(line);
+    });
     let active = false;
     let stopping = false;
     let disconnect;
@@ -215,7 +224,7 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
         clearTimeout(escalate);
         process.off('exit', terminate);
         signal?.removeEventListener('abort', cancel);
-        deadline.abort(new Error('Blood exited before startup completed'));
+        deadline.abort(new Error(`Blood exited before startup completed (${exitSignal ?? `code ${code}`})${said && `: ${said}`}`));
         const event = { pid: child.pid, code, signal: exitSignal, stopping };
         resolve(event);
       });
@@ -243,7 +252,7 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
       stop();
     }
     signal?.addEventListener('abort', cancel, { once: true });
-    const timer = setTimeout(() => deadline.abort(new Error('Blood startup timed out')), config.startTimeoutMs ?? 15000);
+    const timer = setTimeout(() => deadline.abort(new Error(`Blood startup timed out${said && `: ${said}`}`)), config.startTimeoutMs ?? 15000);
     const interrupted = new Promise((_, reject) => {
       deadline.signal.addEventListener('abort', () => reject(deadline.signal.reason), { once: true });
     });
@@ -272,7 +281,7 @@ export async function launchBloodChild(config, options, prepareEnvironment) {
       if (!assigned || assigned > 65535 || (port && assigned !== port)) throw new Error('Invalid assigned port');
       const readHealth = () => probe(assigned, deadline.signal, socketPath, env.OPENCHAMBER_LOCAL_TOKEN);
       let health = await readHealth();
-      if (trustDesktopClientToken) await Promise.race([trustDesktopClientToken(options.desktopClientToken), interrupted]);
+      if (trustDesktopClientToken) await Promise.race([trustDesktopClientToken(options.desktopClientToken, config.startTimeoutMs), interrupted]);
       deadline.signal.throwIfAborted();
       active = true;
       disconnect = config.connectDesktop?.(desktopCallbacks(options, () => active));

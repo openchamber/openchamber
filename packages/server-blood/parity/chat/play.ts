@@ -90,6 +90,8 @@ export type Scene = { id: string; steps: Step[];
   flows?: true;
   // What is asked of public services counts from the start of the server.
   early?: true;
+  // Equal requests to a public service are counted, not folded into one.
+  counted?: true;
   // After a restart the old server takes the chat of an agent for a person's and writes down how long its turn took.
   unturned?: true;
   // Chats that are made at once get their numbers by these titles, and their lines are compared in any order.
@@ -608,7 +610,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     const turned = (line: string) => scene.unturned && /"turn":\{|session-assist/.test(line);
     const loose = (lines: string[]) => (scene.order ? lines.map((line) => line.replace(/"msg_stub\d+"/g, '"<inbox>"').replace(/"<event \d+>"/g, '"<event>"')).sort() : lines);
     return { scene: scene.id, took, events: loose((scene.deaf ? [] : gather.raw).filter((line) => !aside.test(line) && !queued.test(line) && !ran.test(line)).map(tidy)), queue: (scene.deaf ? [] : gather.raw).filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: (scene.deaf ? [] : gather.raw).filter((line) => aside.test(line) && !turned(line)).map(tidy).concat(scene.deaf ? [] : runs()).sort(), sent: loose(all.filter((line) => !note.test(line))), marks: all.filter((line) => note.test(line) && !turned(line)).sort(),
-      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:(session-assist|workflow-run)"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort().filter((line, i, all) => !/\/h\/sync |\/graphql /.test(line) || line !== all[i - 1]) } : {}) };
+      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:(session-assist|workflow-run)"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort().filter((line, i, all) => scene.counted || !/\/h\/sync |\/graphql /.test(line) || line !== all[i - 1]) } : {}) };
   } finally {
     await halt('SIGKILL').catch(() => {});
     stub.stop();

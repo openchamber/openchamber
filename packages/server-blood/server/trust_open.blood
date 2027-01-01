@@ -1,0 +1,100 @@
+namespace server
+
+// Folders OpenCode has open and that were trusted when it opened them. As in web, a plugin that appears there
+// meanwhile asks for trust only after OpenCode closes the folder, because only then is it read. Every request asks,
+// from threads that share nothing but the profile, so this lies in a file. It counts for one run of one server and
+// only while its event stream is open, or the closing of a folder would go unheard.
+priv const TRUST_OPEN: str = "opencode-trust.open"
+priv const TRUST_OPEN_LIMIT: u64 = 200
+
+@derive(std.Json)
+priv struct TrustFolder { name: str, real: str }
+
+// `turn` changes with every closed folder, so a check that began before it is not kept.
+@derive(std.Json)
+priv struct TrustOpen { run: str, turn: u64 = 0, folders: Vec<TrustFolder> }
+
+priv fn trust_run(config: Access) -> str { "${config.started} ${config.port}" }
+
+priv fn trust_open_read(config: Access) -> Option<TrustOpen> needs { std.sys.Fs, std.os.Libc } {
+    if config.started.is_empty() || !valid_profile(config) { return .None }
+    let text = occonfig.read_text(own_path(config, TRUST_OPEN)) ?? return .None
+    let open: TrustOpen = std.json.decode(text) ?? return .None
+    if open.run == trust_run(config) { .Some(open) } else { .None }
+}
+
+priv fn trust_open_change(config: Access, change: (TrustOpen) -> Option<TrustOpen>) needs { std.sys.Fs, std.os.Libc } {
+    if config.started.is_empty() || !valid_profile(config) { return }
+    let path = own_path(config, TRUST_OPEN)
+    let held = std.os.open("$path.lock", std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC, 0o600) ?? return
+    let locked = (try std.os.flock(held, .Exclusive)).is_ok()
+    // Without the lock or the write nothing may stay trusted.
+    let done = false
+    if locked {
+        done = match change(trust_open_read(config) ?? TrustOpen { run: "", folders: [] }) {
+            .Some(next) => occonfig.write_atomic(path, std.json.encode(next), true),
+            .None => true,
+        }
+    }
+    if !done { std.sys.Fs.remove(path) ?? () }
+    std.os.close_quiet(move held)
+}
+
+// The event stream opened or closed: what was known before it does not count.
+priv fn trust_open_follow(config: Access, following: bool) needs { std.sys.Fs, std.os.Libc } {
+    if !following {
+        if trust_open_read(config).is_none() { return }
+        trust_open_change(config, { _ => .Some(TrustOpen { run: "", folders: [] }) })
+        return
+    }
+    trust_open_change(config, { _ => .Some(TrustOpen { run: trust_run(config), folders: [] }) })
+}
+
+priv fn trust_open_turn(config: Access) -> Option<u64> needs { std.sys.Fs, std.os.Libc } {
+    if trust_open_read(config) is .Some(open) { .Some(open.turn) } else { .None }
+}
+
+priv fn trust_open_has(config: Access, name: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let .Some(open) = trust_open_read(config) else { return false }
+    for folder in open.folders { if folder.name == name { return true } }
+    false
+}
+
+priv fn trust_open_keep(config: Access, name: str, real: str, turn: Option<u64>) needs { std.sys.Fs, std.os.Libc } {
+    let .Some(seen) = turn else { return }
+    trust_open_change(config, { open =>
+        if open.run.is_empty() || open.turn != seen { return .None }
+        let next = open.clone()
+        next.folders = [TrustFolder { name: name.clone(), real: real.clone() }]
+        for folder in open.folders { if folder.name != name && next.folders.len() < TRUST_OPEN_LIMIT { next.folders.push(folder.clone()) } }
+        .Some(next)
+    })
+}
+
+priv fn trust_open_forget(config: Access, name: str) needs { std.sys.Fs, std.os.Libc } {
+    let real = resolved_path(name)
+    trust_open_change(config, { open =>
+        if open.run.is_empty() { return .None }
+        let next = open.clone()
+        next.turn += 1
+        next.folders = []
+        for folder in open.folders {
+            if folder.name != name && folder.real != name && (real.is_empty() || (folder.name != real && folder.real != real)) { next.folders.push(folder.clone()) }
+        }
+        .Some(next)
+    })
+}
+
+// web: runtime.ts, `location.shutdown`. Heard before anything decides who may see the event.
+priv fn trust_open_event(config: Access, block: str) needs { std.sys.Fs, std.os.Libc } {
+    if !block.contains("location.shutdown") { return }
+    for line in block.split("\n") {
+        if !line.starts_with("data:") { continue }
+        let raw = std.json.Value.parse(line[5..line.len()].trim()) ?? continue
+        let payload = raw.get("payload") ?? raw.clone()
+        if field_text(payload, "type") != "location.shutdown" { continue }
+        let named = field_text(queue_value(payload, "location"), "directory")
+        if named.is_empty() { named = field_text(raw, "directory") }
+        if !named.is_empty() && named != "global" { trust_open_forget(config, if std.os.target() is .Windows { named.replace("\\", "/") } else { named }) }
+    }
+}
