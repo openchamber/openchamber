@@ -1363,7 +1363,6 @@ priv fn large_body(limit: u64) -> http.RoutePolicy {
 
 priv fn owned_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
-    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
     b.add(http.Method.Post, "/api/openchamber/control", 182, large_body(WEB_WIRE))?
     b.add_with_plan(http.Method.Get, "/api/openchamber/render/later", 290, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/secret/fields", 291, read)?
@@ -1382,10 +1381,10 @@ priv fn owned_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Get, "/api/openchamber/scheduled-tasks/status", 409, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/tool-events", 410, read)?
     b.add_with_plan(http.Method.Get, "/api/projects/{project}/scheduled-tasks", 411, read)?
-    b.add_with_plan(http.Method.Patch, "/api/projects/{project}/scheduled-tasks/{task}/loop-file", 412, write)?
-    b.add_with_plan(http.Method.Post, "/api/projects/{project}/scheduled-tasks/{task}/run", 413, write)?
-    b.add_with_plan(http.Method.Post, "/api/projects/{project}/scheduled-tasks/targets/eligible", 414, write)?
-    b.add_with_plan(http.Method.Put, "/api/projects/{project}/scheduled-tasks", 415, write)?
+    b.add(http.Method.Patch, "/api/projects/{project}/scheduled-tasks/{task}/loop-file", 412, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/projects/{project}/scheduled-tasks/{task}/run", 413, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/projects/{project}/scheduled-tasks/targets/eligible", 414, large_body(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/projects/{project}/scheduled-tasks", 415, large_body(WEB_WIRE))?
 }
 
 /// Events the request handlers left for both streams.

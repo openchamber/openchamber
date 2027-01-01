@@ -26,7 +26,8 @@ priv fn standalone_routes(mut b: http.RouterBuilder, upload: u64) fails { http.R
         b.trim_encoded_spaces(823)
     }
     // web_body and the webhooks refuse a large body in the old words.
-    let flow_body = http.RoutePolicy { max_body: .Some(4194304), body_plan: .Worker { max_bytes: .Some(4194304) } }
+    let hook_body = large_body(4194304)
+    let flow_body = large_body(WEB_WIRE)
     b.add_with_plan(http.Method.Delete, "/api/openchamber/workflows/{id}", 320, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/workflows", 321, read)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/{id}", 322, read)?
@@ -36,7 +37,7 @@ priv fn standalone_routes(mut b: http.RouterBuilder, upload: u64) fails { http.R
     b.add(http.Method.Post, "/api/openchamber/workflows/{id}/rerun", 326, flow_body)?
     b.add(http.Method.Post, "/api/openchamber/workflows/start", 327, flow_body)?
     b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/saved", 330, read)?
-    b.add(http.Method.Post, "/api/hooks/{id}", 331, flow_body)?
+    b.add(http.Method.Post, "/api/hooks/{id}", 331, hook_body)?
     b.add(http.Method.Post, "/api/openchamber/workflows/saved/triggers", 332, flow_body)?
     b.add(http.Method.Post, "/api/openchamber/workflows/saved/webhook/github", 333, flow_body)?
     b.add(http.Method.Post, "/api/openchamber/workflows/saved/webhook/rotate", 334, flow_body)?

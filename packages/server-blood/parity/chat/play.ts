@@ -478,11 +478,11 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   try {
     await start();
     // Both servers rewrite the profile of a new start. Scenes begin after that.
-    // An early scene also compares the runs a server began before that, whichever of the two was quicker.
+    // An early scene also compares what runs wrote before that, whichever of the two was quicker.
     const begun: Record<string, Json> = {};
     for (let same = 0; same < 4;) {
       await Bun.sleep(100); const fresh = filesNow(); same = Object.keys(fresh).length === 0 ? same + 1 : 0;
-      if (scene.early) for (const [name, text] of Object.entries(fresh)) if (name.startsWith('workflow-runs/')) begun[name] = text as Json;
+      if (scene.early) for (const [name, text] of Object.entries(fresh)) if (name.startsWith('workflow-')) begun[name] = text as Json;
     }
     clock.push(Date.now());
     gather.raw.length = 0;

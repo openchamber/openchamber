@@ -139,7 +139,9 @@ export function compare(a: Transcript, b: Transcript): string[] {
   lines('sent', a.sent.map(bare), b.sent.map(bare), found);
   lines('mark', a.marks, b.marks, found);
   lines('read', a.reads, b.reads, found);
-  lines('asked', a.asked ?? [], b.asked ?? [], found);
+  // How often the relay is asked the same again depends on how long the scene took.
+  const once = (list: string[] = []) => list.filter((item, i) => !(item.includes('/h/sync ') && item === list[i - 1]));
+  lines('asked', once(a.asked), once(b.asked), found);
   for (const name of new Set([...Object.keys(a.sockets), ...Object.keys(b.sockets)])) lines(`socket ${name}`, a.sockets[name] ?? [], b.sockets[name] ?? [], found);
   return found;
 }
