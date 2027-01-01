@@ -45,9 +45,9 @@ const secretOf = (value: string) => post('/saved/webhook/secret', { directory: '
 const seconds = (now: number) => String(Math.floor(now / 1000));
 // What each service sends, signed as it signs: right, with a wrong key, without a signature, and with an old time.
 const service = (provider: string, key: string, body: Json | ((now: number) => Json), sign: NonNullable<Ask['sign']>, headers: Record<string, string> = {}): Scene =>
-  scene(`hook-${provider}`, [...allow('hooked'), hooked, ...(key ? [hook(body as Json, sign, headers), secretOf(key)] : []), hook(body as Json, sign, headers), wait(800), hook(body as Json, sign, headers), hook(body as Json, undefined, headers),
-    hook(body as Json, (given) => Object.fromEntries(Object.entries(sign(given)).map(([name, value]) => [name, value.replace(/.$/, (last) => (last === '0' ? '1' : '0'))])), headers),
-    hook(body as Json, (given) => sign({ ...given, now: given.now - 600_000 }), headers), listed, saved, { path: `${base}?directory=${project}` }], { files: { [file('hooked')]: onHook(provider) } });
+  scene(`hook-${provider}`, [...allow('hooked'), hooked, ...(key ? [hook(body as Json, sign, headers), secretOf(key)] : []), hook(body as Json, sign, headers), quiet, hook(body as Json, sign, headers), quiet, hook(body as Json, undefined, headers), quiet,
+    hook(body as Json, (given) => Object.fromEntries(Object.entries(sign(given)).map(([name, value]) => [name, value.replace(/.$/, (last) => (last === '0' ? '1' : '0'))])), headers), quiet,
+    hook(body as Json, (given) => sign({ ...given, now: given.now - 600_000 }), headers), quiet, listed, saved, { path: `${base}?directory=${project}` }], { files: { [file('hooked')]: onHook(provider) } });
 
 const hub = { ...repository({ origin: url('github') }), ...signedIn([['github', account('github', 9)]]) };
 const comment = (body: string): Json => ({ action: 'created', issue: { number: 4 }, comment: { body, html_url: 'https://github.com/acme/widget/issues/4#issuecomment-6' }, repository: { full_name: 'acme/widget', html_url: 'https://github.com/acme/widget' } });

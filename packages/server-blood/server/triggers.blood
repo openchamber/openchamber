@@ -267,8 +267,8 @@ priv fn trigger_arm(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 }
 
 // The wait behind an event trigger.
-priv fn trigger_listen(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, owner: str)
-    needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
+priv fn trigger_listen(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, owner: str)
+    needs { occrypt.Crypto, std.sys.Net, FetchNative, std.sys.Process, occapabilities.Idna, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } {
     let found: Option<TriggerEvent> = queue.with_mutex { mut q =>
         let i = q.triggers.place(key) ?? return .None
         for event in q.triggers.armed[i].events { if event.owner == owner { return .Some(event.clone()) } }
@@ -284,11 +284,16 @@ priv fn trigger_listen(config: Access, queue: std.sync.Shared<std.sync.Mutex<Que
     let started = try {
         waits_load(config, queue)?
         if !queue.with_mutex({ mut q => for row in q.waits.rows { if row.session == owner { return true } }; false }) {
-            let _ = waits_start(config, queue, owner, octasks.text(entry, "directory"), event.source, event.args)?
+            let _ = waits_start(config, pages, queue, owner, octasks.text(entry, "directory"), event.source, event.args)?
         }
     }
     let why = if started is .Err(stop) { stop.message.clone() } else { "" }
     trigger_heard(queue, key, owner, why)
+}
+
+/// The wait of a trigger ended without an event: another one follows.
+priv fn trigger_relisten(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, owner: str) {
+    queue.with_mutex { mut q => for i in 0..q.triggers.armed.len() { for n in 0..q.triggers.armed[i].events.len() { if q.triggers.armed[i].events[n].owner == owner { q.triggers.armed[i].events[n].at = 1; q.flows.rang = true } } } }
 }
 
 // Starting.
@@ -630,8 +635,8 @@ priv fn triggers_due(mut q: QueueOwner, wall: u64, clock: u64) -> u64 {
     next
 }
 
-priv fn triggers_work(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, turn: TriggerTurn)
-    needs { occrypt.Crypto, FetchNative, PushDisk, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna, ocorchestrator.Native } {
+priv fn triggers_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, turn: TriggerTurn)
+    needs { std.sys.Net, occrypt.Crypto, FetchNative, PushDisk, AutomationVM, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna, ocorchestrator.Native } {
     match turn {
         .Start => {
             let entries = triggers_list(config) catch { ServiceStop { .. } => [] }
@@ -655,7 +660,7 @@ priv fn triggers_work(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queu
         .Drain(key) => trigger_drain(config, queue, key),
         .Arm(key, resume) => if (trigger_get(config, key) catch { ServiceStop { .. } => .None }) is .Some(entry) { trigger_arm(config, queue, entry, resume); trigger_drain(config, queue, key) },
         .Poll => hooks_poll(config, queue),
-        .Event(key, owner) => trigger_listen(config, queue, key, owner),
+        .Event(key, owner) => trigger_listen(config, pages, queue, key, owner),
         .Stop(owner, _) => if (try waits_stop(config, queue, owner, "")) is .Err(stop) { if stop.status != 404 { std.sys.Stdio.eprintln("[workflow-triggers] could not stop the wait of $owner: ${stop.message}") } },
     }
 }

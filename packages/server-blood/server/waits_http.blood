@@ -16,6 +16,7 @@ priv fn waits_stop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
     let ids = queue.with_mutex { mut q => let out: Vec<str> = []; for w in q.waits.rows { if w.session == session && (id.is_empty() || w.id == id) { out.push(w.id.clone()) } }; out }
     if !id.is_empty() && ids.is_empty() { fail waits_refused(404, "This session has no wait $id; wait.list names its waits") }
     let gone = waits_drop(config, queue, ids, session) catch { ServiceStop { message, .. } => fail waits_refused(500, "OpenChamber could not save the stop, so the wait goes on: $message") }
+    queue.with_mutex { mut q => for w in gone { if !w.guest.is_empty() { q.waits.told.push(w.clone()); q.waits.rang = true } } }
     (waits_of(queue, session), gone.len())
 }
 
@@ -64,15 +65,15 @@ priv fn waits_let(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: s
     }
 }
 
-priv fn waits_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str, folder: str, source: str, args: std.json.Value) -> std.json.Value
-    needs { std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native } fails { ServiceStop } {
+priv fn waits_start(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str, folder: str, source: str, args: std.json.Value) -> std.json.Value
+    needs { std.sys.Net, FetchNative, std.sys.Process, occapabilities.Idna, std.sys.Stdio, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occrypt.Crypto } fails { ServiceStop } {
     if space_here(config) { fail waits_refused(400, "Waits are not available inside an isolated space") }
     waits_need(session, "wait.start")?
     let name = octasks.trim(source)
     if name != "alarm" && name != "timer" && name != "script" {
         let parts = name.split("/")
         if parts.len() != 2 || !waits_word(parts[0]) || !waits_word(parts[1]) { fail waits_refused(400, "source must be \"alarm\", \"timer\", \"script\", or \"<extension>/<wait>\" as wait.list names it") }
-        fail waits_refused(404, "No extension offers the wait \"$source\" here; wait.list names the ones this session can start")
+        return provide { ExtHost(config, pages, config.extensions.env) } { waits_start_guest(config, pages, queue, session, folder, source, parts, args)? }
     }
     waits_load(config, queue)?
     waits_hold(queue, session)?
@@ -80,15 +81,35 @@ priv fn waits_start(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     let plan = waits_plan(config, queue, ocwait.blank("wait_${waits_uuid()?}", session, folder, machine_time()), name, args)?
     let kept = try {
         if queue.with_mutex({ mut q => q.waits.deleted.contains(session) }) { fail waits_refused(404, "The session was deleted while the wait was starting") }
-        let _ = waits_change(config, queue, { rows => let out = rows.clone(); out.push(plan.wait.clone()); .Some((out, [session.clone()])) }) catch {
-            ServiceStop { message, .. } => fail waits_refused(500, "OpenChamber could not save the wait, so it is not waiting: $message")
-        }
+        waits_keep(config, queue, plan)?
     }
-    if kept is .Err(why) {
-        if !plan.wait.automation().is_empty() { waits_release(config, queue, plan.wait.automation()) }
-        fail why.clone()
+    match kept {
+        .Ok(shown) => shown.clone(),
+        .Err(why) => {
+            if !plan.wait.automation().is_empty() { waits_release(config, queue, plan.wait.automation()) }
+            fail why.clone()
+        },
+    }
+}
+
+priv fn waits_keep(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, plan: ocwait.Plan) -> std.json.Value needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let _ = waits_change(config, queue, { rows => let out = rows.clone(); out.push(plan.wait.clone()); .Some((out, [plan.wait.session.clone()])) }) catch {
+        ServiceStop { message, .. } => fail waits_refused(500, "OpenChamber could not save the wait, so it is not waiting: $message")
     }
     octasks.fields([("waiting", plan.wait.shown()), ("next", .Str(plan.next.clone()))])
+}
+
+priv fn waits_start_guest(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str, folder: str, source: str, parts: Vec<str>, args: std.json.Value) -> std.json.Value
+    needs { ocext.Host, occapabilities.Idna, FetchNative, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    waits_load(config, queue)?
+    let guests = waits_guests(config, pages) ?? fail waits_refused(503, "The extension catalog could not be read: Extension storage is unavailable.")
+    let guest = waits_guest(guests, parts[0])
+    let offer = waits_type(guest, parts[1]) ?? fail waits_refused(404, "No extension offers the wait \"$source\" here; wait.list names the ones this session can start")
+    let given = match offer.args(args) { .Ok(v) => v.clone(), .Err(why) => fail waits_refused(400, why) }
+    waits_hold(queue, session)?
+    defer { waits_let(queue, session) }
+    let plan = waits_admit(config, pages, guest, offer, ocwait.blank("wait_${waits_uuid()?}", session, folder, machine_time()), given)?
+    waits_keep(config, queue, plan)?
 }
 
 priv fn waits_word(s: str) -> bool {
@@ -196,7 +217,7 @@ priv fn waits_end(config: Access, call: occaller.Call, pages: std.sync.Shared<st
 }
 
 priv fn waits_act(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str) -> std.json.Value
-    needs { std.sys.Stdio, PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative } fails { ServiceStop } {
+    needs { std.sys.Net, std.sys.Process, std.sys.Stdio, PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative, occrypt.Crypto } fails { ServiceStop } {
     if call.session.is_empty() { fail waits_refused(400, "${call.action} must be called from a session") }
     if call.action == "wait.list" {
         waits_need(call.session, "wait.list")?
@@ -204,6 +225,8 @@ priv fn waits_act(config: Access, call: occaller.Call, pages: std.sync.Shared<st
         let waiting = waits_pulls(config, call, pages, queue, project)?
         let sources: Vec<std.json.Value> = []
         if !space_here(config) { sources = ocwait.own_sources(waits_version(config, queue)) }
+        let guests = provide { ExtHost(config, pages, config.extensions.env) } { waits_guests(config, pages) }
+        for guest in guests ?? fail waits_refused(503, "The extension catalog could not be read: Extension storage is unavailable.") { for offer in ocwait.guest_types(guest) { sources.push(offer.shown()) } }
         for row in waits_of(queue, call.session) { waiting.push(row.clone()) }
         return octasks.fields([("sources", octasks.list(sources)), ("waiting", octasks.list(waiting))])
     }
@@ -219,8 +242,8 @@ priv fn waits_act(config: Access, call: occaller.Call, pages: std.sync.Shared<st
         if input is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != "waitId" { plain.push((keys[i].clone(), values[i].clone())) } } }
         waits_pull(config, call, pages, queue, project, "wait.start", octasks.fields(plain))?
     } else if args.is_object() && args.get_view("when").is_some() && (source.is_null() || source == .Str("alarm")) {
-        waits_start(config, queue, call.session, folder, "alarm", ocwait.alarm_described(args))?
-    } else { waits_start(config, queue, call.session, folder, source.as_str() ?? "", args)? }
+        waits_start(config, pages, queue, call.session, folder, "alarm", ocwait.alarm_described(args))?
+    } else { waits_start(config, pages, queue, call.session, folder, source.as_str() ?? "", args)? }
     if replaced.is_empty() { return started }
     let created = field_text(queue_value(started, "waiting"), "waitId")
     if created.is_empty() { created = field_text(queue_value(started, "watching"), "url") }
@@ -232,7 +255,7 @@ priv fn waits_act(config: Access, call: occaller.Call, pages: std.sync.Shared<st
 }
 
 priv fn waits_tool(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, project: str) -> ocdispatch.Reply
-    needs { std.sys.Stdio, PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative } {
+    needs { occrypt.Crypto, std.sys.Net, std.sys.Process, std.sys.Stdio, PullForge, GuestWait, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocrepo.Native, FetchNative } {
     let done = try waits_act(config, call, pages, queue, project)
     match done {
         .Ok(body) => ocdispatch.Reply { status: 200, json: body.encode() },

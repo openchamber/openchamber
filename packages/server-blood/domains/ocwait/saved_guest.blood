@@ -1,0 +1,127 @@
+namespace ocwait
+
+// Waits that extensions check: what their services are asked and what their
+// answers mean, as the schemas of the SDK read them.
+
+pub const GUEST_BATCH: u64 = 50
+
+/// One wait an extension declares.
+pub struct GuestType {
+    pub guest: str
+    pub name: str
+    pub id: str
+    pub title: str
+    pub about: str
+    pub params: std.json.Value = .Null
+    pub interval: u64 = 30000
+    pub stop: bool = false
+}
+
+pub fn guest_types(guest: std.json.Value) -> Vec<GuestType> {
+    let out: Vec<GuestType> = []
+    for row in octasks.rows(field(guest, "waits")) {
+        out.push(GuestType { guest: octasks.text(guest, "id"), name: octasks.text(guest, "name"), id: octasks.text(row, "id"), title: octasks.text(row, "title"), about: octasks.text(row, "description"),
+            params: field(row, "params"), interval: field(row, "interval").as_u64() ?? 30000, stop: field(row, "stop") == .Bool(true) })
+    }
+    out
+}
+
+/// How the list of waits that may start names it.
+pub fn GuestType.shown(t: GuestType) -> std.json.Value {
+    octasks.fields([("source", .Str("${t.guest}/${t.id}")), ("extension", .Str(if t.name.is_empty() { t.guest.clone() } else { t.name.clone() })), ("title", .Str(t.title.clone())),
+        ("description", .Str(t.about.clone())), ("params", if t.params.is_object() { t.params.clone() } else { octasks.fields([]) })])
+}
+
+pub fn GuestType.args(t: GuestType, raw: std.json.Value) -> Result<std.json.Value, str> {
+    let params: Vec<(str, str, bool)> = []
+    if t.params is .Object { keys, values } { for i in 0..keys.len() { params.push((keys[i].clone(), octasks.text(values[i], "type"), field(values[i], "required") == .Bool(true))) } }
+    args_read(raw, params)
+}
+
+priv fn asked(request: str, key: str, value: std.json.Value) -> str { octasks.fields([("v", .from_u64(1)), ("requestId", .Str(request.clone())), (key.clone(), value.clone())]).encode() }
+
+pub fn guest_start(w: Saved, request: str) -> str {
+    asked(request, "wait", octasks.fields([("id", .Str(w.id.clone())), ("type", .Str(w.kind.clone())), ("args", w.args.clone()), ("session", octasks.fields([("id", .Str(w.session.clone())), ("directory", w.directory.clone())]))]))
+}
+
+priv fn brief(w: Saved) -> std.json.Value { octasks.fields([("id", .Str(w.id.clone())), ("type", .Str(w.kind.clone())), ("args", w.args.clone()), ("state", w.state.clone())]) }
+
+pub fn guest_check(waits: Vec<Saved>, request: str) -> str {
+    let rows: Vec<std.json.Value> = []
+    for w in waits { rows.push(brief(w)) }
+    asked(request, "waits", octasks.list(rows))
+}
+
+pub fn guest_stop(w: Saved, request: str) -> str { asked(request, "wait", brief(w)) }
+
+priv fn only(v: std.json.Value, allowed: Vec<str>) -> bool {
+    let .Object { keys, .. } = v else { return false }
+    for i in 0..keys.len() { if !allowed.contains(keys[i]) { return false } }
+    true
+}
+
+priv fn state_fits(v: std.json.Value) -> bool { v.get_view("state").is_none() || units(field(v, "state").encode()) <= 4096 }
+
+// The trimmed label, empty when there is none. An error names what is wrong with it.
+priv fn label_of(v: std.json.Value) -> Result<str, str> {
+    if v.get_view("label").is_none() { return .Ok("") }
+    let text = octasks.trim(field(v, "label").as_str() ?? return .Err(""))
+    if text.is_empty() { return .Err("Too small: expected string to have >=1 characters") }
+    if units(text) > 80 { return .Err("Too big: expected string to have <=80 characters") }
+    .Ok(text)
+}
+
+/// Takes the answer to a start. The error is an HTTP status and a text.
+pub fn Saved.guest_started(mut w: Saved, answer: std.json.Value) -> Result<(), (u16, str)> {
+    let odd = "The extension's service answered the wait with an unexpected body"
+    let ok = field(answer, "ok")
+    if ok == .Bool(false) && only(answer, ["ok", "error"]) {
+        let why = field(answer, "error").as_str() ?? return .Err((502, odd))
+        if why.is_empty() { return .Err((502, "$odd (error: Too small: expected string to have >=1 characters)")) }
+        if units(why) > 2000 { return .Err((502, "$odd (error: Too big: expected string to have <=2000 characters)")) }
+        return .Err((400, "The extension refused the wait: $why"))
+    }
+    if ok != .Bool(true) || !only(answer, ["ok", "state", "label"]) { return .Err((502, odd)) }
+    let label = match label_of(answer) { .Ok(text) => text.clone(), .Err(why) => return .Err((502, if why.is_empty() || !state_fits(answer) { odd } else { "$odd (label: $why)" })) }
+    if !state_fits(answer) { return .Err((502, "$odd (state: Invalid input)")) }
+    w.label = if label.is_empty() { .Null } else { .Str(label) }
+    w.state = field(answer, "state")
+    .Ok(())
+}
+
+/// The rows of an answer to a check, .None when it is no such answer.
+pub fn guest_results(answer: std.json.Value) -> Option<Vec<std.json.Value>> {
+    if !only(answer, ["results"]) || !field(answer, "results").is_array() { return .None }
+    .Some(octasks.rows(field(answer, "results")))
+}
+
+/// What one row of a check says about this wait. True when the wait is over without a word.
+pub fn Saved.guest_said(mut w: Saved, row: std.json.Value) -> bool {
+    let unreadable = over("the extension answered its check with something OpenChamber could not read")
+    if only(row, ["id", "complete"]) && field(row, "complete") == .Bool(true) { return true }
+    if field(row, "fired") == .Bool(true) && only(row, ["id", "fired", "summary"]) {
+        let text = octasks.trim(field(row, "summary").as_str() ?? "")
+        w.wake = if text.is_empty() || units(text) > 2000 { unreadable } else { .Some(Wake { ended: false, summary: text }) }
+        return false
+    }
+    if field(row, "fired") != .Bool(false) || !only(row, ["id", "fired", "state", "label"]) || !state_fits(row) { w.wake = unreadable; return false }
+    match label_of(row) {
+        .Ok(text) => { if !text.is_empty() { w.label = .Str(text.clone()) }; if row.get_view("state").is_some() { w.state = field(row, "state") } },
+        .Err(_) => w.wake = unreadable,
+    }
+    false
+}
+
+/// A check that did not work: it is tried again later and later, for six hours.
+pub fn Saved.guest_failed(mut w: Saved, interval: u64, failures: u64, now: u64) {
+    let since = w.failing ?? now
+    w.failing = .Some(since)
+    if now >= since + SAVED_FAILURE_LIMIT { w.wake = over("every check of it failed for six hours"); return }
+    let delay = interval
+    for _ in 0..failures { delay = std.num.min(delay * 2, 600000) }
+    w.due = now + std.num.min(delay, 600000)
+}
+
+pub fn Saved.guest_gone(mut w: Saved, offered: bool) {
+    w.wake = over(if offered { "the extension no longer offers this wait" } else { "the extension was paused or removed, or its approval to wake sessions was withdrawn" })
+}
