@@ -994,7 +994,16 @@ func (o *options) followLogs(targets []liveLocator, i installation, prefix bool,
 	}
 }
 
-func startDirectory() (string, error) {
+func withinWindows(path, folder string) bool {
+	if path == "" || folder == "" {
+		return false
+	}
+	p := strings.TrimRight(strings.ToLower(filepath.Clean(path)), `\`)
+	f := strings.TrimRight(strings.ToLower(filepath.Clean(folder)), `\`)
+	return p == f || strings.HasPrefix(p, f+string(os.PathSeparator))
+}
+
+func startDirectory(profile string) (string, error) {
 	dir := os.Getenv("OPENCHAMBER_LOCAL_DIRECTORY")
 	if dir == "" {
 		var err error
@@ -1004,7 +1013,10 @@ func startDirectory() (string, error) {
 		}
 		home := os.Getenv("USERPROFILE")
 		root := filepath.VolumeName(dir) + string(os.PathSeparator)
-		if strings.EqualFold(dir, home) || strings.EqualFold(dir, root) {
+		// A login shell starts in home or a drive root, and a service can start
+		// around the private profile. Do not grant either as the workspace.
+		if withinWindows(dir, home) || withinWindows(dir, root) ||
+			withinWindows(dir, profile) || withinWindows(profile, dir) {
 			base := home
 			if base == "" {
 				base = dir
@@ -1016,6 +1028,17 @@ func startDirectory() (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+func waitRestarting(host string, port int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if probeSystemInfo(host, port).PID > 0 {
+			return true
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return probeSystemInfo(host, port).PID > 0
 }
 
 func (o *options) execute() error {
@@ -1390,6 +1413,11 @@ func (o *options) execute() error {
 				return err
 			}
 			if mode == "foreground" {
+				// A foreground server is restarted by its process manager, not by
+				// this command. Report success only if the server answers again.
+				if !waitRestarting(item.target.Host, item.target.Port, 5*time.Second) {
+					return fmt.Errorf("Foreground instance on port %d was stopped and did not restart", item.target.Port)
+				}
 				results = append(results, restartResult{FromPort: item.target.Port, ToPort: item.target.Port, LaunchMode: mode, OK: true})
 				if human {
 					humanLog(f.success, fmt.Sprintf("Stopped foreground instance on port %d\nprocess manager will restart", item.target.Port))
@@ -1443,7 +1471,7 @@ func (o *options) execute() error {
 	if err != nil {
 		return err
 	}
-	dir, err := startDirectory()
+	dir, err := startDirectory(i.profile)
 	if err != nil {
 		return err
 	}
