@@ -23,11 +23,13 @@ export class Timeline {
     // Between two stretches the exact distance hangs on how long the steps took.
     const stretch = this.starts.slice(0, -1).findLastIndex((start, i) => value >= start && value < Math.min(start + 3 * MINUTE, this.starts[i + 1]));
     if (stretch >= 0) return `<clock ${stretch}>`;
-    const minutes = Math.round(away / MINUTE);
-    if (minutes === 0 || minutes === -1) return '<now>';
     // "Now" plus the time left until a minute, with the clock read twice.
     const whole = Math.round(value / MINUTE) * MINUTE;
     if (away > 0 && Math.abs(value - whole) < 20) return `<${new Date(whole).toISOString()}>`;
+    // What is still a few seconds ahead is not over yet.
+    // Retries come after 30 s, so a minute ends 45 s past the whole one.
+    const minutes = away > 2000 && away < 90_000 ? 1 : away > 0 ? Math.ceil((away - 15_000) / MINUTE) : Math.round(away / MINUTE);
+    if (minutes === 0 || minutes === -1) return '<now>';
     return `<now ${minutes > 0 ? '+' : ''}${minutes} min>`;
   }
   iso(text: string): string { const shown = this.number(Date.parse(text)); return /^<(now|clock)/.test(shown) ? `${shown.slice(0, -1)} iso>` : text; }

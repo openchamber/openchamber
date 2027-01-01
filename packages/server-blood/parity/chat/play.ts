@@ -54,6 +54,8 @@ export type Scene = { id: string; steps: Step[];
   bundled?: boolean;
   // Requests sent together finish in either order, so only what is left at the end counts.
   racing?: boolean;
+  // What the event streams said is left out: a restarted server speaks before anybody listens again.
+  deaf?: boolean;
   // /p/project is a Git repository; these commands follow its first commit.
   repo?: string[][];
   // The wall clock of the server when the scene begins. Whole minutes are then compared exactly, files of
@@ -308,6 +310,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const agentToken = () => String(fieldOf(JSON.parse(readFileSync(path.join(root, 'tmp/opencode-env.json'), 'utf8')) as Json, 'env.OPENCHAMBER_AGENT_TOOL_TOKEN') ?? 'missing');
   const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken() : kept.get(name) ?? `missing-${name}`);
   const marks = new Map<string, string>();
+  // A restarted server writes before and after this looks, so a deaf scene is judged by what the server answers and sends.
+  let hushed = false;
   const filesNow = () => {
     // A file that is being written has its lock beside it. Look when the writer is done.
     const tasks = path.join(root, 'data/projects');
@@ -336,7 +340,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     walk('');
     for (const tree of scene.trees ?? []) walk('', tree);
     for (const name of [...marks.keys()]) if (!now.has(name)) { marks.delete(name); out[names.text(name)] = '<removed>'; }
-    return out;
+    return hushed ? {} : out;
   };
   // The proof of the plugin belongs to the start of OpenCode.
   const writes = () => stub.log.filter((item) => item.method !== 'GET' && !item.path.startsWith('/api/rpc/'));
@@ -440,7 +444,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
         await start();
         await settle();
-        took.push({ at: `restart (${step.restart})`, files: filesNow() });
+        hushed ||= !!scene.deaf; took.push({ at: `restart (${step.restart})`, files: filesNow() });
       } else if ('clock' in step && !('restart' in step)) { timeline?.set(step.clock); took.push({ at: `it is ${step.clock}` }); }
       else if ('put' in step) { if (step.text === null) rmSync(path.join(root, step.put), { force: true }); else put(step.put, step.text); }
       else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
@@ -455,10 +459,10 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     // Background writers announce themselves when they are done, so their order against the turn is chance.
     const aside = /"type":"(openchamber:session-metadata|openchamber:auto-review\.updated|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:session-archived|session.archived|session.unarchived|openchamber:render-later\.updated)"|"phase":"idle"/;
     // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
-    const queued = /"type":"openchamber:message-queue/;
+    const queued = /"type":"openchamber:(message-queue|extension-waits)/;
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });
     const note = /^PATCH \/api\/session\/[^/ ]+ \{"metadata"/;
-    return { scene: scene.id, took, events: gather.raw.filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: gather.raw.filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: gather.raw.filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
+    return { scene: scene.id, took, events: (scene.deaf ? [] : gather.raw).filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: (scene.deaf ? [] : gather.raw).filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: (scene.deaf ? [] : gather.raw).filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
       sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:session-assist"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort() } : {}) };
   } finally {
     await halt('SIGKILL').catch(() => {});

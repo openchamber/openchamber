@@ -121,6 +121,14 @@ pub fn Saved.source(w: Saved) -> str { if w.guest.is_empty() { w.kind.clone() } 
 
 pub fn Saved.script(w: Saved) -> bool { w.guest.is_empty() && w.kind == "script" }
 
+/// Whether its check reads chats or automations, which needs OpenCode.
+pub fn Saved.asks(w: Saved) -> bool {
+    if w.script() { return true }
+    if !w.guest.is_empty() || w.kind != "alarm" { return false }
+    let reads = w.alarm_wants()
+    reads.team || reads.workers
+}
+
 pub fn Saved.automation(w: Saved) -> str { if w.script() { field(w.state, "automationID").as_str() ?? "" } else { "" } }
 
 priv fn history(from: std.json.Value) -> Vec<(str, std.json.Value)> {

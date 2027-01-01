@@ -13,6 +13,8 @@ priv const WAITS_LANES: u64 = 4
 priv const WAITS_GRACE: u64 = 300000
 
 priv struct WaitBoard {
+    // The list changed since the last look at the clock.
+    priv rang: bool = false
     priv loaded: bool = false
     priv loading: bool = false
     priv rows: Vec<ocwait.Saved> = []
@@ -83,6 +85,7 @@ priv fn waits_event(mut b: WaitBoard, payload: std.json.Value) {
 
 /// What may start now, and in how many milliseconds something else is due.
 priv fn WaitBoard.due(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> (bool, u64) {
+    b.rang = false
     if !b.loaded { return (!b.loading, 1000) }
     if online && !b.joined {
         b.joined = true
@@ -102,7 +105,7 @@ priv fn WaitBoard.due(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> 
     let next: u64 = 1000
     let now = !b.ended.is_empty() || !b.release.is_empty() || b.orphans != 0 && b.orphans <= clock && !b.collecting
     for w in b.rows {
-        if w.wake.is_some() || b.checking.contains(w.id) || w.script() && !online { continue }
+        if w.wake.is_some() || b.checking.contains(w.id) || w.asks() && !online { continue }
         if w.due <= wall { now = true } else { next = std.num.min(next, w.due - wall) }
     }
     for (id, at) in b.arms.entries() {
@@ -113,16 +116,23 @@ priv fn WaitBoard.due(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> 
     (now, next)
 }
 
+// Something to do that no clock tells about beforehand.
+pub fn WaitBoard.calls(b: WaitBoard, clock: u64) -> bool {
+    if b.rang || !b.ended.is_empty() || !b.release.is_empty() { return true }
+    if b.joined { for (id, at) in b.arms.entries() { if at <= clock && !b.delivering.contains(id) { return true } } }
+    false
+}
+
 priv fn WaitBoard.take(mut b: WaitBoard, online: bool, wall: u64, clock: u64) -> WaitTurn {
     if !b.loaded {
         if b.loading { return .Nothing }
         b.loading = true
         return .Load
     }
-    if (try b.ended.pop()) is .Ok(id) { return .Gone(id[1..id.len()].clone()) }
+    if (try b.ended.remove(0)) is .Ok(id) { return .Gone(id[1..id.len()].clone()) }
     let due: Vec<ocwait.Saved> = []
     for w in b.rows {
-        if w.wake.is_none() && w.due <= wall && !b.checking.contains(w.id) && (online || !w.script()) { due.push(w.clone()) }
+        if w.wake.is_none() && w.due <= wall && !b.checking.contains(w.id) && (online || !w.asks()) { due.push(w.clone()) }
     }
     if !due.is_empty() {
         for w in due { let _ = b.checking.insert(w.id.clone()) }
@@ -138,7 +148,7 @@ priv fn WaitBoard.take(mut b: WaitBoard, online: bool, wall: u64, clock: u64) ->
             return .Wake(session)
         }
     }
-    if (try b.release.pop()) is .Ok(id) { return .Release(id) }
+    if (try b.release.remove(0)) is .Ok(id) { return .Release(id) }
     if b.orphans != 0 && b.orphans <= clock && !b.collecting && online { b.orphans = 0; b.collecting = true; return .Orphans }
     .Nothing
 }
@@ -187,6 +197,7 @@ priv fn waits_change(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
         if !silent { q.waits.revision += 1 }
         let written = occonfig.write_atomic("${config.profile.path}/$WAITS_FILE", ocwait.saved_text(q.waits.rows, q.waits.revision, machine_time()), false)
         if !written { q.waits.rows = before; q.waits.revision += 1 }
+        q.waits.rang = true
         if !silent { waits_tell(mut q, sessions) }
         (true, written)
     }
