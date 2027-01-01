@@ -1,0 +1,95 @@
+namespace octasks
+
+// Scheduled tasks stay JSON values, so that fields this version does not know
+// survive a rewrite of the project file. In a patch, null removes the field.
+
+pub struct Invalid { pub message: str }
+
+pub fn get(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+// String.trim also drops a byte order mark and keeps NEXT LINE.
+pub fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        let next = at + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c)) {} else {
+            if start == s.len() { start = at }
+            end = next
+        }
+        at = next
+    }
+    if end == 0 { return "" }
+    s[start..end].clone()
+}
+
+pub fn text(v: std.json.Value, key: str) -> str { trim(get(v, key).as_str() ?? "") }
+
+pub fn yes(v: std.json.Value, key: str) -> bool { get(v, key) == .Bool(true) }
+
+// Math.max(0, Math.round(n)) for a finite number.
+pub fn moment(v: std.json.Value, key: str) -> Option<u64> {
+    let n = get(v, key).as_f64()?
+    if n <= 0.0 { return .Some(0) }
+    if n > 9007199254740992.0 { return .Some(9007199254740992) }
+    .Some((n + 0.5).to_u64())
+}
+
+pub fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+pub fn clip(s: str, limit: u64) -> str {
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < s.len() {
+        let next = std.text.decode_char(s, at)
+        n += if next.c > 65535 { 2 } else { 1 }
+        if n > limit { break }
+        at += next.len
+    }
+    s[0..at].clone()
+}
+
+// Assigning a field keeps its place, as in a JavaScript object.
+pub fn set(mut row: std.json.Value, key: str, value: std.json.Value) {
+    let out = std.json.object()
+    let found = false
+    if row is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == key {
+                found = true
+                if !value.is_null() { out.push(key, value) }
+            } else { out.push(keys[i], values[i]) }
+        }
+    }
+    if !found && !value.is_null() { out.push(key, value) }
+    row = out.finish()
+}
+
+pub fn patch(base: std.json.Value, change: std.json.Value) -> std.json.Value {
+    let out = base.clone()
+    if change is .Object { keys, values } {
+        for i in 0..keys.len() { set(mut out, keys[i], values[i]) }
+    }
+    out
+}
+
+pub fn fields(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in pairs { out.push(key, value) }
+    out.finish()
+}
+
+pub fn rows(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is .List { items } { for i in 0..items.len() { out.push(items[i].clone()) } }
+    out
+}
+
+pub fn list(items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.clone().items } }
+
+pub fn time(at: Option<u64>) -> std.json.Value { if at is .Some(n) { .from_u64(n) } else { .Null } }

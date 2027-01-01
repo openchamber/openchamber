@@ -1,0 +1,181 @@
+namespace octasks
+
+pub const DUE_SLACK: u64 = 5000
+pub const MAX_SENDS: u64 = 10
+
+/// The next run after `now`, leaving out one that is less than five seconds away.
+pub fn next_run(task: std.json.Value, now: u64) -> Option<u64> {
+    if !yes(task, "enabled") { return .None }
+    let at = ocschedule.planned(get(task, "schedule"), now)?
+    if at == 0 { return .None }
+    .Some(at)
+}
+
+pub fn same_schedule(a: std.json.Value, b: std.json.Value) -> bool { get(a, "schedule").encode() == get(b, "schedule").encode() }
+
+pub fn stated(task: std.json.Value, key: str) -> Option<u64> { moment(get(task, "state"), key) }
+
+pub fn status(task: std.json.Value) -> str { get(get(task, "state"), "lastStatus").as_str() ?? "" }
+
+pub fn kind(task: std.json.Value) -> str { text(get(task, "schedule"), "kind") }
+
+/// A one-time task that still waits for its run at `due`.
+pub fn waits(task: std.json.Value, due: u64) -> bool {
+    yes(task, "enabled") && kind(task) == "once" && next_run(task, 0) == .Some(due)
+}
+
+pub fn folder_due(task: std.json.Value) -> Option<u64> {
+    let due = stated(task, "waitingForFolder")?
+    if !waits(task, due) { return .None }
+    .Some(due)
+}
+
+pub fn retry_due(task: std.json.Value) -> Option<u64> {
+    let due = moment(get(get(task, "state"), "sendRetry"), "due")?
+    if !waits(task, due) { return .None }
+    .Some(due)
+}
+
+pub fn retry_attempts(task: std.json.Value, due: u64) -> u64 {
+    let retry = get(get(task, "state"), "sendRetry")
+    if moment(retry, "due") != .Some(due) { return 0 }
+    moment(retry, "attempts") ?? 0
+}
+
+pub fn retry_delay(attempts: u64) -> u64 {
+    let wait: u64 = 5000
+    for _ in 1..std.num.max(attempts, 1) { wait = std.num.min(wait * 2, 60000) }
+    wait
+}
+
+pub fn retry_note(reason: str) -> str {
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in reason.chars() {
+        at += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        if c != 46 && c != 0xfeff && !std.text.is_whitespace(c) { end = at }
+    }
+    "${if reason.is_empty() { "The prompt was not sent" } else { reason[0..end].clone() }}. Trying again."
+}
+
+// A run that is due this very moment but has not started yet.
+priv fn unstarted(task: std.json.Value, now: u64) -> Option<u64> {
+    let due = next_run(task, now - std.num.min(now, 2 * DUE_SLACK))?
+    if due + DUE_SLACK <= now || stated(task, "nextRunAt") != .Some(due) || stated(task, "lastScheduledFor") == .Some(due) { return .None }
+    .Some(due)
+}
+
+// A run within the next five seconds, which `next_run` would skip.
+priv fn imminent(task: std.json.Value, now: u64) -> Option<u64> {
+    if kind(task) == "cron" { return .None }
+    let due = next_run(task, now - std.num.min(now, DUE_SLACK))?
+    if due <= now || due > now + DUE_SLACK || stated(task, "lastScheduledFor") == .Some(due) { return .None }
+    .Some(due)
+}
+
+/// The state that follows from the schedule itself. `armed` says that this
+/// server was already waiting for the run the task names.
+pub fn schedule_patch(task: std.json.Value, armed: bool, now: u64) -> std.json.Value {
+    let out = std.json.object()
+    if stated(task, "waitingForFolder").is_some() && folder_due(task).is_none() {
+        out.push("waitingForFolder", .Null)
+        out.push("lastStatus", .Str("idle"))
+        out.push("lastError", .Null)
+    }
+    if !get(get(task, "state"), "sendRetry").is_null() && retry_due(task).is_none() {
+        out.push("sendRetry", .Null)
+        if status(task) == "queued" {
+            out.push("lastStatus", .Str("idle"))
+            out.push("lastError", .Null)
+        }
+    }
+    let at = if retry_due(task).is_some() { stated(task, "nextRunAt") } else {
+        let waiting: Option<u64> = if armed { unstarted(task, now) } else { .None }
+        if waiting.is_none() { waiting = imminent(task, now) }
+        if waiting.is_none() { waiting = next_run(task, now) }
+        waiting
+    }
+    out.push("nextRunAt", time(at))
+    out.push("updatedAt", .from_u64(now))
+    out.finish()
+}
+
+/// An edit must not overwrite what this server recorded about runs.
+pub fn keep_state(task: std.json.Value, old: std.json.Value, consumed: bool) -> std.json.Value {
+    let fresh = get(task, "state")
+    let stored = get(old, "state")
+    let out = fresh.clone()
+    let retry = get(stored, "sendRetry")
+    if !stored.is_null() && (status(old) == "running" || status(task) == "running" ||
+        !retry.is_null() && moment(stored, "lastScheduledFor") == moment(retry, "due")) {
+        out = stored.clone()
+        set(mut out, "updatedAt", get(fresh, "updatedAt"))
+    } else {
+        for key in ["waitingForFolder", "sendRetry", "lastCheckDigest"] { set(mut out, key, get(stored, key)) }
+        set(mut out, "runningOwner", .Null)
+    }
+    if consumed {
+        set(mut out, "sendRetry", .Null)
+        set(mut out, "nextRunAt", .Null)
+    }
+    out
+}
+
+// Which account device runs a task. Without an account both are empty.
+pub struct Devices {
+    pub own: str = "",
+    pub known: Vec<str> = [],
+}
+
+pub fn Devices.belongs(d: Devices, task: std.json.Value) -> bool {
+    let on = text(task, "runsOn")
+    text(task, "loopFile").is_empty() && (yes(task, "enabled") || yes(task, "takenOver") ||
+        (if on.is_empty() { get(task, "syncEnabled") != .Bool(false) } else { d.known.contains(on) }))
+}
+
+pub fn Devices.owns(d: Devices, task: std.json.Value) -> bool {
+    let on = text(task, "runsOn")
+    on.is_empty() || d.known.contains(on) ||
+        text(task, "loopFile").is_empty() && (yes(task, "enabled") || yes(task, "takenOver"))
+}
+
+pub fn Devices.synced(d: Devices, task: std.json.Value) -> bool {
+    !d.known.is_empty() || !text(task, "runsOn").is_empty() || task.get_view("syncEnabled").is_some() || yes(task, "takenOver")
+}
+
+pub fn Devices.foreign_loop(d: Devices, task: std.json.Value) -> bool {
+    !d.own.is_empty() && !text(task, "loopFile").is_empty() && !d.owns(task)
+}
+
+/// Records which device a saved task belongs to. `local` is a save by the
+/// scheduler itself, and `consumed` one that uses up a one-time task.
+pub fn Devices.assign(d: Devices, mut task: std.json.Value, old: std.json.Value, local: bool, consumed: bool) {
+    for key in ["runsOn", "syncEnabled", "takenOver"] { set(mut task, key, .Null) }
+    if yes(old, "takenOver") { set(mut task, "takenOver", .Bool(true)) }
+    let on = text(old, "runsOn")
+    let enabled = yes(task, "enabled")
+    let loop_task = !text(task, "loopFile").is_empty()
+    if d.own.is_empty() && !loop_task && !local && get(old, "enabled") != .Bool(enabled) {
+        if !on.is_empty() { set(mut task, "runsOn", .Str(on.clone())) }
+        if old.is_null() || (on.is_empty() && !yes(old, "takenOver") && old.get_view("syncEnabled").is_none()) { return }
+        if enabled || consumed { set(mut task, "takenOver", .Bool(true)) }
+        else if old.get_view("syncEnabled").is_none() { set(mut task, "takenOver", .Null) }
+        if !enabled { set(mut task, "syncEnabled", .Bool(false)) }
+        return
+    }
+    if d.own.is_empty() || loop_task || local {
+        if !on.is_empty() { set(mut task, "runsOn", .Str(on.clone())) }
+        let shared = get(old, "syncEnabled")
+        if shared.is_null() && local && !d.own.is_empty() { shared = get(old, "enabled") }
+        if !shared.is_null() { set(mut task, "syncEnabled", shared) }
+        if local && yes(old, "enabled") {
+            if !d.own.is_empty() { set(mut task, "runsOn", .Str(d.own.clone())) }
+            else if !on.is_empty() { set(mut task, "takenOver", .Bool(true)) }
+        }
+        return
+    }
+    let took = old.is_null() || (enabled && !yes(old, "enabled"))
+    let place = if took || d.belongs(old) { d.own.clone() } else { on }
+    if !place.is_empty() { set(mut task, "runsOn", .Str(place.clone())) }
+    set(mut task, "syncEnabled", .Bool(if place == d.own { enabled } else { yes(old, "syncEnabled") }))
+}
