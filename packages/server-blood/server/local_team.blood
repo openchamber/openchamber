@@ -486,6 +486,16 @@ priv fn local_team_current(config:Access, owner:str) -> bool
         queue_value(squad_link(session.row),"movedTo").is_null() && timer_permitted(config,session.row)
 }
 
+// A result for an archived chat that leads nobody goes into it and wakes nothing.
+priv fn archived_replay(config: Access, parent: str)
+    needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let session = dispatch_session(config,parent,DISPATCH_OWNER) ?? return
+    if !session.archived || !queue_value(squad_link(session.row),"lead").is_null() { return }
+    let scoped = config.clone()
+    scoped.watch_owner = parent.clone()
+    let _ = replay_results(scoped,Map.new(),{ _, _, _ => false }) { _, _ => .Some(false) }
+}
+
 priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, move parents: Set<str>, db: std.sync.Mutex<Vec<ocorchestrator.Host>>,
     timer: std.sync.Mutex<WatchTimer>)
     needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occapabilities.Idna } {
@@ -495,9 +505,13 @@ priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<
         }
         for parent in parents.items_view() {
             let scoped = lead_place(config,parent)
-            if !local_team_current(scoped,parent) { continue }
+            if !local_team_current(scoped,parent) {
+                archived_replay(scoped,parent)
+                continue
+            }
             scoped.watch_owner = parent.clone()
             scoped.lead_private = true
+            scoped.lead_works = lead_clock_kept(config) && pages.with_mutex({ mut p => p.lead_time.jobs_run(parent) })
             let told: Vec<str> = []
             let _ = watch_replay(scoped,pages.with_mutex({ mut p => p.heard.clone() }),mut told)
             pages.with_mutex { mut p =>

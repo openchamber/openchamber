@@ -96,7 +96,7 @@ priv fn watch_replay(config: Access, heard: Map<str,u64>, mut told: Vec<str>) ->
     if row.archived { return false }
     if ctx.lead == .Some(true) && config.supervised.is_none() {
         let .Some(active) = dispatch_active(config) else { return false }
-        let working = false
+        let working = config.lead_works
         for entry in lock.file.journal.pending() {
             if entry.parent == id && (active.get_view(entry.child).is_some() || !entry.saved_turn.is_empty()) { working = true }
         }
