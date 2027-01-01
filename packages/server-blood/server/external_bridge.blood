@@ -279,7 +279,9 @@ priv fn bridge_write(config: Access, name: str, failover: bool, given: Vec<str> 
     out.push("tools", bridge_tools(config, doc))
     out.push("skills", skills)
     out.push("commands", commands)
-    occonfig.write_atomic("${config.profile.path}/$name", "${std.json.format_pretty(out.finish().encode()) ?? return false}\n", true)
+    // The plugin of this launch reads the file of its own server, the shared one belongs to an OpenCode outside.
+    let file = if name == TOOLS_FILE { own_path(config, name) } else { "${config.profile.path}/$name" }
+    occonfig.write_atomic(file, "${std.json.format_pretty(out.finish().encode()) ?? return false}\n", true)
 }
 
 // web: isBridgePluginLoaded. Only the plugin knows the token, so it proves itself with it.

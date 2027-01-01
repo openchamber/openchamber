@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import type { Place, Scene, Twin } from './twins.ts';
 import { PASSWORD, until } from './twins.ts';
 import { both, chat } from './twins-scenes.ts';
@@ -38,13 +37,19 @@ const phone = async (place: Place, signal: 'SIGKILL' | 'SIGTERM', note: (label: 
   tunnel.close();
 };
 
-const bridge = (place: Place, twin: Twin): string => {
-  const own = place.kind === 'blood' && place.twins.indexOf(twin) > 0 ? 'server-2.' : '';
-  return JSON.parse(readFileSync(path.join(place.data, `${own}openchamber-tools-bridge.json`), 'utf8')).token;
+// The key of the agent tools is in the environment of the OpenCode this server started.
+const key = (place: Place, twin: Twin): string => {
+  for (const pid of place.programs()) {
+    const env = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
+    if (!env.some((row) => row.startsWith('OPENCHAMBER_') && row.includes(`:${twin.port}/`))) continue;
+    const found = env.find((row) => row.startsWith('OPENCHAMBER_AGENT_TOOL_TOKEN='));
+    if (found) return found.slice(found.indexOf('=') + 1);
+  }
+  return '';
 };
 const agent = async (place: Place, twin: Twin, sessionID: string, action: string, parameters: Record<string, unknown>) => {
-  const answer = await fetch(`${twin.url}/api/openchamber/agent-tool`, { method: 'POST', headers: { authorization: `Bearer ${bridge(place, twin)}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ tool: 'openchamber', input: { action, parameters }, sessionID, messageID: 'msg_lab0001', callID: `call_${Date.now()}`, contextDirectory: place.project }) });
+  const answer = await fetch(`${twin.url}/api/openchamber/agent-tool`, { method: 'POST', headers: { authorization: `Bearer ${key(place, twin)}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ tool: 'openchamber', input: { action, ...parameters }, sessionID, messageID: 'msg_lab0001', callID: `call_${Date.now()}`, contextDirectory: place.project }) });
   return { status: answer.status, body: await answer.json().catch(() => null) as any };
 };
 
@@ -56,6 +61,9 @@ export const heirs: Scene[] = [
     async play(place, note) {
       const [first, second] = await both(place);
       note('ready', [await first.ready(), await second.ready()]);
+      // Each OpenCode finds its own server in its own file. The old server had the key in the environment only.
+      const own = (name: string) => JSON.stringify(place.json(name) ?? '');
+      note('own tools', place.kind === 'old' || own('openchamber-tools-bridge.json').includes(`:${first.port}/`) && own('server-2.openchamber-tools-bridge.json').includes(`:${second.port}/`));
       const parent = await chat(place, second);
       await second.ask('POST', `/api/session/${parent}/prompt`, { text: 'start' });
       const texts = async () => JSON.stringify((await second.ask('GET', `/api/session/${parent}/message`)).body ?? '');
