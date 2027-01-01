@@ -518,6 +518,85 @@ net_http_plain() {
   unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 }
 
+# Git reaches modules.invalid through a stand-in for ssh that serves the
+# repositories of this stand. Any other host gets the real ssh.
+net_ssh_address() {
+  cat > /p/ssh-local <<'SSH'
+#!/bin/sh
+for last in "$@"; do :; done
+case " $* " in
+  *" -G "*) exit 0 ;;
+  *modules.invalid*) exec sh -c "$(printf %s "$last" | sed 's/^git-/git /')" ;;
+esac
+exec ssh "$@"
+SSH
+  chmod +x /p/ssh-local
+  HOME=/p/home git config --global core.sshCommand /p/ssh-local
+  g remote set-url origin "ssh://git@modules.invalid$root/remote.git"
+}
+
+# A project with a submodule by relative address, one inside it, and a file
+# whose content Git LFS would fetch. Every checkout here is still empty.
+net_http_modules() {
+  root=$2
+  export GIT_AUTHOR_DATE=2025-03-01T00:00:00Z GIT_COMMITTER_DATE=2025-03-01T00:00:00Z
+  net_base
+  for name in inner outer; do
+    git init -q --bare -b main "$root/$name.git"
+    git clone -q "$root/$name.git" "$root/work-$name" 2>/dev/null
+    (
+      cd "$root/work-$name"
+      git config user.name Parity; git config user.email parity@example.invalid
+      echo "$name" > "$name.txt"
+      if [ "$name" = outer ]; then
+        printf '[submodule "deep"]\n\tpath = deep\n\turl = ../inner.git\n' > .gitmodules
+        git add .gitmodules
+        git update-index --add --cacheinfo "160000,$(git --git-dir="$root/inner.git" rev-parse main),deep"
+      fi
+      git add "$name.txt"; git commit -q -m "$name"; git push -q origin HEAD:main
+    )
+    rm -rf "$root/work-$name"
+  done
+  mkdir -p parts
+  printf '[submodule "outer"]\n\tpath = parts/outer\n\turl = ../outer.git\n[submodule "gone"]\n\tpath = gone\n\turl = ../gone.git\n' > .gitmodules
+  g add .gitmodules
+  g update-index --add --cacheinfo "160000,$(git --git-dir="$root/outer.git" rev-parse main),parts/outer"
+  if [ "${3:-}" != whole ]; then
+    g update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,gone"
+  fi
+  g commit -q -m modules
+  net_ssh_address
+  git push -q "$root/remote.git" HEAD:main
+  git update-ref refs/remotes/origin/main HEAD
+  unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+}
+
+net_ssh_plain() {
+  net_http_plain "$1" "$2"
+  net_ssh_address
+}
+
+net_http_gone() {
+  net_http_plain "$1" "$2"
+  rm -rf "$root/remote.git"
+}
+
+net_http_modules_whole() { net_http_modules "$1" "$2" whole; }
+
+net_http_pointer() {
+  root=$2
+  export GIT_AUTHOR_DATE=2025-03-02T00:00:00Z GIT_COMMITTER_DATE=2025-03-02T00:00:00Z
+  net_base
+  printf '*.bin filter=lfs diff=lfs merge=lfs -text\n' > .gitattributes
+  printf 'version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n' > big.bin
+  g add .gitattributes big.bin
+  g commit -q -m pointer
+  net_ssh_address
+  git push -q "$root/remote.git" HEAD:main
+  git update-ref refs/remotes/origin/main HEAD
+  unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+}
+
 net_http_ff() {
   root=$2
   export GIT_AUTHOR_DATE=2025-01-02T00:00:00Z GIT_COMMITTER_DATE=2025-01-02T00:00:00Z

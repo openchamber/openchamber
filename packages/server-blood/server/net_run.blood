@@ -6,7 +6,7 @@ namespace server
 
 priv struct NetRan { code: i32, out: str, err: str, cancelled: bool = false, timed: bool = false }
 
-priv struct NetStop { code: str, text: str, err: str = "", out: str = "", cancelled: bool = false, timed: bool = false }
+priv struct NetStop { code: str, text: str, err: str = "", out: str = "", path: str = "", cancelled: bool = false, timed: bool = false }
 
 priv struct NetDone { state: str, code: str = "", text: str = "" }
 
@@ -86,7 +86,7 @@ priv fn net_phase(turn: NetTurn) needs { std.sys.Clock } fails { NetStop } {
 }
 
 // A stopped Git gets one second to remove its own lock files.
-priv fn net_spawn(turn: NetTurn, args: Vec<str>, env: Vec<str>, free: bool = false) -> NetRan
+priv fn net_spawn(turn: NetTurn, args: Vec<str>, env: Vec<str>, free: bool = false, kept: u64 = NET_KEPT) -> NetRan
     needs { std.sys.Process, std.sys.Clock } fails { NetStop } {
     // Removing a temporary ref gets its own five seconds after the end.
     let end = if free { std.sys.Clock.now() + 5000000000 } else { turn.end }
@@ -126,7 +126,7 @@ priv fn net_spawn(turn: NetTurn, args: Vec<str>, env: Vec<str>, free: bool = fal
                 std.sys.IoError { kind: .TimedOut, .. } => 1,
                 std.sys.IoError { .. } => 0,
             }) != 0
-            if out.len() < NET_KEPT { out.push_bytes(fresh.view_of()[0..std.num.min(fresh.len(), NET_KEPT - out.len())]) }
+            if out.len() < kept { out.push_bytes(fresh.view_of()[0..std.num.min(fresh.len(), kept - out.len())]) }
         }
         if noisy {
             fresh = std.bytes.Bytes.new()
@@ -309,6 +309,13 @@ priv fn net_error_json(code: str, text: str) -> std.json.Value {
     out.finish()
 }
 
+priv fn net_transport_json(mode: str) -> std.json.Value {
+    let seen = if mode == "managed" { service_replace(net_pair("status", "verified"), "method", .Some(.Str("credential"))) }
+        else if mode == "anonymous" { net_pair("status", "anonymous") }
+        else { service_replace(net_pair("status", "unverified"), "reason", .Some(.Str("system-credentials"))) }
+    service_replace(net_pair("mode", mode), "verification", .Some(seen))
+}
+
 priv fn net_snapshot(op: NetOp) -> std.json.Value {
     let out = std.json.object()
     out.push("operationId", .Str(op.id.clone()))
@@ -316,7 +323,7 @@ priv fn net_snapshot(op: NetOp) -> std.json.Value {
     runtime.push("id", .Str(op.runtime.clone()))
     runtime.push("platform", .Str("web"))
     out.push("runtimeIdentity", runtime.finish())
-    let system = std.json.Value.parse(r#"{"mode":"system","verification":{"status":"unverified","reason":"system-credentials"}}"#) ?? .Null
+    let system = net_transport_json(op.mode)
     let target = std.json.object()
     target.push("operation", .Str(op.action.clone()))
     target.push("repositoryId", .Str(op.repository.clone()))
@@ -330,6 +337,22 @@ priv fn net_snapshot(op: NetOp) -> std.json.Value {
         target.push("fetch", net_remote_json(op.part, true))
         target.push("pull", net_pair("destinationRef", op.pull))
         target.push("push", net_remote_json(push, true))
+    } else if op.action == "clone" {
+        out.push("transport", system)
+        target = std.json.object()
+        target.push("operation", .Str("clone"))
+        target.push("remote", net_remote_json(op.part, false).get("endpoint") ?? .Null)
+        let name = op.root.split("/")
+        let place = net_pair("displayName", name[name.len() - 1])
+        target.push("destination", service_replace(place, "fingerprint", .Some(.Str(fetch_digest(op.root)))))
+    } else if op.bare {
+        out.push("transport", .Null)
+        target = std.json.object()
+        target.push("operation", .Str(op.action.clone()))
+    } else if op.action == "checkout-hydration" {
+        out.push("transport", system)
+        target.push("remote", net_remote_json(op.part, false))
+        target.push("requirements", net_needs_json(op.scan))
     } else {
         out.push("transport", system)
         target.push("remote", net_remote_json(op.part, false))
@@ -367,7 +390,8 @@ priv fn net_reply_of(status: u16, op: NetOp) -> http.Response { plain_json(statu
 // Without this record a later start could not tell what was left behind, so an
 // operation stops once it cannot be saved.
 priv fn net_saved(op: NetOp) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Process } {
-    git_net_record_value(op.config, net_snapshot(op), "", .Some((op.published, op.integrating)))
+    let links: Option<std.json.Value> = if op.action == "checkout-hydration" { .Some(net_aux_json(op)) } else { .None }
+    git_net_record_value(op.config, net_snapshot(op), op.credential, .Some((op.published, op.integrating)), links, if op.bare { op.repository.clone() } else { "" })
 }
 
 priv fn net_update(turn: NetTurn, change: (mut NetOp) -> ()) -> bool
@@ -627,19 +651,6 @@ priv fn net_sync_git(turn: NetTurn) -> (Vec<str>, Vec<str>) needs { std.sys.Proc
     (configs, env)
 }
 
-priv fn net_lfs(turn: NetTurn, op: NetOp) -> Vec<ocgitnet.Hydrated>
-    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
-    let none: Vec<ocgitnet.Hydrated> = []
-    let head = checkout_head(turn.root) ?? return none
-    let scan = checkout_scan(turn.root, op.part.remote, op.part.endpoint, head) ?? return none
-    let wanted = false
-    for item in scan.requirements { if item.kind == "lfs" { wanted = true } }
-    for item in scan.results { if item.kind == "lfs" { wanted = true } }
-    if !wanted { return none }
-    for item in checkout_hydrate(op.config, turn.root, op.part.remote, op.part.endpoint, "", [], turn.id) { if item.kind == "lfs" { none.push(item.clone()) } }
-    none
-}
-
 priv fn net_sync_mark(turn: NetTurn, name: str, status: str, code: str = "", text: str = "") {
     turn.pages.with_mutex { mut p =>
         let .Some(op) = p.net_ops.lookup(turn.id) else { return }
@@ -673,14 +684,14 @@ priv fn net_sync(turn: NetTurn, op: NetOp, push: NetPart, mut flow: NetFlow) -> 
     let _ = net_command(turn, args, env)?
     flow.merging = false
     net_step(turn, "updated-local-repository")?
-    let parts = net_lfs(turn, op)
-    turn.pages.with_mutex { mut p =>
-        if p.net_ops.lookup(turn.id) is .Some(now) { now.hydration = .Some(parts.clone()); p.net_ops.insert(turn.id.clone(), now) }
-    }
-    let code = ocgitnet.hydration_error(parts)
-    if !code.is_empty() {
-        let halted = code == "CANCELLED" || code == "TIMEOUT"
-        let text = ocgitnet.hydration_message(code)
+    let fill = net_fill_of(op)
+    fill.modules = false
+    let parts = net_checkout_fill(turn, fill, turn.root, part.endpoint)
+    net_fill_keep(turn, parts)
+    let filled = net_filled(parts, false)
+    if filled.state != "succeeded" {
+        let halted = filled.state == "cancelled"
+        let (code, text) = (filled.code.clone(), filled.text.clone())
         net_sync_mark(turn, "pull", if halted { "cancelled" } else { "failed" }, code, text)
         return .Some(NetDone { state: if halted { "cancelled" } else { "partial" }, code, text })
     }
@@ -809,7 +820,7 @@ priv fn net_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, op: NetOp) -> bo
 }
 
 priv fn net_start(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> NetOp
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative } fails { NetFault } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } fails { NetFault } {
     let unknown = NetFault { status: 500, code: "UNKNOWN" }
     let mine = pages.with_mutex { mut p =>
         let .Some(op) = p.net_ops.lookup(id) else { return false }
@@ -831,6 +842,8 @@ priv fn net_start(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Net
     let turn = NetTurn { pages: pages.share(), id: id.clone(), root: op.root.clone(), end: std.sys.Clock.now() + NET_LIMIT }
     defer net_over(move turn)
     if !net_saved(op) { net_finish(turn, NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: net_unsaved().text }) }
+    else if op.action == "clone" { net_finish(turn, net_run_clone(turn, op)) }
+    else if op.action == "checkout-hydration" { net_finish(turn, net_run_fill(turn, op)) }
     else if op.publish is .Some(push) { net_finish(turn, net_run_sync(turn, op, push)) }
     else { net_finish(turn, net_run_single(turn, op)) }
     net_find(pages, id) ?? fail unknown
@@ -862,11 +875,10 @@ priv fn net_request(req: http.Request, config: Access, pages: std.sync.Shared<st
     let body = git_net_body(req)
     if route == 398 {
         let action = field_text(body, "operation")
-        if action == "clone" || action == "checkout-hydration" { return .None }
-        let known = net_in(["fetch", "pull", "push", "delete-remote-branch", "sync"], action)
+        let known = net_in(["fetch", "pull", "push", "delete-remote-branch", "sync", "clone", "checkout-hydration"], action)
         net_tidy(config, pages)
         let planned: Result<Option<NetOp>, NetFault> = if !known { .Err(net_bad("Git network operation input is invalid")) }
-            else { net_planned(config, body) }
+            else { net_planned(config, pages, body) }
         return match planned {
             .Err(fault) => .Some(net_refused(fault)),
             .Ok(.None) => .None,
@@ -893,14 +905,16 @@ priv fn net_request(req: http.Request, config: Access, pages: std.sync.Shared<st
     .Some(net_reply_of(200, op))
 }
 
-priv fn net_planned(config: Access, body: std.json.Value) -> Result<Option<NetOp>, NetFault>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative, ocrepo.Native } {
+priv fn net_planned(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value) -> Result<Option<NetOp>, NetFault>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative, ocrepo.Native, http.Client } {
     if field_text(body, "operation") == "sync" { return .Ok(net_plan_sync(config, body) catch { fault => return .Err(fault) }) }
+    if field_text(body, "operation") == "clone" { return .Ok(.Some(net_plan_clone(config, body) catch { fault => return .Err(fault) })) }
+    if field_text(body, "operation") == "checkout-hydration" { return .Ok(.Some(net_plan_fill(pages, config, body) catch { fault => return .Err(fault) })) }
     .Ok(net_plan_one(config, body) catch { fault => return .Err(fault) })
 }
 
 priv fn net_started(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Result<NetOp, NetFault>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
     .Ok(net_start(pages, id) catch { fault => return .Err(fault) })
 }
 
@@ -1032,7 +1046,7 @@ priv fn net_refresh(req: http.Request, config: Access, pages: std.sync.Shared<st
 
 priv fn net_refresh_plan(config: Access, folder: str, remote: str, branch: str, full: str) -> Result<Option<NetOp>, NetFault>
     needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative, ocrepo.Native } {
-    net_planned(config, net_refresh_body(config, folder, remote, branch, full) catch { fault => return .Err(fault) })
+    .Ok(net_plan_one(config, net_refresh_body(config, folder, remote, branch, full) catch { fault => return .Err(fault) }) catch { fault => return .Err(fault) })
 }
 
 // None when a stored credential has to answer, which git_net_api.blood does.

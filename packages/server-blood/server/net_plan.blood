@@ -66,6 +66,17 @@ priv struct NetOp {
     text: str = ""
     results: Vec<NetStep> = []
     hydration: Option<Vec<ocgitnet.Hydrated>> = .None
+    // Clones and checkouts: how to sign in, what is missing, and the folder
+    // a clone is made in. `bare` is the checkout of a new worktree.
+    mode: str = "system"
+    credential: str = ""
+    scan: NetScan = NetScan {}
+    aux: Vec<NetAux> = []
+    broken: Option<ocgitnet.Hydrated> = .None
+    bare: bool = false
+    stage: str = ""
+    body: std.json.Value = .Null
+    grants: std.json.Value = .Null
     started: bool = false
     stopping: bool = false
     published: bool = false

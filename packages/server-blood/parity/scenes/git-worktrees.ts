@@ -401,6 +401,34 @@ const scenes: Scene[] = [
     ],
   },
   {
+    id: 'wt_modules_by_address',
+    repo: 'net_http_modules_whole',
+    steps: [
+      ...createWt({ worktreeName: 'wt-modules', branchName: 'with-modules', startPoint: 'origin/main' }),
+      waitReady('{{wt}}'),
+      sh('cd "{{wt}}"; git submodule status --recursive; git status --porcelain; find . -name "*.txt" | sort; cat parts/outer/.git'),
+      get('/api/git/worktrees'),
+    ],
+  },
+  {
+    id: 'wt_modules_one_gone',
+    repo: 'net_http_modules',
+    steps: [
+      ...createWt({ worktreeName: 'wt-one-gone', branchName: 'one-gone', startPoint: 'origin/main' }),
+      waitFailed('{{wt}}'),
+      sh('cd "{{wt}}"; git submodule status --recursive; git status --porcelain'),
+    ],
+  },
+  {
+    id: 'wt_pointer',
+    repo: 'net_http_pointer',
+    steps: [
+      ...createWt({ worktreeName: 'wt-pointer', branchName: 'with-pointer', startPoint: 'origin/main' }),
+      waitFailed('{{wt}}'),
+      sh('cd "{{wt}}"; git status --porcelain; cat big.bin'),
+    ],
+  },
+  {
     id: 'wt_submodule_local_source',
     repo: 'wt_sub_noremote',
     steps: [

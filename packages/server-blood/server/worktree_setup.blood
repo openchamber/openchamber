@@ -140,7 +140,7 @@ priv fn tree_carry_all(from: str, to: str) needs { std.sys.Process, std.sys.Cloc
     }
 }
 
-priv fn tree_setup_run(job: TreeJob, halted: () -> bool)
+priv fn tree_setup_run(pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: TreeJob, halted: () -> bool)
     needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client, ocrepo.Native } {
     let fault = ""
     // The request that made the checkout still writes its branch settings.
@@ -151,8 +151,7 @@ priv fn tree_setup_run(job: TreeJob, halted: () -> bool)
         let _ = tree_mark(job, "failed", "directory-created", if long { "PATH_LENGTH_LIMIT" } else { "UNKNOWN" })
         return
     }
-    let parts = checkout_hydrate(job.config, job.path, job.remote, job.url)
-    tree_record_hydration(job.scope.query.common_dir, job.config, parts, tree_network_now())
+    let parts = net_fill_tree(pages, job.config, job.path, job.remote, job.url)
     let code = tree_hydration_code(parts)
     if !code.is_empty() {
         let shown = code.clone()
@@ -204,7 +203,7 @@ priv fn tree_setup_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             first
         }
         if next is .Some(job) {
-            tree_setup_run(job) { queue.with_mutex { mut q => q.stopped } }
+            tree_setup_run(pages, job) { queue.with_mutex { mut q => q.stopped } }
             pages.with_mutex { mut p => p.tree_busy = p.tree_busy.filter { path => path != job.path } }
             continue
         }

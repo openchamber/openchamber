@@ -161,8 +161,10 @@ priv fn tree_part_status(code: str) -> str {
     }
 }
 
-priv fn tree_part_rank(code: str) -> u64 {
-    match tree_part_status(code) {
+priv fn tree_part_state(item: ocgitnet.Hydrated) -> str { if item.status.is_empty() { tree_part_status(item.code) } else { item.status.clone() } }
+
+priv fn tree_part_rank(item: ocgitnet.Hydrated) -> u64 {
+    match tree_part_state(item) {
         "cancelled" => 1,
         "invalid" => 2,
         "client-missing" => 3,
@@ -176,7 +178,7 @@ priv fn tree_hydration_code(parts: Vec<ocgitnet.Hydrated>) -> str {
     let best = ""
     let rank: u64 = 0
     for item in parts {
-        let value = tree_part_rank(item.code)
+        let value = tree_part_rank(item)
         if value > 0 && (rank == 0 || value < rank) { rank = value; best = item.code.clone() }
     }
     best
@@ -186,7 +188,7 @@ priv fn tree_hydration_json(parts: Vec<ocgitnet.Hydrated>, network: bool) -> str
     let modules: Vec<str> = []
     let files: Vec<str> = []
     for item in parts {
-        let part = "{\"path\":${std.json.encode(item.path)},\"status\":${std.json.encode(tree_part_status(item.code))}"
+        let part = "{\"path\":${std.json.encode(item.path)},\"status\":${std.json.encode(tree_part_state(item))}"
         if !item.code.is_empty() {
             let message = if network { tree_network_message(item.code) } else { tree_bootstrap_message(item.code) }
             part.push(",\"error\":{\"code\":${std.json.encode(item.code)},\"message\":${std.json.encode(message)}}")

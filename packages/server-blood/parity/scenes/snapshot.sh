@@ -46,7 +46,8 @@ snap_files() {
   (
     cd "$dir" || exit 0
     TAB=$(printf '\t')
-    find . -path './.git' -prune -o ! -type d -printf "%y\t%m\t%p\t%l\n" | LC_ALL=C sort > "$tmp/$pfx.entries"
+    # An index inside a submodule holds the times of its files.
+    find . -path './.git' -prune -o -path '*/.git/index' -prune -o ! -type d -printf "%y\t%m\t%p\t%l\n" | LC_ALL=C sort > "$tmp/$pfx.entries"
     : > "$tmp/$pfx.list"; : > "$tmp/$pfx.meta"; : > "$tmp/$pfx.links"
     while IFS="$TAB" read -r typ mode path link; do
       case "$typ" in

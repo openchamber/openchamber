@@ -1,0 +1,193 @@
+namespace server
+
+// Clones a repository into a folder beside the requested one and moves it into
+// place when everything is there, as the old server did.
+
+priv fn net_clone_folder(raw: str) -> str needs { std.os.Libc, std.sys.Fs } {
+    let path = if raw.starts_with("/") { raw.clone() } else { "${std.sys.Fs.resolve(".") ?? ""}/$raw" }
+    let out: Vec<str> = []
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { let _ = out.pop() ?? "" } else { out.push(part.clone()) }
+    }
+    "/${std.text.join(out, "/")}"
+}
+
+priv fn net_clone_grants(body: std.json.Value) -> std.json.Value fails { NetFault } {
+    let empty = std.json.Value.List { items: std.buf.new<std.json.Value>() }
+    let .Some(list) = net_get(body, "auxiliaryGrants") else { return empty }
+    if !(list is .List { .. }) || list.len() > 256 { fail net_bad("auxiliaryGrants is invalid") }
+    let seen: Vec<str> = []
+    for i in 0..list.len() {
+        let item = list.at(i) ?? .Null
+        let end = item.get("endpoint") ?? .Null
+        let kind = field_text(item, "kind")
+        if !net_keys(item, ["kind", "endpoint", "transportMode"], ["credentialId", "unverifiedConfirmed"]) || kind != "submodule" && kind != "lfs" ||
+            !net_keys(end, ["displayUrl", "fingerprint"]) { fail net_bad("auxiliary grant is invalid") }
+        let mode = net_mode(item)?
+        let shown = field_text(end, "displayUrl")
+        if !net_endpoint_safe(shown, "", []) { fail net_bad("Git endpoint is invalid") }
+        let finger = net_word(end, "fingerprint", "auxiliary endpoint fingerprint")?
+        if mode == "managed" { let _ = net_word(item, "credentialId", "auxiliary credentialId")? }
+        else if item.get_view("credentialId").is_some() { fail net_bad("credentialId is not allowed for credential-free auxiliary grant") }
+        let sure = net_get(item, "unverifiedConfirmed")
+        if mode == "system" { if sure != .Some(.Bool(true)) { fail net_bad("Explicit confirmation of unverified System Git is required for every auxiliary grant") } }
+        else if sure.is_some() { fail net_bad("System confirmation is not allowed for this auxiliary grant") }
+        if mode == "anonymous" && !std.text.ascii_lower_str(shown).starts_with("https://") { fail NetFault { status: 501, code: "RUNTIME_UNSUPPORTED" } }
+        if seen.contains("$kind\0$finger") { fail net_bad("auxiliary grants must be unique") }
+        seen.push("$kind\0$finger")
+    }
+    list
+}
+
+priv fn net_plan_clone(config: Access, body: std.json.Value) -> NetOp
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client } fails { NetFault } {
+    if !net_keys(body, ["operation", "remoteUrl", "destinationPath", "transportMode"],
+        ["credentialAccount", "providerAccount", "sshCredentialId", "unverifiedConfirmed", "gitIdentityId", "auxiliaryGrants"]) { fail net_bad("Git clone input is invalid") }
+    let mode = net_mode(body)?
+    let raw = net_word(body, "remoteUrl", "remoteUrl")?
+    if !net_endpoint_safe(raw, mode, net_confirmed(config)) { fail net_bad("remoteUrl is invalid") }
+    let (account, key, sure) = (body.get_view("credentialAccount").is_some(), body.get_view("sshCredentialId").is_some(), net_get(body, "unverifiedConfirmed"))
+    let secure = std.text.ascii_lower_str(raw).starts_with("https://")
+    let ssh = !raw.contains("://") || std.text.ascii_lower_str(raw).starts_with("ssh://")
+    let source = clone_source(raw, body)
+    let reference = ""
+    if mode == "system" {
+        if sure != .Some(.Bool(true)) || account || key { fail net_bad("Explicit confirmation of unverified System Git is required") }
+    } else if mode == "anonymous" {
+        if account || key || sure.is_some() { fail net_bad("Anonymous transport does not accept credentials or System confirmation") }
+        if !secure { fail NetFault { status: 501, code: "RUNTIME_UNSUPPORTED" } }
+    } else {
+        if sure.is_some() { fail net_bad("System confirmation is not allowed for managed transport") }
+        if ssh {
+            if account { fail net_bad("Managed SSH clone requires a host credential reference, not a provider account") }
+            let _ = net_word(body, "sshCredentialId", "SSH credential reference")?
+        } else {
+            if key { fail net_bad("Managed SSH credentials require SSH") }
+            let chosen = body.get("credentialAccount") ?? .Null
+            if !net_keys(chosen, ["provider", "instance", "accountId"]) || !net_provider_known(field_text(chosen, "provider")) { fail net_bad("An explicit credential account is required") }
+            let origin = sa_origin(field_text(chosen, "provider"), field_text(chosen, "instance"), config.port.to_u64(), config.upstream.to_u64()) ?? fail net_bad("Credential account instance is invalid")
+            if net_origin(raw) != origin { fail net_bad("Credential account does not match the HTTPS endpoint") }
+        }
+        let found = clone_credentials(config, body, source) ?? fail net_bad(if ssh { "Selected managed SSH credential is unavailable" } else { "Selected managed HTTPS credential is unavailable" })
+        reference = found.reference.clone()
+    }
+    let dest = net_clone_folder(net_word(body, "destinationPath", "destinationPath")?)
+    let id = "git_${net_uuid()}"
+    let name = dest.split("/")
+    let last = name[name.len() - 1].clone()
+    let stage = "${std.path.parent(dest) ?? "/"}/.$last.openchamber-$id.tmp"
+    if (try std.os.lstat(dest)).is_ok() && !repo_missing(dest) { fail net_bad("Clone destination already exists") }
+    if net_get(body, "providerAccount") is .Some(chosen) {
+        if !net_keys(chosen, ["provider", "instance", "accountId"]) || !net_provider_known(field_text(chosen, "provider")) { fail net_bad("Provider account is invalid") }
+        let origin = sa_origin(field_text(chosen, "provider"), field_text(chosen, "instance"), config.port.to_u64(), config.upstream.to_u64()) ?? fail net_bad("Provider account instance is invalid")
+        if net_host_of("${origin.replace("http://", "https://")}/x") != net_host_of(raw.replace("http://", "https://")) { fail net_bad("Provider account does not match the clone endpoint") }
+        let _ = net_word(chosen, "accountId", "provider accountId")?
+    }
+    let grants = net_clone_grants(body)?
+    if body.get_view("gitIdentityId").is_some() {
+        if net_person(config, net_word(body, "gitIdentityId", "gitIdentityId")?).is_none() { fail net_bad("Selected Git identity is unavailable") }
+    }
+    let point = net_point(source)
+    NetOp { id, config: config.clone(), root: dest, action: "clone", repository: "", binding: 0, revision: "", runtime: tree_runtime_id(config),
+        part: NetPart { remote: "origin", display: field_text(point, "displayUrl"), finger: field_text(point, "fingerprint"), endpoint: source },
+        mode, credential: reference, stage, body: body.clone(), grants, created: machine_time() }
+}
+
+priv fn net_provider_known(name: str) -> bool { net_in(["github", "gitlab", "gitea", "forgejo", "gerrit", "bitbucket"], name) && !sa_file(name, "").is_empty() }
+
+priv fn net_person(config: Access, id: str) -> Option<(str, str)> needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let (name, mail) = if id == "global" { (tree_probe("/", ["config", "--global", "--get", "user.name"]), tree_probe("/", ["config", "--global", "--get", "user.email"])) }
+        else { clone_author(config, id)? }
+    if name.is_empty() || mail.is_empty() { return .None }
+    .Some((name, mail))
+}
+
+priv fn net_run_clone(turn: NetTurn, op: NetOp) -> NetDone
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } {
+    let (made, placed) = ("", false)
+    let done = net_clone_steps(turn, op, mut made, mut placed) catch { err => net_clone_failed(turn, op, err) }
+    if !made.is_empty() {
+        let now = net_file_id(op.stage)
+        let clean = now.is_empty() || now == made && (try std.sys.Fs.remove_tree(op.stage)).is_ok()
+        if clean { net_step(turn, "cleaned-up") catch { err => return NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: err.text } } }
+        else {
+            return NetDone { state: if placed { "partial" } else { "failed" }, code: "UNKNOWN",
+                text: if placed { "Checkout retained. Open Git setup and check clone cleanup; do not clone again." } else { "Clone cleanup failed" } }
+        }
+    }
+    done
+}
+
+priv fn net_clone_failed(turn: NetTurn, op: NetOp, err: NetStop) -> NetDone {
+    if err.code == "UNSAVED" { return NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: err.text.clone() } }
+    if err.cancelled || err.timed || net_halted(turn) { return net_fill_refused(turn, err) }
+    let code = if err.code == "CONFLICT" || err.code == "RUNTIME_UNSUPPORTED" { err.code.clone() } else { "TRANSPORT_FAILED" }
+    let text = net_reason(err, op.root).replace(op.stage, "[redacted]")
+    NetDone { state: if code == "CONFLICT" { "conflicted" } else { "failed" }, code, text }
+}
+
+priv fn net_clone_steps(turn: NetTurn, op: NetOp, mut made: str, mut placed: bool) -> NetDone
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } fails { NetStop } {
+    net_phase(turn)?
+    let parent = std.path.parent(op.root) ?? "/"
+    std.sys.Fs.make_dir_all(parent) catch { _ => fail net_stop("TRANSPORT_FAILED", "Clone folder could not be created") }
+    let taken = net_stop("CONFLICT", "Clone destination already exists")
+    std.os.mkdir(op.stage, 0o777) catch { std.os.Errno { code } => {
+        if code == std.os.EEXIST { fail taken }
+        fail net_stop("TRANSPORT_FAILED", "Clone folder could not be created")
+    } }
+    made = net_file_id(op.stage)
+    net_step(turn, "validated")?
+    net_phase(turn)?
+    let auth = clone_credentials(op.config, op.body, op.part.endpoint) ?? fail net_stop("TRANSPORT_FAILED", "Git transport credential is unavailable")
+    if op.mode == "managed" && auth.reference != op.credential { fail net_stop("TRANSPORT_FAILED", "Git transport credential is unavailable") }
+    let (args, env) = net_way(op.config, op.mode, op.credential, op.part.endpoint)?
+    if op.mode == "managed" { net_step(turn, "authenticated")? }
+    let run = NetTurn { pages: turn.pages.share(), id: turn.id.clone(), root: parent, end: turn.end }
+    defer net_over(move run)
+    for arg in ["clone", "--no-checkout", "--", op.part.endpoint.clone(), op.stage.clone()] { args.push(arg.clone()) }
+    let _ = net_command(run, args, env)?
+    net_step(turn, "transferred")?
+    if net_file_id(op.stage) != made { fail net_stop("CONFLICT", "Clone temporary directory ownership changed") }
+    net_phase(turn)?
+    let person = field_text(op.body, "gitIdentityId")
+    if !person.is_empty() {
+        let (name, mail) = net_person(op.config, person) ?? fail net_stop("RUNTIME_UNSUPPORTED", "Git identity application is unavailable")
+        for pair in [("user.name", name.clone()), ("user.email", mail.clone())] {
+            let _ = net_command(run, ["-C", op.stage.clone(), "config", "--local", pair.0.clone(), pair.1.clone()], env)?
+        }
+    }
+    let _ = net_local(run, op.stage, ["checkout", "--force"], [0], true)?
+    let fill = NetFill { config: op.config.clone(), scope: op.stage.clone(), remote: "origin", grants: .Some(op.grants.clone()) }
+    let parts = net_checkout_fill(run, fill, op.stage, op.part.endpoint)
+    net_fill_keep(turn, parts)
+    let filled = net_filled(parts, true)
+    if filled.state == "cancelled" {
+        for item in parts { if item.code == "RUNTIME_UNSUPPORTED" { return NetDone { state: "cancelled", code: item.code.clone(), text: item.text.clone() } } }
+        return NetDone { state: "cancelled", code: if net_halted(turn) { "CANCELLED" } else { "TIMEOUT" }, text: "Checkout hydration was cancelled" }
+    }
+    // Claiming the name first keeps a folder somebody made meanwhile.
+    std.os.mkdir(op.root, 0o777) catch { _ => fail taken }
+    if net_file_id(op.stage) != made { fail net_stop("CONFLICT", "Clone temporary directory ownership changed") }
+    if std.os.target() is .Windows { std.sys.Fs.remove(op.root) ?? () }
+    std.os.rename(op.stage, op.root) catch { _ => {
+        std.sys.Fs.remove(op.root) ?? ()
+        fail net_stop("CONFLICT", "Clone destination ownership changed")
+    } }
+    placed = true
+    net_step(turn, "checked-out")?
+    let used = std.buf.new<std.json.Value>()
+    for i in 0..op.grants.len() {
+        let grant = op.grants.at(i) ?? continue
+        for item in parts {
+            if item.kind == field_text(grant, "kind") && item.endpoint is .Some(end) && end.fingerprint == field_text(grant.get("endpoint") ?? .Null, "fingerprint") { used.push(grant.clone()); break }
+        }
+    }
+    if !clone_bind(op.config, op.body, op.part.endpoint, op.root, auth, .List { items: used }) {
+        return NetDone { state: "partial", code: "UNKNOWN", text: "Checkout retained. Open Git setup to finish repository binding; do not clone again." }
+    }
+    net_step(turn, "updated-local-repository")?
+    if filled.state == "succeeded" { return filled }
+    NetDone { state: "partial", code: filled.code.clone(), text: filled.text.clone() }
+}
