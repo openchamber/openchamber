@@ -22,6 +22,8 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   reads?: string[];
   // Do not wait for the answer. A later `{ answer: name }` step collects it.
   later?: string;
+  // How long to wait for the answer, in milliseconds.
+  patience?: number;
   // Only prepares the scene. Another group compares this address.
   aside?: boolean };
 export type Step = Ask
@@ -64,7 +66,7 @@ const DOOR = `#!/usr/bin/node
 const net = require('node:net');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.7.0'); process.exit(0); }
-require('node:fs').writeFileSync('/p/tmp/opencode-env.json', JSON.stringify({ env: process.env, args, pid: process.pid }));
+require('node:fs').writeFileSync('/p/tmp/opencode-env.json', JSON.stringify({ env: process.env, args }));
 const of = (name, other) => { const at = args.indexOf(name); return at < 0 ? other : args[at + 1]; };
 const server = net.createServer((near) => {
   const far = net.connect(STUB, '127.0.0.1');
@@ -152,8 +154,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   };
   for (const place of ['project', 'other']) put(`${place}/opencode.json`, '{}');
   put('data/settings.json', { projects: ['/p/project', '/p/other'].map((place) => ({ id: idOf(place), path: place, label: place.slice(3), addedAt: 1700000000000 })), activeProjectId: idOf('/p/project'), lastDirectory: '/p/project', ...scene.settings });
-  for (const [name, content] of Object.entries(scene.files ?? {})) put(name, content);
   const stub = startOpenCode(['/p/project', '/p/other']);
+  for (const [name, content] of Object.entries(scene.files ?? {})) put(name, typeof content === 'string' ? content : JSON.stringify(content, null, 2).replace(':STUB/', `:${stub.port}/`));
   for (const act of scene.chats ?? []) stub.control(act);
   // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
   const door = scene.bundled !== false ? 'bin/opencode-server/serve.mjs' : 'bin/opencode';
@@ -225,7 +227,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     open.set(name, { close: () => { open.delete(name); ws.close(); } });
   };
   const start = async () => {
-    child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
+    child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
       '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });
     for (let i = 0; i < 400; i += 1) {
@@ -246,15 +248,14 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const halt = async (signal: 'SIGTERM' | 'SIGKILL') => {
     for (const item of [...open.values()]) item.close();
     if (!child) return;
-    // Without namespaces of processes bwrap turns into the server, so the signal reaches it.
-    child.kill(signal);
+    // Everything a scene starts lives in its own namespace of processes and dies with it, also when this run is killed.
+    // bwrap and the first process in there pass no signals on, so the server is found under them.
+    const below = (pid: string) => { try { return readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(' ')[0]!; } catch { return ''; } };
+    const server = Number(below(below(String(child.pid))));
+    if (server > 1) process.kill(server, signal);
     await Promise.race([child.exited, Bun.sleep(6000)]);
     child.kill('SIGKILL');
     await child.exited;
-    // A killed server leaves its OpenCode behind, and in here the next one cannot look at it to take it over.
-    const mark = path.join(root, 'tmp/opencode-env.json');
-    const pid = existsSync(mark) ? Number(fieldOf(JSON.parse(readFileSync(mark, 'utf8')) as Json, 'pid')) : 0;
-    if (pid > 1 && existsSync(`/proc/${pid}/cmdline`) && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/p/bin/opencode')) process.kill(pid, 'SIGKILL');
   };
   const mint = async (role: Role) => {
     if (tokens.has(role) || !['device', 'hub', 'revoked'].includes(role)) return;
@@ -317,7 +318,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     for (const [name, value] of Object.entries(step.headers ?? {})) headers[name] = fill(value);
     const from = stub.log.length;
     try {
-      const reply = await fetch(url + fill(step.path), { method, headers, ...(body === undefined ? {} : { body }), redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+      const reply = await fetch(url + fill(step.path), { method, headers, ...(body === undefined ? {} : { body }), redirect: 'manual', signal: AbortSignal.timeout(step.patience ?? 20_000) });
       const value = parse(page(clean(await reply.text())));
       for (const [name, at] of Object.entries(step.keep ?? {})) kept.set(name, String(fieldOf(value, at) ?? `missing-${name}`));
       const took: Took = { at: show(step), status: reply.status, headers: {}, body: names.value(value) };

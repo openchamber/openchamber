@@ -1,6 +1,6 @@
 # sessions: old server at ee5b826bb2 against `blood`
 
-The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 254 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
+The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 287 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
 
 | Address | Requests | Scenes | Callers | Differences | Accepted |
 |---|---:|---:|---|---:|---:|
@@ -24,13 +24,13 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/openchamber/agent-tool/lead-compaction` | 9 | 2 | none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/lead-review` | 10 | 3 | hub, none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/subagent-context` | 11 | 3 | device, none, owner | 0 | 0 |
-| `POST /api/openchamber/control` | 225 | 38 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/control` | 225 | 38 | device, foreign origin, hub, no origin, none, owner | 3 | 0 |
 | `GET /api/openchamber/message-search` | 33 | 9 | foreign origin, no origin, none, owner | 0 | 0 |
 | `DELETE /api/openchamber/message-search/index` | 6 | 4 | foreign origin, owner | 0 | 0 |
 | `GET /api/openchamber/message-search/sessions` | 27 | 6 | owner | 0 | 0 |
 | `GET /api/openchamber/message-search/status` | 14 | 6 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/node/agent-action` | 7 | 2 | hub, owner | 0 | 0 |
-| `POST /api/openchamber/permission-evaluate` | 20 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/permission-evaluate` | 36 | 9 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/render/answer` | 18 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `GET /api/openchamber/render/later` | 14 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/secret/answer` | 15 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
@@ -45,7 +45,7 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/openchamber/sessions/{}/fork` | 7 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/links` | 15 | 2 | owner | 0 | 0 |
 | `GET /api/openchamber/sessions/{}/metadata` | 26 | 11 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
-| `POST /api/openchamber/sessions/{}/metadata` | 20 | 9 | owner | 0 | 0 |
+| `POST /api/openchamber/sessions/{}/metadata` | 23 | 12 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/metadata/compare-and-set` | 14 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/send` | 14 | 2 | owner | 0 | 0 |
 | `GET /api/permission-auto-accept` | 11 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
@@ -78,6 +78,8 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | A damaged `session-drafts.json` answers a fixed message | The old one repeats the parser text of V8 |
 | The queue moves with its chat when the running send ends, not in the middle of it. Its event names the next message | The same file rule: a message on its way belongs to the new server alone |
 | A running review remembers the id of its message while it waits for the answer | The new server names its prompts itself, so a repeated request cannot arrive twice |
+| A deleted chat is announced before the signal to read the terminal list again | The order of two independent signals. The run of the agent is stopped either way |
+| A call that waits two minutes for a project action has the headers of a plain answer | The old server sends spaces meanwhile, so it answers as a stream. The body is the same |
 
 The player hides three more on purpose: ids of prompts the new server names itself, its private files (`message-queue.blood*.json`, `dispatch-results.blood.*.json`, `control-uncertain.json`, `hub-folders.blood.json`) and the size of the search index.
 
@@ -89,7 +91,7 @@ Results of child sessions that an old server still held when it stopped stay in 
 |---|---|
 | A new session from a pull request answers 501. It needs the connected accounts of the code hosting group | `session.create` with `pullRequest` |
 | The lead panel does not open to another computer, `lead.overview` answers 403 | Group of leads and squads |
-| An agent in an OpenCode the person installed themselves gets no OpenChamber tools and no instructions | Group of OpenCode configuration |
+| The built-in OpenCode is not given the tools `web`, `memory`, `knowledge`, `notify`, `image` and `actions`. An OpenCode the person installed gets all of them, and the server answers all of them | The launch of OpenCode, `server/managed_config.blood` and `server/local_plugin.blood` |
 | Actions over the agent address: claims of render, secret, workflow and squad, and a lead review | They go through the private channel of the built-in OpenCode |
 | A method other than POST to `/api/openchamber/node/agent-action` is forwarded even when the owner turned agents off | The old server answers 403, no client sends it |
 
@@ -101,7 +103,6 @@ Results of child sessions that an old server still held when it stopped stay in 
 - The limits inside the todo store.
 - A page or a secret card an agent waits on until the person answers.
 - A `goal` in `session.create`.
-- A live answer of a classifier, so neither the safety check of permissions nor the progress check of a goal with a verdict. Package tests cover their decisions.
 - Auto choosing a model again between rounds of a review.
 - Acknowledging results in the outbox for another computer. What is written there is compared.
 - Checkouts of an extension that are in the archive, and the blocks built-in extensions add to the instructions.
@@ -109,4 +110,4 @@ Results of child sessions that an old server still held when it stopped stay in 
 
 ## Faults
 
-`mutants.tsv` holds 17 deliberate faults of this group. Built into one server they give differences in 57 scenes, and each one shows in the scene made for it.
+`mutants.tsv` holds 19 deliberate faults of this group. Built into two servers they give differences in 62 scenes, and each one shows in the scene made for it.

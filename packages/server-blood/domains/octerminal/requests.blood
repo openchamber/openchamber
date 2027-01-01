@@ -14,6 +14,8 @@ pub struct Options {
     command: Option<str> = .None,
     action: str = "",
     execution: str = "",
+    /// Set by the server for a run an agent asked for. A client cannot name it.
+    pub agent: str = "",
     theme: str = "",
     background: Option<str> = .None,
     foreground: Option<str> = .None,
@@ -187,6 +189,7 @@ pub fn restart(reg: Registry, args: Options) -> Reply
         }
         next.action = state.terminals[i].action.clone()
         next.execution = state.terminals[i].execution.clone()
+        next.agent = state.terminals[i].agent.clone()
         next.created = state.terminals[i].created
         next.sequence = state.terminals[i].sequence + 1
         retired.push_linear(std.mem.replace(mut state.terminals[i], move next))

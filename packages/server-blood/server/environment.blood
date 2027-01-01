@@ -396,11 +396,12 @@ priv fn environment_agent(config: Access, pages: std.sync.Shared<std.sync.Mutex<
 }
 
 priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry): http.WorkerHandler
-    needs { http.WorkerHandler, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
+    needs { http.WorkerHandler, http.Client, ProjectFiles, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         if node_dispatched(req) || (meta.route_id == 1960 && !file_here(req, config)) {
             return http.WorkerHandler.handle(meta, mut req, body)
         }
+        if action_callback(req) && !meta.cancelled { return .Reply(action_called(req, meta, config, pages, reg)) }
         if !environment_slow(meta.route_id) && !terminal_route(meta.route_id) {
             return http.WorkerHandler.handle(meta, mut req, body)
         }
@@ -441,7 +442,7 @@ priv layer EnvironmentLane(slow: http.WorkerPool): http.WorkerLane needs { http.
     }
     fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
         -> Result<(), (http.Overloaded, http.Request)> {
-        if environment_slow(meta.route_id) || opencode_upgrade_slow(meta.route_id) {
+        if environment_slow(meta.route_id) || action_callback(req) || opencode_upgrade_slow(meta.route_id) {
             return provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.try_submit(id, conn, meta, move req, move body) }
         }
         http.WorkerLane.try_submit(id, conn, meta, move req, move body)
