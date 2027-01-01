@@ -199,7 +199,7 @@ priv fn ext_reload(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let path = own_path(config,SWITCH_CONFIG)
     ext_hold(pages, "config")
     let text: Option<str> = try std.sys.Fs.read_text(path)
-    if text is .Some(text) { let _ = switch_save(config, SWITCH_CONFIG, text) }
+    if text is .Some(text) { let _ = switch_save(config, own_name(config,SWITCH_CONFIG), text) }
     ext_release(pages, "config")
 }
 

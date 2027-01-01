@@ -38,7 +38,7 @@ priv fn switch_install(config: Access, share: ExtShare) -> Option<str> needs { s
     let (disabled, warning) = switch_denials(config)
     if !warning.is_empty() { std.sys.Stdio.eprintln(warning) }
     let text = managed_document(config, disabled, .Some(share.clone())) ?? return .None
-    if !switch_save(config, SWITCH_CONFIG, text) { return .None }
+    if !switch_save(config, own_name(config,SWITCH_CONFIG), text) { return .None }
     .Some(own_path(config,SWITCH_CONFIG))
 }
 
@@ -52,7 +52,7 @@ priv fn switch_refresh(config: Access, share: Option<ExtShare> = .None) -> bool 
         let text = managed_document(config, disabled, share) ?? return false
         // Without news the plugins of extensions come from the file itself. One taken back meanwhile stays away.
         if share is .None && agent_file(own_path(config,SWITCH_CONFIG)) != now { continue }
-        if switch_save(config, SWITCH_CONFIG, text) && agent_file(path) == before { return true }
+        if switch_save(config, own_name(config,SWITCH_CONFIG), text) && agent_file(path) == before { return true }
     }
     false
 }
