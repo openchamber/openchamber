@@ -113,5 +113,9 @@ const rows = readFileSync(path.join(import.meta.dir, '../../lab/routes/old-serve
 const callers: Scene[] = (['owner', 'device', 'hub', 'none'] as const).map((who) => ({ id: `every address as ${who}`, files: { [`${home}/agents/some.md`]: '---\ndescription: One\n---\nText', [`${home}/commands/some.md`]: 'Text', [`${home}/skills/some/SKILL.md`]: '---\nname: some\ndescription: One\n---\nText' }, steps: rows
   .filter(([, method, target = '']) => method !== 'ALL' && !/event$|upgrade$|install-v2$|skills\/install$|reload$|catalog/.test(target)).map(([, method = '', target = '']): Step => ({ method, target: target.replaceAll('{}', 'some'), who, ...(method === 'GET' ? {} : { body: {} }) })) }));
 
-return [...machine, ...mcps, ...providers, ...reads, ...callers, { id: 'settings saved by callers', steps: [get('/api/config/settings'), ...(['owner', 'device', 'hub', 'none'] as const).map((who) => put('/api/config/settings', { responseStyleEnabled: true }, { who }))] }];
+// The same addresses with names that need care: a folder, a space, an encoded percent, a dot. An unfinished escape is refused by both, each in its own words.
+const named: Scene[] = ['team%2Fsome', 'team/some', 'two%20words', 'a%252Fb', '%2e%2e', '%D1%84', 'x'.repeat(300)].map((name) => ({ id: `every address with the name ${name.slice(0, 20)}`, files: { [`${home}/agents/team/some.md`]: '---\ndescription: One\n---\nText', [`${home}/commands/team/some.md`]: 'Text', [`${home}/commands/two words.md`]: 'Text' }, steps: rows
+  .filter(([, method, target = '']) => method !== 'ALL' && target.includes('{}') && !/event$/.test(target) && !(name === 'team/some' && target.startsWith('/api/session/'))).map(([, method = '', target = '']): Step => ({ method, target: target.replace('{}', name).replaceAll('{}', 'some'), ...(method === 'GET' ? {} : { body: {} }) })) }));
+
+return [...machine, ...mcps, ...providers, ...reads, ...callers, ...named, { id: 'settings saved by callers', steps: [get('/api/config/settings'), ...(['owner', 'device', 'hub', 'none'] as const).map((who) => put('/api/config/settings', { responseStyleEnabled: true }, { who }))] }];
 };

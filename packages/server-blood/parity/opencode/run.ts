@@ -135,6 +135,9 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>): Prom
   seen.sent = log.filter((item) => !/^\/api\/(info|health|event|location|plugin|project|session|session\/active|experimental\/automation)(\?|$)/.test(item.path) || item.method !== 'GET')
     // Agents and models are warmed in the background from the settings of OpenCode.
     .filter((item) => !(item.method === 'GET' && item.path === '/api/config') || /config-view|websearch/.test(step.target))
+    // So is the place of every folder in use, and the lists the file addresses never read themselves.
+    .filter((item) => !(item.method === 'GET' && item.path.startsWith('/api/debug/location')))
+    .filter((item) => !(item.method === 'GET' && /^\/api\/(model|provider)(\?|$)/.test(item.path)) || !/^\/api\/config\/(agents|commands|snippets|mcp|plugins)/.test(step.target))
     // The skill list is refreshed in the background too.
     .filter((item) => step.target.includes('skill') || !item.path.startsWith('/api/skill'))
     .map((item) => `${item.method} ${item.path}${item.headers['x-opencode-directory'] ? ` in ${item.headers['x-opencode-directory']}` : ''}${item.body ? ` ${item.body.replace(/"nonce":"[^"]+"/, '"nonce":"<nonce>"')}` : ''}`).sort();

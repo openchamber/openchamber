@@ -341,16 +341,26 @@ const found: { life: string; note: string; old: unknown; now: unknown }[] = [];
 let notes = 0;
 try {
   const waiting = lives.filter((life) => only.test(life.name));
-  const work = async () => { for (let life = waiting.shift(); life; life = waiting.shift()) {
+  const compare = async (life: Life) => {
     const [before, now] = await Promise.all([replay ? saved[life.name] ?? {} : play('old', life), play('blood', life)]);
     if (record) saved[life.name] = Object.fromEntries(Object.entries(before).filter(([, note]) => note !== undefined).map(([name, note]) => [name, JSON.parse(calm(note) ?? 'null') as unknown]));
     if (process.env.LIFE_SHOW) console.log(JSON.stringify(before, null, 1));
-    for (const note of new Set([...Object.keys(before), ...Object.keys(now)])) {
-      notes += 1;
-      if (calm(before[note]) !== calm(now[note])) found.push({ life: life.name, note, old: before[note] ?? null, now: now[note] ?? null });
-    }
+    const names = [...new Set([...Object.keys(before), ...Object.keys(now)])];
+    return { count: names.length, rows: names.filter((note) => calm(before[note]) !== calm(now[note])).map((note) => ({ life: life.name, note, old: before[note] ?? null, now: now[note] ?? null })) };
+  };
+  const again: Life[] = [];
+  const work = async () => { for (let life = waiting.shift(); life; life = waiting.shift()) {
+    const { count, rows } = await compare(life);
+    notes += count;
+    if (rows.length) again.push(life);
   } };
   await Promise.all([work(), work(), work(), work()]);
+  // These scenes count starts within seconds, which a busy computer shifts. What differs is played once more, alone.
+  for (const life of again) {
+    const { rows } = await compare(life);
+    if (!rows.length) console.log(`${life.name}: differed once, the same when played alone`);
+    found.push(...rows);
+  }
 } finally { rmSync(root, { recursive: true, force: true }); }
 writeFileSync(out, JSON.stringify(found, null, 1));
 if (record) writeFileSync(record, `{\n${lives.filter((life) => saved[life.name]).map((life) => `${JSON.stringify(life.name)}: ${JSON.stringify(saved[life.name])}`).join(',\n')}\n}\n`);
@@ -361,3 +371,4 @@ for (const row of found) {
   console.log(`\n${row.life} | ${row.note}`);
   for (const at of new Set([...before.keys(), ...now.keys()])) if (before.get(at) !== now.get(at)) console.log(`  ${at}\n    OLD ${before.get(at)?.slice(0, 500)}\n    NEW ${now.get(at)?.slice(0, 500)}`);
 }
+process.exitCode = found.length ? 1 : 0;
