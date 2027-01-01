@@ -74,6 +74,10 @@ async function createGoalRowFixture() {
     const shown = { session: { sessionId: 'ses_fixture', directory: '/repo' }, early: false };
     export const useShownSession = () => shown;
     export const FormMarkdown = () => null;
+    export const InlineDictationButton = () => null;
+    export const clipboardImages = () => [];
+    export const prepareFormFiles = async () => [];
+    export const MAX_SAVED_ATTACHMENT_BYTES = 0;
   `);
   const imports = LOCALES.map((locale, index) => `import { dict as d${index} } from '@/lib/i18n/messages/${locale}';`).join('\n');
   writeFileSync(path.join(fixture, 'fixture.tsx'), `
@@ -267,6 +271,10 @@ async function createGoalRowFixture() {
     { find: /^@\/stores\/useAutoReviewStore$/, replacement: stub },
     { find: /^\.\/chatColumnSession$/, replacement: stub },
     { find: /^\.\/FormMarkdown$/, replacement: stub },
+    { find: /^@\/components\/dictation\/InlineDictationButton$/, replacement: stub },
+    { find: /^@\/components\/comments\/useCommentImagePaste$/, replacement: stub },
+    { find: /^\.\/formAnswerFiles$/, replacement: stub },
+    { find: /^@\/sync\/input-store$/, replacement: stub },
     { find: /^@\/sync\/global-session-status$/, replacement: stub },
     { find: /^@\/stores\/useGlobalSessionsStore$/, replacement: stub },
     { find: /^(?:\.\.\/)+column\/useShownSession$/, replacement: stub },
