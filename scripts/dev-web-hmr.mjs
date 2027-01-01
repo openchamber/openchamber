@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { existsSync, rmSync, watch } from 'node:fs';
+import { existsSync, readFileSync, rmSync, watch } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -111,6 +111,17 @@ function getLanAddresses() {
   }
 
   return addresses;
+}
+
+// Before anything starts: without its packages Vite fails only after the server is up.
+if (!serverOnly || fromCheckout) {
+  const { dependencies, devDependencies } = JSON.parse(readFileSync(path.join(uiRoot, 'package.json'), 'utf8'));
+  const missing = Object.keys({ ...dependencies, ...devDependencies })
+    .filter((name) => ![uiRoot, repoRoot].some((root) => existsSync(path.join(root, 'node_modules', name, 'package.json'))));
+  if (missing.length > 0) {
+    console.error(`[dev] ${missing.length === 1 ? 'A package is' : `${missing.length} packages are`} not installed, such as ${missing[0]}. Run bun install in ${repoRoot} and try again.`);
+    process.exit(1);
+  }
 }
 
 // One dependency cache per UI port. Dev servers often run side by side (the

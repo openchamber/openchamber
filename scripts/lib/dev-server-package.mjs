@@ -94,10 +94,12 @@ export async function findServerPackage({
     log(`${reason}. Using the server of the installed app: ${app}`);
     return realpathSync(app);
   }
+  // The app's resources folder is there, the server inside it is not.
+  const old = apps.find(root => existsSync(path.dirname(root)));
   throw new Error([
-    `No OpenChamber server for this computer: ${reason}, and no installed OpenChamber app has one.`,
+    `No OpenChamber server for this computer: ${reason}, and ${old ? `the installed OpenChamber app is too old to have one: ${path.dirname(old)}` : 'no installed OpenChamber app has one'}.`,
     'Do one of these and run the command again:',
-    '  install an OpenChamber app build that runs on the Blood server',
+    old ? '  update the OpenChamber app to a newer build, one that runs on the Blood server' : '  install an OpenChamber app build that runs on the Blood server',
     '  set OPENCHAMBER_HMR_BLOOD to the folder of an unpacked server package, the one with bin and dist in it',
   ].join('\n'));
 }

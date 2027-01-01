@@ -52,6 +52,9 @@ test('downloads the published server once and refuses a changed archive', async 
 test('falls back to the installed app, then says what to do', async (t) => {
   const { server, options } = stand(t);
   await assert.rejects(findServerPackage({ ...options, fetch: nothing }), /web-darwin-arm64 is not published on npm yet[\s\S]*OPENCHAMBER_HMR_BLOOD/);
+  const resources = path.join(options.home, 'Old.app/Resources');
+  mkdirSync(resources, { recursive: true });
+  await assert.rejects(findServerPackage({ ...options, fetch: nothing, apps: [path.join(resources, 'openchamber-native')] }), /too old to have one[\s\S]*update the OpenChamber app to a newer build/);
   const app = server('app');
   assert.ok((await findServerPackage({ ...options, fetch: nothing, apps: [app] })).endsWith('/app'));
 });
