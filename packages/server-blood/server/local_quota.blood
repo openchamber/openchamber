@@ -100,7 +100,7 @@ priv fn local_reading(config:Access,quota:std.sync.Mutex<ocquota.Registry>,id:st
 
 priv fn local_quota_tick(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     quota:std.sync.Mutex<ocquota.Registry>)
-    needs { std.sys.Process, http.Client,FetchNative,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,
+    needs { tls.Tls, std.sys.Process, http.Client,FetchNative,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,
         ocorchestrator.Native,occapabilities.Idna } {
     if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() ||
         !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return) { return }
@@ -115,7 +115,7 @@ priv fn local_quota_tick(config:Access,pages:std.sync.Shared<std.sync.Mutex<Page
 
 priv fn local_quota_due(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,
     db:std.sync.Mutex<Vec<ocorchestrator.Host>>,timer:std.sync.Mutex<WatchTimer>)
-    needs { std.sys.Process, DispatchGate,http.Client,FetchNative,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,
+    needs { tls.Tls, std.sys.Process, DispatchGate,http.Client,FetchNative,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,
         ocorchestrator.Native,occapabilities.Idna } {
     provide { WatchDatabase(db,timer) } {
         let readings:Map<str,std.json.Value> = Map.new()

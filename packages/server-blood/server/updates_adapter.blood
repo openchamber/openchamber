@@ -513,7 +513,7 @@ priv fn update_network_feed(user_agent: str, config: Access, host: UpdateRuntime
 }
 
 priv fn update_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, FetchNative, DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc, occrypt.Crypto } {
+    needs { tls.Tls, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, FetchNative, DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Fs, std.os.Libc, occrypt.Crypto } {
     let route = req.route_id
     if route == 808 { return update_shells_response(config, pages) }
     let .Some(params) = parameters(req) else { return problem(400,if route == 802 { UPDATE_VERSIONS } else { "Invalid query" }) }
