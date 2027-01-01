@@ -88,10 +88,10 @@ export class Play {
         .replace(/<pre>[\s\S]*<\/pre>/g, '<pre><an error page></pre>')
         .replace(/oc_ui_session_\d+=[^;]*/g, 'oc_ui_session=<session>')
         .replace(/OCK1(-[0-9A-Z]{4,5})+|(?:[0-9A-Z]{4,5}-){6,}[0-9A-Z]{1,5}/g, (found) => this.name('kit', found))
+        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (found) => this.name('uuid', found))
         .replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, (found) => this.name('code', found))
         .replace(/\b[0-9A-HJKMNP-TV-Z]{12}\b/g, (found) => this.name('code', `${found.slice(0, 4)}-${found.slice(4, 8)}-${found.slice(8)}`))
         .replace(/(?<![\w-])(?=[\w-]*[A-Z])(?=[\w-]*[a-z])[\w-]{20,}(?![\w-])/g, (found) => (/^(device|cred|oc)[-_]/.test(found) || found.startsWith('OpenChamber') || /^[a-z]+([A-Z][a-z]+)+$/.test(found) ? found : this.name('value', found)))
-        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, (found) => this.name('uuid', found))
         .replace(/\b[0-9a-f]{32,64}\b/g, (found) => this.name('hash', found))
         .replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{12}\b/g, (found) => this.name('node', found))
         .replace(/\b127\.0\.0\.1:\d+\b/g, '127.0.0.1:<port>').replace(/localhost:\d+/g, 'localhost:<port>');

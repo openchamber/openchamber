@@ -108,10 +108,30 @@ export const brought: { [scene: string]: (play: Play) => Promise<void> } = {
     await Bun.sleep(2500);
     play.file('removed', play.a, 'nodes/nodes.json');
     await play.ask('connect after it was removed', play.a, 'POST', `${NODES}/account-machines/${there}/connect`);
-    play.passed('connect after it was removed', (item) => !/sync/.test(item.path));
+    // The other computer tells the service once its relay is open. Which reads of the keys a check takes is left
+    // to each server.
+    const device = (play.read(play.b, 'openchamber-account.json')?.accounts ?? [])[0]?.deviceId as string;
+    play.note('its relay was told', await play.wait(() => play.service.beat(device)?.endpoints?.relay === true, 10));
+    play.passed('connect after it was removed', (item) => !/sync|keys/.test(item.path));
     await play.until('connected again', play.a, `${NODES}/account-machines`, (body) => JSON.stringify(body).includes(there), 10);
     play.service.fail(/GET \/v1\/instances/, { status: 503 });
     await play.ask('the service is away', play.a, 'GET', `${NODES}/account-machines`);
     play.service.heal();
+  },
+  // Nobody brings it here: it signs in by itself, and the computer it is paired with vouches for it.
+  'a paired computer that signs in by itself': async (play) => {
+    const device = (play.read(play.b, 'openchamber-account.json')?.accounts ?? [])[0]?.deviceId as string;
+    await play.send(play.b, 'POST', '/accounts/acc_first/sign-out', { body: {} });
+    await play.send(play.a, 'DELETE', `${NODES}/${await nodeOf(play)}`);
+    const added = await play.send(play.a, 'POST', NODES, { body: { method: 'password', url: play.b.server.url, password: PASSWORD } });
+    play.note('added', added.status);
+    await play.ask('allowed for good', play.b, 'PUT', ACCESS, { body: { allowAccountHubs: true } });
+    const own = await play.signIn(play.b);
+    play.note('a new device', own !== device);
+    await play.keysAre(play.b, 'needs-enrolment');
+    await play.ask('asks for the keys', play.b, 'POST', '/accounts/acc_first/keys/enrol');
+    await play.keysAre(play.b, 'ready');
+    await play.ask('let in', play.b, 'GET', '/keys');
+    await play.ask('nobody waits', play.a, 'GET', '/keys');
   },
 };

@@ -10,20 +10,22 @@ Two computers in a network of their own, a relay and a stand-in Docker between t
 | old with a Blood machine | of two computers, and moves | 490 | 0 |
 | desktop app, `desktop-host.ts` | updates, SSH port, live updates behind a proxy | 116 | 0 |
 
+Bringing a computer into the account of its person is played by the account stand, chain `brought`: 96 steps, old against old, Blood against Blood and both mixed pairs, 0 differences.
+
 `cases/machines.accepted.tsv` is empty. Six faults put into the server on purpose were all noticed (`mutants.tsv`).
 
 The numbers below count direct requests of the scenes. What one computer asked the other is compared too, but not counted. Another 248 requests went to neighbouring addresses.
 
 | Address | Result | Requests | Answered | Statuses | Where else |
 |---|---|---|---|---|---|
-| `GET /api/openchamber/node/account-consent` | same | 4 | 0 | 401 404 | account scenes play its successes |
-| `POST /api/openchamber/node/account-consent/{}` | same | 13 | 0 | 401 404 | account scenes play its successes |
-| `DELETE /api/openchamber/node/account-consent/request` | same | 4 | 0 | 401 404 | account scenes play its successes |
-| `GET /api/openchamber/node/account-consent/request` | same | 4 | 0 | 401 404 | account scenes play its successes |
-| `POST /api/openchamber/node/account-consent/request` | same | 15 | 0 | 401 404 | account scenes play its successes |
-| `POST /api/openchamber/node/account-enrolment-claim` | same | 14 | 0 | 401 404 | account scenes play its successes |
-| `GET /api/openchamber/node/machine-access` | same | 4 | 0 | 401 404 |  |
-| `PUT /api/openchamber/node/machine-access` | same | 15 | 0 | 401 404 | account scenes play its successes |
+| `GET /api/openchamber/node/account-consent` | same | 4 | 0 | 401 404 | account chain `brought`: 200 401 403 |
+| `POST /api/openchamber/node/account-consent/{}` | same | 13 | 0 | 401 404 | account chain `brought`: 200 400 401 403 404 |
+| `DELETE /api/openchamber/node/account-consent/request` | same | 4 | 0 | 401 404 | account chain `brought`: 200 401 403 |
+| `GET /api/openchamber/node/account-consent/request` | same | 4 | 0 | 401 404 | account chain `brought`: 200 401 403 |
+| `POST /api/openchamber/node/account-consent/request` | same | 15 | 0 | 401 404 | account chain `brought`: 200 400 401 403 |
+| `POST /api/openchamber/node/account-enrolment-claim` | same | 14 | 0 | 401 404 | account chain `brought`: 401 403 asked directly; 200 shows in the computer getting the keys |
+| `GET /api/openchamber/node/machine-access` | same | 4 | 0 | 401 404 | account chain `brought`: 200 401 403 |
+| `PUT /api/openchamber/node/machine-access` | same | 15 | 0 | 401 404 | account chain `brought`: 200 400 401 403 |
 | `POST /api/openchamber/node/projects/register` | same | 22 | 0 | 400 401 | success: the other computer asks it in the project scenes |
 | `POST /api/openchamber/node/secret/answer` | same | 17 | 0 | 400 401 403 | success: the other computer asks it in the secret scenes |
 | `GET /api/openchamber/node/secret/fields` | same | 6 | 0 | 401 403 | success: the other computer asks it in the secret scenes |
@@ -33,10 +35,10 @@ The numbers below count direct requests of the scenes. What one computer asked t
 | `POST /api/openchamber/nodes` | same | 71 | 22 | 200 201 400 401 403 502 503 |  |
 | `DELETE /api/openchamber/nodes/{}` | same | 27 | 21 | 200 401 404 |  |
 | `PATCH /api/openchamber/nodes/{}` | same | 33 | 10 | 200 400 401 404 |  |
-| `DELETE /api/openchamber/nodes/{}/account` | same | 6 | 0 | 401 404 | account scenes play its successes |
-| `GET /api/openchamber/nodes/{}/account` | same | 6 | 0 | 401 404 | account scenes play its successes |
-| `POST /api/openchamber/nodes/{}/account` | same | 10 | 0 | 401 404 | account scenes play its successes |
-| `POST /api/openchamber/nodes/{}/account/match-seen` | same | 10 | 0 | 401 404 | account scenes play its successes |
+| `DELETE /api/openchamber/nodes/{}/account` | same | 6 | 0 | 401 404 | account chain `brought`: 200 |
+| `GET /api/openchamber/nodes/{}/account` | same | 6 | 0 | 401 404 | account chain `brought`: 200 |
+| `POST /api/openchamber/nodes/{}/account` | same | 10 | 0 | 401 404 | account chain `brought`: 200 |
+| `POST /api/openchamber/nodes/{}/account/match-seen` | same | 10 | 0 | 401 404 | account chain `brought`: 200 |
 | `GET /api/openchamber/nodes/{}/guests` | same | 12 | 4 | 200 400 401 404 503 |  |
 | `POST /api/openchamber/nodes/{}/guests/{}/call` | same | 26 | 5 | 200 400 401 502 503 |  |
 | `PUT /api/openchamber/nodes/{}/guests/{}/chat-permission` | same | 26 | 5 | 200 400 401 |  |
@@ -54,8 +56,8 @@ The numbers below count direct requests of the scenes. What one computer asked t
 | `POST /api/openchamber/nodes/{}/secret/forget-saved` | same | 26 | 2 | 200 400 401 404 502 |  |
 | `GET /api/openchamber/nodes/{}/sessions/{}/move` | same | 26 | 7 | 200 400 401 404 409 413 |  |
 | `POST /api/openchamber/nodes/{}/sessions/{}/move` | same | 34 | 4 | 200 400 401 404 409 503 |  |
-| `GET /api/openchamber/nodes/account-machines` | same | 4 | 0 | 401 404 | account scenes play its successes |
-| `POST /api/openchamber/nodes/account-machines/{}/connect` | same | 10 | 0 | 401 404 | account scenes play its successes |
+| `GET /api/openchamber/nodes/account-machines` | same | 4 | 0 | 401 404 | account chain `brought`: 200 502 |
+| `POST /api/openchamber/nodes/account-machines/{}/connect` | same | 10 | 0 | 401 404 | account chain `brought`: 200 400 |
 | `POST /api/openchamber/nodes/auto` | same | 18 | 4 | 200 400 401 |  |
 | `POST /api/openchamber/nodes/auto/confirm` | same | 14 | 2 | 200 400 401 |  |
 | `GET /api/openchamber/nodes/carry-candidates` | same | 8 | 3 | 200 400 401 |  |
