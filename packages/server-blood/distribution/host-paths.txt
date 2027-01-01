@@ -146,12 +146,11 @@
 2 linux server/space_work.blood
 2 linux server/speech_engine.blood
 3 linux server/task_plan.blood
-2 linux server/tree.blood
 1 linux server/tree_recover.blood
 1 linux server/trust.blood
 4 linux server/updates_adapter.blood
 1 linux server/worktree_modules.blood
-2 linux server/worktree_setup.blood
+1 linux server/worktree_setup.blood
 1 linux server/worktree_trust.blood
 1 normalize domains/ocnodes/resources.blood
 5 normalize domains/ocplugins/spec.blood

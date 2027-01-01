@@ -26,7 +26,7 @@ const del = (id: string, query = qG, more: Partial<Ask> = {}): Ask => send('DELE
 const undo = (query = qG, more: Partial<Ask> = {}): Ask => send('POST', `${api}/dream/undo${query}`, undefined, more);
 const list = <T>(length: number, make: (i: number) => T): T[] => Array.from({ length }, (_v, i) => make(i));
 const scene = (id: string, steps: Step[], more: Partial<Scene> = {}): Scene => ({
-  id: `memory-${id}`, steps, watch: ['^projects/', 'memory'], trees: ['project/.openchamber'], settings, ...more,
+  id: `memory-${id}`, steps, watch: ['^projects/', '^(?!turns/).*memory'], trees: ['project/.openchamber'], settings, ...more,
 });
 const ent = (id: string, at = 1, more: Record<string, Json> = {}): Json => ({
   id, title: `Title ${id}`, body: `Body ${id}`, type: 'fact',

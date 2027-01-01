@@ -34,6 +34,12 @@ priv fn speech_worker_start() -> Result<VoiceChild, VoiceReply> needs { std.os.L
 // What the worker wrote before it ended goes into the message, because that is
 // where the engine names a broken model.
 priv fn speech_worker_end(mut child: std.sys.IoChild, mut said: std.bytes.Bytes) -> str needs { std.sys.Clock } {
+    let (status, text) = speech_child_end(mut child, mut said)
+    if text.is_empty() { "Dictation worker exited ($status)." } else { "Dictation worker exited ($status). Last stderr: $text" }
+}
+
+// How a process ended, and the last of what it wrote to stderr.
+priv fn speech_child_end(mut child: std.sys.IoChild, mut said: std.bytes.Bytes) -> (str, str) needs { std.sys.Clock } {
     let until = std.sys.Clock.now() + 2000000000
     while std.sys.Clock.now() < until {
         let n = child.read_stderr_within(mut said, 200000000) catch { std.sys.IoError { kind: .TimedOut, .. } => continue, std.sys.IoError { .. } => break }
@@ -47,7 +53,7 @@ priv fn speech_worker_end(mut child: std.sys.IoChild, mut said: std.bytes.Bytes)
     }
     let text = occlassify.trim(std.text.from_utf8_lossy(said.view_of()))
     let from = text.floor_char_boundary(if text.len() > 500 { text.len() - 500 } else { 0 })
-    if text.is_empty() { "Dictation worker exited ($status)." } else { "Dictation worker exited ($status). Last stderr: ${text[from..]}" }
+    (status, text[from..].clone())
 }
 
 priv fn signal_name(number: u8) -> str {
