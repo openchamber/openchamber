@@ -75,7 +75,7 @@ priv fn control_knowledge(call:occaller.Call, launch:Access, meta:http.RequestMe
         reply.push("planId",.Str(plan))
         reply.push("shown",.Bool(true))
     } else {
-        if call.action != "knowledge.list" { project_context_changed(pages,id) }
+        if call.action != "knowledge.list" { project_context_changed(pages,config.root,id) }
         for key in ["notes","todos","plans","note","todo","plan","warning","deleted"] {
             if response.get_view(key) is .Some(value) { reply.push(key,value.to_owned()) }
         }

@@ -269,7 +269,7 @@ priv fn review_observe(mut p: Pages, payload: std.json.Value) {
         "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" |
         "session.idle" => review_signal(mut p,id,.Idle),
         "session.retry.scheduled" => review_signal(mut p,id,.Retry),
-        "session.deleted" => review_signal(mut p,id,.Deleted),
+        "session.deleted" => { page_event(mut p.page_work,kind,id); review_signal(mut p,id,.Deleted) },
         "session.status" => {
             match field_text(queue_value(data,"status"),"type") {
                 "retry" => review_signal(mut p,id,.Retry),
@@ -299,30 +299,13 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     let .Some(accepted) = move found else {
         links.with_mutex { mut owner => children_blocked(mut owner, block) }
         if pass == .Now { goal_unseen(pages,block,now) }
-        if pages.with_mutex({ mut p => p.indexing.generation != 0 }) {
-            search_conceal(config.root, pages, block)
-        }
         return
     }
     let doc = std.json.Value.parse(accepted.ws) ?? return
     let .Some(payload) = doc.get_view("payload") else { return }
     desktop_change(mut e.desk,field_text(payload,"type"))
     pages.with_mutex { mut p => output_heard(mut p.heard,payload,machine_time()) }
-    if accepted.directory == config.root {
-        pages.with_mutex { mut p => search_event(mut p.indexing, payload) }
-    } else if accepted.directory == "global" && config.managed {
-        // OpenCode omits location on archive and restore. Use the exact
-        // directory resolved by event_pass, never the active UI project.
-        let kind = field_text(payload, "type")
-        if kind == "session.archived" || kind == "session.unarchived" {
-            let id = field_text(payload.get("data") ?? .Null, "sessionID")
-            pages.with_mutex { mut p =>
-                if p.places.known.get_view(id) is .Some(place) && !place.gone && place.directory == config.root {
-                    search_event(mut p.indexing, payload)
-                }
-            }
-        }
-    }
+    pages.with_mutex { mut p => search_event(mut p.indexing, accepted.directory, payload) }
     let admission = pages.with_mutex { mut p => p.quiet.admit(payload, now / 1000000) }
     // Core can send a session delta or completion with no location. Bind
     // just the directory delivery to the same placement checked at admission.
@@ -362,6 +345,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     if turns_kept(config) {
         let at = if home.is_empty() { config.root.clone() } else { home.clone() }
         queue.with_mutex { mut owner => turn_event(mut owner.turns, payload, at, machine_time()) }
+        pages.with_mutex { mut p => mode_event(mut p, payload, at) }
     }
     if !config.inside.permission.is_empty() { pages.with_mutex { mut p => space_chat_seen(mut p,payload) } }
     linear_admitted(config,pages,payload,accepted.sse,now)

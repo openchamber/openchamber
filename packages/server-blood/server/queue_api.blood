@@ -415,7 +415,7 @@ priv fn queue_load(config: Access) -> QueueOwner needs { std.sys.Fs, std.os.Libc
     } else { std.json.decode(bytes.to_str() ?? return owner) ?? return owner }
     if file.root != config.root { return owner }
     let restored = ocqueue.Queue.restore(file.snapshot, epoch, now) ?? return owner
-    let imported = !shared.is_null() && (queue_import(mut restored, config.root, shared, file.guarded, file.after) ?? return owner)
+    let imported = !shared.is_null() && (queue_import(mut restored, config.root, shared) ?? return owner)
     if !shared.is_null() && queue_recover_imports(mut restored) { imported = true }
     // The domain deliberately exposes only IDs for live projections. Rebuild
     // the redacted projection from the private checkpoint once at startup.

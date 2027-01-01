@@ -59,8 +59,8 @@ priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str
     let creating = call.action == "folder.create"
     let failure = if creating { "Failed to create sidebar folder" } else { "Failed to update sidebar folders" }
     let snapshot = ocfolders.read(profile) catch {
-        ocfolders.Error.Corrupt => return call_error(call, 500, "Stored session folders are malformed"),
-        ocfolders.Error.Invalid | ocfolders.Error.Io | ocfolders.Error.TooLarge => return call_error(call, 500, failure),
+        ocfolders.Error.Corrupt(_) => return call_error(call, 500, "Stored session folders are malformed"),
+        ocfolders.Error.Invalid(_) | ocfolders.Error.Io | ocfolders.Error.TooLarge(_) => return call_error(call, 500, failure),
     }
     let doc = std.json.Value.parse(snapshot.json) ?? return call_error(call, 500, failure)
     let rows = (doc.get("foldersMap") ?? .Null).get(root) ?? .Null
@@ -147,8 +147,8 @@ priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str
         body.push("changes", .List { items: changes.items })
         let batch = ocfolders.parse(body.finish().encode()) ?? return call_error(call, 400, "Invalid session folder changes")
         let saved = ocfolders.apply(profile, batch, now, []) catch {
-            ocfolders.Error.TooLarge => return call_error(call, 413, "Session folders too large"),
-            ocfolders.Error.Invalid | ocfolders.Error.Io | ocfolders.Error.Corrupt => return call_error(call, 500, failure),
+            ocfolders.Error.TooLarge(_) => return call_error(call, 413, "Session folders too large"),
+            ocfolders.Error.Invalid(_) | ocfolders.Error.Io | ocfolders.Error.Corrupt(_) => return call_error(call, 500, failure),
         }
         if !creating { result.push("moved", .Bool(saved.changed)) }
         folder_notice(mut q.events,saved)

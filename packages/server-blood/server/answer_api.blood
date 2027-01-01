@@ -69,7 +69,7 @@ priv fn answer_refused(input: std.json.Value, secure: bool) -> Option<http.Respo
 // A value sent over an unfit connection is refused before any other check.
 priv fn answer_unsafe(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Response> {
-    answer_refused(answer_input(req, config.root)?, answer_secure(pages, meta))
+    answer_refused(answer_input(req)?, answer_secure(pages, meta))
 }
 
 priv fn answer_unique(v: std.json.Value) -> bool {
@@ -90,23 +90,19 @@ priv fn answer_unique(v: std.json.Value) -> bool {
     true
 }
 
-priv fn answer_input(req: http.Request, root: str) -> Option<std.json.Value> {
-    let pairs = parameters(req)?
-    let query = std.json.object()
-    let scoped = false
-    for (name, value) in pairs {
-        if name == "directory" || name == "location[directory]" {
-            if scoped || value != root { return .None }
-            scoped = true
-        } else if req.method() == http.Method.Get && (name == "sessionId" || (req.route_id == 291 && name == "callId")) {
-            query.push(name, .Str(value.clone()))
-        } else { return .None }
+// The old routes read these names and ignored every other one.
+priv fn answer_input(req: http.Request) -> Option<std.json.Value> {
+    if req.method() == http.Method.Get {
+        let query = std.json.object()
+        let seen: Set<str> = Set.new()
+        for (name, value) in request_query(std.text.from_utf8_slice(req.query()) ?? "") ?? [] {
+            if (name == "sessionId" || name == "callId") && seen.insert(name.clone()) { query.push(name, .Str(value.clone())) }
+        }
+        return .Some(query.finish())
     }
-    if req.method() == http.Method.Get { return .Some(query.finish()) }
-    let _ = std.json.Doc.parse_bytes_with(req.body_bytes(), std.json.ParseOptions { max_depth: 64, surrogates: .Reject }) ?? return .None
-    let data = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return .None)
-    if !data.is_object() || !answer_unique(data) { return .None }
-    .Some(move data)
+    let data = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    if data.is_object() { return .Some(data) }
+    .Some(std.json.object().finish())
 }
 
 priv layer AnswerGate(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>): DispatchGate needs { std.sys.Clock } {
@@ -148,40 +144,23 @@ priv fn answer_run(req: http.Request, meta: http.RequestMeta, config: Access,
     }
     let denied = problem(403, "Access denied")
     let unavailable = problem(503, "Could not read the pages")
-    let .Some(input) = answer_input(req, config.root) else { return problem(400, "Invalid answer request") }
+    let .Some(input) = answer_input(req) else { return problem(400, "Invalid answer request") }
     if op == .Secret {
         if answer_refused(input, answer_secure(pages, meta)) is .Some(reply) { return reply }
     }
     let session = field_text(input, "sessionId").trim()
     let paired = req.header("authorization").is_some() && !owner_request(req, config) && !device_request(req, config)
-    if paired && session.is_empty() && op == .Later {
-        return problem(400, "A hub must name the session whose pages it is reading.")
+    if !call_live(pages, meta) || !valid_profile(config) { return denied }
+    if op == .Later {
+        if space_here(config) { return problem(503, "This server cannot keep pages open for a later answer") }
+        if paired && session.is_empty() { return problem(400, "A hub must name the session whose pages it is reading.") }
     }
-    if !call_live(pages, meta) || !valid_profile(config) || config.root.is_empty() || refusal(config, config.root, false).is_some() { return denied }
-    if op == .Later && space_here(config) { return problem(503, "This server cannot keep pages open for a later answer") }
-    if !session.is_empty() {
-        provide { AnswerGate(meta, pages) } {
-            if dispatch_session(config, session).is_none() { return denied }
-        }
-    } else if op != .Later { return problem(400, "sessionId and callId are required") }
-    let access: ocanswers.Access = if paired {
-        let .Some(identity) = hub(req, config) else { return denied }
-        identity.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return transit()
-        .Hub(session.clone())
-    } else if session.is_empty() { .Owner } else { .Session(session.clone()) }
     let message = if op == .Answer { "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return unavailable)}" } else { "" }
-    if !call_live(pages, meta) || !valid_profile(config) || refusal(config, config.root, false).is_some() { return denied }
     if owner.runtimes.is_empty() {
-        if !answer_readable(config.profile.path) { return unavailable }
-        let runtime = ocanswers.Runtime.start(config.profile.path, machine_time()) ?? return unavailable
-        owner.runtimes.push(move runtime)
+        owner.runtimes.push(ocanswers.Runtime.start(config.profile.path, machine_time()) ?? return unavailable)
     }
-    if paired && hub(req, config).is_none() { return denied }
-    if !call_live(pages, meta) || !valid_profile(config) || refusal(config, config.root, false).is_some() { return denied }
-    let reply = if foreground && op == .Answer {
-        local_page_answer(req,meta,config,pages,mut owner,input,session,message)
-    } else {
-        owner.runtimes[0].apply(access, op, input, machine_time(), message) { effect => receive(effect) }
+    let reply = if foreground && op == .Answer { local_page_answer(config, pages, mut owner, input, message) } else {
+        owner.runtimes[0].apply(.Owner, op, input, machine_time(), message) { effect => receive(effect) }
     }
     json(reply.status, reply.body.clone())
 }

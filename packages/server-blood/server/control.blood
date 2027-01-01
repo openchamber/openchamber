@@ -40,7 +40,6 @@ priv fn call_data(call: occaller.Call, move data: std.json.Value) -> http.Respon
 priv fn call_access(req: http.Request, config: Access) -> occaller.Access
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let denied = occaller.Access { authority: .Denied }
-    if req.route_id == 181 { return denied }
     let .Some(fields) = request_headers(req) else { return denied }
     if authorized(fields, config.token) { return occaller.Access { authority: .Cli("local") } }
     // A cookie ticket was minted by admission, never by a body field.

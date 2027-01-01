@@ -79,6 +79,8 @@ export class Names {
       .replace(/queued-\d{13}-[a-z0-9]+/g, (all) => this.name('queued', all))
       .replace(/attachment-(\d{13}|queued|<queued)[-a-z0-9 >]*/g, (all) => this.name('attachment', all))
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
+      // How much SQLite keeps in its log depends on when it last folded it in.
+      .replace(/("sizeBytes":)[1-9]\d*/g, '$1"<size>"')
       .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
       .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
@@ -96,8 +98,8 @@ export class Names {
 
 const fieldOf = (value: Json | undefined, at: string): Json | undefined => at.split('.').reduce<Json | undefined>((now, key) => (now && typeof now === 'object' ? (now as Record<string, Json>)[key] : undefined), value);
 const parse = (text: string): Json => { try { return JSON.parse(text) as Json; } catch { return text; } };
-// The page of a broken body quotes the source of Express, which only the old server has.
-const page = (text: string) => text.replace(/<pre>([^<]*?)(<br>[\s\S]*?)?<\/pre>/, (_all, first: string) => `<pre>${first.split('\n')[0]}</pre>`);
+// The page of a broken body quotes the parser and the source of Express, which only the old server has.
+const page = (text: string) => text.replace(/<pre>([^<]*?)(<br>[\s\S]*?)?<\/pre>/, (_all, first: string) => `<pre>${first.split('\n')[0].replace(/^SyntaxError: .*$/, 'Bad Request').replace(/^PayloadTooLargeError: .*$/, 'Content Too Large')}</pre>`);
 export const show = (ask: Ask) => `${ask.method ?? (ask.body === undefined && ask.raw === undefined ? 'GET' : 'POST')} ${ask.path}${ask.as && ask.as !== 'owner' ? ` as ${ask.as}` : ''}`;
 
 export async function play(scene: Scene, old: string, binary: string): Promise<Transcript> {

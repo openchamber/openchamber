@@ -383,7 +383,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if !config.move_session.is_empty() && req.method() != http.Method.Get && !call_route(req.route_id) {
         return .Reply(problem(403, "Exclusive move launcher"))
     }
-    if req.route_id == 201 { return .Proceed }
+    if req.route_id == 201 || agent_callback(req.route_id) { return .Proceed }
     if passkey_route(req.route_id) || req.route_id == 50 || req.route_id == 209 { return passkey_admit(req, fields, config, session) }
     if account_policy_reply(req,fields,session,path,config) is .Some(answer) { return .Reply(answer) }
     if static_route(req.route_id) {
@@ -808,9 +808,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(400, "Ambiguous credentials"))
         }
-        // The managed launcher does not yet issue a callback token or a
-        // trusted live session/message/call/tool binding.
-        if req.route_id == 181 { return .Reply(problem(401, "Unauthorized")) }
         if !valid && hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
         if repo_route(req.route_id) || agent_route(req.route_id) {
             if !valid { return .Reply(problem(403, "Owner access required")) }

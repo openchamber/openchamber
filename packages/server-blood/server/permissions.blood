@@ -14,18 +14,6 @@ priv fn permission_policy(config: Access) -> ocpermissions.Policy needs { occapa
     ocpermissions.Policy.new(modes, policy.permissionDefaultMode)
 }
 
-priv fn permission_stored(config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<ocpermissions.Stored>
-    needs { std.sys.Fs, std.os.Libc } {
-    let snapshot = reader.with { mut settings => settings.read(ocsettings.Options {}) }
-    if snapshot.settings == .Unavailable || snapshot.preferences == .Unavailable { return .None }
-    let doc = std.json.Value.parse(snapshot.json) ?? return .None
-    let .Some(raw) = routing_config(config) else { return .None }
-    let routing = if raw.is_empty() { std.json.Value.Null } else { std.json.Value.parse(raw) ?? return .None }
-    let safety = routing.get("safetyNet") ?? .Null
-    let enabled = (safety.get("enabled") ?? .Null).as_bool() == .Some(true)
-    .Some(ocpermissions.Stored.load(doc.get("permissionAutoAccept") ?? .Null, if enabled { .Safety } else { .Auto }))
-}
-
 priv fn permission_row(data: std.json.Value, root: str, stored: ocpermissions.Stored) -> Option<ocpermissions.Session> {
     let id = field_text(data, "id")
     let dir = field_text(data, "directory")
@@ -46,77 +34,28 @@ priv fn permission_modes(config: Access, links: std.sync.Shared<std.sync.Mutex<C
     .Some(move rows)
 }
 
-// The session endpoint replaces metadata. Preserve unrelated keys in both
-// objects while applying the mode patch under the unread writer's lock.
-priv fn permission_metadata(metadata: std.json.Value, patch: str) -> Option<str> {
-    let doc = std.json.Value.parse(patch) ?? return .None
-    let update = doc.get("permissions") ?? return .None
-    let next = std.json.object()
-    let modes = std.json.object()
-    if metadata is .Object { keys, values } {
-        for i in 0..keys.len() {
-            if keys.get(i) != "permissions" { next.push(keys.get(i), values.get(i)) }
-        }
-    }
-    if metadata.get_view("permissions") is .Some(previous) && previous is .Object { keys, values } {
-        for i in 0..keys.len() {
-            if keys.get(i) != "mode" { modes.push(keys.get(i), values.get(i)) }
-        }
-    }
-    modes.push("mode", update.get("mode") ?? return .None)
-    next.push("permissions", modes.finish())
-    .Some("{\"metadata\":${std.json.encode(next.finish())}}")
-}
-
-priv fn permission_request(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>,
-    mut runtime: ocpermissions.Runtime, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>) -> http.Response
+priv fn permission_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>) -> http.Response
     needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
-    if !valid_profile(config) || config.upstream == 0 { return problem(503, "The session list could not be read") }
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in params {
-        if (key == "directory" || key == "location[directory]") && value != config.root { return problem(403, "Directory not authorized") }
-    }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
-    let .Some(stored) = permission_stored(config, reader) else { return problem(503, "The session list could not be read") }
+    let now = machine_time()
     if req.route_id == 171 {
-        let index = permission_modes(config, links, stored)
-        if refusal(config, config.root, false) is .Some(answer) { return answer }
-        return permission_reply(runtime.get(index, permission_policy(config), (std.sys.Clock.wall().ns / 1000000).to_u64()))
+        pages.with_mutex { mut p => p.modes.runtime.watch() }
+        let index = permission_modes(config, links, mode_stored(config))
+        return permission_reply(pages.with_mutex { mut p => p.modes.runtime.get(index, permission_policy(config), now) })
     }
-    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-        return problem(415, "Expected application/json")
-    }
-    let body = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-    let put = match runtime.put(req.param(0) ?? "", body) {
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    let put = match pages.with_mutex({ mut p => p.modes.runtime.put(req.param(0) ?? "", body) }) {
         .Ok(value) => value,
         .Err(reason) => return permission_reply(reason.clone()),
     }
-    if !safe_id(put.id) { return problem(400, "Invalid session id") }
-    put.directory = request_path(put.directory)
-    if !put.directory.is_empty() && put.directory != config.root { return problem(403, "Directory not authorized") }
-    let path = "/api/session/${put.id}"
-    let failed = "Failed to save the permission mode"
-    let .Some(reply) = execute(config, path, .None) else { return problem(500, failed) }
-    if reply.status == 404 { return problem(404, "session ${put.id} was not found") }
-    if reply.status != 200 { return problem(500, failed) }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return problem(500, failed)
-    let data = doc.get("data") ?? return problem(500, failed)
-    let .Some(row) = permission_row(data, config.root, stored) else { return problem(404, "session ${put.id} was not found") }
-    let change = match put.change(row) {
-        .Ok(value) => value,
-        .Err(reason) => return permission_reply(reason.clone()),
-    }
-    if change.patch is .Some(patch) {
-        let .Some(payload) = permission_metadata(data.get("metadata") ?? .Null, patch) else { return problem(500, failed) }
-        if payload.len() > 1048576 { return problem(413, "Session metadata too large") }
-        if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-        if refusal(config, config.root, false) is .Some(answer) { return answer }
-        let .Some(write) = signed_request(config, path, .Some(payload.clone()), false, true) else { return problem(500, failed) }
-        let result = opencode_execute(write.with_max_response_bytes(16777216)) ?? return problem(500, failed)
-        if result.status != 204 { return problem(500, failed) }
+    let _ = marks_change(config, pages, put.id, put.directory, false, { metadata =>
+        if ocpermissions.metadata_mode(metadata) == .Some(put.mode) { std.json.Value.Null } else { mode_patch(put.mode) }
+    }) catch { ServiceStop { status: _, message, code, .. } =>
+        return problem(if code == "SessionNotFoundError" { 404 } else { 500 }, if message.is_empty() { "Failed to save the permission mode" } else { message })
     }
     links.with_mutex { mut owner => children_touch(mut owner, put.id) }
-    let index = permission_modes(config, links, stored)
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
-    permission_reply(runtime.saved(put, index, permission_policy(config), (std.sys.Clock.wall().ns / 1000000).to_u64()))
+    let index = permission_modes(config, links, mode_stored(config))
+    let policy = permission_policy(config)
+    let reply = pages.with_mutex { mut p => p.modes.runtime.saved(put, index, policy, now) }
+    http.Response { status: reply.status.to_u16(), content_type: "application/json; charset=utf-8", headers: "", body: .Text(reply.body.clone()) }
 }

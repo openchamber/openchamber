@@ -1,6 +1,6 @@
 namespace server
 
-priv fn call_route(id: u32) -> bool { id >= 181 && id <= 183 }
+priv fn call_route(id: u32) -> bool { id == 182 || id == 183 }
 
 // An action works in the folder or project it names, or in the caller's.
 priv fn control_scoped(launch: Access, call: occaller.Call) -> Access needs { std.sys.Fs, std.os.Libc } {
@@ -203,7 +203,7 @@ priv fn control_request(req: http.Request, meta: http.RequestMeta, config: Acces
     home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response
     needs { occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
-    let route = match meta.route_id { 181 => occaller.Route.Agent, 182 => occaller.Route.Control, _ => occaller.Route.Node }
+    let route = match meta.route_id { 182 => occaller.Route.Control, _ => occaller.Route.Node }
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid request body")
     let call = match occaller.admit(route, call_access(req, config), raw) {
         .Ok(value) => if std.os.target() is .Windows { request_call(value) } else { value },

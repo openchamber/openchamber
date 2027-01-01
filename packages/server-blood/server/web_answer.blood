@@ -9,6 +9,9 @@ priv const WEB_CORS_HEADERS: str = "Content-Type,Authorization,Accept,X-Requeste
 priv const WEB_SQUEEZE_FROM: u64 = 1024
 // Big bodies are compressed on a worker thread, not on the thread that reads sockets.
 priv const WEB_INLINE_GZIP: u64 = 262144
+// What a group address takes from the wire. web_limit then refuses in the old
+// words; past this the connection itself refuses.
+priv const WEB_WIRE: u64 = 52428800
 
 priv struct WebRules {
     frames: str = "",
@@ -287,7 +290,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 // Addresses whose handler reads its body the way express.json gave it. A group
 // joins once its handlers were compared: some refuse a body they do not expect.
 priv fn web_json(route: u32) -> bool {
-    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 || chat_json(route)
+    route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 || agent_callback(route) || chat_json(route)
 }
 
 // Queue, drafts, folders, goals, notes, control and the actions on chats.
@@ -363,6 +366,18 @@ priv fn web_broken(status: u16) -> http.Response {
         body: .Text("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>${http.reason(status)}</pre>\n</body>\n</html>\n") }
 }
 
+// How much express.json read for an address of the group.
+priv fn web_limit(route: u32) -> u64 {
+    match route {
+        294 => 4096,
+        172 | 302 => 16384,
+        292 => 65536,
+        293 => 524288,
+        182 | 183 | 301 | 303 | 304 | 305 | 306 | 307 | 308 | 61 | 1743 | 1744 => 1048576,
+        _ => std.u64.MAX,
+    }
+}
+
 // Gives the handler what express.json would: no byte order mark, every key
 // once. The settings save treats a missing body as {}, the others let their
 // schema refuse it. Broken JSON never reaches a handler.
@@ -377,6 +392,7 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
         return .None
     }
     let bytes = req.body_bytes()
+    if bytes.len > web_limit(req.route_id) { return .Some(web_broken(413)) }
     if bytes.len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
         req.body_span.off += 3
         req.body_span.len -= 3

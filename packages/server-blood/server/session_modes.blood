@@ -1,0 +1,173 @@
+namespace server
+
+// Keeps the permission mode of every chat on this computer: a new chat starts
+// in the mode of the settings, a fork takes the one of its source, a subagent
+// follows its parent, and a mode an older version kept in the settings moves to
+// its chat with the next turn. Older clients hear of every change.
+priv enum ModeTask { New, Copied(str), Forked(str), Kept }
+
+priv struct ModeJob { task: ModeTask, id: str, directory: str }
+
+priv struct ModeWork {
+    priv runtime: ocpermissions.Runtime = ocpermissions.Runtime.new()
+    priv jobs: Vec<ModeJob> = []
+    // Chats whose kept mode is being looked up.
+    priv kept: Set<str> = Set.new()
+    priv tell: bool = false
+}
+
+priv const MODE_LINEAGE: u64 = 32
+
+priv fn mode_event(mut p: Pages, payload: std.json.Value, directory: str) {
+    match p.modes.runtime.observe(p.modes.runtime.stream(), directory, false, payload) {
+        .Broadcast(frame) => p.routing_events.push(frame.clone()),
+        .Touch(_) => p.modes.tell = true,
+        .Ignore => {},
+    }
+    let data = payload.get("data") ?? .Null
+    let id = field_text(data, "sessionID").trim()
+    if id.is_empty() { return }
+    let folder = if directory == "global" { "" } else { directory.clone() }
+    let task: ModeTask = match field_text(payload, "type") {
+        "session.created" => {
+            let parent = field_text(data, "parentID").trim()
+            if parent.is_empty() { ModeTask.New } else {
+                if ocpermissions.metadata_mode(queue_value(data, "metadata")).is_none() { return }
+                ModeTask.Copied(parent)
+            }
+        },
+        "session.forked" => {
+            let source = field_text(data, "parentID").trim()
+            if source.is_empty() || source == id { return }
+            ModeTask.Forked(source)
+        },
+        "session.execution.started" | "session.retry.scheduled" | "session.inbox.delivered" => ModeTask.Kept,
+        "session.status" => {
+            let kind = field_text(queue_value(data, "status"), "type")
+            if kind != "busy" && kind != "retry" { return }
+            ModeTask.Kept
+        },
+        _ => return,
+    }
+    if task is .Kept && !p.modes.kept.insert(id.clone()) { return }
+    p.modes.jobs.push(ModeJob { task, id, directory: folder })
+}
+
+priv fn mode_calls(w: ModeWork, now: u64) -> bool { !w.jobs.is_empty() || w.tell || w.runtime.due(now) }
+
+priv fn mode_patch(mode: ocpermissions.Mode) -> std.json.Value {
+    std.json.Value.parse("{\"permissions\":{\"mode\":\"${mode.name()}\"}}") ?? .Null
+}
+
+priv fn mode_stored(config: Access) -> ocpermissions.Stored needs { std.sys.Fs, std.os.Libc } {
+    let routing = std.json.Value.parse(routing_config(config) ?? "") ?? .Null
+    let safety = queue_value(queue_value(routing, "safetyNet"), "enabled") == .Bool(true)
+    ocpermissions.Stored.load(queue_value(service_settings(config), "permissionAutoAccept"), if safety { .Safety } else { .Auto })
+}
+
+priv fn mode_keep(config: Access, mut stored: ocpermissions.Stored) needs { std.sys.Fs, std.os.Libc } {
+    let patch = std.json.Value.parse(stored.pending() ?? return) ?? return
+    let doc = limit_settings(config)
+    if !doc.is_object() { return }
+    if limit_save(config, "settings.json", fork_replace(doc, "permissionAutoAccept", queue_value(patch, "permissionAutoAccept")).encode()) { stored.persisted() }
+}
+
+priv fn mode_parent(row: std.json.Value) -> str {
+    let own = field_text(row, "parentID")
+    if !own.is_empty() { return own }
+    let link = queue_value(queue_value(row, "metadata"), "openchamber")
+    let kind = field_text(link, "kind")
+    if kind == "workflow-agent" || (kind == "operator-child" && queue_value(link, "remoteOwner").is_null()) { field_text(link, "parentID") } else { "" }
+}
+
+// The chat whose mode this one runs under, with that mode.
+priv fn mode_owner(config: Access, id: str, stored: ocpermissions.Stored) -> Option<(str, ocpermissions.Mode, bool)>
+    needs { http.Client } fails { ServiceStop } {
+    let current = id.clone()
+    for _ in 0..MODE_LINEAGE {
+        if current.is_empty() { break }
+        let row = service_session(config, current)?
+        if ocpermissions.metadata_mode(queue_value(row, "metadata")) is .Some(mode) { return .Some((current, mode, false)) }
+        if stored.mode(current) is .Some(mode) { return .Some((current, mode, true)) }
+        current = mode_parent(row)
+    }
+    .None
+}
+
+priv fn mode_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: ModeJob)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } fails { ServiceStop } {
+    match job.task {
+        .New => {
+            let wanted = ocpermissions.Mode.parse(field_text(service_settings(config), "permissionDefaultMode"))
+            if config.policy is .Some(env) { if env.policy().permissionDefaultMode is .Some(forced) { wanted = ocpermissions.Mode.parse(forced) } }
+            let mode = permission_policy(config).limit(wanted ?? return)
+            if mode == .Ask { return }
+            let _ = marks_change(config, pages, job.id, job.directory, false, { metadata =>
+                if ocpermissions.metadata_mode(metadata).is_some() { std.json.Value.Null } else { mode_patch(mode) }
+            })?
+        },
+        .Copied(parent) => {
+            let above = queue_value(queue_value(service_session(config, parent)?, "metadata"), "permissions")
+            if ocpermissions.metadata_mode(queue_value(service_session(config, job.id)?, "metadata")).is_none() { return }
+            let _ = marks_change(config, pages, job.id, job.directory, false, { metadata =>
+                if queue_value(metadata, "permissions") != above { return .Null }
+                std.json.Value.parse("{\"permissions\":null}") ?? .Null
+            })?
+        },
+        .Forked(source) => {
+            if ocpermissions.metadata_mode(queue_value(service_session(config, job.id)?, "metadata")).is_some() { return }
+            let .Some((_, mode, _)) = mode_owner(config, source, mode_stored(config))? else { return }
+            let _ = marks_change(config, pages, job.id, job.directory, false, { metadata =>
+                if ocpermissions.metadata_mode(metadata).is_some() { std.json.Value.Null } else { mode_patch(mode) }
+            })?
+        },
+        .Kept => {
+            let stored = mode_stored(config)
+            if stored.dirty { mode_keep(config, mut stored) }
+            if stored.is_empty() { return }
+            let .Some((owner, mode, true)) = mode_owner(config, job.id, stored)? else { return }
+            marks_move_mode(config, pages, owner, job.directory, mode)?
+            stored.forget(owner)
+            mode_keep(config, mut stored)
+        },
+    }
+}
+
+// Writes the mode even when the chat shows it already: until now it only came from the settings.
+priv fn marks_move_mode(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, folder: str, mode: ocpermissions.Mode)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let _ = marks_change(config, pages, id, folder, false, { metadata =>
+        mode_patch(ocpermissions.metadata_mode(metadata) ?? mode)
+    }) catch { ServiceStop { status, message, code, .. } => {
+        if code == "SessionNotFoundError" { return }
+        fail ServiceStop { status, message, code }
+    } }
+}
+
+priv fn mode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio, occapabilities.Idna } {
+    if !turns_kept(config) || space_here(config) { return }
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let (jobs, tell) = pages.with_mutex { mut p =>
+            (std.mem.take(mut p.modes.jobs), std.mem.replace(mut p.modes.tell, false) || p.modes.runtime.due(machine_time()))
+        }
+        if jobs.is_empty() && !tell {
+            bells_rest(bells, .Modes, !pages.with_mutex({ mut p => mode_calls(p.modes, machine_time()) }), 20000000)
+            continue
+        }
+        let here = opencode_here(config, pages)
+        for job in jobs {
+            mode_run(here, pages, job) catch { ServiceStop { message, code, .. } => {
+                if code != "SessionNotFoundError" { std.sys.Stdio.eprintln("[permission-auto-accept] failed to keep the mode of ${job.id}: $message") }
+            } }
+            if job.task is .Kept { pages.with_mutex { mut p => let _ = p.modes.kept.remove(job.id) } }
+        }
+        if !tell { continue }
+        let index = permission_modes(here, links, mode_stored(here))
+        let policy = permission_policy(here)
+        pages.with_mutex { mut p =>
+            if p.modes.runtime.announce(p.modes.runtime.stream(), index, policy, machine_time()) is .Some(frame) { p.routing_events.push(frame.clone()) }
+        }
+    }
+}

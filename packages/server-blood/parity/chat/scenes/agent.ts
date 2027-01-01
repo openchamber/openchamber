@@ -9,8 +9,8 @@ const chat = (id = S, more: Record<string, Json> = {}) => ({ do: 'chat' as const
   time: { created: 1700000000000, updated: 1700000000000 }, ...more } });
 const call = (where: string, body: Json, more: Partial<Ask> = {}): Ask => ({ method: 'POST', path: `/api/openchamber/${where}`, body, as: 'none', headers, ...more });
 const tool = (action: string, parameters: Record<string, Json> = {}, more: Record<string, Json> = {}, name = 'openchamber') =>
-  call('agent-tool', { tool: name, input: { action, parameters }, sessionID: S, contextDirectory: '/p/project', callID: 'call_scene1', ...more });
-const evaluate = (more: Record<string, Json> = {}) => call('permission-evaluate', { sessionID: S, agent: 'build', action: 'bash', resources: ['ls'], metadata: {}, source: { type: 'tool', messageID: 'msg_scene0001', callID: 'call_1' }, effect: 'ask', ...more });
+  call('agent-tool', { tool: name, input: { action, ...parameters }, sessionID: S, contextDirectory: '/p/project', callID: 'call_scene1', ...more });
+const evaluate = (more: Record<string, Json> = {}) => call('permission-evaluate', { sessionID: S, agent: 'build', action: 'bash', resources: ['ls'], metadata: {}, source: { type: 'tool', messageID: 'msg_scene0001', id: 'call_1' }, effect: 'ask', ...more });
 
 export const scenes: Scene[] = [
   { id: 'agent-tool-refusals', chats: [chat()], steps: [

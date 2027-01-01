@@ -98,6 +98,7 @@ priv fn node_session_ended(req: http.Request, config: Access, pages: std.sync.Sh
     let auth = req.header("authorization") ?? return false
     if !auth.starts_with("Bearer oc_client_") || local_client_token(auth, config, pages) ||
         device_key(auth, config, relayed(req,config)).is_some() { return false }
+    if chat_group(req.route_id) { return hub(req, config).is_none() }
     !paired_session(req, project_access(req, config))
 }
 

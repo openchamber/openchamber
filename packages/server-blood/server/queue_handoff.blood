@@ -117,27 +117,6 @@ priv fn queue_write(config: Access, path: str, data: str) -> bool needs { std.sy
     (try dir.sync()).is_ok()
 }
 
-// Main must persist actionId before the first compact can reach Core.
-// Only an unchanged session behind that barrier is proof of an unsent
-// tail. An ordinary head alone can be accepted without any disk change.
-priv fn queue_guard(session: str, entry: std.json.Value) -> str {
-    let rows = queue_value(entry, "items")
-    let .Some(head) = rows.at_view(0) else { return "" }
-    if field_text(head, "action") != "compact" || head.get_view("actionId").is_some() { return "" }
-    std.enc.hex_32(std.crypto.sha256("$session:${std.json.encode(entry)}"))
-}
-
-priv fn queue_guards(portable: std.json.Value) -> Vec<str> {
-    let guarded: Vec<str> = []
-    if portable is .Object { keys, values } {
-        for i in 0..keys.len() {
-            let digest = queue_guard(keys[i], values[i])
-            if !digest.is_empty() { guarded.push(move digest) }
-        }
-    }
-    guarded
-}
-
 priv fn queue_publish(config: Access, queue: ocqueue.Queue) -> bool needs { std.sys.Fs, std.os.Libc } {
     let path = queue_path(config)
     let profile = config.profile.path
@@ -149,13 +128,12 @@ priv fn queue_publish(config: Access, queue: ocqueue.Queue) -> bool needs { std.
     let (snapshot, portable) = if managed_chat_name(config, root) {
         (queue.checkpoint(), std.json.object().finish())
     } else { queue.portable() }
-    let guarded = queue_guards(portable)
     let next = merge_shared_queue(doc, root, portable, queue.revision()) ?? return false
     if queue_value(doc, "sessions") == queue_value(next, "sessions") {
-        let raw = std.json.encode(QueueFile { root, snapshot, guarded })
+        let raw = std.json.encode(QueueFile { root, snapshot })
         return raw.len() <= 536870912 && queue_write(config, path, raw)
     }
-    let file = QueueFile { root, snapshot, guarded, before: queue_digest(doc), after: queue_digest(next) }
+    let file = QueueFile { root, snapshot, before: queue_digest(doc), after: queue_digest(next) }
     let raw = std.json.encode(file)
     let shared = std.json.encode(next)
     if raw.len() > 536870912 || shared.len() > 536870912 { return false }
@@ -188,16 +166,12 @@ priv fn queue_imported_slot(run: QueueRun, due: u64, now: u64) -> bool {
     at != 0 && at <= now + 60000 && due <= at + 5000 && queue_flag(queue_value(row, "scheduledTask"), "scheduled")
 }
 
-priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value, guarded: Vec<str> = [], after: str = "") -> Option<bool> {
+priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value) -> Option<bool> {
     let .Object { keys, values } = queue_value(doc, "sessions") else { return .None }
-    // Older checkpoints have only the whole-file digest, including revision.
-    let unchanged = guarded.is_empty() && !after.is_empty() && after == queue_digest(doc)
     let changed = false
     for i in 0..keys.len() {
         if field_text(values[i], "directory") != root { continue }
         let rows = queue_value(values[i], "items")
-        let barrier = queue_guard(keys[i], values[i])
-        let unsent = !barrier.is_empty() && (unchanged || queue_flag(values[i], "compactBarrier") && guarded.contains(barrier))
         for j in 0..rows.len() {
             let .Some(row) = rows.at_view(j) else { return .None }
             let id = field_text(row, "id")
@@ -217,7 +191,7 @@ priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value, g
             if row.get_view("actionId").is_some() && !reserved { return .None }
             let digest = std.enc.hex_32(std.crypto.sha256("${keys[i]}:$id"))
             queue.import_shared(keys[i], root, ocqueue.Item {
-                id, created_ms: created, client_key: key, manual: !compact && (!unsent || task.is_some()), compact, task,
+                id, created_ms: created, client_key: key, manual: !compact && task.is_some(), compact, task,
                 command: !compact && field_text(payload, "text").starts_with("/"),
                 message_id: if reserved { action } else { "msg_$digest" },
                 payload: if task.is_some() || compact { std.json.encode(row) } else { std.json.encode(payload) }

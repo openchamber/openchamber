@@ -25,6 +25,8 @@ pub struct Delivery {
 
 pub struct Hub {
     priv routes: Vec<Route>,
+    // Folders of this computer need no route.
+    priv open: bool = false,
     priv hidden: Set<str>,
     priv prefix: str,
     priv sequence: u64 = 0,
@@ -45,13 +47,16 @@ pub fn Hub.new(instance: str, move routes: Vec<Route>, limits: Limits) -> Hub {
     }
 }
 
+/// Takes events of every folder of this computer.
+pub fn Hub.open(mut h: Hub) { h.open = true }
+
 /// The folders of this host. Frames of a folder that left are not replayed.
 pub fn Hub.folders(mut h: Hub, directories: Vec<str>) {
     let routes: Vec<Route> = []
     let left = false
     for route in h.routes {
         if route.owner != .Host || route.directory == "global" { routes.push(Route { owner: route.owner.clone(), directory: route.directory.clone() }) }
-        else if !directories.contains(route.directory) { left = true }
+        else if !h.open && !directories.contains(route.directory) { left = true }
     }
     for path in directories { routes.push(Route { directory: path.clone() }) }
     h.routes = move routes
@@ -130,6 +135,7 @@ priv fn blocked(mut h: Hub, owner: Owner, payload: std.json.Value) -> bool {
 
 priv fn allowed(h: Hub, owner: Owner, directory: str) -> bool {
     if normalized(directory) != directory { return false }
+    if h.open && owner == .Host && !directory.starts_with("/nodes/") && !directory.starts_with("/spaces/") { return true }
     for route in h.routes {
         if route.owner == owner && route.directory == directory { return true }
     }

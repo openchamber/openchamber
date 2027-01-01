@@ -47,7 +47,7 @@ priv fn owned_answer_http(config: Access, writer: std.sync.Shared<std.sync.Mutex
         292 => ("render.answer", .Answer), 293 => ("secret.answer", .Secret),
         294 => ("secret.forget-saved", .Forget), _ => return problem(404, "Not found"),
     }
-    let .Some(input) = answer_input(req, config.root) else { return problem(400, "Invalid answer request") }
+    let .Some(input) = answer_input(req) else { return problem(400, "Invalid answer request") }
     if op == .Secret {
         if answer_blocked(req, config, input) is .Some(reply) { return reply }
     }

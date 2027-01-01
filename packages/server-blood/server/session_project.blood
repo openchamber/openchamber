@@ -14,8 +14,8 @@ priv fn session_project_routes(mut b: http.RouterBuilder) fails { http.RouteConf
     b.add_with_plan(http.Method.Get, "/api/sessions/{id}/status", 1748, read)?
     b.add_with_plan(http.Method.Post, "/api/projects/session-directory", 1741, .Worker { max_bytes: .Some(65536) })?
     b.add_with_plan(http.Method.Get, "/api/environment/projects/{project}", 1742, read)?
-    b.add_with_plan(http.Method.Post, "/api/session-knowledge/sync", 1743, write)?
-    b.add_with_plan(http.Method.Post, "/api/session-knowledge/pin", 1744, write)?
+    b.add(http.Method.Post, "/api/session-knowledge/sync", 1743, large_body(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/session-knowledge/pin", 1744, large_body(WEB_WIRE))?
 }
 
 priv fn session_project_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict

@@ -43,9 +43,13 @@ priv fn assist_settled(mut q: QueueOwner, id: str) {
 // The sign never causes a question of its own. The check asks it for the quick
 // replies, for the "waiting on you" notice, or for work that may look done.
 priv fn assist_waits(settings: std.json.Value, metadata: std.json.Value) -> bool {
-    let work = context_field(context_field(metadata, "openchamber"), "work")
     assist_enabled(settings, "sessionSuggestionEnabled") || context_field(settings, "notifyOnWaitingOnYou") == .Bool(true) ||
-        (assist_hints(settings) && field_text(work, "state") == "open")
+        assist_open(settings, metadata)
+}
+
+// Whether the chat is in work and may be told that it looks done.
+priv fn assist_open(settings: std.json.Value, metadata: std.json.Value) -> bool {
+    assist_hints(settings) && field_text(context_field(context_field(metadata, "openchamber"), "work"), "state") == "open"
 }
 
 priv fn assist_hints(settings: std.json.Value) -> bool {
@@ -54,7 +58,8 @@ priv fn assist_hints(settings: std.json.Value) -> bool {
 
 priv fn assist_wanted(settings: std.json.Value) -> bool {
     assist_enabled(settings, "sessionRecapEnabled") || assist_enabled(settings, "sessionSuggestionEnabled") ||
-        context_field(settings, "notifyOnWaitingOnYou") == .Bool(true) || assist_hints(settings)
+        context_field(settings, "notifyOnWaitingOnYou") == .Bool(true) || assist_hints(settings) ||
+        context_field(settings, "notifyOnWorkDone") == .Bool(true) || context_field(settings, "sessionReviewOfferEnabled") == .Bool(true)
 }
 
 // Reads the session again for every try, so another writer's edit is kept.

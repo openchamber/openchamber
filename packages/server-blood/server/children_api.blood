@@ -281,10 +281,7 @@ priv fn children_permissions(config: Access, links: std.sync.Shared<std.sync.Mut
                     let rows: Vec<ocpermissions.Session> = []
                     for entry in entries {
                         if entry.hidden || c.hidden.contains(entry.id) { continue }
-                        // The history of a profile that stays holds other projects too. They are not this server's.
-                        if !config.durable.home.is_empty() && entry.valid && (entry.directory != c.root || c.outside.contains(entry.id)) { continue }
-                        if !entry.valid || entry.directory != c.root || !safe_id(entry.id) ||
-                            c.outside.contains(entry.id) { return false }
+                        if !entry.valid || !safe_id(entry.id) { continue }
                         rows.push(ocpermissions.Session {
                             id: entry.id.clone(), directory: entry.directory.clone(),
                             mode: ocpermissions.Mode.parse(entry.permission_mode ?? ""),

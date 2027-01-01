@@ -4,11 +4,7 @@ namespace server
 // outstanding, so only transitions run under the shared mutex.
 priv struct TodosOwner {
     priv runtime: Option<octodos.Runtime> = .None,
-    priv directory: str = "",
-    priv active: str = "",
-    priv stale: bool = false,
-    priv refresh: bool = false,
-    priv live: bool = false,
+    priv active: bool = false,
     priv pending: Vec<octodos.Event> = [],
 }
 
@@ -30,51 +26,25 @@ priv fn TodosOwner.collect(mut owner: TodosOwner, mut runtime: octodos.Runtime) 
     }
 }
 
-priv fn todos_drain(mut owner: TodosOwner, config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+priv fn todos_drain(mut owner: TodosOwner) -> Vec<str> {
     let frames: Vec<str> = []
-    for event in std.mem.take(mut owner.pending) {
-        if event.properties.directory is .Some(dir) && !dir.is_empty() && dir != config.root &&
-            !project_paths(config).contains(dir) { continue }
-        frames.push(std.json.encode(event))
-    }
+    for event in std.mem.take(mut owner.pending) { frames.push(std.json.encode(event)) }
     frames
 }
 
 priv fn todos_connected(mut owner: TodosOwner) {
-    // The first stream can open between session validation and the history
-    // response. connected() cancels that walk, not the caller's read.
-    owner.refresh = !owner.active.is_empty()
-    owner.live = true
     let .Some(runtime) = std.mem.replace(mut owner.runtime, .None) else { return }
     runtime.connected()
     owner.collect(mut runtime)
     owner.runtime = .Some(move runtime)
 }
 
-priv fn todos_disconnected(mut owner: TodosOwner) {
-    owner.live = false
-    owner.stale = true
-}
-
 priv fn todos_event(mut owner: TodosOwner, payload: std.json.Value) needs { std.sys.Clock } {
     let kind = field_text(payload, "type")
     if kind != "config.updated" && kind != "session.deleted" && !kind.starts_with("session.tool.") &&
         !kind.starts_with("session.revert.") { return }
-    let dir = ocknowledge.clean(field_text(payload.get("location") ?? .Null, "directory"))
-    // The global feed has already admitted the event for a confirmed project.
-    // Config invalidation cancels the affected history walk in Runtime.event.
-    if kind == "config.updated" && !owner.active.is_empty() && (dir.is_empty() || dir == owner.directory) {
-        owner.refresh = true
-    }
-    if !owner.active.is_empty() && (kind == "session.deleted" || kind.starts_with("session.revert.")) &&
-        ocknowledge.clean(field_text(payload.get("data") ?? .Null, "sessionID")) == owner.active {
-        owner.stale = true
-    }
     let .Some(runtime) = std.mem.replace(mut owner.runtime, .None) else { return }
-    if (try runtime.event(payload, todos_now())).is_err() {
-        owner.stale = true
-        runtime.connected()
-    }
+    if (try runtime.event(payload, todos_now())).is_err() { runtime.connected() }
     owner.collect(mut runtime)
     owner.runtime = .Some(move runtime)
 }
@@ -93,6 +63,7 @@ priv fn todos_save(config: Access, owner: std.sync.Shared<std.sync.Mutex<TodosOw
 
 priv fn todos_tick(config: Access, owner: std.sync.Shared<std.sync.Mutex<TodosOwner>>) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !owner.with_mutex({ mut state => if state.runtime is .Some(runtime) { runtime.due(todos_now()) } else { false } }) { return true }
     todos_save(config, owner, false)
 }
 
@@ -101,106 +72,49 @@ priv fn todos_stop(config: Access, owner: std.sync.Shared<std.sync.Mutex<TodosOw
     todos_save(config, owner, true)
 }
 
-priv fn todos_fetch(config: Access, path: str, header: str, limit: u64) -> Option<http.ClientResponse> needs { http.Client } {
-    if limit == 0 { return .None }
+priv fn todos_get(config: Access, path: str, header: str) -> Option<str> needs { http.Client } {
     let req = http.ClientRequest.get("http://127.0.0.1:${config.upstream}$path")
-    if !header.is_empty() {
-        if path != "/api/config" || !ocproxy.matches_directory(config.root, header) { return .None }
-        req = req.with_header("x-opencode-directory", header) ?? return .None
-    }
+    if !header.is_empty() { req = req.with_header("x-opencode-directory", header) ?? return .None }
     req = req.with_header("accept", "application/json") ?? return .None
     req = req.with_header("accept-encoding", "identity") ?? return .None
     req = req.with_header("Authorization", config.upstream_auth) ?? return .None
-    try opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
-        connect_ms: limit, headers_ms: limit, idle_ms: limit, total_ms: limit,
-    }))
-}
-
-priv fn todos_get(config: Access, path: str, header: str, limit: u64 = 15000) -> Option<str> needs { http.Client } {
-    let reply = todos_fetch(config, path, header, limit)?
+    let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000,
+    })) ?? return .None
     if reply.status < 200 || reply.status >= 300 { return .None }
     try std.text.from_utf8_slice(reply.body)
 }
 
-// Validate the upstream session even on a cache hit. Session GET is global;
-// only config lookup may build a location and start its MCP servers.
-priv fn todos_session(raw: str, id: str, root: str) -> bool {
-    let parsed = std.json.Doc.parse_with(raw, std.json.ParseOptions { max_depth: raw.len() }) ?? return false
-    let doc = parsed.root()
-    let session = if doc.get("cursor").is_none() { doc.get("data") ?? doc } else { doc }
-    let .Some(key) = session.get("id") else { return false }
-    if key.as_str() != .Some(id.clone()) { return false }
-    let .Some(location) = session.get("location") else { return false }
-    let .Some(dir) = location.get("directory") else { return false }
-    if dir.as_str() != .Some(root.clone()) { return false }
-    if session.get("metadata") is .Some(meta) && meta.get("hidden") is .Some(hidden) &&
-        hidden.as_bool() == .Some(true) { return false }
-    true
-}
+priv enum TodosStep { Next(octodos.Step), Again, Failed }
 
-priv fn TodosOwner.begin(mut owner: TodosOwner, id: str) -> Option<octodos.Step> {
-    if owner.stale || owner.refresh { return .None }
-    let .Some(runtime) = std.mem.replace(mut owner.runtime, .None) else { return .None }
-    if !owner.live {
-        // A request without an event subscription cannot reuse verification.
-        // Suppress the synthetic connect notification for this local refresh.
-        runtime.connected()
-        let _ = runtime.drain()
-    }
-    // Managed processes run with an empty environment. An external process's
-    // flags are unknown.
-    let step: Option<octodos.Step> = try runtime.begin(id, owner.directory, false, "")
-    owner.runtime = .Some(move runtime)
-    step
-}
-
-priv fn TodosOwner.reply(mut owner: TodosOwner, token: u64, body: Option<str>, now: u64) -> Option<octodos.Step> {
-    let .Some(runtime) = std.mem.replace(mut owner.runtime, .None) else { return .None }
-    let step: Option<octodos.Step> = if owner.stale { try runtime.reply(token, .None, now) }
-        else { try runtime.reply(token, body, now) }
+priv fn TodosOwner.turn(mut owner: TodosOwner, id: str, folder: str, space: bool, answer: Option<(u64, Option<str>)>, now: u64) -> TodosStep {
+    let .Some(runtime) = std.mem.replace(mut owner.runtime, .None) else { return .Failed }
+    let overtaken = if answer is .Some((token, _)) { runtime.overtaken(token) } else { false }
+    let step: Option<octodos.Step> = if overtaken { .None } else if answer is .Some((token, body)) { try runtime.reply(token, body, now) } else { try runtime.begin(id, folder, space, "") }
     owner.collect(mut runtime)
     owner.runtime = .Some(move runtime)
-    if owner.stale { return .None }
-    step
+    // What the event left is newer than the history.
+    if overtaken { return .Again }
+    .Next(move step ?? return .Failed)
 }
 
-priv fn todos_budget(until: u64) -> u64 needs { std.sys.Clock } {
-    let now = std.sys.Clock.now()
-    if now >= until { return 0 }
-    (until - now) / 1000000
-}
-
-priv fn todos_read(config: Access, owner: std.sync.Shared<std.sync.Mutex<TodosOwner>>, id: str, until: u64) -> Option<str>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    let path = "/api/session/$id"
-    // The draft selects its client-generated ID before Core commits the
-    // session. Only a missing session can be that race, never a denied read.
-    let reply = todos_fetch(config, path, "", todos_budget(until))?
-    // Cold project initialization can outlast a fixed number of attempts.
-    // Share the request deadline with stream refresh and history reads.
-    let pause: u64 = 25
-    while reply.status == 404 && config.managed {
-        if todos_budget(until) <= pause { return .None }
-        std.sys.Clock.sleep(std.time.Duration { ns: pause.to_i64() * 1000000 })
-        if !valid_profile(config) || owner.with_mutex({ mut t => t.stale }) { return .None }
-        reply = todos_fetch(config, path, "", todos_budget(until))?
-        pause = std.num.min(pause * 2, 1000)
-    }
-    if reply.status != 200 { return .None }
-    let session = std.text.from_utf8_slice(reply.body) ?? return .None
-    if !todos_session(session, id, config.root) || !valid_profile(config) { return .None }
-    let pending: Option<octodos.Step> = owner.with_mutex { mut t => t.begin(id) }
+priv fn todos_read(config: Access, owner: std.sync.Shared<std.sync.Mutex<TodosOwner>>, id: str, folder: str) -> Option<str>
+    needs { std.sys.Clock, http.Client } {
+    let space = folder == "/spaces" || folder.starts_with("/spaces/")
+    let answer: Option<(u64, Option<str>)> = .None
+    let again: u64 = 0
     loop {
-        let .Some(step) = move pending else { return .None }
-        let .Get(req) = step else { return try step.json() }
-        let token = req.token
-        let body: Option<str> = if !valid_profile(config) { .None }
-            else if req.path == path { .Some(session.clone()) }
-            else if req.path == "/api/config" && refusal(config, config.root, false).is_some() { .None }
-            else { todos_get(config, req.path, req.directory_header, todos_budget(until)) }
-        if !valid_profile(config) { body = .None }
         let now = todos_now()
-        pending = owner.with_mutex { mut t => t.reply(token, body, now) }
+        match owner.with_mutex({ mut t => t.turn(id, folder, space, answer, now) }) {
+            .Next(.Get(req)) => answer = .Some((req.token, todos_get(config, req.path, req.directory_header))),
+            .Next(step) => return try step.json(),
+            .Again => {
+                again += 1
+                if again > 4 { return .None }
+                answer = .None
+            },
+            .Failed => return .None,
+        }
     }
 }
 
@@ -212,76 +126,26 @@ priv fn todos_unavailable() -> http.Outcome {
     .Reply(problem(502, "OpenCode did not answer"))
 }
 
-priv fn todos_current(config: Access, pin: ocfiles.Root) -> bool needs { std.sys.Fs, std.os.Libc } {
-    if config.checkout_pin.is_some() { return pin.path == config.root && pin.current() && valid_profile(config) }
-    if managed_chat_name(config, config.root) {
-        return pin.path == config.root && managed_chat_open(config, config.root) && pin.current()
-    }
-    project_source_current(config, pin)
-}
-
 priv fn todos_api(req: http.Request, config: Access, owner: std.sync.Shared<std.sync.Mutex<TodosOwner>>) -> http.Outcome
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
     if req.route_id != 130 || req.method() != http.Method.Get { return .Reply(problem(404, "Not found")) }
     let id = ""
     std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return todos_invalid()
     if id.len() < 4 || id.len() > 128 || !safe_id(id) { return todos_invalid() }
-    // The web schema ignores repeated extension keys. Only directory
-    // selectors need to be unambiguous, within the server's 16-pair limit.
     let query = std.text.from_utf8_slice(req.query()) ?? return todos_invalid()
-    let pairs = request_query(query) ?? return todos_invalid()
-    if pairs.len() > 16 { return todos_invalid() }
-    let dir = ""
-    let seen_directory = false
-    let location: Option<str> = .None
-    for (name, value) in pairs {
-        if name == "directory" {
-            if seen_directory { return todos_invalid() }
-            seen_directory = true
-            dir = ocknowledge.clean(value)
-        } else if name == "location[directory]" {
-            if location.is_some() { return todos_invalid() }
-            location = .Some(value.clone())
-        }
+    let folder: Option<str> = .None
+    for (name, value) in request_query(query) ?? return todos_invalid() {
+        if name != "directory" { continue }
+        // A repeated name is a list, which is no folder.
+        if folder.is_some() { return todos_invalid() }
+        folder = .Some(ocknowledge.clean(value))
     }
-    if location is .Some(path) && path != config.root { return .Reply(problem(403, "Directory not authorized")) }
+    let .Some(dir) = folder else { return todos_invalid() }
     if dir.is_empty() { return todos_invalid() }
-    if dir != config.root { return .Reply(problem(403, "Directory not authorized")) }
     if !valid_profile(config) { return .Reply(problem(503, "Temporary profile unavailable")) }
-    if config.upstream == 0 { return todos_unavailable() }
-    let pin = ocfiles.Root.pin(dir) ?? return .Reply(problem(403, "Directory not authorized"))
-    let started = std.sys.Clock.now()
-    while !owner.with_mutex({ mut t =>
-        if !t.active.is_empty() { return false }
-        t.active = id.clone()
-        t.directory = dir.clone()
-        t.stale = false
-        t.refresh = false
-        true
-    }) {
-        if std.sys.Clock.now() - started >= 15000000000 { return todos_unavailable() }
-        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
-    }
-    defer { owner.with_mutex { mut t => t.active = "" } }
-    if !todos_current(config, pin) { return .Reply(problem(403, "Directory not authorized")) }
-    if !valid_profile(config) { return .Reply(problem(503, "Temporary profile unavailable")) }
-    if refusal(config, dir, false) is .Some(denied) { return .Reply(denied) }
-    let until = started + 15000000000
-    let result = todos_read(config, owner, id, until)
-    if result.is_none() {
-        // Reauthorize from scratch once, within the original time budget.
-        // A disconnect, revert or deletion must still reject the old request.
-        let retry = owner.with_mutex { mut t =>
-            if t.stale || !t.refresh || !t.live { return false }
-            t.refresh = false
-            true
-        }
-        if !retry || !valid_profile(config) { return todos_unavailable() }
-        if refusal(config, dir, false) is .Some(answer) { return .Reply(answer) }
-        result = todos_read(config, owner, id, until)
-    }
-    let .Some(body) = move result else { return todos_unavailable() }
-    if !todos_current(config, pin) { return .Reply(problem(403, "Directory not authorized")) }
-    if !valid_profile(config) { return .Reply(problem(503, "Temporary profile unavailable")) }
+    // One read at a time, as the history is long.
+    while !owner.with_mutex({ mut t => !std.mem.replace(mut t.active, true) }) { std.sys.Clock.sleep(std.time.Duration { ns: 10000000 }) }
+    defer { owner.with_mutex { mut t => t.active = false } }
+    let .Some(body) = todos_read(config, owner, id, dir) else { return todos_unavailable() }
     .Reply(json(200, move body))
 }

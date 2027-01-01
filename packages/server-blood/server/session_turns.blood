@@ -14,16 +14,37 @@ priv struct TurnJob {
     priv serial: u64 = 0
     // An archived session waits to be restored.
     priv archived: bool = false
+    priv hint: TurnHint = .Nothing
 }
+
+// Done: the work looks finished. Review: there are changes to look over. Clear: a new turn answered either.
+@derive(Copy, std.Eq)
+priv enum TurnHint { Nothing, Done, Review, Clear }
+
+priv const DONE_HINT_MS: u64 = 600000
 
 priv struct TurnWork {
     priv starts: Map<str, u64> = Map.new()
     priv seen: Vec<str> = []
     priv jobs: Vec<TurnJob> = []
     priv serial: u64 = 0
+    // Chats that show a hint.
+    priv hinted: Map<str, str> = Map.new()
 }
 
-priv enum TurnDone { Settled, Archived, Gone, Failed }
+priv enum TurnDone { Settled, Hinted, Archived, Gone, Failed }
+
+// A later turn, a message, a revert or the archive takes back a hint that waits.
+priv fn turn_hint(mut t: TurnWork, id: str, directory: str, review: bool, now: u64) {
+    if !review { turn_unhint(mut t, id) }
+    turn_add(mut t, TurnJob { id: id.clone(), directory: directory.clone(), hint: if review { .Review } else { .Done }, due: if review { 0 } else { now + DONE_HINT_MS } })
+}
+
+priv fn turn_unhint(mut t: TurnWork, id: str) {
+    let left: Vec<TurnJob> = []
+    for job in t.jobs { if job.id != id || (job.hint != .Done && job.hint != .Review) { left.push(job.clone()) } }
+    t.jobs = move left
+}
 
 priv const TURN_RETRIES: [u64; 3] = [2000, 10000, 60000]
 
@@ -40,14 +61,14 @@ priv fn turn_add(mut t: TurnWork, move job: TurnJob) {
     t.serial += 1
     job.serial = t.serial
     // Only the newest message of a session decides.
-    if job.ended == 0 { turn_drop(mut t, job.id, false) }
+    if job.ended == 0 && job.hint == .Nothing { turn_drop(mut t, job.id, false) }
     if t.jobs.len() >= 1000 { let _ = try t.jobs.remove(0) }
     t.jobs.push(move job)
 }
 
 priv fn turn_drop(mut t: TurnWork, id: str, all: bool) {
     let left: Vec<TurnJob> = []
-    for job in t.jobs { if job.id != id || (!all && job.ended != 0) { left.push(job.clone()) } }
+    for job in t.jobs { if job.id != id || (!all && (job.ended != 0 || job.hint != .Nothing)) { left.push(job.clone()) } }
     t.jobs = move left
 }
 
@@ -75,16 +96,25 @@ priv fn turn_event(mut t: TurnWork, payload: std.json.Value, directory: str, now
         "session.shell.started" => "asked",
         "session.unarchived" => "restored",
         "session.deleted" => "deleted",
+        "session.archived" | "session.revert.committed" => "left",
         _ => return,
     }
     match status {
-        "busy" | "retry" => if !t.starts.contains(id) { t.starts.insert(id.clone(), at) },
+        "busy" | "retry" => {
+            if !t.starts.contains(id) { t.starts.insert(id.clone(), at) }
+            if status == "busy" {
+                turn_unhint(mut t, id)
+                if t.hinted.remove(id) is .Some(folder) { turn_add(mut t, TurnJob { id: id.clone(), directory: folder, hint: .Clear }) }
+            }
+        },
+        "left" => turn_unhint(mut t, id),
         "ended" => {
             let start = t.starts.remove(id) ?? return
             turn_add(mut t, TurnJob { id: id.clone(), directory: directory.clone(), ended: at, took: if at > start { at - start } else { 0 } })
         },
         "asked" => {
             let message = if kind == "session.shell.started" { field_text(payload, "id") } else { field_text(data, "inboxID").trim() }
+            if kind != "session.shell.started" { turn_unhint(mut t, id) }
             if message.is_empty() || turn_seen(mut t, message) { return }
             turn_add(mut t, TurnJob { id: id.clone(), directory: directory.clone(), asked: at })
         },
@@ -106,7 +136,8 @@ priv fn turn_finish(mut t: TurnWork, job: TurnJob, done: TurnDone, now: u64) {
     for i in 0..t.jobs.len() {
         if t.jobs[i].serial != job.serial { continue }
         if done is .Archived { t.jobs[i].archived = true; return }
-        if done is .Failed && job.ended == 0 && job.failures < TURN_RETRIES.len() {
+        if done is .Hinted { t.hinted.insert(job.id.clone(), job.directory.clone()) }
+        if done is .Failed && job.ended == 0 && job.hint == .Nothing && job.failures < TURN_RETRIES.len() {
             t.jobs[i].due = now + TURN_RETRIES[job.failures]
             t.jobs[i].failures += 1
             return
@@ -161,6 +192,21 @@ priv fn turn_change(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 priv fn turn_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: TurnJob) -> TurnDone
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let scope = project_scoped(config, job.directory)
+    if job.hint != .Nothing {
+        if job.hint == .Done && !assist_hints(assist_settings(config) ?? return .Failed) { return .Settled }
+        let wrote = false
+        let done = turn_change(scope, pages, job.id, job.directory) { row =>
+            let metadata = queue_value(row, "metadata")
+            let patch = match job.hint {
+                .Done => ocsession.suggest_patch(metadata, machine_time()),
+                .Review => Option.Some(std.json.Value.parse("{\"openchamber\":{\"reviewOffer\":{\"at\":${machine_time()}}}}") ?? .Null),
+                _ => ocsession.retire_patch(metadata),
+            }
+            wrote = patch.is_some()
+            .Ok(patch ?? return .Err(.Settled))
+        }
+        return if done is .Settled && wrote && job.hint != .Clear { .Hinted } else { done }
+    }
     if job.ended != 0 {
         return turn_change(scope, pages, job.id, job.directory) { row =>
             if ocsession.child(row) { return .Err(.Settled) }

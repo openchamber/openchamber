@@ -45,7 +45,7 @@ priv fn listing() -> str {
         r#"{"id":"linked","location":{"directory":"/root a"},"metadata":{"openchamber":{"kind":"operator-child","parentID":"a"}}}"#,
     ]
     for i in 4..200 {
-        rows.push("{\"id\":\"other$i\",\"location\":{\"directory\":\"/root a/sub\"}}")
+        rows.push("{\"id\":\"other$i\",\"location\":{\"directory\":\"/root a/sub\"},\"parentID\":\"a\"}")
     }
     let data = std.text.join(rows, ",")
     "{\"data\":[$data],\"cursor\":{\"next\":\"page +\"}}"
@@ -69,7 +69,7 @@ priv fn walk_fixture(store: Store) needs { Native } fails { Error } {
     let list = "/api/session?limit=200&order=desc&parentID=null"
     let second = "/api/session?limit=200&parentID=null&cursor=page+%2B"
     let info = r#"{"data":{"id":"a","title":"original","time":{"updated":8},"location":{"directory":"/root a"}}}"#
-    let feed = Feed.new("/root a", 1)
+    let feed = Feed.new(1)
     store.sync(Session { id: "old", directory: "/root a" }, Batch { records: [Message { id: "old", text: "preserve", created: 1 }] })?
     send(mut feed, store, 0, list, listing())?
     let failed = take_req(mut feed, store, 0, second)?
@@ -112,7 +112,7 @@ priv fn walk_fixture(store: Store) needs { Native } fails { Error } {
 }
 
 priv fn restart_fixture(store: Store) needs { Native } fails { Error } {
-    let feed = Feed.new("/root a", 2)
+    let feed = Feed.new(2)
     let list = "/api/session?limit=200&order=desc&parentID=null"
     let row = r#"{"id":"a","location":{"directory":"/root a"},"time":{"updated":10}}"#
     let batch = "{\"data\":[$row]}"
@@ -132,7 +132,7 @@ priv fn restart_fixture(store: Store) needs { Native } fails { Error } {
     feed.stop()
     feed.reply(stale, 200, batch, 10002)
     assert(pump(mut feed, store, 10002)?.is_none())
-    let fresh = Feed.new("/root a", 3)
+    let fresh = Feed.new(3)
     let clean = take_req(mut fresh, store, 10002, list)?
     fresh.reply(stale, 200, batch, 10003)
     assert(fresh.current(clean))
@@ -146,7 +146,7 @@ priv fn rebuild_fixture(path: str) needs { Native, std.sys.Fs } fails { Error, s
     let snapshot = "{\"data\":[$row]}"
     let users = "/api/session/a/message?limit=100&order=asc&type=user"
     let previous = Store.open(path)?
-    let old = Feed.new("/root a", 4)
+    let old = Feed.new(4)
     send(mut old, previous, 0, list, snapshot)?
     send(mut old, previous, 0, "/api/session/a", row)?
     let late = take_req(mut old, previous, 0, users)?
@@ -154,7 +154,7 @@ priv fn rebuild_fixture(path: str) needs { Native, std.sys.Fs } fails { Error, s
     std.sys.Fs.remove(std.path.join(path, "message-search.sqlite"))?
     let store = Store.open(path)?
     assert(store.counts()?.sessions == 0)
-    let feed = Feed.new("/root a", 5)
+    let feed = Feed.new(5)
     send(mut feed, store, 1, list, snapshot)?
     send(mut feed, store, 1, "/api/session/a", row)?
     let current = take_req(mut feed, store, 1, users)?
@@ -174,7 +174,7 @@ priv fn rebuild_fixture(path: str) needs { Native, std.sys.Fs } fails { Error, s
 }
 
 priv fn mixed_fixture(store: Store) needs { Native } fails { Error } {
-    let feed = Feed.new("/root a", 6)
+    let feed = Feed.new(6)
     let row = r#"{"id":"s","location":{"directory":"/root a"},"time":{"updated":5}}"#
     let batch = r#"{"data":[{"type":"user","id":"last","text":"common last","time":{"created":1}}]}"#
     let away = r#"{"type":"session.updated","properties":{"sessionID":"s","info":{"directory":"/other"}}}"#
@@ -212,7 +212,7 @@ priv fn terminal_fixture(store: Store) needs { Native } fails { Error } {
     let first_page = r#"{"data":[{"id":"first","location":{"directory":"/root a"},"time":{"updated":5}}],"cursor":{"next":"two"}}"#
     let next_page = r#"{"data":[{"id":"second","location":{"directory":"/root a"}}],"cursor":{"next":"three"},"next":"three"}"#
     store.sync(Session { id: "first", directory: "/root a" }, Batch { synced: .Some(5) })?
-    let feed = Feed.new("/root a", 7)
+    let feed = Feed.new(7)
     let now: u64 = 0
     for bad in [
         r#"{"data":[],"partial":true}"#,

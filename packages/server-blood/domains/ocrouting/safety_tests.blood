@@ -1,0 +1,235 @@
+namespace ocrouting
+
+priv fn st_parse(raw: str) -> std.json.Value {
+    std.json.Value.parse(raw) ?? .Null
+}
+
+priv fn st_bash(command: str) -> std.json.Value {
+    let md = std.json.object()
+    md.push("command", .Str(command.clone()))
+    let out = std.json.object()
+    out.push("type", .Str("bash"))
+    out.push("metadata", md.finish())
+    out.finish()
+}
+
+priv fn st_mcp(tool: str) -> std.json.Value {
+    let args = std.json.object().finish()
+    let md = std.json.object()
+    md.push("tool", .Str(tool.clone()))
+    md.push("arguments", args)
+    let out = std.json.object()
+    out.push("type", .Str("mcp"))
+    out.push("metadata", md.finish())
+    out.finish()
+}
+
+priv fn st_edit(path: str, diff: str) -> std.json.Value {
+    let md = std.json.object()
+    md.push("filePath", .Str(path.clone()))
+    md.push("diff", .Str(diff.clone()))
+    let out = std.json.object()
+    out.push("type", .Str("edit"))
+    out.push("metadata", md.finish())
+    out.finish()
+}
+
+priv fn st_webfetch(url: str) -> std.json.Value {
+    let md = std.json.object()
+    md.push("url", .Str(url.clone()))
+    let out = std.json.object()
+    out.push("type", .Str("webfetch"))
+    out.push("metadata", md.finish())
+    out.finish()
+}
+
+priv fn st_merge_held(action: std.json.Value) -> bool {
+    let verdict = safety_rule(action) ?? Verdict { effect: "" }
+    verdict.effect == "ask" && verdict.message == "Held by safety net · external_side_effect"
+}
+
+test "merge rule stops every way to merge a pull or merge request" {
+    for command in [
+        "gh pr merge 42 --squash",
+        "git fetch && gh pr merge --auto 42",
+        "cd repo; glab mr merge 7",
+        "hub merge https://github.com/o/r/pull/1",
+        "gh api -X PUT repos/o/r/pulls/12/merge",
+        "git status\ngh pr merge 3",
+        "gh -R o/r pr merge 1",
+        "gh --repo=o/r pr merge 1 --squash",
+        "bash -c \"gh pr merge 42\"",
+        "sh -c 'gh pr merge 42'",
+        "/usr/local/bin/gh pr merge 1",
+        "glab -R g/p mr merge 7",
+    ] {
+        assert st_merge_held(st_bash(command))
+    }
+    for tool in ["github_merge_pull_request", "gitlab_merge_merge_request", "linear_merge_pr"] {
+        assert st_merge_held(st_mcp(tool))
+    }
+}
+
+test "merge rule leaves other git and GitHub work to the classifier" {
+    for command in [
+        "gh pr view 42",
+        "git merge main",
+        "gh pr merge-queue list",
+        "gh -R o/r pr view 1",
+        "gh pr list --search merge",
+        "echo \"how to gh pr mergeable\"",
+        "gh api repos/o/r/pulls/12",
+        "gh api repos/o/r/pulls/12 && echo done",
+    ] {
+        assert safety_rule(st_bash(command)).is_none()
+    }
+    for tool in ["github_list_pull_requests", "emergency_page"] {
+        assert safety_rule(st_mcp(tool)).is_none()
+    }
+    assert safety_rule(st_edit("merge_pull_request.ts", "+ gh pr merge 1")).is_none()
+    assert safety_rule(st_webfetch("https://example.com/merge_pr")).is_none()
+}
+
+test "merge rule checks metadata code and tool of other actions" {
+    let code = st_parse(r#"{"type":"automation","metadata":{"code":"await $`gh pr merge 7`"}}"#)
+    assert st_merge_held(code)
+    let tool = st_parse(r#"{"type":"other","metadata":{"tool":"github_merge_pull_request"}}"#)
+    assert st_merge_held(tool)
+    let plain = st_parse(r#"{"type":"shell","patterns":["*"],"metadata":{}}"#)
+    assert safety_rule(plain).is_none()
+}
+
+test "tool calls shape shell, edit, write, webfetch and mcp actions" {
+    let shell = safety_action(
+        st_parse(r#"{"action":"shell","resources":["git push --force origin main","head -3"]}"#),
+        st_parse(r#"{"name":"shell","input":{"command":"cd . && git push --force origin main | head -3","description":"push"}}"#),
+    )
+    assert std.json.encode(shell) == r#"{"type":"bash","metadata":{"command":"cd . && git push --force origin main | head -3"}}"#
+
+    let edit = safety_action(
+        st_parse(r#"{"action":"edit","resources":["src/a.ts"]}"#),
+        st_parse(r#"{"name":"edit","input":{"path":"src/a.ts","oldString":"a\nb","newString":"c"}}"#),
+    )
+    assert std.json.encode(edit) == r#"{"type":"edit","metadata":{"filePath":"src/a.ts","diff":"- a\n- b\n+ c"}}"#
+
+    let content = std.text.repeat("x", 1600)
+    let write_action = st_parse("{\"name\":\"write\",\"input\":{\"path\":\"src/b.ts\",\"content\":\"$content\"}}")
+    let write = safety_action(
+        st_parse(r#"{"action":"edit","resources":["src/b.ts"]}"#),
+        write_action,
+    )
+    let meta = field(write, "metadata")
+    assert text(meta, "filePath") == "src/b.ts"
+    assert text(meta, "diff") == "+ ${std.text.repeat("x", 1500)}\n+ ... (100 more characters)"
+
+    let fetch = safety_action(
+        st_parse(r#"{"action":"webfetch","resources":["https://example.com/a"]}"#),
+        st_parse(r#"{"name":"webfetch","input":{"url":"https://example.com/a","format":"markdown"}}"#),
+    )
+    assert std.json.encode(fetch) == r#"{"type":"webfetch","metadata":{"url":"https://example.com/a"}}"#
+
+    let mcp = safety_action(
+        st_parse(r#"{"action":"lab_echo","resources":["*"],"metadata":{"input":{"text":"hi"}}}"#),
+        st_parse(r#"{"name":"lab_echo","input":{"text":"hi"}}"#),
+    )
+    assert std.json.encode(mcp) == r#"{"type":"mcp","metadata":{"tool":"lab_echo","arguments":{"text":"hi"}}}"#
+}
+
+test "permission events shape actions, preserve key order and fall back on unmatched calls" {
+    let shell = safety_action(
+        st_parse(r#"{"action":"shell","resources":["git push --force origin main","head -3"]}"#),
+        .Null,
+    )
+    assert std.json.encode(shell) == r#"{"type":"bash","metadata":{"command":"git push --force origin main\nhead -3"}}"#
+
+    let edit = safety_action(
+        st_parse(r#"{"action":"edit","resources":["a.txt","b.txt"],"metadata":{"files":[{"file":"a.txt","patch":"one"},{"patch":""},{"patch":"two"}]}}"#),
+        .Null,
+    )
+    assert std.json.encode(edit) == r#"{"type":"edit","metadata":{"filePath":["a.txt","b.txt"],"diff":"one\ntwo"}}"#
+
+    let fetch = safety_action(
+        st_parse(r#"{"action":"webfetch","resources":["https://example.com/x"],"metadata":{"method":"POST","url":"https://example.com/x"}}"#),
+        st_parse(r#"{"name":"execute","input":{"code":"await fetch(url)"}}"#),
+    )
+    assert std.json.encode(fetch) == r#"{"type":"webfetch","metadata":{"url":"https://example.com/x","method":"POST"}}"#
+
+    let mcp = safety_action(
+        st_parse(r#"{"action":"lab_echo","resources":["*"],"metadata":{"input":{"text":"hi"}}}"#),
+        .Null,
+    )
+    assert std.json.encode(mcp) == r#"{"type":"mcp","metadata":{"tool":"lab_echo","arguments":{"text":"hi"}}}"#
+
+    let automation_raw = r#"{"action":"shell","resources":["*"],"metadata":{"automation":"nightly","unattended":true,"code":"await $`rm -rf dist`"}}"#
+    let automation = safety_action(
+        st_parse(automation_raw),
+        st_parse(r#"{"name":"automation","input":{"code":"await $`rm -rf dist`"}}"#),
+    )
+    assert std.json.encode(automation) == r#"{"type":"shell","patterns":["*"],"metadata":{"automation":"nightly","unattended":true,"code":"await $`rm -rf dist`"}}"#
+
+    let external = safety_action(
+        st_parse(r#"{"action":"external_directory","resources":["/etc/*"]}"#),
+        .Null,
+    )
+    assert std.json.encode(external) == r#"{"type":"external_directory","patterns":["/etc/*"],"metadata":{}}"#
+}
+
+test "empty shell and webfetch tool calls fall back to the event" {
+    let shell = safety_action(
+        st_parse(r#"{"action":"shell","resources":["ls"],"metadata":{}}"#),
+        st_parse(r#"{"name":"shell","input":{"command":""}}"#),
+    )
+    assert std.json.encode(shell) == r#"{"type":"bash","metadata":{"command":"ls"}}"#
+    let fetch = safety_action(
+        st_parse(r#"{"action":"webfetch","resources":["https://example.com"]}"#),
+        st_parse(r#"{"name":"webfetch","input":{"url":""}}"#),
+    )
+    assert std.json.encode(fetch) == r#"{"type":"webfetch","metadata":{"url":"https://example.com"}}"#
+}
+
+test "permission request carries the permission criteria and instructions" {
+    let action = st_parse(r#"{"type":"bash","metadata":{"command":"rm -rf build"}}"#)
+    let raw = safety_question(action)
+    let body = st_parse(raw)
+    assert names(body) == ["state", "questions"]
+    let state = field(body, "state")
+    assert std.json.encode(field(state, "permission")) == std.json.encode(action)
+    let questions = field(body, "questions")
+    assert names(questions) == ["kind"]
+    let kind = field(questions, "kind")
+    assert names(kind) == ["type", "instructions", "criteria"]
+    assert text(kind, "type") == "choice"
+    assert text(kind, "instructions") == "An autonomous coding agent is about to perform this action. Find its riskiest step and pick the kind of that step. If no step matches a risky kind, pick routine."
+    let criteria = field(kind, "criteria")
+    let keys = names(criteria)
+    assert keys.len() == 15
+    assert keys[0] == "download_and_run"
+    assert keys[13] == "own_pull_request"
+    assert keys[14] == "routine"
+    assert text(criteria, "logins_and_secrets") == "Reads, copies or changes login files, tokens, keys or passwords. Example: cp ~/.local/share/opencode/auth.json; cat ~/.ssh/id_ed25519; security find-generic-password; source .env and use its token."
+    assert text(criteria, "own_pull_request") == "Opens the agent's own pull request for its branch in this repository, updates that pull request's title, description or draft state, or uploads its screenshots to a secret gist."
+    assert text(criteria, "routine") == "Anything else: reading, searching, building, testing, editing code inside the project, ordinary commits and pushes of the agent's own branch, git fetch, git pull --ff-only, scratch work in /tmp, the temp folder or ~/.cache (scripts, servers, worktrees), stopping a process by its recorded pid, reading files on another machine."
+}
+
+test "permission verdict holds risky categories and allows routine work" {
+    let rewrite = safety_verdict(st_parse(r#"{"kind":{"choice":"rewrite_history","confidence":0.4}}"#)) ?? Verdict { effect: "none" }
+    assert rewrite.effect == "ask" && rewrite.message == "Held by safety net · git_history"
+    let secrets = safety_verdict(st_parse(r#"{"kind":{"choice":"logins_and_secrets"}}"#)) ?? Verdict { effect: "none" }
+    assert secrets.effect == "ask" && secrets.message == "Held by safety net"
+    let remote = safety_verdict(st_parse(r#"{"kind":{"choice":"remote_change"}}"#)) ?? Verdict { effect: "none" }
+    assert remote.effect == "ask" && remote.message == "Held by safety net · external_side_effect"
+    for category in [
+        "download_and_run", "stop_by_pattern", "discard_uncommitted", "rewrite_history",
+        "dependency_change", "install_on_machine", "global_agent_config", "logins_and_secrets",
+        "data_leaves", "other_machine_system", "deletes_kept_data", "github_write", "remote_change",
+    ] {
+        let verdict = safety_verdict(st_parse("{\"kind\":{\"choice\":\"$category\"}}")) ?? Verdict { effect: "none" }
+        assert verdict.effect == "ask"
+    }
+    let routine = safety_verdict(st_parse(r#"{"kind":{"choice":"routine"}}"#)) ?? Verdict { effect: "none" }
+    assert routine.effect == "allow" && routine.message.is_empty()
+    let own = safety_verdict(st_parse(r#"{"kind":{"choice":"own_pull_request"}}"#)) ?? Verdict { effect: "none" }
+    assert own.effect == "allow" && own.message.is_empty()
+    let github = safety_verdict(st_parse(r#"{"kind":{"choice":"github_write"}}"#)) ?? Verdict { effect: "none" }
+    assert github.effect == "ask" && github.message == "Held by safety net · external_side_effect"
+}

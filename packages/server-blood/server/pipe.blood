@@ -14,6 +14,7 @@ priv struct BrowserPipe {
 
 priv struct Pages {
     priv render_port: u16 = 0,
+    priv modes: ModeWork = ModeWork {},
     // The Core whose agents have openchamber_secret now.
     priv secret_port: u16 = 0,
     // Where each open connection came from, see secret_channel.blood.
@@ -80,6 +81,10 @@ priv struct Pages {
     priv goal_busy: bool = false,
     // Unlike review events these also go to /api/openchamber/events.
     priv routing_events: Vec<str> = [],
+    priv safety_seen: Vec<SafetySeen> = [],
+    priv page_work: PageWork = PageWork {},
+    // For the global stream alone.
+    priv socket_events: Vec<str> = [],
     // The same for events of one folder: the folder and the event.
     priv folder_events: Vec<(str, str)> = [],
     // Status changes learned outside the event stream.
@@ -259,6 +264,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
                     headers.remove(key)
                 }
                 headers.set("cache-control", "no-store") ?? ()
+                headers.set("content-type", "application/json; charset=utf-8") ?? ()
                 p.heads.insert(id, .OpenedHead { conn, meta, status, headers, head_only, minor, has_body })
             } else {
                 // Its body goes out as it is. Left here, the buffer would answer a second time.

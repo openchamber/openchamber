@@ -24,6 +24,9 @@ priv struct AssistVerdict {
     priv suggestion: bool
     // Only a yes to `waits_reader`. False again once the sign was dealt with.
     priv waits: bool = false
+    // The work looks finished, and the turn left changes to look over.
+    priv done: bool = false
+    priv review: bool = false
 }
 
 priv struct AssistState {

@@ -144,7 +144,7 @@ priv fn loop_permitted(config:Access,row:std.json.Value) -> bool needs { std.sys
     owner.root = config.session_tree_root.path.clone()
     let reader = settings_reader(owner)
     defer { let _ = reader.into_inner() }
-    let stored = permission_stored(owner,reader) ?? return false
+    let stored = mode_stored(owner)
     let session = permission_row(row,config.root,stored) ?? return false
     let mode = session.own() ?? .Ask
     permission_policy(owner).limit(mode) == mode

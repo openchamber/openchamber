@@ -39,7 +39,7 @@ priv fn timer_permitted(config:Access,row:std.json.Value,folder:str = "") -> boo
     needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let reader = settings_reader(config)
     defer { let _ = reader.into_inner() }
-    let stored = permission_stored(config,reader) ?? return false
+    let stored = mode_stored(config)
     let session = permission_row(row,if folder.is_empty() { config.root.clone() } else { folder.clone() },stored) ?? return false
     let mode = session.own() ?? .Ask
     permission_policy(config).limit(mode) == mode

@@ -166,7 +166,9 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
             let pushes = fork { push_loop(config,queue,bells) }
             let assistance = fork { assist_loop(config, queue, bells) }
             let turns = fork { turn_loop(config, pages, queue, bells) }
+            let modes = fork { mode_loop(config, pages, queue, links, bells) }
             let goals = fork { goal_loop(config, pages, queue, bells) }
+            let shown = fork { page_loop(config, pages, queue, answers, bells) }
             let linear = linear_env()
             let cards = fork { cards_loop(config, queue, pages, linear, bells) }
             let context = fork { context_loop(config, queue, bells) }
@@ -369,6 +371,8 @@ priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Acces
                 std.tasks.Task.join_ok<()>(move pushes)
                 std.tasks.Task.join_ok<()>(move assistance)
                 std.tasks.Task.join_ok<()>(move turns)
+                std.tasks.Task.join_ok<()>(move modes)
+                std.tasks.Task.join_ok<()>(move shown)
                 std.tasks.Task.join_ok<()>(move goals)
                 std.tasks.Task.join_ok<()>(move cards)
                 std.tasks.Task.join_ok<()>(move context)
