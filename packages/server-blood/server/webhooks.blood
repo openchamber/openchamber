@@ -25,7 +25,6 @@ priv struct HookNote { outcome: str, via: str = "", event: str = "", delivery: s
 
 priv fn hooks_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
     let .Some(env) = config.policy else { return false }
-    let policy = env.policy()
     env.webhooks_blocked()
 }
 
@@ -151,7 +150,7 @@ priv enum HookRule { Closed(str, str), Open(std.json.Value, str, u64) }
 priv fn hook_approved(config: Access, hook: std.json.Value) -> HookRule needs { AutomationVM, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
     let approved = octasks.get(trigger_get(config, octasks.text(hook, "key"))? ?? .Null, "approved").as_str() ?? ""
     if approved.is_empty() { return .Closed("off", "The workflow is turned off in the Workflows panel") }
-    let script = runs_saved_read(octasks.text(hook, "directory"), octasks.text(hook, "name")) catch { ServiceStop { .. } => "" }
+    let script = runs_saved_read(octasks.text(hook, "directory"), octasks.text(hook, "name")) ?? ""
     if script.is_empty() || trigger_mark(script) != approved { return .Closed("outdated", "The workflow file changed after it was turned on") }
     let .Some((index, rule)) = hook_trigger(runs_parse(script)?) else { return .Closed("outdated", "The workflow file no longer has a webhook trigger") }
     .Open(rule, approved, index)

@@ -1,0 +1,123 @@
+namespace server
+
+// Workflows that a pull request starts. Each watch is a journal of its own in
+// one file, so that what changed while the server was down still counts.
+
+priv const PULLS_FILE: str = "workflow-pull-watches.json"
+priv const PULLS_EVERY: u64 = 30000
+
+priv struct TriggerPull { key: str, owner: str, folder: str, url: str, wanted: bool }
+
+priv fn pulls_read(config: Access) -> Option<Map<str, str>> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    let file = "${config.profile.path}/$PULLS_FILE"
+    if !(std.sys.Fs.exists(file) ?? return .None) { return .Some(out) }
+    let raw = std.sys.Fs.read_text(file) ?? return .None
+    if octasks.get(std.json.Value.parse(raw) ?? .Null, "watches") is .Object { keys, values } { for i in 0..keys.len() { out.insert(keys[i].clone(), values[i].as_str() ?? "") } }
+    .Some(out)
+}
+
+priv fn pulls_write(config: Access, watches: Map<str, str>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let rows: Vec<(str, std.json.Value)> = []
+    for (owner, journal) in watches.entries() { rows.push((owner.clone(), .Str(journal.clone()))) }
+    occonfig.write_atomic("${config.profile.path}/$PULLS_FILE", octasks.fields([("version", .from_u64(1)), ("watches", octasks.fields(rows))]).encode(), true)
+}
+
+priv fn pull_scope(at: TriggerPull) -> ocdispatch.Scope needs { std.sys.Clock } { ocdispatch.Scope { caller: .Plugin, allowed: true, session: at.owner.clone(), directory: at.folder.clone(), project: "workflows", now: machine_time() } }
+
+priv fn pull_start(config: Access, at: TriggerPull) -> str needs { PullForge, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let token = std.enc.hex_str(std.sys.Random.bytes(16) catch { _ => fail run_fault(500, "no random numbers") })
+    let input = octasks.fields([("source", .Str("pr")), ("args", octasks.fields([("url", .Str(at.url.clone()))]))])
+    let context = ocwait.Context { token, provider: true }
+    let scope = pull_scope(at)
+    let preview = ocwait.Journal.new(scope.project)
+    let plan = preview.apply(scope, .Start, input, context)
+    if plan.status != 200 { fail run_fault(plan.status, field_text(std.json.Value.parse(plan.json) ?? .Null, "message")) }
+    let item = preview.pending().get(0) ?? fail run_fault(500, "The pull request could not be followed")
+    let .Some((grant, read)) = PullForge.observe(config, item.id, scope.now) else {
+        let target = octracked.wait_batch(item.id) ?? fail run_fault(400, "The pull request could not be read")
+        fail run_fault(400, "OpenChamber has no ${if target.provider == "gitlab" { "GitLab" } else { "GitHub" }} account connected for ${target.instance}, so it cannot follow this pull request")
+    }
+    if read.status == 404 || read.status == 401 || read.status == 403 { fail run_fault(404, "The pull request could not be read: it does not exist, or the connected account cannot see it") }
+    if read.status == 200 { context.baseline = read.data.clone() }
+    context.baseline_at = .Some(read.requested)
+    context.pull_owner = local_pull_owner(grant)
+    let journal = ocwait.Journal.new(scope.project)
+    scope.now = machine_time()
+    let done = journal.apply(scope, .Start, input, context)
+    if done.status != 200 { fail run_fault(done.status, field_text(std.json.Value.parse(done.json) ?? .Null, "message")) }
+    journal.encode()
+}
+
+/// One look at the pull requests that triggers follow. `due` holds when each is read again.
+priv fn trigger_pulls(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut due: Map<str, u64>, resumed: u64)
+    needs { PullForge, AutomationVM, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, occapabilities.Idna } {
+    if !triggers_can(queue) { return }
+    let (settled, wanted): (bool, Vec<TriggerPull>) = queue.with_mutex { mut q =>
+        let out: Vec<TriggerPull> = []
+        for armed in q.triggers.armed { for event in armed.events { if event.source == "pr" {
+            out.push(TriggerPull { key: armed.key.clone(), owner: event.owner.clone(), folder: event.folder.clone(), url: octasks.text(event.args, "url"), wanted: event.listen })
+        } } }
+        (!q.triggers.starting && q.triggers.retries.is_empty() && q.triggers.turns.is_empty(), out)
+    }
+    let .Some(watches) = pulls_read(config) else { return }
+    if wanted.is_empty() && watches.is_empty() { return }
+    let changed = false
+    if settled {
+        for owner in [key.clone() for key in watches.keys_view()] {
+            if !wanted.any({ at => at.owner == owner }) { let _ = watches.remove(owner); let _ = due.remove(owner); changed = true }
+        }
+    }
+    if changed && !pulls_write(config, watches) { return }
+    for at in wanted {
+        let now = machine_time()
+        let known = watches.lookup(at.owner)
+        if known is .None {
+            if !at.wanted { continue }
+            let started = try pull_start(config, at)
+            let why = if started is .Err(stop) { stop.message.clone() } else { "" }
+            if started is .Ok(journal) { watches.insert(at.owner.clone(), journal.clone()); if !pulls_write(config, watches) { let _ = watches.remove(at.owner); why = "The watch could not be saved" } }
+            due.insert(at.owner.clone(), now + PULLS_EVERY)
+            trigger_heard(queue, at.key, at.owner, why)
+            continue
+        }
+        if (due.lookup(at.owner) ?? 0) > now { continue }
+        due.insert(at.owner.clone(), now + PULLS_EVERY)
+        let scope = pull_scope(at)
+        scope.caller = .Human
+        let journal = ocwait.Journal.decode(scope.project, known ?? "") ?? { let _ = watches.remove(at.owner); let _ = pulls_write(config, watches); continue }
+        let found: Option<ocwait.Pending> = try journal.pending().get(0)
+        let .Some(item) = found else { let _ = watches.remove(at.owner); let _ = pulls_write(config, watches); continue }
+        if !item.waking {
+            let read = ocwait.Observation { requested: now, status: 503, data: .Null, resumed }
+            if PullForge.observe(config, item.id, now) is .Some((_, seen)) { read = seen.clone(); read.resumed = resumed }
+            scope.now = machine_time()
+            if !journal.observe(scope, item.token, read) { continue }
+            watches.insert(at.owner.clone(), journal.encode())
+            if !pulls_write(config, watches) { continue }
+            item = journal.pending().get(0) ?? continue
+            if !item.waking { continue }
+        }
+        // The name of the message stays, so a wake told twice starts one run.
+        let post = journal.tick(scope, item.token, "msg_${item.token}z", true) ?? continue
+        let said = std.json.Value.parse(post.json) ?? continue
+        match trigger_wake(config, queue, at.owner, field_text(said, "description"), octasks.get(said, "metadata"), item.token) {
+            .Yes => { let _ = watches.remove(at.owner); let _ = due.remove(at.owner); let _ = pulls_write(config, watches) },
+            .Later(_) => due.insert(at.owner.clone(), now + 2000),
+        }
+    }
+}
+
+// What the panel shows, and when a watch that could not start is tried again.
+priv fn trigger_heard(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str, owner: str, why: str) needs { std.sys.Clock } {
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        let i = q.triggers.place(key) ?? return
+        for n in 0..q.triggers.armed[i].events.len() {
+            if q.triggers.armed[i].events[n].owner != owner { continue }
+            q.triggers.armed[i].events[n].listen = false
+            q.triggers.armed[i].events[n].error = why.clone()
+            if !why.is_empty() { q.triggers.armed[i].events[n].at = clock + TRIGGERS_RETRY }
+        }
+    }
+}

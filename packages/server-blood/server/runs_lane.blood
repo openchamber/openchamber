@@ -187,7 +187,7 @@ priv fn runs_over(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwn
     }
     let .Some(ending) = end else { return }
     let scope = service_scope(config, folder)
-    for a in left { if !a.session.is_empty() { let _ = waits_ask(scope, "POST", "/api/session/${service_part(a.session)}/interrupt", .Some("{}")) } }
+    for a in left { if !a.session.is_empty() { let _ = waits_ask(scope, "POST", "/api/session/${service_part(a.session)}/interrupt", .Some("")) } }
     for a in left {
         let now = machine_time()
         let cost: (str, Option<std.json.Value>) = ("", .None)

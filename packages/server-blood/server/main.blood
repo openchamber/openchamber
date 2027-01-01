@@ -292,11 +292,13 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             // Keep slow forge reads off both the timer and prompt paths.
             let pulls = fork { provide { std.sys.Env.Fixed(agent_env.clone()) } {
                 let retry:Map<str,u64> = Map.new()
+                let followed: Map<str, u64> = Map.new()
                 loop {
                     let _ = pull_ready.recv() ?? break
                     if queue.with_mutex({ mut q => q.stopped }) { break }
                     provide { TimerGate(config,pages) } {
                         local_pull_pass(config,pages,queue,mut retry,boot)
+                        provide { LivePullForge } { trigger_pulls(config, queue, mut followed, boot) }
                     }
                 }
             } }

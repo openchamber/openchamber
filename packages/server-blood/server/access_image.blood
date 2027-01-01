@@ -814,7 +814,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if flow_route(req.route_id) || hook_route(req.route_id) {
         if !task_runs_here(config) { return .Reply(problem(404, "Not found")) }
         // Other services sign what they send, the handler checks it.
-        return if req.route_id == 331 || valid { .Proceed } else { .Reply(problem(401, "Authentication required")) }
+        return if valid || sc_inbound_webhook("POST", std.text.from_utf8_slice(req.path()) ?? "") { .Proceed } else { .Reply(problem(401, "Authentication required")) }
     }
     if extension_route(req.route_id) { return .Reply(problem(404, "Not found")) }
     if git_net_route(req.route_id) && req.route_id != 391 {

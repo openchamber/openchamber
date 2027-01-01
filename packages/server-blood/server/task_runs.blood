@@ -227,10 +227,7 @@ priv fn task_rest(config: Access, scope: Access, session: str, started: u64, fir
         if before.get_view(session).is_some() { return .Working }
     }
     let .Some(req) = signed_request(scope, "/api/experimental/session/${service_part(session)}/wait", .Some(""), false, false) else { return .Lost }
-    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { connect_ms: 2000, headers_ms: 5000, idle_ms: 5000, total_ms: 5000 })) catch {
-        // It began to work again.
-        _ => return .Working,
-    }
+    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { connect_ms: 2000, headers_ms: 5000, idle_ms: 5000, total_ms: 5000 })) ?? return .Working // It began to work again.
     if reply.status < 200 || reply.status >= 300 { return .Lost }
     let active = queue_read(scope, "/api/session/active") ?? return .Lost
     let .Object { keys, .. } = active else { return .Lost }

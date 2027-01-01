@@ -21,6 +21,9 @@ priv struct TriggerEvent {
     source: str
     args: std.json.Value
     error: str = ""
+    folder: str = ""
+    // A pull request whose watch should begin.
+    listen: bool = false
     // When its wait is started again, on the clock that never jumps.
     at: u64 = 0
 }
@@ -256,7 +259,7 @@ priv fn trigger_arm(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
     for rule in runs_rules(parsed) {
         if octasks.get(rule, "cron").is_str() { if trigger_next(config, rule, now) is .Some(due) { armed.crons.push(TriggerCron { index, rule: rule.clone(), due }) } }
         if octasks.get(rule, "event").is_str() {
-            armed.events.push(TriggerEvent { owner: trigger_owner(key, index, mark), index, source: octasks.text(rule, "event"), args: octasks.get(rule, "args"), at: std.num.max(clock, 1) })
+            armed.events.push(TriggerEvent { owner: trigger_owner(key, index, mark), index, source: octasks.text(rule, "event"), args: octasks.get(rule, "args"), folder: octasks.text(entry, "directory"), at: std.num.max(clock, 1) })
         }
         index += 1
     }
@@ -273,6 +276,10 @@ priv fn trigger_listen(config: Access, queue: std.sync.Shared<std.sync.Mutex<Que
     }
     let .Some(event) = found else { return }
     if !triggers_can(queue) { return }
+    if event.source == "pr" {
+        queue.with_mutex { mut q => if q.triggers.place(key) is .Some(i) { for e in mut q.triggers.armed[i].events { if e.owner == owner { e.listen = true } } } }
+        return
+    }
     let entry = (trigger_get(config, key) catch { ServiceStop { .. } => .None }) ?? return
     let started = try {
         waits_load(config, queue)?
@@ -281,15 +288,7 @@ priv fn trigger_listen(config: Access, queue: std.sync.Shared<std.sync.Mutex<Que
         }
     }
     let why = if started is .Err(stop) { stop.message.clone() } else { "" }
-    let clock = task_clock()
-    queue.with_mutex { mut q =>
-        let i = q.triggers.place(key) ?? return
-        for e in mut q.triggers.armed[i].events {
-            if e.owner != owner { continue }
-            e.error = why.clone()
-            if !why.is_empty() { e.at = clock + TRIGGERS_RETRY }
-        }
-    }
+    trigger_heard(queue, key, owner, why)
 }
 
 // Starting.

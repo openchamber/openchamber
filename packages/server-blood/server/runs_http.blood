@@ -123,7 +123,7 @@ priv fn runs_script(input: std.json.Value, folder: str) -> (str, str) needs { st
     let name = octasks.trim(octasks.get(input, "name").as_str() ?? "")
     let script = octasks.trim(octasks.get(input, "script").as_str() ?? "")
     if !script.is_empty() && !name.is_empty() { fail run_fault(400, "Provide script or name, not both") }
-    if !script.is_empty() { return (octasks.get(input, "script").as_str() ?? "", "") }
+    if !script.is_empty() { return (script, "") }
     if name.is_empty() { fail run_fault(400, "script is required, or name of a saved workflow") }
     if folder.is_empty() { fail run_fault(400, "A saved workflow needs the session directory") }
     (runs_saved_read(folder, name)?, name)
@@ -401,12 +401,12 @@ priv fn runs_rerun(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 priv fn runs_save_script(config: Access, input: std.json.Value, folder: str) -> std.json.Value needs { occapabilities.Idna, AutomationVM, std.sys.Fs, std.os.Libc } fails { ServiceStop } {
     runs_need(config)?
     if folder.is_empty() { fail run_fault(400, "workflow.save needs the session directory") }
-    let script = octasks.get(input, "script").as_str() ?? ""
-    if octasks.trim(script).is_empty() { fail run_fault(400, "script is required") }
+    let script = octasks.trim(octasks.get(input, "script").as_str() ?? "")
+    if script.is_empty() { fail run_fault(400, "script is required") }
     let name = octasks.text(runs_parse(script)?, "name")
     let target = runs_saved_path(folder, name)
     if (std.sys.Fs.exists(target) ?? false) && octasks.get(input, "overwrite") != .Bool(true) { fail run_fault(409, ".openchamber/workflows/$name.js exists; pass overwrite: true to replace it") }
-    let text = if script.ends_with("\n") { script.clone() } else { "$script\n" }
+    let text = "$script\n"
     std.sys.Fs.make_dir_all("$folder/.openchamber/workflows") catch { _ => fail run_fault(500, "Could not save the workflow") }
     if !occonfig.write_atomic(target, text, false) { fail run_fault(500, "Could not save the workflow") }
     octasks.fields([("name", .Str(name.clone())), ("path", .Str(target)), ("run", .Str("workflow.run with name $name"))])
