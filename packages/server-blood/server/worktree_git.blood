@@ -204,23 +204,24 @@ priv fn tree_forget(config: Access, journal: str, path: str) needs { std.sys.Fs,
     std.sys.Fs.write_atomic(file, next.finish().encode()) ?? fail lost
 }
 
-// OpenCode lets go of the folder. A server that does not answer never blocks the removal.
-priv fn tree_let_go(config: Access, path: str) needs { http.Client, std.sys.Clock } {
-    if config.upstream == 0 { return }
+// OpenCode lets go of the folder. True when it did; one that does not answer
+// never blocks a removal.
+priv fn tree_let_go(config: Access, path: str) -> bool needs { http.Client, std.sys.Clock } {
+    if config.upstream == 0 { return false }
     let deadline = std.sys.Clock.now() + 5000000000
     let paths: Vec<str> = [path.clone()]
-    if tree_inventory(config, "debug/location", deadline) is .Some(rows) {
-        if !rows.is_array() { return }
-        for i in 0..rows.len() {
-            let item = field_text(rows.at(i) ?? .Null, "directory")
-            if item.starts_with("$path/") && !paths.contains(item) { paths.push(item) }
-        }
+    let rows = tree_inventory(config, "debug/location", deadline) ?? .Null
+    let done = rows.is_array()
+    for i in 0..rows.len() {
+        let item = field_text(rows.at(i) ?? .Null, "directory")
+        if item.starts_with("$path/") && !paths.contains(item) { paths.push(item) }
     }
     for item in paths {
         let query = "debug/location?location%5Bdirectory%5D="
         std.enc.push_percent(mut query, item, .Component)
-        let _ = tree_inventory(config, query, deadline, true)
+        if tree_inventory(config, query, deadline, true).is_none() { done = false }
     }
+    done
 }
 
 priv fn tree_teardown(config: Access, place: TreePlace, path: str, command: str, guarded: bool = true)
@@ -368,7 +369,7 @@ priv fn tree_removed_by_git(config: Access, place: TreePlace, path: str, real: s
             continue
         }
         if tree_find(place.primary, real)?.is_none() {
-            tree_let_go(config, path)
+            let _ = tree_let_go(config, path)
             return false
         }
         fail tree_fault(ran.message)
@@ -460,7 +461,7 @@ priv fn tree_take_out(config: Access, directory: str, order: TreeRemoval, pages:
     let owned = repo_bind(real)
     let pin = ContributorPin {}
     if owned is .Some(co) { pin = contributor_checkout(config, co) ?? ContributorPin {} }
-    tree_let_go(config, row.path)
+    let _ = tree_let_go(config, row.path)
     let pointer = tree_plain_pointer(place.primary, row.path)?
     let held = tree_unlocked(mark)
     let done: Result<(), TreeFault> = try {
@@ -847,7 +848,7 @@ priv fn tree_phase(directory: str) -> str needs { std.sys.Process, std.sys.Clock
 
 // The setup state of a folder: what was saved for it, or ready.
 priv fn tree_saved_status(config: Access, directory: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    needs { FetchNative, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, http.Client } {
     let real = tree_real(directory)
     let key = std.enc.base64_str(std.crypto.sha256(real), .UrlNoPad)
     let busy = pages.with_mutex { mut p => p.tree_busy.contains(real) }
@@ -860,6 +861,7 @@ priv fn tree_saved_status(config: Access, directory: str, pages: std.sync.Shared
         let _ = tree_store_merge("${config.profile.path}/git-worktree-bootstrap.json", key, std.json.Value.parse(lost) ?? .Null)
         return json(200, lost)
     }
+    if !busy { if tree_repaired(config, pages, real, saved) is .Some(ready) { return json(200, ready.encode()) } }
     if saved.is_object() && !(status == "failed" && !busy && !tree_there(directory)) { return json(200, saved.encode()) }
     json(200, "{\"status\":\"ready\",\"phase\":\"setup-ready\",\"updatedAt\":${tree_network_now()},\"error\":null}")
 }

@@ -91,6 +91,12 @@ priv fn tree_mark(job: TreeJob, status: str, phase: str, code: str = "", hydrati
     }
 }
 
+priv fn tree_failed(job: TreeJob, code: str, hydration: str = "") needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if !tree_mark(job, "failed", "directory-created", code, hydration) { return }
+    let at = ((tree_record(job.config, tree_real(job.path)) ?? .Null).get("updatedAt") ?? .Null).as_u64() ?? return
+    tree_note_failure(job.path, at, !job.command.trim().is_empty())
+}
+
 // Runs a command of the person in the new checkout until it ends or the server stops.
 priv fn tree_script(path: str, command: str, halted: () -> bool) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Env } {
     let cmd = std.sys.command("/bin/bash")
@@ -145,10 +151,16 @@ priv fn tree_setup_run(pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: TreeJ
     let fault = ""
     // The request that made the checkout still writes its branch settings.
     let free = tree_locked(job.config, job.scope) { true }
+    // Names the repository before anything can fail, as the old server does.
+    let _ = try net_repository(job.config, job.path)
+    if free && !job.filled && !tree_fetch_files(pages, job.config, job.path) {
+        tree_failed(job, "TRANSPORT_FAILED")
+        return
+    }
     if free && !job.filled { fault = tree_populate(job.path) }
     if !free || !fault.is_empty() {
         let long = std.text.ascii_lower_str(fault).replace("file name", "filename").contains("filename too long")
-        let _ = tree_mark(job, "failed", "directory-created", if long { "PATH_LENGTH_LIMIT" } else { "UNKNOWN" })
+        tree_failed(job, if long { "PATH_LENGTH_LIMIT" } else { "UNKNOWN" })
         return
     }
     let parts = net_fill_tree(pages, job.config, job.path, job.remote, job.url)
@@ -159,7 +171,7 @@ priv fn tree_setup_run(pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: TreeJ
             shown = "LFS_SOURCE_LOCAL"
             for item in parts { if item.kind == "submodule" && !item.code.is_empty() { shown = "SUBMODULE_SOURCE_LOCAL" } }
         }
-        let _ = tree_mark(job, "failed", "directory-created", shown, tree_hydration_json(parts, false))
+        tree_failed(job, shown, tree_hydration_json(parts, false))
         return
     }
     if !job.track_remote.is_empty() && !job.track_branch.is_empty() &&

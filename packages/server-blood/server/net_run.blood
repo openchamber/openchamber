@@ -316,6 +316,10 @@ priv fn net_transport_json(mode: str) -> std.json.Value {
     service_replace(net_pair("mode", mode), "verification", .Some(seen))
 }
 
+priv fn net_acted(way: std.json.Value, actor: std.json.Value) -> std.json.Value {
+    if actor.is_null() { way.clone() } else { service_replace(way, "actor", .Some(actor.clone())) }
+}
+
 priv fn net_snapshot(op: NetOp) -> std.json.Value {
     let out = std.json.object()
     out.push("operationId", .Str(op.id.clone()))
@@ -323,7 +327,7 @@ priv fn net_snapshot(op: NetOp) -> std.json.Value {
     runtime.push("id", .Str(op.runtime.clone()))
     runtime.push("platform", .Str("web"))
     out.push("runtimeIdentity", runtime.finish())
-    let system = net_transport_json(op.mode)
+    let system = net_acted(net_transport_json(op.mode), op.actor)
     let target = std.json.object()
     target.push("operation", .Str(op.action.clone()))
     target.push("repositoryId", .Str(op.repository.clone()))
@@ -331,8 +335,8 @@ priv fn net_snapshot(op: NetOp) -> std.json.Value {
     target.push("configRevision", .Str(op.revision.clone()))
     if op.publish is .Some(push) {
         let both = std.json.object()
-        both.push("fetch", system.clone())
-        both.push("push", system)
+        both.push("fetch", net_acted(net_transport_json(op.part.mode), op.actor))
+        both.push("push", net_acted(net_transport_json(push.mode), op.pusher))
         out.push("transport", both.finish())
         target.push("fetch", net_remote_json(op.part, true))
         target.push("pull", net_pair("destinationRef", op.pull))
@@ -390,9 +394,13 @@ priv fn net_reply_of(status: u16, op: NetOp) -> http.Response { plain_json(statu
 // Without this record a later start could not tell what was left behind, so an
 // operation stops once it cannot be saved.
 priv fn net_saved(op: NetOp) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Process } {
-    let links: Option<std.json.Value> = if op.action == "checkout-hydration" { .Some(net_aux_json(op)) } else { .None }
+    let links: Option<std.json.Value> = if op.action == "checkout-hydration" { .Some(net_aux_json(op)) } else if op.publish is .Some(push) {
+        let both = net_pair("kind", "sync")
+        both = service_replace(both, "fetch", .Some(git_net_transport_part(net_transport_json(op.part.mode), op.part.credential)))
+        .Some(service_replace(both, "push", .Some(git_net_transport_part(net_transport_json(push.mode), push.credential))))
+    } else { .None }
     git_net_record_value(op.config, net_snapshot(op), op.credential, .Some((op.published, op.integrating)),
-        if op.action == "checkout-hydration" { .Some(net_sides_json(op.scan)) } else { .None }, links, if op.bare { op.repository.clone() } else { "" })
+        if op.action == "checkout-hydration" { .Some(net_sides_json(op.scan)) } else { .None }, links, if op.bare { op.repository.clone() } else { "" }, if op.action == "checkout-hydration" { "" } else if op.action == "clone" { net_account(op.credential) } else { net_person_of(op) })
 }
 
 priv fn net_update(turn: NetTurn, change: (mut NetOp) -> ()) -> bool
@@ -427,7 +435,7 @@ priv fn net_recheck(turn: NetTurn, op: NetOp, part: NetPart, sha: str)
     needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } fails { NetStop } {
     net_phase(turn)?
     let (repo, auth) = net_current(op, part) catch { NetFault { code, .. } => fail net_stop(net_authority(code), NET_STALE) }
-    if auth.endpoint != part.endpoint || auth.finger != part.finger || auth.mode != "system" || repo.transport != part.transport || !auth.credential.is_empty() {
+    if auth.endpoint != part.endpoint || auth.finger != part.finger || auth.mode != part.mode || repo.transport != part.transport || auth.credential != part.credential {
         fail net_stop("REMOTE_CHANGED", "Git remote or transport binding changed")
     }
     if (!op.review.is_empty() || part.source.starts_with("refs/changes/")) && !auth.review {
@@ -459,13 +467,13 @@ priv fn net_recheck_head(turn: NetTurn, branch: str, head: str) needs { std.sys.
 }
 
 // A failed write of the tracking ref does not undo the transfer.
-priv fn net_track(turn: NetTurn, remote: str, ref: str, sha: str) -> str
+priv fn net_track(turn: NetTurn, way: NetWay, remote: str, ref: str, sha: str) -> str
     needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { NetStop } {
     if !ref.starts_with("refs/heads/") { return "" }
     let tracking = "refs/remotes/$remote/${ref[11..]}"
     let args: Vec<str> = if sha.is_empty() { ["update-ref", "-d", tracking.clone()] } else { ["update-ref", tracking.clone(), sha.clone()] }
     let failed = false
-    let _ = net_command(turn, args, net_env()) catch { err => {
+    let _ = net_command(turn, net_with(way, args), way.env) catch { err => {
         if err.cancelled || err.timed || err.code == "TIMEOUT" { fail err }
         failed = true
         NetRan { code: 1, out: "", err: "" }
@@ -496,43 +504,47 @@ priv fn net_merging(root: str) -> bool needs { std.sys.Process, std.sys.Clock, s
     false
 }
 
-priv struct NetFlow { pushed: bool = false, merging: bool = false, temporary: str = "", at: str = "fetch" }
+priv struct NetFlow { pushed: bool = false, merging: bool = false, temporary: str = "", at: str = "fetch", way: NetWay = NetWay {}, uploaded: bool = false }
 
 priv fn net_single(turn: NetTurn, op: NetOp, mut flow: NetFlow)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } fails { NetStop } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client } fails { NetStop } {
     let part = op.part
     let pull = op.action == "pull"
     net_recheck(turn, op, part, op.sha)?
     if pull { net_recheck_head(turn, part.dest, op.head)? }
     net_step(turn, "validated")?
     net_phase(turn)?
+    flow.uploaded = net_upload(turn, op, part, op.sha)?
+    let way = net_login(turn, op, part)?
+    flow.way = way.clone()
     if op.action == "delete-remote-branch" {
-        let listed = net_command(turn, ["ls-remote", "--symref", "--", part.endpoint.clone(), "HEAD"], net_env())?
+        let listed = net_command(turn, net_with(way, ["ls-remote", "--symref", "--", part.endpoint.clone(), "HEAD"]), way.env)?
         for line in listed.out.split("\n") {
             if line == "ref: ${part.dest}\tHEAD" { fail net_stop("INVALID_REQUEST", "The remote's default branch can't be deleted") }
         }
     }
+    if part.mode == "managed" { net_step(turn, "authenticated")? }
     net_recheck(turn, op, part, op.sha)?
     if pull { net_recheck_head(turn, part.dest, op.head)? }
     net_phase(turn)?
     if part.push {
         net_publishing(turn)?
         let spec = if op.action == "delete-remote-branch" { ":${part.dest}" } else if !op.review.is_empty() { "${op.sha}:${op.review}" } else { "${op.sha}:${part.dest}" }
-        let _ = net_command(turn, net_push_args(part, spec), net_env())?
+        let _ = net_command(turn, net_with(way, net_push_args(part, spec)), way.env)?
         flow.pushed = true
         net_step(turn, "transferred")?
-        let _ = net_track(turn, part.remote, part.dest, op.sha)?
+        let _ = net_track(turn, way, part.remote, part.dest, op.sha)?
         if op.upstream {
             let branch = part.source[11..].clone()
-            let _ = net_command(turn, ["config", "branch.$branch.remote", part.remote.clone()], net_env())?
-            let _ = net_command(turn, ["config", "branch.$branch.merge", part.dest.clone()], net_env())?
+            let _ = net_command(turn, net_with(way, ["config", "branch.$branch.remote", part.remote.clone()]), way.env)?
+            let _ = net_command(turn, net_with(way, ["config", "branch.$branch.merge", part.dest.clone()]), way.env)?
             net_step(turn, "updated-local-repository")?
         }
         return
     }
     if op.scope == "remote" {
-        let _ = net_command(turn, ["fetch", "--atomic", "--no-tags", "--no-prune", "--no-prune-tags", "--no-recurse-submodules", "--refmap=", "--",
-            part.endpoint.clone(), op.mapping.clone()], net_env())?
+        let _ = net_command(turn, net_with(way, ["fetch", "--atomic", "--no-tags", "--no-prune", "--no-prune-tags", "--no-recurse-submodules", "--refmap=", "--",
+            part.endpoint.clone(), op.mapping.clone()]), way.env)?
         net_step(turn, "transferred")?
         return
     }
@@ -541,27 +553,46 @@ priv fn net_single(turn: NetTurn, op: NetOp, mut flow: NetFlow)
         landing = "refs/openchamber/network/${op.id}"
         flow.temporary = landing.clone()
     }
-    let _ = net_command(turn, ["fetch", "--no-tags", "--no-recurse-submodules", "--", part.endpoint.clone(), net_fetch_spec(part.source, landing)], net_env())?
+    let _ = net_command(turn, net_with(way, ["fetch", "--no-tags", "--no-recurse-submodules", "--", part.endpoint.clone(), net_fetch_spec(part.source, landing)]), way.env)?
     net_step(turn, "transferred")?
     if !pull { return }
+    if part.mode != "system" {
+        let (args, env) = net_sync_git(turn)?
+        way = NetWay { args, env }
+        flow.way = way.clone()
+    }
     net_recheck(turn, op, part, "")?
     net_recheck_head(turn, part.dest, op.head)?
     let fetched = net_tip(turn, landing)?
-    let tracking = net_track(turn, part.remote, part.source, fetched)?
+    let tracking = net_track(turn, way, part.remote, part.source, fetched)?
     flow.merging = true
     net_integrating(turn)?
-    let _ = net_command(turn, net_rebase(fetched, tracking), net_env())?
+    let _ = net_command(turn, net_with(way, net_rebase(fetched, tracking)), way.env)?
     flow.merging = false
     net_step(turn, "updated-local-repository")?
 }
 
+// Files of a pulled commit that a saved credential has to fetch.
+priv fn net_fill_pulled(turn: NetTurn, op: NetOp) -> NetDone
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
+    let fill = net_fill_of(op)
+    fill.modules = false
+    let parts = net_checkout_fill(turn, fill, turn.root, op.part.endpoint)
+    net_fill_keep(turn, parts)
+    net_filled(parts, false)
+}
+
 priv fn net_run_single(turn: NetTurn, op: NetOp) -> NetDone
-    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client } {
     let flow = NetFlow {}
     let done = NetDone { state: "succeeded" }
     net_single(turn, op, mut flow) catch { err => { done = net_single_failed(turn, op, flow, err) } }
+    if done.state == "succeeded" && op.action == "pull" && op.part.mode != "system" {
+        done = net_fill_pulled(turn, op)
+        if done.state != "succeeded" && done.state != "cancelled" { done.state = "partial" }
+    }
     if !flow.temporary.is_empty() {
-        let _ = net_command(turn, ["update-ref", "-d", flow.temporary.clone()], net_env(), true) catch { _ => {
+        let _ = net_command(turn, net_with(flow.way, ["update-ref", "-d", flow.temporary.clone()]), if flow.way.env.is_empty() { net_env() } else { flow.way.env.clone() }, true) catch { _ => {
             if done.state == "succeeded" { done = NetDone { state: "failed", code: "UNKNOWN", text: "Git network operation cleanup failed" } }
             NetRan { code: 1, out: "", err: "" }
         } }
@@ -606,8 +637,10 @@ priv fn net_single_failed(turn: NetTurn, op: NetOp, flow: NetFlow, stop: NetStop
         return NetDone { state: "cancelled", code: "CANCELLED", text: "Git network operation was cancelled" }
     }
     let code = net_known(stop.code)
-    NetDone { state: if code.starts_with("STALE_") || code == "REMOTE_CHANGED" { "conflicted" } else { "failed" }, code, text: net_reason(stop, turn.root) }
+    NetDone { state: if code.starts_with("STALE_") || code == "REMOTE_CHANGED" { "conflicted" } else { "failed" }, code, text: "${net_uploaded_note(flow)}${net_reason(stop, turn.root)}" }
 }
+
+priv fn net_uploaded_note(flow: NetFlow) -> str { if flow.uploaded { "LFS objects were uploaded, but Git ref publication failed. " } else { "" } }
 
 priv fn net_known(code: str) -> str {
     if net_in(["STALE_REPOSITORY", "STALE_BINDING", "STALE_CONFIG", "REMOTE_CHANGED", "AUTHENTICATION_REQUIRED", "AUTHENTICATION_FAILED",
@@ -666,9 +699,11 @@ priv fn net_sync(turn: NetTurn, op: NetOp, push: NetPart, mut flow: NetFlow) -> 
     net_recheck(turn, op, part, "")?
     net_recheck_head(turn, op.pull, op.head)?
     net_step(turn, "validated")?
+    let way = net_login(turn, op, part)?
+    if part.mode == "managed" { net_step(turn, "authenticated")? }
     net_recheck(turn, op, part, "")?
     net_recheck_head(turn, op.pull, op.head)?
-    let _ = net_command(turn, ["fetch", "--no-tags", "--no-recurse-submodules", "--", part.endpoint.clone(), net_fetch_spec(part.source, part.dest)], net_env())?
+    let _ = net_command(turn, net_with(way, ["fetch", "--no-tags", "--no-recurse-submodules", "--", part.endpoint.clone(), net_fetch_spec(part.source, part.dest)]), way.env)?
     net_step(turn, "transferred")?
     net_sync_mark(turn, "fetch", "succeeded")
     flow.at = "pull"
@@ -685,11 +720,7 @@ priv fn net_sync(turn: NetTurn, op: NetOp, push: NetPart, mut flow: NetFlow) -> 
     let _ = net_command(turn, args, env)?
     flow.merging = false
     net_step(turn, "updated-local-repository")?
-    let fill = net_fill_of(op)
-    fill.modules = false
-    let parts = net_checkout_fill(turn, fill, turn.root, part.endpoint)
-    net_fill_keep(turn, parts)
-    let filled = net_filled(parts, false)
+    let filled = net_fill_pulled(turn, op)
     if filled.state != "succeeded" {
         let halted = filled.state == "cancelled"
         let (code, text) = (filled.code.clone(), filled.text.clone())
@@ -709,10 +740,14 @@ priv fn net_sync(turn: NetTurn, op: NetOp, push: NetPart, mut flow: NetFlow) -> 
     let (repo, _) = net_current(op, push) catch { NetFault { code, .. } => fail net_stop(net_authority(code), NET_STALE) }
     next.transport = repo.transport
     net_recheck(turn, op, next, sha)?
+    flow.uploaded = net_upload(turn, op, next, sha)?
+    way = net_login(turn, op, next)?
+    if next.mode == "managed" { net_step(turn, "authenticated")? }
+    net_recheck(turn, op, next, sha)?
     net_phase(turn)?
     net_publishing(turn)?
-    let _ = net_command(turn, net_push_args(next, "$sha:${next.dest}"), net_env())?
-    let _ = net_track(turn, next.remote, next.dest, sha)?
+    let _ = net_command(turn, net_with(way, net_push_args(next, "$sha:${next.dest}")), way.env)?
+    let _ = net_track(turn, way, next.remote, next.dest, sha)?
     net_sync_mark(turn, "push", "succeeded")
     .None
 }
@@ -745,7 +780,7 @@ priv fn net_sync_failed(turn: NetTurn, push: NetPart, flow: NetFlow, stop: NetSt
             NetDone { state: "conflicted", code: "CONFLICT", text: "Sync push force lease no longer matches the remote ref" }
         } else {
             let code = net_known(stop.code)
-            NetDone { state: if code.starts_with("STALE_") || code == "REMOTE_CHANGED" { "conflicted" } else { "failed" }, code, text: net_reason(stop, turn.root) }
+            NetDone { state: if code.starts_with("STALE_") || code == "REMOTE_CHANGED" { "conflicted" } else { "failed" }, code, text: "${net_uploaded_note(flow)}${net_reason(stop, turn.root)}" }
         }
     let status = if done.state == "outcome-unknown" { "cancelled" } else { done.state.clone() }
     net_sync_mark(turn, flow.at, status, done.code, done.text)
@@ -844,6 +879,7 @@ priv fn net_start(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Net
     defer net_over(move turn)
     if !net_saved(op) { net_finish(turn, NetDone { state: "outcome-unknown", code: "OUTCOME_UNKNOWN", text: net_unsaved().text }) }
     else if op.action == "clone" { net_finish(turn, net_run_clone(turn, op)) }
+    else if !op.objects.is_empty() { net_finish(turn, net_run_objects(turn, op)) }
     else if op.action == "checkout-hydration" { net_finish(turn, net_run_fill(turn, op)) }
     else if op.publish is .Some(push) { net_finish(turn, net_run_sync(turn, op, push)) }
     else { net_finish(turn, net_run_single(turn, op)) }

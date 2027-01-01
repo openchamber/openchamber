@@ -33,6 +33,8 @@ priv struct NetPart {
     dest: str = ""
     lease: str = ""
     push: bool = false
+    mode: str = "system"
+    credential: str = ""
 }
 
 priv struct NetStep { step: str, status: str, code: str = "", text: str = "" }
@@ -74,6 +76,11 @@ priv struct NetOp {
     aux: Vec<NetAux> = []
     broken: Option<ocgitnet.Hydrated> = .None
     bare: bool = false
+    // Whose saved credential was used, and for the push of a sync.
+    actor: std.json.Value = .Null
+    pusher: std.json.Value = .Null
+    // Files a partial clone asks its server for.
+    objects: Vec<str> = []
     stage: str = ""
     body: std.json.Value = .Null
     grants: std.json.Value = .Null
@@ -523,7 +530,7 @@ priv fn net_plan_one(config: Access, body: std.json.Value) -> Option<NetOp>
     net_admitted(config, auth, remote, mode)?
     if (reviewed || change) && !auth.review { fail net_bad("Review refs are only available on the primary remote of a change host") }
     if reviewed && tree_probe(folder, ["check-ref-format", "--branch", target.clone()]) != target { fail net_bad("review target is invalid") }
-    if mode != "system" || contributor { return .None }
+    if contributor { return .None }
     let mapping = ""
     if whole {
         let output = net_mapping(folder, remote.name)?
@@ -539,8 +546,8 @@ priv fn net_plan_one(config: Access, body: std.json.Value) -> Option<NetOp>
     }
     .Some(NetOp { id: "git_${net_uuid()}", config: config.clone(), root: folder, action, repository: id, binding, revision, runtime: tree_runtime_id(config),
         part: NetPart { remote: remote.name.clone(), display: auth.display.clone(), finger: auth.finger.clone(), endpoint: auth.endpoint.clone(),
-            transport: repo.transport.clone(), source, dest, lease, push: pushing },
-        scope, mapping: mapping.clone(), force: mapping.starts_with("+"), upstream, review: refspec, sha, head, created: machine_time() })
+            transport: repo.transport.clone(), source, dest, lease, push: pushing, mode: mode.clone(), credential: auth.credential.clone() },
+        mode, credential: auth.credential.clone(), scope, mapping: mapping.clone(), force: mapping.starts_with("+"), upstream, review: refspec, sha, head, created: machine_time() })
 }
 
 priv fn net_plan_sync(config: Access, body: std.json.Value) -> Option<NetOp>
@@ -576,10 +583,9 @@ priv fn net_plan_sync(config: Access, body: std.json.Value) -> Option<NetOp>
     net_admitted(config, second, to, push_mode)?
     if net_branch(folder)? != branch { fail net_changed("REMOTE_CHANGED") }
     let head = net_commit(folder, branch)?
-    if fetch_mode != "system" || push_mode != "system" { return .None }
     .Some(NetOp { id: "git_${net_uuid()}", config: config.clone(), root: folder, action: "sync", repository: id, binding, revision, runtime: tree_runtime_id(config),
-        part: NetPart { remote: from.name.clone(), display: first.display.clone(), finger: first.finger.clone(), endpoint: first.endpoint.clone(), transport: repo.transport.clone(), source, dest },
-        publish: .Some(NetPart { remote: to.name.clone(), display: second.display.clone(), finger: second.finger.clone(), endpoint: second.endpoint.clone(), transport: repo.transport.clone(), source: sent, dest: landed, lease, push: true }),
+        part: NetPart { remote: from.name.clone(), display: first.display.clone(), finger: first.finger.clone(), endpoint: first.endpoint.clone(), transport: repo.transport.clone(), source, dest, mode: fetch_mode, credential: first.credential.clone() },
+        publish: .Some(NetPart { remote: to.name.clone(), display: second.display.clone(), finger: second.finger.clone(), endpoint: second.endpoint.clone(), transport: repo.transport.clone(), source: sent, dest: landed, lease, push: true, mode: push_mode, credential: second.credential.clone() }),
         pull: branch, head, created: machine_time() })
 }
 

@@ -258,7 +258,7 @@ priv struct GitTransportAuth {
 priv fn git_https_auth(config: Access, endpoint: str, reference: str) -> Option<GitTransportAuth>
     needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
     let parts = reference.split(":")
-    if parts.len() != 8 || !reference.starts_with("ocgit:v2:https:") || !endpoint.starts_with("https://") { return .None }
+    if parts.len() != 8 || !reference.starts_with("ocgit:v2:https:") || !endpoint.starts_with("https://") && !endpoint.starts_with("http://") { return .None }
     let provider = parts[3]
     let instance = sb_decoded(parts[4])?
     let account = sb_decoded(parts[5])?

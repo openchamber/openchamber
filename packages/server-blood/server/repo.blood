@@ -9,6 +9,8 @@ priv struct RepoOwner {
     checkout: Option<ocrepo.Checkout> = .None
     queue: Option<ocrepo.Writes> = .None
     parked: Map<str, RepoSlot> = Map.new()
+    // Connected accounts have been given their profiles.
+    filled: bool = false
 }
 
 priv struct RepoSlot {
@@ -169,7 +171,7 @@ priv fn repo_set(context: ocrepo.Context, op: ocrepo.Operation, config: Access, 
 
 priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native } {
     let id = req.route_id
     let denied = problem(403, "Directory not authorized")
     if !repo_live(config, meta, pages) { return denied }
@@ -247,6 +249,10 @@ priv fn repo_request(req: http.Request, meta: http.RequestMeta, config: Access, 
         if !repo_live(config, meta, pages) { return problem(403, "Owner access required") }
         if (id == 224 || id == 225 || id == 227) && (directory(home).is_empty() || !repo_config(context.global_config)) {
             return problem(503, "Git configuration unavailable")
+        }
+        if id == 220 && !state.filled {
+            state.filled = true
+            identity_backfill(config, context)
         }
         let resolved = context.clone()
         if context.checkout is .Some(checkout) {
