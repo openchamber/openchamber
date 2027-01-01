@@ -2,7 +2,7 @@ namespace server
 
 // `openchamber` without a password. A browser without a cookie still gets its events and pushes.
 test "a visitor of a server without a password hears its events and has a name for pushes" {
-    provide { std.sys.Host, ocpairing.Native, ocuisecret.Native, occrypt.Crypto, std.os.Libc } {
+    provide { std.sys.Host, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, occrypt.Crypto, std.os.Libc } {
         let config = Access { root: "/project", port: 4321, upstream: 4096, token: "owner", web_session: true, open_ui: true }
         for (headers, name) in [("", VISITOR), ("Cookie: other=1\r\n", VISITOR), ("Cookie: oc_ui_session_4321=mine\r\n", "mine")] {
             let req = forward_test_req("GET", "/api/openchamber/events", headers, "", 407)?
