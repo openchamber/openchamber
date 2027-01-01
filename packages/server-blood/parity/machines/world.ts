@@ -198,6 +198,8 @@ export type Server = { name: string; kind: string; url: string; port: number; co
 const children: Subprocess[] = [];
 const stops: (() => void)[] = [];
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-machines-'));
+// A run that only starts others never opens a server, so nothing else removes its folder.
+process.on('exit', () => rmSync(root, { recursive: true, force: true }));
 export const standRoot = root;
 
 // Programs the server starts. Each writes down its arguments and input, then answers from a table.
