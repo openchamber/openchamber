@@ -50,6 +50,9 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
     given.set(id, known);
     return known;
   };
+  // The same for a chat. A scene may call the n-th chat made by a server by its counted id.
+  const chosen = new Map<string, string>();
+  const known_as = (id: string) => [...chosen].find(([, own]) => own === id)?.[0] ?? id;
   const counts = new Map<string, number>();
   const next = (prefix: string) => { const count = (counts.get(prefix) ?? 0) + 1; counts.set(prefix, count); return `${prefix}_stub${String(count).padStart(8, '0')}`; };
   const where = (directory: string) => ({ directory, project: { id: `project-${directory.split('/').at(-1)}`, directory } });
@@ -205,7 +208,7 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
     if (path === '/api/location') return answer(200, location);
     if (path === '/api/session/active') return answer(200, { data: Object.fromEntries([...active.keys()].map((id) => [id, { type: 'running' }])) });
     if (path === '/api/session') {
-      if (method === 'POST') { const chat = make(body); created(chat); return answer(200, { data: chat }); }
+      if (method === 'POST') { if (typeof body.id === 'string' && !chosen.has(body.id)) chosen.set(body.id, next('ses')); const chat = make(body); created(chat); return answer(200, { data: chat }); }
       const parent = url.searchParams.get('parentID');
       const only = url.searchParams.get('directory');
       const search = url.searchParams.get('search')?.toLowerCase();
@@ -270,7 +273,8 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
       return handle(request.method, url, (body && typeof body === 'object' && !Array.isArray(body) ? body : {}) as Doc, request);
     },
   });
-  const control = (act: Control) => {
+  const control = (asked: Control) => {
+    const act = 'id' in asked ? { ...asked, id: known_as(asked.id) } : asked;
     switch (act.do) {
       case 'chat': { const chat = make(act.chat as Doc); if (act.messages) messages.set(chat.id, act.messages as Message[]); return; }
       case 'start': begin(act.id); return;
@@ -290,5 +294,5 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
       case 'stream': streaming = act.open; if (!act.open) for (const reader of readers) { readers.delete(reader); try { reader.close(); } catch { /* gone */ } } return;
     }
   };
-  return { port: server.port as number, log, control, chats, messages, connected: () => readers.size > 0, stop: () => server.stop(true) };
+  return { port: server.port as number, chosen, log, control, chats, messages, connected: () => readers.size > 0, stop: () => server.stop(true) };
 }

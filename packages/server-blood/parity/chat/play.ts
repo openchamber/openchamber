@@ -93,7 +93,7 @@ const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^pl
   /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^pinned-context-v1\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
 
 export class Names {
-  constructor(private timeline?: Timeline) {}
+  constructor(private timeline?: Timeline, private chosen: ReadonlyMap<string, string> = new Map()) {}
   private seen = new Map<string, string>();
   private counts = new Map<string, number>();
   private name(kind: string, value: string) {
@@ -111,6 +111,7 @@ export class Names {
       .replace(/\n?hint: [^\n]*/g, '')
       .replace(/queued-\d{13}-[a-z0-9]+/g, (all) => this.name('queued', all))
       .replace(/attachment-(\d{13}|queued|<queued)[-a-z0-9 >]*/g, (all) => this.name('attachment', all))
+      .replace(/\bses_[A-Za-z0-9]{12,}\b/g, (all) => this.chosen.get(all) ?? all)
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
       .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
@@ -164,7 +165,7 @@ export async function play(scene: Scene, old: string, binary: string): Promise<T
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
-  const names = new Names(timeline);
+  const names = new Names(timeline, stub.chosen);
   const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
