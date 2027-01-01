@@ -89,7 +89,7 @@ priv fn evict(mut e: Engine) needs { std.sys.Fs } {
     let dir = "${e.dir}/entries"
     let files = std.sys.Fs.list(dir) ?? return
     let sizes: Map<str,u64> = Map.new()
-    let oldest: Vec<str> = []
+    let left: Vec<(i64, str)> = []
     let total: u64 = 0
     for file in files {
         if !file.name.ends_with(".json") || file.name.len() != 69 { continue }
@@ -97,11 +97,15 @@ priv fn evict(mut e: Engine) needs { std.sys.Fs } {
         if !valid_hash(key) { continue }
         let st = std.sys.Fs.lstat("$dir/${file.name}") ?? continue
         if !(st.kind is .File) { continue }
-        if !e.recent.contains(key) { oldest.push(key.clone()) }
+        if !e.recent.contains(key) { left.push((st.modified.ns, key.clone())) }
         sizes.insert(key.clone(),st.len)
         total += st.len
     }
     if sizes.len() <= 200 && total <= 52428800 { return }
+    // Files of an earlier start go by their time, then what this one used.
+    left.sort_by { a, b => a.0.cmp(b.0) }
+    let oldest: Vec<str> = []
+    for (_, key) in left { oldest.push(key.clone()) }
     for key in e.recent.keys_view() { oldest.push(key.clone()) }
     let count = sizes.len()
     for key in oldest {

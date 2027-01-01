@@ -51,7 +51,7 @@ export async function ready(child, port) {
     for await (const line of lines) {
       if (line !== `Listening on ${origin}`) continue
       const response = await fetch(`${origin}/health`, { redirect: 'error', signal: AbortSignal.timeout(3000) })
-      if (response.ok && (await response.json()).runtime === 'blood' && child.exitCode === null) return
+      if (response.ok && (await response.json()).runtime === 'desktop' && child.exitCode === null) return
       break
     }
     throw new Error('Blood startup')

@@ -106,7 +106,7 @@ if (serverOnly) {
   const run = dev();
   await seen(run, '[dev] API server: prebuilt Blood');
   const health = await (await call('/health', { origin: null })).json();
-  assert.ok(health.status === 'ok' && health.runtime === 'blood' && health.isOpenCodeReady);
+  assert.ok(health.status === 'ok' && health.runtime === 'web' && health.isOpenCodeReady);
   assert.equal(await (await call('/', { origin: null })).text(), readFileSync(`${PACKAGE}/dist/index.html`, 'utf8'));
   const answer = await signIn();
   assert.equal(answer.status, 200, await answer.clone().text());
@@ -177,7 +177,7 @@ await refused('relative path', { OPENCHAMBER_HMR_BLOOD: 'package' }, 'absolute p
 await refused('network address', { OPENCHAMBER_HMR_HOST: '0.0.0.0' }, 'only on this machine');
 await refused('desktop launch', { OPENCHAMBER_ELECTRON_DEV: '1' }, 'desktop app');
 
-const other = createServer((_, response) => response.end('{"status":"ok","runtime":"blood"}')).listen(API, '127.0.0.1');
+const other = createServer((_, response) => response.end('{"status":"ok","runtime":"web"}')).listen(API, '127.0.0.1');
 await once(other, 'listening');
 await refused('occupied port', {}, 'Blood server exited');
 other.closeAllConnections();
@@ -195,7 +195,7 @@ const html = await until('Vite page', () => {
 });
 assert.ok(html.includes('/@vite/client'));
 const health = await (await call('/health', { origin: null })).json();
-assert.ok(health.status === 'ok' && health.runtime === 'blood' && health.isOpenCodeReady);
+assert.ok(health.status === 'ok' && health.runtime === 'web' && health.isOpenCodeReady);
 assert.deepEqual(running(/server\/index\.js|nodemon|dev-server-watch|build-builtin-extensions/), []);
 assert.ok(!existsSync('/repo/packages/web'));
 pass('page from Vite, health from Blood, no web server on disk or running');

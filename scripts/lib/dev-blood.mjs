@@ -120,7 +120,7 @@ export function createBloodApi({ packagePath, checkout, port, nativeCli = false,
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
       const health = await response.json();
-      return response.ok && health.status === 'ok' && health.runtime === 'blood';
+      return response.ok && health.status === 'ok' && health.runtime === 'web';
     } catch {
       return false;
     }

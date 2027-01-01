@@ -23,6 +23,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     // A repository download can take a minute. It must not hold a normal worker.
     let slow = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
     defer slow.release()
+    // Blood runs at most 254 tasks at once, and a task above that never starts.
+    // Pools and loops take about 226 here. The rest is for tasks of single
+    // requests, such as the model call of a walkthrough. Count before adding.
     let usage = git_pool(4)?
     defer usage.release()
     let commands = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
@@ -31,7 +34,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer transfers.release()
     let repositories = git_pool(2)?
     defer repositories.release()
-    let checkouts = git_pool(16)?
+    let checkouts = git_pool(8)?
     defer checkouts.release()
     let cancels = git_pool(4)?
     defer cancels.release()
@@ -39,9 +42,9 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     defer voices.release()
     let forwards = git_pool(FORWARD_WORKERS)?
     defer forwards.release()
-    let calls = git_pool(32)?
+    let calls = git_pool(28)?
     defer calls.release()
-    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 24, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 24 } })?
+    let helpers = http.WorkerPool.new(http.WorkerConfig { workers: 12, max_response_bytes: 75497472, offload: http.OffloadOptions { max_in_flight: 12 } })?
     defer helpers.release()
     // What services of extensions ask of this server.
     let callers = git_pool(4)?
@@ -314,7 +317,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let flows_done = fork { runs_lanes(config, queue, runs_due_now) }
             let dispatch = fork {
                 let next = boot
-                let away:Vec<str> = []
                 if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
@@ -908,7 +910,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                 provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages, http.next_client_issuer()), MoveClient(config) } {
                     let walks = walk_owner(config)
                     defer { let _ = walks.into_inner() }
-                    let pending = std.sync.Channel.new<u64>(2)
+                    let pending = std.sync.Channel.new<u64>(64)
                     defer pending.close_drain(|move _ticket: u64| {})
                     let wake = std.sync.Mutex.new(http.OffloadWake.none())
                     defer wake.into_inner().release()
@@ -1063,11 +1065,15 @@ priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Cha
             }
             let first = fork { walk_loop(config,home,walks,pending,pages,wake) }
             let second = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let third = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let fourth = fork { walk_loop(config,home,walks,pending,pages,wake) }
             defer {
                 walks.with { mut owner => owner.stopped = true }
                 pending.close()
                 std.tasks.Task.join_ok<()>(move first)
                 std.tasks.Task.join_ok<()>(move second)
+                std.tasks.Task.join_ok<()>(move third)
+                std.tasks.Task.join_ok<()>(move fourth)
             }
             if config.local_guests || local_answer_listener(config) {
                 let access = config.clone()
