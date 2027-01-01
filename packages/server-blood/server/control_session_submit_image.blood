@@ -1,57 +1,5 @@
 namespace server
 
-priv fn control_session_submit(req: http.Request, call: occaller.Call, config: Access, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, doc: std.json.Value, mut owner: SessionWorkOwner) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
-    let create = call.action == "session.create"
-    let id = field_text(call.input,"sessionId").trim()
-    if !create && id.is_empty() && (call.input.get("returnResult") ?? .Null) == .Bool(true) {
-        if (call.input.get("wait") ?? .Null) == .Bool(true) { return call_error(call,400,"returnResult cannot be combined with wait") }
-        return call_error(call,400,"returnResult needs a calling session to deliver the result to")
-    }
-    let config = control_fork_access(config,call,meta)
-    // Validate the no-parent contract before touching the target or requiring a write launcher.
-    let scope = ocdispatch.Scope { caller: .Cli, directory: config.root.clone(), project: ocknowledge.project_id(config.root),
-        target: id.clone(), allowed: true, now: machine_time() }
-    let plan = ocdispatch.plan(scope,call.action,call.input)
-    if plan is .Denied(error) { return json(error.status,error.json.clone()) }
-    if !create && (!work_id(id) || pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) })) {
-        return call_error(call,403,"Session unavailable.")
-    }
-    if !(call.caller is .Cli(_)) || !call.session.is_empty() || config.session_work_root.path.is_empty() {
-        return call_error(call,403,"Local session owner required")
-    }
-    if check_work_owner(req,meta,config,pages,mut owner) is .Some(error) { return error }
-    let allowed: Vec<str> = ["directory","projectId","prompt","returnResult","ownWork","wait","lastAssistant"]
-    if ACCOUNT_IMAGE {
-        for key in ["model","variant","agent","goal","goalTokenBudget"] { allowed.push(key.clone()) }
-    }
-    if create { allowed.push("title") } else { allowed.push("sessionId") }
-    if call.input is .Object { keys, .. } {
-        for i in 0..keys.len() {
-            let key = keys.get(i)
-            if !allowed.contains(key) { return call_error(call,501,"Unsupported send option") }
-            if (key == "model" || key == "variant" || key == "agent") && field_text(call.input,key).trim().is_empty() {
-                return call_error(call,400,"Invalid session selection")
-            }
-            if (key == "directory" || key == "projectId" || key == "prompt" || key == "title") &&
-                !(call.input.get(key) ?? .Null).is_str() { return call_error(call,400,"Invalid send option") }
-        }
-    }
-    if create && call.directory.is_empty() && field_text(call.input,"projectId").trim().is_empty() &&
-        field_text(call.input,"directory").trim().is_empty() { return call_error(call,400,"directory is required") }
-    if !doc.is_object() || call_projects(doc,config.root).len() != 1 { return call_error(call,403,"Project unavailable") }
-    provide { SessionWorkGate(config,meta,pages) } {
-        let goal_id = ""
-        if (call.input.get("goal") ?? .Null) == .Bool(true) {
-            let uuid = std.Uuid.v4() ?? return call_error(call,503,"Goal unavailable")
-            goal_id = uuid.text()
-        }
-        let reply = dispatch_local(config,call,false,doc,goal_id)
-        json(reply.status,move reply.json)
-    }
-}
-
 priv fn control_choice(mut receipt: std.json.ObjectBuilder, choice: ControlSelection) {
     let model = std.json.object()
     model.push("providerID",.Str(choice.provider.clone()))

@@ -40,9 +40,9 @@ priv fn Decoder.accept(mut d: Decoder, c: u8) -> bool {
 
 // Buffer.from(url, "base64") reads the low byte of each UTF-16 code unit.
 priv fn decode(url: str, filename: str) -> Vec<u8> fails { Error } {
-    let comma = url.find(",") ?? fail .InvalidData(filename.clone())
+    let comma = url.find(",") ?? fail .InvalidData("Attachment $filename is not a base64 data URL")
     let header = url[0..comma].clone()
-    if !std.text.ascii_lower_str(header).ends_with(";base64") { fail .InvalidData(filename.clone()) }
+    if !std.text.ascii_lower_str(header).ends_with(";base64") { fail .InvalidData("Attachment $filename is not a base64 data URL") }
     let decoder = Decoder {}
     for scalar in url[(comma + 1)..url.len()].chars() {
         if scalar > 0xffff {
@@ -57,29 +57,29 @@ priv fn decode(url: str, filename: str) -> Vec<u8> fails { Error } {
 priv fn validate_body(v: std.json.Value) -> std.json.Value fails { Error } {
     let fields = record_fields(base(v, true)?)
     let items = if v.get_view("attachments").is_none() { list_value([]) } else { field(v, "attachments") }
-    if !items.is_array() || items.len() > 20 { fail .Invalid }
+    if !items.is_array() || items.len() > 20 { fail .Invalid("Invalid session draft") }
     for i in 0..items.len() {
         let item = items.at(i) ?? .Null
         metadata(item)?
-        if item.get_view("path").is_some() && !path_valid(item) { fail .Invalid }
-        if item.get_view("dataUrl").is_some() && !text(item, "dataUrl").starts_with("data:") { fail .Invalid }
+        if item.get_view("path").is_some() && !path_valid(item) { fail .Invalid("Invalid session draft") }
+        if item.get_view("dataUrl").is_some() && !text(item, "dataUrl").starts_with("data:") { fail .Invalid("Invalid session draft") }
     }
     fields.insert("attachments", items)
     let notes: Vec<std.json.Value> = []
     if v.get_view("attachmentNotes") is .Some(list) {
-        if !list.is_array() || list.len() > 20 { fail .Invalid }
+        if !list.is_array() || list.len() > 20 { fail .Invalid("Invalid session draft") }
         for i in 0..list.len() {
             let note = attachment_record(list.at(i) ?? .Null, "attachmentNotes")?
             // Only account sync may say that a file stays on another machine.
-            if text(note, "reason") != "too-large" { fail .Invalid }
+            if text(note, "reason") != "too-large" { fail .Invalid("Invalid session draft") }
             notes.push(note)
         }
     }
     fields.insert("savedNotes", list_value(move notes))
     if v.get_view("removedAttachmentNotes") is .Some(list) {
-        if !list.is_array() { fail .Invalid }
+        if !list.is_array() { fail .Invalid("Invalid session draft") }
         for i in 0..list.len() {
-            if !valid_id((list.at(i) ?? .Null).as_str() ?? "") { fail .Invalid }
+            if !valid_id((list.at(i) ?? .Null).as_str() ?? "") { fail .Invalid("Invalid session draft") }
         }
         fields.insert("removedNotes", list.to_owned())
     }
@@ -145,7 +145,7 @@ priv fn prepare(id: str, body: std.json.Value, previous: std.json.Value, at: u64
         }
         attachments.push(entry.finish())
     }
-    if total > 25 * 1024 * 1024 && uploads.len() != 0 { fail .TooLarge }
+    if total > 25 * 1024 * 1024 && uploads.len() != 0 { fail .TooLarge("The draft's attachments are too large") }
     let active = list_value(move attachments)
     if previous.get_view("detachedAttachments") is .Some(detached) {
         let retained: Vec<std.json.Value> = []

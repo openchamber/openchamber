@@ -1,0 +1,394 @@
+// Plays one scene on one server and writes down what it did: answers, events,
+// files and requests to OpenCode. Every scene gets a new server with a new
+// profile, so scenes do not see each other and can stop it in the middle.
+import { spawn, type Subprocess } from 'bun';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import type { Json } from '../model.ts';
+import { startOpenCode, type Control } from './opencode.ts';
+
+export type Role = 'owner' | 'none' | 'wrong cookie' | 'foreign origin' | 'no origin' | 'device' | 'hub' | 'revoked';
+export type Ask = { method?: string; path: string; body?: Json; raw?: string; type?: string; as?: Role; headers?: Record<string, string>;
+  // Values of the answer that later steps use as {{name}}: a path such as "session.items.0.id".
+  keep?: Record<string, string>;
+  // Reads of OpenCode that belong to this request. Other reads are background work.
+  reads?: string[];
+  // Do not wait for the answer. A later `{ answer: name }` step collects it.
+  later?: string;
+  // Only prepares the scene. Another group compares this address.
+  aside?: boolean };
+export type Step = Ask
+  | { opencode: Control; aside?: boolean }
+  // Waits for a write to OpenCode or an event. The text is a regular expression over `METHOD path body` or the event.
+  | { until: { sent?: string; event?: string; times?: number }; within?: number }
+  | { sleep: number }
+  | { answer: string }
+  | { together: Ask[] }
+  // A socket of its own. Frames since the last look are compared.
+  | { socket: string; path: string; as?: Role; say?: Json[]; close?: boolean }
+  | { stream: string; path: string; as?: Role; close?: boolean }
+  | { restart: 'stop' | 'kill'; before?: { file: string; text: string | null }[] }
+  | { file: string; text?: string; json?: Json }
+  | { look: string };
+export type Scene = { id: string; steps: Step[];
+  // Files of the profile (`data/`), home or project before the start.
+  files?: Record<string, Json>; settings?: Record<string, Json>; chats?: Control[]; env?: Record<string, string>;
+  // OpenCode as the package brings it, so that the agent gets OpenChamber's tools.
+  bundled?: boolean;
+  // Requests sent together finish in either order, so only what is left at the end counts.
+  racing?: boolean;
+  // /p/project is a Git repository; these commands follow its first commit.
+  repo?: string[][];
+  // Events this scene is not about.
+  quiet?: string[] };
+export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
+export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[] };
+
+process.umask(0o077);
+const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
+const DOOR = `#!/usr/bin/node
+const net = require('node:net');
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('2.7.0'); process.exit(0); }
+require('node:fs').writeFileSync('/p/tmp/opencode-env.json', JSON.stringify({ env: process.env, args, pid: process.pid }));
+const of = (name, other) => { const at = args.indexOf(name); return at < 0 ? other : args[at + 1]; };
+const server = net.createServer((near) => {
+  const far = net.connect(STUB, '127.0.0.1');
+  near.on('error', () => far.destroy()); far.on('error', () => near.destroy());
+  near.on('close', () => far.destroy()); far.on('close', () => near.destroy());
+  near.pipe(far).pipe(near);
+}).listen(Number(of('--port', 0)), of('--hostname', '127.0.0.1'), () => console.log('opencode server listening on http://' + of('--hostname', '127.0.0.1') + ':' + server.address().port));
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0));
+`;
+const REPO_ENV = { PATH: '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Scene', GIT_AUTHOR_EMAIL: 'scene@parity.invalid', GIT_COMMITTER_NAME: 'Scene', GIT_COMMITTER_EMAIL: 'scene@parity.invalid',
+  GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' };
+const freePort = () => new Promise<number>((done) => {
+  const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
+});
+// Headers and files that say nothing about this group.
+const quietHeaders = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'x-powered-by', 'etag']);
+const quietFiles = [/\.sqlite(-shm|-wal)?$/, /^logs\//, /^run\//, /^bin\//, /^plugins\//, /^opencode\//, /\.lock(\.\d+)?$/, /\.last-good$/, /\.sock$/, /\.tmp-|\.tmp$/, /^runtime-bridge/, /^managed-opencode/,
+  /^projects\//, /^message-queue\.blood/, /^control-uncertain\.json$/, /^pinned-context-v1\.json$/, /^dispatch-results\./, /^hub-folders\.blood\.json$/, /^openchamber-(agent-shell|limit)-port\.json$/, /^apns-tokens\.json$/, /^project-identities\.json$/, /^git-credential/, /^git-network-operations\.json$/, /^source-control-audit\.json$/, /^git-worktree-bootstrap\.json$/, /^repository-identities\//, /^opencode-trust/, /^(client-auth|remote-clients|ui-|hub-|push|relay|security|jwt|machine-id|server-id|project-access|trusted|trust)/];
+
+export class Names {
+  private seen = new Map<string, string>();
+  private counts = new Map<string, number>();
+  private name(kind: string, value: string) {
+    const known = this.seen.get(value);
+    if (known) return known;
+    const count = (this.counts.get(kind) ?? 0) + 1;
+    this.counts.set(kind, count);
+    this.seen.set(value, `<${kind} ${count}>`);
+    return `<${kind} ${count}>`;
+  }
+  text(value: string): string {
+    return value
+      .replace(/queued-\d{13}-[a-z0-9]+/g, (all) => this.name('queued', all))
+      .replace(/attachment-(\d{13}|queued|<queued)[-a-z0-9 >]*/g, (all) => this.name('attachment', all))
+      .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
+      .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
+      .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
+      .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
+  }
+  value(value: Json | undefined): Json {
+    if (value === undefined) return null;
+    if (typeof value === 'number') return Math.abs(value - Date.now()) < 86_400_000 ? '<now>' : value;
+    if (typeof value === 'string') return this.text(value);
+    if (Array.isArray(value)) return value.map((item) => this.value(item));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), key === 'durationMs' && typeof item === 'number' ? '<ms>'
+      // How much SQLite keeps in its log depends on when it last folded it in.
+      : key === 'sizeBytes' && typeof item === 'number' && item > 0 ? '<size>' : this.value(item)]));
+    return value;
+  }
+}
+
+const fieldOf = (value: Json | undefined, at: string): Json | undefined => at.split('.').reduce<Json | undefined>((now, key) => (now && typeof now === 'object' ? (now as Record<string, Json>)[key] : undefined), value);
+const parse = (text: string): Json => { try { return JSON.parse(text) as Json; } catch { return text; } };
+// The page of a broken body quotes the parser and the source of Express, which only the old server has.
+const page = (text: string) => text.replace(/<pre>([^<]*?)(<br>[\s\S]*?)?<\/pre>/, (_all, first: string) => `<pre>${first.split('\n')[0].replace(/^SyntaxError: .*$/, 'Bad Request').replace(/^PayloadTooLargeError: .*$/, 'Content Too Large')}</pre>`);
+export const show = (ask: Ask) => `${ask.method ?? (ask.body === undefined && ask.raw === undefined ? 'GET' : 'POST')} ${ask.path}${ask.as && ask.as !== 'owner' ? ` as ${ask.as}` : ''}`;
+
+export async function play(scene: Scene, old: string, binary: string): Promise<Transcript> {
+  const clock = [Date.now()];
+  const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-chat-'));
+  for (const part of ['home', 'data', 'project', 'other', 'tmp']) mkdirSync(path.join(root, part), { recursive: true, mode: 0o700 });
+  const idOf = (place: string) => `path_${Buffer.from(place).toString('base64url')}`;
+  const put = (name: string, content: Json) => {
+    const file = path.join(root, name);
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content, null, 2), { mode: 0o600 });
+  };
+  for (const place of ['project', 'other']) put(`${place}/opencode.json`, '{}');
+  put('data/settings.json', { projects: ['/p/project', '/p/other'].map((place) => ({ id: idOf(place), path: place, label: place.slice(3), addedAt: 1700000000000 })), activeProjectId: idOf('/p/project'), lastDirectory: '/p/project', ...scene.settings });
+  for (const [name, content] of Object.entries(scene.files ?? {})) put(name, content);
+  const stub = startOpenCode(['/p/project', '/p/other']);
+  for (const act of scene.chats ?? []) stub.control(act);
+  // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
+  const door = scene.bundled !== false ? 'bin/opencode-server/serve.mjs' : 'bin/opencode';
+  put(door, (scene.bundled !== false ? DOOR.replace('\n', "\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n") : DOOR).replace('STUB', String(stub.port)));
+  if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
+    Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
+  chmodSync(path.join(root, door), 0o700);
+  const names = new Names();
+  const password = randomBytes(24).toString('hex');
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const env: Record<string, string> = {
+    PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/p/home', LANG: 'C.UTF-8', TZ: 'UTC', TMPDIR: '/p/tmp',
+    XDG_CONFIG_HOME: '/p/home/.config', XDG_DATA_HOME: '/p/home/.local/share', XDG_CACHE_HOME: '/p/home/.cache', XDG_STATE_HOME: '/p/home/.local/state',
+    OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_BINARY: `/p/${door}`,
+    OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', ...scene.env,
+  };
+  let command: string[];
+  const mounts: string[] = [];
+  if (binary) {
+    const libexec = path.dirname(realpathSync(binary));
+    const place = packageOf(binary);
+    mounts.push('--ro-bind', libexec, libexec, '--ro-bind', place, place);
+    command = [path.join(place, 'libexec/server'), '--port', String(port)];
+    Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_OPENCODE_BINARY: `/p/${door}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_SERVER_ID: 'parity-server-blood',
+      OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_UI_PASSWORD: password, OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'), OPENCHAMBER_LOCAL_DIST: `${place}/dist` });
+  } else {
+    command = ['/usr/bin/node', path.join(old, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
+    Object.assign(env, { OPENCHAMBER_UI_PASSWORD: password });
+  }
+  let child: Subprocess | undefined;
+  let cookie = '';
+  const tokens = new Map<Role, string>();
+  const gather: { events: string[]; sockets: Record<string, string[]>; raw: string[] } = { events: [], sockets: {}, raw: [] };
+  const open = new Map<string, { close: () => void }>();
+  const head = (role: Role): Record<string, string> => {
+    const out: Record<string, string> = { 'accept-encoding': 'identity' };
+    if (role === 'device' || role === 'hub' || role === 'revoked') out.authorization = `Bearer ${tokens.get(role) ?? ''}`;
+    else if (role !== 'none') out.cookie = role === 'wrong cookie' ? cookie.replace(/=.{8}/g, '=wrongwro') : cookie;
+    if (role === 'foreign origin') Object.assign(out, { origin: 'https://elsewhere.invalid', 'sec-fetch-site': 'cross-site' });
+    else if (role !== 'no origin') Object.assign(out, { origin: url, 'sec-fetch-site': 'same-origin' });
+    return out;
+  };
+  const clean = (text: string) => text.replaceAll(url, '<server>').replaceAll(`127.0.0.1:${port}`, '<host>').replaceAll(`127.0.0.1:${stub.port}`, '<opencode>').replace(new RegExp(`(?<!\\d)${port}(?!\\d)`, 'g'), '<port>');
+  // Frames carry a clock and ids of their own. Heartbeats come whenever they like.
+  const frame = (text: string, into: (line: string) => void) => {
+    const value = parse(clean(text));
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const payload = (value.payload ?? value) as Record<string, Json>;
+      const type = String(payload?.type ?? value.type ?? '');
+      if (/heartbeat|^server\.(connected|heartbeat)$|^openchamber:(node|machine)/.test(type) || (scene.quiet ?? []).some((item) => new RegExp(item).test(type))) return;
+      const { eventId: _e, id: _i, cursor: _c, ...rest } = value as Record<string, Json>;
+      if (rest.payload && typeof rest.payload === 'object' && !Array.isArray(rest.payload) && /^(oc-|evt_)/.test(String(rest.payload.id ?? ''))) { const { id: _p, ...left } = rest.payload; rest.payload = left; }
+      into(JSON.stringify(rest));
+    } else into(JSON.stringify(value));
+  };
+  const socket = async (name: string, where: string, role: Role, into: (line: string) => void, say: Json[] = []) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${where}`, { headers: head(role) } as never);
+    ws.onmessage = (event) => { frame(String(event.data), into); };
+    ws.onclose = (event) => { if (open.get(name)) into(`closed ${event.code} ${event.reason}`); };
+    await new Promise<void>((done) => { ws.onopen = () => { for (const item of say) ws.send(JSON.stringify(item)); done(); }; ws.onerror = () => { into('refused'); done(); }; });
+    open.set(name, { close: () => { open.delete(name); ws.close(); } });
+  };
+  const start = async () => {
+    child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
+      '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
+      ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });
+    for (let i = 0; i < 400; i += 1) {
+      if (child.exitCode !== null) break;
+      const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password }), headers: { origin: url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }).catch(() => null);
+      if (login?.ok) {
+        cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
+        for (let wait = 0; wait < 100 && !stub.connected(); wait += 1) await Bun.sleep(50);
+        // The first look at the running chats and the notices of it are over by now.
+        await Bun.sleep(700);
+        await socket('main', '/api/global/event/ws', 'owner', (line) => { gather.raw.push(line); });
+        return;
+      }
+      await Bun.sleep(50);
+    }
+    throw new Error(`${binary ? 'The new' : 'The old'} server did not start:\n${readFileSync(path.join(root, 'log.txt'), 'utf8').slice(-1500)}\n${readFileSync(path.join(root, 'err.txt'), 'utf8').slice(-1500)}`);
+  };
+  const halt = async (signal: 'SIGTERM' | 'SIGKILL') => {
+    for (const item of [...open.values()]) item.close();
+    if (!child) return;
+    // Without namespaces of processes bwrap turns into the server, so the signal reaches it.
+    child.kill(signal);
+    await Promise.race([child.exited, Bun.sleep(6000)]);
+    child.kill('SIGKILL');
+    await child.exited;
+    // A killed server leaves its OpenCode behind, and in here the next one cannot look at it to take it over.
+    const mark = path.join(root, 'tmp/opencode-env.json');
+    const pid = existsSync(mark) ? Number(fieldOf(JSON.parse(readFileSync(mark, 'utf8')) as Json, 'pid')) : 0;
+    if (pid > 1 && existsSync(`/proc/${pid}/cmdline`) && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/p/bin/opencode')) process.kill(pid, 'SIGKILL');
+  };
+  const mint = async (role: Role) => {
+    if (tokens.has(role) || !['device', 'hub', 'revoked'].includes(role)) return;
+    const made = await fetch(`${url}/api/client-auth/clients`, { method: 'POST', headers: { ...head('owner'), 'content-type': 'application/json' },
+      body: JSON.stringify(role === 'hub' ? { label: 'parity-hub', clientKind: 'hub', hubServerId: 'parity-hub-server-01' } : { label: `parity-${role}`, clientKind: 'mobile', dedupeKey: `parity-${role}` }) });
+    const body = await made.json() as { token?: string; client?: { id?: string } };
+    if (!body.token) throw new Error(`No ${role} key: ${made.status}`);
+    tokens.set(role, body.token);
+    if (role === 'revoked') await (await fetch(`${url}/api/client-auth/clients/${body.client?.id}`, { method: 'DELETE', headers: head('owner') })).arrayBuffer();
+  };
+  const kept = new Map<string, string>();
+  // What the server gave to the OpenCode it started.
+  const agentToken = () => String(fieldOf(JSON.parse(readFileSync(path.join(root, 'tmp/opencode-env.json'), 'utf8')) as Json, 'env.OPENCHAMBER_AGENT_TOOL_TOKEN') ?? 'missing');
+  const fill = (text: string) => text.replace(/\{\{(\w+)\}\}/g, (_all, name: string) => name === 'agentToken' ? agentToken() : kept.get(name) ?? `missing-${name}`);
+  const marks = new Map<string, string>();
+  const filesNow = () => {
+    const out: Record<string, Json> = {};
+    const now = new Set<string>();
+    const walk = (at: string) => {
+      for (const entry of readdirSync(path.join(root, 'data', at), { withFileTypes: true })) {
+        const name = at ? `${at}/${entry.name}` : entry.name;
+        if (quietFiles.some((item) => item.test(name))) continue;
+        if (entry.isDirectory()) { walk(name); continue; }
+        try {
+          const text = readFileSync(path.join(root, 'data', name), 'utf8');
+          now.add(name);
+          const mark = `${statSync(path.join(root, 'data', name)).mode & 0o777} ${text}`;
+          if (marks.get(name) === mark) continue;
+          marks.set(name, mark);
+          out[names.text(name)] = names.value(parse(clean(text)));
+        } catch { /* gone meanwhile */ }
+      }
+    };
+    walk('');
+    for (const name of [...marks.keys()]) if (!now.has(name)) { marks.delete(name); out[names.text(name)] = '<removed>'; }
+    return out;
+  };
+  // The proof of the plugin belongs to the start of OpenCode.
+  const writes = () => stub.log.filter((item) => item.method !== 'GET' && !item.path.startsWith('/api/rpc/'));
+  // Nothing new for a moment means the request has done its work.
+  const settle = async (quiet = 90, most = 1500) => {
+    let last = '';
+    let since = Date.now();
+    for (const until = Date.now() + most; Date.now() < until && Date.now() - since < quiet;) {
+      const now = `${writes().length} ${gather.raw.length} ${Object.values(gather.sockets).map((list) => list.length).join()}`;
+      if (now !== last) { last = now; since = Date.now(); }
+      await Bun.sleep(15);
+    }
+  };
+  const ask = async (step: Ask): Promise<Took> => {
+    const role = step.as ?? 'owner';
+    await mint(role);
+    const method = step.method ?? show(step).split(' ')[0] as string;
+    const body = step.raw !== undefined ? fill(step.raw) : step.body !== undefined ? fill(JSON.stringify(step.body)) : undefined;
+    const headers: Record<string, string> = { ...head(role), ...(body === undefined && step.type === undefined ? {} : { 'content-type': step.type ?? 'application/json' }) };
+    for (const [name, value] of Object.entries(step.headers ?? {})) headers[name] = fill(value);
+    const from = stub.log.length;
+    try {
+      const reply = await fetch(url + fill(step.path), { method, headers, ...(body === undefined ? {} : { body }), redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+      const value = parse(page(clean(await reply.text())));
+      for (const [name, at] of Object.entries(step.keep ?? {})) kept.set(name, String(fieldOf(value, at) ?? `missing-${name}`));
+      const took: Took = { at: show(step), status: reply.status, headers: {}, body: names.value(value) };
+      for (const [name, item] of reply.headers) if (!quietHeaders.has(name)) (took.headers as Record<string, string>)[name] = names.text(clean(item));
+      if (step.reads) for (const item of stub.log.slice(from)) if (item.method === 'GET' && step.reads.some((start) => item.path.startsWith(start))) reads.push(names.text(`${show(step)}: ${item.path}`));
+      return took;
+    } catch (error) { return { at: show(step), status: 0, body: String((error as Error).name) }; }
+  };
+  const reads: string[] = [];
+  const took: Took[] = [];
+  const waiting = new Map<string, Promise<Took>>();
+  // The new server names its prompts itself, so that a repeated request cannot arrive twice.
+  const plain = (item: { path: string; body?: unknown }) => { const { id: _id, ...rest } = item.body as Record<string, Json>; return rest; };
+  const sent = () => writes().map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
+  try {
+    await start();
+    // Both servers rewrite the profile of a new start. Scenes begin after that.
+    for (let same = 0; same < 4;) { await Bun.sleep(100); same = Object.keys(filesNow()).length === 0 ? same + 1 : 0; }
+    clock.push(Date.now());
+    gather.raw.length = 0;
+    stub.log.length = 0;
+    // What a wait has already seen does not count for the next one.
+    let seenSent = 0; let seenEvents = 0;
+    for (const step of scene.steps) {
+      if ('path' in step && !('socket' in step) && !('stream' in step)) {
+        if (step.later) { waiting.set(step.later, ask(step)); await Bun.sleep(60); continue; }
+        const one = await ask(step);
+        await settle();
+        if (!step.aside) took.push({ ...one, files: filesNow() });
+      } else if ('opencode' in step) {
+        // The old server needs a moment to put the chat in work, and a real turn is never this short.
+        if (step.opencode.do === 'end') await Bun.sleep(200);
+        stub.control(JSON.parse(fill(JSON.stringify(step.opencode))) as Control); if (!step.aside) { await settle(); took.push({ at: `OpenCode: ${step.opencode.do}`, files: filesNow() }); } }
+      else if ('until' in step) {
+        const { until } = step;
+        const sentLike = until.sent && new RegExp(fill(until.sent)); const eventLike = until.event && new RegExp(fill(until.event));
+        const ready = () => {
+          if (sentLike) { const at = sent().findIndex((item, i) => i >= seenSent && sentLike.test(item)); if (at < 0) return false; seenSent = at + 1; }
+          if (eventLike) { const at = gather.raw.findIndex((item, i) => i >= seenEvents && eventLike.test(item)); if (at < 0) return false; seenEvents = at + 1; }
+          return true;
+        };
+        let missed = '';
+        for (let n = 0; n < (until.times ?? 1); n += 1) for (const end = Date.now() + (step.within ?? 6000); !ready();) { if (Date.now() > end) { missed = `${until.sent ?? ''}${until.event ?? ''} never came`; break; } await Bun.sleep(10); }
+        await settle();
+        took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: filesNow() });
+      } else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
+      else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
+      else if ('together' in step) { const all = await Promise.all(step.together.map(ask)); await settle(); took.push(...(scene.racing ? all.map(({ at, status }) => ({ at, status })) : all), { at: 'after all', files: filesNow() }); }
+      else if ('socket' in step) {
+        if (step.close) { open.get(step.socket)?.close(); continue; }
+        const list = (gather.sockets[step.socket] ??= []);
+        await mint(step.as ?? 'owner');
+        await socket(step.socket, fill(step.path), step.as ?? 'owner', (line) => { list.push(line); }, step.say);
+        await settle();
+      } else if ('stream' in step) {
+        if (step.close) { open.get(step.stream)?.close(); continue; }
+        const list = (gather.sockets[step.stream] ??= []);
+        await mint(step.as ?? 'owner');
+        const stop = new AbortController();
+        const reply = await fetch(url + fill(step.path), { headers: { ...head(step.as ?? 'owner'), accept: 'text/event-stream' }, signal: stop.signal });
+        took.push({ at: `stream ${step.path}`, status: reply.status, headers: Object.fromEntries([...reply.headers].filter(([name]) => !quietHeaders.has(name))) });
+        open.set(step.stream, { close: () => { open.delete(step.stream); stop.abort(); } });
+        void (async () => {
+          let rest = '';
+          const words = new TextDecoder();
+          try { for await (const piece of reply.body as unknown as AsyncIterable<Uint8Array>) { rest += words.decode(piece, { stream: true }); const blocks = rest.split('\n\n'); rest = blocks.pop() ?? ''; for (const block of blocks) for (const line of block.split('\n')) if (line.startsWith('data:')) frame(line.slice(5).trim(), (item) => { list.push(item); }); else if (line.startsWith('event:')) list.push(line); } } catch { return; }
+          list.push('ended');
+        })();
+        await settle();
+      } else if ('restart' in step) {
+        await halt(step.restart === 'kill' ? 'SIGKILL' : 'SIGTERM');
+        for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
+        await start();
+        await settle();
+        took.push({ at: `restart (${step.restart})`, files: filesNow() });
+      } else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
+      else if ('look' in step) { const file = path.join(root, step.look); took.push({ at: `file ${step.look}`, body: names.value(existsSync(file) ? parse(readFileSync(file, 'utf8')) : '<missing>') }); }
+    }
+    // Two seconds after a turn its chat is told to be idle.
+    for (let cooling = gather.raw.filter((line) => line.includes('"phase":"cooldown"')).length, end = Date.now() + 2500; cooling > 0 && Date.now() < end;) await Bun.sleep(50);
+    await settle();
+    if (process.env.PARITY_TIME) console.error(`${scene.id}: start ${(clock[1] as number) - (clock[0] as number)} ms, scene ${Date.now() - (clock[1] as number)} ms`);
+    const tidy = (line: string) => JSON.stringify(names.value(parse(line)));
+    // Background writers announce themselves when they are done, so their order against the turn is chance.
+    const aside = /"type":"(openchamber:session-metadata|openchamber:auto-review\.updated|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:session-archived|session.archived|session.unarchived|openchamber:render-later\.updated)"|"phase":"idle"/;
+    // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
+    const queued = /"type":"openchamber:message-queue/;
+    const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });
+    const note = /^PATCH \/api\/session\/[^/ ]+ \{"metadata"/;
+    return { scene: scene.id, took, events: gather.raw.filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: gather.raw.filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: gather.raw.filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
+      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads };
+  } finally {
+    await halt('SIGKILL').catch(() => {});
+    stub.stop();
+    if (process.env.PARITY_KEEP) console.error(`kept ${root}`);
+    else if (root.includes('/parity-chat-')) rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// The server takes its interface only from beside libexec, and a stub page is enough.
+const packages = new Map<string, string>();
+function packageOf(binary: string) {
+  const known = packages.get(binary);
+  if (known) return known;
+  const place = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-chat-package-'));
+  cpSync(path.dirname(realpathSync(binary)), path.join(place, 'libexec'), { recursive: true });
+  cpSync(realpathSync(binary), path.join(place, 'libexec/server'));
+  mkdirSync(path.join(place, 'dist'));
+  writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>', { mode: 0o600 });
+  packages.set(binary, place);
+  process.on('exit', () => { if (place.includes('/parity-chat-package-')) rmSync(place, { recursive: true, force: true }); });
+  return place;
+}

@@ -1,14 +1,5 @@
 namespace server
 
-priv fn session_tree_request(input: std.json.Value) -> bool {
-    let allowed: Vec<str> = ["worktree","branch","title","prompt","directory","projectId"]
-    let .Object { keys, .. } = input else { return false }
-    for i in 0..keys.len() {
-        if !allowed.contains(keys.get(i)) { return false }
-    }
-    input.get_view("worktree").is_some() && input.get_view("branch").is_some()
-}
-
 priv fn session_tree_reserved(owner: ResultOwner, key: str) -> bool needs { std.os.Libc } {
     let .Some(raw) = result_raw(owner.dir,"control-uncertain.json") else { return false }
     let keys = std.json.decode<Vec<str>>(raw) ?? return false
@@ -27,8 +18,7 @@ priv fn session_tree_enabled(config: Access, flag: Option<str>) -> bool {
 priv fn session_tree_live(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if meta.route_id != 182 || !config.git_writes || config.session_tree_root.path.is_empty() ||
-        config.session_tree_root != fork_root(config.root) || !repo_live(config,meta,pages) ||
-        !work_clean(config.profile.path) { return false }
+        config.session_tree_root != fork_root(config.root) || !repo_live(config,meta,pages) { return false }
     let reader = ocsettings.Reader.new(config.profile.path)
     let snapshot = reader.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
     if snapshot.settings != .Valid || (snapshot.preferences != .Valid && snapshot.preferences != .Missing) { return false }
@@ -43,7 +33,8 @@ priv fn session_tree_profile(config: Access) -> bool needs { std.sys.Fs, std.os.
     let source = config.session_tree_root.path.clone()
     if source.is_empty() || source == config.root { return valid_profile(config) }
     let managed = std.path.parent(std.path.parent(config.root) ?? "") ?? ""
-    if managed != "${config.profile.path}/worktrees" { return false }
+    // A worktree outside the profile is accepted by its Git links to the project.
+    if managed != "${config.profile.path}/worktrees" && worktree_primary(config.root) != source { return false }
     let owner = config.clone()
     owner.root = source
     valid_profile(owner)
@@ -102,131 +93,4 @@ priv layer SessionTreeGate(config: Access, meta: http.RequestMeta, pages: std.sy
         let .Some(row) = tree_registration(target) else { return false }
         row.branch == branch && !row.locked && call_live(pages,meta)
     }
-}
-
-priv fn session_tree_create(req: http.Request, call: occaller.Call, config: Access, meta: http.RequestMeta,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, doc: std.json.Value, mut owner: SessionWorkOwner,
-    home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response
-    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
-        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
-    if !session_tree_request(call.input) { return problem(501,"Unsupported worktree option") }
-    let .Object { keys, .. } = call.input else { return problem(400,"Invalid input") }
-    for i in 0..keys.len() {
-        let key = keys.get(i)
-        if !(call.input.get(key) ?? .Null).is_str() { return problem(400,"Invalid worktree option") }
-    }
-    if call.action != "session.create" || !(call.caller is .Cli(_)) || !call.session.is_empty() ||
-        !call.directory.is_empty() && call.directory != config.root || !session_tree_live(config,meta,pages) ||
-        call_projects(doc,config.root).len() != 1 { return problem(403,"Worktree not authorized") }
-    if check_work_owner(req,meta,config,pages,mut owner) is .Some(error) { return error }
-    let scope = ocdispatch.Scope { caller: .Cli, directory: config.root.clone(), project: ocknowledge.project_id(config.root),
-        target: "", allowed: true, now: machine_time() }
-    let plan = ocdispatch.plan(scope,call.action,call.input)
-    if plan is .Denied(error) { return json(error.status,error.json.clone()) }
-    let .Dispatch { payload, wait, .. } = plan else { return problem(403,"Dispatch denied") }
-    let args = std.json.Value.parse(payload) ?? return problem(400,"Invalid input")
-    let body = args.get("worktree") ?? return problem(400,"Missing worktree")
-    let name = field_text(body,"name")
-    let branch = field_text(body,"branchName")
-    if wait || !safe_id(name) || name.len() > 80 || name.starts_with("-") || name.ends_with("-") ||
-        name.contains("--") || branch.is_empty() || branch.starts_with("heads/") || branch.starts_with("refs/") ||
-        field_text(args,"prompt").starts_with("/") { return problem(400,"Invalid worktree option") }
-    if call.directory.is_empty() && field_text(call.input,"directory").trim().is_empty() &&
-        field_text(call.input,"projectId").trim().is_empty() { return problem(400,"directory is required") }
-    let env = std.sys.EnvMap.empty().set("HOME",home) ?? std.sys.EnvMap.empty()
-    provide { std.sys.Env.Fixed(move env) } {
-        let .Some(origin) = config.git_origin else { return problem(403,"Checkout unavailable") }
-        let .Some(tree) = tree_scope(config,origin,config.root,body,182) else { return problem(403,"Checkout unavailable") }
-        if tree.source_pin.revision != 0 || !tree_config_safe(origin.common_dir,origin.git_dir) ||
-            !refs_peer(config,origin) { return problem(403,"Worktree not authorized") }
-        let path = "${tree.root}/$name"
-        let uncertain = problem(503,"Dispatch could not be confirmed. Do not retry.")
-        let results = result_owner(config) ?? return uncertain
-        defer release_results(move results)
-        if results.file.fork_pending { return uncertain }
-        let operation: Vec<str> = [config.root.clone(),"session.create.worktree",path.clone(),branch.clone()]
-        let fence = std.enc.hex_32(std.crypto.sha256(std.json.encode(operation)))
-        let pin = config.clone()
-        pin.session_work_root = config.session_tree_root.clone()
-        let choice: Option<ControlSelection> = .None
-        provide { SessionWorkGate(pin,meta,pages) } {
-            if !field_text(args,"prompt").is_empty() {
-                match control_selection(config,doc,args,.Null) {
-                    .Ok(selected) => choice = .Some(selected.clone()),
-                    .Err(status) => return problem(status,"Session selection unavailable"),
-                }
-            }
-        }
-        if !session_tree_live(config,meta,pages) || !control_fence(results,config,fence,true) { return uncertain }
-        let response = git_write(req,meta,config,home,pages,repo,.Some(body.clone()),"",true)
-        if response.status != 200 {
-            if response.status == 409 || response.status == 403 || response.status == 501 {
-                let _ = control_fence(results,config,fence,false)
-            }
-            return response
-        }
-        // Reacquire the common writer lock and verify TREE's registration,
-        // owner stamp and ready checkpoint before any upstream write.
-        let dir = ocdirlock.pin(origin.common_dir) ?? return uncertain
-        let held = ocdirlock.hold(move dir,false) ?? return uncertain
-        defer held.close_quiet()
-        let .Some(target) = tree_owned(tree,path) else { return uncertain }
-        let stamp = refs_stamp(target)
-        if stamp.is_empty() || target == origin { return uncertain }
-        provide { SessionWorkGate(pin,meta,pages) } {
-            session_tree_dispatch(config,meta,pages,tree,target,stamp,scope,args,choice,mut results,fence)
-        }
-    }
-}
-
-priv fn session_tree_dispatch(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    tree: TreeScope, target: ocrepo.Checkout, stamp: str, scope: ocdispatch.Scope, args: std.json.Value,
-    choice: Option<ControlSelection>, mut results: ResultOwner, fence: str) -> http.Response
-    needs { DispatchGate, FetchNative, IndexProcess, ocrepo.Native, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    let local = config.clone()
-    local.root = target.root.clone()
-    let branch = field_text(args.get("worktree") ?? .Null,"branchName")
-    let uncertain = problem(503,"Dispatch could not be confirmed. Do not retry.")
-    if !dispatch_allowed(config) { return uncertain }
-    provide { SessionTreeGate(config,meta,pages,tree,target,branch,stamp) } {
-        let receipt = session_tree_submit(local,scope,args,choice,mut results,fence) ?? return uncertain
-        if !dispatch_allowed(local) || !control_fence(results,config,fence,false) { return uncertain }
-        json(200,receipt.encode())
-    }
-}
-
-priv fn session_tree_submit(config: Access, scope: ocdispatch.Scope, args: std.json.Value,
-    choice: Option<ControlSelection>, mut owner: ResultOwner, fence: str) -> Option<std.json.Value>
-    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
-    let .Some(id) = dispatch_create(config,scope,args,false,false,false,mut owner,fence,false,.Null,true) else { return .None }
-    if dispatch_baseline(config,id).is_none() { return .None }
-    let .Some(row) = dispatch_session(config,id) else { return .None }
-    let .Some(active) = dispatch_active(config) else { return .None }
-    if row.archived || !row.parent.is_empty() || active.get_view(id).is_some() || !dispatch_allowed(config) { return .None }
-    let receipt = std.json.object()
-    let tree = args.get("worktree") ?? return .None
-    let data = std.json.object()
-    data.push("name",.Str(field_text(tree,"name")))
-    data.push("branch",.Str(field_text(tree,"branchName")))
-    data.push("path",.Str(config.root.clone()))
-    receipt.push("worktree",data.finish())
-    receipt.push("directory",.Str(config.root.clone()))
-    receipt.push("projectId",.Str(scope.project.clone()))
-    receipt.push("sessionId",.Str(id.clone()))
-    let title = field_text(args,"title")
-    if !title.is_empty() { receipt.push("title",.Str(title)) }
-    receipt.push("promptDispatched",.Bool(choice.is_some()))
-    receipt.push("dispatchedAsCommand",.Bool(false))
-    if choice is .Some(selected) {
-        if !control_prepare_prompt(config,id,selected) || !dispatch_allowed(config) { return .None }
-        let prompt = std.json.object()
-        prompt.push("text",.Str(field_text(args,"prompt")))
-        let .Some(post) = execute(config,"/api/session/$id/prompt",.Some(prompt.finish().encode())) else { return .None }
-        if post.status != 200 { return .None }
-        let ack = std.json.Value.parse_bytes(post.body) ?? return .None
-        let .Some(message) = control_ack(ack,id) else { return .None }
-        receipt.push("assignmentId",.Str(message))
-        control_choice(mut receipt,selected)
-    }
-    .Some(receipt.finish())
 }

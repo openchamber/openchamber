@@ -4,6 +4,7 @@ priv struct AssistTurn {
     priv authored: str = ""
     priv complete: bool = false
     priv tools: Vec<str> = []
+    priv files: Option<u64> = .None
 }
 
 priv struct AssistContext {
@@ -14,6 +15,8 @@ priv struct AssistContext {
     priv reply: str = ""
     priv answered: u64 = 0
     priv asked: u64 = 0
+    // Whether the newest turn changed files. None when OpenCode did not say.
+    priv changed: Option<bool> = .None
 }
 
 priv struct AssistRecord {
@@ -21,6 +24,7 @@ priv struct AssistRecord {
     priv authored: str = ""
     priv complete: bool = false
     priv tools: Vec<str> = []
+    priv files: Option<u64> = .None
 }
 
 priv fn assist_transparent(row: std.json.Value) -> bool {
@@ -85,6 +89,7 @@ priv fn assist_record(row: std.json.Value) -> AssistRecord {
     }
     let record = AssistRecord { role }
     if record.role != "assistant" { return record }
+    if context_field(row, "snapshot").get_view("files") is .Some(files) { if files.is_array() { record.files = .Some(files.len()) } }
     let .Some(parts) = row.get_view("content") else { return record }
     for i in 0..parts.len() {
         let .Some(part) = parts.at_view(i) else { continue }
@@ -142,16 +147,19 @@ priv fn assist_context(config: Access, id: str) -> Option<AssistContext>
     let snapshot = history.finish()?
     if last.is_empty() || snapshot.turns.is_empty() { return .None }
     let turns: Vec<AssistTurn> = []
+    let changed: Option<bool> = .None
     let comments: Vec<str> = []
     for i in 0..records.len() {
         let record = records.get_view(records.len() - 1 - i)?
         if !record.authored.is_empty() { comments.push(record.authored.clone()) }
         if record.role == "synthetic" { continue }
         if record.role == "user" {
+            changed = .None
             turns.push(AssistTurn { authored: assist_excerpt(std.text.join(comments, "\n\n"), 1200) })
         } else if record.role == "assistant" && !turns.is_empty() {
             let index = turns.len() - 1
             turns[index].complete = record.complete
+            if record.files is .Some(count) { changed = .Some(count > 0 || changed == .Some(true)) }
             for label in record.tools { turns[index].tools.push(label.clone()) }
         }
         comments.clear()
@@ -159,5 +167,5 @@ priv fn assist_context(config: Access, id: str) -> Option<AssistContext>
     if turns.len() < snapshot.turns.len() || !turns[turns.len() - 1].complete { return .None }
     let first = turns.len() - snapshot.turns.len()
     .Some(AssistContext { history: snapshot, last, turns: turns.slice(first, turns.len()),
-        reply, answered, asked })
+        reply, answered, asked, changed })
 }

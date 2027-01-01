@@ -52,7 +52,7 @@ priv fn paired_flow_request(req:http.Request,meta:http.RequestMeta,config:Access
     let pin = ocdirlock.pin(config.profile.path) ?? return failed
     let held = ocdirlock.hold(move pin,true) ?? return failed
     defer held.close_quiet()
-    if !writer_dir(config,held.dir) || !work_clean(config.profile.path) { return failed }
+    if !writer_dir(config,held.dir) { return failed }
     if !(std.sys.Fs.exists("${config.profile.path}/workflow-runs-native") ?? return failed) {
         if meta.route_id == 321 && flow_input(req,"list",config.root) is .Ok(query) &&
             field_text(query,"sessionId") == "" { return json(200,"{\"runs\":[]}") }
@@ -114,7 +114,7 @@ priv fn managed_saved(req: http.Request, meta: http.RequestMeta, config: Access,
     let on = enabled == .Bool(true)
     let timers: Vec<AutomationTimer> = []
     if on {
-        if !automation_enabled(local) || !work_clean(local.profile.path) { return denied }
+        if !automation_enabled(local) { return denied }
         let script = automation_file(local,name,true) ?? return denied
         if field_text(input,"fingerprint") != script.fingerprint {
             return problem(409,"$name changed since it was listed; look at it again before you turn it on")

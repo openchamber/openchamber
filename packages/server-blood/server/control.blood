@@ -19,10 +19,14 @@ priv struct CallTicket {
     priv gzip: bool = false,
 }
 
+// Names work the server does by itself. Nobody can hang up on it, only a stop ends it.
+priv const OWN_WORK: u64 = 18446744073709551615
+
 priv fn call_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool needs { std.sys.Clock } {
     if meta.route_id == 307 { return archive_live(pages, meta) }
     pages.with_mutex { mut p =>
         if p.admission.closed { return false }
+        if meta.request_id == OWN_WORK { return true }
         let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
         if !ticket.tunnel.is_empty() && p.tunnel is .Some(owner) && !remote_open(owner.links, ticket.tunnel) { return false }
         ticket.id == meta.request_id && (ticket.until == 0 || std.sys.Clock.now() < ticket.until)
@@ -44,7 +48,6 @@ priv fn call_data(call: occaller.Call, move data: std.json.Value) -> http.Respon
 priv fn call_access(req: http.Request, config: Access) -> occaller.Access
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let denied = occaller.Access { authority: .Denied }
-    if req.route_id == 181 { return denied }
     let .Some(fields) = request_headers(req) else { return denied }
     if authorized(fields, config.token) { return occaller.Access { authority: .Cli("local") } }
     // A cookie ticket was minted by admission, never by a body field.
@@ -67,15 +70,13 @@ priv fn call_access(req: http.Request, config: Access) -> occaller.Access
 priv fn peer_gate(req: http.Request, call: occaller.Call, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Response>
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let .Hub(id) = call.caller else { return .None }
-    if req.route_id != 183 && !(req.route_id == 182 && peer_control(call.action)) { return .Some(problem(403, "Owner access required")) }
+    if req.route_id != 183 && req.route_id != 182 { return .Some(problem(403, "Owner access required")) }
     let access = call_access(req, config)
     let .Hub(current) = access.authority else { return .Some(problem(401, "Unauthorized")) }
     if current != id || !access.allow_remote { return .Some(problem(403, "Hub access was revoked on this computer")) }
-    if !access.allow_agents {
-        return .Some(call_error(call, 403, "This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user.", "refused_by_policy"))
-    }
+    if req.route_id == 182 && peer_route_action(call.action) { return .Some(problem(403, "Use the paired hub agent route for this action.")) }
     // The tool switch covers this computer's own agents and the peer actions.
-    if req.route_id == 182 { return .None }
+    if req.route_id == 182 && call.action != "session.status" { return .None }
     let snapshot = reader.with { mut state =>
         state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
     }
@@ -92,14 +93,6 @@ priv fn peer_gate(req: http.Request, call: occaller.Call, config: Access, reader
 
 priv fn call_projects(doc: std.json.Value, root: str) -> std.json.Value {
     project_rows(doc, root, "")
-}
-
-// The password CLI signs in as a human. A paired device can also be Human,
-// but does not have the owner's session cookie.
-priv fn owner_project_list(call: occaller.Call, config: Access, cookie: bool) -> bool {
-    config.cli_ui && config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() &&
-        call.directory.is_empty() && call.session.is_empty() &&
-        (call.caller is .Cli(_) || (cookie && call.caller is .Human(_)))
 }
 
 priv fn project_rows(doc: std.json.Value, root: str, chats_path: str) -> std.json.Value {
@@ -178,49 +171,5 @@ priv fn call_folders(call: occaller.Call, config: Access, member: str = "") -> h
     result.push("scopeKey", .Str(config.root.clone()))
     result.push("folders", .List { items: rows.items })
     result.push("currentFolder", current)
-    call_data(call, result.finish())
-}
-
-priv fn call_status(call: occaller.Call, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let id = field_text(call.input, "sessionId").trim()
-    if id.is_empty() { return call_error(call, 400, "sessionId is required") }
-    let missing = "Session not found: $id"
-    if !safe_id(id) || pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) {
-        return call_error(call, 404, missing, "session_not_found")
-    }
-    if config.upstream == 0 { return call_error(call, 503, "OpenCode unavailable") }
-    let .Some(reply) = execute(config, "/api/session/$id", .None) else { return call_error(call, 503, "Session unavailable") }
-    if reply.status == 404 { return call_error(call, 404, missing, "session_not_found") }
-    if reply.status != 200 { return call_error(call, 503, "Session unavailable") }
-    let doc = std.json.Value.parse_bytes(reply.body) ?? return call_error(call, 502, "Invalid session response")
-    let record = doc.get("data") ?? .Null
-    let direct = field_text(record, "directory")
-    let location = field_text(record.get("location") ?? .Null, "directory")
-    let metadata = record.get("metadata") ?? .Null
-    if field_text(record, "id") != id || (direct != config.root && location != config.root) ||
-        (!direct.is_empty() && direct != config.root) || (!location.is_empty() && location != config.root) ||
-        (!metadata.is_null() && !metadata.is_object()) || (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) {
-        return call_error(call, 404, missing, "session_not_found")
-    }
-    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
-    let .Some(active) = execute(config, "/api/session/active", .None) else { return call_error(call, 503, "Session status unavailable") }
-    if active.status != 200 { return call_error(call, 503, "Session status unavailable") }
-    let report = std.json.Value.parse_bytes(active.body) ?? return call_error(call, 500, "Invalid session status response")
-    let data = report.get("data") ?? .Null
-    if !data.is_object() || (report.get("partial") ?? .Bool(false)) != .Bool(false) ||
-        (report.get("complete") ?? .Bool(true)) != .Bool(true) { return call_error(call, 500, "Invalid session status response") }
-    let bytes: u64 = 0
-    let .Some(open) = call_waiting(config, data, id, mut bytes) else { return call_error(call, 503, "Session status unavailable") }
-    let waits = open.get(id) ?? .Null
-    if pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) { return call_error(call, 404, missing, "session_not_found") }
-    let status = std.json.object()
-    status.push("type", .Str(if data.get_view(id).is_none() { "idle" } else if waits.len() > 0 { "waiting" } else { "busy" }))
-    if waits.len() > 0 { status.push("waitingOn", waits) }
-    let result = std.json.object()
-    result.push("sessionId", .Str(id))
-    result.push("directory", .Str(config.root.clone()))
-    result.push("sessionStatus", status.finish())
     call_data(call, result.finish())
 }

@@ -1,0 +1,431 @@
+namespace ocsession
+
+// The extension link request as session-linked-issues.ts reads it. The entry
+// keeps its unknown fields in their original order, as a zod loose object does.
+pub struct ExtLinkOperation {
+    pub unlink: bool
+    pub guest_id: str
+    pub storage_id: str
+    pub frame_directory: Option<str>,
+    pub entry: std.json.Value,
+    pub url: str,
+}
+
+pub enum ExtLinkOutcome {
+    Patch(std.json.Value),
+    Unchanged,
+    NoMatch,
+}
+
+priv struct ExtLinkScope {
+    id: str,
+    storage_id: str,
+    frame_directory: Option<str>,
+}
+
+priv fn ext_units(s: str) -> u64 {
+    let units: u64 = 0
+    for c in s.chars() { units += if c > 65535 { 2 } else { 1 } }
+    units
+}
+
+// external-addresses.ts isAppUrlScheme, with URL_SCHEME and the reserved list.
+priv fn ext_app_scheme(scheme: str) -> bool {
+    if scheme.len() < 2 || scheme.len() > 32 { return false }
+    for i in 0..scheme.len() {
+        let c = scheme.byte(i)
+        if i == 0 {
+            if !(c >= 'a' && c <= 'z') { return false }
+        } else if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.') {
+            return false
+        }
+    }
+    match scheme {
+        "http" | "https" | "mailto" | "tel" | "sms" | "callto" | "cid" | "xmpp" | "irc" | "news" | "nntp" | "feed" | "webcal" |
+        "javascript" | "data" | "vbscript" | "blob" | "filesystem" | "about" | "chrome" | "chrome-extension" | "devtools" |
+        "moz-extension" | "ms-browser-extension" | "file" | "ws" | "wss" | "ftp" | "ftps" | "smb" | "cifs" | "intent" |
+        "ms-msdt" | "ms-officecmd" | "search-ms" | "search" | "shell" | "openchamber" | "openchamber-ui" | "capacitor" => false,
+        _ => true,
+    }
+}
+
+/// `linkAddress` from session-linked-issues.ts: the WHATWG href when the
+/// scheme is http(s) or an app scheme, otherwise none.
+pub fn ext_link_address(value: str) -> Option<str> {
+    let parsed = std.url.parse(value) ?? return .None
+    let scheme = parsed.scheme
+    if scheme != "http" && scheme != "https" && !ext_app_scheme(scheme) { return .None }
+    .Some(parsed.text)
+}
+
+priv fn ext_nonempty(value: std.json.Value, key: str) -> Option<str> {
+    let s = field(value, key).as_str() ?? return .None
+    if s.is_empty() { return .None }
+    .Some(s)
+}
+
+priv fn ext_scope(data: std.json.Value) -> Option<ExtLinkScope> {
+    let value = field(data, "extension")
+    if !value.is_object() { return .None }
+    let id = ext_nonempty(value, "id")?
+    let storage_id = ext_nonempty(value, "storageId")?
+    let frame_directory: Option<str> = .None
+    if value.get_view("frameDirectory") is .Some(raw) {
+        let text = raw.as_str() ?? return .None
+        let trimmed = trim(text)
+        if trimmed.is_empty() { return .None }
+        frame_directory = .Some(move trimmed)
+    }
+    .Some(ExtLinkScope { id: move id, storage_id: move storage_id, frame_directory: move frame_directory })
+}
+
+priv fn ext_url(value: std.json.Value) -> Option<str> {
+    let raw = value.as_str() ?? return .None
+    let url = trim(raw)
+    if ext_units(url) > 2000 { return .None }
+    if ext_link_address(url).is_none() { return .None }
+    .Some(move url)
+}
+
+priv fn ext_guest_entry(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_object() { return .None }
+    let _ = ext_nonempty(value, "id")?
+    let _ = ext_nonempty(value, "title")?
+    if field(value, "kind").as_str() != .Some("guest") { return .None }
+    let _ = ext_nonempty(value, "identifier")?
+    let url = ext_url(field(value, "url"))?
+    if value.get_view("providerId") is .Some(provider) {
+        let s = provider.as_str() ?? return .None
+        if s.is_empty() { return .None }
+    }
+    let .Object { keys, values } = value else { return .None }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys.get(i) == "url" { out.push(keys.get(i), .Str(url.clone())) }
+        else { out.push(keys.get(i), values.get(i).clone()) }
+    }
+    .Some(out.finish())
+}
+
+/// The validated operation, or none for the 400 "Invalid extension link operation."
+pub fn ext_link_operation(data: std.json.Value) -> Option<ExtLinkOperation> {
+    if !data.is_object() { return .None }
+    let operation = field(data, "operation").as_str() ?? return .None
+    let scope = ext_scope(data)?
+    if operation == "link" {
+        let entry = ext_guest_entry(field(data, "entry"))?
+        let url = field(entry, "url").as_str() ?? return .None
+        return .Some(ExtLinkOperation { unlink: false, guest_id: move scope.id, storage_id: move scope.storage_id,
+            frame_directory: move scope.frame_directory, entry: move entry, url: move url })
+    }
+    if operation == "unlink" {
+        let url = ext_url(field(data, "url"))?
+        return .Some(ExtLinkOperation { unlink: true, guest_id: move scope.id, storage_id: move scope.storage_id,
+            frame_directory: move scope.frame_directory, entry: .Null, url: move url })
+    }
+    .None
+}
+
+priv fn ext_set(value: std.json.Value, key: str, item: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let found = false
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != key { out.push(keys.get(i), values.get(i)) }
+            else if !found { out.push(key, item.clone()); found = true }
+        }
+    }
+    if !found { out.push(key, item) }
+    out.finish()
+}
+
+priv fn ext_list(metadata: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if !metadata.is_object() { return out }
+    let openchamber = field(metadata, "openchamber")
+    if !openchamber.is_object() { return out }
+    let items = field(openchamber, "linked_issues")
+    if !items.is_array() { return out }
+    for i in 0..items.len() { out.push(items.at(i) ?? .Null) }
+    out
+}
+
+priv fn ext_stored_ok(item: std.json.Value) -> bool {
+    if !item.is_object() { return false }
+    if !field(item, "id").is_str() || !field(item, "url").is_str() || !field(item, "kind").is_str() { return false }
+    if item.get_view("number") is .Some(number) && !number.is_number() { return false }
+    true
+}
+
+priv fn ext_owned(item: std.json.Value, session_id: str, storage_id: str) -> bool {
+    if field(item, "kind").as_str() != .Some("guest") { return false }
+    let owner = field(item, "extensionLinkOwner")
+    if !owner.is_object() { return false }
+    let sid = field(owner, "sessionId").as_str() ?? return false
+    let storage = field(owner, "storageId").as_str() ?? return false
+    sid == session_id && storage == storage_id
+}
+
+priv fn ext_owner(session_id: str, storage_id: str) -> std.json.Value {
+    let owner = std.json.object()
+    owner.push("sessionId", .Str(session_id.clone()))
+    owner.push("storageId", .Str(storage_id.clone()))
+    owner.finish()
+}
+
+// guestProviderId from session-linked-issues.ts.
+priv fn ext_provider(extension_id: str, requested: Option<str>) -> str {
+    let value = (requested ?? return extension_id.clone()).clone()
+    if value == extension_id { return extension_id.clone() }
+    let prefix = "node:"
+    if value.len() != prefix.len() + 12 + 1 + extension_id.len() { return extension_id.clone() }
+    if !value.starts_with(prefix) { return extension_id.clone() }
+    for i in 0..12 {
+        let c = value.byte(prefix.len() + i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return extension_id.clone() }
+    }
+    if value.byte(prefix.len() + 12) != ':' { return extension_id.clone() }
+    if value[prefix.len() + 13..value.len()].clone() != extension_id { return extension_id.clone() }
+    value
+}
+
+priv fn ext_linked_at(stored: std.json.Value, entry: std.json.Value) -> Option<std.json.Value> {
+    if stored.get_view("linkedAt") is .Some(value) && !value.is_null() { return .Some(value.to_owned()) }
+    if entry.get_view("linkedAt").is_some() { return .Some(field(entry, "linkedAt")) }
+    .None
+}
+
+priv fn ext_entry_with(entry: std.json.Value, id: str, provider: str, session_id: str, storage_id: str,
+    linked: Option<std.json.Value>) -> std.json.Value {
+    let out = ext_set(entry, "id", .Str(id.clone()))
+    out = ext_set(out, "providerId", .Str(provider.clone()))
+    if linked is .Some(value) { out = ext_set(out, "linkedAt", value) }
+    ext_set(out, "extensionLinkOwner", ext_owner(session_id, storage_id))
+}
+
+priv fn ext_patch(items: Vec<std.json.Value>) -> std.json.Value {
+    std.json.Value.parse("{\"openchamber\":{\"linked_issues\":${std.json.encode(items)}}}") ?? .Null
+}
+
+priv fn ext_thread_url(value: str) -> str {
+    let trimmed = trim(value)
+    let end = trimmed.len()
+    while end > 0 && trimmed.byte(end - 1) == 47 { end -= 1 }
+    std.text.ascii_lower_str(trimmed[0..end].clone())
+}
+
+priv fn ext_same_linked(item: std.json.Value, incoming: std.json.Value) -> bool {
+    if field(item, "id").as_str() == field(incoming, "id").as_str() { return true }
+    let kind = text(item, "kind")
+    if kind != "issue" && kind != "pull" { return false }
+    if kind != text(incoming, "kind") { return false }
+    if !field(item, "number").is_number() || !field(incoming, "number").is_number() { return false }
+    if field(item, "number").as_f64() != field(incoming, "number").as_f64() { return false }
+    ext_thread_url(text(item, "url")) == ext_thread_url(text(incoming, "url"))
+}
+
+// buildLinkedIssuesPatch for the unowned same-ID refresh: remove by identity,
+// then append.
+priv fn ext_manual_patch(metadata: std.json.Value, entry: std.json.Value) -> Option<std.json.Value> {
+    let current = ext_list(metadata)
+    let next: Vec<std.json.Value> = []
+    for item in current {
+        let keep = !ext_stored_ok(item) || !ext_same_linked(item, entry)
+        if keep { next.push(item.clone()) }
+    }
+    next.push(entry.clone())
+    let encoded = std.json.encode(next)
+    if encoded == std.json.encode(current) { return .None }
+    .Some(ext_patch(next))
+}
+
+/// buildExtensionLinksPatch: the metadata patch, none when nothing changes, or
+/// NoMatch for an unlink that named no link this extension owns.
+pub fn ext_link_patch(metadata: std.json.Value, operation: ExtLinkOperation, session_id: str, storage_id: str) -> ExtLinkOutcome {
+    let current = ext_list(metadata)
+    if operation.unlink {
+        let address = ext_link_address(operation.url) ?? ""
+        let next: Vec<std.json.Value> = []
+        for item in current {
+            if !ext_stored_ok(item) { next.push(item.clone()); continue }
+            let entry_url = field(item, "url").as_str() ?? ""
+            let entry_address = ext_link_address(entry_url) ?? ""
+            if entry_address != address || !ext_owned(item, session_id, storage_id) { next.push(item.clone()) }
+        }
+        if next.len() == current.len() { return .NoMatch }
+        return .Patch(ext_patch(next))
+    }
+    let entry = operation.entry.clone()
+    let identifier = text(entry, "identifier")
+    let extension_id = operation.guest_id
+    let requested: Option<str> = if entry.get_view("providerId") is .Some(value) { value.as_str() } else { .None }
+    let provider = ext_provider(extension_id, requested)
+    let id = "guest:$provider:$identifier"
+    let legacy = "guest:${extension_id}:$identifier"
+    let address = ext_link_address(operation.url) ?? ""
+    let matches: Vec<u64> = []
+    for i in 0..current.len() {
+        let item = current.get_cloned(i) ?? .Null
+        if !ext_stored_ok(item) { continue }
+        let entry_address = ext_link_address(field(item, "url").as_str() ?? "") ?? ""
+        if field(item, "id").as_str() == .Some(id.clone()) || entry_address == address { matches.push(i) }
+    }
+    if matches.len() == 0 {
+        let added = ext_entry_with(entry, id, provider, session_id, storage_id, .None)
+        let next: Vec<std.json.Value> = []
+        for item in current { next.push(item.clone()) }
+        next.push(added)
+        return .Patch(ext_patch(next))
+    }
+    let at = matches.get_cloned(0) ?? 0
+    let existing = current.get_cloned(at) ?? .Null
+    if matches.len() != 1 || !ext_stored_ok(existing) { return .Unchanged }
+    let existing_id = field(existing, "id").as_str() ?? ""
+    if existing_id == legacy && id != legacy && ext_owned(existing, session_id, storage_id) {
+        let linked = ext_linked_at(existing, entry)
+        let refreshed = ext_entry_with(entry, id, provider, session_id, storage_id, linked)
+        if equal(existing, refreshed) { return .Unchanged }
+        let next: Vec<std.json.Value> = []
+        for i in 0..current.len() {
+            if i == at { next.push(refreshed.clone()) } else { next.push((current.get_cloned(i) ?? .Null).clone()) }
+        }
+        return .Patch(ext_patch(next))
+    }
+    if existing_id != id { return .Unchanged }
+    if existing.get_view("extensionLinkOwner").is_none() {
+        let refreshed = ext_entry_with(entry, id, provider, session_id, storage_id, .None)
+        // Refresh without taking ownership: omit the owner the helper added.
+        let plain = without_owner(refreshed)
+        let patched = ext_manual_patch(metadata, plain)
+        if patched is .None { return .Unchanged }
+        return .Patch(patched ?? .Null)
+    }
+    if !ext_owned(existing, session_id, storage_id) { return .Unchanged }
+    let linked = ext_linked_at(existing, entry)
+    let refreshed = ext_entry_with(entry, id, provider, session_id, storage_id, linked)
+    if equal(existing, refreshed) { return .Unchanged }
+    let next: Vec<std.json.Value> = []
+    for i in 0..current.len() {
+        if i == at { next.push(refreshed.clone()) } else { next.push((current.get_cloned(i) ?? .Null).clone()) }
+    }
+    .Patch(ext_patch(next))
+}
+
+// ---- minimal manifest projection for extension links availability ----
+
+pub struct ExtManifest {
+    pub id: str,
+    pub frame: bool,
+    pub requested: Vec<str>,
+}
+
+priv fn ext_truthy(value: std.json.Value) -> bool {
+    if value.is_null() { return false }
+    if value.is_bool() { return value.as_bool() ?? false }
+    if value.is_str() { return true }
+    if value.is_number() { return (value.as_f64() ?? 0.0) != 0.0 }
+    true
+}
+
+priv fn ext_text(value: std.json.Value, key: str) -> str {
+    field(value, key).as_str() ?? ""
+}
+
+priv fn ext_array_nonempty(value: std.json.Value, key: str) -> bool {
+    let list = field(value, key)
+    list.is_array() && list.len() > 0
+}
+
+priv fn ext_strings(value: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let list = field(value, key)
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        let item = list.at(i) ?? .Null
+        if item.is_str() { out.push(item.as_str() ?? "") }
+    }
+    out
+}
+
+priv fn ext_any_payload_messages(actions: std.json.Value) -> bool {
+    if !actions.is_array() { return false }
+    for i in 0..actions.len() {
+        let action = actions.at(i) ?? .Null
+        if !action.is_object() { continue }
+        let payload = field(action, "payload")
+        if payload.is_array() {
+            for j in 0..payload.len() {
+                if (payload.at(j) ?? .Null).as_str() == .Some("messages") { return true }
+            }
+        }
+    }
+    false
+}
+
+// requestedGuestCapabilities(contributes) in capabilities.ts.
+pub fn ext_requested_capabilities(contributes: std.json.Value) -> Vec<str> {
+    let wanted = Set.new<str>()
+    for cap in ext_strings(contributes, "capabilities") { let _ = wanted.insert(cap.clone()) }
+    if ext_any_payload_messages(field(contributes, "actions")) { let _ = wanted.insert("conversation") }
+    let service = field(contributes, "service")
+    if ext_truthy(service) {
+        let _ = wanted.insert("service")
+        let provides = ext_strings(service, "provides")
+        if provides.contains("opencode") { let _ = wanted.insert("opencode") }
+    }
+    if ext_truthy(field(contributes, "integration")) { let _ = wanted.insert("network") }
+    if ext_array_nonempty(contributes, "filesystem") { let _ = wanted.insert("filesystem") }
+    if ext_array_nonempty(contributes, "origins") { let _ = wanted.insert("origins") }
+    if ext_array_nonempty(contributes, "urlSchemes") { let _ = wanted.insert("urlSchemes") }
+    let events = field(contributes, "sessionEvents")
+    let control = field(contributes, "sessionControl")
+    if ext_truthy(field(events, "content")) || ext_truthy(field(control, "content")) { let _ = wanted.insert("transcript") }
+    if ext_truthy(control) {
+        let _ = wanted.insert("sessionControl")
+        if ext_truthy(field(control, "answers")) { let _ = wanted.insert("sessionAnswers") }
+    }
+    if ext_truthy(field(contributes, "instructions")) { let _ = wanted.insert("instructions") }
+    if ext_truthy(field(contributes, "skills")) { let _ = wanted.insert("skills") }
+    if ext_truthy(field(contributes, "opencodePlugin")) { let _ = wanted.insert("opencodePlugin") }
+    if ext_truthy(field(contributes, "links")) { let _ = wanted.insert("links") }
+    if ext_array_nonempty(contributes, "inlineWidgets") { let _ = wanted.insert("inlineWidgets") }
+    if ext_array_nonempty(contributes, "waits") { let _ = wanted.insert("wake") }
+    if ext_truthy(field(contributes, "marks")) { let _ = wanted.insert("marks") }
+    if ext_truthy(field(contributes, "providerAccounts")) { let _ = wanted.insert("providerAccounts") }
+    let order: Vec<str> = ["prompt", "sessions", "files", "model", "shells", "knowledge", "workflows", "microphone",
+        "notify", "conversation", "service", "network", "filesystem", "origins", "urlSchemes", "transcript",
+        "sessionControl", "sessionAnswers", "instructions", "skills", "opencodePlugin", "opencode", "links",
+        "inlineWidgets", "wake", "marks", "providerAccounts"]
+    let out: Vec<str> = []
+    for cap in order { if wanted.contains(cap) { out.push(cap.clone()) } }
+    out
+}
+
+// hasGuestFrame(inspectGuestPackage(...)) and the fields ext-links needs.
+pub fn ext_manifest(document: std.json.Value) -> Option<ExtManifest> {
+    if !document.is_object() { return .None }
+    let block = if document.get_view("openchamber") is .Some(inner) {
+        if !inner.is_object() { return .None }
+        inner.to_owned()
+    } else { document }
+    let contributes = field(block, "contributes")
+    if !contributes.is_object() { return .None }
+    let panel = field(contributes, "panel")
+    if !panel.is_object() { return .None }
+    let lifted = field(block, "id").as_str() ?? ""
+    let id = if lifted.is_empty() { ext_text(panel, "id") } else { lifted }
+    if id.is_empty() { return .None }
+    let panel_entry = ext_text(panel, "entry")
+    let background = ext_text(field(contributes, "background"), "entry")
+    let page_value = field(contributes, "page")
+    let page = if page_value.is_bool() && (page_value.as_bool() ?? false) {
+        panel_entry.clone()
+    } else if page_value.is_object() { ext_text(page_value, "entry") } else { "" }
+    let status_value = field(contributes, "statusSection")
+    let status = if status_value.is_bool() && (status_value.as_bool() ?? false) {
+        panel_entry.clone()
+    } else if status_value.is_object() { ext_text(status_value, "entry") } else { "" }
+    let frame = !panel_entry.is_empty() || !background.is_empty() || !page.is_empty() || !status.is_empty() ||
+        ext_array_nonempty(contributes, "fileEditors") || ext_array_nonempty(contributes, "blocks")
+    .Some(ExtManifest { id: move id, frame, requested: ext_requested_capabilities(contributes) })
+}

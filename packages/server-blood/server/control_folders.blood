@@ -27,40 +27,13 @@ priv fn folder_validation(call: occaller.Call, dir: str, project: str) -> Option
     .None
 }
 
-priv fn write_folder(call: occaller.Call, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ModelCollation } {
-    // Control has no caller session. Only an explicit, visible session in the authorized root can be filed.
-    let id = if call.action == "folder.move" { context_trim(field_text(call.input, "sessionId")) } else { "" }
-    if call.action == "folder.move" {
-        if id.is_empty() {
-            return call_error(call, 400, "sessionId is required to move a session in the project root; pass a worktree directory to move a worktree")
-        }
-        if !safe_id(id) || pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) {
-            return call_error(call, 404, "Session not found: $id")
-        }
-        let session = history_session(config, id)
-        if session.status == 404 { return call_error(call, 404, "Session not found: $id") }
-        if session.status != 200 { return call_error(call, 503, "Session unavailable") }
-    }
-    // Serialize lookup and apply together with /api/session-folders, after the upstream read.
-    writes.with { mut _guard =>
-        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
-        if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-        if refusal(config, config.root, false) is .Some(answer) { return answer }
-        if !id.is_empty() && pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) {
-            return call_error(call, 404, "Session not found: $id")
-        }
-        queue.with_mutex { mut q => folder_commit(call, config.profile.path, config.root, id, mut q) }
-    }
-}
-
-priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str, mut q: QueueOwner, tree: str = "") -> http.Response
+priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str, mut q: QueueOwner, tree: str = "", gone: str = "") -> http.Response
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ModelCollation } {
     let creating = call.action == "folder.create"
     let failure = if creating { "Failed to create sidebar folder" } else { "Failed to update sidebar folders" }
     let snapshot = ocfolders.read(profile) catch {
-        ocfolders.Error.Corrupt => return call_error(call, 500, "Stored session folders are malformed"),
-        ocfolders.Error.Invalid | ocfolders.Error.Io | ocfolders.Error.TooLarge => return call_error(call, 500, failure),
+        ocfolders.Error.Corrupt(_) => return call_error(call, 500, "Stored session folders are malformed"),
+        ocfolders.Error.Invalid(_) | ocfolders.Error.Io | ocfolders.Error.TooLarge(_) => return call_error(call, 500, failure),
     }
     let doc = std.json.Value.parse(snapshot.json) ?? return call_error(call, 500, failure)
     let rows = (doc.get("foldersMap") ?? .Null).get(root) ?? .Null
@@ -134,6 +107,13 @@ priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str
         if tree.is_empty() { target.push("sessionId", .Str(session.clone())) }
         else { target.push("directory", .Str(tree.clone())) }
         result.push("target", target.finish())
+        if !gone.is_empty() && gone != session {
+            let left = std.json.object()
+            left.push("type", .Str("unassign"))
+            left.push("scopeKey", .Str(root.clone()))
+            left.push("sessionIds", queue_list([.Str(gone.clone())]))
+            changes.push(left.finish())
+        }
         let change = std.json.object()
         change.push("type", .Str(if remove { "unassign" } else { "assign" }))
         change.push("scopeKey", .Str(root.clone()))
@@ -147,8 +127,8 @@ priv fn folder_commit(call: occaller.Call, profile: str, root: str, session: str
         body.push("changes", .List { items: changes.items })
         let batch = ocfolders.parse(body.finish().encode()) ?? return call_error(call, 400, "Invalid session folder changes")
         let saved = ocfolders.apply(profile, batch, now, []) catch {
-            ocfolders.Error.TooLarge => return call_error(call, 413, "Session folders too large"),
-            ocfolders.Error.Invalid | ocfolders.Error.Io | ocfolders.Error.Corrupt => return call_error(call, 500, failure),
+            ocfolders.Error.TooLarge(_) => return call_error(call, 413, "Session folders too large"),
+            ocfolders.Error.Invalid(_) | ocfolders.Error.Io | ocfolders.Error.Corrupt(_) => return call_error(call, 500, failure),
         }
         if !creating { result.push("moved", .Bool(saved.changed)) }
         folder_notice(mut q.events,saved)

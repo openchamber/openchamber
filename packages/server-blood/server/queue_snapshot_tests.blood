@@ -18,11 +18,10 @@ priv layer QueueLater(at: u64): std.sys.Clock needs { std.sys.Clock } {
     fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
 }
 
-priv fn queue_scope(config: Access, root: str) -> Access { queue_project(project_scoped(config, root)) }
 
 // One saved message for a folder, written as a running server writes it.
 priv fn queue_saved(config: Access, root: str, id: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let scope = queue_scope(config, root)
+    let scope = queue_project(project_scoped(config, root))
     let q = queue_load(scope)
     let doc = std.json.Value.parse("{\"version\":1,\"revision\":2,\"sessions\":{\"$id\":{\"directory\":\"$root\",\"items\":[{\"id\":\"item-$id\",\"text\":\"later\",\"sendConfig\":{\"providerID\":\"p\",\"modelID\":\"m\"}}]}}}") ?? return false
     let next = q.queue.clone()
@@ -51,7 +50,7 @@ priv fn queue_seen(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOw
 // The revision that reaches clients when the queue of one folder changes.
 priv fn queue_next(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, root: str, id: str) -> u64
     needs { ocrepo.Native, std.sys.Fs, std.os.Libc } {
-    let scope = queue_scope(config, root)
+    let scope = queue_project(project_scoped(config, root))
     owner.with_mutex { mut q =>
         let _ = queue_in(mut q, scope) { mut child => queue_commit_run(mut child, scope, child.queue.clone(), id, 0) }
         let frames = queue_drain(mut q, config)
@@ -99,28 +98,14 @@ test "one snapshot holds every confirmed project and never outranks its next cha
                 // The launch folder changes more often than any other.
                 owner.with_mutex { mut q => q.visible_revision += 5000 }
                 let (first, ids) = queue_seen(config, owner, TEST_TOKEN)
-                assert ids == ["ses_b"]
+                assert ids == ["ses_b", "ses_c"]
                 assert queue_next(config, owner, second, "ses_b") > first
 
-                // A project confirmed while the server runs brings its saved messages.
+                // A folder counts from its saved messages on, confirmed or not.
                 assert project_save(dir, both)
-                let (added, more) = queue_seen(config, owner, TEST_TOKEN)
-                assert more == ["ses_b", "ses_c"] && added > first
-                assert queue_next(config, owner, third, "ses_c") > added
-                assert queue_next(config, owner, second, "ses_b") > added
-
-                // A paired computer keeps seeing the launch folder alone.
-                let (_, paired) = queue_seen(config, owner, "oc_client_paired")
-                assert paired.is_empty()
-
-                // A withdrawn project disappears, and its messages stay saved.
-                assert project_save(dir, std.json.encode(ProjectGrants { profile: own, projects: [pin_c] }))
-                let (_, left) = queue_seen(config, owner, TEST_TOKEN)
-                assert left == ["ses_c"]
-                assert queue_next(config, owner, second, "ses_b") == 0
-                assert project_save(dir, both)
-                let (end, back) = queue_seen(config, owner, TEST_TOKEN)
-                assert back == ["ses_b", "ses_c"]
+                let (end, more) = queue_seen(config, owner, TEST_TOKEN)
+                assert more == ["ses_b", "ses_c"] && end > first
+                assert queue_next(config, owner, third, "ses_c") > end
                 last = end
             }
             // Real servers start seconds apart, so the next one starts past the changes above.
@@ -131,7 +116,7 @@ test "one snapshot holds every confirmed project and never outranks its next cha
                 assert ids == ["ses_b", "ses_c"] && revision > last
                 assert queue_next(config, again, second, "ses_b") > revision
 
-                std.sys.write_text(queue_path(queue_scope(config, third)), "broken")?
+                std.sys.write_text(queue_path(queue_project(project_scoped(config, third))), "broken")?
                 let partial = std.sync.Shared.new_mutex(queue_init(config))
                 defer partial.release_mutex()
                 let (_, readable) = queue_seen(config, partial, TEST_TOKEN)

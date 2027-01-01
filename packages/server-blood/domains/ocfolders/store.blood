@@ -13,29 +13,32 @@ priv fn load(dir: str, repair: bool) -> Option<State> needs { std.sys.Fs } fails
         std.sys.IoError { kind: .NotFound, .. } => return .None,
         std.sys.IoError { .. } => { fail .Io },
     }
-    let text = bytes.to_str() catch { std.Malformed { .. } => { fail .Corrupt } }
+    let text = bytes.to_str() catch { std.Malformed { .. } => { fail .Corrupt("Stored session folders are malformed") } }
     if (try state(text)) is .Ok(parsed) { return .Some(parsed) }
     if repair {
         // A valid document outside the native decoder's limits is not a
         // broken file. A legacy merge must not silently replace it.
         if (try std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: text.len() })) is .Ok(_) {
-            if (try validate_text(text)).is_err() { fail .Corrupt }
+            if (try validate_text(text)).is_err() { fail .Corrupt("Stored session folders are malformed") }
         }
         return .None
     }
-    fail .Corrupt
+    if (try std.json.Doc.parse_with(text, std.json.ParseOptions { max_depth: text.len() })).is_err() {
+        fail .Corrupt("Stored session folders are malformed")
+    }
+    fail .Corrupt("Stored session folders have an invalid shape")
 }
 
 pub fn read(data_dir: str) -> Snapshot needs { std.sys.Fs } fails { Error } {
     let .Some(s) = load(data_dir, false)? else {
         return Snapshot { exists: false, changed: false, json: r#"{"version":1}"# }
     }
-    if s.revision <= 0.0 { fail .Corrupt }
+    if s.revision <= 0.0 { fail .Corrupt("Stored session folders have an invalid shape") }
     Snapshot { exists: true, changed: false, json: std.json.encode(s.fields) }
 }
 
 priv fn pretty(text: str) -> str fails { Error } {
-    std.json.format_pretty(text) catch { std.json.Bad { .. } => { fail .Invalid } }
+    std.json.format_pretty(text) catch { std.json.Bad { .. } => { fail .Invalid("Invalid session folder changes") } }
 }
 
 priv fn save(dir: str, mut s: State, patch: bool, changed: bool) -> Snapshot needs { std.sys.Fs } fails { Error } {
@@ -49,7 +52,7 @@ priv fn save(dir: str, mut s: State, patch: bool, changed: bool) -> Snapshot nee
         if s.fields.contains("folderOrder") { s.fields.insert("folderOrder", value(s.order)) }
     }
     let json = std.json.encode(s.fields)
-    if patch && json.len() > 4194304 { fail .TooLarge }
+    if patch && json.len() > 4194304 { fail .TooLarge("Session folders too large") }
     let output = pretty(json)?
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => { fail .Io } }
     std.sys.write_text(filename(dir), output) catch { std.sys.IoError { .. } => { fail .Io } }
@@ -58,7 +61,12 @@ priv fn save(dir: str, mut s: State, patch: bool, changed: bool) -> Snapshot nee
 
 /// Serialize read-modify-write calls for each private data directory.
 pub fn apply(data_dir: str, batch: Batch, now_ms: u64, retained: Vec<str>) -> Snapshot needs { std.sys.Fs } fails { Error } {
-    let current = load(data_dir, false)?
+    let current = load(data_dir, false) catch {
+        Error.Corrupt(_) => fail .Corrupt("Stored session folders are malformed"),
+        Error.Invalid(_) => fail .Corrupt("Stored session folders are malformed"),
+        Error.TooLarge(_) => fail .Corrupt("Stored session folders are malformed"),
+        Error.Io => fail .Io,
+    }
     let exists = current.is_some()
     let s = current ?? empty()?
     if !apply_batch(mut s, batch, retained, now_ms.to_f64()) {
@@ -69,10 +77,58 @@ pub fn apply(data_dir: str, batch: Batch, now_ms: u64, retained: Vec<str>) -> Sn
 
 /// Only a validated whole copy can repair malformed data.
 pub fn merge(data_dir: str, body: str, now_ms: u64) -> Snapshot needs { std.sys.Fs } fails { Error } {
-    let incoming = state(body)?
-    if pretty(body)?.len() > 4194304 { fail .TooLarge }
-    if incoming.revision <= 0.0 { fail .Invalid }
+    let doc = std.json.Value.parse(body) ?? fail .Invalid("Body must be an object")
+    if !doc.is_object() { fail .Invalid("Body must be an object") }
+    let incoming = state(body) catch {
+        Error.Invalid(_) => fail .Invalid("Invalid session folders payload"),
+        Error.TooLarge(_) => fail .Invalid("Invalid session folders payload"),
+        Error.Corrupt(_) => fail .Invalid("Invalid session folders payload"),
+        Error.Io => fail .Io,
+    }
+    if pretty(body)?.len() > 4194304 { fail .TooLarge("Payload too large") }
+    if incoming.revision <= 0.0 { fail .Invalid("updatedAt must be a positive finite number") }
     let s = load(data_dir, true)? ?? empty()?
     let changed = merge_copy(mut s, incoming, now_ms.to_f64())
     save(data_dir, mut s, false, changed)?
+}
+
+priv fn folder_aliases(folders: Vec<Folder>) -> Map<str, str> {
+    let aliases = Map.new<str, str>()
+    for folder in folders {
+        for alias in folder.aliases {
+            if compare_ids(alias, folder.id) is .Greater {
+                if aliases.lookup(alias) is .Some(existing) {
+                    if compare_ids(folder.id, existing) is .Less { aliases.insert(alias.clone(), folder.id.clone()) }
+                } else { aliases.insert(alias.clone(), folder.id.clone()) }
+            }
+        }
+    }
+    aliases
+}
+
+priv fn resolve_alias(id: str, aliases: Map<str, str>) -> str {
+    let resolved = id.clone()
+    loop {
+        let .Some(next) = aliases.lookup(resolved) else { break }
+        if !(compare_ids(next, resolved) is .Less) { break }
+        resolved = next.clone()
+    }
+    resolved
+}
+
+pub fn resolve_target(data_dir: str, directory: str, project_directory: str, target: str) -> str needs { std.sys.Fs } {
+    let loaded = load(data_dir, false) catch {
+        Error.Invalid(_) => return target.clone(),
+        Error.TooLarge(_) => return target.clone(),
+        Error.Corrupt(_) => return target.clone(),
+        Error.Io => return target.clone(),
+    }
+    let .Some(s) = loaded else { return target.clone() }
+    let current = if s.scopes.lookup(directory) is .Some(folders) {
+        resolve_alias(target.clone(), folder_aliases(folders))
+    } else { target.clone() }
+    if s.scopes.lookup(project_directory) is .Some(folders) {
+        return resolve_alias(current, folder_aliases(folders))
+    }
+    current
 }

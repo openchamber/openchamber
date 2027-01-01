@@ -565,10 +565,20 @@ priv fn environment_plugin(config: Access, move plugin: ocprocess.RetryPlugin) -
     if !plugin_folder(config, SHELL_PLUGIN, SHELL_SOURCE) { return .None }
     let next = move plugin
     let assets: Vec<str> = [std.json.encode("${config.profile.path}/$SHELL_PLUGIN")]
+    if !config.limit_generation.is_empty() {
+        if !permission_plugin(config) { return .None }
+        assets.push(std.json.encode("${config.profile.path}/$PERMISSION_PLUGIN"))
+        // Every launch learns the token: the permission hook and the other callbacks use it.
+        next.token = config.limit_token.clone()
+        next.generation = config.limit_generation.clone()
+        next.binding = "${config.profile.path}/$LIMIT_BINDING"
+    }
     if !next.config.is_empty() { assets.push(std.json.encode("${config.profile.path}/$LIMIT_PLUGIN")) }
     next.config = "{\"plugins\":[${std.text.join(assets, ",")}]}"
     next.extra = ["OPENCHAMBER_AGENT_SHELL_TOKEN=${config.shell_token}", "OPENCHAMBER_AGENT_SHELL_GENERATION=${config.shell_generation}",
         "OPENCHAMBER_AGENT_SHELL_BINDING=${config.profile.path}/$SHELL_BINDING"]
+    // Plugins of the user read from it that this OpenCode belongs to OpenChamber.
+    next.extra.push("OPENCHAMBER_AGENT_TOOL_URL=http://127.0.0.1:${config.port}/api/openchamber/agent-tool")
     // One process serves every project, so it gets the user's variables only.
     if !environment_enterprise(config) {
         if environment_load(config) is .Some(file) { next.variables = environment_pairs(file.user.variables) }

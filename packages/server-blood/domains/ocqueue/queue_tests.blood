@@ -120,8 +120,11 @@ test "cancel before or after enqueue, in flight conflict and durable delivery re
     assert((try q.finish(t, .Rejected, 21)) is .Err(.Stale))
     assert((try q.cancel("ses1", "client-sibling")) is .Err(.Conflict))
     let restored = Queue.restore(q.checkpoint(), "next", 30)?
-    assert(restored.enqueue("ses1", "/a", sample("sibling"))? == .Some("sibling"))
-    assert(restored.probe("ses1").is_none())
+    // The same key again after delivery is a new message, as in the old server.
+    let again = sample("again")
+    again.client_key = .Some("client-sibling")
+    assert(restored.enqueue("ses1", "/a", move again)? == .Some("again"))
+    assert(restored.probe("ses1").is_some())
     assert(restored.ids("ses2") == ["early"])
 }
 

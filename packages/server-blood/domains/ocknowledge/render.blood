@@ -7,12 +7,13 @@ priv const COMMAND: str = "Commands for the user to run: reply with a ```bash fe
 priv const SECRETS: str = "Always request API keys, tokens, passwords and other secrets privately via openchamber_secret (action \"secret.request\" for a file, \"secret.run\" for a command). Never ask for them in chat text. Call secret.list before asking for a new one and reuse a listed name exactly."
 priv const CARDS: str = ", call directly when offered as a direct tool. Otherwise in execute use search({query: name, limit: 1}) with the exact tool name alone (no namespace or keywords), then await the call."
 
-pub fn render_entries(enabled:bool, lead:bool, secrets:bool = false) -> Vec<Entry> {
+pub fn render_entries(enabled:bool, lead:bool, secrets:bool = false, workflows:bool = false) -> Vec<Entry> {
     let blocks = if lead { UI_BLOCKS_GUIDANCE.replace(UI_BLOCKS_ASKING_GUIDANCE,LEAD_ASK) } else { UI_BLOCKS_GUIDANCE.clone() }
     let page = if lead { SHOW_PAGE.clone() } else { "$SHOW_PAGE$ASK_PAGE" }
     let names: Vec<str> = []
     if enabled { names.push("openchamber_render") }
     if secrets { names.push("openchamber_secret") }
+    if workflows { names.push("openchamber_workflow") }
     [Entry { key:"openchamber.render",value:if enabled { "$blocks\n\n$page\n\n$COMMAND" } else { "" } },
      Entry { key:"openchamber.secrets",value:if secrets { SECRETS.clone() } else { "" } },
      Entry { key:"openchamber.cards",value:if names.is_empty() { "" } else { "For ${std.text.join(names,", ")}$CARDS" } }]

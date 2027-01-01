@@ -31,7 +31,7 @@ priv fn sign_saved() -> std.json.Value needs { http.ClientStubCtrl } {
 }
 
 priv fn sign_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, kind: str) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    assist_event(config,queue,std.json.Value.parse("{\"type\":\"$kind\",\"data\":{\"sessionID\":\"ses_a\"}}") ?? .Null)
+    assist_event(config,queue,std.json.Value.parse("{\"type\":\"$kind\",\"data\":{\"sessionID\":\"ses_a\"}}") ?? .Null, config.root)
 }
 
 // Runs what the events left to do, the way assist_loop does.
@@ -134,7 +134,7 @@ test "a finished turn that asks the user leaves a sign, with the one request the
             assert(sign_turn(config,queue,"{}").is_null() && sign_asked(place).len() == count)
             assert(!sign_turn(config,queue,r#"{"work":{"state":"open","openedAt":1}}"#).is_null())
             let asked = sign_asked(place)
-            assert(asked.len() == count + 1 && asked[count] == "waits_reader")
+            assert(asked.len() == count + 1 && asked[count] == "report agent_continues waits_reader offers_agent")
         }?
     }
 }

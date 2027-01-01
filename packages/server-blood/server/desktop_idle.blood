@@ -113,7 +113,7 @@ priv fn desktop_idle(config: Access, meta: http.RequestMeta, pages: std.sync.Sha
         reviews.with_mutex { mut owner =>
             if owner.store.is_some() { input.review = review_pending(owner) }
             else {
-                let path = std.path.join(config.profile.path,project_state(config,config.root,REVIEWS))
+                let path = std.path.join(config.profile.path,REVIEWS)
                 if std.sys.Fs.exists(path) ?? true { input.catalogs_loaded = false }
             }
         }

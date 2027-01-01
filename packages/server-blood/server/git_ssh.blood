@@ -6,6 +6,17 @@ priv extern service GitSsh {
     fn terminal(args: [u8]) -> i32 = "ocfetch_ssh_terminal"
 }
 
+// The one address this server listens on, or loopback when it listens on all.
+priv fn helper_host(config: Access) -> str {
+    if config.foreground_host.is_empty() || config.foreground_host == "0.0.0.0" { "127.0.0.1" } else { config.foreground_host.clone() }
+}
+
+// The helper runs on this machine. Its secret means nothing from anywhere else. Behind an embedding server
+// the address is unknown, and only the secret decides.
+priv fn helper_peer(config: Access, peer: str) -> bool {
+    peer == "127.0.0.1" || peer == "::1" || peer == helper_host(config) || (peer.is_empty() && !config.embedded_dir.is_empty())
+}
+
 priv fn sb_credential_publish(config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
     if config.profile.path.is_empty() || config.port == 0 { return }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
@@ -14,7 +25,7 @@ priv fn sb_credential_publish(config: Access) needs { std.sys.Fs, std.os.Libc, s
     let fd = dir.open_at_bytes(std.bytes.of_str("git-credential-endpoint.json"),flags,0o600) ?? return
     defer std.os.close_quiet(move fd)
     let secret = std.enc.base64_str(std.sys.Random.bytes(32) ?? return, .UrlNoPad)
-    let text = "{\"version\":1,\"url\":\"http://127.0.0.1:${config.port}/api/git/repository-credential\",\"secret\":\"$secret\"}\n"
+    let text = "{\"version\":1,\"url\":\"http://${helper_host(config)}:${config.port}/api/git/repository-credential\",\"secret\":\"$secret\"}\n"
     let _ = std.os.write_all(fd,text) catch { _ => () }
 }
 

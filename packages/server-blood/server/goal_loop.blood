@@ -142,7 +142,7 @@ priv layer GoalGate(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     DispatchGate needs { std.sys.Fs, std.os.Libc } {
     fn current() -> bool {
         let pin = config.session_work_root
-        if pin.path.is_empty() || fork_root(config.root) != pin || !work_clean(config.profile.path) { return false }
+        if pin.path.is_empty() || fork_root(config.root) != pin { return false }
         pages.with_mutex { mut p =>
             if !p.connected || !p.goal_watching || p.dispatch_closed { return false }
             for signal in p.goal_signals {
@@ -415,7 +415,7 @@ priv fn goal_read(launch: Access, config: Access, id: str, goal: ocgoals.Goal, l
 
 // Saves under the session writer lock. A concurrent edit of other metadata is
 // merged again instead of paying for a second progress check.
-priv fn goal_save(config: Access, id: str, latest: ocgoals.Goal, next: ocgoals.Goal) -> bool
+priv fn goal_save(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, latest: ocgoals.Goal, next: ocgoals.Goal) -> bool
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     for _ in 0..3 {
         let found = work_read(config,id)
@@ -429,7 +429,11 @@ priv fn goal_save(config: Access, id: str, latest: ocgoals.Goal, next: ocgoals.G
         let step = ocsession.resume(continuation,ocsession.Reply { status: 200, body: found.body.clone() })
         let .Call { call, .. } = step else { return false }
         if call.kind != .Update || call.id != id || call.directory != config.root { return false }
-        if work_write(config,call,found.body).status == 204 { return true }
+        if work_write(config,call,found.body).status == 204 {
+            let saved = queue_value(std.json.Value.parse(call.body) ?? .Null,"metadata")
+            marks_tell(pages,config.root,id,saved.encode())
+            return true
+        }
     }
     false
 }
@@ -463,7 +467,7 @@ priv fn goal_commit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             goal_drain(mut o,pages,machine_time())
             let action = o.scheduler.finish(ticket,observation,snapshot,latest,machine_time()) { next =>
                 let .Some(before) = latest else { return false }
-                goal_save(config,id,before,next)
+                goal_save(config,pages,id,before,next)
             }
             if action is .Saved(g) { goal_remember(mut o,id,.Some(g.clone())) }
             if action is .Reserved(g) { goal_remember(mut o,id,.Some(g.clone())) }
@@ -501,7 +505,7 @@ priv fn goal_unspend(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
         if row.status != 200 { return }
         let .Some(latest) = ocgoals.parse(queue_value(std.json.Value.parse(row.body) ?? .Null,"metadata")) else { return }
         let .Some(back) = ocgoals.rollback(written,latest,machine_time()) else { return }
-        if goal_save(config,id,latest,back) { owner.with_mutex { mut o => goal_remember(mut o,id,.Some(back.clone())) } }
+        if goal_save(config,pages,id,latest,back) { owner.with_mutex { mut o => goal_remember(mut o,id,.Some(back.clone())) } }
     }
 }
 
@@ -525,7 +529,7 @@ priv fn goal_continue(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         return
     }
     let body = "{\"text\":${std.json.encode(goal_prompt(written,objective))}}"
-    let status: u16 = if queue_fetch(config,"/api/session/$id/prompt",.Some(body),10000) is .Some(reply) { reply.status } else { 0 }
+    let status: u16 = if queue_fetch(config,"/api/session/$id/prompt?directory=${encoded_root(config)}",.Some(body),10000) is .Some(reply) { reply.status } else { 0 }
     if status < 200 || status >= 300 {
         pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"goal continuation not accepted",status.to_u64(),id) }
     }

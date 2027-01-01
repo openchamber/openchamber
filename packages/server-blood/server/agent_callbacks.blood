@@ -1,0 +1,298 @@
+namespace server
+
+// Addresses OpenCode calls with the token this server gave it at launch. The
+// old server asked for nothing else: no sign-in, no Origin, only the token and
+// this computer's own address. Broken JSON is answered before the token.
+
+priv const AGENT_PERMISSION: u32 = 2181
+priv const AGENT_CONTEXT: u32 = 2182
+priv const AGENT_REVIEW: u32 = 2183
+priv const AGENT_COMPACTION: u32 = 2184
+priv const SAFETY_KEEP_NS: u64 = 60000000000
+priv const SAFETY_KEPT: u64 = 500
+
+priv struct SafetySeen { key: str, at: u64, answer: std.json.Value }
+
+priv fn agent_callback(id: u32) -> bool { id == 181 || (id >= 2181 && id <= 2184) }
+
+priv fn agent_callback_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(http.Method.Post, "/api/openchamber/agent-tool", 181, .Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/permission-evaluate", 2181, .Worker { max_bytes: .Some(2097152) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/agent-tool/subagent-context", 2182, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/agent-tool/lead-review", 2183, .Worker { max_bytes: .Some(32768) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/agent-tool/lead-compaction", 2184, .Worker { max_bytes: .Some(16384) })?
+}
+
+priv fn agent_signed(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    if config.limit_token.len() < 32 { return false }
+    let near = if config.embedded_dir.is_empty() {
+        pages.with_mutex({ mut p => peer_of(p.peers, meta.conn_id) }) is .Some(ip) && loopback_ip(ip)
+    } else { req.header("x-openchamber-embedded-network").is_none() }
+    if !near { return false }
+    let sent = req.header("authorization") ?? return false
+    sent.starts_with("Bearer ") && std.crypto.ct_eq(sent, "Bearer ${config.limit_token}")
+}
+
+priv fn agent_callback_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
+    needs { SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    if !agent_signed(req, meta, config, pages) {
+        return if meta.route_id == AGENT_REVIEW { web_send_status(401) } else { json(401, r#"{"error":"Unauthorized"}"#) }
+    }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    if meta.route_id == AGENT_PERMISSION { return permission_evaluate(body, config, pages) }
+    // Reviews of a lead's work run over the private channel, so none waits here.
+    if meta.route_id == AGENT_REVIEW { return web_send_status(403) }
+    let session = service_text(body, "sessionID")
+    if meta.route_id == AGENT_CONTEXT {
+        let line: Option<str> = if session.is_empty() { .None } else { context_line(config, session) }
+        return json(200, "{\"line\":${if line is .Some(text) { std.json.encode(text) } else { "null" }}}")
+    }
+    if meta.route_id == AGENT_COMPACTION {
+        if session.is_empty() { return json(200, r#"{"summary":null}"#) }
+        return json(200, lead_sleep_frame(config, pages, "{\"leadCompaction\":true,\"sessionID\":${std.json.encode(session)}}"))
+    }
+    callback_run(body, meta, config, pages, writes, queue, quota)
+}
+
+priv fn callback_run(body: std.json.Value, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota: std.sync.Mutex<ocquota.Registry>) -> http.Response
+    needs { SessionTrees, ProjectFiles, DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, occlassify.Resolver, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let call = match occaller.callback(body) { .Ok(value) => value, .Err(reason) => return call_reply(reason.clone()) }
+    if callback_worker(config, call) is .Some(reason) { return call_reply(occaller.finish(call, .Error(reason.clone()))) }
+    if call.directory.is_empty() && !call.session.is_empty() { call.directory = control_home(config, call.session) }
+    // Work of the calling chat itself needs the records of its team.
+    let owned = queue_value(call.input, "ownWork") == .Bool(true) || queue_value(call.input, "returnResult") == .Bool(true) ||
+        call.action == "session.archive" || call.action == "session.stop" ||
+        (call.action == "session.list" && (queue_flag(call.input, "mine") || queue_flag(call.input, "peers")))
+    if call.action == "projects.list" {
+        let listing = std.json.object()
+        listing.push("projects", project_rows(service_settings(config), config.root, chats_root(config)))
+        return call_reply(occaller.finish(call, .Success(listing.finish())))
+    }
+    if control_serves(call.action) && (call.session.is_empty() || !owned) {
+        let answer = control_service(call, config, meta, pages, writes, queue)
+        let .Text(text) = answer.body else { return answer }
+        let data = std.json.Value.parse(text) ?? .Null
+        if answer.status == 200 { return call_reply(occaller.finish(call, .Success(data))) }
+        return call_reply(occaller.finish(call, .Error(occaller.Failure { status: answer.status, message: field_text(data, "error"),
+            code: field_text(data, "code"), partial_action: field_text(data, "partialAction"), session: field_text(data, "sessionId"), directory: field_text(data, "directory") })))
+    }
+    if (call.action == "session.archive" || call.action == "session.stop") && callback_owned(config, call) is .Some(reason) {
+        return call_reply(occaller.finish(call, .Error(reason.clone())))
+    }
+    let scoped = if call.directory.is_empty() { config.clone() } else { service_scope(config, call.directory) }
+    call.directory = scoped.root.clone()
+    let none: Option<AgentTransfer> = .None
+    let transfer = std.sync.Mutex.new(none)
+    defer { let _ = transfer.into_inner() }
+    provide { AnswerGate(meta, pages) } {
+        call_reply(local_team_action(scoped, call, pages, queue, quota, transfer))
+    }
+}
+
+// A squad worker reports to its squad and works on its own machine, nothing else.
+priv fn callback_worker(config: Access, call: occaller.Call) -> Option<occaller.Failure> needs { http.Client } {
+    if call.session.is_empty() { return .None }
+    let row = control_exists(config, call.session) catch { ServiceStop { message, .. } => return .Some(occaller.Failure { status: 500, message }) }
+    let link = squad_link(row)
+    if field_text(link, "kind") != "workflow-agent" || field_text(link, "poolId").is_empty() { return .None }
+    let tool = occaller.worker_tool(call.action) ?? return .None
+    if !tool.is_empty() {
+        let rules = queue_value(row, "permissions")
+        let none = std.json.Value.parse("[]") ?? .Null
+        if tool_reachable(none, if rules.is_array() { rules } else { none.clone() }, tool) != .Some(false) { return .None }
+    }
+    .Some(occaller.Failure { status: 403, message: "Squad workers cannot use this action. Send questions to the owner with openchamber_report." })
+}
+
+// Archive and stop reach only the chats the calling chat made as its own work.
+priv fn callback_owned(config: Access, call: occaller.Call) -> Option<occaller.Failure> needs { http.Client } {
+    let id = service_text(call.input, "sessionId")
+    if id.is_empty() { return .Some(occaller.Failure { status: 400, message: "sessionId is required" }) }
+    let row = control_exists(config, id) catch { ServiceStop { status, message, code, .. } => return .Some(occaller.Failure { status, message, code }) }
+    let link = queue_value(queue_value(row, "metadata"), "openchamber")
+    if field_text(link, "kind") == "operator-child" && field_text(link, "parentID") == call.session { return .None }
+    .Some(occaller.Failure { status: 403, message: "$id is not a session you created with ownWork" })
+}
+
+// What a permission hook sends, as the old schema read it.
+priv fn permission_event(body: std.json.Value) -> bool {
+    let words = body.get("resources") ?? return false
+    if !words.is_array() { return false }
+    for i in 0..words.len() { if !(words.at(i) ?? .Null).is_str() { return false } }
+    for key in ["sessionID", "action"] { if field_text(body, key).is_empty() { return false } }
+    if body.get_view("agent") is .Some(agent) && !agent.is_str() { return false }
+    if body.get_view("metadata") is .Some(metadata) && !metadata.is_object() { return false }
+    if body.get_view("source") is .Some(source) {
+        if !source.is_object() || !(source.get("type") ?? .Null).is_str() || field_text(source, "messageID").is_empty() || field_text(source, "id").is_empty() { return false }
+    }
+    let effect = field_text(body, "effect")
+    effect == "allow" || effect == "ask"
+}
+
+// The tool call a request came from, {} when it cannot be read in a second.
+priv fn permission_tool(config: Access, body: std.json.Value) -> std.json.Value needs { http.Client } {
+    let source = body.get("source") ?? return .Null
+    let path = "/api/session/${service_part(field_text(body, "sessionID"))}/message/${service_part(field_text(source, "messageID"))}"
+    let message = callback_read(config, path, 1000) ?? return .Null
+    let wrapped = queue_value(message, "data")
+    if !wrapped.is_null() { message = wrapped }
+    let content = message.get("content") ?? return .Null
+    for i in 0..content.len() {
+        let part = content.at(i) ?? continue
+        let input = queue_value(queue_value(part, "state"), "input")
+        if field_text(part, "type") != "tool" || field_text(part, "id") != field_text(source, "id") || !(part.get("name") ?? .Null).is_str() || !input.is_object() { continue }
+        let out = std.json.object()
+        out.push("name", part.get("name") ?? .Null)
+        out.push("input", input)
+        return out.finish()
+    }
+    .Null
+}
+
+priv fn callback_read(config: Access, path: str, ms: u64) -> Option<std.json.Value> needs { http.Client } {
+    let req = signed_request(config, path, .None)?
+    let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
+    })) ?? return .None
+    if reply.status != 200 { return .None }
+    try std.json.Value.parse_bytes(reply.body)
+}
+
+priv fn permission_evaluate(body: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    if !permission_event(body) { return json(400, r#"{"error":"Invalid permission event"}"#) }
+    if field_text(body, "effect") == "allow" { return json(200, r#"{"effect":"allow"}"#) }
+    let action = ocrouting.safety_action(body, permission_tool(config, body))
+    if ocrouting.safety_rule(action) is .Some(rule) { return json(200, rule.json().encode()) }
+    let key = action.encode()
+    let now = std.sys.Clock.now()
+    let kept: Option<std.json.Value> = pages.with_mutex { mut p =>
+        for row in p.safety_seen { if row.key == key && now - row.at < SAFETY_KEEP_NS { return .Some(row.answer.clone()) } }
+        .None
+    }
+    if kept is .Some(answer) { return json(200, answer.encode()) }
+    let (answer, error) = permission_ask(config, action)
+    if !error.is_empty() {
+        let fields = std.json.object()
+        fields.push("sessionId", .Str(field_text(body, "sessionID")))
+        fields.push("directory", .Null)
+        fields.push("error", .Str(error))
+        let event = std.json.object()
+        event.push("type", .Str("openchamber:routing.safety-skipped"))
+        event.push("properties", fields.finish())
+        pages.with_mutex { mut p => p.routing_events.push(event.finish().encode()) }
+    }
+    if field_text(answer, "reason") == "classifier" {
+        pages.with_mutex { mut p =>
+            let rows: Vec<SafetySeen> = []
+            for row in p.safety_seen { if row.key != key && now - row.at < SAFETY_KEEP_NS { rows.push(row.clone()) } }
+            if rows.len() >= SAFETY_KEPT { try { let _ = rows.remove(0)? } catch { std.NotFound { .. } => () } }
+            rows.push(SafetySeen { key: key.clone(), at: now, answer: answer.clone() })
+            p.safety_seen = rows
+        }
+    }
+    json(200, answer.encode())
+}
+
+// The answer, and why the classifier could not give one.
+priv fn permission_ask(config: Access, action: std.json.Value) -> (std.json.Value, str)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    let unavailable = ocrouting.Verdict { effect: "ask", reason: "unavailable" }.json()
+    let state = classification_load(config) ?? return (unavailable, "")
+    let target = state.target() ?? return (unavailable, "")
+    let question = ocrouting.safety_question(action)
+    let error = match classification_ask(target, question, 4000) {
+        .Answered(reply) => match target.answers(question, reply) {
+            .Some(answers) => {
+                if ocrouting.safety_verdict(answers) is .Some(verdict) { return (verdict.json(), "") }
+                "Jev gave no usable answer"
+            },
+            .None => "Jev response has no answers",
+        },
+        .Http(status) => "Jev responded $status",
+        .Timeout => "Jev timed out after 4000ms",
+        .Network => if target.format is .Gemini { "Could not reach Google Gemini" } else { "fetch failed" },
+    }
+    let out = std.json.object()
+    out.push("effect", .Str("ask"))
+    out.push("reason", .Str("error"))
+    out.push("kind", .Null)
+    out.push("error", .Str(error.clone()))
+    (out.finish(), error)
+}
+
+priv fn context_compacted(row: std.json.Value) -> bool {
+    let error = queue_value(row, "error")
+    field_text(row, "type") == "compaction" && field_text(row, "status") == "completed" &&
+        (error.is_null() || error == .Bool(false) || error == .Str("") || error.as_f64() == .Some(0.0))
+}
+
+priv fn context_short(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let tenths = (n + 50) / 100
+    if tenths % 10 == 0 { "${tenths / 10}k" } else { "${tenths / 10}.${tenths % 10}k" }
+}
+
+priv fn context_used(tokens: std.json.Value) -> u64 {
+    if !tokens.is_object() { return 0 }
+    let total = queue_value(tokens, "total").as_u64() ?? 0
+    if total > 0 { return total }
+    let cache = queue_value(tokens, "cache")
+    let sum: u64 = 0
+    for part in [queue_value(tokens, "input"), queue_value(tokens, "output"), queue_value(tokens, "reasoning"), queue_value(cache, "read"), queue_value(cache, "write")] {
+        sum += part.as_u64() ?? return 0
+    }
+    sum
+}
+
+// "Context: 5.2k/200k (3%) · 0 compactions" of a chat, none when it has no
+// answer since its last compaction or OpenCode is slow.
+priv fn context_line(config: Access, id: str) -> Option<str> needs { http.Client } {
+    let limit: u64 = 50
+    let base = "/api/session/${service_part(id)}/message"
+    let page = callback_read(config, "$base?limit=$limit&order=desc", 1000)?
+    let history = page.get("data") ?? return .None
+    if !history.is_array() { return .None }
+    let used: u64 = 0
+    let model = std.json.Value.Null
+    let compactions: u64 = 0
+    for i in 0..history.len() {
+        let row = history.at(i) ?? continue
+        if context_compacted(row) { if used == 0 { return .None }; compactions += 1; continue }
+        if used > 0 || field_text(row, "type") != "assistant" { continue }
+        used = context_used(queue_value(row, "tokens"))
+        model = queue_value(row, "model")
+    }
+    if used == 0 { return .None }
+    // The old list also held the mark of this very moment.
+    let counted = history.len() + 1 < limit
+    if !counted {
+        let list = queue_value(callback_read(config, "$base?limit=$limit&type=compaction&order=desc", 250) ?? .Null, "data")
+        if list.is_array() && list.len() < limit {
+            counted = true
+            compactions = 0
+            for i in 0..list.len() {
+                let row = list.at(i) ?? continue
+                if field_text(row, "type") != "compaction" { counted = false }
+                if context_compacted(row) { compactions += 1 }
+            }
+        }
+    }
+    let window = ""
+    let provider = field_text(model, "providerID")
+    let name = field_text(model, "id")
+    if !provider.is_empty() && !name.is_empty() {
+        let models = queue_value(callback_read(config, "/api/model", 250) ?? .Null, "data")
+        for i in 0..models.len() {
+            let found = models.at(i) ?? continue
+            if field_text(found, "providerID") != provider || field_text(found, "id") != name { continue }
+            let size = queue_value(queue_value(found, "limit"), "context").as_u64() ?? 0
+            if size > 0 { window = "/${context_short(size)} (${(used * 200 + size) / (size * 2)}%)" }
+            break
+        }
+    }
+    let times = if !counted { "" } else if compactions == 1 { " · 1 compaction" } else { " · $compactions compactions" }
+    .Some("Context: ${context_short(used)}$window$times")
+}
