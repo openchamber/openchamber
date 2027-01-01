@@ -26,6 +26,7 @@ const SETTINGS_PAGE_TITLE_KEYS = {
   routing: 'settings.page.routing.title',
   'magic-prompts': 'settings.page.magicPrompts.title',
   snippets: 'settings.page.snippets.title',
+  'quick-messages': 'settings.page.quickMessages.title',
   notifications: 'settings.page.notifications.title',
   voice: 'settings.page.voice.title',
   tunnel: 'settings.page.tunnel.title',

@@ -45,6 +45,7 @@ import { shouldPreserveDeferredEnterShift } from '../../composer/keyboardPolicy'
 import { isIMECompositionEvent } from '@/lib/ime';
 import { Icon } from '@/components/icon/Icon';
 import { DraftPresetChips } from '../../DraftPresetChips';
+import { ComposerQuickMessages } from '../../quickMessages/ComposerQuickMessages';
 import { hasOpenDropdown } from '@/hooks/keyboard-shortcut-dom';
 import { ComposerEditor } from '../../composer/editor/ComposerEditor';
 import { composerAutoCorrect } from '../../composer/editor/autocorrect';
@@ -78,7 +79,7 @@ type Dependencies = {
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'isPromptHistorySearchOpen' | 'historyValues'>;
     mobileActions: Pick<ReturnType<typeof useComposerMobileActions>, 'mobileCommentActive' | 'mobileComment' | 'pickPromptHistoryCandidate' | 'closePromptHistorySearch' | 'handleDictationSendStart' | 'handleDictationActiveChange'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'attachMobileCommentRef'>;
-    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handlePresetChipSubmit' | 'localCommand' | 'queueableLocalCommand'>;
+    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'sendQuickMessage' | 'handlePresetChipSubmit' | 'localCommand' | 'queueableLocalCommand'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isDesktopExpanded' | 'isMobileExpanded' | 'isComposerExpanded'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'inputBarOffset' | 'currentTheme' | 'chatInputRadius' | 'hasHardwareKeyboard' | 'mobileReturnKeySends' | 'inputSpellcheckEnabled'>;
     draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDesktopDraftPresentation' | 'draftPresentationClassName' | 'draftHeading' | 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'refreshDraftTarget' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'unavailableDraftMachine'>;
@@ -133,7 +134,7 @@ export function renderComposerForm({
         handleDictationSendStart, handleDictationActiveChange,
     } = mobileActions;
     const { attachMobileCommentRef } = inlineContext;
-    const { handlePrimaryAction, handlePresetChipSubmit, localCommand, queueableLocalCommand } = sendActions;
+    const { handlePrimaryAction, sendQuickMessage, handlePresetChipSubmit, localCommand, queueableLocalCommand } = sendActions;
     const { isDesktopExpanded, isMobileExpanded, isComposerExpanded } = expansion;
     const {
         isMobile, inputBarOffset, currentTheme, chatInputRadius, hasHardwareKeyboard,
@@ -576,6 +577,16 @@ export function renderComposerForm({
                 ) : null}
                 </div>
                 </ComposerUnderMessageSelectionContext.Provider>
+                {(currentSessionId || newSessionDraftOpen) && !isBtwActive && !isComposerExpanded && !selectionSessionId && !mobileCommentActive && !parallel.isActive ? (
+                    <ComposerQuickMessages
+                        sessionId={currentSessionId}
+                        directory={currentSessionDirectoryForSync ?? currentDirectory ?? null}
+                        draftProjectId={newSessionDraftOpen ? selectedDraftProject?.id ?? null : undefined}
+                        blocked={Boolean(pendingFirstSend) || videoPending}
+                        touch={isMobile}
+                        onSend={sendQuickMessage}
+                    />
+                ) : null}
                 {isMobile && !isBtwActive ? (
                     <MemoModelControls
                         className="hidden"

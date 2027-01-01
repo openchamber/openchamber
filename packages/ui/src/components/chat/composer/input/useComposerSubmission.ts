@@ -266,6 +266,7 @@ export function useComposerSubmission({
                 hasContent: options.presetText.trim().length > 0 || hasDrafts,
             }
             : getCurrentInputSnapshot();
+        const presetToQueue = composerTextAtStart.trim() ? undefined : options?.presetText;
         const takenComposerText = options?.presetText != null ? composerTextAtStart : inputSnapshot.message;
         if (queuedOnly && autoReviewRunning) return;
         if (!queuedOnly && !(await readSessionMentionsBeforeSend(inputSnapshot.message))) return;
@@ -388,7 +389,7 @@ export function useComposerSubmission({
 
         if (currentSessionId && !queuedOnly && autoReviewRunning && !isBtwActive && !commandPlan) {
             endPreparation();
-            void handleQueueMessageRef.current(draftKey);
+            void handleQueueMessageRef.current(draftKey, presetToQueue);
             return;
         }
 
@@ -401,7 +402,7 @@ export function useComposerSubmission({
             ]);
             if ((deniedPermissions || forms.dismissed) && delivery !== 'steer' && forms.deferred.length === 0) {
                 endPreparation();
-                void handleQueueMessageRef.current(draftKey);
+                void handleQueueMessageRef.current(draftKey, presetToQueue);
                 return;
             }
             deferredQuestions = forms.deferred;

@@ -94,6 +94,7 @@ const shownDraft: React.RefObject<ChatDraftIdentity | null> = { current: null };
 const awayDrafts: Array<{ sessionId: string | null | undefined; text: string }> = [];
 const takenRows = new Set<string>();
 const queuedDrafts: Array<string | null | undefined> = [];
+const queuedPresets: Array<string | undefined> = [];
 const restoredQueuedCalls: Array<{ count: number; runtimeKey: string }> = [];
 const replyCalls: Array<{ sessionID: string; requestID: string; reply: string }> = [];
 
@@ -327,6 +328,7 @@ beforeEach(() => {
     takenRows.clear();
     sendHandlers.preparationsRef.current.clear();
     queuedDrafts.length = 0;
+    queuedPresets.length = 0;
     restoredQueuedCalls.length = 0;
     replyCalls.length = 0;
 
@@ -338,8 +340,10 @@ beforeEach(() => {
     setActionRefs(childStores, () => DIR);
     setSyncRefs(OpenCode.make({ baseUrl: 'https://sync.test' }), childStores, DIR);
 
-    sendHandlers.handleQueueMessageRef.current = async (draftKey) => {
-        if (!sendHandlers.preparationsRef.current.has(draftKey ?? null)) queuedDrafts.push(draftKey);
+    sendHandlers.handleQueueMessageRef.current = async (draftKey, presetText) => {
+        if (sendHandlers.preparationsRef.current.has(draftKey ?? null)) return;
+        queuedDrafts.push(draftKey);
+        queuedPresets.push(presetText);
     };
 
     replySpy = spyOn(opencodeClient, 'replyToPermission').mockImplementation(async (sessionID, requestID, reply) => {
@@ -622,6 +626,19 @@ describe('useComposerSubmission with waiting ownWork worker (#8474)', () => {
         expect(replyCalls).toEqual([]);
         expect(store.getState().permission[WORKER_ID]).toEqual([workerPerm]);
     });
+
+    for (const { draft, queued } of [{ draft: '', queued: 'Ship it.' }, { draft: 'half written', queued: undefined }]) {
+        test(`a preset held back by an open permission is queued ${draft ? 'with the draft it contains' : 'as its own text'}`, async () => {
+            childStores.ensureChild(DIR, { bootstrap: false }).setState({
+                session: [makeSession(PARENT_ID)],
+                permission: { [PARENT_ID]: [makePermission('perm_parent', PARENT_ID)] },
+            });
+            renderProbe({ text: draft, sessionPhase: 'idle' });
+            await act(async () => { await submission.handleSubmit({ presetText: 'Ship it.' }); });
+            expect(sentCalls).toEqual([]);
+            expect(queuedPresets).toEqual([queued]);
+        });
+    }
 
     test('parent-owned permission still dismisses and queues send while leaving ownWork worker permission open', async () => {
         const parentPerm = makePermission('perm_parent', PARENT_ID);

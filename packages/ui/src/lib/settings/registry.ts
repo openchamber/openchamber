@@ -10,6 +10,7 @@ import { useI18nStore } from '@/lib/i18n/store';
 import { machineIcon, machineIconBinding } from '@/lib/locations/machine-icons';
 import { isInputHistoryLimit, isInputHistoryScope, type InputHistoryScope } from '@/lib/inputHistoryScope';
 import { selectionQuickRepliesFromApprovalText, selectionQuickRepliesSchema, type SelectionQuickReply } from '@/lib/selectionQuickReplies';
+import { quickMessagesSchema, type QuickMessage } from '@/lib/quickMessages';
 import { LIVE_BROWSER_TABS_MAX, LIVE_BROWSER_TABS_MIN } from '@/lib/browser/liveTabs';
 import { normalizeMobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import { isTerminalShell } from '@/lib/terminalShell';
@@ -149,6 +150,12 @@ const parseInputHistoryScope: SettingsParser<InputHistoryScope> = fromSchema(z.s
 const parseInputHistoryLimit: SettingsParser<number> = fromSchema(z.number().refine(isInputHistoryLimit));
 const parseMobileKeyboardModeValue = mapParser(parseTrimmedString, (value) => normalizeMobileKeyboardMode(value, undefined));
 const parseDraftStarters: SettingsParser<DraftStarterRef[]> = mapParser(fromSchema(z.array(z.unknown())), sanitizeStarterRefs);
+const parseQuickMessages: SettingsParser<QuickMessage[]> = (value) => {
+  const parsed = quickMessagesSchema.safeParse(value);
+  if (!parsed.success || !Array.isArray(value) || (value.length > 0 && parsed.data.length === 0)) return undefined;
+  return parsed.data;
+};
+
 const parseSelectionQuickReplies: SettingsParser<SelectionQuickReply[]> = (value, raw) => {
   const parsed = selectionQuickRepliesSchema.safeParse(value);
   if (parsed.success && (parsed.data.length > 0 || (Array.isArray(value) && value.length === 0))) return parsed.data;
@@ -395,6 +402,7 @@ export const SETTINGS_REGISTRY = {
   copyMessagesAsPlainText: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('copyMessagesAsPlainText', (v) => useUIStore.getState().setCopyMessagesAsPlainText(v)) }),
   imageExportTarget: field({ scope: 'profile', parse: parseImageExportTarget, ui: uiStore('imageExportTarget', (v) => useUIStore.getState().setImageExportTarget(v)) }),
   selectionApprovalText: field({ scope: 'profile', parse: parseTextUpTo(1000) }),
+  quickMessages: field<QuickMessage[]>({ scope: 'profile', parse: parseQuickMessages, ui: uiStore('quickMessages', (v) => useUIStore.getState().setQuickMessages(v)) }),
   selectionQuickReplies: field<SelectionQuickReply[]>({ scope: 'profile', parse: parseSelectionQuickReplies, ui: uiStore('selectionQuickReplies', (v) => useUIStore.getState().setSelectionQuickReplies(v)) }),
   keepEarlierReplies: field({ scope: 'profile', parse: parseKeepEarlierReplies, ui: uiStore('keepEarlierReplies', (v) => useUIStore.getState().setKeepEarlierReplies(v)) }),
   keepStepNotes: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('keepStepNotes', (v) => useUIStore.getState().setKeepStepNotes(v)) }),

@@ -6,7 +6,7 @@
 
 Keep feature pages specific. Put app-wide or unmatched settings in General. Follow `GeneralSectionContent` in `OpenChamberPage.tsx` for order.
 
-For a new page, register its metadata in `packages/ui/src/lib/settings/metadata.ts`. Add its `pageOrder` entry and navigation icon in `SettingsView.tsx`. Translate `settings.page.<slug>.title/description` in every locale. Include applicable pages in `MOBILE_SETTINGS_PAGES` in `packages/ui/src/apps/mobileSettingsNavigation.ts`.
+For a new page, register its metadata in `packages/ui/src/lib/settings/metadata.ts`. Add its entry in `packages/ui/src/lib/settings/pageOrder.ts` and its navigation icon in `SettingsView.tsx`. Translate `settings.page.<slug>.title/description` in every locale. Include applicable pages in `MOBILE_SETTINGS_PAGES` in `packages/ui/src/apps/mobileSettingsNavigation.ts`.
 
 ## Section order
 

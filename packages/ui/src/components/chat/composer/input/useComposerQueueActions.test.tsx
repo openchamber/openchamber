@@ -327,6 +327,18 @@ describe('queueing while picked files are still read', () => {
         expect(queued).toEqual([]);
     });
 
+    test('a preset message is queued alone and leaves the draft and its comments', async () => {
+        const target = { directory: '/repo', sessionKey: 'ses_a' };
+        const draftId = useInlineCommentDraftStore.getState().addDraft(target, { source: 'file', fileLabel: 'a.ts', startLine: 1, endLine: 1, code: 'x', language: '', text: 'keep me' });
+        composerMessage = 'half written';
+        await act(async () => { await queueActions.handleQueueMessage(undefined, 'Run the tests.'); });
+        expect(queued).toEqual([{ sessionId: 'ses_a', content: 'Run the tests.' }]);
+        expect(composerMessage).toBe('half written');
+        expect(queuedContext).toEqual([]);
+        expect(useInlineCommentDraftStore.getState().getDrafts(target).map(({ id }) => id)).toEqual([draftId]);
+        useInlineCommentDraftStore.getState().consumeDrafts(target);
+    });
+
     test('queues nothing when another session is opened before the files are read', async () => {
         fileReadsPending = true;
         void queueActions.handleQueueMessage();

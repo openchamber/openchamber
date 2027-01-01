@@ -13,6 +13,7 @@ import type { ContextZone, ContextZonePlacement, MovedZoneViews, RailDock } from
 import type { WorkStatusPanelSectionId } from '@/components/chat/work-status/sections';
 import type { CommentLocationRequest } from '@/lib/commentLocation';
 import type { UpstreamKey } from '@/lib/locations/location';
+import type { QuickMessage } from '@/lib/quickMessages';
 import type { SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import type { StateCreator } from 'zustand';
 import type { SharedContextPanels } from './sharedPanels';
@@ -368,6 +369,7 @@ export interface UIStore {
   copyMessagesAsPlainText: boolean;
   imageExportTarget: ImageExportTarget;
   selectionQuickReplies: SelectionQuickReply[];
+  quickMessages: QuickMessage[];
   showToolFileIcons: boolean;
   showTurnChangedFiles: boolean;
   keepEarlierReplies: boolean;
@@ -671,6 +673,7 @@ export interface UIStore {
   setCopyMessagesAsPlainText: (value: boolean) => void;
   setImageExportTarget: (value: ImageExportTarget) => void;
   setSelectionQuickReplies: (value: SelectionQuickReply[]) => void;
+  setQuickMessages: (value: QuickMessage[]) => void;
   setShowToolFileIcons: (value: boolean) => void;
   setShowTurnChangedFiles: (value: boolean) => void;
   setKeepEarlierReplies: (value: boolean) => void;

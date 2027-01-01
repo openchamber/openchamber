@@ -1147,6 +1147,16 @@ describe('settings registry gate', () => {
     const legacy = helpers.sanitizeSettingsUpdate({ selectionApprovalText: 'Keep this' });
     expect(helpers.formatSettingsResponse(JSON.parse(JSON.stringify(helpers.mergePersistedSettings({}, legacy)))).selectionApprovalText).toBe('Keep this');
   });
+  it('round-trips quick messages, clears them and refuses a list with nothing valid', () => {
+    const helpers = createTestHelpers();
+    const previous = [{ id: 'a', name: 'A', text: 'a' }];
+    for (const messages of [[{ id: 'b', name: 'Run tests', text: 'Run them.\nFix them.', projectId: 'p' }], []]) {
+      const stored = helpers.mergePersistedSettings({ quickMessages: previous }, helpers.sanitizeSettingsUpdate({ quickMessages: messages }));
+      expect(helpers.formatSettingsResponse(JSON.parse(JSON.stringify(stored))).quickMessages).toEqual(messages);
+    }
+    expect(helpers.sanitizeSettingsUpdate({ quickMessages: [{ id: 'c', name: ' ', text: 'x' }] })).not.toHaveProperty('quickMessages');
+    expect(helpers.sanitizeSettingsUpdate({ quickMessages: 'x' })).not.toHaveProperty('quickMessages');
+  });
   it('keeps the transcription prompt as typed, clears it, and refuses one over the cap', () => {
     const helpers = createTestHelpers();
     for (const text of ['Español e inglés.\nTérminos: 東京 ', '']) {
@@ -1194,6 +1204,7 @@ describe('settings registry gate', () => {
     stickyUserHeader: true, promptNavigatorEnabled: true, chatWidth: 'wider', wideChatLayoutEnabled: true, showSplitAssistantMessageActions: true, showToolFileIcons: true,
     selectionApprovalText: 'Agreed.',
     selectionQuickReplies: [{ icon: 'thumb-up', prompt: 'Agreed.' }],
+    quickMessages: [{ id: 'm1', name: 'Run tests', text: 'Run the tests.', projectId: 'p' }],
     codeBlockLineWrap: true, tableCellWrap: true, copyMessagesAsPlainText: true, imageExportTarget: 'both', showTurnChangedFiles: true, mcpSwitchRuntimeOnly: true, keepEarlierReplies: true, keepStepNotes: true, expandAllSteps: true, toolJsonViewMode: 'raw',
     timeFormatPreference: '24h', weekStartPreference: 'monday', messageStreamTransport: 'ws', diffLayoutPreference: 'inline', diffWrapLines: true, diffHideWhitespace: true, referencePreviewNewestFirst: true, referencePreviewCollapseDescription: false,
     gitChangesViewMode: 'tree', gitChangesViewModeExplicit: true, gitmojiEnabled: true, defaultFileViewerPreview: true, directoryShowHidden: true, filesViewShowGitignored: true,

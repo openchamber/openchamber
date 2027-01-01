@@ -14,6 +14,8 @@ import { sshHostSchema } from '../spaces/places/ssh-host.js';
 import { customProviderIconsSchema, customProviderLogosSchema, sanitizeCustomProviderIcons, sanitizeCustomProviderLogos } from './provider-appearance-settings.js';
 export { customProviderIcon } from './provider-appearance-settings.js';
 import { sanitizeChatActivitySettings } from './settings-chat-activity.js';
+import { sanitizeDraftStarters } from './settings-draft-starters.js';
+import { sanitizeQuickMessages } from './settings-quick-messages.js';
 import { sanitizeSelectionQuickReplies } from './settings-selection-quick-replies.js';
 import { sanitizeOutboundProxySettings } from './settings-outbound-proxy.js';
 import { sanitizeDictationSettings } from './settings-dictation.js';
@@ -197,6 +199,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     sidebarPinLists?: { id: string; name: string }[];
     draftStarters?: { type: 'command' | 'skill'; name: string }[];
     selectionQuickReplies?: { icon: string; prompt: string }[];
+    quickMessages?: { id: string; name: string; text: string; projectId?: string | undefined }[];
     fileTreeSide?: 'left' | 'right';
     notificationMode?: 'always' | 'hidden-only';
     notificationTemplates?: object;
@@ -579,31 +582,9 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
           .filter((entry) => isString(entry) && entry.length > 0)
       );
     }
-    if (Array.isArray(candidate.draftStarters)) {
-      const seenStarters = new Set();
-      const starters: { type: 'command' | 'skill'; name: string }[] = [];
-      for (const entry of candidate.draftStarters) {
-        if (!hasSettingsFields(entry)) continue;
-        const type = entry.type === 'command' || entry.type === 'skill' ? entry.type : null;
-        const name = isString(entry.name) ? entry.name.trim() : '';
-        if (!type || !name) continue;
-        const key = `${type}:${name}`;
-        if (seenStarters.has(key)) continue;
-        seenStarters.add(key);
-        starters.push({ type, name });
-      }
-      result.draftStarters = starters;
-    }
-    if (isBoolean(candidate.draftStartersVisible)) {
-      result.draftStartersVisible = candidate.draftStartersVisible;
-    }
-    if (isBoolean(candidate.draftStartersCraftGoalAdded)) {
-      result.draftStartersCraftGoalAdded = candidate.draftStartersCraftGoalAdded;
-    }
-    if (isBoolean(candidate.draftStartersScheduleTaskAdded)) {
-      result.draftStartersScheduleTaskAdded = candidate.draftStartersScheduleTaskAdded;
-    }
+    sanitizeDraftStarters(candidate, result);
     sanitizeSelectionQuickReplies(candidate, result);
+    sanitizeQuickMessages(candidate, result);
 
     if (isString(candidate.uiFont) && candidate.uiFont.length > 0) {
       result.uiFont = candidate.uiFont;
