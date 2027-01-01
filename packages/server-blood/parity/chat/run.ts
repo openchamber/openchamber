@@ -66,6 +66,17 @@ const renumbered = (t: Transcript): Transcript => ({
   ...t, took: t.took.map((step) => JSON.parse(fresh(JSON.stringify(step))) as typeof step),
   events: t.events.map(fresh), queue: t.queue.map(fresh), aside: t.aside.map(fresh), sent: t.sent.map(fresh), marks: t.marks.map(fresh), reads: t.reads.map(fresh),
 });
+// Names and counters inside a table that no answer shows, and rows that count how often a background pass looked.
+const inside = (name: string, value: Json | undefined): Json | undefined => {
+  if (name === 'table pool_schedule') return undefined;
+  const bare = (item: Json): Json => Array.isArray(item) ? item.map(bare) : !item || typeof item !== 'object' ? item
+    : Object.fromEntries(Object.entries(item).filter(([key, one]) => !['batchWakes', 'revision', 'token'].includes(key) && !(key === 'muted' && one === false) && !(key === 'failures' && one === 0)).map(([key, one]) => [key, bare(one as Json)]));
+  if (!Array.isArray(value)) return value === undefined ? undefined : bare(value);
+  const rows = value.filter((row) => !(name === 'table lead_facts' && JSON.stringify(row).includes('"source":"pool"'))).map(bare);
+  const shape = (row: Json) => JSON.stringify(row).replace(/<(uuid|msg|ses|squad|secret|nonce) \d+>/g, '<$1>');
+  const sorted = [...rows].sort((x, y) => (shape(x) < shape(y) ? -1 : 1));
+  return sorted.length === 0 ? undefined : sorted.map((row) => JSON.parse(fresh(JSON.stringify(row))) as Json);
+};
 export function compare(a: Transcript, b: Transcript): string[] {
   const found: string[] = [];
   const files = new Set<string>();
@@ -91,11 +102,11 @@ export function compare(a: Transcript, b: Transcript): string[] {
     // When a background pass writes a row against the answer before it is chance. What the tables end with is not.
     const last = (t: Transcript) => Object.fromEntries(t.took.flatMap((step) => Object.entries(step.files ?? {})).filter(([name]) => name.startsWith('table ')));
     const [before, after] = [last(a), last(b)];
-    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) differ(`end ${name}`, before[name], after[name], found);
+    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) differ(`end ${name}`, inside(name, before[name]), inside(name, after[name]), found);
   }
   if (group === 'leads') {
     // "Read it again" may come more than once for a change. What counts is that one comes after the last change.
-    const signal = /"type":"(openchamber:lead-overview-changed|openchamber:source-control\.activity)"/;
+    const signal = /"type":"(openchamber:lead-overview-changed|openchamber:watch-changed|openchamber:source-control\.activity)"/;
     const last = (list: string[], kind: string) => { const at = list.findLastIndex((line) => line.includes(kind)); return at < 0 ? -1 : list.slice(0, at).filter((line) => !signal.test(line)).length; };
     for (const kind of new Set([...a.events, ...b.events].flatMap((line) => signal.exec(line)?.[1] ?? []))) {
       const [before, after] = [last(a.events, kind), last(b.events, kind)];
