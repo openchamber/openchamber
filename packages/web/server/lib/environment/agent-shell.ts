@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { overlayEnvironment } from './variables.js';
 import type { EnvironmentRuntime } from './runtime.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
+import { writeChangedPluginFiles } from '../opencode/plugin-files.js';
 
 const PLUGIN_ID = 'openchamber-agent-shell-env';
 const ROUTE = '/api/openchamber/agent-shell-environment';
@@ -67,15 +68,12 @@ ${createAgentShellSetupCode({ callbackExpr: 'agentShellCallback()', storePowerSh
 `;
 
 export const materializeAgentShellPlugin = async ({ fsPromises, path: pathModule, instanceDir }: {
-  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'writeFile'>;
+  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'readFile' | 'writeFile'>;
   path: Pick<typeof import('node:path'), 'join'>;
   instanceDir: string;
 }) => {
   const pluginDirectory = pathModule.join(instanceDir, 'agent-shell-env', PLUGIN_ID);
-  await fsPromises.mkdir(pluginDirectory, { recursive: true });
-  await fsPromises.writeFile(pathModule.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-  await fsPromises.writeFile(pathModule.join(pluginDirectory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
-  return pluginDirectory;
+  return writeChangedPluginFiles(fsPromises, pluginDirectory, { 'package.json': PLUGIN_PACKAGE_JSON, 'index.js': PLUGIN_SOURCE });
 };
 
 export const agentShellRequestSchema = z.object({

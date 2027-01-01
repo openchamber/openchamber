@@ -1,4 +1,5 @@
 import { reviewSetup } from './review-plugin.js';
+import { writeChangedPluginFiles } from './plugin-files.js';
 const PLUGIN_ID = 'openchamber-session-title';
 
 const TITLE_SYSTEM_PROMPT = [
@@ -109,15 +110,12 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
 }, null, 2)}\n`;
 
 export interface SessionTitlePluginDependencies {
-  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'writeFile'>;
+  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'readFile' | 'writeFile'>;
   path: Pick<typeof import('node:path'), 'join'>;
   instanceDir: string;
 }
 
 export const materializeSessionTitlePlugin = async ({ fsPromises, path, instanceDir }: SessionTitlePluginDependencies) => {
   const pluginDirectory = path.join(instanceDir, 'session-title', PLUGIN_ID);
-  await fsPromises.mkdir(pluginDirectory, { recursive: true });
-  await fsPromises.writeFile(path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-  await fsPromises.writeFile(path.join(pluginDirectory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
-  return pluginDirectory;
+  return writeChangedPluginFiles(fsPromises, pluginDirectory, { 'package.json': PLUGIN_PACKAGE_JSON, 'index.js': PLUGIN_SOURCE });
 };

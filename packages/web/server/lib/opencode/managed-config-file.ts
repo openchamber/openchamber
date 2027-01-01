@@ -48,7 +48,7 @@ export interface ManagedConfigDependencies {
   readSettings: () => ManagedConfigSettings | null | Promise<ManagedConfigSettings | null>;
   listExtensionSkillDirectories?: () => Promise<string[]>;
   listExtensionPluginDirectories?: () => Promise<string[]>;
-  listExtensionPlugins?: () => Promise<ManagedPluginEntry[]>;
+  listExtensionPlugins?: (revisions: Map<string, string>) => Promise<ManagedPluginEntry[]>;
   openchamberVersion?: string;
   materializeAuthoringCommands?: (targetDir: string) => Promise<Record<string, { description: string; template: string }>>;
   readPluginDenials?: () => Array<{ action: string; resource: string; effect: string }>;
@@ -102,6 +102,7 @@ export const createManagedConfigRuntime = ({
   const spacePermissionDefaultFile = env.OPENCHAMBER_SPACE_PERMISSION_DEFAULT_FILE;
   const permissionLimitFiles = spacePermissionDefaultFile ? [...policyFilePaths(), spacePermissionDefaultFile] : undefined;
   let managedDir = instanceDir;
+  const extensionRevisions = new Map<string, string>();
 
   const materializeAuthoring = async (targetDir: string) => {
     const extension = await materializeAuthoringSkill({ fsPromises, instanceDir: targetDir, openchamberVersion });
@@ -175,7 +176,8 @@ export const createManagedConfigRuntime = ({
     directories.push(await materializePermissionHookPlugin({ fsPromises, path, instanceDir: targetDir, limitFiles: permissionLimitFiles }));
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir: targetDir }));
     directories.push(await materializeAgentShellPlugin({ fsPromises, path, instanceDir: targetDir }));
-    directories.push(await materializeShellDescriptionPlugin({ fsPromises, path, instanceDir: targetDir }));
+    const lastDirectory = await materializeShellDescriptionPlugin({ fsPromises, path, instanceDir: targetDir });
+    directories.push(lastDirectory);
     const disabled = [
       ...DISABLED_BUILTIN_PLUGINS,
       ...(includeImage ? [BUILTIN_IMAGE_PLUGIN] : []),
@@ -183,9 +185,15 @@ export const createManagedConfigRuntime = ({
     ];
     const authoring = await materializeAuthoring(targetDir);
     const skills = [authoring.skillsRoot, ...await listExtensionSkillDirectories()];
+    const revisions = new Map<string, string>();
     const listedExtensionPlugins: ManagedPluginEntry[] = listExtensionPlugins
-      ? await listExtensionPlugins()
+      ? await listExtensionPlugins(revisions)
       : await listExtensionPluginDirectories();
+    if ([...revisions].some(([id, revision]) => (extensionRevisions.get(id) ?? revision) !== revision)) {
+      const now = new Date();
+      await fsPromises.utimes(path.join(lastDirectory, 'index.js'), now, now);
+    }
+    for (const [id, revision] of revisions) extensionRevisions.set(id, revision);
     const extensionPlugins = getOpenCodePluginSecretSupport?.() === false
       ? withoutPluginSecretMarkers(listedExtensionPlugins)
       : listedExtensionPlugins;

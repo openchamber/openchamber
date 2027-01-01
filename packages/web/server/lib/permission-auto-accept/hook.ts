@@ -4,6 +4,7 @@ import { policyFilePaths, readEnterprisePolicy } from '../enterprise-mode.js';
 import type { EnterprisePolicy } from '../enterprise-mode.js';
 import { jsonObjectSchema } from '../routing/safety-action.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
+import { writeChangedPluginFiles } from '../opencode/plugin-files.js';
 
 const PLUGIN_ID = 'openchamber-permission-hook';
 const ROUTE = '/api/openchamber/permission-evaluate';
@@ -154,7 +155,7 @@ export interface PermissionHookAnswer {
 }
 
 export interface PermissionHookPluginDependencies {
-  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'writeFile'>;
+  fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'readFile' | 'writeFile'>;
   path: Pick<typeof import('node:path'), 'join'>;
   instanceDir: string;
   limitFiles?: readonly string[] | undefined;
@@ -164,11 +165,11 @@ export interface PermissionHookPluginDependencies {
 export const materializePermissionHookPlugin = async ({ fsPromises, path, instanceDir, limitFiles = policyFilePaths(), readPolicy = readEnterprisePolicy }: PermissionHookPluginDependencies) => {
   const pluginDirectory = path.join(instanceDir, 'permission-hook', PLUGIN_ID);
   const brokenPolicyFile = path.join(pluginDirectory, 'broken-policy.json');
-  await fsPromises.mkdir(pluginDirectory, { recursive: true });
-  await fsPromises.writeFile(path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-  await fsPromises.writeFile(brokenPolicyFile, `${JSON.stringify(readPolicy().policyError ? { permissionModes: ['ask'] } : {})}\n`, { mode: 0o600 });
-  await fsPromises.writeFile(path.join(pluginDirectory, 'index.js'), pluginSource([...limitFiles, brokenPolicyFile]), { mode: 0o600 });
-  return pluginDirectory;
+  return writeChangedPluginFiles(fsPromises, pluginDirectory, {
+    'package.json': PLUGIN_PACKAGE_JSON,
+    'broken-policy.json': `${JSON.stringify(readPolicy().policyError ? { permissionModes: ['ask'] } : {})}\n`,
+    'index.js': pluginSource([...limitFiles, brokenPolicyFile]),
+  });
 };
 
 export interface PermissionEvaluateRouteDependencies {
