@@ -799,12 +799,6 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 }
                 let queue = std.sync.Shared.new_mutex(queue_init(config))
                 defer queue.release_mutex()
-                if config.external_core {
-                    pages.with_mutex { mut p =>
-                        p.diagnostics.record(diagnostic_clock(),"external connected",0,"")
-                        p.diagnostics.record(diagnostic_clock(),"bootstrap ready",0,"")
-                    }
-                }
                 if config.managed {
                     pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"managed ready",0,"") }
                     agent_moves_ready(config,queue,children)

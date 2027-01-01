@@ -200,3 +200,36 @@ test "update-shells reports busy, idle and unknown from the managed OpenCode" {
         assert field_text(std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null, "state") == "idle"
     }
 }
+
+priv fn external_diagnostic_actions(pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str) -> Vec<str>
+    needs { std.sys.Clock, ocdiagnostics.Native, std.os.Libc } {
+    let json = pages.with_mutex { mut p =>
+        let snap = p.diagnostics.snapshot((std.sys.Clock.wall().ns/1000000).to_u64())
+        snap.files(folder, 0, "")
+    }
+    let doc = std.json.Value.parse(json) ?? .Null
+    let out: Vec<str> = []
+    let events = doc.get("events") ?? .Null
+    for i in 0..events.len() { out.push(field_text(events.at(i) ?? .Null, "action")) }
+    out
+}
+
+test "external diagnostics are recorded when the Core answers, not at startup" {
+    provide { std.sys.Host, std.os.Libc, ocdiagnostics.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let folder = std.r#test.TempDir.with_prefix("diagnostics-external")?
+        defer folder.close_quiet()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        assert external_diagnostic_actions(pages, folder.path()).is_empty()
+        opencode_external_tick(pages, false)
+        assert external_diagnostic_actions(pages, folder.path()).is_empty()
+        opencode_external_tick(pages, true)
+        assert external_diagnostic_actions(pages, folder.path()) == ["external connected", "bootstrap ready"]
+        opencode_external_tick(pages, true)
+        assert external_diagnostic_actions(pages, folder.path()) == ["external connected", "bootstrap ready"]
+        opencode_external_tick(pages, false)
+        opencode_external_tick(pages, true)
+        assert external_diagnostic_actions(pages, folder.path()) == ["external connected", "bootstrap ready", "external unavailable", "external connected"]
+    }
+}

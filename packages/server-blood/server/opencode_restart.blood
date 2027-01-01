@@ -17,6 +17,7 @@ priv struct OpencodeLink {
     restarting: bool = false,
     stopped: bool = false,
     external_ready: bool = false,
+    external_bootstrapped: bool = false,
     error: str = "",
     shortage: std.json.Value = .Null,
     waiting: Map<u64, OpencodeWait> = Map.new(),
@@ -314,6 +315,24 @@ priv fn opencode_pause(step: u64) -> u64 {
     match step { 0 => 5000000000, 1 => 15000000000, 2 => 30000000000, _ => 60000000000 }
 }
 
+// An external Core is recorded when its health answer arrives, not at startup.
+priv fn opencode_external_tick(pages: std.sync.Shared<std.sync.Mutex<Pages>>, up: bool) needs { std.sys.Clock } {
+    let now = diagnostic_clock()
+    pages.with_mutex { mut p =>
+        let was = p.opencode.external_ready
+        p.opencode.external_ready = up
+        if up {
+            if !was { p.diagnostics.record(now, "external connected", 0, "") }
+            if !p.opencode.external_bootstrapped {
+                p.diagnostics.record(now, "bootstrap ready", 0, "")
+                p.opencode.external_bootstrapped = true
+            }
+        } else if was {
+            p.diagnostics.record(now, "external unavailable", 0, "")
+        }
+    }
+}
+
 // The only place that replaces the managed OpenCode. After a failed start it
 // keeps trying, because the old process is gone.
 priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
@@ -324,7 +343,7 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         while !pages.with_mutex({ mut p => p.opencode.stopped }) {
             if std.sys.Clock.now() >= next {
                 let up = ready(config)
-                pages.with_mutex { mut p => p.opencode.external_ready = up }
+                opencode_external_tick(pages, up)
                 next = std.sys.Clock.now() + (if up { 15000000000 } else { 2000000000 })
             }
             bells_rest(bells,.Opencode,true,0)
