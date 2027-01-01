@@ -18,7 +18,7 @@ priv fn check_registry_dir(dir: std.os.DirFd, dev: u64, inode: u64) needs { std.
     let fd = dir.open_at_bytes(std.bytes.of_str("."),std.os.o_directory() | std.os.O_CLOEXEC,0)?
     defer std.os.close_quiet(move fd)
     let st = fd.fstat()?
-    if std.sys.stat_dev(st) != dev || std.sys.stat_ino(st) != inode || std.sys.stat_meta(st).mode & 0o777 != 0o700 {
+    if std.sys.stat_dev(st) != dev || std.sys.stat_ino(st) != inode {
         fail .Unauthorized
     }
 }
@@ -59,7 +59,7 @@ priv fn issue_role(profile: str, dev: u64, inode: u64, verified: VerifiedDevice,
         if text(row,"dedupeKey") == key {
             if !same_device(row,verified) || text(row,"authMethod") != "account-grant" ||
                 text(row,"clientKind") == "hub" || !absent(row,"issuedBy") { fail .Unauthorized }
-            off = off || agents_disabled(row)?
+            off = off || flag(row, "agentsOff")
             // The owner's withdrawal is the refusal checked above. A bare
             // revokedAt is not: sign-out leaves it, and so may this server.
             if sender.is_some() && off { fail .Unauthorized }
@@ -116,7 +116,7 @@ pub fn Store.issue_hub(store: Store, dev: u64, inode: u64, verified: VerifiedDev
         // Only a new invitation lifts the owner's refusal of this computer.
         if denies(row,access) || (flag(row,"denyHubAccess") && text(row,"dedupeKey") == key) { fail .Unauthorized }
         if text(row,"dedupeKey") == key {
-            state.off = state.off || agents_disabled(row)?
+            state.off = state.off || flag(row, "agentsOff")
             // A credential from an invitation stays beside this one.
             if account_hub(row) && !flag(row,"denyAccountAccess") {
                 if state.replaced.is_empty() { state.existing = text(row,"label") }
@@ -157,7 +157,7 @@ pub fn end_sender(profile: str, dev: u64, inode: u64, account: str, device: str)
     for row in rows {
         if text(row,"dedupeKey").starts_with("schedule:") && text(row,"accountId").trim() == account &&
             text(row,"proofDeviceId").trim() == device && text(row,"authMethod") == "account-grant" &&
-            (row.get("denyAccountAccess") ?? .Bool(false)) == .Bool(false) && !agents_disabled(row)? { continue }
+            (row.get("denyAccountAccess") ?? .Bool(false)) == .Bool(false) && !flag(row, "agentsOff") { continue }
         kept.push(row.clone())
     }
     if kept.len() == rows.len() { return false }

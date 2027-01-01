@@ -220,7 +220,7 @@ priv fn admit(rows: Vec<Map<str, std.json.Value>>, key: str, hub: bool, at: i64,
     for source in rows {
         let row = source.clone()
         if !key.is_empty() && text(row, "dedupeKey") == key {
-            out.off = out.off || (if hub { agents_disabled(row)? } else { flag(row, "agentsOff") })
+            out.off = out.off || flag(row, "agentsOff")
             if account_hub(row) == account && !flag(row, "denyAccountAccess") {
                 if out.replaced.is_empty() { out.existing = text(row, "label") }
                 out.replaced.push(text(row, "id"))
@@ -231,7 +231,7 @@ priv fn admit(rows: Vec<Map<str, std.json.Value>>, key: str, hub: bool, at: i64,
         out.kept.push(move row)
     }
     for row in mut out.kept {
-        if out.replaced.contains(text(row, "issuedBy")) && absent(row, "revokedAt") { row.insert("revokedAt", .Str(iso(at))) }
+        if !absent(row, "issuedBy") && out.replaced.contains(text(row, "issuedBy")) && absent(row, "revokedAt") { row.insert("revokedAt", .Str(iso(at))) }
     }
     out
 }

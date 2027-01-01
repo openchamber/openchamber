@@ -561,11 +561,13 @@ priv fn user_environment_view(req: http.Request, meta: http.RequestMeta, config:
 }
 
 // The command that signs Claude Code in where this server reads its login. Only the machine of OpenCode can run it.
-priv fn claude_sign_in(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+priv fn claude_sign_in(req: http.Request, config: Access, shared: bool) -> http.Response needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     let none = json(200, r#"{"command":null}"#)
     if !config.managed { return none }
     let asked: Option<str> = .None
     for (name, value) in request_query(std.text.from_utf8_slice(req.query()) ?? "") ?? [] { if name == "home" { asked = .Some(value.clone()) } }
+    // A shared OpenCode may read another folder than this server.
+    if asked.is_none() && shared { return none }
     let home = asked ?? claude_home(config)
     let windows = std.os.target() is .Windows
     if asked.is_some() || !home.is_empty() {

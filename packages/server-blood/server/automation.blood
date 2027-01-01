@@ -258,7 +258,8 @@ priv fn automation_http(req: http.Request, meta: http.RequestMeta, config: Acces
     if meta.route_id == 331 && automation_blocked(config) {
         return json(403,r#"{"ok":false,"code":"enterprise_mode","reason":"Enterprise mode does not allow webhooks on this machine"}"#)
     }
-    let stopping = flow_action(req) == "stop"
+    // A hook that is unknown says so even while workflows are off.
+    let stopping = flow_action(req) == "stop" || meta.route_id == 331
     if !automation_live(config,pages,meta,stopping) { return denied }
     let failure = problem(503,"Workflow profile unavailable")
     let pinned = ocdirlock.pin(config.profile.path) ?? return failure
@@ -277,7 +278,8 @@ priv fn automation_http(req: http.Request, meta: http.RequestMeta, config: Acces
             }
         }
         let .Some(reply) = response else { return denied }
-        if !automation_live(config,pages,meta) || (reply.status < 300 && automation_blocked(config)) { return denied }
+        if !automation_live(config,pages,meta,true) ||
+            (reply.status < 300 && (automation_blocked(config) || !automation_enabled(workflow_project(config)))) { return denied }
         return move reply
     }
     if flow_route(meta.route_id) {
@@ -346,7 +348,7 @@ priv fn automation_accept(id: str, headers: http.ClientHeaders, bytes: [u8], col
     for h in headers.entries() {
         if headers.get_all(h.name).len() != 1 { return .None }
     }
-    let scope = ochook.Scope { caller: "direct", directory: "", allowed: true, enabled: true,
+    let scope = ochook.Scope { caller: "direct", directory: "", allowed: true, enabled: automation_enabled(workflow_project(config)),
         blocked: automation_blocked(config), ready: true }
     let evidence = std.json.object()
     evidence.push("length",std.json.Value.from_u64(bytes.len))
@@ -385,6 +387,7 @@ priv fn automation_accept(id: str, headers: http.ClientHeaders, bytes: [u8], col
         return automation_answer(config,dir,raw,hook,collected,scope,move evidence,now)
     }
     evidence.push("script",.Str(script.clone()))
+    if !scope.enabled { return automation_answer(config,dir,raw,hook,collected,scope,move evidence,now) }
     let file = automation_file(config,name,true)?
     if file.name != name || file.fingerprint != approved ||
         result_raw(dir,"workflow-webhooks.json")? != raw ||
