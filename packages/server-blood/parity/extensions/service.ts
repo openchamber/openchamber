@@ -183,7 +183,7 @@ export const service = (): Scene[] => [
   {
     // A panel asks for its next picture all the time, and a still picture takes the service as long as it likes.
     id: 'many open panels leave room for others',
-    files: withFiles(seeds([...Array.from({ length: 26 }, (_, n) => ({ id: `p${n + 1}`, options: { name: 'Panel', service: true, surface: true }, extra: { grants: ['service'] } })), { id: 'nimble', options: { name: 'nimble', service: true } }]), { 'tmp/still': 'yes' }),
+    files: withFiles(seeds([...Array.from({ length: 26 }, (_, n) => ({ id: `p${n + 1}`, options: { name: 'Panel', service: true, surface: true }, extra: { grants: ['service'] } })), { id: 'nimble', options: { name: 'nimble', service: true } }]), { 'tmp/still': 'yes', 'tmp/linux.sock': '', 'tmp/acme.sock': '' }),
     steps: [
       approve('nimble', ['service']),
       ...Array.from({ length: 26 }, (_, n) => approve(`p${n + 1}`, ['service'])),

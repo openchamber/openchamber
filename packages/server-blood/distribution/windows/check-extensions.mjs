@@ -163,11 +163,11 @@ try {
   await check('pages', async () => {
     const grant = good(await ask('POST', '/api/guests/packed/frame-grant', {}));
     assert.ok(JSON.stringify(grant).length > 2);
-    const page = await fetch(`${url}/api/guest-files/${grant.grant}/packed/ui/index.html`);
+    const page = await fetch(`${url}/api/guest-files/${grant.grant}/ui/index.html`);
     assert.equal(page.status, 200, await page.text());
   });
   await check('plugin and skills for OpenCode', async () => {
-    const options = await ask('PUT', '/api/guests/packed/opencode-plugin/options', {options: {tone: 'x'}, secrets: {apiKey: 'sk-example'}});
+    const options = await ask('PUT', '/api/guests/packed/opencode-plugin/options', {options: {tone: 'x', apiKey: 'sk-example'}});
     console.log('   options', options[0], JSON.stringify(options[1]).slice(0, 200));
     for (const name of readdirSync(profile)) if (/opencode.*\.json$/.test(name)) console.log('  ', name, readFileSync(`${profile}/${name}`, 'utf8').split('\n').filter(line => /packed|skills/.test(line)).join(' ').slice(0, 400));
   });
