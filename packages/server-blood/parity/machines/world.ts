@@ -243,7 +243,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   // A real OpenCode that this server starts itself. It has no provider, so nothing it gets is sent anywhere.
   const program = path.join(homedir(), '.opencode/bin/opencode');
   if (real) { delete env.OPENCODE_SKIP_START; delete env.OPENCODE_PORT; env.OPENCODE_BINARY = '/oc/opencode'; }
-  const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
+  const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v4/sysroot/usr/lib/x86_64-linux-gnu');
   let command: string[];
   if (kind === 'blood') {
     const place = path.join(root, 'package');

@@ -99,6 +99,9 @@ priv struct Pages {
     priv voice_files: VoiceFiles = VoiceFiles {},
     priv node_events: NodeEvents = NodeEvents {},
     priv node_previews: NodePreviews = NodePreviews {},
+    priv resumes: Map<str, RestartResume> = Map.new(),
+    // Pages and secrets asked for over the tools address, by request.
+    priv agent_asks: Map<u64, AgentAsk> = Map.new(),
     priv tool_streams: Map<u64, ToolStream> = Map.new(),
     priv notice_streams: Map<u64, NoticeStream> = Map.new(),
     // Merge frames wait for the reactor to check window visibility before delivery.
@@ -128,11 +131,16 @@ priv struct Pages {
     priv socket_events: Vec<str> = [],
     // The same for events of one folder: the folder and the event.
     priv folder_events: Vec<(str, str)> = [],
+    // How many of those the control streams already got.
+    priv folder_shown: u64 = 0,
+    // For the control streams alone.
+    priv control_events: Vec<str> = [],
     // Status changes learned outside the event stream.
     priv live_notices: Vec<str> = [],
     priv preview: PreviewState = PreviewState {},
     priv indexing: SearchInbox = SearchInbox {},
     priv warming: Warming = Warming {},
+    priv lead_time: oclead.Team = oclead.new_team(),
     priv lead_sleep: LeadSleep = LeadSleep {},
     priv calls: Map<u32, CallTicket> = Map.new(),
     // Archive requests by connection. Unlike `calls` these outlive the

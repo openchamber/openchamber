@@ -15,18 +15,20 @@ const args = process.argv.slice(2);
 const option = (name: string) => { const at = args.indexOf(`--${name}`); return at < 0 ? undefined : args.splice(at, 2)[1]; };
 const only = new RegExp(option('only') ?? '');
 const group = option('group') ?? 'sessions';
-const [folder, number] = ({ sessions: ['scenes', '06 '], knowledge: ['knowledge', '07 '] } as Record<string, [string, string]>)[group] ?? [];
+// A folder of scenes and the number of its group in lab/routes/old-server.tsv.
+const [folder, number] = ({ sessions: ['scenes', '06 '], knowledge: ['knowledge', '07 '], workflows: ['scenes/workflows', '09 '], leads: ['leads', '06 '] } as Record<string, [string, string]>)[group] ?? [];
 if (!folder || !number) throw new Error(`No scenes for ${group}`);
 const jobs = Number(option('jobs') ?? 6);
 const out = option('out');
 const acceptedPath = option('accepted');
 const reportPath = option('report');
+const place = path.join(import.meta.dir, folder);
 const [mode = '', old = '', casesPath = '', binary = ''] = args;
 if (!['twice', 'record', 'check'].includes(mode) || !old || (mode !== 'twice' && !casesPath) || (mode === 'check' && !binary)) throw new Error('Usage: see the head of chat/run.ts');
 
 const scenes: Scene[] = [];
-for (const file of readdirSync(path.join(import.meta.dir, folder)).filter((name) => name.endsWith('.ts')).sort()) {
-  const { scenes: some } = await import(path.join(import.meta.dir, folder, file)) as { scenes: Scene[] };
+for (const file of readdirSync(place).filter((name) => name.endsWith('.ts') && name !== 'kit.ts').sort()) {
+  const { scenes: some } = await import(path.join(place, file)) as { scenes: Scene[] };
   scenes.push(...some);
 }
 const twins = scenes.map((scene) => scene.id).filter((id, i, all) => all.indexOf(id) !== i);
@@ -77,7 +79,7 @@ export function compare(a: Transcript, b: Transcript): string[] {
   lines('aside', a.aside, b.aside, found);
   // Blood names queued messages itself, so a crash does not send one twice. A name only the old server gave is lost.
   const named = / ((?:\{|.*,))"id":"<msg \d+>",?/;
-  const bare = (line: string) => (/\/(?:prompt|synthetic)(\?\S*)? /.test(line) ? line.replace(named, ' $1') : line);
+  const bare = (line: string) => (/\/(?:prompt|synthetic)(\?\S*)? /.test(line) ? line.replace(named, ' $1') : line.startsWith('POST /api/session ') ? line.replace(/"id":"ses_stub\d+",/, '') : line);
   const count = (list: string[]) => list.filter((line) => bare(line) !== line).length;
   if (count(a.sent) > count(b.sent)) found.push(`sent: ${count(a.sent)} prompts with an id -> ${count(b.sent)}`);
   lines('sent', a.sent.map(bare), b.sent.map(bare), found);

@@ -1,0 +1,35 @@
+namespace octasks
+
+test "a damaged file is described in the words of Node" {
+    let cases: Vec<(str, str)> = [
+        ("{", "Expected property name or '}' in JSON at position 1 (line 1 column 2)"),
+        ("{\"a\"", "Expected ':' after property name in JSON at position 4 (line 1 column 5)"),
+        ("{\"a\":", "Unexpected end of JSON input"),
+        ("{\"a\":1", "Expected ',' or '}' after property value in JSON at position 6 (line 1 column 7)"),
+        ("{\"a\":1,", "Expected double-quoted property name in JSON at position 7 (line 1 column 8)"),
+        ("{\"a\":1,}", "Expected double-quoted property name in JSON at position 7 (line 1 column 8)"),
+        ("[", "Unexpected end of JSON input"),
+        ("[1", "Expected ',' or ']' after array element in JSON at position 2 (line 1 column 3)"),
+        ("[1,]", "Unexpected token ']', \"[1,]\" is not valid JSON"),
+        ("[1 2]", "Expected ',' or ']' after array element in JSON at position 3 (line 1 column 4)"),
+        ("", "Unexpected end of JSON input"),
+        ("  ", "Unexpected end of JSON input"),
+        ("{\"a\":\"b", "Unterminated string in JSON at position 7 (line 1 column 8)"),
+        ("{\"a\":tru", "Unexpected end of JSON input"),
+        ("{\"a\":nul}", "Unexpected token '}', \"{\"a\":nul}\" is not valid JSON"),
+        ("{}x", "Unexpected non-whitespace character after JSON at position 2 (line 1 column 3)"),
+        ("{\"a\":01}", "Unexpected number in JSON at position 6 (line 1 column 7)"),
+        ("{\"a\":-}", "No number after minus sign in JSON at position 6 (line 1 column 7)"),
+        ("{\"a\":1.}", "Unterminated fractional number in JSON at position 7 (line 1 column 8)"),
+        ("{\"a\":\"\\x\"}", "Bad escaped character in JSON at position 7 (line 1 column 8)"),
+        ("{\n  \"a\": 1\n  \"b\": 2\n}", "Expected ',' or '}' after property value in JSON at position 13 (line 3 column 3)"),
+        ("xyz", "Unexpected token 'x', \"xyz\" is not valid JSON"),
+        ("{\"scheduledTasks\":[{\"id\":\"one\",\"name\":\"Daily check of things\", oops}]}", "Expected double-quoted property name in JSON at position 63 (line 1 column 64)"),
+        ("{\"scheduledTasks\":[{\"id\":\"one\",\"name\":oops,\"enabled\":true,\"other\":\"longer\"}]}", "Unexpected token 'o', ...\"e\",\"name\":oops,\"enab\"... is not valid JSON"),
+        ("{\"a\":1e}", "Exponent part is missing a number in JSON at position 7 (line 1 column 8)"),
+        ("{\"ж\":x}", "Unexpected token 'x', \"{\"ж\":x}\" is not valid JSON"),
+        ("{\"a\":1} {\"b\":2}", "Unexpected non-whitespace character after JSON at position 8 (line 1 column 9)")
+
+    ]
+    for (text, said) in cases { assert json_fault(text) == said }
+}

@@ -42,7 +42,7 @@ priv fn manager_choices(mut p: std.json.Value, s: Scope, body: std.json.Value) -
     for choice in items(body,"decisions") {
         let key = text(choice,"key")
         if has(choice,"dependents") && !"start cancel".split(" ").contains(text(choice,"dependents")) {
-            return "For $key use dependents:\"start\" to use this result or \"cancel\" to drop dependent work."
+            return "For $key, repeat openchamber_report with dependents:\"start\" to use this result or \"cancel\" to drop dependent work."
         }
         let target = task(p,key)
         let op = if has(choice,"answer") { "answer" } else { text(choice,"decision") }
@@ -51,10 +51,15 @@ priv fn manager_choices(mut p: std.json.Value, s: Scope, body: std.json.Value) -
         let answering = "answer approve decline".split(" ").contains(op)
         if target.is_null() || key == "coordinator" || seen.contains(key) || has(target,"replyTo") ||
             has(target,"attempt") && !(answering && has(target,"question") && text(get(get(target,"attempt"),"report"),"state") == "needs-decision") {
-            return "Choose one decision per inactive member of this squad."
+            let state = if seen.contains(key) { "duplicate decision" } else { get(target,"state").as_str() ?? "unknown task" }
+            return "Cannot decide \"${get(target,"title").as_str() ?? key.clone()}\" ($key) in this squad: $state. Check openchamber squad.status {all:true}."
         }
-        if reserved_for_lead(p,target) { return "The lead decides $key and its checks." }
-        if text(target,"state") == "cancelled" || flag(target,"accepted") && op != "rework" { return "$key already ended" }
+        if reserved_for_lead(p,target) { return "The lead decides $key and its checks. Ask the lead." }
+        if text(target,"state") == "cancelled" || flag(target,"accepted") && op != "rework" {
+            let state = if text(target,"state") == "cancelled" { "cancelled" } else if has(target,"closed") { "closed" } else { "accepted" }
+            let next = if finished { "openchamber_report {state:\"done\",summary,evidence,result:{conclusion,remaining}}" } else { "openchamber_report {state:\"waiting\",summary}" }
+            return "\"${text(target,"title")}\" ($key) is already $state. Call $next."
+        }
         if !valid_text(reason,8000) || !only(choice,"key answer decision reason attempt dependents title") { return "Invalid decision" }
         let verdict = verdict_error(p,target,choice)
         if verdict != "" { return verdict }
@@ -62,7 +67,7 @@ priv fn manager_choices(mut p: std.json.Value, s: Scope, body: std.json.Value) -
         let count = get(target,"decisions").len()
         let issue = ""
         if answering {
-            if op == "answer" && !flag(target,"continueAfterQuestion") { return "Use retry for a technical failure" }
+            if op == "answer" && !flag(target,"continueAfterQuestion") { return "Use retry for a technical failure." }
             issue = manage(mut p,s,"squad.answer",choice)
         } else if op == "retry" || op == "rework" {
             let author = if has(target,"verifies") { task(p,text(target,"verifies")) } else { target.clone() }
@@ -95,7 +100,7 @@ priv fn manager_choices(mut p: std.json.Value, s: Scope, body: std.json.Value) -
         }
     }
     for t in before {
-        if reserved_for_lead(p,t) && task(p,text(t,"key")) != t { return "Only the lead may change reserved work and its checks" }
+        if reserved_for_lead(p,t) && task(p,text(t,"key")) != t { return "The lead decides changes that affect reserved tasks and their checks." }
     }
     if finished && !closed {
         let progress = false
@@ -119,9 +124,12 @@ priv fn check_plan(mut p: std.json.Value, s: Scope, t: std.json.Value, body: std
         }
         return ""
     }
-    if has(body,"target") || has(body,"requestedTask") || flag(get(t,"attempt"),"requestedHelp") { return "Ask the lead one question or assign a task" }
-    if state != "done" && (has(body,"result") || tasks > 0 || decisions > 0) { return "Use state done to plan or conclude" }
-    if state == "done" && (has(body,"question") || "blocked ready".split(" ").contains(text(body,"outcome"))) { return "Use needs-decision for a lead question" }
+    if has(body,"target") || has(body,"requestedTask") || flag(get(t,"attempt"),"requestedHelp") { return "Ask the lead one question or assign a task." }
+    if state != "done" && (has(body,"result") || tasks > 0 || decisions > 0) {
+        let extra = if has(body,"result") { "result" } else if tasks > 0 { "tasks" } else { "decisions" }
+        return "A $state report cannot contain $extra. Repeat openchamber_report with state:\"done\"."
+    }
+    if state == "done" && (has(body,"question") || "blocked ready".split(" ").contains(text(body,"outcome"))) { return "Use needs-decision for a lead question." }
     if decisions > 0 {
         let issue = manager_choices(mut p,s,body)
         if issue != "" { return issue }
@@ -140,7 +148,7 @@ priv fn check_plan(mut p: std.json.Value, s: Scope, t: std.json.Value, body: std
             let help = flag(get(m,"attempt"),"requestedHelp") || flag(latest_entry(m,"history"),"requestedHelp")
             let decision = if help { "attempt:${num(m,"attempts")},decision:\"approve\"|\"decline\",reason" }
                 else if flag(m,"continueAfterQuestion") { "answer" } else { "decision:\"retry\",reason" }
-            return "Answer the pending question of ${decision_target(m)}: ${text(m,"question")}\nCall openchamber_report {state:\"done\",summary,decisions:[{key:\"${text(m,"key")}\",$decision}]}."
+            return "${decision_target(m)}: ${text(m,"question")}\nCall openchamber_report {state:\"done\",summary,decisions:[{key:\"${text(m,"key")}\",$decision}]}."
         }
         if has(body,"result") && (has(m,"attempt") || has(m,"question") || flag(m,"escalated") ||
             "queued blocked".split(" ").contains(text(m,"state"))) {
@@ -151,14 +159,19 @@ priv fn check_plan(mut p: std.json.Value, s: Scope, t: std.json.Value, body: std
     if state == "waiting" { return manager_wait_error(p,body) }
     if state != "done" { return "" }
     if !has(body,"result") {
-        if tasks == 0 && decisions == 0 { return "Send new tasks, decisions or a result with conclusion." }
+        if tasks == 0 && decisions == 0 {
+            for m in member_tasks(p) { if has(m,"attempt") || text(m,"state") == "queued" { return COORDINATOR_WAIT.clone() } }
+            return COORDINATOR_CONCLUDE.clone()
+        }
         return ""
     }
     let result = get(body,"result")
     let conclusion = text(result,"conclusion")
     if !only(result,"conclusion remaining decision") || !(conclusion == "met" || conclusion == "partly" || conclusion == "not met") ||
         has(result,"decision") && !valid_text(text(result,"decision"),8000) { return "Invalid result" }
-    if decisions > 0 || tasks > 0 || flag(p,"changedInstructions") { return "Read new instructions before concluding" }
+    if decisions > 0 || tasks > 0 || flag(p,"changedInstructions") {
+        return "Submit the plan first with openchamber_report {state:\"done\",summary,tasks,decisions} without result."
+    }
     if get(body,"evidence").len() == 0 || (conclusion != "met" || has(result,"remaining")) && !valid_text(text(result,"remaining"),8000) {
         return "Give evidence and name any remaining work."
     }

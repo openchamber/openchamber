@@ -168,11 +168,18 @@ priv fn feed_calm(e: Events, now: u64) -> bool {
 }
 
 priv fn queue_calls(q: QueueOwner, now: u64) -> bool {
+    if !q.task_results.is_empty() { return true }
     for child in q.projects { if queue_calls(child, now) { return true } }
+    if q.hurry && !q.stopped { return true }
     if q.running || !q.ready || !q.online || q.stopped { return false }
     if q.dirty { return true }
     for id in q.due.keys_view() { if (q.due.lookup(id) ?? std.u64.MAX) <= now { return true } }
     false
+}
+
+// Scheduled runs and waits count on the clock that never jumps.
+priv fn lanes_call(q: QueueOwner, clock: u64) -> bool {
+    q.tasks.cleaning.len() < TASK_SWEEPS && q.tasks.sweepable(clock) || q.waits.calls(clock)
 }
 
 priv fn notice_calls(q: QueueOwner, now: u64) -> bool {
@@ -238,7 +245,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
     let clock = std.sys.Clock.now()
     let now = machine_time()
     queue.with_mutex { mut q =>
-        if queue_calls(q,queue_now()) { bells_ring(bells,.Queue); rung = true }
+        if queue_calls(q,queue_now()) || lanes_call(q,clock / 1000000) { bells_ring(bells,.Queue); rung = true }
         if !q.push_jobs.is_empty() { bells_ring(bells,.Push); rung = true }
         if via_calls(q,now) { bells_ring(bells,.Via); rung = true }
         if via_away(q) { bells_ring(bells,.ViaHub); rung = true }
@@ -250,7 +257,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
     pages.with_mutex { mut p =>
         if !p.preview.pending.is_empty() { bells_ring(bells,.Preview); rung = true }
         if !p.environment.stale.is_empty() { bells_ring(bells,.Environment); rung = true }
-        if p.opencode.wanted { bells_ring(bells,.Opencode); rung = true }
+        if p.opencode.wanted || resume_calls(p,now) { bells_ring(bells,.Opencode); rung = true }
         if p.mcp_apps.due != 0 && clock >= p.mcp_apps.due { bells_ring(bells,.Apps); rung = true }
         if !p.shell_orders.is_empty() { bells_ring(bells,.Shells); rung = true }
         if via_writes(p,now) { bells_ring(bells,.Via); rung = true }

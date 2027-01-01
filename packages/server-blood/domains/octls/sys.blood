@@ -1,4 +1,4 @@
-// Bindings to shim.c, forked from pkg/tls/awslc of Blood 0.0.29 (MIT, see LICENSE). Every
+// Bindings to shim.c, forked from pkg/tls/awslc of Blood 0.0.30 (MIT, see LICENSE). Every
 // operation is private: callers reach them only through [[Live]].
 namespace octls
 

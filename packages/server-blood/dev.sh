@@ -11,11 +11,11 @@ slot=${OC_BLOOD_SLOT:-}
 [[ ${slot:-default} =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { echo 'Invalid OC_BLOOD_SLOT' >&2; exit 2; }
 arch=x64
 if [[ $(uname -m) == aarch64 ]]; then arch=arm64; fi
-kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v3}
-if [[ -z ${BLOOD:-} && -x $HOME/.local/opt/blood-0.0.29/blood ]]; then
-  BLOOD=$HOME/.local/opt/blood-0.0.29/blood
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v4}
+if [[ -z ${BLOOD:-} && -x $HOME/.local/opt/blood-0.0.30/blood ]]; then
+  BLOOD=$HOME/.local/opt/blood-0.0.30/blood
 fi
-BLOOD=$(command -v "${BLOOD:-blood}") || { echo 'Install Blood 0.0.29 or set BLOOD' >&2; exit 1; }
+BLOOD=$(command -v "${BLOOD:-blood}") || { echo 'Install Blood 0.0.30 or set BLOOD' >&2; exit 1; }
 export BLOOD
 export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 if [[ -d $kit ]]; then
@@ -48,8 +48,11 @@ else
 fi
 work=$cache/libexec
 unset BLOOD_DB LD_PRELOAD LD_LIBRARY_PATH oc_native_key
-# A new slot starts as a copy of a checked one, also from another checkout:
+# A new slot starts from a checked one, also from another checkout:
 # the compiler compares content, so only what differs is done again.
+# libexec is copied, while Blood store files are hardlinked on the same cache
+# filesystem; Blood detaches a shared pack before writing it, so each slot
+# keeps only its own difference. OC_BLOOD_LINKED_SEED=0 copies tests instead.
 # Waiting for a busy donor is cheaper than a first build. Copies share its lock.
 # libexec/handoff names its own slot by absolute path, so it is built anew.
 # tests.checked is not copied: for other sources the whole check is due again.
@@ -61,8 +64,24 @@ if [[ ! -e $cache/libexec && ! -e $cache/tests ]]; then
     if (
       exec 7<"$from/lock" && flock -s -w 60 7 || exit 1
       rm -rf "$cache/.seed" && mkdir "$cache/.seed"
-      tar -C "$from" --exclude=tests/k2-tests --exclude=libexec/handoff --exclude=libexec/server --exclude='libexec/server[.-]*' -cf - libexec tests |
-        tar -C "$cache/.seed" -xf - && mv "$cache/.seed/"* "$cache/"
+      tar -C "$from" --exclude=libexec/handoff --exclude=libexec/server --exclude='libexec/server[.-]*' -cf - libexec |
+        tar -C "$cache/.seed" -xf - || exit 1
+      if [[ ${OC_BLOOD_LINKED_SEED:-1} == 0 ]]; then
+        tar -C "$from" --exclude=tests/k2-tests -cf - tests |
+          tar -C "$cache/.seed" -xf - || exit 1
+      else
+        for store in tests server-store domains; do
+          [[ -d $from/$store ]] || continue
+          cp -al "$from/$store" "$cache/.seed/$store" || exit 1
+          rm -rf "$cache/.seed/$store/k2-tests"
+        done
+        while IFS= read -r -d '' lock; do
+          rm -f "$lock" && : > "$lock" && chmod 600 "$lock" || exit 1
+        done < <(find "$cache/.seed" \( -name '*.lock' -o -name owner \) -type f -print0)
+      fi
+      mv "$cache/.seed/libexec" "$cache/"
+      rm -rf "$cache/server-store" "$cache/domains"
+      mv "$cache/.seed/"* "$cache/"
     ); then echo "Started slot ${cache##*/} from $from" >&2; break; fi
   done
   rm -rf "$cache/.seed"
@@ -231,14 +250,25 @@ if [[ $scope == tests ]]; then settle_store tests; fi
 if [[ ${1:-} == test ]]; then
   # Tests use fixed names below /tmp/opencode, where other people keep work.
   # Each run gets its own empty folder in that place and removes only that one.
-  # There root shows up as nobody, which the profile check of a whole server
-  # refuses, so the daily check (OC_PARITY_KEEP) runs outside.
+  # There root shows up as nobody, and a whole server refuses a profile below a
+  # folder of a stranger. So / and the folders above the home are made anew, with
+  # everything they hold. The daily check (OC_PARITY_KEEP) runs outside.
   if [[ -z ${OC_PARITY_KEEP:-} ]] && command -v bwrap >/dev/null && bwrap --dev-bind / / true >/dev/null 2>&1 && [[ $PWD/ != /tmp/opencode/* && $cache/ != /tmp/opencode/* && $BLOOD != /tmp/opencode/* ]]; then
     mkdir -p /tmp/opencode
     own=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/openchamber/test-tmp.XXXXXXXX")
     trap 'rm -rf -- "$own"' EXIT INT TERM
     rc=0
-    bwrap --dev-bind / / --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode --setenv OC_TEST_OWN_TMP 1 "$BLOOD" --db "$cache/$scope" "$@" || rc=$?
+    box=(--tmpfs /)
+    open_folder() {
+      local entry
+      for entry in "$1"/*; do
+        if [[ -L $entry ]]; then box+=(--symlink "$(readlink "$entry")" "$entry")
+        elif [[ -d $entry && $HOME/ == "$entry"/* && $HOME != "$entry" ]]; then box+=(--dir "$entry"); open_folder "$entry"
+        elif [[ -d $entry ]]; then box+=(--dev-bind "$entry" "$entry"); fi
+      done
+    }
+    open_folder ""
+    bwrap "${box[@]}" --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode --setenv OC_TEST_OWN_TMP 1 "$BLOOD" --db "$cache/$scope" "$@" || rc=$?
     exit "$rc"
   fi
   exec "$BLOOD" --db "$cache/$scope" "$@"
