@@ -299,7 +299,8 @@ priv fn search_respond(mut state: SearchOwner, config: Access, reader: std.sync.
 priv fn search_api(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>,
     owner: std.sync.Shared<std.sync.Mutex<SearchOwner>>) -> http.Outcome needs { std.sys.Fs, std.os.Libc, ocsearch.Native } {
     let route = req.route_id
-    if route < 70 || route > 73 || req.method() != (if route == 73 { http.Method.Delete } else { http.Method.Get }) {
+    let method = if req.method() == http.Method.Head { http.Method.Get } else { req.method() }
+    if route < 70 || route > 73 || method != (if route == 73 { http.Method.Delete } else { http.Method.Get }) {
         return .Reply(problem(404, "Not found"))
     }
     let query = search_query(req) catch {

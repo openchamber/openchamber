@@ -302,7 +302,7 @@ priv fn children_permissions(config: Access, links: std.sync.Shared<std.sync.Mut
 
 priv fn children_api(req: http.Request, config: Access, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>) -> http.Outcome
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if req.route_id != 100 || req.method() != http.Method.Get { return .Reply(problem(404, "Not found")) }
+    if req.route_id != 100 || (req.method() != http.Method.Get && req.method() != http.Method.Head) { return .Reply(problem(404, "Not found")) }
     let query = std.text.from_utf8_slice(req.query()) ?? return .Reply(problem(400, "Invalid query"))
     let pairs = request_query(query) ?? return .Reply(problem(400, "Invalid query"))
     if children_guard(config) is .Some(denied) { return .Reply(denied) }

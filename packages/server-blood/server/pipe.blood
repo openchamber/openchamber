@@ -277,6 +277,7 @@ priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<ht
             }
             let page = !head_only && has_body && status >= 200 && status < 300 &&
                 kind.split(";")[0].trim().eq_ignore_ascii_case("application/json")
+            if head_only && p.buffers.has(id) { headers.set("content-type", "application/json; charset=utf-8") ?? () }
             if !page || !p.buffers.has(id) { p.pass_on(id) }
             if p.buffers.has(id) {
                 for key in ["etag", "content-length", "content-encoding", "last-modified", "content-md5", "digest"] {

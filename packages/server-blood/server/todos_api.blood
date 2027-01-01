@@ -128,7 +128,7 @@ priv fn todos_unavailable() -> http.Outcome {
 
 priv fn todos_api(req: http.Request, config: Access, owner: std.sync.Shared<std.sync.Mutex<TodosOwner>>) -> http.Outcome
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
-    if req.route_id != 130 || req.method() != http.Method.Get { return .Reply(problem(404, "Not found")) }
+    if req.route_id != 130 || (req.method() != http.Method.Get && req.method() != http.Method.Head) { return .Reply(problem(404, "Not found")) }
     let id = ""
     std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return todos_invalid()
     if id.len() < 4 || id.len() > 128 || !safe_id(id) { return todos_invalid() }
