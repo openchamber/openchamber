@@ -55,10 +55,53 @@ priv fn durable_pin(path: str, close: bool = false) -> Profile needs { std.sys.F
     let dir = std.os.DirFd.open_dir(path) ?? return Profile {}
     defer dir.close_quiet()
     let st = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return Profile {}
-    if close && (std.sys.stat_mode(st) & 0o7777) != 0o700 && std.os.current_euid() == .Some(std.sys.stat_uid(st)) {
+    if close && (std.sys.stat_mode(st) & 0o7777) != 0o700 && ocdirlock.mine(st) {
         let _ = try std.os.fchmod(dir.raw_fd(), 0o700)
     }
     Profile { path: path.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+}
+
+// Folders of the profile whose files the server refuses when others could read them.
+priv fn durable_store(name: str) -> bool {
+    let names: Vec<str> = ["projects", "workflow-runs", "workflow-runs-native", "workflow-replies", "secrets", "share-pages",
+    "quota", "leads", "nodes", "run", "keys", "plugin-secrets-vault", "guest-plugin-secrets", "guest-storage",
+    "repository-identities", "node-workflow-turns", "machine-work"]
+    names.contains(name)
+}
+
+// In a home that is also the data folder only these files are certainly the server's.
+priv fn durable_file(name: str) -> bool {
+    let names: Vec<str> = ["jwt-secret", "server.lock", "settings.json", "preferences.json", "remote-clients.json",
+    "client-pairing-sessions.json", "openchamber-account.json", "ui-passkeys.json", "relay-identity.json", "message-queue.json",
+    "github-auth.json", "linear-auth.json", "guest-auth.json", "extensions.json", "openchamber.sqlite", "openchamber.sqlite-shm",
+    "openchamber.sqlite-wal", "git-identities.json", "dispatch-outbox.json", "project-access.json"]
+    names.contains(name)
+}
+
+// A profile copied or restored without its modes has keys that others could read, and every store refuses
+// such a file. Web wrote them for this user only, so they get that again.
+priv fn durable_close(folder: str, whole: bool, depth: u64 = 0) needs { std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .Windows || depth > 4 { return }
+    for row in std.sys.Fs.list(folder) ?? [] {
+        let ours = depth > 0 || durable_file(row.name)
+        if !whole && !ours { continue }
+        let path = "$folder/${row.name}"
+        let st = std.os.lstat(path) ?? continue
+        let kind = std.sys.stat_meta(st).kind
+        if kind == .Dir {
+            if depth > 0 || durable_store(row.name) { durable_close(path, true, depth + 1) }
+            continue
+        }
+        let mode = std.sys.stat_mode(st) & 0o7777
+        let want: u16 = if ours { 0o600 } else { mode & 0o700 }
+        if kind != .File || mode == want || (ours && (mode & 0o177) == 0) || !ocdirlock.mine(st) { continue }
+        let fd = std.os.open(path, std.os.o_nofollow() | std.os.O_CLOEXEC | std.os.O_NONBLOCK, 0) ?? continue
+        let now = try fd.fstat()
+        if now is .Ok(held) && std.sys.stat_ino(held) == std.sys.stat_ino(st) {
+            let _ = try std.os.fchmod(fd.borrow().raw_fd(), want.to_u32())
+        }
+        std.os.close_quiet(move fd)
+    }
 }
 
 // Nobody else may be able to replace a folder on the way to the profile.
@@ -226,9 +269,11 @@ priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std
         if path == root || path.starts_with("$root/") { return .Err("The project folder must not contain $path") }
     }
     // A data folder around the home is more than a profile.
-    let pin = durable_pin(path, home != path && !home.starts_with("$path/"))
+    let whole = home != path && !home.starts_with("$path/")
+    let pin = durable_pin(path, whole)
     if pin.path.is_empty() && (std.os.target() is .Windows) { return .Err("Only you, SYSTEM and Administrators may have access to $path") }
     if pin.path.is_empty() { return .Err("Cannot open the folder $path") }
+    durable_close(path, whole)
     if !standalone_profile(path) { return .Err("$path belongs to a supervised server") }
     .Ok(Durable {
         profile: pin, home: home.clone(),
@@ -463,11 +508,11 @@ priv fn profile_now(config: Access, root: str) -> Profile needs { std.sys.Fs, st
     durable_profile(config.durable, project)
 }
 
-// Only the interface shipped with this server. Windows also asks that nobody else can write to it.
+// Only the interface shipped with this server, as web served it on every drive and folder.
 priv fn durable_dist(dist: str) -> bool needs { std.sys.Fs, std.os.Libc } {
     let exe = builtin_exe() ?? return false
     let base = std.path.parent(std.path.parent(exe) ?? return false) ?? return false
-    dist == "$base/dist" && (if std.os.target() is .Windows { durable_walk(dist, false).is_none() } else { !directory(dist).is_empty() })
+    dist == "$base/dist" && !directory(dist).is_empty()
 }
 
 // web: config-files.ts and managed-config-file.ts. The user can name the folder, one more file and a text.

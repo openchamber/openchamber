@@ -283,11 +283,14 @@ pub fn shell_request(body: str, home: str) -> Option<ShellRequest> {
     }
     let place = ""
     if local {
-        if directory == "~" || directory.starts_with("~/") { place = "$home${directory[1..directory.len()]}" }
-        else if directory.starts_with("/") { place = directory.clone() }
-        else if base.starts_with("/") { place = "$base/$directory" }
+        let folder = ocdirlock.wire(directory)
+        let root = ocdirlock.wire(base)
+        let house = ocdirlock.wire(home)
+        if folder == "~" || folder.starts_with("~/") { place = "$house${folder[1..folder.len()]}" }
+        else if ocdirlock.rooted(folder) { place = folder.clone() }
+        else if ocdirlock.rooted(root) { place = "$root/$folder" }
     }
-    .Some(ShellRequest { directory: if place.is_empty() { "" } else { std.path.normalize(place) }, env: list })
+    .Some(ShellRequest { directory: if place.is_empty() { "" } else { std.path.normalize(ocdirlock.wire(place)) }, env: list })
 }
 
 /// Only the names whose value differs from what OpenCode built.

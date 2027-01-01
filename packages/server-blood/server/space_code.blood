@@ -142,7 +142,7 @@ priv fn space_work_tree(g: SpaceGit, repository: str) -> str needs { std.sys.Pro
     space_resolved(space_git_line(g, repository, ["rev-parse", "--show-toplevel"])?)
 }
 
-priv fn space_git_under(top: str, path: str) -> str { space_resolved(if path.starts_with("/") { path.clone() } else { "$top/$path" }) }
+priv fn space_git_under(top: str, path: str) -> str { space_resolved(ocdirlock.wire(if ocdirlock.rooted(path) { path.clone() } else { "$top/$path" })) }
 
 // What `ext::` cannot carry to the other side: control characters but C1.
 priv fn space_uncarriable(text: str) -> bool {

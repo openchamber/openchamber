@@ -1,5 +1,12 @@
 namespace ocaccountsync
 
+priv fn rooted_path(path: str) -> bool {
+    if std.os.target() is .Windows {
+        return path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\')
+    }
+    path.starts_with("/")
+}
+
 /// Trusted provider snapshot. No tokens or key material cross this boundary.
 @derive(std.Eq)
 pub struct Identity {
@@ -87,7 +94,7 @@ pub struct Engine {
 pub fn Engine.new() -> Engine { Engine {} }
 
 priv fn valid(i: Identity) -> bool {
-    i.profile.starts_with("/") && i.config.starts_with("/") &&
+    rooted_path(i.profile) && rooted_path(i.config) &&
         !i.account.trim().is_empty() && i.credential_account == i.account &&
         !i.incarnation.trim().is_empty() && !i.device.trim().is_empty()
 }

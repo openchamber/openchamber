@@ -114,9 +114,11 @@ priv fn gitlog_lost(path: str) -> http.Response {
 // A path as Git reads it from the folder, and its refusal of one outside the repository.
 priv fn gitlog_inside(root: str, path: str) -> Result<str, str> {
     if path.is_empty() { return .Ok("") }
-    let full = std.path.normalize(if path.starts_with("/") { path.clone() } else { "$root/$path" })
-    if full == root { return .Ok(if path.starts_with("/") { "." } else { path.clone() }) }
-    if full.starts_with("$root/") { return .Ok(if path.starts_with("/") { full[root.len() + 1..full.len()].clone() } else { path.clone() }) }
+    let named = ocdirlock.wire(path)
+    let rooted = ocdirlock.rooted(named)
+    let full = std.path.normalize(if rooted { named } else { "$root/$named" })
+    if full == root { return .Ok(if rooted { "." } else { path.clone() }) }
+    if full.starts_with("$root/") { return .Ok(if rooted { full[root.len() + 1..full.len()].clone() } else { path.clone() }) }
     .Err("fatal: :(literal)$path: '$path' is outside repository at '$root'\n")
 }
 

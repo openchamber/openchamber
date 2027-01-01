@@ -24,7 +24,19 @@ pub fn owned(fd: std.os.BorrowedFd, st: std.sys.CStat, refused: u16) -> bool {
         let result = std.os.with_win32_handle(fd) { handle => native_trusted(handle, exclusive) }
         return result == .Some(1)
     }
-    std.os.current_euid() == .Some(std.sys.stat_uid(st)) && (std.sys.stat_mode(st) & refused) == 0
+    mine(st) && (std.sys.stat_mode(st) & refused) == 0
+}
+
+// Root in a container works on the files of the person who mounted them, as the old server did.
+pub fn mine(st: std.sys.CStat) -> bool {
+    std.os.current_euid() == .Some(std.sys.stat_uid(st)) || std.os.current_euid() == .Some(0)
+}
+
+// `owned` for the folder that holds the files. The old server never asked who owns it: a container volume
+// belongs to root, and some disks have no modes. The files inside are checked on their own.
+pub fn holder(fd: std.os.BorrowedFd, st: std.sys.CStat, refused: u16) -> bool {
+    if std.os.target() is .Windows { return owned(fd, st, refused) }
+    std.sys.stat_meta(st).kind == .Dir
 }
 
 // Windows file IDs can use 128 bits. Missing IDs never match there.

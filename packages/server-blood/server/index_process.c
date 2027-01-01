@@ -51,7 +51,11 @@ operation *ocindex_new(const char *home) {
     operation *op = calloc(1, sizeof *op);
     if (!op) return NULL;
 #ifdef _WIN32
-    if (!win_child_folder(op->folder, sizeof op->folder, "oc-index")) { free(op); return NULL; }
+    if (!win_child_folder(op->folder, sizeof op->folder, "oc-index")) {
+        fprintf(stderr, "Could not make a temporary folder for Git, system error %lu\n", GetLastError());
+        free(op);
+        return NULL;
+    }
     snprintf(op->index, sizeof op->index, "GIT_INDEX_FILE=%s/index", op->folder);
     // Git resolves /dev/null/hook against the current drive, where any user
     // may create folders. These names stay absent in the private folder.
@@ -117,6 +121,7 @@ int ocindex_free(operation *op) {
     unlink(path);
 #ifdef _WIN32
     int ok = unlinkat(AT_FDCWD, op->folder, AT_REMOVEDIR) == 0;
+    if (!ok) fprintf(stderr, "Could not remove the temporary folder %s of Git, system error %lu\n", op->folder, GetLastError());
 #else
 #if defined(__APPLE__) || defined(OC_INDEX_CONTROL)
     int ok = rmdir(op->folder) == 0 && !op->failed;
