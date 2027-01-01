@@ -47,7 +47,7 @@ test "Account admission stops sign-in and status before outbound dispatch" {
             policy_response(app,login,404,blocked,["no-store"])
         }
         let loopback = Image { api:"http://127.0.0.1:28705",relay:"https://relay.test" }
-        provide { AccountAdmission(Access { image:loopback.clone(), ..config.clone() }) } {
+        provide { AccountAdmission(Access { image:loopback, ..config.clone() }) } {
             let app = http.TestServer.new()?
             policy_response(app,login,204,"",[])
             for action in ["setup","new-kit"] {
