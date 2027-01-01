@@ -134,14 +134,15 @@ priv fn pull_watch_proof(external:bool,listed:bool)
     for item in journal.pending() { kept.push(item.session.clone()) }
     assert kept == ["ses_launch","ses_moved"]
     assert result_raw(dir,"pr-watch.json") == .Some(saved)
-    // A failed read must not pass for watches that have ended.
+    // A silent OpenCode hides no watches and stops none of the asked ones from ending.
     let cold = std.sync.Shared.new_mutex(pages_new(root))
     defer cold.release_mutex()
+    live(cold)
     provide { http.Client.Stub(pull_watch_core(chats,500)),PullWatchApp(config,cold) } {
         let (status,_) = pull_watch_call(http.TestReq.get("/api/pr-watch"))?
-        assert status == 503
-        let (stop,_) = pull_watch_call(http.TestReq.delete("/api/pr-watch/sessions/ses_launch"))?
-        assert stop == 503
+        assert status == 200
+        let (stop,said) = pull_watch_call(http.TestReq.delete("/api/pr-watch/sessions/ses_launch"))?
+        assert (if stop == 200 { "" } else { said }) == ""
     }
 }
 

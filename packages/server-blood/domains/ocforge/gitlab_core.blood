@@ -1,0 +1,392 @@
+namespace ocforge
+
+// Shared pieces of gitlab/resources.ts, item-writes.ts and context-extras.ts.
+pub struct LabRepo { pub raw: std.json.Value, pub project: std.json.Value }
+pub struct LabNet { pub primary: LabRepo, pub target: LabRepo, pub targets: Vec<LabRepo> }
+pub struct LabFound { pub target: LabRepo, pub raw: std.json.Value, pub request: std.json.Value, pub net: LabNet }
+pub struct LabLocated { pub target: LabRepo, pub raw: std.json.Value }
+pub struct LabFilter { pub state: str, pub scope: str, pub reviewer: Option<str> = .None, pub labels: Option<str> = .None }
+pub struct LabPermissions { pub reply: bool, pub resolve: Vec<(str, bool)> }
+pub struct LabStat { pub path: str, pub additions: std.json.Value, pub deletions: std.json.Value }
+
+pub fn lab_repo_same(a: LabRepo, other: LabRepo) -> bool { same(g(a.project, "id"), g(other.project, "id")) }
+pub fn lab_has_selector(v: std.json.Value) -> bool { v.is_object() }
+pub fn lab_int_nonneg(v: std.json.Value) -> bool { int(v) is .Some(x) && x >= 0 }
+pub fn lab_require_mapped(v: std.json.Value, message: str) -> std.json.Value fails { Fail } {
+    if is_undef(v) { fail lab_plain(message) }
+    v.clone()
+}
+pub fn lab_record(v: std.json.Value) -> std.json.Value fails { Fail } {
+    if gone(v) { fail lab_plain("Missing response object") }
+    v.clone()
+}
+pub fn lab_show_project(api: LabApi, path: str, remote: Option<str> = .None) -> LabRepo needs { Host } fails { Fail } {
+    let got = lab_get(api, "projects/${component(path)}", [])?
+    let raw = got.value
+    let fork = g(raw, "forked_from_project")
+    if !gone(fork) && !(fork.is_object() && lab_int_nonneg(g(fork, "id"))) {
+        fail lab_plain("GitLab returned invalid fork metadata")
+    }
+    if !(raw.is_object() && lab_int_nonneg(g(raw, "id"))) { fail lab_plain("GitLab returned an invalid project") }
+    let project = lab_require_mapped(lab_map_project(api, raw.clone(), remote), "GitLab returned an invalid project")?
+    LabRepo { raw, project }
+}
+pub fn lab_directory_projects(api: LabApi, directory: str, remote: str, ssh: str) -> LabResolved needs { Host } fails { Fail } {
+    lab_resolve_projects(directory, api.origin.clone(), remote, true, ssh)?
+}
+pub fn lab_directory_repos(api: LabApi, directory: str, remote: str, ssh: str) -> Vec<LabRepo> needs { Host } fails { Fail } {
+    lab_directory_repos_mode(api, directory, remote, ssh, true)?
+}
+pub fn lab_directory_repos_mode(api: LabApi, directory: str, remote: str, ssh: str, exact: bool) -> Vec<LabRepo> needs { Host } fails { Fail } {
+    let resolved = lab_resolve_projects(directory, api.origin.clone(), remote, exact, ssh)?
+    let repos: Vec<LabRepo> = []
+    for candidate in resolved.projects {
+        let item = lab_show_project(api, candidate.path, candidate.remote)?
+        let known = false
+        for old in repos.clone() { if lab_repo_same(old, item.clone()) { known = true } }
+        if !known { repos.push(item) }
+    }
+    if repos.is_empty() { fail lab_plain("No GitLab project found for the repository remotes") }
+    repos
+}
+pub fn lab_expand_targets(api: LabApi, sources: Vec<LabRepo>, complete: bool) -> Vec<LabRepo> needs { Host } fails { Fail } {
+    let targets: Vec<LabRepo> = [x.clone() for x in sources.clone()]
+    for source in sources {
+        let parent = g(source.raw, "forked_from_project")
+        let parent_id = g(parent, "id")
+        if !lab_int_nonneg(parent_id) { continue }
+        let known = false
+        for item in targets.clone() { if same(g(item.raw, "id"), parent_id) { known = true } }
+        if known { continue }
+        let got = lab_show_project(api, lab_js_string(parent_id), .None) catch {
+            Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+                if status == 401 || upstream == 401 || complete {
+                    fail Fail { message, code, status, upstream, kind, extra, body, unapplied }
+                }
+                continue
+            },
+        }
+        targets.push(got)
+    }
+    targets
+}
+pub fn lab_network(api: LabApi, directory: str, selector: std.json.Value, remote: str, ssh: str, complete: bool = false, linked: bool = false) -> LabNet needs { Host } fails { Fail } {
+    if linked && lab_has_selector(selector) {
+        let one = lab_show_project(api, "${t(selector, "owner")}/${t(selector, "name")}", .None)?
+        return LabNet { primary: one.clone(), target: one.clone(), targets: [one] }
+    }
+    let repos = lab_directory_repos(api, directory, remote, ssh)?
+    let primary = repos[0].clone()
+    let targets = lab_expand_targets(api, [primary.clone()], lab_has_selector(selector) || complete)?
+    if !lab_has_selector(selector) { return LabNet { primary, target: targets[0].clone(), targets } }
+    let owner = lower(t(selector, "owner"))
+    let name = lower(t(selector, "name"))
+    for item in targets.clone() {
+        if lower(t(item.project, "owner")) == owner && lower(t(item.project, "name")) == name {
+            return LabNet { primary, target: item.clone(), targets }
+        }
+    }
+    fail lab_status_error("GitLab project is outside the bound repository network", 404)
+}
+pub fn lab_constrained(api: LabApi, directory: str, selector: std.json.Value, remote: str, ssh: str, linked: bool = false, complete: bool = false) -> LabRepo needs { Host } fails { Fail } {
+    lab_network(api, directory, selector, remote, ssh, complete, linked)?.target
+}
+
+pub fn lab_require_merge_request(api: LabApi, raw: std.json.Value, project: std.json.Value, require_ids: bool) -> std.json.Value fails { Fail } {
+    let value = if raw.is_object() { raw.clone() } else { undef() }
+    let mapped = lab_map_pull(api, value.clone(), project.clone())
+    if is_undef(mapped) { fail lab_plain("GitLab returned an invalid merge request") }
+    let author = g(value, "author")
+    if !gone(author) {
+        let username = g(author, "username")
+        if !author.is_object() || !int(g(author, "id")).is_some() || !is_text(username) || trim(text(username)).is_empty() {
+            fail lab_plain("GitLab returned an invalid merge request")
+        }
+    }
+    if require_ids && (!int(g(value, "source_project_id")).is_some() || !int(g(value, "target_project_id")).is_some()) {
+        fail lab_plain("GitLab returned an invalid merge request")
+    }
+    mapped
+}
+pub fn lab_require_mutation_mr(api: LabApi, raw: std.json.Value, project: std.json.Value) -> std.json.Value fails { Fail } {
+    let request = lab_require_merge_request(api, raw.clone(), project, true)?
+    let value = lab_record(raw)?
+    let draft = g(value, "draft").as_bool()
+    let wip = g(value, "work_in_progress").as_bool()
+    if draft.is_none() && wip.is_none() { fail lab_plain("GitLab returned an invalid merge request draft state") }
+    request
+}
+pub fn lab_require_user(value: std.json.Value, message: str) fails { Fail } {
+    let username = g(value, "username")
+    if !value.is_object() || !int(g(value, "id")).is_some() || (int(g(value, "id")) ?? -1) < 0 ||
+        !is_text(username) || trim(text(username)).is_empty() { fail lab_plain(message) }
+}
+pub fn lab_require_issue(api: LabApi, raw: std.json.Value, project: std.json.Value) -> std.json.Value fails { Fail } {
+    let value = if raw.is_object() { raw.clone() } else { undef() }
+    let mapped = lab_map_issue(api, value.clone(), project.clone())
+    if is_undef(mapped) { fail lab_plain("GitLab returned an invalid issue") }
+    let author = g(value, "author")
+    if !gone(author) { lab_require_user(author, "GitLab returned an invalid issue")? }
+    let assignees = g(value, "assignees")
+    if !gone(assignees) {
+        if !assignees.is_array() { fail lab_plain("GitLab returned an invalid issue") }
+        for user in arr(assignees) { lab_require_user(user, "GitLab returned an invalid issue")? }
+    }
+    let labels = g(value, "labels")
+    if !gone(labels) {
+        if !labels.is_array() { fail lab_plain("GitLab returned an invalid issue") }
+        for label in arr(labels) {
+            if is_text(label) {
+                if !trim(text(label)).is_empty() { continue }
+                fail lab_plain("GitLab returned an invalid issue")
+            }
+            if !label.is_object() { fail lab_plain("GitLab returned an invalid issue") }
+            let name = g(label, "name")
+            let color = g(label, "color")
+            if !is_text(name) || trim(text(name)).is_empty() ||
+                (!gone(color) && (!is_text(color) || trim(text(color)).is_empty())) {
+                fail lab_plain("GitLab returned an invalid issue")
+            }
+        }
+    }
+    mapped
+}
+pub fn lab_require_issue_note(api: LabApi, raw: std.json.Value, fallback: std.json.Value) -> std.json.Value fails { Fail } {
+    let value = if raw.is_object() { raw.clone() } else { undef() }
+    let mapped = lab_map_note(api, value.clone(), fallback)
+    if is_undef(mapped) { fail lab_plain("GitLab returned an invalid issue note") }
+    let author = g(value, "author")
+    if !gone(author) { lab_require_user(author, "GitLab returned an invalid issue note")? }
+    mapped
+}
+pub fn lab_access_at_least(project_raw: std.json.Value, minimum: i64) -> Option<bool> {
+    if !project_raw.is_object() { return .None }
+    let permissions = g(project_raw, "permissions")
+    if !permissions.is_object() { return .None }
+    let levels: Vec<i64> = []
+    for key in ["project_access", "group_access"] {
+        let block = g(permissions, key)
+        if block.is_object() && int(g(block, "access_level")) is .Some(level) { levels.push(level) }
+    }
+    if levels.is_empty() { return .None }
+    let hit = false
+    for level in levels { if level >= minimum { hit = true } }
+    .Some(hit)
+}
+pub fn lab_item_flags(value: std.json.Value, project_raw: std.json.Value) -> std.json.Value {
+    let write = lab_access_at_least(project_raw, 15)
+    if write is .Some(ok) { with(value, "writeAccess", b(ok)) } else { value.clone() }
+}
+pub fn lab_branch_flags(value: std.json.Value, project_raw: std.json.Value) -> std.json.Value {
+    let write = lab_access_at_least(project_raw, 30)
+    if write is .Some(ok) { with(value, "branchWriteAccess", b(ok)) } else { value.clone() }
+}
+pub fn lab_max_pages(per_page: u64) -> u64 {
+    if per_page == 0 { 1 } else { (2000 + per_page - 1) / per_page }
+}
+pub fn lab_collection(api: LabApi, path: str, query: Vec<(str, str)>, per_page: u64, message: str) -> Option<Vec<std.json.Value>> needs { Host } fails { Fail } {
+    let got = lab_get_array(api, path, query, per_page, lab_max_pages(per_page), true)?
+    if got.has_more { fail lab_plain(message) }
+    if !got.is_array { return .None }
+    .Some(got.items)
+}
+pub fn lab_list_page(api: LabApi, path: str, query: Vec<(str, str)>, per_page: u64) -> LabArray needs { Host } fails { Fail } {
+    lab_get_array(api, path, query, per_page, 1, true)?
+}
+pub fn lab_list_flat(api: LabApi, path: str, query: Vec<(str, str)>, per_page: u64, max_pages: u64) -> LabArray needs { Host } fails { Fail } {
+    lab_get_array(api, path, query, per_page, max_pages, false)?
+}
+pub fn lab_sent_labels(labels: Vec<str>) -> str { std.text.join(labels, ",") }
+pub fn lab_filter(api: LabApi, state_in: str, people: str, labels: Vec<str>, kind: str) -> LabFilter needs { Host } fails { Fail } {
+    if !labels.is_empty() {
+        for label in labels.clone() { if label.contains(",") { fail err("A GitLab label name cannot contain a comma", "INVALID_SOURCE_CONTROL_READ_CONTEXT", 400) } }
+    }
+    let state = if one_of(state_in, ["closed", "merged", "all"]) { state_in.clone() } else { "opened".clone() }
+    let scope = if people == "reviewRequested" { "all".clone() }
+        else if people == "assigned" { "assigned_to_me".clone() }
+        else if people == "created" { "created_by_me".clone() } else { "all".clone() }
+    let reviewer: Option<str> = .None
+    if people == "reviewRequested" && kind == "pull" { reviewer = .Some(lab_current_username(api)?) }
+    let final_state = if kind == "issue" && state == "merged" { "closed".clone() } else { state }
+    let names: Option<str> = if labels.is_empty() { .None } else { .Some(lab_sent_labels(labels)) }
+    LabFilter { state: final_state, scope, reviewer, labels: names }
+}
+pub fn lab_current_username(api: LabApi) -> str needs { Host } fails { Fail } {
+    let raw = lab_get(api, "user", [])?.value
+    let username = g(raw, "username")
+    if !raw.is_object() || !is_text(username) || trim(text(username)).is_empty() {
+        fail lab_plain("GitLab returned an invalid current user")
+    }
+    text(username)
+}
+pub fn lab_mr_query(filter: LabFilter, per_page: u64, page: u64, source_branch: Option<str>, search: Option<str>) -> Vec<(str, str)> {
+    let rows: Vec<(str, str)> = []
+    rows.push(("scope", filter.scope.clone()))
+    if filter.reviewer is .Some(reviewer) { rows.push(("reviewer_username", reviewer.clone())) }
+    rows.push(("per_page", "$per_page"))
+    rows.push(("page", "$page"))
+    rows.push(("state", filter.state.clone()))
+    if source_branch is .Some(branch) { rows.push(("source_branch", branch.clone())) }
+    if search is .Some(query_text) { rows.push(("search", query_text.clone())) }
+    rows.push(("with_labels_details", "true".clone()))
+    rows.push(("order_by", "updated_at".clone()))
+    rows.push(("sort", "desc".clone()))
+    if filter.labels is .Some(labels) { rows.push(("labels", labels.clone())) }
+    rows
+}
+pub fn lab_list_project_mrs(api: LabApi, project_id: std.json.Value, filter: LabFilter, page: u64, per_page: u64, search: Option<str>, expanded: bool, source_branch: Option<str>) -> LabArray needs { Host } fails { Fail } {
+    let rows = lab_mr_query(filter, per_page, page, source_branch, search)
+    lab_get_array(api, "projects/${component(lab_js_string(project_id))}/merge_requests", rows, per_page, 1, expanded)?
+}
+pub fn lab_merge_request_list(api: LabApi, page: LabArray, project: std.json.Value) -> Vec<std.json.Value> fails { Fail } {
+    if !page.is_array { fail lab_plain("GitLab returned an invalid merge request list") }
+    for item in page.items.clone() { let _ = lab_require_merge_request(api, item.clone(), project.clone(), true)? }
+    page.items.clone()
+}
+pub fn lab_merge_request_list_from_value(api: LabApi, payload: std.json.Value, project: std.json.Value) -> Vec<std.json.Value> fails { Fail } {
+    if !payload.is_array() { fail lab_plain("GitLab returned an invalid merge request list") }
+    let items = arr(payload)
+    for item in items.clone() { let _ = lab_require_merge_request(api, item.clone(), project.clone(), true)? }
+    items
+}
+pub fn lab_list_issues_raw(api: LabApi, project_id: std.json.Value, filter: LabFilter, page: u64, per_page: u64, search: Option<str>) -> LabArray needs { Host } fails { Fail } {
+    let rows: Vec<(str, str)> = []
+    rows.push(("state", filter.state.clone()))
+    rows.push(("scope", filter.scope.clone()))
+    if filter.labels is .Some(labels) { rows.push(("labels", labels.clone())) }
+    rows.push(("page", "$page"))
+    rows.push(("per_page", "$per_page"))
+    if search is .Some(text_search) { rows.push(("search", text_search.clone())) }
+    rows.push(("with_labels_details", "true".clone()))
+    lab_get_array(api, "projects/${component(lab_js_string(project_id))}/issues", rows, per_page, 1, true)?
+}
+pub fn lab_load_ci(api: LabApi, target_project_id: std.json.Value, raw_mr: std.json.Value, details: bool) -> std.json.Value needs { Host } {
+    lab_load_ci_inner(api, target_project_id, raw_mr, details) catch { Fail { .. } => .Null }
+}
+fn lab_load_ci_inner(api: LabApi, target_project_id: std.json.Value, raw_mr: std.json.Value, details: bool) -> std.json.Value needs { Host } fails { Fail } {
+    let raw: std.json.Value = if raw_mr.is_object() { raw_mr } else { .Null }
+    let hp = g(raw, "head_pipeline")
+    let pipeline = if gone(hp) { g(raw, "pipeline") } else { hp }
+    if !pipeline.is_object() || !lab_int_nonneg(g(pipeline, "id")) { return .Null }
+    let status = g(pipeline, "status")
+    if !is_text(status) || trim(text(status)).is_empty() { return .Null }
+    let jobs: std.json.Value = if details {
+        let project_id = if lab_int_nonneg(g(pipeline, "project_id")) { g(pipeline, "project_id") } else { target_project_id }
+        let rows: Vec<(str, str)> = [("per_page", "100".clone())]
+        let got = lab_get_array(api, "projects/${component(lab_js_string(project_id))}/pipelines/${component(lab_js_string(g(pipeline, "id")))}/jobs", rows, 100, 1, false)?
+        if !got.is_array { fail lab_plain("GitLab returned invalid CI jobs") }
+        for job in got.items.clone() {
+            let name = g(job, "name")
+            let job_status = g(job, "status")
+            if !job.is_object() || int(g(job, "id")).is_none() || !is_text(name) || trim(text(name)).is_empty() ||
+                !is_text(job_status) || trim(text(job_status)).is_empty() {
+                fail lab_plain("GitLab returned invalid CI jobs")
+            }
+        }
+        list(got.items)
+    } else { list([]) }
+    lab_map_ci(api, pipeline, jobs)
+}
+pub fn lab_collection_failure_message(kind: str) -> str {
+    match kind {
+        "notes" => "GitLab merge request has more notes than OpenChamber reads",
+        "threads" => "GitLab merge request has more threads than OpenChamber reads",
+        "diffs" => "GitLab merge request has more changed files than OpenChamber reads",
+        "issue-notes" => "GitLab issue has more comments than OpenChamber reads",
+        "branches" => "GitLab project has more branches than OpenChamber reads",
+        _ => "GitLab collection is too large",
+    }
+}
+// Tracked model IDs are compared as JavaScript does for the account's user id.
+pub fn lab_account_numeric_id(session: Session) -> Option<i64> {
+    let raw = session.user_id.clone()
+    let tail_text = if spot(raw.clone(), "#") is .Some(_) {
+        let cut_at = (try raw.rfind("#")).ok() ?? return .None
+        tail(raw, cut_at + 1)
+    } else { raw.clone() }
+    let trimmed = trim(tail_text)
+    if trimmed.is_empty() { return .Some(0) }
+    let number = (try std.num.parse_f64(trimmed)).ok() ?? return .None
+    if number != number { return .None }
+    let integer = number.to_i64()
+    if integer.to_f64() != number || integer > 9007199254740991 || integer < -9007199254740991 { return .None }
+    .Some(integer)
+}
+pub fn lab_note_capabilities(session: Session, note: std.json.Value) -> std.json.Value {
+    let mine = false
+    let target = lab_account_numeric_id(session)
+    if target is .Some(who) {
+        let author = g(note, "author")
+        if author.is_object() && int(g(author, "id")) is .Some(id) && id == who { mine = true }
+    }
+    obj([("canUpdate", b(mine)), ("canDelete", b(mine))])
+}
+
+pub fn lab_js_equal(a: std.json.Value, b: std.json.Value) -> bool {
+    if is_undef(a) && is_undef(b) { return true }
+    if is_undef(a) || is_undef(b) { return false }
+    if a.is_null() && b.is_null() { return true }
+    if a.is_null() || b.is_null() { return false }
+    if a.is_bool() || b.is_bool() { return a.as_bool().is_some() && b.as_bool().is_some() && a.as_bool() == b.as_bool() }
+    if is_text(a) && is_text(b) { return text(a) == text(b) }
+    if a.as_f64() is .Some(x) && b.as_f64() is .Some(y) { return x == y }
+    same(a, b)
+}
+pub fn lab_project_path(project_id: std.json.Value) -> str { "projects/${component(lab_js_string(project_id))}" }
+pub fn lab_mr_base(project_id: std.json.Value, number: std.json.Value) -> str {
+    "${lab_project_path(project_id)}/merge_requests/${component(lab_js_string(number))}"
+}
+pub fn lab_issue_base(project_id: std.json.Value, number: std.json.Value) -> str {
+    "${lab_project_path(project_id)}/issues/${component(lab_js_string(number))}"
+}
+pub fn lab_find_pull(api: LabApi, directory: str, number: u64, selector: std.json.Value, remote: str, ssh: str, linked: bool, require_network: bool, constrain: bool) -> LabLocated needs { Host } fails { Fail } {
+    let has_selector = lab_has_selector(selector)
+    if constrain && !(linked && has_selector) {
+        let repos = lab_directory_repos(api, directory, remote, ssh)?
+        let targets = lab_expand_targets(api, [repos[0].clone()], true)?
+        let selected: Vec<LabRepo> = []
+        if has_selector {
+            let owner = lower(t(selector, "owner"))
+            let name = lower(t(selector, "name"))
+            for item in targets.clone() {
+                if lower(t(item.project, "owner")) == owner && lower(t(item.project, "name")) == name { selected.push(item.clone()) }
+            }
+            if selected.is_empty() { fail lab_status_error("GitLab project is outside the bound repository network", 404) }
+        } else { for item in targets.clone() { selected.push(item.clone()) } }
+        for target in selected {
+            let raw = lab_get(api, lab_mr_base(g(target.project, "id"), n(number)), []) catch {
+                Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+                    if status == 404 || upstream == 404 { continue }
+                    fail Fail { message, code, status, upstream, kind, extra, body, unapplied }
+                },
+            }
+            let raw_value = raw.value
+            if require_network {
+                let wanted = if raw_value.is_object() { g(raw_value, "target_project_id") } else { undef() }
+                let matched: Option<LabRepo> = .None
+                for item in targets.clone() { if same(g(item.raw, "id"), wanted) { matched = .Some(item.clone()) } }
+                if matched is .Some(hit) && lab_repo_same(hit, target.clone()) { () }
+                else { fail lab_status_error("GitLab merge request is outside the bound repository network", 404) }
+            }
+            return LabLocated { target: target.clone(), raw: raw_value }
+        }
+        fail lab_plain("GitLab merge request !$number was not found")
+    }
+    if has_selector {
+        let target = lab_show_project(api, "${t(selector, "owner")}/${t(selector, "name")}", .None)?
+        let raw = lab_get(api, lab_mr_base(g(target.project, "id"), n(number)), [])?.value
+        return LabLocated { target, raw }
+    }
+    let repos = lab_directory_repos_mode(api, directory, "", ssh, false)?
+    let targets = lab_expand_targets(api, repos, false)?
+    for target in targets {
+        let raw = lab_get(api, lab_mr_base(g(target.project, "id"), n(number)), []) catch {
+            Fail { message, code, status, upstream, kind, extra, body, unapplied } => {
+                if status == 404 || upstream == 404 { continue }
+                fail Fail { message, code, status, upstream, kind, extra, body, unapplied }
+            },
+        }
+        return LabLocated { target: target.clone(), raw: raw.value }
+    }
+    fail lab_plain("GitLab merge request !$number was not found")
+}
