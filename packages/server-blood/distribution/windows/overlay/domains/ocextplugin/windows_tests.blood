@@ -1,0 +1,13 @@
+namespace ocextplugin
+
+test "the options of the plugins lie in a folder the store can open" {
+    let want = "C:/Users/a b/openchamber/guest-plugin-options.json"
+    if std.os.target() is .Windows { provide { std.sys.Host } {
+        assert options_file("C:\\Users\\a b\\openchamber") == .Ok(want.clone())
+        for path in ["C:\\Users\\a b\\openchamber\\extensions.json", "C:/Users/a b/openchamber/extensions.json"] {
+            assert options_file_from_extensions(path) == want.clone() && ocext.folder_of(want) == "C:/Users/a b/openchamber"
+        }
+        // The names of the keys on disk hash the spelling of Node.
+        assert node_resolve("C:/Users/a b/openchamber") == "C:\\Users\\a b\\openchamber"
+    } }
+}
