@@ -65,13 +65,19 @@ const floatingPanelClearance = createReaderChannel<FloatingPanelClearance>('data
     setPx(reader, '--chat-floating-panel-reserve', value?.tailReserve ?? null);
 });
 
+const activityCardRoom = createReaderChannel<number>('data-activity-card-column', (reader, room) => {
+    setPx(reader, '--chat-activity-card-room', room);
+});
+
 export const registerComposerInsetReader = (reader: HTMLElement | null): ReaderRelease | undefined => {
     if (!reader) return undefined;
     const releaseInsets = composerInsets.register(reader);
     const releaseClearance = floatingPanelClearance.register(reader);
+    const releaseCardRoom = activityCardRoom.register(reader);
     return () => {
         releaseInsets();
         releaseClearance();
+        releaseCardRoom();
     };
 };
 
@@ -96,4 +102,25 @@ export const readFloatingPanelTailReserve = (column: HTMLElement): number => flo
 
 export const withdrawFloatingPanelClearance = (column: HTMLElement): void => {
     floatingPanelClearance.withdraw(column);
+};
+
+const activityCardPublishers = new WeakMap<HTMLElement, () => void>();
+
+export const publishActivityCardRoom = (column: HTMLElement, publisher: () => void, room: number): void => {
+    activityCardPublishers.set(column, publisher);
+    activityCardRoom.publish(column, room);
+};
+
+export const withdrawActivityCardRoom = (column: HTMLElement, publisher: () => void): void => {
+    queueMicrotask(() => {
+        if (activityCardPublishers.get(column) !== publisher) return;
+        activityCardPublishers.delete(column);
+        activityCardRoom.withdraw(column);
+    });
+};
+
+export const readRoomAddedForCard = (column: HTMLElement | null): number => {
+    const room = column ? activityCardRoom.read(column) : undefined;
+    const insets = column ? composerInsets.read(column) : undefined;
+    return room === undefined || !insets ? 0 : Math.max(0, room - insets.tailInset);
 };

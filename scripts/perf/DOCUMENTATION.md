@@ -1284,6 +1284,17 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/activity-row.br
 
 It skips without Chrome and fails on an explicit invalid Chrome path.
 
+## Activity card room regression
+
+`activity-card-room.browser.test.mjs` renders the real `SessionActivity` over two laid-out transcripts with the real `useChatTimelineScroll` and a stand-in for the list, at 375 px with touch, in an isolated Vite fixture. The first transcript is hidden and stands elsewhere, as chats kept on desktop do. It checks that the end of the chat meets the open card's top edge as sections fold, commands arrive and the prompt box grows, lifts or is pinned outside its slot, that the pill stays in place, and that closing gives the room back. A reader 600 px up must not move in any frame as the card opens, folds, grows, closes or loses its last entry, and no reader may move as it opens. A question that closes as the reader scrolls up must not move the text, and must stand clear of it when it opens again. The return button must lead to the end. With a reply coming in, the follow must end at the same reply height as without the card.
+
+```bash
+node --test scripts/perf/activity-card-room.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/activity-card-room.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
 ## Background commands strip regression
 
 `background-shells-strip.browser.test.mjs` renders the real `BackgroundShellsStrip` above a stand-in composer with the UI stylesheet in an isolated Vite fixture; only the shell output read is stubbed. It opens an output longer than its viewport and checks that it starts at the newest line, follows appended lines, keeps its place after a wheel scroll up and follows again from the end. At 900×420 and 390×520 (with the phone stylesheet) it opens five rows with 60-line commands and checks that the composer stays on screen and that every row and Stop can be scrolled to and hit. It also checks that a command without room beside its description leaves the row whole, and that the open row shows the description without covering the command. It stays on loopback and stops what it started.

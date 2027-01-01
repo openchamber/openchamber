@@ -163,7 +163,7 @@ export const ChatViewport = React.memo(({
 
     const tailReserveStyle = React.useMemo((): React.CSSProperties => ({
         height: floatingComposer
-            ? `calc(var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px) + var(--chat-floating-panel-reserve, 0px))`
+            ? `max(var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px) + var(--chat-floating-panel-reserve, 0px), var(--chat-activity-card-room, 0px))`
             : (isMobile ? '40px' : '10vh'),
     }), [floatingComposer, isMobile]);
 
