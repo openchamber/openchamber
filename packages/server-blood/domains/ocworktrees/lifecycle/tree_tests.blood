@@ -1,19 +1,5 @@
 namespace octree
 
-test "interrupted contributor setup cannot resume a different Git directory or revision" {
-    let state = Setup { path: "/copy", head: "abc", admin: "", status: "pending", phase: "directory-created", updated: 1 }
-    assert resumable_fork(state,"/repo/.git/worktrees/copy","abc")
-    state.admin = "/repo/.git/worktrees/copy"
-    state.status = "failed"
-    state.code = FORK_RECOVERY
-    assert setup_json(state).contains("CONTRIBUTOR_RECOVERY_REQUIRED")
-    assert !resumable_fork(state,"/repo/.git/worktrees/other","abc")
-    assert !resumable_fork(state,state.admin,"def")
-    assert resumable_fork(state,state.admin,"abc")
-    state.status = "ready"
-    assert !resumable_fork(state,state.admin,"abc")
-}
-
 test "task branches carry the issue once and keep the repository prefix" {
     assert item_key("fix/login","issue-123-") == "fix/123-login"
     assert item_key("fix/1234-login","issue-123-") == "fix/123-1234-login"

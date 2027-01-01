@@ -33,6 +33,19 @@ pub struct Context {
     // The checkout is answered first and filled by the host afterwards.
     pub later: bool = false
     pub inspection: Option<Inspection> = .None
+    pub pull: Pull = Pull {}
+}
+
+// A worktree made from a change request. Its branch and remote are in the body.
+pub struct Pull {
+    // The commit the change request shows. Empty for every other worktree.
+    pub sha: str = ""
+    // The branch lives in somebody else's repository.
+    pub fork: bool = false
+    // Its commits are in this repository already.
+    pub here: bool = false
+    pub endpoint: str = ""
+    pub record: std.json.Value = .Null
 }
 
 @derive(std.Json)

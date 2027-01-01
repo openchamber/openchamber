@@ -15,6 +15,10 @@ priv struct TreeJob {
     track_branch: str = ""
     // The create command of the person wrote the files.
     filled: bool = false
+    // Nothing of a fork runs on its own.
+    quiet: bool = false
+    // OpenCode may already know the folder as it was.
+    again: bool = false
 }
 
 priv const TREE_LANES: u64 = 8
@@ -94,7 +98,7 @@ priv fn tree_mark(job: TreeJob, status: str, phase: str, code: str = "", hydrati
 priv fn tree_failed(job: TreeJob, code: str, hydration: str = "") needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } {
     if !tree_mark(job, "failed", "directory-created", code, hydration) { return }
     let at = ((tree_record(job.config, tree_real(job.path)) ?? .Null).get("updatedAt") ?? .Null).as_u64() ?? return
-    tree_note_failure(job.path, at, !job.command.trim().is_empty())
+    tree_note_failure(job.path, at, !job.quiet && !job.command.trim().is_empty())
 }
 
 // Runs a command of the person in the new checkout until it ends or the server stops.
@@ -178,12 +182,15 @@ priv fn tree_setup_run(pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: TreeJ
         tree_call(job.path, ["show-ref", "--verify", "--quiet", "refs/remotes/${job.track_remote}/${job.track_branch}"]).code == 0 {
         let _ = tree_call(job.path, ["branch", "--set-upstream-to=${job.track_remote}/${job.track_branch}", job.branch.clone()])
     }
+    if job.again { let _ = tree_dispose(job.config, job.path, std.sys.Clock.now() + 5000000000) }
     if !tree_mark(job, "pending", "git-ready") { return }
     let root = job.scope.query.root
-    tree_carry_all(root, job.path)
-    let first = tree_project_start(job.config, root)
-    let going = first.is_empty() || tree_script(job.path, first, halted)
-    if going && !job.command.trim().is_empty() { let _ = tree_script(job.path, job.command.trim(), halted) }
+    if !job.quiet {
+        tree_carry_all(root, job.path)
+        let first = tree_project_start(job.config, root)
+        let going = first.is_empty() || tree_script(job.path, first, halted)
+        if going && !job.command.trim().is_empty() { let _ = tree_script(job.path, job.command.trim(), halted) }
+    }
     if halted() { return }
     let _ = tree_mark(job, "ready", "setup-ready")
 }

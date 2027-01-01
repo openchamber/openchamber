@@ -37,6 +37,12 @@ pub fn Journal.pin_pull(mut j: Journal, token: str, owner: str) {
 
 priv fn bad_url() -> ocdispatch.Reply { error(400,"url must be the address of a GitHub pull request or a GitLab merge request") }
 
+// The answer for a chat without watches.
+pub fn pull_stopped_none(input: std.json.Value) -> (u16, str) {
+    if input.get_view("url").is_some() && parse_url((input.get("url") ?? .Null).as_str() ?? "").is_none() { return (400, bad_url().json) }
+    (200, "{\"watching\":[],\"stopped\":false}")
+}
+
 priv fn parse_url(url: str) -> Option<Pull> {
     let prefix: u64 = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { return .None }
     for c in url.chars() {

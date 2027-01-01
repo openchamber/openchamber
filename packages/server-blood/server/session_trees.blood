@@ -13,7 +13,7 @@ priv service SessionTrees {
 
 priv layer LiveTrees(config: Access, home: str, env: std.sys.EnvMap, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     repo: std.sync.Mutex<RepoOwner>): SessionTrees
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+    needs { occapabilities.Idna, occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     fn ask(id: u32, folder: str, body: std.json.Value) -> http.Response {
         provide { std.sys.Env.Fixed(env.clone()) } {
@@ -290,7 +290,7 @@ priv fn trees_move(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
     let key = std.json.encode(parts)
     let waiting = pages.with_mutex { mut p => p.trees_waiting.remove(key) ?? "" }
     let tree = std.json.Value.parse(waiting) ?? .Null
-    let kept = !tree.is_null() && (trees_primary(field_text(tree, "path")) catch { ServiceStop { .. } => "" }) == root
+    let kept = !tree.is_null() && (if (try trees_primary(field_text(tree, "path"))) is .Ok(first) { first == root } else { false })
     if !kept { tree = trees_create(root, body, setup)? }
     let path = field_text(tree, "path")
     let held: Option<TreesStash> = .None
@@ -475,14 +475,14 @@ priv fn rename_follow(config: Access, id: str) needs { SessionTrees, http.Client
 
 priv fn rename_one(config: Access, env: std.sys.EnvMap, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     repo: std.sync.Mutex<RepoOwner>, id: str)
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+    needs { occapabilities.Idna, occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     provide { LiveTrees(config, config.options.home, env.clone(), meta, pages, repo) } { rename_follow(config, id) }
 }
 
 priv fn rename_loop(config: Access, env: std.sys.EnvMap, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
     bells: std.sync.Shared<Bells>)
-    needs { occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
+    needs { occapabilities.Idna, occrypt.Crypto, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, http.Client,
         std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, tls.Tls } {
     let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
     defer { let _ = std.sync.Mutex.into_inner(move repo) }
