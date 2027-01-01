@@ -65,7 +65,7 @@ try {
     return {at, bare: `${served}/${remote}.git`, remote: `http://127.0.0.1:${peer.address().port}/${remote}.git`};
   });
   const secret = randomBytes(32).toString('hex');
-  const folder = native ? tools : tools.startsWith(drive) ? win(tools).replaceAll('/', '\\') : tools;
+  const folder = native ? tools : (tools.startsWith(drive) ? win(tools) : 'Z:' + tools).replaceAll('/', '\\');
   const command = native ? [server, ['--port', '0']] : [wine, [server, '--port', '0']];
   child = spawn(...command, {cwd: root, stdio: ['ignore', 'ignore', 'pipe'], env: {
     ...process.env, ...(native ? {PATH: `${folder}${delimiter}${process.env.PATH}`} : {WINEPATH: folder}),

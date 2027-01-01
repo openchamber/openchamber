@@ -78,7 +78,7 @@ priv fn git_status_cli(root: str, args: Vec<str>, extra: Vec<str> = []) -> Optio
     needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
     let cmd = std.sys.command("/usr/bin/git")
     cmd.cwd = root.clone()
-    let env: Vec<str> = ["PATH=/usr/bin:/bin", "HOME=${std.sys.Env.var("HOME") ?? ""}", "LC_ALL=C",
+    let env: Vec<str> = ["PATH=/usr/bin:/bin", "HOME=${git_home()}", "LC_ALL=C",
         "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_CONFIG_NOSYSTEM=1"]
     for item in extra { env.push(item.clone()) }
     cmd.env = .Some(env)

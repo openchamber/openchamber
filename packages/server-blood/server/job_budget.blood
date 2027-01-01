@@ -16,8 +16,8 @@ priv const KEPT_JOBS: u64 = 2
 priv const INNER_TASKS: u64 = 50
 priv const LEAST_JOBS: u64 = 8
 // The largest pools. None of them may take the whole budget, so the others always have some of it.
-priv const FORWARD_WORKERS: u64 = 40
-priv const CALL_WORKERS: u64 = 40
+priv const FORWARD_WORKERS: u64 = 37
+priv const CALL_WORKERS: u64 = 37
 priv const HELPER_WORKERS: u64 = 32
 
 priv fn shared_jobs(limit: u64) -> u64 {
