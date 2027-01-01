@@ -13,48 +13,76 @@ priv fn passkey_admit(req: http.Request, fields: http.ClientHeaders, config: Acc
     -> http.ExchangeHeadVerdict needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let id = req.route_id
     let auth = id == 204 || id == 205
-    if fields.get("authorization").is_some() { return .Reply(problem(403, "Browser session required")) }
-    if !auth && !browser_authorized(fields, current, false) { return .Reply(problem(401, "Authentication required")) }
-    if id == 209 && fields.get("origin").is_some() && browser_site(fields) { return .Proceed }
-    if id != 206 && (fields.get("origin").is_none() || fields.get("sec-fetch-site") != .Some("same-origin")) {
-        return .Reply(problem(403, "Cross-origin request denied"))
+    if id == 209 {
+        if fields.get("authorization").is_some() { return .Reply(problem(403, "Browser session required")) }
+        if !browser_authorized(fields, current, false) { return .Reply(problem(401, "Authentication required")) }
+        if fields.get("origin").is_none() || fields.get("sec-fetch-site") != .Some("same-origin") {
+            return .Reply(problem(403, "Cross-origin request denied"))
+        }
     }
-    if id == 205 && std.sys.Clock.now() < current.retry { return .Reply(problem(429, "Please wait before trying again")) }
-    if current.blocked || config.ui_password.is_empty() || config.dist.is_empty() || config.jwt_override || !valid_profile(config) {
+    if config.password_configured && config.ui_password.is_empty() || current.blocked ||
+        config.jwt_override || !valid_profile(config) {
         return .Reply(problem(503, "Passkey storage is unavailable"))
+    }
+    if !auth && id != 201 && id != 209 {
+        if !config.ui_password.is_empty() {
+            let now = std.sys.Clock.now()
+            if !cookie_authorized(fields, current, now) {
+                let path = std.text.from_utf8_slice(req.path()) ?? ""
+                let as_json = path.starts_with("/api") || (fields.get("accept") ?? "").contains("application/json")
+                let base = if as_json {
+                    json(401, r#"{"error":"UI authentication required","locked":true}"#)
+                } else { http.Response.text(401, "Authentication required") }
+                return .Reply(clear_cookie(config, fields, base, current.account_state == 3, false))
+            }
+        } else if relayed(req, config) && id != 204 && id != 205 {
+            // Old passwordless sessionRoute: a relayed request has no UI session.
+            return .Reply(json(401, r#"{"error":"UI session authentication required","locked":true}"#))
+        }
     }
     .Proceed
 }
 
-priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserSession) -> http.Response
+priv fn passkey_answer(move response: http.Response, limited: bool, decision: RateDecision, retry: bool) -> http.Response {
+    if limited { return with_rate_headers(move response, decision, retry) }
+    move response
+}
+
+priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserSession, peer: str = "") -> http.Response
     needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, ocpasskey.Native, ocuisecret.Native } {
-    // Admission may precede the last body byte by a logout or a new login.
     let fields = request_headers(req) ?? return problem(400, "Invalid headers")
     if passkey_admit(req, fields, config, current) is .Reply(reply) { return reply }
     let id = req.route_id
+    if config.ui_password.is_empty() {
+        if id == 206 { return json(200, r#"{"passkeys":[]}"#) }
+        return problem(400, "UI password not configured")
+    }
+    let limited = id == 205
+    let rate_key = ""
+    let rate_now = machine_time()
+    let decision = RateDecision {}
+    if limited {
+        rate_key = sc_rate_limit_key(fields, peer, relayed(req, config), config.trusted_proxies, "rate-limit:no-ip")
+        decision = sc_login_admit(mut current.login_rate, rate_key.clone(), rate_now, config.rate_max, config.rate_no_ip_max)
+        if !decision.allowed {
+            let answer = json(429, "{\"error\":\"Too many login attempts, please try again later\",\"retryAfter\":${decision.retry}}")
+            return passkey_answer(answer, true, decision, true)
+        }
+    }
     let now = std.sys.Clock.now()
     let browser = if browser_grant(fields, current, false, now) is .Some(grant) { grant.id } else { 0 }
     let body = std.json.Value.Null
-    if !req.body_bytes().is_empty() {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415, "Expected application/json")
-        }
-        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-        if !body.is_object() { return problem(400, "Invalid JSON") }
-    }
-    if id == 202 && (!body.is_object() || (body.get_view("label").is_some() && !(body.get("label") ?? .Null).is_str())) {
-        return problem(400, "Invalid passkey registration")
-    }
+    // web_body already gave it the shape express.json gave. Fields of another type count as missing.
+    if !req.body_bytes().is_empty() { body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null }
     let key = ""
     if id == 207 || id == 208 {
-        std.enc.push_percent_decode(mut key, req.param(0) ?? "") ?? return problem(400, "Invalid passkey ID")
-        if key.is_empty() || key.contains("/") || key.contains("\0") { return problem(400, "Invalid passkey ID") }
+        std.enc.push_percent_decode(mut key, req.param(0) ?? "") ?? return passkey_answer(problem(400, "Invalid passkey ID"), limited, decision, false)
+        if key.is_empty() || key.contains("/") || key.contains("\0") { return passkey_answer(problem(400, "Invalid passkey ID"), limited, decision, false) }
     }
-    if id == 50 && !body.is_null() && body.len() != 0 { return problem(400, "Invalid reset request") }
     if id == 203 {
         let request = field_text(body, "requestId")
-        let .Some(entry) = current.registrations.lookup(request) else { return problem(400, "Passkey setup has expired. Please try again.") }
-        if entry.browser != browser || entry.until <= now { return problem(400, "Passkey setup has expired. Please try again.") }
+        let .Some(entry) = current.registrations.lookup(request) else { return passkey_answer(problem(400, "Passkey setup has expired. Please try again."), limited, decision, false) }
+        if entry.browser != browser || entry.until <= now { return passkey_answer(problem(400, "Passkey setup has expired. Please try again."), limited, decision, false) }
         let _ = current.registrations.remove(request)
     }
     let op: ocpasskey.Operation = match id {
@@ -66,16 +94,16 @@ priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserS
         206 => .List,
         207 => .Rename(key.clone(), field_text(body, "label")),
         208 => .Revoke(key.clone()),
-        _ => return problem(503, "Global sign-out unavailable"),
+        _ => return passkey_answer(problem(503, "Global sign-out unavailable"), limited, decision, false),
     }
-    let host = fields.get("host") ?? return problem(400, "Invalid host")
+    let host = fields.get("host") ?? return passkey_answer(problem(400, "Invalid host"), limited, decision, false)
     let session: ocpasskey.Session = if id == 204 || id == 205 { .Anonymous }
             else if id == 203 && browser_claim(fields, current).is_some() { .Account } else { .Local }
     let proxy_origin = request_proxy_origin(fields, config)
     let ctx = passkey_context(config, host, .Direct, session, proxy_origin)
     let runtime = std.mem.replace(mut current.keys, .None) ?? ocpasskey.Runtime.new(config.profile.path, "")
     let expected = if config.web_session && id == 205 {
-        ocuisecret.readBinding(config.profile.path, config.ui_password) ?? return problem(503, "Session unavailable")
+        ocuisecret.readBinding(config.profile.path, config.ui_password) ?? return passkey_answer(problem(503, "Session unavailable"), limited, decision, false)
     } else { "" }
     let result = runtime.apply_checked(ctx, op, config.ui_password)
     let valid = valid_profile(config)
@@ -83,26 +111,33 @@ priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserS
         expire_browsers(mut current, now, 0, true)
         current.blocked = !valid || result.rotation_error is .Some(.Uncertain)
         if valid && result.status == 200 && result.action is .Cleared(n) && id == 50 {
-            return clear_cookie(config, json(200, "{\"cleared\":true,\"clearedPasskeys\":$n,\"signedOutEverywhere\":true}"))
+            return passkey_answer(clear_cookie(config, fields, json(200, "{\"cleared\":true,\"clearedPasskeys\":$n,\"signedOutEverywhere\":true}"), current.account_state == 3, false), limited, decision, false)
         }
-        return clear_cookie(config, problem(503, "Passkey storage is unavailable"))
+        return passkey_answer(clear_cookie(config, fields, problem(503, "Passkey storage is unavailable"), current.account_state == 3, false), limited, decision, false)
     }
     current.keys = .Some(move runtime)
     if id == 202 && result.status == 200 {
-        let options = std.json.Value.parse(result.body) ?? return problem(503, "Passkey registration unavailable")
+        let options = std.json.Value.parse(result.body) ?? return passkey_answer(problem(503, "Passkey registration unavailable"), limited, decision, false)
         let request = field_text(options, "requestId")
-        if request.is_empty() { return problem(503, "Passkey registration unavailable") }
+        if request.is_empty() { return passkey_answer(problem(503, "Passkey registration unavailable"), limited, decision, false) }
         current.registrations.insert(request, Registration { browser, until: now + 300000000000 })
     }
     match result.action {
-        .Failed => { current.retry = std.sys.Clock.now() + 1000000000 },
-        .AccountDenied => { current.retry = 0 },
-        .Login => {
-            if id != 205 || result.status != 200 { return problem(503, "Session unavailable") }
-            return issue_session(req, config, mut current, expected)
+        .Failed => {
+            if limited { sc_login_failed(mut current.login_rate, rate_key.clone(), rate_now) }
+            return passkey_answer(json(result.status, move result.body), limited, decision, false)
         },
-        .Cleared(_) => return problem(503, "Global sign-out unavailable"),
+        .AccountDenied => {
+            if limited { sc_login_clear(mut current.login_rate, rate_key.clone()) }
+            return passkey_answer(json(result.status, move result.body), limited, decision, false)
+        },
+        .Login => {
+            if limited { sc_login_clear(mut current.login_rate, rate_key.clone()) }
+            if id != 205 || result.status != 200 { return passkey_answer(problem(503, "Session unavailable"), limited, decision, false) }
+            return passkey_answer(issue_session(req, config, mut current, expected), limited, decision, false)
+        },
+        .Cleared(_) => return passkey_answer(problem(503, "Global sign-out unavailable"), limited, decision, false),
         .Reply => (),
     }
-    json(result.status, move result.body)
+    passkey_answer(json(result.status, move result.body), limited, decision, false)
 }

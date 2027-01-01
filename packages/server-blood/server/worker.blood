@@ -47,9 +47,10 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
             return .Reply(shell_read(req,meta,config,pages))
         }
         url_strip(mut req)
+        credential_strip(mut req, meta, pages)
+        visitor_cookie(mut req, config)
         // The credential helper signs in with its own secret, in the handler.
-        let open = meta.route_id == 404
-        if !open && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+        if meta.route_id != 404 && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
         let remote_wait = node_wait(req) && request_folder(req).starts_with("/nodes/")
         if node_wait(req) && !remote_wait && paired_wait_ended(req,config,pages) { return .Reply(problem(401,"Authentication required")) }
         let result = if meta.route_id >= 310 && meta.route_id <= 313 && !remote_wait {
@@ -66,7 +67,7 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
         } else { http.WorkerHandler.handle(meta, mut req, body) }
         // The change stands even when the client left before its answer.
         if result is .Reply(reply) { request_notices(req, config, pages, reply) }
-        if !open && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+        if meta.route_id != 404 && !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
         archive_done(pages, meta)
         move result
     }
@@ -499,7 +500,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if node_secret_route(meta.route_id) { return .Reply(node_secret_http(req, meta, config, pages, answers)) }
         if machine_action(meta.route_id) && meta.route_id != 1901 {
             if machine_project(meta.route_id) {
-                return .Reply(project_send(req, meta, config, pages, file_owner, reader))
+                return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { project_send(req, meta, config, pages, file_owner, reader) })
             }
             if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
             if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
@@ -628,7 +629,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
             return writes.with { mut _guard => http.Outcome.Reply(local_state(req, config)) }
         }
-        if update_route(meta.route_id) { return .Reply(update_request(req, config)) }
+        if meta.route_id == 809 { return .Reply(zen_models_response()) }
+        if update_route(meta.route_id) { return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { update_request(req, config, pages) }) }
         if meta.route_id == 48 || meta.route_id == 149 {
             if refusal(config, config.root, false) is .Some(denied) { return .Reply(denied) }
             if meta.route_id == 149 { return .Reply(opencode_version(config)) }
@@ -648,12 +650,19 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
             }
             let ended: Vec<str> = []
-            let reply = relay_pairing(req, config, rate, mut ended, pages.with_mutex { mut p => p.diagnostic_port })
+            let tunnel_owner = if meta.route_id != 43 && meta.route_id != 1901 {
+                if request_headers(req) is .Some(tunnel_fields) {
+                    scope_state(pages, tunnel_fields, meta.conn_id).tunnel_session
+                } else { false }
+            } else { false }
+            let peer_text = route_peer(pages, meta.conn_id)
+            let reply = relay_pairing(req, config, rate, mut ended, pages.with_mutex { mut p => p.diagnostic_port }, tunnel_owner, peer_text)
             for id in ended { tool_revoke(pages, id) }
             if !ended.is_empty() { pages.with_mutex { mut p => for id in ended { p.ended_clients.push(id.clone()) } } }
             return .Reply(move reply)
         }
-        if meta.route_id == 22 && (owner_request(req, config) || device_request(req, config) || paired_create(req,config)) {
+        // Another machine starts a session wherever it asks, except through this one on a third.
+        if meta.route_id == 22 && (owner_request(req, config) || device_request(req, config) || (hub(req, config).is_some() && !machine_transit(req))) {
             if durable_parent(req, config) is .Some(answer) { return .Reply(answer) }
             return forward(req, meta, config, pages, home)
         }

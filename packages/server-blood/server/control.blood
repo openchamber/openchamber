@@ -1,7 +1,10 @@
 namespace server
 
-@derive(Copy)
 priv struct CallTicket {
+    // Digest of the tunnel session that opened the call. Stopping the tunnel ends it.
+    tunnel: str = "",
+    // The header that lost when the request sent both a cookie and a key.
+    surplus: str = "",
     priv id: u64,
     priv browser: u64,
     priv until: u64,
@@ -21,6 +24,7 @@ priv fn call_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.Requ
     pages.with_mutex { mut p =>
         if p.admission.closed { return false }
         let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+        if !ticket.tunnel.is_empty() && p.tunnel is .Some(owner) && !remote_open(owner.links, ticket.tunnel) { return false }
         ticket.id == meta.request_id && (ticket.until == 0 || std.sys.Clock.now() < ticket.until)
     }
 }

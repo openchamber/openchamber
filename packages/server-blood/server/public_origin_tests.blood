@@ -11,6 +11,11 @@ priv fn public_origin_headers(host: str, origin: str, proto: str, forwarded: str
 
 priv fn public_origin_file(config: Access) -> str { "${config.profile.path}/settings.json" }
 
+// A page of this address, asking on the server's own one without a proxy in between.
+priv fn public_origin_opens(config: Access, origin: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    sc_origin_allowed(public_origin_headers("127.0.0.1:4321", origin, "", ""), false, saved_public_origin(config))
+}
+
 test "saved public origin feeds proxy access live and keeps its guards" {
     provide { std.sys.Host, std.os.Libc } {
         let tmp = std.r#test.TempDir.with_prefix("oc-public-origin")?
@@ -31,15 +36,12 @@ test "saved public origin feeds proxy access live and keeps its guards" {
             config, 33, "/api/config")
         assert !local(public_origin_headers("127.0.0.1:4321", "https://evil.example", "https", "public.example"),
             config, 33, "/api/config")
-        assert !local(public_origin_headers("127.0.0.1:4321", "https://other.example", "https", "other.example"),
-            config, 1, "/api/project")
-        assert !local(public_origin_headers("127.0.0.1:4321", "http://public.example", "http", "public.example"),
-            config, 1, "/api/project")
-        // A saved HTTP origin still does not pass the HTTPS proxy branch.
+        assert public_origin_opens(config, "https://public.example") && !public_origin_opens(config, "https://other.example")
+        assert !public_origin_opens(config, "http://public.example")
+        // A saved HTTP address does not open the same host over HTTPS.
         std.sys.write_text(file, r#"{"publicOrigin":"http://public.example/path"}"#)?
         assert public_origin_setting(config) == "http://public.example"
-        assert !local(public_origin_headers("127.0.0.1:4321", "https://public.example", "https", "public.example"),
-            config, 1, "/api/project")
+        assert public_origin_opens(config, "http://public.example") && !public_origin_opens(config, "https://public.example")
         // Saved changes apply to the next request.
         std.sys.write_text(file, r#"{"publicOrigin":"https://first.example/old"}"#)?
         assert live_proxy_origin(config) == "https://first.example"
@@ -47,8 +49,7 @@ test "saved public origin feeds proxy access live and keeps its guards" {
             config, 1, "/api/project")
         std.sys.write_text(file, r#"{"publicOrigin":"https://second.example"}"#)?
         assert live_proxy_origin(config) == "https://second.example"
-        assert !local(public_origin_headers("127.0.0.1:4321", "https://first.example", "https", "first.example"),
-            config, 1, "/api/project")
+        assert public_origin_opens(config, "https://second.example") && !public_origin_opens(config, "https://first.example")
         assert local(public_origin_headers("127.0.0.1:4321", "https://second.example", "https", "second.example"),
             config, 1, "/api/project")
         // The launcher environment keeps priority over the saved setting.
@@ -56,14 +57,10 @@ test "saved public origin feeds proxy access live and keeps its guards" {
         assert live_proxy_origin(config) == "https://env.example"
         assert local(public_origin_headers("127.0.0.1:4321", "https://env.example", "https", "env.example"),
             config, 1, "/api/project")
-        assert !local(public_origin_headers("127.0.0.1:4321", "https://second.example", "https", "second.example"),
-            config, 1, "/api/project")
         config.proxy_origin = ""
         // A wildcard, Docker or desktop-LAN launch never uses the saved value.
         config.proxy_allowed = false
         assert live_proxy_origin(config) == ""
-        assert !local(public_origin_headers("127.0.0.1:4321", "https://second.example", "https", "second.example"),
-            config, 1, "/api/project")
         config.proxy_allowed = true
         // Bad saved values are ignored without affecting the other origins.
         std.sys.write_text(file, r#"{"publicOrigin":"invalid"}"#)?
@@ -224,13 +221,33 @@ test "passkeys use the admitted reverse proxy origin and keep direct origins" {
         assert request_proxy_origin(proxied, config) == "https://public.example"
         let ctx = passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(proxied, config))
         assert ctx.origin == "https://public.example" && ctx.public_origin == "https://public.example"
-        // A forwarded host alone never changes the origin.
-        let foreign = public_origin_headers("127.0.0.1:4321", "https://evil.example", "https", "evil.example")
-        assert request_proxy_origin(foreign, config) == ""
-        let direct = passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(foreign, config))
-        assert direct.origin == "http://127.0.0.1:4321" && direct.public_origin == "https://public.example"
-        let plain = public_origin_headers("127.0.0.1:4321", "http://public.example", "http", "public.example")
-        assert request_proxy_origin(plain, config) == ""
+        // The address comes from what the proxy forwarded, not from the page that asks.
+        let foreign = public_origin_headers("127.0.0.1:4321", "https://evil.example", "https", "public.example")
+        assert request_proxy_origin(foreign, config) == "https://public.example"
         assert passkey_context(config, "127.0.0.1:4321", .Direct, .Local, "").origin == "http://127.0.0.1:4321"
+    }
+}
+
+test "unconfigured forwarded host follows the old request origin rules" {
+    provide { std.sys.Host, std.os.Libc, ocpasskey.Native, ocuisecret.Native } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-forwarded-origin")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let pin = private_directory(path)
+        let config = Access { root: path.clone(), port: 4321, token: "owner", upstream: 0, profile: pin,
+            web_session: true, ui_password: "01234567890123456789012345678901", proxy_allowed: true }
+        assert(live_proxy_origin(config).is_empty() && public_origin_setting(config).is_empty())
+        let proxied = public_origin_headers("127.0.0.1:4321", "https://chamber.example", "https", "chamber.example")
+        assert(request_proxy_origin(proxied, config) == "https://chamber.example")
+        let ctx = passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(proxied, config))
+        assert(ctx.origin == "https://chamber.example" && ctx.public_origin == "")
+        assert(local(proxied, config, 1, "/api/project"))
+        let proto_only = scope_fields([("host", "box.example:4321"), ("x-forwarded-proto", "https, http")])
+        assert(request_proxy_origin(proto_only, config) == "https://box.example:4321")
+        let host_only = scope_fields([("host", "127.0.0.1:4321"), ("x-forwarded-host", "chamber.example:8443, proxy.example")])
+        assert(request_proxy_origin(host_only, config) == "http://chamber.example:8443")
+        let direct = scope_fields([("host", "127.0.0.1:4321")])
+        assert(request_proxy_origin(direct, config) == "")
+        assert(passkey_context(config, "127.0.0.1:4321", .Direct, .Local, request_proxy_origin(direct, config)).origin == "http://127.0.0.1:4321")
     }
 }

@@ -88,7 +88,7 @@ priv fn node_guest_checked(mut rate: NodeGuestRate, node: str, payload: std.json
 // Sees paired machines, by the same rule as the global OpenCode stream.
 priv fn node_viewer(req: http.Request, config: Access, browser: bool) -> bool {
     node_event_host(config) && (owner_request(req,config) ||
-        (config.web_session && !config.open_ui && req.header("authorization").is_none() && browser))
+        (config.web_session && req.header("authorization").is_none() && browser))
 }
 
 priv fn node_status_own(req: http.Request) -> bool {

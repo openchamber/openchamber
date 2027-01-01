@@ -5,12 +5,11 @@ namespace server
 // 2622 POST /api/system/probe-url
 // 2623 POST /api/debug/heap-dump, OpenCode's own route
 // 2624 POST /api/openchamber/directory
+// 2690 POST /api/system/shutdown
 priv const SYSTEM_INFO: u32 = 2620
 priv const PROBE_MS: u64 = 1500
 
-priv fn system_route(id: u32) -> bool { id >= 2620 && id <= 2624 }
-
-priv fn system_preflight(id: u32) -> bool { id >= 2625 && id <= 2629 }
+priv fn system_route(id: u32) -> bool { (id >= 2620 && id <= 2624) || id == 2690 }
 
 priv fn system_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(http.Method.Get, "/api/system/info", 2620)?
@@ -18,11 +17,7 @@ priv fn system_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Post, "/api/system/probe-url", 2622, .Worker { max_bytes: .Some(16384) })?
     b.add_with_plan(http.Method.Post, "/api/debug/heap-dump", 2623, .Buffer { max_bytes: .Some(1024) })?
     b.add_with_plan(http.Method.Post, "/api/openchamber/directory", 2624, .Worker { max_bytes: .Some(1048576) })?
-    b.add(http.Method.Options, "/api/system/info", 2625)?
-    b.add(http.Method.Options, "/api/system/free-port", 2626)?
-    b.add(http.Method.Options, "/api/system/probe-url", 2627)?
-    b.add(http.Method.Options, "/api/debug/heap-dump", 2628)?
-    b.add(http.Method.Options, "/api/openchamber/directory", 2629)?
+    b.add_with_plan(http.Method.Post, "/api/system/shutdown", 2690, .Buffer { max_bytes: .Some(1048576) })?
 }
 
 // Everyone who can sign in may ask, a paired computer included, as in web.
@@ -49,6 +44,9 @@ priv fn system_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
 priv fn system_known(req: http.Request, config: Access, mut current: BrowserSession) -> bool
     needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let fields = request_headers(req) ?? return false
+    if current.open && relayed(req, config) {
+        return device_grant(fields, current, std.sys.Clock.now()).is_some() || hub(req, config).is_some()
+    }
     if fields.get("authorization").is_some() {
         if fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return false }
         return authorized(fields, config.token) || browser_grant(fields, current, false, std.sys.Clock.now()).is_some() ||
@@ -60,14 +58,17 @@ priv fn system_known(req: http.Request, config: Access, mut current: BrowserSess
     browser_grant(fields, current, false, std.sys.Clock.now()).is_some()
 }
 
-priv fn system_info(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut current: BrowserSession) -> http.Response
+priv fn system_info(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut current: BrowserSession) -> http.Response
     needs { AccountGate, PreviewIO, TunnelIO, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let out = std.json.object()
     out.push("openchamberVersion", .Str(config.version.clone()))
     out.push("runtime", .Str(config.runtime.clone()))
     out.push("pid", std.json.Value.from_u64(PreviewIO.pid()))
     out.push("startedAt", .Str(config.started.clone()))
-    if system_known(req, config, mut current) {
+    let fields = request_headers(req) ?? http.ClientHeaders.new()
+    let state = scope_state(pages, fields, meta.conn_id)
+    let known = if state.scope is .Local { system_known(req, config, mut current) } else { state.tunnel_session }
+    if known {
         let (port, url) = pages.with_mutex { mut p =>
             let port = if p.diagnostic_port != 0 { p.diagnostic_port } else { config.port }
             (port, if p.tunnel is .Some(owner) { owner.url.clone() } else { "" })
@@ -220,7 +221,7 @@ priv fn probe_failed(message: str) -> http.Response { json(200, "{\"ok\":false,\
 // Only the status leaves this machine. A dev server may keep its page open,
 // so the body is never read, and a redirect is an answer, not a next address.
 priv fn system_probe(req: http.Request) -> http.Response needs { http.Client } {
-    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON") }
+    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return web_broken(400) }
         else { std.json.Value.Null }
     let raw = (body.get("url") ?? .Null).as_str() ?? ""
     let .Some(target) = probe_target(raw) else { return json(400, r#"{"ok":false,"error":"Invalid loopback URL"}"#) }
@@ -268,7 +269,7 @@ priv fn directory_unmade(made: Vec<str>) needs { std.os.Libc } {
 
 priv fn directory_open(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     mut state: ocsettings.Reader) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON") }
+    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return web_broken(400) }
         else { std.json.Value.Null }
     let path = wire_path(file_path(field_text(body, "path"), config.options.home))
     if path.is_empty() { return problem(400, "Path is required") }

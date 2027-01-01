@@ -25,7 +25,7 @@ priv fn check_policy(path: str, dir: str) needs { std.sys.Fs, Idna } fails { std
     std.sys.write_text(path, r#"{"enterpriseMode":true,"organization":" Org ","jev":{"url":"private","apiKey":"secret"},"permissionModes":["auto","safety","auto"],"workflows":{"autoApprove":"leads"}} "#)?
     let p = read_policy(path, host)
     assert(p.source == .Some("policy-file") && p.organization == .Some("Org"))
-    assert(p.networkAccessBlocked && p.devicesBlocked && !p.remoteMachines && !p.remoteMachineFiles)
+    assert(p.networkAccessBlocked && p.devicesBlocked && p.relayBlocked && !p.remoteMachines && !p.remoteMachineFiles)
     assert(p.permissionModes == .Some(["ask", "safety", "auto"]) && p.workflows.autoApprove == .Some("leads"))
     let json = std.json.encode(p)
     assert(!json.contains("secret") && !json.contains("private") && !json.contains("jev"))

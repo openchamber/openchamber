@@ -36,7 +36,8 @@ test "an app origin with a valid cookie reads like the old server; sockets keep 
                     .header("origin", "openchamber-ui://app").header("upgrade", "websocket")
                     .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==").header("sec-fetch-site", "cross-site")
                 assert app.call(socket.clone()).status == 401
-                assert app.call(socket.clone().header("cookie", "owner=session")).status == 403
+                // Dictation is off here, which is known only after the door.
+                assert app.call(socket.clone().header("cookie", "owner=session")).status == (if path.contains("dictation") { 404 } else { 200 })
             }
         }
     }

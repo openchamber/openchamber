@@ -96,7 +96,19 @@ priv fn save(held: Stores, name: str, rows: Vec<Map<str, std.json.Value>>) needs
 
 priv fn publish_rows(dir: std.os.DirFd, name: str, rows: Vec<Map<str, std.json.Value>>) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
     let key = if name == PAIRS { "sessions" } else { "clients" }
-    let raw = "{\"version\":1,\"$key\":${std.json.encode(rows)}}"
+    // The old server writes its switches into every client and leaves out a scope that is not set.
+    let kept: Vec<Map<str, std.json.Value>> = []
+    for row in rows {
+        let item = row.clone()
+        if name == CLIENTS {
+            for field in ["denyAccountAccess", "denyHubAccess", "agentsOff", "usesRelay", "localOnly"] {
+                if (item.get(field) ?? .Null).as_bool().is_none() { item.insert(field.clone(), .Bool(false)) }
+            }
+            if (item.get("denyAccountAccessScope") ?? .Null) == .Null { let _ = item.remove("denyAccountAccessScope") }
+        }
+        kept.push(move item)
+    }
+    let raw = "{\"version\":1,\"$key\":${std.json.encode(kept)}}"
     if raw.len() > LIMIT { fail .Io }
     let tmp = ".pairing-${std.enc.hex_str(random(12))}"
     write_pairing_tmp(dir,tmp,raw)?

@@ -36,3 +36,49 @@ test "remote link expiration and throttling also apply to a correct token" {
         assert(exchange_fixture(mut owner,token,600819).status == 429)
         assert(exchange_fixture(mut owner,token,600820).status == 302)
 }
+
+test "tunnel doctor asks the provider API and keeps fetch failed for a failed connection" {
+    let cf = TunnelDependency { available: true, provider: "cloudflare", dependency: "cloudflared", version: .Some("cloudflared 2026"), installCommand: "", installUrl: "", message: "" }
+    let input = TunnelInput { provider: "cloudflare", mode: "quick" }
+    let ok = http.ClientStubConfig.empty()
+    ok.routes.push(http.StubRoute.text(.Get, .Url { url: "https://api.trycloudflare.com/" }, 403, ""))
+    provide { std.sys.Host, std.os.Libc, TunnelIO, http.Client.Stub(move ok) } {
+        let reply = tunnel_doctor(cf.clone(), input.clone(), false)
+        let doc = std.json.Value.parse_bytes(reply.body.as_bytes()) ?? fail std.NotFound {}
+        let checks = doc.get("providerChecks") ?? .Null
+        let network = checks.at(1) ?? .Null
+        assert field_text(network, "id") == "network" && field_text(network, "status") == "pass" && field_text(network, "detail") == "HTTP 403"
+        let quick = (doc.get("modes") ?? .Null).at(0) ?? .Null
+        assert (quick.get("ready") ?? .Null) == .Bool(true)
+        let modeChecks = quick.get("checks") ?? .Null
+        assert field_text(modeChecks.at(0) ?? .Null, "status") == "pass" &&
+            field_text(modeChecks.at(0) ?? .Null, "detail") == "Provider dependency and network checks passed."
+        assert field_text(modeChecks.at(1) ?? .Null, "status") == "pass" &&
+            field_text(modeChecks.at(1) ?? .Null, "detail") == "Cloudflare edge is reachable for quick tunnels."
+    }
+    let refused = http.ClientStubConfig.empty()
+    refused.routes.push(http.StubRoute.err(.Get, .Url { url: "https://api.trycloudflare.com/" }, .Connect { detail: "refused" }))
+    provide { std.sys.Host, std.os.Libc, TunnelIO, http.Client.Stub(move refused) } {
+        let reply = tunnel_doctor(cf.clone(), input.clone(), false)
+        let doc = std.json.Value.parse_bytes(reply.body.as_bytes()) ?? fail std.NotFound {}
+        let network = (doc.get("providerChecks") ?? .Null).at(1) ?? .Null
+        assert field_text(network, "status") == "fail" && field_text(network, "detail") == "fetch failed"
+        let quick = (doc.get("modes") ?? .Null).at(0) ?? .Null
+        assert (quick.get("ready") ?? .Null) == .Bool(false)
+        let blockers = quick.get("blockers") ?? .Null
+        assert blockers.is_array() && blockers.len() == 1 &&
+            (blockers.at(0) ?? .Null).as_str() == .Some("Cloudflare edge is not reachable for quick tunnels.")
+    }
+    let timed = http.ClientStubConfig.empty()
+    timed.routes.push(http.StubRoute.err(.Get, .Url { url: "https://api.ngrok.com/" }, .Timeout { phase: .Total }))
+    provide { std.sys.Host, std.os.Libc, TunnelIO, http.Client.Stub(move timed) } {
+        let result = tunnel_network("ngrok")
+        assert !result.reachable && result.error == "The operation was aborted."
+    }
+    let ngrok = http.ClientStubConfig.empty()
+    ngrok.routes.push(http.StubRoute.text(.Get, .Url { url: "https://api.ngrok.com/" }, 200, ""))
+    provide { std.sys.Host, std.os.Libc, TunnelIO, http.Client.Stub(move ngrok) } {
+        let result = tunnel_network("ngrok")
+        assert result.reachable && result.status == 200 && result.error == ""
+    }
+}

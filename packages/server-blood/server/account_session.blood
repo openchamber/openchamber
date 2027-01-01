@@ -158,7 +158,7 @@ priv fn account_session_issue(req: http.Request, config: Access, pages: std.sync
     let session = ocuisecret.issueSession(config.profile.path,config.ui_password,wall / 1000,(config.session_ms + 500) / 1000,"",.Some(claim.clone()))
         ?? return .None
     if !valid_profile(config) || account_state(config,claim) != ACCOUNT_CURRENT { return .None }
-    .Some(web_cookie(config,session.token,config.session_ms,wall,req.header("x-forwarded-proto") == .Some("https")))
+    .Some(web_cookie_for(request_headers(req) ?? http.ClientHeaders.new(),session.token,config.session_ms,wall))
 }
 
 priv fn account_settings(config: Access) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {

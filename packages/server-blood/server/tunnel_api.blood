@@ -47,7 +47,7 @@ priv fn tunnel_validate(mut input: TunnelInput, body: std.json.Value, settings: 
 
 priv fn tunnel_request(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: TunnelOwner) -> http.Response
-    needs { TunnelIO, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    needs { TunnelIO, http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
     if !call_live(pages,meta) { return problem(401,"Authentication required") }
     let route = meta.route_id
     let start = route == 1346
@@ -57,7 +57,7 @@ priv fn tunnel_request(req: http.Request, meta: http.RequestMeta, config: Access
     if owner.deadline is .Some(limit) && now >= limit { owner.bootstrap = ""; owner.deadline = .None }
     remote_prune(mut owner.links,now)
     let invalidated = owner.links.visits.len()
-    let revoked: u64 = if owner.bootstrap.is_empty() { 0 } else { 1 }
+    let revoked: u64 = if owner.linked { 1 } else { 0 }
     if route == 1347 {
         tunnel_close(mut owner)
         return json(200,"{\"ok\":true,\"revokedBootstrapCount\":$revoked,\"invalidatedSessionCount\":$invalidated}")
@@ -155,6 +155,7 @@ priv fn tunnel_request(req: http.Request, meta: http.RequestMeta, config: Access
     owner.deadline = if ttl.bootstrapTtlMs is .Some(duration) { .Some(issued + duration) } else { .None }
     let bootstrap = std.enc.base64_str(random,.UrlNoPad)
     owner.bootstrap = std.enc.hex_32(std.crypto.sha256(bootstrap))
+    owner.linked = true
     owner.claim = pages.with_mutex { mut p =>
         let ticket = p.calls.lookup(meta.conn_id.slot)?
         if ticket.id == meta.request_id { p.account_claims.lookup(ticket.browser) } else { .None }

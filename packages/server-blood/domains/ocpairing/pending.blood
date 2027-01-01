@@ -31,6 +31,24 @@ priv fn pending_kinds(row: Map<str, std.json.Value>) -> Vec<str> {
     kinds
 }
 
+priv fn pending_view(row: Map<str, std.json.Value>) -> Pending {
+    let name = label(text(row, "label"))
+    Pending {
+        id: text(row, "id"),
+        createdAt: text(row, "createdAt"),
+        expiresAt: iso(timestamp(trim(text(row, "expiresAt")))),
+        usedAt: optional(text(row, "usedAt")).as_str(),
+        cancelledAt: optional(text(row, "cancelledAt")).as_str(),
+        clientId: optional(text(row, "clientId")).as_str(),
+        label: if name.is_empty() { "Pair new device" } else { name },
+        fingerprint: trim(text(row, "fingerprint")),
+        allowedClientKinds: pending_kinds(row),
+        createdByClientId: optional(text(row, "createdByClientId")).as_str(),
+        usesRelay: flag(row, "usesRelay"),
+        localOnly: flag(row, "localOnly"),
+    }
+}
+
 priv fn pending_rows(profile: str) -> Vec<Pending>
     needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
 {
@@ -44,19 +62,7 @@ priv fn pending_rows(profile: str) -> Vec<Pending>
         let expires = timestamp(trim(text(row, "expiresAt")))
         if expires <= at || text(row, "secretHash").is_empty() ||
             !absent(row, "usedAt") || !absent(row, "cancelledAt") { continue }
-        let name = label(text(row, "label"))
-        result.push(Pending {
-            id: text(row, "id"),
-            createdAt: text(row, "createdAt"),
-            expiresAt: iso(expires),
-            clientId: optional(text(row, "clientId")).as_str(),
-            label: if name.is_empty() { "Pair new device" } else { name },
-            fingerprint: trim(text(row, "fingerprint")),
-            allowedClientKinds: pending_kinds(row),
-            createdByClientId: optional(text(row, "createdByClientId")).as_str(),
-            usesRelay: flag(row, "usesRelay"),
-            localOnly: flag(row, "localOnly"),
-        })
+        result.push(pending_view(row))
     }
     result
 }

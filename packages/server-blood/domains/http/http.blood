@@ -1327,7 +1327,8 @@ priv fn walk_head(rx: [u8], limit: u64, mut end: u64, max_headers: u64) -> http.
                                 let rm: u32 = ((rhit == 0u8).bitmask() >> rsh) & ((1u32 << rlen) - 1u32)
                                 if rm != 0u32 { check_host_slow(rx, v0, v1)? }
                             } else {
-                                check_host_value(rx, v0, v1)?
+                                // RFC 9112 §3.2: a target without an authority comes with an empty Host.
+                                if v0 < v1 { check_host_value(rx, v0, v1)? }
                             }
                             notes.host = true
                         }

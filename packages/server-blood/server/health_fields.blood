@@ -1,0 +1,325 @@
+namespace server
+
+// The managed launch fields of /health, as the old server reports them from
+// its managed process: the binary source it resolved and the wrapper it began.
+priv struct OpenCodeLaunchHealth {
+    binary: Option<str> = .None,
+    args: Vec<str> = [],
+    wrapper: Option<str> = .None,
+}
+
+priv fn health_env(config: Access, name: str) -> str {
+    for i in 0..config.shell_env.len() {
+        if config.shell_env[i].name == name { return config.shell_env[i].value.clone() }
+    }
+    ""
+}
+
+priv fn health_home(config: Access) -> str {
+    let home = health_env(config, "HOME")
+    if !home.is_empty() { return home }
+    let alt = health_env(config, "USERPROFILE")
+    if !alt.is_empty() { return alt }
+    config.options.home.clone()
+}
+
+priv fn health_unquote(value: str) -> str {
+    let trimmed = value.trim()
+    if trimmed.len() >= 2 &&
+        ((trimmed.starts_with("\"") && trimmed.ends_with("\"")) || (trimmed.starts_with("'") && trimmed.ends_with("'"))) {
+        return trimmed[1..trimmed.len() - 1].clone().trim()
+    }
+    trimmed.clone()
+}
+
+priv fn health_expand(config: Access, value: str) -> str {
+    let text = health_unquote(value)
+    let home = health_home(config)
+    if text == "~" || text == "~/" || text == "~\\" { return home.replace("\\", "/") }
+    if (text.starts_with("~/") || text.starts_with("~\\")) && !home.is_empty() {
+        let tail = text[2..text.len()].clone().replace("\\", "/")
+        return "$home/$tail".replace("\\", "/")
+    }
+    text.replace("\\", "/")
+}
+
+priv fn health_trim_slash(value: str) -> str {
+    let end = value.len()
+    while end > 1 && value.byte(end - 1) == '/' { end -= 1 }
+    value[0..end].clone()
+}
+
+priv fn health_same_path(left: str, right: str) -> bool {
+    let a = health_trim_slash(left.replace("\\", "/"))
+    let b = health_trim_slash(right.replace("\\", "/"))
+    if std.os.target() is .Windows { return std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
+    a == b
+}
+
+// The settings value may name the binary or its folder; old normalizeOpencodeBinarySetting
+// adds opencode (opencode.exe) for a folder and expands a leading ~.
+priv fn health_setting_matches(config: Access, raw: str, binary: str) -> bool {
+    let candidate = health_trim_slash(health_expand(config, raw))
+    if candidate.is_empty() { return false }
+    if health_same_path(candidate.clone(), binary) { return true }
+    let name = if std.os.target() is .Windows { "opencode.exe" } else { "opencode" }
+    health_same_path("$candidate/$name", binary)
+}
+
+priv fn health_bundled_path(config: Access, binary: str) -> bool {
+    let normalized = health_trim_slash(binary.replace("\\", "/"))
+    if normalized.ends_with("/opencode-server/serve.mjs") || normalized.ends_with("/opencode-server/launch.exe") ||
+        normalized == "opencode-server/serve.mjs" || normalized == "opencode-server/launch.exe" { return true }
+    let dir = health_expand(config, health_env(config, "OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR"))
+    if !dir.is_empty() && health_same_path("$dir/serve.mjs", normalized) { return true }
+    false
+}
+
+priv fn health_in_path(config: Access, binary: str) -> bool {
+    let raw = health_env(config, "PATH")
+    let path = if raw.is_empty() { health_env(config, "Path") } else { raw }
+    if path.is_empty() { return false }
+    let marker = if std.os.target() is .Windows { ";" } else { ":" }
+    for entry in path.split(marker) {
+        let dir = health_trim_slash(health_expand(config, entry.clone()))
+        if dir.is_empty() { continue }
+        for name in ["opencode", "opencode.exe", "opencode.cmd", "opencode.bat"] {
+            if health_same_path("$dir/$name", binary) { return true }
+        }
+    }
+    false
+}
+
+priv fn health_in_fallback(config: Access, binary: str) -> bool {
+    let home = health_home(config)
+    if !home.is_empty() {
+        for relative in [".opencode/bin/opencode", ".bun/bin/opencode", ".local/bin/opencode", "bin/opencode"] {
+            if health_same_path("$home/$relative", binary) { return true }
+        }
+    }
+    for absolute in ["/opt/homebrew/bin/opencode", "/usr/local/bin/opencode", "/home/linuxbrew/.linuxbrew/bin/opencode",
+        "/usr/bin/opencode", "/bin/opencode"] {
+        if health_same_path(absolute, binary) { return true }
+    }
+    false
+}
+
+// The old server's resolvedOpencodeBinarySource: policy pin, settings, explicit
+// environment, bundled server, PATH lookup, known fallback, or unknown.
+priv fn health_binary_source(config: Access, binary: str) -> str
+    needs { occapabilities.Idna, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if binary.is_empty() { return "" }
+    let pinned = if config.policy is .Some(env) { env.policy().opencodeBinary ?? "" } else { "" }
+    if !pinned.is_empty() && health_setting_matches(config, pinned.clone(), binary) { return "policy" }
+    let settings = limit_settings(config)
+    let configured = (settings.get("opencodeBinary") ?? .Null).as_str() ?? ""
+    if !configured.is_empty() && health_setting_matches(config, configured.clone(), binary) { return "settings" }
+    for name in ["OPENCODE_BINARY", "OPENCODE_PATH", "OPENCHAMBER_OPENCODE_PATH", "OPENCHAMBER_OPENCODE_BIN"] {
+        let raw = health_env(config, name)
+        if raw.is_empty() { continue }
+        if health_same_path(health_expand(config, raw.clone()), binary) { return "env" }
+    }
+    if health_bundled_path(config, binary) { return "bundled" }
+    if health_in_path(config, binary) { return "path" }
+    if health_in_fallback(config, binary) { return "fallback" }
+    "unknown"
+}
+
+// The launch the old health snapshot reads from a ready managed process.
+priv fn health_opencode_launch(config: Access, active: bool) -> OpenCodeLaunchHealth {
+    if !active || config.opencode_binary.is_empty() { return OpenCodeLaunchHealth {} }
+    let raw = config.opencode_binary.clone()
+    let normalized = raw.replace("\\", "/")
+    let bundled = normalized.ends_with("/opencode-server/serve.mjs") || normalized.ends_with("/opencode-server/launch.exe")
+    if !bundled { return OpenCodeLaunchHealth { binary: .Some(raw), args: [], wrapper: .None } }
+    let folder = std.path.parent(normalized.clone()) ?? ""
+    let entry = if normalized.ends_with("/serve.mjs") { raw.clone() } else { "$folder/serve.mjs" }
+    let binary = if std.os.target() is .Windows {
+        "$folder/node.exe"
+    } else if std.os.target() is .MacOs || normalized.starts_with("/nix/store/") {
+        "$folder/node"
+    } else {
+        "/usr/bin/node"
+    }
+    let args: Vec<str> = ["--title=OpenCode", entry]
+    OpenCodeLaunchHealth { binary: .Some(binary), args, wrapper: .Some("bundled-server") }
+}
+
+priv fn health_response(version: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { occapabilities.Idna, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let (up, fault, shortage, last_process, managed_ready) = pages.with_mutex { mut p =>
+        let up = (config.managed && p.opencode.port != 0) || p.opencode.external_ready
+        let fault = if p.opencode.error == "OpenCode is restarting" { "" } else { p.opencode.error.clone() }
+        let managed_ready = config.managed && !config.external_core && p.opencode.port != 0 &&
+            !p.opencode.restarting && !p.opencode.stopped
+        (up, fault, p.opencode.shortage.clone(), p.opencode.last_process.clone(), managed_ready)
+    }
+    let port = if config.opencode_public_port != 0 { config.opencode_public_port } else { config.upstream }
+    let binary = config.opencode_binary.clone()
+    let binary_source: Option<str> = if config.external_core {
+        .Some("external")
+    } else if !binary.is_empty() {
+        .Some(health_binary_source(config, binary.clone()))
+    } else if config.upstream != 0 {
+        .Some("external")
+    } else {
+        .None
+    }
+    let launch = health_opencode_launch(config, managed_ready)
+    let last_managed: std.json.Value = if last_process.is_empty() { .Null } else {
+        std.json.Value.parse(last_process) ?? .Null
+    }
+    let health = Health {
+        serverId: config.server_id.clone(),
+        timestamp: std.time.format_rfc3339(std.sys.Clock.wall()),
+        openchamberVersion: version.clone(),
+        runtime: config.runtime.clone(),
+        compatibility: Compatibility {
+            capabilities: installed(),
+            pendingCapabilities: ["api.session-revert-conversation-only.v1"],
+        },
+        openCodePort: if up && port != 0 { .Some(port) } else { .None },
+        openCodeRunning: up,
+        isOpenCodeReady: up,
+        openCodeSecureConnection: config.external_password,
+        openCodeAuthSource: if config.external_password { .Some("user-env") } else { .None },
+        openCodeProxy: .None,
+        openCodeWatchShortage: if config.managed { shortage } else { .Null },
+        lastOpenCodeError: if fault.is_empty() { .None } else { .Some(fault) },
+        lastManagedOpenCodeProcess: last_managed,
+        opencodeBinaryResolved: if binary.is_empty() { .None } else { .Some(binary.clone()) },
+        opencodeBinarySource: binary_source,
+        opencodeLaunchBinary: launch.binary,
+        opencodeLaunchArgs: launch.args,
+        opencodeLaunchWrapperType: launch.wrapper,
+        desktopNotifyEnabled: config.desktop_notify,
+        apiOnly: config.api_only,
+    }
+    let body = std.json.encode(health)
+    http.Response { status: 200, content_type: "application/json; charset=utf-8", headers: "", body: .Text(move body) }
+}
+
+priv const HEALTH_BINARY_HINT: str = "OpenChamber needs the standalone opencode CLI. Install it and set settings.opencodeBinary to the CLI path, for example ~/.opencode/bin/opencode, or leave the setting empty to use PATH lookup."
+
+priv fn health_all_digits(value: str, allow_sign: bool = false) -> bool {
+    if value.is_empty() || value.len() > 5 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if allow_sign && i == 0 && c == '-' { if value.len() == 1 { return false } else { continue } }
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn health_signal_text(value: str) -> bool {
+    if value.len() < 3 || value.len() > 10 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c < 'A' || c > 'Z' { return false }
+    }
+    true
+}
+
+// health-route.ts summarizeStartError: the public answer names the reason
+// without paths, pids or captured output.
+priv fn health_summarize_start_error(message: str) -> Option<str> {
+    let text = message.trim()
+    if text.is_empty() { return .None }
+    let code = "OpenCode process exited before serving with code "
+    if text.starts_with(code) {
+        let rest = text[code.len()..text.len()].clone()
+        let end: u64 = 0
+        if rest.starts_with("-") { end = 1 }
+        while end < rest.len() && rest.byte(end) >= '0' && rest.byte(end) <= '9' { end += 1 }
+        let value = rest[0..end].clone()
+        if health_all_digits(value.clone(), true) { return .Some("$code$value") }
+    }
+    let signal = "OpenCode process exited before serving with signal "
+    if text.starts_with(signal) {
+        let rest = text[signal.len()..text.len()].clone()
+        let end: u64 = 0
+        while end < rest.len() && rest.byte(end) >= 'A' && rest.byte(end) <= 'Z' { end += 1 }
+        let value = rest[0..end].clone()
+        if health_signal_text(value.clone()) { return .Some("$signal$value") }
+    }
+    for prefix in ["Timeout waiting for OpenCode to start", "Timed out waiting for OpenCode port",
+        "Timed out waiting for OpenCode to become ready", "Server started but health check failed"] {
+        if text.starts_with(prefix) { return .Some(prefix.clone()) }
+    }
+    let external = "External OpenCode server on port "
+    if text.starts_with(external) && text.ends_with(" is not responding") {
+        let digits = text[external.len()..text.len() - " is not responding".len()].clone()
+        if health_all_digits(digits.clone()) { return .Some("$external$digits is not responding") }
+    }
+    if text.contains("did not identify itself as OpenCode 2.x") {
+        return .Some("The OpenCode server did not identify itself as OpenCode 2.x")
+    }
+    let configured = "Configured OpenCode binary "
+    if text.starts_with(configured) {
+        for reason in ["points at the Windows desktop app install, not the CLI", "points at the macOS desktop app bundle, not the CLI",
+            "directory does not contain an executable opencode", "is not executable", "is not a file", "not found"] {
+            let after = configured.len() + reason.len()
+            if text.starts_with("$configured$reason") &&
+                (text.len() == after || text.byte(after) == ':' || text.starts_with("$configured$reason.exe:")) {
+                return .Some("$configured$reason. $HEALTH_BINARY_HINT")
+            }
+        }
+    }
+    if text.ends_with("ENOENT") { return .Some("OpenCode binary not found (ENOENT)") }
+    if text.ends_with("EACCES") { return .Some("OpenCode binary is not executable (EACCES)") }
+    .Some("OpenCode failed to start; details are available on the server machine")
+}
+
+priv fn health_local_peer(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool
+    needs { std.sys.Clock } {
+    if relayed(req, config) { return false }
+    let .Some(fields) = request_headers(req) else { return false }
+    for name in ["x-openchamber-relay-connection", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"] {
+        if fields.get(name).is_some() { return false }
+    }
+    let state = scope_state(pages, fields, meta.conn_id)
+    if state.scope is .Tunnel || state.scope is .UnknownPublic { return false }
+    state.peer is .Some(raw) && (raw >> 24) == 127
+}
+
+priv fn health_shortage_ok(value: std.json.Value) -> bool {
+    if value.is_null() { return true }
+    if !value.is_object() { return false }
+    let missing = field_text(value, "missing")
+    if missing == "files" { return true }
+    if missing != "instances" { return false }
+    let limit = value.get("limit") ?? .Null
+    limit.is_null() || limit.as_u64().is_some()
+}
+
+// The old health route answers any non-local caller from this allowlist; the
+// launch paths, pids, stderr and raw startup failure stay on the machine.
+priv fn health_public_response(move full: http.Response) -> http.Response {
+    let doc = std.json.Value.parse_bytes(full.body.as_bytes()) ?? .Null
+    if !doc.is_object() { return full }
+    let out = std.json.object()
+    for key in ["status", "timestamp", "openchamberVersion", "runtime", "compatibility"] {
+        out.push(key, doc.get(key) ?? .Null)
+    }
+    let server_id = field_text(doc, "serverId")
+    if !server_id.is_empty() { out.push("serverId", .Str(server_id)) }
+    for key in ["openCodePort", "openCodeRunning", "isOpenCodeReady", "openCodeSecureConnection", "openCodeAuthSource"] {
+        out.push(key, doc.get(key) ?? .Null)
+    }
+    if field_text(doc, "opencodeBinarySource") == "shared-service" { out.push("opencodeBinarySource", .Str("shared-service")) }
+    out.push("openCodeProxy", doc.get("openCodeProxy") ?? .Null)
+    let shortage = doc.get("openCodeWatchShortage") ?? .Null
+    out.push("openCodeWatchShortage", if health_shortage_ok(shortage.clone()) { shortage } else { .Null })
+    let fault = (doc.get("lastOpenCodeError") ?? .Null).as_str()
+    let summary: std.json.Value = if fault is .Some(message) {
+        match health_summarize_start_error(message.clone()) {
+            .Some(value) => .Str(value),
+            .None => .Null,
+        }
+    } else { .Null }
+    out.push("lastOpenCodeError", summary)
+    out.push("lastOpenCodeHealthFailure", .Null)
+    out.push("lastOpenCodeRestartDiagnostics", .Null)
+    let body = out.finish().encode()
+    http.Response { status: 200, content_type: "application/json; charset=utf-8", headers: "", body: .Text(move body) }
+}

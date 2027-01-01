@@ -17,6 +17,7 @@ pub struct Policy {
     pub policyError: Option<str> = .None,
     pub networkAccessBlocked: bool = false,
     pub devicesBlocked: bool = false,
+    pub relayBlocked: bool = false,
     pub opencodeBinary: Option<str> = .None,
     pub permissionModes: Option<Vec<str>> = .None,
     pub permissionDefaultMode: Option<str> = .None,
@@ -66,7 +67,7 @@ pub fn PolicyEnv.capture() -> PolicyEnv needs { std.sys.Env, Idna } {
 priv fn closed(env: PolicyEnv, message: str) -> Policy {
     Policy {
         enterpriseMode: true, source: .Some("policy-file"), policyError: .Some(message.clone()),
-        networkAccessBlocked: true, devicesBlocked: true, permissionModes: .Some(["ask"]),
+        networkAccessBlocked: true, devicesBlocked: true, relayBlocked: true, permissionModes: .Some(["ask"]),
         permissionDefaultMode: .Some("ask"), doNotTrack: env.dnt, skipOnboarding: env.skip,
         workflows: Workflows { enabled: false, autoApprove: .Some("never"), webhooksReadOnly: true },
     }
@@ -161,7 +162,7 @@ priv fn resolve(v: std.json.Value, env: PolicyEnv) -> Policy needs { Idna } fail
     let result = Policy {
         enterpriseMode: on, organization: optional(v, "organization")?,
         opencodeBinary: optional(v, "opencodeBinary")?, workflows: workflows(v)?,
-        networkAccessBlocked: on && !network, devicesBlocked: on && !network && !relay,
+        networkAccessBlocked: on && !network, devicesBlocked: on && !network && !relay, relayBlocked: on && !relay,
         remoteMachines: machines, remoteMachineFiles: machines && files,
         doNotTrack: env.dnt, skipOnboarding: env.skip,
     }
