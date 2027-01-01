@@ -89,6 +89,7 @@ priv fn external_open(mut config: Access) -> bool needs { ExternalCore, std.sys.
         if origin == host || origin.starts_with("$host:") || origin.starts_with("$host/") { config.external_remote = false }
     }
     config.external_password = !password.is_empty()
+    config.opencode_public_port = if origin.starts_with("http://127.0.0.1:") { (std.num.parse_u64(origin["http://127.0.0.1:".len()..origin.len()]) ?? 0).to_u16() } else { 0 }
     config.upstream = port.to_u16()
     config.upstream_auth = auth
     true

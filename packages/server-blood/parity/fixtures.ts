@@ -32,6 +32,8 @@ export const HUB_SERVER_ID = 'inventedhubserver01';
 // Derived from the invented signing key above, the same way old and Blood name a machine.
 export const SERVER_ID = createHash('sha256').update(JSON.stringify({ crv: 'P-256', kty: 'EC', x: 'WHzECVnWnduoUcpYdM3iHpHXr8tVBgc-zT2GeElw1Xo', y: '82wgZUfDX5V3MvnRuSYr97J1H5NkNSTPyIoUYyo96GA' })).digest('base64url');
 
+export const TUNNEL_HOST = 'invented-parity.trycloudflare.com';
+
 export const PASSKEY_ID = 'pk_invented01';
 
 export const IDENTITY = {
@@ -198,7 +200,7 @@ export function frameOf(name: Frame, serverUrl: string): { host?: string; header
     case 'host [::1]:port': return { host: `[::1]:${port}`, headers: {} };
     case 'host 192.0.2.7:port': return { host: `192.0.2.7:${port}`, headers: {} };
     case 'host empty': return { host: '', headers: {} };
-    case 'host malformed': return { host: 'bad host:abc', headers: {} };
+    case 'host malformed': return { host: 'odd_host..example:81', headers: {} };
     case 'xfh https matching origin':
       return { host: ownHost, headers: { 'x-forwarded-host': 'chamber.example.test', 'x-forwarded-proto': 'https', origin: 'https://chamber.example.test', 'sec-fetch-site': 'same-origin' }, originSet: true };
     case 'xfh https other origin':

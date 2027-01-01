@@ -591,7 +591,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                     !durable_requested() || !config.desktop_embedded || !desktop_window(config) ||
                     config.dist.is_empty() || DesktopChannel.open() != 1 { return 78 }
                 config.desktop_channel = true
-                config.desktop_notify = std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true")
+                if std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true") { config.desktop_notify = true }
             }
             if durable_requested() {
                 if !valid_profile(config) { return 78 }
@@ -787,7 +787,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                 OpencodeLink { error: fault.why.clone(), again: fault.again, secured: fault.launched, shortage: move shortage }
             } else if joined is .Some(service) {
                 OpencodeLink { port: service.port, auth: service.auth.clone(), again: true, shared: true, open: service.auth.is_empty() }
-            } else { OpencodeLink { port: config.upstream, auth: config.upstream_auth.clone(), again: true, secured: true, shortage: move shortage } }
+            } else { OpencodeLink { port: config.upstream, pid: config.move_pid, auth: config.upstream_auth.clone(), again: true, secured: true, shortage: move shortage } }
             provide { GitSsh } { sb_ssh_start(config) }
             defer { provide { GitSsh } { GitSsh.stop() } }
             if valid_profile(config) {

@@ -37,6 +37,12 @@ priv fn relayed(req: http.Request, config: Access) -> bool {
 priv fn relay_strip(mut req: http.Request, config: Access) {
     if req.header(RELAY_PROOF).is_none() && req.header(RELAY_MARKER).is_none() { return }
     let seen = relayed(req,config)
+    header_strip(mut req,[RELAY_PROOF,RELAY_MARKER])
+    if seen { req.allow = RELAY_SEEN.clone() }
+}
+
+// Takes the named headers, in lower case, out of the received request.
+priv fn header_strip(mut req: http.Request, names: Vec<str>) {
     let start = req.head.headers.off.to_u64()
     let size = req.head.headers.len.to_u64()
     let kept = std.bytes.Bytes.with_capacity(size)
@@ -47,18 +53,17 @@ priv fn relay_strip(mut req: http.Request, config: Access) {
         while end < size && req.rx.byte(start + end) != '\n' { end += 1 }
         let next = std.num.min(end + 1,size)
         let line = req.rx.view_range(start + at,start + next)
-        if relay_line(line) { gone += 1 } else { kept.push_bytes(line) }
+        if header_named(line,names) { gone += 1 } else { kept.push_bytes(line) }
         continue(next)
     }
     let room = req.rx.slice_mut(start,start + size)
     for i in 0..size { room[i] = if i < kept.len() { kept.byte(i) } else { ' ' } }
     req.head.headers.len = kept.len().to_u32()
     req.head.header_count -= gone
-    if seen { req.allow = RELAY_SEEN.clone() }
 }
 
-priv fn relay_line(line: [u8]) -> bool {
-    for name in [RELAY_PROOF,RELAY_MARKER] {
+priv fn header_named(line: [u8], names: Vec<str>) -> bool {
+    for name in names {
         if line.len <= name.len() || line[name.len()] != ':' { continue }
         let same = true
         for i in 0..name.len() {
@@ -79,7 +84,14 @@ priv fn relay_refused(req: http.Request, fields: http.ClientHeaders, config: Acc
     needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !relayed(req,config) { return .None }
     let path = std.text.from_utf8_slice(req.path()) ?? ""
+    // The old server registered these routes outside the /api auth gate: they
+    // carry their own credential or auth check (session status, /connect,
+    // passkey routes, pairing and account-grant redeem, and the status probe).
+    let own_gate = path == "/auth/session" || req.route_id == 201 || req.route_id == 43 || req.route_id == 1348 ||
+        req.route_id == 2652 || (req.route_id >= 202 && req.route_id <= 208) || req.route_id == 50
+    if own_gate { return .None }
     let locked = if path == "/auth/session" { json(401,r#"{"authenticated":false,"locked":true,"clientAuthRequired":true}"#) }
+        else if !config.ui_password.is_empty() && path.starts_with("/api/") { json(401,r#"{"error":"UI authentication required","locked":true}"#) }
         else { json(401,r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#) }
     if fields.get("cookie").is_some() { return .Some(move locked) }
     let .Some(auth) = fields.get("authorization") else {

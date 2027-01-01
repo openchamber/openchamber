@@ -195,3 +195,52 @@ pub fn remote_url(root: str, name: str) -> Address needs { std.sys.Fs, std.sys.E
     if fallback.is_empty() { return empty }
     Address { url: .Some(fallback) }
 }
+
+// What the machine's project report needs to name a repository: whether its
+// Git could be read, and the fetch address of the origin (or the only remote).
+// The address is already reduced to the display form and never carries
+// credentials. A missing folder, a non-repository folder or unreadable local
+// configuration is "unread", as getRemotes rejected it in the old server.
+pub struct NodeRemote {
+    pub unread: bool = true,
+    pub url: str = "",
+}
+
+pub fn node_remote(root: str) -> NodeRemote needs { std.sys.Fs, std.sys.Env } {
+    let repo = match (try containing(root)) {
+        .Ok(.Some(found)) => found,
+        _ => return NodeRemote {},
+    }
+    let config = match (try settings(repo)) {
+        .Ok(value) => value,
+        .Err(_) => return NodeRemote {},
+    }
+    let names: Vec<str> = []
+    for item in config {
+        if item.section == "remote" && !item.name.is_empty() && !names.contains(item.name) {
+            names.push(item.name.clone())
+        }
+    }
+    names.sort()
+    let chosen = if names.contains("origin") {
+        "origin"
+    } else if names.len() == 1 {
+        names[0].clone()
+    } else {
+        return NodeRemote { unread: false, url: "" }
+    }
+    let source = ""
+    for item in config {
+        if item.section == "remote" && item.name == chosen && item.key == "url" {
+            if item.value.is_empty() {
+                source = ""
+            } else if source.is_empty() {
+                source = item.value.clone()
+            }
+        }
+    }
+    if source.is_empty() { return NodeRemote { unread: false, url: "" } }
+    let resolved = rewrite(config, source.clone(), "insteadof") ?? source.clone()
+    if disk_path(resolved) { return NodeRemote { unread: false, url: "" } }
+    NodeRemote { unread: false, url: redact(resolved) }
+}

@@ -35,15 +35,6 @@ priv fn view_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Get, "/api/browser-control/uploads/{token}/{index}", 654, read)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/tool-plan", 2130, .Worker { max_bytes: .Some(1024) })?
     b.add_with_plan(http.Method.Get, "/api/openchamber/node/version", 2131, read)?
-    b.add(http.Method.Options, "/api/openchamber/sessions/{id}/tool-events", 2132)?
-    b.add(http.Method.Options, "/api/openchamber/sessions/{id}/tool-plan", 2133)?
-    b.add(http.Method.Options, "/api/openchamber/node/version", 2134)?
-    b.add(http.Method.Options, "/api/openchamber/render/later", 2135)?
-    b.add(http.Method.Options, "/api/browser-control/active", 2136)?
-    b.add(http.Method.Options, "/api/browser-control/claim", 2138)?
-    b.add(http.Method.Options, "/api/browser-control/result", 2139)?
-    b.add(http.Method.Options, "/api/browser-control/capture-result", 2142)?
-    b.add(http.Method.Options, "/api/browser-control/uploads/{token}/{index}", 2137)?
 }
 
 // The machine side.

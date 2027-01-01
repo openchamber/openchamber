@@ -13,12 +13,12 @@ priv struct NoticeStream {
 }
 
 // The token this server gives plugins of the OpenCode it started.
-priv fn notice_plugin(fields: http.ClientHeaders, config: Access) -> bool {
-    config.limit_token.len() >= 32 && config.limit_token != config.token &&
+priv fn notice_plugin(fields: http.ClientHeaders, config: Access, peer_loopback: bool = true) -> bool {
+    peer_loopback && config.limit_token.len() >= 32 && config.limit_token != config.token &&
         fields.get("cookie").is_none() && fields.get("origin").is_none() && authorized(fields,config.limit_token)
 }
 
-priv fn notice_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+priv fn notice_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool, peer_loopback: bool = true) -> http.ExchangeHeadVerdict
     needs { std.sys.Fs, std.os.Libc } {
     if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
         return .Reply(problem(404,"Not found"))
@@ -26,7 +26,7 @@ priv fn notice_admit(req: http.Request, fields: http.ClientHeaders, config: Acce
     if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
         return .Reply(problem(400,"Ambiguous credentials"))
     }
-    if !valid && !(req.route_id == 1761 && notice_plugin(fields,config)) {
+    if !valid && !(req.route_id == 1761 && notice_plugin(fields, config, peer_loopback)) {
         return .Reply(problem(401,"Authentication required"))
     }
     // As on the control stream, only a password session may use a cookie here.

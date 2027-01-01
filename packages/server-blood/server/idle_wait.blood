@@ -61,6 +61,11 @@ priv fn bells_release(move bells: std.sync.Shared<Bells>) {
     }
 }
 
+/// Ends the server as SIGTERM does. Answers already being written still go out.
+priv fn bells_shutdown(bells: std.sync.Shared<Bells>) {
+    bells.with { b => if b.server is .Some(handle) { handle.shutdown() } }
+}
+
 // A ring that nobody has heard yet stays, so a full channel is enough.
 priv fn bells_ring(bells: std.sync.Shared<Bells>, at: Bell) {
     bells.with { b => let _ = b.rings[bell_index(at)].try_send(1) }

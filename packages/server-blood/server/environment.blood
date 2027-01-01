@@ -506,13 +506,27 @@ priv fn environment_reload(req: http.Request, meta: http.RequestMeta, config: Ac
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
     environment_forget(pages)
-    let .Some(file) = environment_load(config) else { return project_environment_view(req, config, pages) }
+    let .Some(file) = environment_load(config) else { return project_environment_view(req, meta, config, pages) }
     if file.project(key).command is .Some(command) {
         let spot = EnvironmentSpot { path: config.root.clone(), root: config.root.clone() }
         let _ = environment_run(config, pages, EnvironmentJob { spot, command: command.clone() }, true)
     }
     if !call_live(pages, meta) { return problem(401, "Authentication required") }
-    project_environment_view(req, config, pages)
+    project_environment_view(req, meta, config, pages)
+}
+
+priv fn environment_writes_secret(value: std.json.Value) -> bool {
+    let .Object { keys, values } = value else { return false }
+    for i in 0..keys.len() {
+        if keys.get(i) != "secrets" { continue }
+        let entry = values.get(i)
+        if entry is .Object { keys: inner, values: items } {
+            for j in 0..inner.len() { if items.get(j) != .Null { return true } }
+        } else if entry is .List { items } {
+            for i in 0..items.len() { if items[i] != .Null { return true } }
+        }
+    }
+    false
 }
 
 // The worker holds `writes`, the lock Account sync takes for its whole round.
@@ -521,6 +535,11 @@ priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Acce
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
     let body = if session_project_json(req) { std.text.from_utf8_slice(req.body_bytes()) ?? "" } else { "" }
+    // Web refuses a typed secret over a plain connection before judging the update.
+    if !environment_connection_secure(req, meta, config, pages) &&
+        environment_writes_secret(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null) {
+        return json(403, r#"{"error":"This window reaches OpenChamber over plain HTTP from another computer, so the secret was not saved. Open OpenChamber over HTTPS, through the relay, or on the computer it runs on.","code":"insecure_connection"}"#)
+    }
     // The update is judged first, as in web, even when the file is broken.
     let trial = occapabilities.environment_file("") catch { error => return json(500, error.json()) }
     let _ = trial.patch(key, body) catch { error => return json(error.status(), error.json()) }
@@ -537,7 +556,7 @@ priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Acce
         if !call_live(pages, meta) { return problem(401, "Authentication required") }
         if checkpoint(dir, config, ENVIRONMENT_FILE, raw, text) {
             if touches { environment_forget(pages) }
-            return project_environment_view(req, config, pages)
+            return project_environment_view(req, meta, config, pages)
         }
         // Another writer won. Anything else is a real failure.
         if result_raw(dir, ENVIRONMENT_FILE) == .Some(raw.clone()) { break }

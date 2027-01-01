@@ -1,49 +1,12 @@
 namespace server
 
-test "the packaged chat preflights through the common proxy without a list of Core reads" {
+test "the packaged chat reaches the common proxy without a list of Core reads" {
     let routes = http.RouterBuilder.new()
     routes.add(http.Method.Get, "/api/config/agents/{name}", 230, http.RoutePolicy { encoding: .Encoded })?
-    desktop_chat_routes(mut routes)?
     forward_routes(mut routes)?
     let router = routes.compile()?
     assert router.route_pattern(FORWARD_OPTIONS) == .Some("/api/*path")
-    assert desktop_chat_options(FORWARD_OPTIONS)
-    let fields = http.ClientHeaders.new()
-    fields.set("origin", "openchamber-ui://app")?
-    fields.set("access-control-request-headers", "authorization,x-opencode-directory")?
     for path in ["/api/config", "/api/location", "/api/plugin", "/api/config/private", "/api/session/ses_one"] {
         assert desktop_chat(FORWARD, path)
-        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
-            fields.set("access-control-request-method", method)?
-            let .Reply(answer) = desktop_chat_preflight(FORWARD_OPTIONS, fields, path) else { assert false; return }
-            let expected = method.clone()
-            assert answer.status == 200 && answer.header("access-control-allow-methods") == .Some(expected)
-            assert answer.header("access-control-allow-headers") == .Some("authorization,x-opencode-directory")
-        }
-    }
-    fields.set("origin", "https://example.invalid")?
-    fields.set("access-control-request-method", "GET")?
-    let .Reply(denied) = desktop_chat_preflight(FORWARD_OPTIONS, fields, "/api/config") else { assert false; return }
-    assert denied.status == 403
-}
-
-test "desktop auto-review preflights allow only the local renderer and each route's own method" {
-    let fields = http.ClientHeaders.new()
-    fields.set("access-control-request-headers", "authorization,x-opencode-directory")?
-    let cases: Vec<(u32, str, str)> = [
-        (2441, "/api/auto-review", "GET"),
-        (2442, "/api/auto-review/runs", "POST"),
-        (2443, "/api/auto-review/runs/ses_one", "DELETE"),
-    ]
-    for (id, path, method) in cases {
-        assert desktop_chat_options(id)
-        for origin in ["openchamber-ui://app", "https://example.invalid", "null"] {
-            fields.set("origin", origin)?
-            for verb in ["GET", "POST", "DELETE"] {
-                fields.set("access-control-request-method", verb)?
-                let .Reply(answer) = desktop_chat_preflight(id, fields, path) else { assert false; return }
-                assert answer.status == (if origin == "openchamber-ui://app" && verb == method { 200 } else { 403 })
-            }
-        }
     }
 }

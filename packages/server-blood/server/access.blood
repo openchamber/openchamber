@@ -74,6 +74,61 @@ priv fn git_opened(installed: bool) -> bool needs { std.sys.Env } {
         (std.sys.Env.var("OPENCHAMBER_LOCAL_OWNER_MOVE") ?? "").is_empty()
 }
 
+priv fn systemd_unit_env() -> str needs { std.sys.Env } {
+    if (std.sys.Env.var("INVOCATION_ID") ?? "").is_empty() || (std.sys.Env.var("SUPERVISOR_ENABLED") ?? "").trim() == "1" { return "" }
+    let configured = (std.sys.Env.var("OPENCHAMBER_SYSTEMD_UNIT") ?? "").trim()
+    let unit = if configured.is_empty() { "openchamber.service" } else { configured }
+    if !unit.ends_with(".service") || unit.len() <= 8 { return "" }
+    for c in unit.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == ':' || c == '_' || c == '.' || c == '@' || c == '-') { return "" }
+    }
+    unit
+}
+
+priv fn update_api_env() -> str needs { std.sys.Env } {
+    let value = (std.sys.Env.var("OPENCHAMBER_UPDATE_API_URL") ?? "").trim()
+    if value.is_empty() { "https://api.openchamber.dev/v1/update/check" } else { value }
+}
+
+priv fn unquote_npm(value: str) -> str {
+    let v = value.trim()
+    if v.len() >= 2 && (v.starts_with("\"") || v.starts_with("'")) && v[0..1] == v[v.len() - 1..v.len()] { return v[1..v.len() - 1].clone() }
+    v
+}
+
+priv fn npm_registry_env() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    for key in ["npm_config_@openchamber:registry", "NPM_CONFIG_@openchamber:REGISTRY", "npm_config_registry", "NPM_CONFIG_REGISTRY"] {
+        let value = (std.sys.Env.var(key) ?? "").trim()
+        if !value.is_empty() { return value }
+    }
+    let configured = (std.sys.Env.var("npm_config_userconfig") ?? "").trim()
+    if configured.is_empty() { configured = (std.sys.Env.var("NPM_CONFIG_USERCONFIG") ?? "").trim() }
+    if configured.is_empty() {
+        let home = (std.sys.Env.var("HOME") ?? "").trim()
+        if !home.is_empty() { configured = "$home/.npmrc" }
+    }
+    if configured.is_empty() { return "https://registry.npmjs.org" }
+    let text = std.sys.Fs.read_text(configured) ?? ""
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        let at = line.find("=") ?? continue
+        if at < 1 { continue }
+        if line[0..at].trim() == "registry" {
+            let value = unquote_npm(line[at + 1..line.len()].clone())
+            if !value.is_empty() { return value }
+        }
+    }
+    "https://registry.npmjs.org"
+}
+
+priv fn desktop_notify_enabled() -> bool needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true") { return true }
+    if std.sys.Env.var("OPENCHAMBER_RUNTIME") == .Some("desktop") { return true }
+    let exe = std.sys.Fs.resolve("/proc/self/exe") ?? ""
+    std.text.ascii_lower_str(exe).contains("openchamber-server")
+}
+
 priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idna, std.sys.Env, std.sys.Fs, std.os.Libc } {
     let token = std.sys.Env.var("OPENCHAMBER_LOCAL_TOKEN") ?? ""
     let raw = std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_PORT") ?? ""
@@ -102,6 +157,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         desktop_lan: desktop && kept && std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") == .Some("true"),
         desktop_lan_blocked: std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON") ?? "",
         overview: ocsettings.overview_enabled(std.sys.Env.var("OPENCHAMBER_OVERVIEW_ENABLED") ?? ""),
+        desktop_notify: desktop_notify_enabled(),
         desktop_voice: std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_VOICE") == .Some("embedded") &&
             std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty(),
         speech: speech_env(std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty()),
@@ -132,10 +188,19 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         vapid_subject: vapid_subject_env(),
         version: std.sys.Env.var("OPENCHAMBER_VERSION") ?? "0.0.0-dev",
         runtime: std.sys.Env.var("OPENCHAMBER_RUNTIME") ?? (if desktop { "desktop" } else { "web" }),
+        systemd_unit: systemd_unit_env(),
+        skip_opencode_start: (std.sys.Env.var("OPENCODE_SKIP_START") ?? "") == "true" ||
+            (std.sys.Env.var("OPENCHAMBER_SKIP_OPENCODE_START") ?? "") == "true",
+        update_api_url: update_api_env(),
+        npm_registry: npm_registry_env(),
         password_configured: !password.is_empty(),
         proxy_origin: if proxy_allowed { browser_proxy_env() } else { "" },
         proxy_allowed,
         proxy_env: outbound_proxy_env(),
+        lan_host: sc_lan_hostname(std.sys.Env.var("OPENCHAMBER_LAN_URL") ?? ""),
+        trusted_proxies: std.sys.Env.var("OPENCHAMBER_TRUSTED_PROXIES") ?? "",
+        rate_max: sc_env_number(std.sys.Env.var("OPENCHAMBER_RATE_LIMIT_MAX_ATTEMPTS") ?? "", 10),
+        rate_no_ip_max: sc_env_number(std.sys.Env.var("OPENCHAMBER_RATE_LIMIT_NO_IP_MAX_ATTEMPTS") ?? "", 3),
         cli_ui: direct,
         open_ui: direct && password.is_empty(),
         web_session: (direct || !password.is_empty()) && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() &&
@@ -219,19 +284,6 @@ priv fn desktop_request(route: u32) -> bool {
     route == 1 || route == 3 || route == 14 || (SETTINGS_SAVE && route == 851) || route == 48 || route == 149 || local_timer_route(route) || (route >= 441 && route <= 447) || voice_download_route(route)
 }
 
-priv fn desktop_method(route: u32) -> str {
-    if route == 1995 { return "POST" }
-    if route == 913 || route == 914 || route == 2603 { return "DELETE" }
-    if route == 2602 || route == 908 || (route >= 910 && route <= 912) { return "POST" }
-    "GET"
-}
-
-priv fn desktop_preflight(route: u32) -> bool {
-    if route == 1994 || route == 1995 { return true }
-    if route == 833 { return true }
-    route == 2602 || route == 2603 || route >= 901 && route <= 914
-}
-
 priv fn authorized(fields: http.ClientHeaders, token: str) -> bool {
     if token.is_empty() { return false }
     let header = fields.get("authorization") ?? ""
@@ -240,6 +292,10 @@ priv fn authorized(fields: http.ClientHeaders, token: str) -> bool {
 
 priv fn json(code: u16, move body: str) -> http.Response {
     http.Response { status: code, content_type: "application/json; charset=utf-8", headers: "Cache-Control: no-store\r\n", body: .Text(move body) }
+}
+
+priv fn json_plain(code: u16, move body: str) -> http.Response {
+    http.Response { status: code, content_type: "application/json; charset=utf-8", headers: "", body: .Text(move body) }
 }
 
 priv fn problem(code: u16, message: str) -> http.Response {

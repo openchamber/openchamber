@@ -46,12 +46,21 @@ test "health and desktop preflights are live before OpenCode is ready" {
             assert body.contains("\"isOpenCodeReady\":false")
             assert body.contains("\"openCodeWatchShortage\":null")
             assert body.contains("\"openchamberVersion\":\"1.2.3\"")
+            // Local details need a loopback peer, and a test server has no socket to read one from.
+            let remote = app.call(http.TestReq.get("/health").host("localhost:4321").header("x-forwarded-for", "203.0.113.1"))
+            assert remote.status == 200
+            let remote_body = std.text.from_utf8_slice(remote.body)?
+            assert remote_body.contains("\"isOpenCodeReady\":false") && remote_body.contains("\"openCodeWatchShortage\":null")
+            assert !remote_body.contains("openCodeApiPrefix") && !remote_body.contains("opencodeLaunchBinary")
             assert app.call(http.TestReq.get("/missing").host("localhost:4321")).status == 404
             assert app.call(http.TestReq.get("/api/github").host("localhost:4321")).status == 401
             for path in ["/api/git/status", "/api/terminal/ws", "/api/terminal/shells", "/api/fs/find-by-name", "/api/session", "/auth/session",
                 "/api/config/plugins", "/api/config/mcp-apps", "/api/behavior/agents-md", "/api/config/skills/catalog",
-                "/api/diagnostics/opencode-load", "/api/diagnostics/local-files"] {
+                ] {
                 assert app.call(http.TestReq.get(path).host("localhost:4321")).status == 401
+            }
+            for path in ["/api/diagnostics/opencode-load", "/api/diagnostics/local-files"] {
+                assert app.call(http.TestReq.get(path).host("localhost:4321")).status == 403
             }
             assert app.call(http.TestReq.get("/api/dictation/status").host("localhost:4321")).status == 404
             for path in ["/api/model", "/api/config/skills", "/api/source-control/binding?directory=/another", "/api/fs/git-dirs"] {

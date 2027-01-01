@@ -1,5 +1,10 @@
 namespace server
 
+priv fn system_header(res: http.TestRes, name: str) -> str {
+    for (key,value) in res.headers { if key.eq_ignore_ascii_case(name) { return value.clone() } }
+    ""
+}
+
 // The live admission and handlers. Only OpenCode and the dev server are stand-ins.
 priv layer SystemApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
     needs { AccountGate, PreviewIO, TunnelIO, http.Client, ocuisecret.Native, occapabilities.Idna, ocpairing.Native, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock } {
@@ -24,7 +29,7 @@ priv layer SystemApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         match meta.route_id {
-            2620 => sessions.with { mut current => http.Outcome.Reply(system_info(req, config, pages, mut current)) },
+            2620 => sessions.with { mut current => http.Outcome.Reply(system_info(req, meta, config, pages, mut current)) },
             2621 => .Reply(system_free_port()),
             2622 => .Reply(system_probe(req)),
             2624 => {
@@ -120,6 +125,24 @@ test "system routes refuse a guest and serve the owner, a paired device and a pa
             assert http.ClientStubCtrl.request_count() == 0
             assert store.revoke(store.authenticate(hub,false)?.client_id)?
             for path in paths { assert app.call(system_ask(path,hub)).status == 401 }
+            // Host guard and forwarded headers on a passwordless server.
+            let bad = app.call(http.TestReq.get("/api/system/info").host("evil.example:4321"))
+            assert bad.status == 403
+            assert std.text.from_utf8_slice(bad.body)? == "OpenChamber without a UI password answers only on localhost or an IP address. Open it that way, or set a UI password to use it at evil.example."
+            assert system_header(bad,"content-type") == "text/plain; charset=utf-8"
+            assert system_header(bad,"x-content-type-options") == "nosniff"
+            let bad_ws = app.call(http.TestReq.get("/api/system/info").host("evil.example:4321").header("upgrade","websocket"))
+            assert bad_ws.status == 403 && std.text.from_utf8_slice(bad_ws.body)?.contains("use it at evil.example.")
+            assert system_header(bad_ws,"content-type") == "text/plain; charset=utf-8"
+            assert system_header(bad_ws,"x-content-type-options").is_empty()
+            let forwarded = app.call(http.TestReq.get("/api/system/info").host("localhost:4321")
+                .header("x-forwarded-host","evil.example").header("x-forwarded-proto","https").header("x-forwarded-for","203.0.113.9")
+                .header("x-real-ip","203.0.113.9").header("forwarded","for=203.0.113.9;proto=https").header("x-openchamber-unknown","1"))
+            assert forwarded.status == 200
+            let forwarded_body = std.json.Value.parse_bytes(forwarded.body)?
+            assert forwarded_body.get_view("port").is_none() && forwarded_body.get_view("tunnelUrl").is_none()
+            let internal = app.call(http.TestReq.get("/api/system/info").host("localhost:4321").header("x-openchamber-embedded-file","x"))
+            assert internal.status == 403
         }
     }
 }

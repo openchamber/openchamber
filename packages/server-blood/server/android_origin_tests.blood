@@ -10,18 +10,19 @@ test "Android can reach pairing and device APIs without inheriting browser or ow
             fields.set("origin",origin)?
             assert local(fields,access,43,"/api/client-auth/pairing/redeem")
         }
-        // A WebSocket keeps the strict origin and credential rule.
+        // A WebSocket uses the old origin rule: packaged origins, the request host or none without a password.
         fields.set("upgrade","websocket")?
         for origin in ["https://localhost:4321","https://localhost.invalid","null","https://localhost"] {
             fields.set("origin",origin)?
-            assert local(fields,access,43,"/api/client-auth/pairing/redeem") == (origin == "https://localhost")
+            assert sc_origin_allowed(fields, false, "") == (origin == "https://localhost")
         }
+        fields.set("origin","https://localhost")?
         assert local(fields,access,41,"/api/global/event/ws")
         fields.set("authorization","Bearer owner")?
-        assert !local(fields,access,3,"/auth/session")
+        assert local(fields,access,3,"/auth/session")
         fields.set("authorization","Bearer oc_client_mobile_fixture")?
         assert local(fields,access,3,"/auth/session")
         fields.set("cookie","session=other")?
-        assert !local(fields,access,3,"/auth/session")
+        assert local(fields,access,3,"/auth/session")
     }
 }

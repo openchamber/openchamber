@@ -108,13 +108,8 @@ priv fn forward_admission(
         return .Reply(problem(403, "Exclusive move launcher"))
     }
     let path = forward_path(req)
-    if req.route_id == FORWARD_OPTIONS {
-        let origin = fields.get("origin") ?? ""
-        if origin == "openchamber-ui://app" {
-            return desktop_chat_preflight(FORWARD_OPTIONS, fields, path)
-        }
-        if origin != ANDROID_ORIGIN { return .Proceed }
-    }
+    // web_options answers known app origins; other OPTIONS /api requests go to OpenCode.
+    if req.route_id == FORWARD_OPTIONS { return .Proceed }
     if authorized(fields, config.token) || browser_authorized(fields, session, false) { return .Proceed }
     if fields.get("cookie").is_some() &&
         browser_authorized(forward_without_authorization(fields), session, false) { return .Proceed }

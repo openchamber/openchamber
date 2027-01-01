@@ -193,9 +193,214 @@ priv fn project_subfolders(config: Access, root: ocfiles.Root) -> Vec<ProjectSub
     folders
 }
 
+
+priv fn legacy_base64_text(value: str) -> bool {
+    let padding: u64 = 0
+    let closed = false
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == '=' {
+            if closed && padding == 0 { return false }
+            closed = true
+            padding += 1
+            if padding > 2 { return false }
+        } else {
+            if closed { return false }
+            if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/') { return false }
+        }
+    }
+    true
+}
+
+
+priv fn legacy_transit(directory: str) -> bool {
+    let at: u64 = 0
+    while at < directory.len() && (directory.byte(at) == '/' || directory.byte(at) == '\\') { at += 1 }
+    if at == 0 { return false }
+    let rest = std.text.ascii_lower_str(directory[at..directory.len()].clone())
+    for name in ["nodes", "spaces"] {
+        if rest == name || rest.starts_with("$name/") || rest.starts_with("$name\\") { return true }
+    }
+    false
+}
+
+priv fn legacy_clean_path(value: str) -> str {
+    if !value.starts_with("/") { return value.clone() }
+    let path = std.path.normalize(value)
+    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    path
+}
+
+priv fn legacy_project_files(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let invalid = json(400, r#"{"error":"Name the project folder and the files, each with a relative path and base64 content","code":"invalid_request"}"#)
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
+    if !body.is_object() { return invalid }
+    let directory_value = body.get("directory") ?? .Null
+    let directory_raw = directory_value.as_str() ?? return invalid
+    let directory = directory_raw.trim()
+    if directory.is_empty() || directory.len() > 4096 { return invalid }
+    let files_value = body.get("files") ?? .Null
+    if !files_value.is_array() || files_value.len() == 0 || files_value.len() > 100 { return invalid }
+    let prepared: Vec<str> = []
+    for i in 0..files_value.len() {
+        let .Some(file) = files_value.at_view(i) else { return invalid }
+        if !file.is_object() { return invalid }
+        let path_value = file.get("path") ?? .Null
+        let raw_path = path_value.as_str() ?? return invalid
+        if raw_path.is_empty() || raw_path.len() > 1000 { return invalid }
+        let content_value = file.get("content") ?? .Null
+        let content = content_value.as_str() ?? return invalid
+        if content.len() > 1398104 || !legacy_base64_text(content) { return invalid }
+        let raw_mode: u32 = 0o644
+        if file.get_view("mode") is .Some(mode_value) {
+            if !mode_value.is_number() { return invalid }
+            let number = mode_value.as_u64() ?? return invalid
+            if number > 4095 { return invalid }
+            raw_mode = number.to_u32()
+        }
+        let item = std.json.object()
+        item.push("path", .Str(raw_path))
+        item.push("content", .Str(content))
+        item.push("mode", std.json.Value.from_u64(raw_mode.to_u64()))
+        prepared.push(item.finish().encode())
+    }
+    if legacy_transit(directory) {
+        return json(400, r#"{"error":"A hub writes only into this machine's own projects","code":"no_transit"}"#)
+    }
+    let .Some(settings) = machine_settings(config, reader) else {
+        return problem(500, "The request could not be answered")
+    }
+    let projects = settings.get("projects") ?? .Null
+    let matched = false
+    if projects.is_array() {
+        for i in 0..projects.len() {
+            let row = projects.at(i) ?? .Null
+            if !row.is_object() { continue }
+            let path = field_text(row, "path")
+            if !path.is_empty() && legacy_clean_path(path) == legacy_clean_path(directory) { matched = true }
+        }
+    }
+    if !matched {
+        return json(404, r#"{"error":"That folder is not a project on this machine","code":"project_not_found"}"#)
+    }
+    let fields = std.json.object()
+    fields.push("files", std.json.Value.parse("[${std.text.join(prepared, ",")}]") ?? return invalid)
+    let lock = push_profile_lock(config)
+    if lock < 0 { return problem(503, "The request could not be answered") }
+    defer PushDisk.unlock(lock)
+    let root = ocfiles.Root { path: directory.clone(), dev: 0, inode: 0 }
+    let .Some(answer) = project_locked(lock, root, "project-write", config.server_id, fields.finish()) else {
+        return problem(500, "The request could not be answered")
+    }
+    let reply = std.json.Value.parse(answer) ?? return problem(500, "The request could not be answered")
+    if reply.get_view("status") is .Some(status_value) {
+        let status = (status_value.as_u64() ?? 500).to_u16()
+        let message = field_text(reply, "error")
+        let code = field_text(reply, "code")
+        if code.is_empty() { return json(status, "{\"error\":${std.json.encode(message)}}") }
+        return json(status, "{\"error\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}")
+    }
+    json(200, move answer)
+}
+
+priv fn node_projects_local(config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env, ocsatellite.Native } {
+    let .Some(settings) = machine_settings(config, reader) else { return problem(503, "Settings unavailable") }
+    let rows = settings.get("projects") ?? .Null
+    let projects: Vec<str> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let path = field_text(row, "path").replace("\\", "/")
+        if path.is_empty() { continue }
+        let name = field_text(row, "label").trim()
+        if name.is_empty() {
+            let trimmed_path = path.clone()
+            while trimmed_path.len() > 1 && trimmed_path.ends_with("/") {
+                trimmed_path = trimmed_path[0..trimmed_path.len() - 1].clone()
+            }
+            let parts = trimmed_path.split("/")
+            name = parts[parts.len() - 1].clone()
+            if name.is_empty() { name = path.clone() }
+        }
+        let id = field_text(row, "id")
+        let item = std.json.object()
+        item.push("directory", .Str(path.clone()))
+        if !id.is_empty() { item.push("projectId", .Str(id.clone())) }
+        item.push("name", .Str(name.clone()))
+        let icon = field_text(row, "icon")
+        if !icon.is_empty() { item.push("icon", .Str(icon.clone())) }
+        let color = field_text(row, "color")
+        if !color.is_empty() { item.push("color", .Str(color.clone())) }
+        let remote = ocworktrees.node_remote(path.clone())
+        let identity: Option<str> = if remote.unread || remote.url.is_empty() {
+            .None
+        } else {
+            ocsatellite.repository_identity(remote.url.clone())
+        }
+        item.push("identity", match identity {
+            .Some(value) => .Str(value.clone()),
+            .None => .Null,
+        })
+        item.push("identityUnread", .Bool(remote.unread))
+        if ocworktrees.prefix_of(path.clone()) is .Some(prefix) {
+            item.push("prefix", .Str(prefix.clone()))
+        }
+        let default_branch = ocworktrees.default_branch_of(path.clone())
+        item.push("defaultBranch", match default_branch {
+            .Some(branch) => .Str(branch.clone()),
+            .None => .Null,
+        })
+        let worktrees: Vec<ocworktrees.Worktree> = []
+        let worktrees_unread = false
+        match (try ocworktrees.list_containing(path.clone())) {
+            .Ok(listing) => worktrees = listing.rows,
+            .Err(_) => worktrees_unread = true,
+        }
+        if worktrees_unread { item.push("worktreesUnread", .Bool(true)) }
+        let listed: Vec<str> = []
+        for tree in worktrees {
+            if tree.path.is_empty() { continue }
+            let directory = tree.path.replace("\\", "/")
+            if directory == path { continue }
+            let entry = std.json.object()
+            entry.push("directory", .Str(directory))
+            entry.push("branch", if tree.branch.is_empty() { .Null } else { .Str(tree.branch.clone()) })
+            if !tree.title.is_empty() { entry.push("title", .Str(tree.title.clone())) }
+            if tree.pinned_at > 0 { entry.push("pinnedAt", std.json.Value.from_u64(tree.pinned_at)) }
+            if !tree.pin_list.is_empty() { entry.push("pinList", .Str(tree.pin_list.clone())) }
+            listed.push(entry.finish().encode())
+        }
+        item.push("worktrees", std.json.Value.parse("[${std.text.join(listed, ",")}]") ?? .Null)
+        projects.push(item.finish().encode())
+    }
+    let sections = settings.get("sidebarSections") ?? .Null
+    let hidden: Vec<str> = []
+    let hidden_rows = settings.get("sidebarHiddenSections") ?? .Null
+    if hidden_rows.is_array() {
+        for i in 0..hidden_rows.len() {
+            let value = (hidden_rows.at(i) ?? .Null).as_str() ?? continue
+            hidden.push(value.clone())
+        }
+    }
+    if (settings.get("sidebarShowPinnedSection") ?? .Bool(true)) == .Bool(false) && !hidden.contains("pinned") { hidden.push("pinned") }
+    if ((settings.get("sidebarShowWorkSection") ?? .Bool(true)) == .Bool(false) ||
+        (settings.get("sessionWorkEnabled") ?? .Bool(true)) == .Bool(false)) && !hidden.contains("work") { hidden.push("work") }
+    let sidebar = std.json.object()
+    sidebar.push("sections", if sections.is_array() { sections } else { std.json.Value.parse("[]") ?? .Null })
+    sidebar.push("hiddenSections", std.json.Value.parse(std.json.encode(hidden)) ?? .Null)
+    let out = std.json.object()
+    out.push("projects", std.json.Value.parse("[${std.text.join(projects, ",")}]") ?? .Null)
+    out.push("sidebar", sidebar.finish())
+    out.push("chatsRoots", std.json.Value.parse(chats_report(config)) ?? .Null)
+    json(200, out.finish().encode())
+}
+
+priv fn sealed_unreadable() -> http.Response { json(400, r#"{"error":"The sealed files could not be read","code":"invalid_sealed_files"}"#) }
+
 priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
-    needs { DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, http.Client } {
+    needs { DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
     let .Some(launch) = writes.with({ mut state => state.root.clone() }) else { return problem(403, "Project unavailable") }
     if !call_live(pages, meta) { return problem(401, "Unauthorized") }
     if machine_action_guard(req, access) is .Some(answer) { return answer }
@@ -229,6 +434,8 @@ priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
     }
     if source != launch.path && !project_source_current(config, root) { return problem(403, "Project not authorized") }
     if refusal(config, root.path, false) is .Some(answer) { return answer }
+    if req.route_id == 1923 { return node_projects_local(config, reader) }
+    if req.route_id == 2671 || req.route_id == 2672 { return legacy_project_files(req, config, reader) }
     if req.route_id == 1927 { return checkout_receive(req, meta, config, pages, reader) }
     let empty = std.json.object().finish()
     // The sender may have opened a folder inside its repository.
@@ -243,8 +450,8 @@ priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
         return json(200, move proof)
     }
     if req.route_id == 1922 {
-        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid envelope")
-        if !body.is_object() || body.len() != 1 || field_text(body, "sealed").is_empty() { return problem(400, "Invalid envelope") }
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return sealed_unreadable()
+        if !body.is_object() || body.len() != 1 || field_text(body, "sealed").is_empty() { return sealed_unreadable() }
         if satellite_receive(access, pages, field_text(body, "sealed")) is .Some(receipt) { return json(200, move receipt) }
         let raw = project_native(config, root, "project-origin", "", empty) ?? return problem(409, "Project origin unavailable")
         let url = field_text(std.json.Value.parse(raw) ?? .Null, "url")
