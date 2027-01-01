@@ -3,13 +3,14 @@
 // profile, so scenes do not see each other and can stop it in the middle.
 import { Database } from 'bun:sqlite';
 import { spawn, type Subprocess } from 'bun';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import type { Json } from '../model.ts';
 import { startOpenCode, type Control } from './opencode.ts';
+import { Timeline, clockLibrary } from './timeline.ts';
 import type { openWorld } from '../world.ts';
 
 // What the stand-in for public services answers: "GET https://host/path" to an answer, see world.mjs.
@@ -23,6 +24,8 @@ export type Ask = { method?: string; path: string; body?: Json; raw?: string; ty
   reads?: string[];
   // Do not wait for the answer. A later `{ answer: name }` step collects it.
   later?: string;
+  // Headers of a service that signs what it sends, made of the kept values, the body and the time of the server.
+  sign?: (given: { secret: (name: string) => string; body: string; now: number; hmac: (key: string | Buffer, text: string, as?: 'hex' | 'base64') => string }) => Record<string, string>;
   // How long to wait for the answer, in milliseconds.
   patience?: number;
   // Only prepares the scene. Another group compares this address.
@@ -39,8 +42,12 @@ export type Step = Ask
   // A socket of its own. Frames since the last look are compared.
   | { socket: string; path: string; as?: Role; say?: Json[]; close?: boolean }
   | { stream: string; path: string; as?: Role; close?: boolean }
-  | { restart: 'stop' | 'kill'; before?: { file: string; text: string | null }[] }
+  | { restart: 'stop' | 'kill'; before?: { file: string; text: string | null }[]; clock?: string }
   | { file: string; text?: string; json?: Json }
+  // The wall clock of the server is set, as after sleep. Timers notice it on their own.
+  | { clock: string }
+  // A file of the project or the home, `null` removes it.
+  | { put: string; text: string | null }
   | { look: string }
   | { world: World };
 export type Scene = { id: string; steps: Step[];
@@ -50,14 +57,20 @@ export type Scene = { id: string; steps: Step[];
   bundled?: boolean;
   // Requests sent together finish in either order, so only what is left at the end counts.
   racing?: boolean;
+  // What the event streams said is left out: a restarted server speaks before anybody listens again.
+  deaf?: boolean;
   // /p/project is a Git repository; these commands follow its first commit.
   repo?: string[][];
+  // The wall clock of the server when the scene begins. Whole minutes are then compared exactly, files of
+  // projects are compared too, and no name of the internet resolves. `true` keeps the clock of this
+  // computer until `pass` moves it.
+  clock?: string | true;
+  // Files of the profile this scene is not about.
+  skip?: string[];
   // Files another group writes and this one owns: patterns over names in the profile.
   watch?: string[];
   // Tables of openchamber.sqlite this scene is about: a pattern over their names.
   tables?: string;
-  // The scene moves the wall clock with `pass`.
-  clock?: true;
   // Folders beside the profile whose files count too, such as project/.openchamber.
   trees?: string[];
   // Public names lead to a stand-in with these answers, and what the server asks there is compared.
@@ -116,13 +129,19 @@ export class Names {
     this.seen.set(value, `<${kind} ${count}>`);
     return `<${kind} ${count}>`;
   }
-  constructor(private given: ReadonlyMap<string, string> = new Map(), private posted: ReadonlyMap<string, string> = new Map()) {}
+  constructor(private given: ReadonlyMap<string, string> = new Map(), private posted: ReadonlyMap<string, string> = new Map(), private timeline?: Timeline) {}
   // Events name a message as the stand-in counts it.
   event(value: string): string {
     for (const [id, name] of this.posted) value = value.replaceAll(`"inboxID":"${id}"`, `"inboxID":"${name}"`);
     return value;
   }
   text(value: string): string {
+    // Random names of worktrees and their branches, and which process ran a task.
+    if (this.timeline) value = value
+      .replace(/(?<=\/worktree\/[0-9a-f]{40}\/|\bopenchamber\/)[a-z]+-[a-z]+(-\d+)?\b/g, '<tree>')
+      .replace(/(?<=%2Fworktree%2F[0-9a-f]{40}%2F)[a-z]+-[a-z]+(-\d+)?\b/g, '<tree>')
+      .replace(/\bproject-[a-z]+-[a-z]+\b/g, 'project-<tree>')
+      .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>');
     for (const [id, name] of this.given) value = value.replaceAll(id, name);
     return value
       .replace(/\b(local|repository):[a-z0-9]{1,40}\.(\d+)\b/g, '$1:<run>.$2')
@@ -136,15 +155,22 @@ export class Names {
       // A start of a process, written down with the boot of this computer.
       .replace(/\blinux:[0-9a-f-]{36}:\d+/g, '<process>')
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (all) => this.name('uuid', all))
-      .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
-      .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
+      .replace(/(?<=\/api\/hooks\/)[\w-]{22}/g, (all) => this.name('hook', all))
+      .replace(/\b(wf)_[A-Za-z0-9]{16}\b/g, (all, kind: string) => this.name(kind, all))
+      .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, (all) => this.timeline ? this.timeline.iso(all) : (Math.abs(Date.parse(all) - Date.now()) < 86_400_000 ? '<now iso>' : all))
+      .replace(/(?<!\d)1[789]\d{11}(?!\d)/g, (all) => this.timeline ? this.timeline.number(Number(all)) : (Math.abs(Number(all) - Date.now()) < 86_400_000 ? '<now>' : all));
   }
   value(value: Json | undefined): Json {
     if (value === undefined) return null;
+    if (typeof value === 'number' && this.timeline) { const shown = this.timeline.number(value); return shown === String(value) ? value : shown; }
     if (typeof value === 'number') return Math.abs(value - Date.now()) < 86_400_000 ? '<now>' : value;
     if (typeof value === 'string') return this.text(value);
     if (Array.isArray(value)) return value.map((item) => this.value(item));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), key === 'durationMs' && typeof item === 'number' ? '<ms>'
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries('blockedStreak' in value ? { ...value, id: '<goal>' } : value).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, item]) => [this.text(key), (key === 'durationMs' || key === 'lastDurationMs') && typeof item === 'number' ? '<ms>'
+      // Random names a workflow webhook is known by.
+      : this.timeline && typeof item === 'string' && /^(secret|ref|deliveryKey|hookId)$/.test(key) && /^[\w-]{16,64}$/.test(item) ? this.name(key === 'hookId' ? 'hook' : key, item)
+      : this.timeline && key === 'id' && typeof item === 'string' && this.seen.has(item) ? this.name('id', item)
+      : this.timeline && (key === 'directoryIdentity' || ((key === 'pid' || key === 'ownerPID') && typeof item === 'number')) ? `<${key}>`
       // How much SQLite keeps in its log depends on when it last folded it in.
       : key === 'sizeBytes' && typeof item === 'number' && item > 0 ? '<size>'
       : spans.test(key) && typeof item === 'number' ? `<${Math.round(item / 60_000)} min>` : this.value(item)]));
@@ -173,7 +199,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   };
   for (const place of ['project', 'other']) put(`${place}/opencode.json`, '{}');
   put('data/settings.json', { projects: ['/p/project', '/p/other'].map((place) => ({ id: idOf(place), path: place, label: place.slice(3), addedAt: 1700000000000 })), activeProjectId: idOf('/p/project'), lastDirectory: '/p/project', ...scene.settings });
-  const stub = startOpenCode(['/p/project', '/p/other']);
+  const timeline = typeof scene.clock === 'string' ? new Timeline(scene.clock, path.join(root, 'clock')) : undefined;
+  const now = () => Date.now() + (timeline?.shift ?? 0);
+  const stub = startOpenCode(['/p/project', '/p/other'], now);
   for (const [name, content] of Object.entries(scene.files ?? {})) put(name, typeof content === 'string' ? content : JSON.stringify(content, null, 2).replace(':STUB/', `:${stub.port}/`));
   for (const act of scene.chats ?? []) stub.control(act);
   // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
@@ -182,7 +210,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   if (scene.repo) for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'First'], ...scene.repo])
     Bun.spawnSync(['/usr/bin/git', ...args], { cwd: path.join(root, 'project'), env: REPO_ENV });
   chmodSync(path.join(root, door), 0o700);
-  const names = new Names(stub.given, stub.posted);
+  const names = new Names(stub.given, stub.posted, timeline);
   const password = randomBytes(24).toString('hex');
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -192,13 +220,18 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_BINARY: `/p/${door}`,
     OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', ...scene.env,
   };
+  const offline: string[] = [];
+  if (timeline) {
+    cpSync(clockLibrary(), path.join(root, 'clock.so'));
+    Object.assign(env, { LD_PRELOAD: '/p/clock.so', PARITY_CLOCK: '/p/clock' });
+    for (const [name, text] of [['resolv.conf', ''], ['nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files\n']] as const) { writeFileSync(path.join(root, name), text, { mode: 0o644 }); offline.push('--ro-bind', path.join(root, name), `/etc/${name}`); }
   const clockFile = path.join(root, 'tmp/clock');
   let ahead = 0;
   const setClock = (minutes: number) => { ahead += minutes * 60_000; writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(ahead)]).buffer), { flag: 'r+' }); stub.ahead(ahead); };
-  if (scene.clock) {
+  if (scene.clock === true) {
     writeFileSync(clockFile, new Uint8Array(8));
     cpSync(clockLibrary(), path.join(root, 'tmp/clock.so'));
-    Object.assign(env, { LD_PRELOAD: '/p/tmp/clock.so', CLOCK_FILE: '/p/tmp/clock' });
+    Object.assign(env, { LD_PRELOAD: '/p/tmp/clock.so', PARITY_CLOCK: '/p/tmp/clock' });
   }
   let command: string[];
   const mounts: string[] = [];
@@ -254,7 +287,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     open.set(name, { close: () => { open.delete(name); ws.close(); } });
   };
   const start = async () => {
-    child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
+    child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...offline, ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
       '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });
     for (let i = 0; i < 400; i += 1) {
@@ -300,6 +333,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     // What proves a squad member, as OpenCode keeps it with the chat.
     : name.startsWith('fence_') ? String(fieldOf(stub.chats.get(fill(name.slice(6))) as Json | undefined, 'metadata.openchamber.poolFence') ?? 'missing') : kept.get(name) ?? `missing-${name}`).replace(/ses_stub\d{8}/g, (name) => [...stub.given].find(([, called]) => called === name)?.[0] ?? name);
   const marks = new Map<string, string>();
+  // A restarted server writes before and after this looks, so a deaf scene is judged by what the server answers and sends.
+  let hushed = false;
   const tablesNow = (): Record<string, Json> => {
     const file = path.join(root, 'data/openchamber.sqlite');
     if (!scene.tables || !existsSync(file)) return {};
@@ -318,6 +353,9 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     } catch { return {}; } finally { db?.close(); }
   };
   const filesNow = () => {
+    // A file that is being written has its lock beside it. Look when the writer is done.
+    const tasks = path.join(root, 'data/projects');
+    for (let i = 0; timeline && i < 50 && existsSync(tasks) && readdirSync(tasks).some((name) => name.endsWith('.lock')); i += 1) Bun.sleepSync(20);
     const out: Record<string, Json> = {};
     const now = new Set<string>();
     const watched = (scene.watch ?? []).map((item) => new RegExp(item));
@@ -326,7 +364,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       for (const entry of readdirSync(path.join(root, base, at), { withFileTypes: true })) {
         const name = at ? `${at}/${entry.name}` : entry.name;
         if (entry.isDirectory()) { if (!/^(logs|run|bin|plugins|opencode|managed-opencode)$/.test(name)) walk(name, base); continue; }
-        if (quietFiles.some((item) => item.test(name)) && !(watched.some((item) => item.test(name)) && !/\.lock(\.\d+)?$|\.last-good$|\.tmp/.test(name))) continue;
+        if ((scene.skip ?? []).some((item) => new RegExp(item).test(name))) continue;
+        if (!(timeline && name.startsWith('projects')) && quietFiles.some((item) => item.test(name)) && !(watched.some((item) => item.test(name)) && !/\.lock(\.\d+)?$|\.last-good$|\.tmp/.test(name))) continue;
         try {
           const text = readFileSync(path.join(root, base, name), 'utf8');
           const shown = base === 'data' ? name : `${base}/${name}`;
@@ -348,7 +387,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       out[name] = rows;
     }
     for (const name of [...marks.keys()]) if (!now.has(name)) { marks.delete(name); out[names.text(name)] = '<removed>'; }
-    return out;
+    return hushed ? {} : out;
   };
   // The proof of the plugin belongs to the start of OpenCode.
   const writes = () => stub.log.filter((item) => item.method !== 'GET' && !item.path.startsWith('/api/rpc/'));
@@ -369,6 +408,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     const body = step.raw !== undefined ? fill(step.raw) : step.body !== undefined ? fill(JSON.stringify(step.body)) : undefined;
     const headers: Record<string, string> = { ...head(role), ...(body === undefined && step.type === undefined ? {} : { 'content-type': step.type ?? 'application/json' }) };
     for (const [name, value] of Object.entries(step.headers ?? {})) headers[name] = fill(value);
+    if (step.sign) Object.assign(headers, step.sign({ secret: (name) => fill(`{{${name}}}`), body: body ?? '', now: now(), hmac: (key, text, as = 'hex') => createHmac('sha256', key).update(text).digest(as) }));
     const from = stub.log.length;
     try {
       const reply = await fetch(url + fill(step.path), { method, headers, ...(body === undefined ? {} : { body }), redirect: 'manual', signal: AbortSignal.timeout(step.patience ?? 20_000) });
@@ -385,7 +425,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const waiting = new Map<string, Promise<Took>>();
   // The new server names its prompts and the chats of squad workers itself, so that a repeated request cannot arrive twice.
   const plain = (item: { path: string; body?: unknown }) => { const { id: _id, ...rest } = item.body as Record<string, Json>; return rest; };
-  const sent = () => writes().map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)|^\/api\/session$/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
+  const sent = () => writes().filter((item) => !(timeline && /\/generate\/text$/.test(item.path))).map((item) => `${item.method} ${item.path} ${JSON.stringify(/\/prompt(\?|$)|^\/api\/session$/.test(item.path) && item.body && typeof item.body === 'object' && !Array.isArray(item.body) ? plain(item) : item.body)}`);
   try {
     await start();
     // Both servers rewrite the profile of a new start. Scenes begin after that.
@@ -419,7 +459,8 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         let missed = '';
         for (let n = 0; n < (until.times ?? 1); n += 1) for (const end = Date.now() + (step.within ?? 6000); !ready();) { if (Date.now() > end) { missed = `${until.sent ?? ''}${until.event ?? ''} never came`; break; } await Bun.sleep(10); }
         await settle();
-        took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: filesNow() });
+        // A run writes its file while the request goes out. The next step compares it.
+        took.push({ at: `wait for ${until.sent ?? until.event}`, ...(missed ? { missed } : {}), files: timeline && until.sent ? {} : filesNow() });
       } else if ('pass' in step) { setClock(step.pass); continue; }
       else if ('sleep' in step) { await Bun.sleep(step.sleep); took.push({ at: `${step.sleep} ms later`, files: filesNow() }); }
       else if ('answer' in step) { const one = await waiting.get(step.answer); if (one) { await settle(); took.push({ ...one, files: filesNow() }); } }
@@ -447,11 +488,14 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         await settle();
       } else if ('restart' in step) {
         await halt(step.restart === 'kill' ? 'SIGKILL' : 'SIGTERM');
+        if (step.clock) timeline?.set(step.clock);
         for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
         await start();
         await settle();
-        took.push({ at: `restart (${step.restart})`, files: filesNow() });
-      } else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
+        hushed ||= !!scene.deaf; took.push({ at: `restart (${step.restart})`, files: filesNow() });
+      } else if ('clock' in step && !('restart' in step)) { timeline?.set(step.clock); took.push({ at: `it is ${step.clock}` }); }
+      else if ('put' in step) { if (step.text === null) rmSync(path.join(root, step.put), { force: true }); else put(step.put, step.text); }
+      else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
       else if ('look' in step) { const file = path.join(root, step.look); took.push({ at: `file ${step.look}`, body: names.value(existsSync(file) ? parse(readFileSync(file, 'utf8')) : '<missing>') }); }
     }
     // Two seconds after a turn its chat is told to be idle.
@@ -463,11 +507,11 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     // Background writers announce themselves when they are done, so their order against the turn is chance.
     const aside = /"type":"(openchamber:session-metadata|openchamber:auto-review\.updated|openchamber:session-assist|session\.metadata\.updated|openchamber:session-todos|openchamber:session-folders-changed|openchamber:session-archived|session.archived|session.unarchived|openchamber:render-later\.updated)"|"phase":"idle"/;
     // So is the order of a queue against the events of OpenCode, but not the order of its own changes.
-    const queued = /"type":"openchamber:message-queue/;
+    const queued = /"type":"openchamber:(message-queue|extension-waits)/;
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });
     const note = /^PATCH \/api\/session\/[^/ ]+ \{"metadata"/;
-    return { scene: scene.id, took, events: gather.raw.filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: gather.raw.filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: gather.raw.filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
-      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort() } : {}) };
+    return { scene: scene.id, took, events: (scene.deaf ? [] : gather.raw).filter((line) => !aside.test(line) && !queued.test(line)).map(tidy), queue: (scene.deaf ? [] : gather.raw).filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: (scene.deaf ? [] : gather.raw).filter((line) => aside.test(line)).map(tidy).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
+      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:session-assist"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort() } : {}) };
   } finally {
     await halt('SIGKILL').catch(() => {});
     stub.stop();
@@ -491,13 +535,3 @@ function packageOf(binary: string) {
   return place;
 }
 
-let built = '';
-function clockLibrary() {
-  if (built) return built;
-  const made = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-chat-clock-'));
-  process.on('exit', () => { if (made.includes('/parity-chat-clock-')) rmSync(made, { recursive: true, force: true }); });
-  const file = path.join(made, 'clock.so');
-  const run = Bun.spawnSync(['cc', '-shared', '-fPIC', '-O1', '-o', file, path.join(import.meta.dir, 'clock.c'), '-ldl']);
-  if (run.exitCode !== 0) throw new Error(`clock.c: ${run.stderr.toString()}`);
-  return built = file;
-}

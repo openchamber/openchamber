@@ -564,6 +564,7 @@ priv layer ManagedClockLease(config: Access, gate: std.sync.Shared<std.sync.Mute
 priv fn managed_clock_zone() -> str needs { std.sys.Fs } {
     let path = std.sys.Fs.resolve("/etc/localtime") ?? ""
     let prefix = "/usr/share/zoneinfo/"
-    if path.starts_with(prefix) { path[prefix.len()..path.len()].clone() } else { "UTC" }
+    let zone = if path.starts_with(prefix) { path[prefix.len()..path.len()].clone() } else { "UTC" }
+    ocschedule.zone_name(zone)
 }
 

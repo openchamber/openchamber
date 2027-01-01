@@ -108,7 +108,7 @@ priv fn alarm_conditions(raw:std.json.Value) -> Option<Vec<std.json.Value>> {
     if list.is_empty() || list.len() > 32 { return .None }
     for c in mut list {
         if shape(c,["at"],[]) { let _ = alarm_time(c)?; continue }
-        if shape(c,["session"],[]) && valid_id(text(c,"session")) { continue }
+        if shape(c,["session"],[]) && named(field(c,"session").as_str() ?? "") { continue }
         if shape(c,["task"],[]) {
             if !alarm_task(field(c,"task").as_str()?) { return .None }
             continue
@@ -119,6 +119,7 @@ priv fn alarm_conditions(raw:std.json.Value) -> Option<Vec<std.json.Value>> {
             let target = num(c,"endedBelow")?
             if !id.starts_with("squad_") || id.len() <= 6 || !valid_id(id) ||
                 minutes == 0 || minutes > 10080 || target == 0 || target > 200 { return .None }
+            c = octasks.fields([("squad",.Str(id.clone())),("afterMinutes",.from_u64(minutes)),("endedBelow",.from_u64(target))])
             continue
         }
         if shape(c,["all"],[]) || shape(c,["any"],[]) {
@@ -136,9 +137,12 @@ priv fn alarm_conditions(raw:std.json.Value) -> Option<Vec<std.json.Value>> {
             continue
         }
         let duration = if c.get_view("silentMinutes").is_some() { "silentMinutes" } else { "waitingMinutes" }
-        if !shape(c,[duration.clone()],["sessionId"]) || (c.get_view("sessionId").is_some() && !valid_id(text(c,"sessionId"))) { return .None }
+        if !shape(c,[duration.clone()],["sessionId"]) || (c.get_view("sessionId").is_some() && !named(field(c,"sessionId").as_str() ?? "")) { return .None }
         let n = num(c,duration)?
         if n == 0 || n > 10080 { return .None }
+        let out: Vec<(str,std.json.Value)> = [(duration.clone(),std.json.Value.from_u64(n))]
+        if c.get_view("sessionId").is_some() { out.push(("sessionId",field(c,"sessionId"))) }
+        c = octasks.fields(out)
     }
     .Some(move list)
 }
