@@ -1,11 +1,12 @@
 // Plays scenes to every server of a stand and names what Blood does differently.
 //   bun scenes.ts <scenes file> <old|blood> <out.json> <state.json ...>
+//   bun scenes.ts <scenes file,...> <record|replay> <cases.jsonl> <state.json ...>   the daily check
 // A scene is a small world: what OpenCode and the providers answer, which files the profile and the
 // home hold, and the requests. Random requests hardly ever meet a login, a provider and its answer at
 // once, so these groups list them. The requests go to the two old servers too: what they disagree
 // about is noise. Needs a stand started with --world.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { calm, parse, quietFiles, quietHeaders } from './compare.ts';
 import type { Json } from './model.ts';
@@ -34,10 +35,35 @@ export type Difference = { scene: string; place: string; old: string; now: strin
 const wide = Number(process.env.WIDE ?? 220);
 const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : JSON.stringify(value); return text.length > wide ? `${text.slice(0, wide)}…` : text; };
 // Seconds left move between two requests. Everything else has to match.
+// Times of a recording move with the clock. Both sides name them by what may stay the same:
+// seconds from now, the moment itself, and days and seconds from this midnight.
+const timed = /<t (-?\d+) (\d+) (-?\d+)>/g;
+function sameTimes(old: string, now: string) {
+  if (old.replace(timed, '<t>') !== now.replace(timed, '<t>')) return false;
+  const [x, y] = [old, now].map((text) => [...text.matchAll(timed)].map((item) => item.slice(1).map(Number)));
+  return (x ?? []).every((left, i) => left.some((value, k) => Math.abs(value - (y?.[i]?.[k] ?? Infinity)) <= (k === 0 ? 8 : 0)));
+}
+export function moving(value: Json, began: number): Json {
+  const day = 86_400_000, midnight = Math.floor(began / day) * day;
+  const mark = (at: number, text: string) => (Math.abs(at - began) < 400 * day ? `<t ${Math.round((at - began) / 1000)} ${Math.round(at)} ${Math.round((at - midnight) / 1000)}>` : text);
+  const text = (item: string) => item.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)/g, (found) => mark(Date.parse(found), found)).replace(/\b1[78]\d{8}(\d{3})?\b/g, (found) => mark(Number(found) * (found.length === 10 ? 1000 : 1), found))
+    .replace(/\b\d{4}-\d\d-\d\d\b/g, (found) => { const days = (Date.parse(found) - midnight) / day; return Math.abs(days) <= 12 ? `<day ${days}>` : found; });
+  const walk = (item: Json): Json => {
+    if (typeof item === 'string') return text(item);
+    if (typeof item === 'number') { const at = item > 1e12 ? item : item * 1000; return at > 1.6e12 && at < 2e12 ? mark(at, String(item)) === String(item) ? item : mark(at, '') : item; }
+    if (Array.isArray(item)) return item.map(walk);
+    return item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).map(([key, inner]) => [text(key), walk(inner)])) : item;
+  };
+  const out = walk(value) as { [key: string]: Json };
+  // The player sorted these by text, and the times were part of it.
+  for (const key of ['asked', 'core']) if (Array.isArray(out[key])) out[key] = [...out[key]].sort((x, y) => { const [a, b] = [x, y].map((item) => ordered(item).replace(timed, '<t>')); return (a ?? '') < (b ?? '') ? -1 : 1; });
+  return out;
+}
 const loose = /\.(resetAfterSeconds|retryAfter|windowSeconds)$/;
 export function compare(at: string, old: Json | undefined, now: Json | undefined, out: [string, string, string][] = []) {
   if (old === now) return out;
   if (typeof old === 'number' && typeof now === 'number' && (loose.test(at) ? Math.abs(old - now) <= 3 : Math.abs(old - now) <= Math.abs(old) * 1e-12)) return out;
+  if (typeof old === 'string' && typeof now === 'string' && old.includes('<t ') && sameTimes(old, now)) return out;
   if (Array.isArray(old) && Array.isArray(now) && old.length === now.length) { old.forEach((item, i) => compare(`${at}[${i}]`, item, now[i], out)); return out; }
   if (old && now && typeof old === 'object' && typeof now === 'object' && !Array.isArray(old) && !Array.isArray(now)) {
     const [a, b] = [Object.keys(old), Object.keys(now)];
@@ -175,7 +201,56 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
 // Several differences of a scene with one shape are one place: indexes say nothing.
 const place = (at: string) => at.replaceAll(/\[\d+\]/g, '[]').replace(/\.(windows|models)\.[^.]+/g, '.$1.*');
 
+// The daily check keeps what the old server did and plays only Blood.
+async function daily(files: string[], mode: string, cases: string, state: string) {
+  const { servers } = await Bun.file(state).json() as { servers: Server[] };
+  const list: { key: string; scene: Scene }[] = [];
+  for (const file of files) for (const [i, scene] of ((await import(path.resolve(`scenes/${file}.ts`))).default as Scene[]).entries()) list.push({ key: `${file}/${i} ${scene.name}`, scene });
+  const only = process.env.SCENE ? new RegExp(process.env.SCENE) : null;
+  const took = Date.now();
+  let requests = 0;
+  if (mode === 'record') {
+    const lines: string[] = [];
+    for (const { key, scene } of list) {
+      const began = Date.now();
+      const [a, b] = await Promise.all(servers.slice(0, 2).map(async (server) => moving(await play(server, scene) as unknown as Json, began)));
+      const shaky = compare('', a, b).map(([at]) => at);
+      lines.push(JSON.stringify({ key, old: a, ...(shaky.length > 0 ? { shaky } : {}) }));
+      requests += scene.steps.length;
+    }
+    writeFileSync(cases, `${lines.join('\n')}\n`);
+    console.log(`${lines.length} scenes, ${requests} requests, ${Math.round(readFileSync(cases).length / 1024)} KiB, ${Math.round((Date.now() - took) / 1000)} s`);
+    return 0;
+  }
+  const kept = new Map(readFileSync(cases, 'utf8').split('\n').filter(Boolean).map((line) => { const item = JSON.parse(line) as { key: string; old: Json; shaky?: string[] }; return [item.key, item]; }));
+  const accepted = new Set((existsSync(cases.replace('.jsonl', '.accepted.tsv')) ? readFileSync(cases.replace('.jsonl', '.accepted.tsv'), 'utf8') : '').split('\n').filter((line) => line && !line.startsWith('#')));
+  const blood = servers.at(-1) as Server;
+  let known = 0, wrong = 0, played = 0;
+  for (const { key, scene } of list) {
+    if (only && !only.test(key)) continue;
+    const want = kept.get(key);
+    if (!want) { wrong += 1; console.log(`DIFFERENT\t${key}\tnot recorded, record again`); continue; }
+    const began = Date.now();
+    const now = moving(await play(blood, scene) as unknown as Json, began);
+    played += 1;
+    requests += scene.steps.length;
+    for (const [at, x, y] of compare('', want.old, now)) {
+      if (want.shaky?.includes(at)) continue;
+      const line = `${key}\t${at}: ${x} -> ${y}`;
+      if (accepted.has(line)) { known += 1; continue; }
+      wrong += 1;
+      console.log(`DIFFERENT\t${line}`);
+    }
+  }
+  console.log(`parity quota: ${requests} requests in ${played} scenes, ${known} accepted, ${wrong} different, ${Math.round((Date.now() - took) / 1000)} s`);
+  return played === 0 ? 2 : wrong > 0 ? 1 : 0;
+}
+
 if (import.meta.main) {
+  if (process.argv[3] === 'record' || process.argv[3] === 'replay') {
+    const [files = '', mode = '', cases = '', state = ''] = process.argv.slice(2);
+    process.exit(await daily(files.split(','), mode, cases, state));
+  }
   const [file = '', target = '', out = '', ...states] = process.argv.slice(2);
   if (states.length === 0) throw new Error('Usage: scenes.ts <scenes file> <old|blood> <out.json> <state.json ...>');
   const only = process.env.SCENE ? new RegExp(process.env.SCENE) : null;

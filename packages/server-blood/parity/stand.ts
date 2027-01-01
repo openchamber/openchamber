@@ -15,17 +15,19 @@ import { PASSWORD, seedFiles, SERVER_ID, TUNNEL_HOST } from './fixtures.ts';
 
 process.umask(0o077);
 const [statePath, checkout, ...rest] = process.argv.slice(2);
-if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [--open] [--tunnel] [--world] [--env=NAME=value] [name=server ...]');
+if (!statePath || !checkout) throw new Error('Usage: stand.ts <state.json> <old checkout> [--open] [--tunnel] [--world] [--alone] [--env=NAME=value] [name=server ...]');
 // Without a password the server uses its host guard; signin-open compares that frame.
 const open = rest.includes('--open');
 // A stand-in for cloudflared, so a public tunnel can be open without leaving this machine.
 const tunnel = rest.includes('--tunnel');
 const binaries = rest.filter((item) => !item.startsWith('--'));
+// The daily check compares with a recording and needs no old server.
+const alone = rest.includes('--alone');
 // With --world every public host leads to world.mjs on this machine.
 const outside = rest.includes('--world') ? await openWorld(2 + binaries.length) : null;
 const here = import.meta.dir;
 const old = realpathSync(checkout);
-const version = (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
+const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join(old, 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
 const fixedGit = process.env.PARITY_FIXED_GIT === '1';
 // Memory, not disk: both servers sync every settings write.
 const root = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-'));
@@ -155,7 +157,7 @@ setInterval(() => { if (Date.now() - used > 15 * 60_000) { console.log('nobody u
 try {
   const began = performance.now();
   const servers: Server[] = [];
-  for (const [name, binary] of [['a', ''], ['b', ''], ...binaries.map((item) => item.split('=', 2))] as [string, string][]) {
+  for (const [name, binary] of [...(alone ? [] : [['a', ''], ['b', '']]), ...binaries.map((item) => item.split('=', 2))] as [string, string][]) {
     names.push(name);
     servers.push(await start(name, binary));
   }

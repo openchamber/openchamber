@@ -41,4 +41,5 @@ const queries = ['', '?providers=', '?providers=claude&refresh=0', '?providers=c
 add('ways to ask for accounts', credentials([entry('openai', oauth({ methodID: 'chatgpt-browser' }))]), { steps: queries.flatMap((query) => [{ target: `/api/quota/accounts/readable${query}` }, { target: `/api/quota/accounts/usage${query}` }]) });
 add('ways to name a provider', credentials([]), { steps: ['nobody', 'constructor', '__proto__', 'ext-thing', 'CLAUDE', 'x'.repeat(200), 'ключ', 'extensions', 'github-copilot-addon'].flatMap((id) => [
   { target: `/api/quota/${id}` }, { target: `/api/quota/${id}/limit-resets` }, { target: `/api/quota/credentials/${id}` }]) });
-export default out;
+// The daily check takes every 11th.
+export default process.env.RUN ? out.filter((_, i) => i % 11 === 0) : out;

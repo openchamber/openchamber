@@ -271,11 +271,17 @@ func relayURL(path string) string {
 	return base
 }
 
-func relayPost(path string, body []byte) ([]byte, error) {
+func relayPost(path, proxy string, body []byte) ([]byte, error) {
 	client := pushClient(false, true)
 	if os.Getenv("OPENCHAMBER_PUSH_RELAY_URL") != "" {
 		// The operator named this relay. It may well stand in the same network.
 		client = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	}
+	// The proxy the owner saved resolves and reaches the relay itself.
+	if via, ok := outboundProxyURL(proxy); !ok {
+		return nil, badPush
+	} else if via != nil {
+		client = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, Proxy: http.ProxyURL(via)}}
 	}
 	post := func() (*http.Response, error) {
 		req, err := http.NewRequest(http.MethodPost, relayURL(path), bytes.NewReader(body))

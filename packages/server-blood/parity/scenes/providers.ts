@@ -11,7 +11,8 @@ export const book = JSON.parse(readFileSync(path.join(import.meta.dir, 'provider
 
 // Cooldowns and kept readings belong to one login, so every scene signs in with its own.
 // Another run must not meet the readings of the last one.
-let number = Math.floor(Date.now() / 1000) % 1e7 * 100;
+// The daily check repeats its requests to a new server.
+let number = process.env.RUN ? 0 : Math.floor(Date.now() / 1000) % 1e7 * 100;
 export const own = (scene: Scene): Scene => JSON.parse(JSON.stringify(scene).replaceAll('invented', `invented${number += 1}`)) as Scene;
 export const credentials = (entries: Entry[]) => ({ 'GET /api/credential': { json: { data: entries } } });
 export const noFiles = { 'home/.claude/.credentials.json': null, 'home/.codex/auth.json': null, 'data/quota/cursor.json': null, 'data/quota/exe-dev.json': null, 'data/quota/zenmux.json': null };
@@ -64,4 +65,6 @@ export const scenesOf = (id: string): Scene[] => {
   return out;
 };
 const chosen = process.env.PROVIDER?.split(',') ?? Object.keys(book).filter((id) => Array.isArray(book[id]?.variants) && !['resets', 'gift', 'consoleBudgets'].includes(id));
-export default chosen.flatMap(scenesOf);
+const all = chosen.flatMap(scenesOf);
+// The daily check takes the good answer of every provider, each kind of refusal somewhere, and a broken field here and there.
+export default process.env.RUN ? all.filter((scene, i) => / good$/.test(scene.name) || i % 37 === 0) : all;

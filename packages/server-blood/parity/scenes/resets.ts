@@ -61,4 +61,5 @@ gifted('no list of logins', [gift()], good, { 'GET /api/credential': { status: 5
 gifted('a sign-in instead of a key', [gift()], good, login('zai', oauth()));
 for (const [name, answer] of refusals) gifted(name, [gift()], { [url]: answer });
 for (const json of [{ success: false, msg: 'Used already' }, { success: 'true' }, { success: false }, { success: false, msg: 7 }, { success: true }, { success: false, msg: '' }] as Json[]) gifted(JSON.stringify(json), [gift()], { [url]: { json } });
-export default out;
+// The daily check takes every 23th.
+export default process.env.RUN ? out.filter((scene, i) => i % 23 === 0 || / good$/.test(scene.name)) : out;

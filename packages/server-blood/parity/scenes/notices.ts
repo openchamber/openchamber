@@ -5,7 +5,7 @@ import type { Answer, Scene, Step } from '../scenes.ts';
 import { accountPhone, appleKey, identity, pushKey, subscriber, vapidKeys } from '../unseal.ts';
 
 const out: Scene[] = [];
-const run = (Math.floor(Date.now() / 1000) % 1e7).toString(36);
+const run = process.env.RUN ?? (Math.floor(Date.now() / 1000) % 1e7).toString(36);
 const location = { directory: '/p/project' };
 let number = 0;
 let event = 0;
@@ -194,4 +194,6 @@ if (process.env.DIRECT) {
 // The address of the first browser stays in memory, so these come last.
 scene('the first browser names the public address', {}, () => [{ method: 'POST', target: '/api/push/subscribe', body: { endpoint: 'https://push.example.com/one', keys: subscriber, platform: 'ios', origin: 'https://my.example.com' } }], { listen: false });
 scene('a device loses its access', {}, (kit) => [{ ...browser(), auth: 'device' }, { ...phone(), auth: 'device' }, browser('https://push2.example.com/two'), wait(kit.turn()), { method: 'DELETE', target: '/api/client-auth/clients/<device>', blind: true, settle: 1500 }, wait(kit.turn()), { ...phone(), auth: 'device' }]);
-export default out;
+// The daily check takes what people meet most. Each scene waits for the server about a second.
+const often = /^(ready, (as it comes|own words|in Ukrainian)|ready of a subagent, as it|error, as it|question, as it|permission, as it|question with plan mode|a question answered|a permission given|seen before|a message sent after|the next turn|seeing the chat|waiting for a subagent$|a phone is open, hidden|work at the computer|the browser service says 410|the relay answers about a dead|several phones|the answer: (waits|done), told both|a plugin notice$|odd plugin|a device loses)/;
+export default process.env.RUN ? out.filter((scene) => often.test(scene.name)) : out;

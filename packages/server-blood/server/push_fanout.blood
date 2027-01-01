@@ -262,9 +262,9 @@ priv fn push_devices(records: std.json.Value) -> Vec<std.json.Value> {
 }
 
 // Sends at once and forgets the addresses that no longer exist.
-priv fn push_send(config: Access, messages: Vec<PushMessage>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { PushDisk, PushWire } {
+priv fn push_send(config: Access, messages: Vec<PushMessage>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { PushDisk, PushWire, std.sys.Fs, occapabilities.Idna } {
     if messages.is_empty() { return }
-    let results = push_wire(messages)
+    let results = push_wire(config,messages)
     let browsers = Set.new<str>()
     let phones = Set.new<str>()
     for i in 0..messages.len() {
@@ -284,9 +284,14 @@ priv fn push_send(config: Access, messages: Vec<PushMessage>, queue: std.sync.Sh
     let _ = push_put(dir,doc,left)
 }
 
-priv fn push_wire(messages: Vec<PushMessage>) -> std.json.Value needs { PushWire } {
+priv fn push_wire(config: Access, messages: Vec<PushMessage>) -> std.json.Value needs { PushWire, std.sys.Fs, occapabilities.Idna } {
     let frames: Vec<std.json.Value> = []
-    for message in messages { frames.push(message.frame.clone()) }
+    let proxy = ""
+    // Browsers and Apple are always reached directly, as in the old server.
+    if messages.iter().any { message => message.relay.is_some() } { proxy = outbound_proxy_raw(config,config.push_relay) }
+    for message in messages {
+        frames.push(if message.relay.is_some() && !proxy.is_empty() { push_change(message.frame,"proxy",.Str(proxy.clone())) } else { message.frame.clone() })
+    }
     let size = 65600 * (messages.len() + 1)
     let bytes = std.bytes.Bytes.zeroed(size)
     let count = provide { std.mem.Arena } {

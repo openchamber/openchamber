@@ -33,6 +33,7 @@ import (
 // address. A relay message has its signature in the body already.
 type pushRequest struct {
 	Path       string
+	Proxy      string
 	Background bool
 	Phone      bool
 	Target     struct {
@@ -271,7 +272,7 @@ type pushResult struct {
 
 func pushOne(p pushRequest) (out pushResult) {
 	if p.Path != "" {
-		out.Reply, _ = relayPost(p.Path, p.Body)
+		out.Reply, _ = relayPost(p.Path, p.Proxy, p.Body)
 		return
 	}
 	build := webRequest
