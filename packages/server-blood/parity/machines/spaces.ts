@@ -27,7 +27,7 @@ const told = (play: Play, docker: Docker, step: string, settled = false) => {
   const history = (line: string) => /openchamber-history|is-shallow-repository|\/bin\/cat \S+\/token$/.test(line);
   play.note(`${step}: docker`, lines.filter((line) => !history(line)));
   late.set(docker, [...(late.get(docker) ?? []), ...lines.filter(history)]);
-  if (settled) play.note(`${step}: history`, [...new Set(late.get(docker))]);
+  if (settled) play.note(`${step}: history`, [...new Set(late.get(docker))].sort());
   const asked = docker.inside.splice(0).filter((item) => !timed.has(item.path) && !(item.method === 'GET' && /^\/api\/session(\?|$)/.test(item.path)));
   play.note(`${step}: inside`, asked.map(({ headers, ...item }) => ({ ...item, headers: Object.fromEntries(Object.entries(headers).filter(([name]) => !(['accept-encoding', 'connection'].includes(name) || (name === 'content-length' && !item.body)))) })) as Json);
 };
@@ -143,7 +143,7 @@ export const spaceScenes = (toolsOf: (play: Play) => Tools): { [name: string]: S
       const { docker, id } = made;
       const at = `${SPACES}/${id}`;
       told(play, docker, `${as}: create`);
-      const edit = await play.ask(`${as}: edit inside`, play.hub, 'POST', `${at}/setup`, { body: { commands: ['echo two > src/a.txt', 'echo made > made.txt', 'rm src/b.txt'] } });
+      const edit = await play.ask(`${as}: edit inside`, play.hub, 'POST', `${at}/setup`, { body: { commands: ['sleep 2; echo two > src/a.txt', 'echo made > made.txt', 'rm src/b.txt'] } });
       void edit;
       await play.until(`${as}: edited`, play.hub, `${at}/setup`, (body) => !JSON.stringify(body).includes('running'), 30);
       await play.ask(`${as}: preview`, play.hub, 'GET', `${at}/apply`);
