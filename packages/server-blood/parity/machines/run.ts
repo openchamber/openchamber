@@ -6,7 +6,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { brief, differences, type Diff } from '../compare.ts';
 import type { Json } from '../model.ts';
 import { hubIdentity, peerIdentity, startDoor, startRelay, startServer, stopAll } from './world.ts';
-import { scenes } from './scenes.ts';
+import { moveScenes } from './moves.ts';
+import { scenes as allScenes } from './scenes.ts';
 import { Play, type Record } from './play.ts';
 
 const args = process.argv.slice(2);
@@ -16,6 +17,10 @@ const out = take('--out');
 const record = take('--record');
 const replay = take('--replay');
 const accepted = take('--accepted');
+// Moves need a real OpenCode on both computers, so they are played apart.
+const moves = args.includes('--moves');
+if (moves) args.splice(args.indexOf('--moves'), 1);
+const scenes = moves ? moveScenes : allScenes;
 const [old = '', blood = '', wanted = 'old-old,blood-old,old-blood,blood-blood'] = args;
 if (!old || !blood) throw new Error('Usage: run.ts <old checkout> <blood binary> [pairs] [--only regexp] [--out file]');
 const pairs = replay ? ['blood-blood'] : ['old-old', ...wanted.split(',')];
@@ -31,7 +36,7 @@ try {
     const found = new Map<string, Record[]>();
     results.set(`${i}:${pair}`, found);
     const relay = await startRelay();
-    const options = { old, blood, extra: { OPENCHAMBER_RELAY_URL: relay.url } };
+    const options = { old, blood, real: moves, extra: { OPENCHAMBER_RELAY_URL: relay.url } };
     const hub = await startServer(`${i}-hub`, hubKind, { ...options, identity: hubIdentity });
     const peer = await startServer(`${i}-peer`, peerKind, { ...options, identity: peerIdentity });
     const door = await startDoor(() => peer.port);

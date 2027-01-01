@@ -40,6 +40,8 @@ export async function startDoor(target: () => number) {
   const log: Passed[] = [];
   const sockets = new Set<net.Socket>();
   let mode: DoorMode = 'open';
+  // From the n-th request with this path on, the line is dead.
+  let broken = { part: '', left: 0 };
   // One request per connection and bytes as they come, so nothing here can hold an answer back.
   const server = net.createServer((socket) => {
     if (mode === 'closed') { socket.destroy(); return; }
@@ -68,6 +70,8 @@ export async function startDoor(target: () => number) {
         socket.end(`HTTP/1.1 ${status} Answer\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(text)}\r\nconnection: close\r\n\r\n${text}`);
       };
       const at = path.split('?')[0];
+      if (broken.part && path.includes(broken.part) && broken.left > 0) broken.left -= 1;
+      if (broken.part && broken.left === 0) { socket.destroy(); return; }
       if (mode === 'silent') return;
       if (mode === 'not openchamber') { answer(200, { hello: 'world' }); return; }
       if (mode === 'other server' && at === '/health') { answer(200, { serverId: 'x'.repeat(43), openchamberVersion: '9.9.9' }); return; }
@@ -92,6 +96,7 @@ export async function startDoor(target: () => number) {
   return {
     port, url: `http://127.0.0.1:${port}`, log,
     // A change of mode also cuts what is open, as a lost connection does.
+    cut(part: string, left: number) { broken = { part, left }; },
     set(next: DoorMode) { mode = next; for (const socket of sockets) socket.destroy(); },
     stop() { for (const socket of sockets) socket.destroy(); server.close(); },
   };
@@ -204,8 +209,8 @@ echo "${name}: not available in this stand" >&2
 exit 1
 `;
 
-export async function startServer(name: string, kind: 'old' | 'blood', { old, blood, identity, extra = {}, seed, password = PASSWORD, tools = {}, answers = {}, keep = false, binds = [] }:
-  { old: string; blood: string; identity: Identity; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string>; answers?: Record<string, unknown>; keep?: boolean; binds?: string[] }): Promise<Server> {
+export async function startServer(name: string, kind: 'old' | 'blood', { old, blood, identity, extra = {}, real = false, seed, password = PASSWORD, tools = {}, answers = {}, keep = false, binds = [] }:
+  { old: string; blood: string; identity: Identity; real?: boolean; extra?: Record<string, string>; seed?: (data: string) => void; password?: string; tools?: Record<string, string>; answers?: Record<string, unknown>; keep?: boolean; binds?: string[] }): Promise<Server> {
   const dir = path.join(root, name);
   for (const part of ['home', 'data', 'project', 'tmp', 'tools', 'calls', 'answers']) mkdirSync(path.join(dir, part), { recursive: true });
   writeFileSync(path.join(dir, 'project/opencode.json'), '{}');
@@ -231,6 +236,9 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
     OPENCHAMBER_DATA_DIR: '/p/data', OPENCHAMBER_SKIP_ONBOARDING: '1', OPENCODE_SKIP_START: 'true', OPENCODE_PORT: String(stub.port),
     OPENCHAMBER_DOCKER: '1', OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', ...extra,
   };
+  // A real OpenCode that this server starts itself. It has no provider, so nothing it gets is sent anywhere.
+  const program = path.join(homedir(), '.opencode/bin/opencode');
+  if (real) { delete env.OPENCODE_SKIP_START; delete env.OPENCODE_PORT; env.OPENCODE_BINARY = '/oc/opencode'; }
   const kit = path.join(homedir(), '.local/share/openchamber-build/linux-x64-v3/sysroot/usr/lib/x86_64-linux-gnu');
   let command: string[];
   if (kind === 'blood') {
@@ -245,7 +253,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
     command = [path.join(place, 'libexec/server'), '--port', String(port)];
     Object.assign(env, { LD_LIBRARY_PATH: `${place}/libexec/lib:${kit}`, OPENCHAMBER_LOCAL_PERSISTENT: '1', OPENCHAMBER_LOCAL_CLI_UI: '1', OPENCHAMBER_LOCAL_DICTATION: 'native',
       OPENCHAMBER_VERSION: version, OPENCHAMBER_LOCAL_SERVER_ID: serverId, OPENCHAMBER_LOCAL_DIRECTORY: '/p/project', OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'),
-      OPENCHAMBER_LOCAL_DIST: `${place}/dist`, OPENCHAMBER_LOCAL_UI_PASSWORD: password });
+      OPENCHAMBER_LOCAL_DIST: `${place}/dist`, ...(real ? { OPENCHAMBER_LOCAL_OPENCODE_DISCOVER: '1' } : {}), OPENCHAMBER_LOCAL_UI_PASSWORD: password });
   } else {
     command = ['/usr/bin/node', path.join(checkout, 'packages/web/build/bin/cli.js'), 'serve', '--foreground', '--host', '127.0.0.1', '--port', String(port)];
     env.OPENCHAMBER_UI_PASSWORD = password;
@@ -253,7 +261,7 @@ export async function startServer(name: string, kind: 'old' | 'blood', { old, bl
   const child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc',
     ...['bin', 'sbin', 'lib', 'lib64'].flatMap((part) => ['--symlink', `usr/${part}`, `/${part}`]), '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp',
     '--ro-bind', checkout, checkout, '--ro-bind', here, here, ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []),
-    '--ro-bind', root, root, '--bind', dir, '/p', ...binds, '--chdir', '/p/project', '--clearenv',
+    '--ro-bind', root, root, '--bind', dir, '/p', ...(real ? ['--ro-bind', program, '/oc/opencode'] : []), ...binds, '--chdir', '/p/project', '--clearenv',
     ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command],
   { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(dir, 'log.txt')), stderr: Bun.file(path.join(dir, 'err.txt')) });
   children.push(child);

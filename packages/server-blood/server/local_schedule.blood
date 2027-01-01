@@ -175,7 +175,7 @@ priv fn local_start(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwne
         // A move must take this mutex to check the queue. Check before
         // persisting a claim so a refusal cannot leave a task running.
         let fence = move_writer_take(config, session)
-        if fence < 0 { return move_writer_denied(fence) }
+        if move_writer_denied(fence) is .Some(answer) { return answer }
         defer move_writer_leave(fence)
         let saved = ocprojectstore.commit(view.source,view.scope,view.base,candidate,step.effect)
         if !schedule_saved(view.source,view.scope,saved.status,key.id,run_id) { return json(saved.status,saved.json.clone()) }

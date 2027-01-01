@@ -1,0 +1,578 @@
+namespace server
+
+// One computer's part in moving a session, port of machine-work/move-participant.ts
+// and opencode-move.ts. The journal is written before every step that changes
+// something, so a move always ends with exactly one copy.
+
+priv const MOVE_TRANSCRIPT: u64 = 33554432
+
+priv struct MoveWork {
+    config: Access,
+    meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+}
+
+priv fn move_end(move work: MoveWork) {
+    let MoveWork { config, meta, pages, queue } = move work
+    pages.release_mutex()
+    queue.release_mutex()
+}
+
+priv fn move_unseat(move seat: MoveSeat) {
+    let MoveSeat { config, meta, pages, operation, session, owner, digest } = move seat
+    pages.release_mutex()
+}
+
+// JSON.stringify(value). Both computers sign the digest of this exact text.
+priv fn move_json(mut out: str, v: std.json.Value) {
+    if v.as_str() is .Some(text) { move_quote(mut out, text); return }
+    if v.is_array() {
+        out.push("[")
+        for i in 0..v.len() {
+            if i > 0 { out.push(",") }
+            move_json(mut out, v.at(i) ?? .Null)
+        }
+        out.push("]")
+        return
+    }
+    if v.is_object() {
+        out.push("{")
+        let first = true
+        for key in occonfig.names(v) {
+            if !first { out.push(",") }
+            first = false
+            move_quote(mut out, key)
+            out.push(":")
+            move_json(mut out, v.get(key) ?? .Null)
+        }
+        out.push("}")
+        return
+    }
+    if v.as_f64() is .Some(n) { out.push(occonfig.decimal(n)); return }
+    out.push(v.encode())
+}
+
+priv fn move_quote(mut out: str, text: str) {
+    out.push("\"")
+    let start: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= 32 && c != '"' && c != '\\' { continue }
+        out.push(text[start..i])
+        out.push(match c {
+            '"' => "\\\"", '\\' => "\\\\", 8 => "\\b", 9 => "\\t", 10 => "\\n", 12 => "\\f", 13 => "\\r",
+            _ => "\\u00${std.enc.hex_str([c])}",
+        })
+        start = i + 1
+    }
+    out.push(text[start..text.len()])
+    out.push("\"")
+}
+
+priv fn move_stringify(v: std.json.Value) -> str {
+    let out = ""
+    move_json(mut out, v)
+    out
+}
+
+priv fn move_set(doc: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let found = false
+    for name in occonfig.names(doc) {
+        if name == key { found = true }
+        out.push(name.clone(), if name == key { value.clone() } else { doc.get(name) ?? .Null })
+    }
+    if !found { out.push(key.clone(), value.clone()) }
+    out.finish()
+}
+
+priv fn move_hash(text: str) -> str { std.enc.hex_str(std.crypto.sha256(text)) }
+
+priv fn move_managed() -> ProjectRefusal { project_refusal("move_needs_managed_opencode", "Session moves need the OpenCode server managed by OpenChamber") }
+
+priv fn move_core(work: MoveWork, method: str, path: str, body: str = "") -> (u16, std.json.Value)
+    needs { http.Client } fails { ProjectRefusal } {
+    let config = opencode_here(work.config, work.pages)
+    if !config.managed { fail move_managed() }
+    let away = project_stopped("OpenCode did not answer")
+    if config.upstream == 0 { fail away }
+    let scope = config.clone()
+    scope.root = ""
+    let req = signed_request(scope, path, if body.is_empty() { .None } else { .Some(body.clone()) }, method == "DELETE") ?? fail away
+    let wait: u64 = if method == "POST" { 600000 } else { 15000 }
+    let reply = http.Client.execute(req.with_max_response_bytes(67108864).with_timeout(http.ClientTimeout { total_ms: wait })) ?? fail away
+    (reply.status, std.json.Value.parse_bytes(reply.body) ?? .Null)
+}
+
+// Only these fields leave the computer, so nothing else can slip along.
+priv fn move_load(work: MoveWork, session: str) -> (std.json.Value, str) needs { http.Client } fails { ProjectRefusal } {
+    let (status, answer) = move_core(work, "GET", "/api/experimental/session/${session}/export")?
+    let data = answer.get("data") ?? .Null
+    let info = data.get("info") ?? .Null
+    let messages = data.get("messages") ?? .Null
+    let whole = status == 200 && info.is_object() && messages.is_array() && field_text(info, "id") == session
+    if whole { for i in 0..messages.len() { if !(messages.at(i) ?? .Null).is_object() { whole = false } } }
+    if !whole { fail project_refusal("export_failed", "The session could not be read whole") }
+    let exported = squad_fields([("info", info.clone()), ("messages", messages)])
+    if move_stringify(exported).len() > MOVE_TRANSCRIPT { fail project_refusal("move_transcript_too_large", "The session history exceeds the 32 MiB move limit", 413) }
+    if !field_text(info, "parentID").is_empty() { fail project_refusal("child_session", "This session belongs to another session") }
+    let directory = field_text(info.get("location") ?? .Null, "directory")
+    if directory.is_empty() { fail project_refusal("no_directory", "The session has no folder") }
+    (exported, directory)
+}
+
+priv fn move_childless(work: MoveWork, session: str) needs { http.Client } fails { ProjectRefusal } {
+    let (status, answer) = move_core(work, "GET", "/api/session?parentID=$session&limit=1")?
+    let rows = answer.get("data") ?? .Null
+    if status != 200 || !rows.is_array() { fail project_refusal("export_failed", "The session tree could not be read") }
+    if rows.len() > 0 { fail project_refusal("child_session", "This session has child sessions that cannot move with it") }
+}
+
+priv fn move_shared_waits(config: Access, session: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for (group, row) in page_rows(config) {
+        if field_text(group, "sessionId") != session || !queue_flag(group, "expectAnswer") { continue }
+        let status = field_text(row, "status")
+        let account = row.get("account") ?? .Null
+        if (!queue_flag(row, "dismissed") && "/draft/preparing/confirm/no-account/open/locked/failed/".contains("/$status/")) ||
+            (queue_flag(account, "attempted") && !queue_flag(account, "posted")) || page_owes(row) { return true }
+    }
+    false
+}
+
+priv layer MoveAlways: DispatchGate { fn current() -> bool { true } }
+
+priv fn move_resting(work: MoveWork, session: str)
+    needs { MoveWriters, ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ProjectRefusal } {
+    if MoveWriters.writing(session) { fail project_refusal("session_busy", "A change to this session is still in progress") }
+    let config = opencode_here(work.config, work.pages)
+    if move_shared_waits(config, session) {
+        fail project_refusal("session_waiting_shared_page", "This session is waiting for an answer to a shared page. Move it after the answer arrives.")
+    }
+    let unread = project_refusal("session_busy", "The session must be idle before it can move")
+    let (code, inbox) = move_core(work, "GET", "/api/session/$session/inbox")?
+    let queued = inbox.get("data") ?? .Null
+    let (_, state) = move_core(work, "GET", "/api/session/active")?
+    let active = state.get("data") ?? state.clone()
+    let jobs = goal_jobs(config, session) ?? fail unread
+    let running = jobs ?? fail unread
+    if code != 200 || !queued.is_array() || !active.is_object() { fail unread }
+    let (_, row) = move_core(work, "GET", "/api/session/$session")?
+    let goal = (((row.get("data") ?? .Null).get("metadata") ?? .Null).get("openchamber") ?? .Null).get("goal") ?? .Null
+    let own: Set<str> = Set.new()
+    let _ = own.insert(session.clone())
+    let asked = provide { MoveAlways } { dispatch_asked(config, own) } ?? fail unread
+    if active.get_view(session).is_some() || !running.is_empty() || queued.len() > 0 || !move_queue_idle(work.queue, session) || asked ||
+        field_text(goal, "status") == "active" {
+        fail project_refusal("session_busy", "Finish the session’s current turn, queue or goal before moving it")
+    }
+}
+
+priv struct MoveSource { exported: std.json.Value, directory: str, state: std.json.Value, identity: str }
+
+// What the checkout has beyond its last commit. Ignored files stay here.
+priv fn move_state(directory: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    let top = tree_probe(directory, ["rev-parse", "--show-toplevel"])
+    if top.is_empty() { fail project_refusal("not_a_repository", "The session does not run in a git checkout", 400) }
+    let common = tree_probe(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    let project = if common.ends_with("/.git") { common[0..common.len() - 5].clone() } else { top.clone() }
+    let branch = tree_probe(top, ["symbolic-ref", "--short", "-q", "HEAD"])
+    let commit = move_head(top)
+    if commit.is_empty() { fail project_refusal("no_commit", "The checkout has no commit yet", 400) }
+    let remote = !tree_probe(top, ["branch", "-r", "--contains", commit.clone()]).is_empty()
+    let diff = move_git(top, ["diff", "--binary", "-M", "HEAD"])
+    if diff.code != 0 { fail project_refusal("git_failed", "The uncommitted changes could not be read: ${if diff.err.trim().is_empty() { diff.message.clone() } else { diff.err.trim() }}") }
+    let names = move_untracked(top) ?? fail project_refusal("git_failed", "The new files could not be read: git failed")
+    let total = diff.out.len()
+    let files: Vec<std.json.Value> = []
+    for name in names {
+        let st = std.os.lstat("$top/$name") ?? continue
+        if std.sys.stat_meta(st).kind != .File { continue }
+        let held = std.sys.Fs.read_regular_bounded_nofollow("$top/$name", 1048576) ?? fail project_refusal("file_too_large", "$name is new and larger than 1 MB; commit it or remove it first", 413)
+        total += held.len()
+        files.push(squad_fields([("path", .Str(name.clone())), ("content", .Str(std.enc.base64_str(held.view_of(), .Standard))),
+            ("mode", std.json.Value.from_u64((std.sys.stat_mode(st) & 0o777).to_u64()))]))
+    }
+    if total > 8388608 { fail project_refusal("files_too_large", "The uncommitted changes add up to more than 8 MB; commit them first", 413) }
+    squad_fields([("checkout", .Str(top)), ("projectRoot", .Str(project)), ("branch", if branch.is_empty() { .Null } else { .Str(branch) }), ("commit", .Str(commit)),
+        ("onRemote", .Bool(remote)), ("patch", .Str(diff.out.clone())), ("untracked", .List { items: files.items })])
+}
+
+priv fn move_source(work: MoveWork, session: str) -> MoveSource
+    needs { MoveWriters, ocrepo.Native, ocsatellite.Native, http.Client, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    let state = MoveWriters.state() ?? fail move_lost()
+    if state.redirects.contains(session) { fail project_refusal("session_moved", "This session already moved") }
+    move_resting(work, session)?
+    let (exported, directory) = move_load(work, session)?
+    move_childless(work, session)?
+    let checkout = move_state(directory)?
+    let origin = match project_origin(field_text(checkout, "projectRoot")) {
+        .Ok(found) => found,
+        .Err(reason) => { if reason.code == "no_remote" { fail project_refusal("no_remote", "The project has no remote the machine could fetch from", 400) }; fail reason },
+    }
+    MoveSource { exported, directory, state: checkout, identity: origin.identity.clone() }
+}
+
+priv fn move_registered(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    let rows = limit_settings(config).get("projects") ?? .Null
+    for i in 0..rows.len() {
+        let path = field_text(rows.at(i) ?? .Null, "path")
+        if !path.is_empty() && !out.contains(path) { out.push(path) }
+    }
+    out
+}
+
+priv fn move_projects(config: Access, identity: str) -> Vec<(str, std.json.Value)>
+    needs { ocsatellite.Native, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    let out: Vec<(str, std.json.Value)> = []
+    for path in move_registered(config) {
+        match project_origin(path) {
+            .Ok(origin) => if origin.identity == identity {
+                let at = path.clone()
+                out.push((at.clone(), squad_fields([("directory", .Str(at.clone())), ("name", .Str(std.path.file_name(at) ?? "")), ("identity", .Str(identity.clone()))])))
+            },
+            .Err(reason) => if reason.code != "not_a_repository" && reason.code != "no_remote" { fail reason },
+        }
+    }
+    out
+}
+
+priv enum MoveReceipt { Missing, Other, Imported(str) }
+
+priv fn move_receipt(work: MoveWork, session: str, operation: str) -> MoveReceipt needs { http.Client } fails { ProjectRefusal } {
+    let (status, answer) = move_core(work, "GET", "/api/session/$session")?
+    if status == 404 { return .Missing }
+    if status != 200 { fail project_refusal("machine_refused", "The destination session could not be read", 502) }
+    let data = answer.get("data") ?? .Null
+    let from = ((data.get("metadata") ?? .Null).get("openchamber") ?? .Null).get("movedFrom") ?? .Null
+    if field_text(data, "id") != session || field_text(from, "operation") != operation { return .Other }
+    .Imported(field_text(from, "digest"))
+}
+
+priv fn move_remove(work: MoveWork, session: str) needs { http.Client } fails { ProjectRefusal } {
+    let (status, _) = move_core(work, "DELETE", "/api/session/$session")?
+    if status != 204 && status != 404 { fail project_refusal("machine_refused", "The session could not be removed", 502) }
+}
+
+// OpenCode itself names the database it keeps sessions in.
+priv fn move_database(work: MoveWork) -> str
+    needs { occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    if !work.config.managed { fail move_managed() }
+    let missing = project_refusal("import_failed", "The destination could not locate its managed OpenCode database. Check its OpenCode installation and database settings before moving again.", 503)
+    let config = opencode_here(work.config, work.pages)
+    let program = if config.opencode_binary.is_empty() { opencode_program(config).path } else { config.opencode_binary.clone() }
+    if program.is_empty() { fail missing }
+    let cmd = std.sys.command(program)
+    cmd.cwd = if config.options.home.is_empty() { "/" } else { config.options.home.clone() }
+    cmd.args = ["debug", "paths", "db"]
+    let env: Vec<str> = []
+    for (name, value) in config.opencode_env { env.push("$name=$value") }
+    cmd.env = .Some(env)
+    cmd.timeout_ns = 15000000000
+    let output = std.sys.Process.run_status(cmd) ?? fail missing
+    let file = output.stdout.replace("\r", "")
+    if file.ends_with("\n") { file = file[0..file.len() - 1].clone() }
+    if output.status != .Code(0) || !(file.starts_with("/") || (file.len() > 2 && file.byte(1) == ':')) || file.contains("\n") || move_nearest(file) == "/" { fail missing }
+    file
+}
+
+priv fn move_durable(work: MoveWork, file: str, session: str, operation: str, digest: str) needs { PushDisk, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    let fields = squad_fields([("file", .Str(file.clone())), ("session", .Str(session.clone())), ("operation", .Str(operation.clone())), ("digest", .Str(digest.clone()))])
+    if move_native(work.config, "move-checkpoint", fields, "", 64).is_none() {
+        fail project_refusal("import_failed", "The destination could not save the imported session durably", 503)
+    }
+}
+
+priv fn move_open(work: MoveWork, action: str, operation: str, sealed: str) -> (std.json.Value, str) needs { PushDisk, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    let wrong = project_refusal("invalid_request", "The session move payload could not be opened", 400)
+    let text = move_native(work.config, "move-unseal", squad_fields([("purpose", .Str("session-move-v2:$action:$operation"))]), sealed, sealed.len() + 64) ?? fail wrong
+    (std.json.Value.parse(text) ?? fail wrong, move_hash(text))
+}
+
+priv fn move_seal(config: Access, proof: std.json.Value, server: str, action: str, operation: str, text: str) -> str needs { PushDisk, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    let fields = squad_fields([("proof", proof.clone()), ("to", .Str(server.clone())), ("purpose", .Str("session-move-v2:$action:$operation"))])
+    move_native(config, "move-seal", fields, text, text.len() / 3 * 4 + 1024) ?? fail project_refusal("move_proof_invalid", "The move could not verify the hub’s encryption key")
+}
+
+priv fn move_carry_of(doc: std.json.Value) -> Option<MoveCarry> {
+    try { move_carry_read(doc)? } catch { std.NotFound { .. } => .None }
+}
+
+priv fn move_carry_read(doc: std.json.Value) -> Option<MoveCarry> fails { std.NotFound } {
+    let directory = field_text(doc, "directory")
+    let commit = field_text(doc, "commit")
+    let branch = doc.get("branch")?
+    let patch = doc.get("patch")?
+    let rows = doc.get("untracked")?
+    let destination = try doc.get("destination")
+    if directory.is_empty() || directory.len() > 4096 || commit.len() != 40 || !ocforge.all_hex(commit) || !rows.is_array() || rows.len() > 500 { return .None }
+    let out = MoveCarry { directory, commit, worktree: destination is .Ok(seen) && seen == .Str("worktree") }
+    if destination is .Ok(kind) && kind != .Str("worktree") && kind != .Str("existing") { return .None }
+    if !branch.is_null() {
+        out.branch = (branch.as_str()?).trim()
+        if out.branch.is_empty() || occonfig.js_length(out.branch) > 250 { return .None }
+    }
+    if !patch.is_null() {
+        let text = patch.as_str()?
+        if !text.is_empty() {
+            let bytes = std.enc.base64_decode_vec_with(text, .Standard, .Lenient) ?? return .None
+            out.patch = .Some(std.text.from_utf8_lossy(bytes))
+        }
+    }
+    for i in 0..rows.len() {
+        let row = rows.at(i)?
+        let path = (row.get("path")?).as_str()?
+        let content = (row.get("content")?).as_str()?
+        if path.is_empty() || occonfig.js_length(path) > 1024 { return .None }
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_bytes(std.enc.base64_decode_vec_with(content, .Standard, .Lenient) ?? return .None)
+        let file = MoveFile { path, bytes }
+        let listed = try row.get("mode")
+        if listed is .Ok(mode) {
+            let bits = mode.as_u64()?
+            if bits > 0o777 { return .None }
+            file.mode = .Some(bits.to_u32())
+        }
+        out.files.push(file)
+    }
+    .Some(out)
+}
+
+priv fn move_files_allowed(config: Access) needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { ProjectRefusal } {
+    if node_satellite_files_blocked(config) { fail project_refusal("enterprise_mode", "Policy keeps new project files on this computer", 403) }
+}
+
+priv fn move_operation_id(value: str) -> bool {
+    let parts = value.split("-")
+    if value.len() != 36 || parts.len() != 5 || parts[0].len() != 8 || parts[1].len() != 4 || parts[2].len() != 4 || parts[3].len() != 4 { return false }
+    if !ocforge.all_hex(std.text.ascii_lower_str(value.replace("-", ""))) { return false }
+    value == "00000000-0000-0000-0000-000000000000" || std.text.ascii_lower_str(value) == "ffffffff-ffff-ffff-ffff-ffffffffffff" ||
+        (parts[2].byte(0) >= '1' && parts[2].byte(0) <= '8' && "89abAB".contains(parts[3][0..1]))
+}
+
+priv fn move_session_id(value: str) -> bool {
+    if !value.starts_with("ses_") || value.len() < 12 || value.len() > 68 { return false }
+    for c in value[4..value.len()].chars() {
+        if !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) { return false }
+    }
+    true
+}
+
+priv fn move_has(doc: std.json.Value, key: str) -> bool { (doc.get(key) ?? .Null).is_str() }
+
+// The step as movePeerSchema accepts it.
+priv fn move_step_valid(input: std.json.Value) -> bool {
+    let action = field_text(input, "action")
+    if action == "projects" { return move_has(input, "identity") }
+    if action == "plan-target" {
+        let branch = input.get("branch") ?? return false
+        let name = (branch.as_str() ?? "").trim()
+        let commit = field_text(input, "commit")
+        return move_has(input, "identity") && commit.len() == 40 && ocforge.all_hex(commit) &&
+            (branch.is_null() || (branch.is_str() && !name.is_empty() && occonfig.js_length(name) <= 250))
+    }
+    if !move_session_id(field_text(input, "sessionId")) { return false }
+    if action == "plan" { return true }
+    if !move_operation_id(field_text(input, "operation")) { return false }
+    match action {
+        "capture" => (input.get("push") ?? .Null).as_bool().is_some() && move_has(input, "hubProof") && field_text(input, "hubProof").len() <= 4096,
+        "prepare" | "stage" => move_has(input, "sealed"),
+        "validate" => move_has(input, "digest"),
+        "delete-source" => move_target_valid(input.get("destination") ?? .Null),
+        "release-source" | "discard-target" | "publish-target" => true,
+        _ => false,
+    }
+}
+
+priv fn move_target_valid(to: std.json.Value) -> bool {
+    let node = to.get("nodeId") ?? return false
+    let key = to.get("key") ?? return false
+    (node.is_null() || (field_text(node_wrap(node), "v").len() == 12 && ocforge.all_hex(field_text(node_wrap(node), "v")))) && (key.is_null() || key.is_str()) &&
+        (to.get("machine") ?? .Null).is_str() && (to.get("directory") ?? .Null).is_str() && move_session_id(field_text(to, "sessionId")) &&
+        (to.get("at") ?? .Null).as_f64().is_some()
+}
+
+priv fn node_wrap(v: std.json.Value) -> std.json.Value { squad_fields([("v", v.clone())]) }
+
+priv fn move_ok() -> std.json.Value { squad_fields([("ok", .Bool(true))]) }
+
+priv fn move_take_part(work: MoveWork, owner: str, input: std.json.Value, hub: str) -> std.json.Value
+    needs { MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env,
+        std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { ProjectRefusal } {
+    let action = field_text(input, "action")
+    let session = field_text(input, "sessionId")
+    if action == "projects" || action == "plan-target" {
+        let rows: Vec<std.json.Value> = []
+        for (path, row) in move_projects(work.config, field_text(input, "identity"))? {
+            let fields = row.clone()
+            if action == "plan-target" {
+                for (key, value) in move_inspect(path, field_text(input, "branch").trim(), field_text(input, "commit"))? { fields = move_set(fields, key, value) }
+            }
+            rows.push(fields)
+        }
+        return .List { items: rows.items }
+    }
+    if action == "plan" {
+        if move_moving(MoveWriters.state() ?? fail move_lost(), session) { fail move_conflict() }
+        let source = move_source(work, session)?
+        let names: Vec<str> = []
+        let rows = source.state.get("untracked") ?? .Null
+        for i in 0..rows.len() { names.push(field_text(rows.at(i) ?? .Null, "path")) }
+        return squad_fields([("identity", .Str(source.identity.clone())), ("branch", source.state.get("branch") ?? .Null), ("commit", source.state.get("commit") ?? .Null),
+            ("onRemote", source.state.get("onRemote") ?? .Null), ("uncommitted", .Bool(!field_text(source.state, "patch").is_empty() || !names.is_empty())),
+            ("newFiles", node_satellite_names(names))])
+    }
+    // Steps of one session follow each other.
+    let turn = "session:$session"
+    while !MoveWriters.take(turn) { std.sys.Clock.sleep(std.time.Duration { ns: 20000000 }) }
+    defer MoveWriters.give(turn)
+    move_take_step(work, owner, input, hub, action, session, field_text(input, "operation"))?
+}
+
+priv fn move_phase(operation: str, session: str, owner: str, entry: std.json.Value, next: str, digest: str) needs { MoveWriters } fails { ProjectRefusal } {
+    let over = next == "released" || next == "discarded"
+    let row = move_entry(session, owner, next, digest, if over { "" } else { field_text(entry, "directory") }, if over { .Null } else { entry.get("checkoutRollback") ?? .Null })
+    if !MoveWriters.save(.Part(operation.clone(), row, .Null)) { fail move_lost() }
+}
+
+priv fn move_take_step(work: MoveWork, owner: str, input: std.json.Value, hub: str, action: str, session: str, operation: str) -> std.json.Value
+    needs { MoveWriters, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ocsatellite.Native, occapabilities.Idna, PushDisk, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env,
+        std.sys.Random, http.Client, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { ProjectRefusal } {
+    let state = MoveWriters.state() ?? fail move_lost()
+    let entry = state.participants.get_cloned(operation) ?? .Null
+    if !entry.is_null() && (field_text(entry, "owner") != owner || field_text(entry, "sessionId") != session) { fail move_conflict() }
+    let phase = field_text(entry, "phase")
+    let held = field_text(entry, "digest")
+    let back = entry.get("checkoutRollback") ?? .Null
+    let free = !move_moving(state, session) && !state.redirects.contains(session)
+    match action {
+        "capture" => {
+            let proof = std.json.Value.parse(field_text(input, "hubProof")) ?? .Null
+            let invalid = project_refusal("move_proof_invalid", "The move could not verify the hub’s encryption key")
+            if project_held(work.config, "project-verify", hub, "", squad_fields([("proof", proof.clone())])).is_none() { fail invalid }
+            if phase != "source" {
+                if !entry.is_null() || !free { fail move_conflict() }
+                move_phase(operation, session, owner, entry, "source", "")?
+            }
+            let source = move_source(work, session)?
+            let names = source.state.get("untracked") ?? .Null
+            if names.len() > 0 { move_files_allowed(work.config)? }
+            if (source.state.get("onRemote") ?? .Null) != .Bool(true) {
+                let branch = field_text(source.state, "branch")
+                if branch.is_empty() { fail project_refusal("commit_not_pushed", "The session runs on a commit that is not on the remote; push it first") }
+                if (input.get("push") ?? .Null) != .Bool(true) { fail project_refusal("push_required", "$branch is not on the remote yet; push it first") }
+                let pushed = move_network(work.config, field_text(source.state, "checkout"), ["push", "-u", "origin", branch.clone()])
+                if pushed.code != 0 { fail project_refusal("push_failed", "Pushing $branch failed: ${pushed.err.trim()}") }
+            }
+            let checkout = field_text(source.state, "checkout")
+            let relative = if source.directory == checkout { "" } else if source.directory.starts_with("$checkout/") { source.directory[checkout.len() + 1..source.directory.len()].clone() } else { "" }
+            let patch = std.enc.base64_str(std.bytes.of_str(field_text(source.state, "patch")).view_of(), .Standard)
+            let text = move_stringify(squad_fields([("exported", source.exported.clone()), ("state", move_set(source.state, "patch", .Str(patch))), ("identity", .Str(source.identity.clone())),
+                ("relative", .Str(relative)), ("digest", .Str(move_hash(move_stringify(source.exported)))),
+                ("origin", squad_fields([("serverId", .Str(work.config.server_id.clone())), ("label", .Str(server_label()))]))]))
+            squad_fields([("sealed", .Str(move_seal(work.config, proof, hub, "capture", operation, text)?))])
+        },
+        "prepare" => {
+            let (payload, digest) = move_open(work, "prepare", operation, field_text(input, "sealed"))?
+            let wrong = project_refusal("invalid_request", "The session move payload could not be opened", 400)
+            let carry = move_carry_of(payload.get("checkout") ?? .Null) ?? fail wrong
+            let identity = (payload.get("identity") ?? .Null).as_str() ?? fail wrong
+            if phase == "checkout-ready" && held == digest && !field_text(entry, "directory").is_empty() { return squad_fields([("directory", .Str(field_text(entry, "directory")))]) }
+            if if entry.is_null() { !free } else { phase != "preparing" || held != digest } { fail move_conflict() }
+            if !carry.files.is_empty() { move_files_allowed(work.config)? }
+            let known = move_registered(work.config).contains(carry.directory)
+            let same = false
+            if known { same = match project_origin(carry.directory) { .Ok(origin) => origin.identity == identity, .Err(reason) => if reason.code == "no_remote" { false } else { fail reason } } }
+            if !same { fail project_refusal("not_a_project", "Choose a registered checkout of this repository", 404) }
+            let seat = MoveSeat { config: work.config.clone(), meta: work.meta.clone(), pages: work.pages.share(), operation: operation.clone(), session: session.clone(), owner: owner.clone(), digest: digest.clone() }
+            defer move_unseat(move seat)
+            if entry.is_null() { move_phase(operation, session, owner, entry, "preparing", digest)? }
+            if !back.is_null() { move_restore(work.config, work.pages, back)? }
+            let directory = move_checkout(seat, carry)?
+            let now = MoveWriters.state() ?? fail move_lost()
+            if move_same_folder(now, directory, operation) { fail move_conflict() }
+            let saved = (now.participants.get_cloned(operation) ?? .Null).get("checkoutRollback") ?? .Null
+            if !MoveWriters.save(.Part(operation.clone(), move_entry(session, owner, "checkout-ready", digest, directory, saved), .Null)) { fail move_lost() }
+            squad_fields([("directory", .Str(directory))])
+        },
+        "stage" => {
+            let (payload, digest) = move_open(work, "stage", operation, field_text(input, "sealed"))?
+            let info = payload.get("info") ?? .Null
+            let metadata = info.get("metadata") ?? .Null
+            let own = metadata.get("openchamber") ?? .Null
+            let from = own.get("movedFrom") ?? .Null
+            if !info.is_object() || !(payload.get("messages") ?? .Null).is_array() || field_text(payload.get("location") ?? .Null, "directory").is_empty() {
+                fail project_refusal("invalid_request", "The session move payload could not be opened", 400)
+            }
+            if field_text(info, "id") != session || field_text(from, "operation") != operation { fail project_refusal("invalid_request", "The import does not name this session move", 400) }
+            let done = squad_fields([("operation", .Str(operation.clone())), ("sessionId", .Str(session.clone())), ("digest", .Str(digest.clone()))])
+            let file = move_database(work)?
+            if phase == "prepared" {
+                if held != digest || !(move_receipt(work, session, operation)? is .Imported(seen) && seen == digest) { fail move_conflict() }
+                move_durable(work, file, session, operation, digest)?
+                return done
+            }
+            if phase == "checkout-ready" {
+                if !(move_receipt(work, session, operation)? is .Missing) { fail move_conflict() }
+                move_phase(operation, session, owner, entry, "importing", digest)?
+            } else if phase != "importing" || held != digest { fail move_conflict() }
+            match move_receipt(work, session, operation)? {
+                .Other => fail move_conflict(),
+                .Imported(seen) => if seen != digest { fail move_conflict() },
+                .Missing => {
+                    let marked = move_set(info, "metadata", move_set(metadata, "openchamber", move_set(own, "movedFrom", move_set(from, "digest", .Str(digest.clone())))))
+                    let (status, _) = move_core(work, "POST", "/api/experimental/session/import", move_stringify(move_set(payload, "info", marked)))?
+                    if status < 200 || status >= 300 || !(move_receipt(work, session, operation)? is .Imported(seen) && seen == digest) {
+                        fail project_refusal("import_failed", "The destination could not import the session", 502)
+                    }
+                },
+            }
+            move_durable(work, file, session, operation, digest)?
+            move_phase(operation, session, owner, entry, "prepared", digest)?
+            done
+        },
+        "validate" => {
+            if phase != "source" { fail move_conflict() }
+            move_resting(work, session)?
+            move_childless(work, session)?
+            let (exported, _) = move_load(work, session)?
+            if move_hash(move_stringify(exported)) != field_text(input, "digest") { fail project_refusal("session_busy", "The session is working; move it once its turn ends") }
+            move_ok()
+        },
+        "release-source" => {
+            if !entry.is_null() && phase != "source" && phase != "released" { fail move_conflict() }
+            move_phase(operation, session, owner, entry, "released", "")?
+            move_ok()
+        },
+        "discard-target" => {
+            if phase == "discarded" { return move_ok() }
+            if phase == "source" || phase == "deleting" || phase == "deleted" || phase == "released" { fail move_conflict() }
+            if !entry.is_null() && phase != "preparing" && phase != "checkout-ready" && move_receipt(work, session, operation)? is .Imported(_) {
+                move_phase(operation, session, owner, entry, "discarding", "")?
+                move_remove(work, session)?
+            }
+            if !back.is_null() { move_restore(work.config, work.pages, back)? }
+            move_phase(operation, session, owner, entry, "discarded", "")?
+            move_ok()
+        },
+        "delete-source" => {
+            if phase == "deleted" { return move_ok() }
+            if phase != "source" && phase != "deleting" { fail move_conflict() }
+            move_childless(work, session)?
+            move_phase(operation, session, owner, entry, "deleting", "")?
+            move_remove(work, session)?
+            let to = input.get("destination") ?? .Null
+            if !MoveWriters.save(.Part(operation.clone(), move_entry(session, owner, "deleted"), to)) { fail move_lost() }
+            move_ok()
+        },
+        _ => {
+            if phase == "released" { return move_ok() }
+            if phase != "prepared" { fail move_conflict() }
+            if !(move_receipt(work, session, operation)? is .Imported(seen) && seen == held) { fail move_conflict() }
+            move_phase(operation, session, owner, entry, "released", "")?
+            move_ok()
+        },
+    }
+}

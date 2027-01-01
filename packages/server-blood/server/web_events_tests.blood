@@ -48,7 +48,7 @@ priv fn told_kinds(frames: Vec<str>) -> Vec<str> {
 }
 
 test "a saved change reaches every live window once and a refused client announces nothing" {
-    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, ImageData, TunnelIO, MoveWriters,
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, ImageData, TunnelIO, MoveFree,
         http.Client.Stub(http.ClientStubConfig { routes: [] }), http.SseHub.Memory(http.SseHubConfig {}) } {
         std.sys.Fs.make_dir_all(temporary_prefix())?
         let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
