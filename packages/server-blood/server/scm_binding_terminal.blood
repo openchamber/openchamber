@@ -43,7 +43,7 @@ priv fn sb_terminal_config(raw: str, helper: str, ssh: str) -> Option<str> {
 priv fn sb_sync(config: Access, binding: std.json.Value, valid: () -> bool)
     -> Option<str> needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, ocrepo.Native, http.Client } {
     let dir = "${config.root}/.git"
-    let raw = repo_text("$dir/config") ?? return .None
+    let raw = repo_file("$dir/config") ?? return .None
     let grants = binding.get("remotes") ?? .Null
     let https = false
     let ssh = false
@@ -116,7 +116,7 @@ priv fn sb_terminal_get(config: Access, input: str) -> Option<str>
     defer dir.close_quiet()
     let git = "${config.root}/.git"
     let id = contributor_repository(git,profile)?
-    let raw = repo_text("$git/config") ?? return .None
+    let raw = repo_file("$git/config") ?? return .None
     let repo = sb_context(id,raw)?
     let file = "source-control-bindings.json"
     let text = result_raw(dir,file)?
@@ -141,7 +141,7 @@ priv fn sb_terminal_get(config: Access, input: str) -> Option<str>
     if !sd_token(password) || !scm_project_part(username) || fetch_revision(row)? != (std.num.parse_u64(parts[6]) ?? return .None) ||
         sb_row_credential(config,provider,instance,account,origin,row)?.reference != reference ||
         !repo_missing("$profile/$auth.lock") || result_raw(dir,auth)? != original ||
-        !repo_missing("$profile/$file.lock") || result_raw(dir,file)? != text || repo_text("$git/config") != .Some(raw.clone()) ||
+        !repo_missing("$profile/$file.lock") || result_raw(dir,file)? != text || repo_file("$git/config") != .Some(raw.clone()) ||
         contributor_repository(git,profile)? != id || !valid_profile(config) { return .None }
     .Some("username=$username\npassword=$password\n\n")
 }

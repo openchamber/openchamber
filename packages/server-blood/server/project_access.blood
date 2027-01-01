@@ -186,6 +186,8 @@ priv fn git_group_grant(config: Access, folder: str) -> GitGrant needs { std.sys
 
 priv fn git_group_scope(config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
     let scope = if folder.is_empty() || folder == config.root { config.clone() } else { project_scoped(config, folder) }
+    // The profile stays the one of the launch folder, wherever Git runs.
+    if scope.root != config.root && scope.queue_launch.is_empty() { scope.queue_launch = config.root.clone() }
     scope.queue_root = ""
     // The profile still belongs to the launch folder: the named one may hold it, as a home folder does, or lie in it.
     if scope.root != config.root && scope.queue_launch.is_empty() { scope.queue_launch = config.root.clone() }
@@ -269,7 +271,7 @@ priv fn checkout_action(id: u32) -> bool {
 // Core must independently place an existing chat here (see chat_home).
 priv fn checkout_request(req: http.Request, config: Access, folder: str) -> bool needs { std.sys.Fs, std.os.Libc } {
     if !config.managed || config.supervised.is_some() || !config.git_writes ||
-        !folder.starts_with("${config.profile.path}/worktrees/") { return false }
+        !tree_ours(config, folder) { return false }
     let path = std.text.from_utf8_slice(req.path()) ?? return false
     let checkout_read = (req.method() == http.Method.Get && match req.route_id {
         2 | 2250 | 2251 | 2254 | 2255 | 2256 | 2257 | 2258 | 2259 | 2260 => match path {
@@ -336,7 +338,7 @@ priv fn checkout_tree(config: Access, origin: ocrepo.Checkout, folder: str) -> O
 // Whether the folder is a ready worktree of the launch project now.
 priv fn checkout_open(config: Access, folder: str, id: str, checkout_read: bool, save: bool) -> bool needs { std.sys.Fs, std.os.Libc } {
     if !config.managed || config.supervised.is_some() || !config.git_writes ||
-        !folder.starts_with("${config.profile.path}/worktrees/") { return false }
+        !tree_ours(config, folder) { return false }
     let .Some(origin) = config.git_origin else { return false }
     let tree = checkout_tree(config, origin, folder) ?? return false
     if origin.root != config.root || (std.path.parent(folder) ?? "") != tree.root || resolved_path(folder) != folder ||
@@ -398,7 +400,7 @@ priv fn chat_checkout(tree: TreeScope, folder: str) -> Option<(str,str)> needs {
         if admin.is_empty() || head.is_empty() { return .None }
     }
     if (std.path.parent(admin) ?? "") != "${origin.common_dir}/worktrees" ||
-        (repo_text("$folder/.git") ?? "").trim() != "gitdir: $admin" ||
+        (repo_file("$folder/.git") ?? "").trim() != "gitdir: $admin" ||
         (repo_text("$admin/commondir") ?? "").trim() != "../.." { return .None }
     let target = origin.clone()
     target.root = folder.clone()
@@ -411,7 +413,7 @@ priv fn chat_checkout(tree: TreeScope, folder: str) -> Option<(str,str)> needs {
 // Archive requests can name the chat in the JSON body alone. Pin that leaf
 // for the work gate. No automation or fork grant follows from the launch folder.
 priv fn project_request_scope(req: http.Request, config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
-    if git_group_route(req.route_id) { return git_group_scope(config, git_group_folder(req)) }
+    if git_group_route(req.route_id) { return git_group_scope(config, git_asked(config, git_group_folder(req), req.route_id != 88 && req.route_id != 285 && req.route_id != 286)) }
     if checkout_request(req, config, folder) {
         let scope = project_scoped(config, folder)
         if req.method() == .Get || req.route_id == 1743 || checkout_change(req) || req.route_id == 1700 || req.route_id == 1782 || req.route_id == 1785 ||
@@ -452,7 +454,7 @@ priv fn git_folder_route(id: u32) -> bool {
 priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
     if !config.git_writes || !config.queue_root.is_empty() || !git_folder_route(id) || folder == config.root ||
         directory(folder).is_empty() { return .None }
-    let primary = if folder.starts_with("${config.profile.path}/worktrees/") { worktree_primary(folder) } else { folder.clone() }
+    let primary = if tree_ours(config, folder) { worktree_primary(folder) } else { folder.clone() }
     if !folder_open(config, primary) { return .None }
     // Worktree routes run in the project and name the checkout.
     let root = if tree_route(id) { primary.clone() } else { folder.clone() }
@@ -463,8 +465,21 @@ priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access>
     .Some(scope)
 }
 
+// These answer about the folder itself. All others work from the top of its checkout, as the old server does.
+priv fn git_folder_kept(id: u32) -> bool {
+    (id >= 23 && id <= 26) || (id >= 87 && id <= 89) || id == 143 || id == 144 || id == 147 || id == 228 || id == 229 || !git_group_route(id)
+}
+
 priv fn git_folder_bound(id: u32, mut config: Access) -> Option<http.Response>
     needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    if config.git_group_access && !git_folder_kept(id) {
+        let top = git_top(config.root)
+        if !top.is_empty() && top != config.root {
+            config.git_from = config.root.clone()
+            config.root = top
+            config.git_origin = .None
+        }
+    }
     if config.git_primary.is_empty() {
         // The launch folder can get its repository after the server started.
         if config.git_writes && config.git_origin.is_none() { config.git_origin = repo_bind(config.root) }
@@ -549,7 +564,7 @@ priv fn project_dispatch(req: http.Request, config: Access) -> ChatScope needs {
     // The local sync client names both the checkout and the session in the
     // body. Never replace a directory supplied in the header or query.
     if req.route_id == 1743 && named.is_empty() && !directory_present(req) {
-        if ocknowledge.sync_request(req.body_bytes()) is .Some(ask) && ask.directory.starts_with("${config.profile.path}/worktrees/") {
+        if ocknowledge.sync_request(req.body_bytes()) is .Some(ask) && tree_ours(config, ask.directory) {
             scope = project_request_scope(req, config, ask.directory)
         }
     }
@@ -974,9 +989,9 @@ priv fn event_farewell(payload: std.json.Value) -> bool {
         !field_text(data, "sessionID").is_empty()
 }
 
-// A worktree of this profile passes its events while its Git links lead to an open folder.
+// A worktree passes its events while its Git links lead to an open folder.
 priv fn event_checkout(config: Access, roots: Vec<str>, folder: str) -> bool needs { std.sys.Fs } {
-    !config.profile.path.is_empty() && folder.starts_with("${config.profile.path}/worktrees/") && roots.contains(worktree_primary(folder))
+    roots.contains(worktree_primary(folder))
 }
 
 // Called only with a folder where Core placed the chat, now or before its move.
@@ -1119,7 +1134,7 @@ priv fn event_roots(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
         let open = roots.clone()
         for folder in chats {
             // Its project may have been closed since.
-            if folder.starts_with("${config.profile.path}/worktrees/") && !event_checkout(config, open, folder) { continue }
+            if !worktree_primary(folder).is_empty() && !event_checkout(config, open, folder) { continue }
             if !directory(folder).is_empty() { roots.push(folder.clone()) }
         }
     }

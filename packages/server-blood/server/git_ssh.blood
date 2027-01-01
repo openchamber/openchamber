@@ -21,12 +21,15 @@ priv fn sb_credential_publish(config: Access) needs { std.sys.Fs, std.os.Libc, s
     if config.profile.path.is_empty() || config.port == 0 { return }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
     defer dir.close_quiet()
-    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC | std.os.o_nofollow()
-    let fd = dir.open_at_bytes(std.bytes.of_str("git-credential-endpoint.json"),flags,0o600) ?? return
-    defer std.os.close_quiet(move fd)
     let secret = std.enc.base64_str(std.sys.Random.bytes(32) ?? return, .UrlNoPad)
     let text = "{\"version\":1,\"url\":\"http://${helper_host(config)}:${config.port}/api/git/repository-credential\",\"secret\":\"$secret\"}\n"
-    let _ = std.os.write_all(fd,text) catch { _ => () }
+    // Git's helper may read the file at any moment, so it is replaced whole.
+    let fresh = ".git-credential-endpoint.tmp"
+    dir.unlink_at(fresh,0) ?? ()
+    let fd = dir.open_at_bytes(std.bytes.of_str(fresh),std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow(),0o600) ?? return
+    let written = (try std.os.write_all(fd,text)).is_ok()
+    std.os.close_quiet(move fd)
+    if written { dir.rename_at_bytes(std.bytes.of_str(fresh),dir,std.bytes.of_str("git-credential-endpoint.json")) ?? () }
 }
 
 priv fn sb_ssh_start(config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Random, GitSsh } {
@@ -54,7 +57,7 @@ priv fn sb_ssh_resolve(original: Access, query: str) -> Option<str>
     let profile = config.profile.path
     let git = "${config.root}/.git"
     let id = contributor_repository(git,profile)?
-    let raw = repo_text("$git/config")?
+    let raw = repo_file("$git/config")?
     let repo = sb_context(id,raw)?
     let file = "$profile/source-control-bindings.json"
     let text = repo_text(file)?
@@ -78,7 +81,7 @@ priv fn sb_ssh_resolve(original: Access, query: str) -> Option<str>
     let row = sb_key(profile,selected,.Some(config.clone()))?
     let credential = field_text(row,"passphraseCredentialId")
     let phrase = if credential.is_empty() { "" } else { sb_phrase_read(config,credential)? }
-    if !repo_missing("$file.lock") || repo_text(file)? != text || repo_text("$git/config")? != raw ||
+    if !repo_missing("$file.lock") || repo_text(file)? != text || repo_file("$git/config")? != raw ||
         contributor_repository(git,profile)? != id || !valid_profile(config) { return .None }
     let reply = std.json.object()
     reply.push("path",.Str(field_text(row,"privateKeyPath")))

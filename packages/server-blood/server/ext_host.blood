@@ -1,0 +1,232 @@
+namespace server
+
+// Extensions a person installs. Their files are the ones the old server used,
+// see domains/ocext. A release that pins its own catalogue keeps guest_host.
+
+// Settings of extensions from the environment, captured once at start.
+priv struct ExtPin {
+    policy: occapabilities.ExtensionPin = occapabilities.ExtensionPin.empty(),
+    upload_max: u64 = 52428800,
+    inline: bool = false,
+    temp: str = "/tmp",
+}
+
+priv fn ext_pin() -> ExtPin needs { std.sys.Env } {
+    let limit = std.num.parse_f64((std.sys.Env.var("OPENCHAMBER_GUEST_UPLOAD_MAX_BYTES") ?? "").trim()) ?? 0.0
+    let temp = std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? "/tmp"
+    ExtPin {
+        policy: occapabilities.ExtensionPin.capture(),
+        upload_max: if limit >= 1.0 && limit <= 52428800.0 { limit.to_u64() } else { 52428800 },
+        inline: std.sys.Env.var("OPENCHAMBER_GUEST_FRAME_INLINE") == .Some("1"),
+        temp: if temp.len() > 1 && temp.ends_with("/") { temp[0..temp.len() - 1].clone() } else { temp },
+    }
+}
+
+priv struct ExtGrant { grant: str, id: str, until: u64 }
+priv struct ExtCheck { at: u64, version: str, next: str }
+
+// What the old server kept in memory about extensions.
+priv struct ExtState {
+    memory: ocext.Memory = ocext.Memory.new(),
+    grants: Vec<ExtGrant> = [],
+    checks: Map<str, ExtCheck> = Map.new(),
+}
+
+// Every ordinary release. A pinned catalogue and a supervised server answer for themselves.
+priv fn ext_open(config: Access) -> bool { ordinary_guests(config) && !config.profile.path.is_empty() }
+
+priv fn ext_file(config: Access) -> str { "${config.profile.path}/extensions.json" }
+
+priv fn ext_place(config: Access) -> ocext.Place needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let policy = ocext.Policy {}
+    if config.policy is .Some(env) {
+        let rules = env.extensions(config.extensions.policy)
+        policy = ocext.Policy { enterprise: rules.enterprise, allowed: rules.allowed.clone(), local: rules.local }
+    }
+    ocext.Place { file: ext_file(config), home: gh_home(config), builtin_root: builtin_base(config) ?? "",
+        version: config.version.clone(), temp: config.extensions.temp.clone(), policy }
+}
+
+priv fn ext_memory(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ocext.Memory {
+    pages.with_mutex { mut p => p.extensions.memory.clone() }
+}
+
+priv fn ext_settle(pages: std.sync.Shared<std.sync.Mutex<Pages>>, memory: ocext.Memory) {
+    pages.with_mutex { mut p => p.extensions.memory.settle(memory) }
+}
+
+// .None when the store cannot be read, which the old server answered with 500.
+priv fn ext_list(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<Vec<std.json.Value>>
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let memory = ext_memory(pages)
+    let listed = ocext.installed(ext_place(config), mut memory)?
+    ext_settle(pages, memory)
+    for id in listed.recovered { ext_activated(pages, id) }
+    .Some(listed.guests.clone())
+}
+
+// The record of an installed extension, .Null when there is none.
+priv fn ext_find(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<std.json.Value>
+    needs { ocext.Host, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    if !ocext.panel_id(id) { return .Some(.Null) }
+    .Some(ocext.find(ext_list(config, pages)?, id) ?? .Null)
+}
+
+priv fn ext_announce(pages: std.sync.Shared<std.sync.Mutex<Pages>>) { pages.with_mutex { mut p => p.guests_changed = true } }
+priv fn ext_activated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) { ext_announce(pages) }
+priv fn ext_deactivated(pages: std.sync.Shared<std.sync.Mutex<Pages>>, _id: str) { ext_announce(pages) }
+
+// ---- Git
+
+// A stopped Git gets three seconds to remove its own lock files.
+priv fn ext_git(args: Vec<str>, env: Vec<str>, timeout_ms: u64) -> ocext.Ran needs { std.sys.Process, std.sys.Clock } {
+    let bad = ocext.Ran { ok: false }
+    let cmd = std.sys.command(satellite_program())
+    for arg in args {
+        if arg.contains("\0") { return bad }
+        cmd.args.push(arg.clone())
+    }
+    cmd.env = .Some(env.clone())
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = true
+    let child = std.sys.spawn_io(cmd, options) ?? return bad
+    defer std.sys.IoChild.abort(move child)
+    child.close_stdin()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let (reading, noisy) = (true, true)
+    let end = std.sys.Clock.now() + timeout_ms * 1000000
+    let kill_at: u64 = 0
+    while reading || noisy {
+        let now = std.sys.Clock.now()
+        if kill_at == 0 && now >= end {
+            std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM) ?? ()
+            kill_at = now + 3000000000
+        } else if kill_at != 0 && now >= kill_at { break }
+        let fresh = std.bytes.Bytes.new()
+        if reading {
+            reading = (child.read_stdout_within(mut fresh, if noisy { 20000000 } else { 200000000 }) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => 1,
+                std.sys.IoError { .. } => 0,
+            }) != 0
+            if out.len() < 16777216 { out.push_bytes(fresh.view_of()) }
+        }
+        if noisy {
+            fresh = std.bytes.Bytes.new()
+            noisy = (child.read_stderr_within(mut fresh, if reading { 1000000 } else { 200000000 }) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => 1,
+                std.sys.IoError { .. } => 0,
+            }) != 0
+            err.push_bytes(fresh.view_of())
+            if err.len() > 4096 {
+                let tail = std.bytes.Bytes.new()
+                tail.push_bytes(err.view_of()[err.len() - 4096..err.len()])
+                err = move tail
+            }
+        }
+    }
+    let exit: Option<std.sys.Exit> = child.wait_within(if kill_at == 0 { 5000000000 } else { 1000000 }) ?? .None
+    ocext.Ran { ok: kill_at == 0 && exit is .Some(.Code(n)) && n == 0, out: std.text.from_utf8_lossy(out.view_of()), err: std.text.from_utf8_lossy(err.view_of()) }
+}
+
+priv fn ext_git_env(extra: Vec<str>) -> Vec<str> needs { std.sys.Env } {
+    let all = extra.clone()
+    for item in ["GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=echo"] { all.push(item.clone()) }
+    net_env(all)
+}
+
+// Arguments and environment with the account or key of an identity, .None when it cannot be prepared.
+priv fn ext_git_way(config: Access, source: str, identity: str) -> Option<(Vec<str>, Vec<str>)>
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Random, http.Client } {
+    let ssh = (std.sys.Env.var("GIT_SSH_COMMAND") ?? "").trim()
+    let account: std.json.Value = .Null
+    if !identity.is_empty() && identity != "global" {
+        let doc = std.json.Value.parse(agent_file("${config.profile.path}/git-identities.json")?.raw?) ?? return .None
+        let rows = doc.get("profiles") ?? return .None
+        let row: std.json.Value = .Null
+        for i in 0..rows.len() {
+            let item = rows.at(i) ?? .Null
+            if row.is_null() && field_text(item, "id") == identity { row = item }
+        }
+        if row.is_null() { return .None }
+        let key = field_text(row, "sshKey")
+        if !key.is_empty() { ssh = "ssh -i ${ext_ssh_path(config, key)} -o IdentitiesOnly=yes" }
+        if field_text(row, "transport") == "account" { account = row.get("account") ?? .Null }
+    }
+    if ocext.ssh_git_url(source) {
+        if ssh.is_empty() {
+            ssh = ext_git(["config", "--global", "--get", "core.sshCommand"], ext_git_env([]), 20000).out.trim()
+            let chosen = std.sys.Env.var("GIT_SSH") ?? ""
+            if ssh.is_empty() { ssh = if chosen.is_empty() { "ssh" } else { ext_ssh_path(config, chosen) } }
+        }
+        return .Some(([], ext_git_env(["GIT_SSH_COMMAND=$ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new", "GIT_SSH_VARIANT=ssh"])))
+    }
+    let https = ocext.https_git_url(source)
+    let args: Vec<str> = if https { ["-c", "http.followRedirects=false"] } else { [] }
+    if account.is_object() {
+        if !https { return .None }
+        let ask = std.json.object()
+        ask.push("transportMode", .Str("managed"))
+        ask.push("credentialAccount", account.clone())
+        let chosen = clone_credentials(config, ask.finish(), source)?
+        let (prefix, env) = net_way(config, "managed", chosen.reference, source) catch { _ => return .None }
+        for arg in args { prefix.push(arg.clone()) }
+        return .Some((prefix, env))
+    }
+    .Some((args, ext_git_env(if ssh.is_empty() { [] } else { ["GIT_SSH_COMMAND=$ssh"] })))
+}
+
+priv fn ext_ssh_path(config: Access, path: str) -> str {
+    let full = if path.starts_with("~/") { "${gh_home(config)}/${path[2..path.len()]}" } else { path.clone() }
+    "'${full.replace("'", "'\\''")}'"
+}
+
+// Git may have been built with another TLS library than its settings name.
+priv fn ext_git_retry(args: Vec<str>, env: Vec<str>, timeout_ms: u64) -> ocext.Ran needs { std.sys.Process, std.sys.Clock } {
+    let first = ext_git(args, env, timeout_ms)
+    if first.ok { return first }
+    let low = std.text.ascii_lower_str(first.err)
+    let at = low.find("unsupported ssl backend") ?? return first
+    let mark = "supported ssl backends:"
+    let from = (low.find_from(mark, at + 23) ?? return first) + mark.len()
+    let name = ""
+    for i in from..low.len() {
+        let c = low.byte(i)
+        let word = c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+        if word { name.push(low[i..i + 1]) } else if !name.is_empty() { break }
+    }
+    if name.is_empty() { return first }
+    let again: Vec<str> = ["-c", "http.sslBackend=$name"]
+    for arg in args { again.push(arg.clone()) }
+    ext_git(again, env, timeout_ms)
+}
+
+// ---- What domains/ocext asks of the server
+
+priv layer ExtHost(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap): ocext.Host
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random, http.Client } {
+    fn lock(path: str, wait_ms: u64) -> str {
+        let dir = std.os.DirFd.open_dir(ocext.folder_of(path)) ?? return ""
+        defer dir.close_quiet()
+        let pin = source_lock_take(dir, std.path.file_name(path) ?? "", wait_ms) ?? return ""
+        "${pin.dev}:${pin.inode}"
+    }
+    fn unlock(path: str, token: str) {
+        let parts = token.split(":")
+        if parts.len() != 2 { return }
+        let dir = std.os.DirFd.open_dir(ocext.folder_of(path)) ?? return
+        defer dir.close_quiet()
+        source_lock_release(dir, Profile { path: std.path.file_name(path) ?? "", dev: std.num.parse_u64(parts[0]) ?? 0, inode: std.num.parse_u64(parts[1]) ?? 0 })
+    }
+    fn stop(_id: str) {}
+    fn forget_options(_id: str) {}
+    fn warn(text: str) { pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(), text, 0, "") } }
+    fn git(args: Vec<str>, timeout_ms: u64) -> ocext.Ran {
+        provide { std.sys.Env.Fixed(env.clone()) } { ext_git(args, ext_git_env([]), timeout_ms) }
+    }
+    fn git_network(source: str, identity: str, args: Vec<str>, timeout_ms: u64) -> Option<ocext.Ran> {
+        let (prefix, own) = (provide { std.sys.Env.Fixed(env.clone()) } { ext_git_way(config, source, identity) })?
+        for arg in args { prefix.push(arg.clone()) }
+        .Some(ext_git_retry(prefix, own, timeout_ms))
+    }
+}

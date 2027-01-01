@@ -1,0 +1,130 @@
+namespace ocmanifest
+
+priv fn wait_param_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "type") is .Some(x) {
+        if as_enum(.Some(x), ["string", "number", "boolean"], key_at(base, "type"), mut issues) is .Some(s) {
+            out.push("type", .Str(s))
+        }
+    } else {
+        add_issue(mut issues, key_at(base, "type"), "invalid_value", "Invalid option: expected one of \"string\"|\"number\"|\"boolean\"", true)
+    }
+    if get_field(obj, "description") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "description"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "description")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 200, p, mut issues) {
+                out.push("description", .Str(s))
+            }
+        }
+    }
+    if get_field(obj, "required") is .Some(x) {
+        if true_literal(.Some(x), key_at(base, "required"), mut issues) is .Some(_) {
+            out.push("required", .Bool(true))
+        }
+    }
+    if issues.len() == start { unrecognized(obj, ["type", "description", "required"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn wait_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "id") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "id"), mut issues) is .Some(s) {
+            if check_regex(wait_id_ok(s.clone()), "/^[a-z][a-z0-9-]{0,31}$/", key_at(base, "id"), mut issues) {
+                out.push("id", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "id"), "string", .None) }
+    if get_field(obj, "title") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "title"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "title")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 40, p, mut issues) {
+                out.push("title", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "title"), "string", .None) }
+    if get_field(obj, "description") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "description"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "description")
+            if check_str_min(s.clone(), 1, p.clone(), mut issues) && check_str_max(s.clone(), 200, p, mut issues) {
+                out.push("description", .Str(s))
+            }
+        }
+    } else { add_type_issue(mut issues, key_at(base, "description"), "string", .None) }
+    if get_field(obj, "params") is .Some(x) {
+        let p = key_at(base, "params")
+        let rec_start = issues.len()
+        if as_record(.Some(x), p.clone(), mut issues) is .Some(rec) {
+            let out_rec = std.json.object()
+            if rec is .Object { keys, values } {
+                for i in 0..keys.len() {
+                    let key = keys[i].clone()
+                    if key == "__proto__" { continue }
+                    let kp = key_at(p.clone(), key.clone())
+                    if !wait_param_name_ok(key.clone()) {
+                        add_issue(mut issues, kp.clone(), "invalid_key", "Invalid key in record", true)
+                    } else if wait_param_schema(.Some(values[i].clone()), kp.clone(), mut issues) is .Some(val) {
+                        out_rec.push(key.clone(), val)
+                    }
+                }
+                if issues.len() == rec_start {
+                    if keys.len() > 8 {
+                        add_issue(mut issues, p.clone(), "custom", "at most 8 params", false)
+                    }
+                }
+                if issues.len() == rec_start { out.push("params", out_rec.finish()) }
+            }
+        }
+    }
+    if get_field(obj, "interval") is .Some(x) {
+        if as_number(.Some(x), key_at(base, "interval"), mut issues) is .Some(n) {
+            if as_int(n, key_at(base, "interval"), mut issues) is .Some(i) {
+                let p = key_at(base, "interval")
+                if i < 10000.0 { check_num_min(i, 10000.0, true, p, mut issues) }
+                else if i > 3600000.0 { check_num_max(i, 3600000.0, true, p, mut issues) }
+                else { out.push("interval", std.json.Value.from_f64(i)) }
+            }
+        }
+    }
+    if get_field(obj, "stop") is .Some(x) {
+        if true_literal(.Some(x), key_at(base, "stop"), mut issues) is .Some(_) {
+            out.push("stop", .Bool(true))
+        }
+    }
+    if issues.len() == start { unrecognized(obj, ["id", "title", "description", "params", "interval", "stop"], base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+pub fn waits_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 8 {
+        check_arr_max(items.len(), 8, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        if wait_schema(.Some(items[i].clone()), index_at(base.clone(), i), mut issues) is .Some(val) {
+            list.push(val)
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_min(items.len(), 1, base.clone(), mut issues)
+        if issues.len() == arr_start { check_arr_max(items.len(), 8, base.clone(), mut issues) }
+        if issues.len() == arr_start && !unique_ids(list, "id") {
+            add_issue(mut issues, base.clone(), "custom", "wait ids must be unique", false)
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}

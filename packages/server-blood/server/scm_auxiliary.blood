@@ -4,11 +4,11 @@ namespace server
 // one committed gitlink, even when the caller edits a different entry.
 priv fn sa_discover(root: str, path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
     let dir = "$root/.git"
-    let head = (repo_text("$dir/HEAD") ?? return .None).trim()
+    let head = (repo_file("$dir/HEAD") ?? return .None).trim()
     if !head.starts_with("ref: refs/heads/") || !ocgitnet.valid_id(head[16..]) ||
         directory("$dir/refs/heads").is_empty() || !repo_missing("$dir/refs/replace") ||
         !repo_missing("$dir/packed-refs") || !repo_missing("$dir/objects/info/alternates") { return .None }
-    let id = (repo_text("$dir/${head[5..]}") ?? return .None).trim()
+    let id = (repo_file("$dir/${head[5..]}") ?? return .None).trim()
     let modules = ocgit.committed_modules(dir,id) ?? return .None
     let names = Set.new<str>()
     let name = ""

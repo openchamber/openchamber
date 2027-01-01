@@ -1,0 +1,48 @@
+namespace occapabilities
+
+// What an administrator lets extensions do while enterprise mode is on.
+pub struct ExtensionPolicy {
+    pub enterprise: bool = false
+    pub allowed: Vec<str> = []
+    pub local: bool = false
+}
+
+// The environment's half, captured once from the host at start.
+pub struct ExtensionPin {
+    priv allowed: Vec<str> = []
+    priv local: bool = false
+}
+
+pub fn ExtensionPin.empty() -> ExtensionPin { ExtensionPin {} }
+
+pub fn ExtensionPin.capture() -> ExtensionPin needs { std.sys.Env } {
+    let allowed: Vec<str> = []
+    for entry in (std.sys.Env.var("OPENCHAMBER_ALLOWED_EXTENSIONS") ?? "").split(",") {
+        let url = trim(entry)
+        if !url.is_empty() { allowed.push(url) }
+    }
+    ExtensionPin { allowed, local: flag("OPENCHAMBER_ALLOW_LOCAL_EXTENSIONS") }
+}
+
+priv fn extension_policy(found: Found, env: PolicyEnv, pin: ExtensionPin) -> ExtensionPolicy needs { Idna } {
+    // A broken file keeps the mode on and allows nothing.
+    let closed = ExtensionPolicy { enterprise: true }
+    let raw = match found {
+        .Absent => "{}",
+        .Broken(_) => return closed,
+        .Text(text) => text.clone(),
+    }
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let value = std.json.Value.parse(raw[start..raw.len()].clone()) ?? return closed
+    let policy = resolve(value, env) ?? return closed
+    let file = policy.source == .Some("policy-file")
+    let out = ExtensionPolicy { enterprise: policy.enterpriseMode, local: (boolean(value, "allowLocalExtensions") ?? .Some(false)) ?? (!file && pin.local) }
+    if value.get_view("allowedExtensions") is .Some(list) {
+        for i in 0..list.len() { out.allowed.push(trim((list.at(i) ?? .Null).as_str() ?? "")) }
+    } else if !file { out.allowed = pin.allowed.clone() }
+    out
+}
+
+pub fn PolicyEnv.extensions(env: PolicyEnv, pin: ExtensionPin) -> ExtensionPolicy needs { std.sys.Fs, Idna } {
+    extension_policy(system_file().1, env, pin)
+}

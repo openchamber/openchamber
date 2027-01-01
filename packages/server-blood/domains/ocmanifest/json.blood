@@ -1,0 +1,305 @@
+namespace ocmanifest
+
+priv fn hex_digit(b: u8) -> i32 {
+    if b >= '0' && b <= '9' { return (b - '0').to_i32() }
+    if b >= 'a' && b <= 'f' { return (b - 'a').to_i32() + 10 }
+    if b >= 'A' && b <= 'F' { return (b - 'A').to_i32() + 10 }
+    -1
+}
+
+priv fn put_cp(mut out: Vec<u8>, cp: u32) {
+    if cp < 0x80 { out.push(cp.to_u8()) }
+    else if cp < 0x800 {
+        out.push(((cp >> 6) | 0xc0).to_u8())
+        out.push(((cp & 0x3f) | 0x80).to_u8())
+    } else if cp < 0x10000 {
+        out.push(((cp >> 12) | 0xe0).to_u8())
+        out.push((((cp >> 6) & 0x3f) | 0x80).to_u8())
+        out.push(((cp & 0x3f) | 0x80).to_u8())
+    } else {
+        out.push(((cp >> 18) | 0xf0).to_u8())
+        out.push((((cp >> 12) & 0x3f) | 0x80).to_u8())
+        out.push((((cp >> 6) & 0x3f) | 0x80).to_u8())
+        out.push(((cp & 0x3f) | 0x80).to_u8())
+    }
+}
+
+pub struct JsonReader {
+    priv text: str,
+    priv at: u64,
+}
+
+pub fn JsonReader.new(text: str) -> JsonReader { JsonReader { text: text.clone(), at: 0 } }
+
+priv fn JsonReader.space(mut r: JsonReader) {
+    while r.at < r.text.len() {
+        let b = r.text.byte(r.at)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { r.at += 1 } else { break }
+    }
+}
+
+priv fn JsonReader.hex4(r: JsonReader, at: u64) -> Option<u32> {
+    if at + 4 > r.text.len() { return .None }
+    let n: u32 = 0
+    for i in 0..4 {
+        let d = hex_digit(r.text.byte(at + i))
+        if d < 0 { return .None }
+        n = n * 16 + d.to_u32()
+    }
+    .Some(n)
+}
+
+priv fn JsonReader.string(mut r: JsonReader) -> Option<str> {
+    if r.at >= r.text.len() || r.text.byte(r.at) != '"' { return .None }
+    r.at += 1
+    let out: Vec<u8> = []
+    while r.at < r.text.len() {
+        let b = r.text.byte(r.at)
+        if b == '"' {
+            r.at += 1
+            return (try std.text.from_utf8(out)).ok()
+        }
+        if b == '\\' {
+            r.at += 1
+            if r.at >= r.text.len() { return .None }
+            let e = r.text.byte(r.at)
+            r.at += 1
+            if e == '"' || e == '\\' || e == '/' { out.push(e) }
+            else if e == 'b' { out.push(0x08) }
+            else if e == 'f' { out.push(0x0c) }
+            else if e == 'n' { out.push(0x0a) }
+            else if e == 'r' { out.push(0x0d) }
+            else if e == 't' { out.push(0x09) }
+            else if e == 'u' {
+                let hi = r.hex4(r.at) ?? return .None
+                r.at += 4
+                let cp = hi
+                if hi >= 0xd800 && hi <= 0xdbff {
+                    if r.at + 6 <= r.text.len() && r.text.byte(r.at) == '\\' && r.text.byte(r.at + 1) == 'u' {
+                        let lo = r.hex4(r.at + 2) ?? return .None
+                        if lo >= 0xdc00 && lo <= 0xdfff {
+                            cp = 0x10000 + ((hi - 0xd800) << 10) + (lo - 0xdc00)
+                            r.at += 6
+                        } else { cp = 0xfffd }
+                    } else { cp = 0xfffd }
+                } else if hi >= 0xdc00 && hi <= 0xdfff { cp = 0xfffd }
+                put_cp(mut out, cp)
+            } else { return .None }
+            continue
+        }
+        if b < 0x20 { return .None }
+        out.push(b)
+        r.at += 1
+    }
+    .None
+}
+
+priv fn JsonReader.number(mut r: JsonReader) -> Option<std.json.Value> {
+    let start = r.at
+    if r.at < r.text.len() && r.text.byte(r.at) == '-' { r.at += 1 }
+    if r.at >= r.text.len() { return .None }
+    if r.text.byte(r.at) == '0' {
+        r.at += 1
+        if r.at < r.text.len() {
+            let b = r.text.byte(r.at)
+            if b >= '0' && b <= '9' { return .None }
+        }
+    } else {
+        let b = r.text.byte(r.at)
+        if b < '1' || b > '9' { return .None }
+        while r.at < r.text.len() {
+            let c = r.text.byte(r.at)
+            if c >= '0' && c <= '9' { r.at += 1 } else { break }
+        }
+    }
+    if r.at < r.text.len() && r.text.byte(r.at) == '.' {
+        r.at += 1
+        let digits = r.at
+        while r.at < r.text.len() {
+            let c = r.text.byte(r.at)
+            if c >= '0' && c <= '9' { r.at += 1 } else { break }
+        }
+        if r.at == digits { return .None }
+    }
+    if r.at < r.text.len() && (r.text.byte(r.at) == 'e' || r.text.byte(r.at) == 'E') {
+        r.at += 1
+        if r.at < r.text.len() && (r.text.byte(r.at) == '+' || r.text.byte(r.at) == '-') { r.at += 1 }
+        let digits = r.at
+        while r.at < r.text.len() {
+            let c = r.text.byte(r.at)
+            if c >= '0' && c <= '9' { r.at += 1 } else { break }
+        }
+        if r.at == digits { return .None }
+    }
+    let raw = r.text[start..r.at].clone()
+    let n = std.num.parse_f64(raw) ?? return .None
+    .Some(std.json.Value.from_f64(n))
+}
+
+priv fn array_index(key: str) -> Option<u64> {
+    if key.is_empty() || key.len() > 10 { return .None }
+    if key.len() > 1 && key.byte(0) == '0' { return .None }
+    let n: u64 = 0
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if b < '0' || b > '9' { return .None }
+        let next = n * 10 + (b - '0').to_u64()
+        if next < n { return .None }
+        n = next
+    }
+    if n > 4294967294 { return .None }
+    .Some(n)
+}
+
+priv struct Entry { key: str, value: std.json.Value }
+
+priv fn JsonReader.value(mut r: JsonReader, depth: u64) -> Option<std.json.Value> {
+    if depth > 512 { return .None }
+    r.space()
+    if r.at >= r.text.len() { return .None }
+    let b = r.text.byte(r.at)
+    if b == '"' {
+        let s = r.string()? 
+        return .Some(.Str(s))
+    }
+    if b == '{' {
+        r.at += 1
+        r.space()
+        let entries: Vec<Entry> = []
+        if r.at < r.text.len() && r.text.byte(r.at) == '}' {
+            r.at += 1
+            return .Some(std.json.object().finish())
+        }
+        loop {
+            r.space()
+            let key = r.string()?
+            r.space()
+            if r.at >= r.text.len() || r.text.byte(r.at) != ':' { return .None }
+            r.at += 1
+            let value = r.value(depth + 1)?
+            let found = false
+            for e in mut entries {
+                if e.key == key {
+                    e.value = value.clone()
+                    found = true
+                    break
+                }
+            }
+            if !found { entries.push(Entry { key, value }) }
+            r.space()
+            if r.at >= r.text.len() { return .None }
+            let sep = r.text.byte(r.at)
+            r.at += 1
+            if sep == '}' { break }
+            if sep != ',' { return .None }
+        }
+        let indices: Vec<Entry> = []
+        let others: Vec<Entry> = []
+        for e in entries {
+            if array_index(e.key) is .Some(_) { indices.push(e.clone()) } else { others.push(e.clone()) }
+        }
+        // insertion sort the array-index keys ascending
+        for i in 1..indices.len() {
+            let cur = indices[i].clone()
+            let cur_idx = array_index(cur.key) ?? 0
+            let j = i
+            while j > 0 {
+                let prev_idx = array_index(indices[j - 1].key) ?? 0
+                if prev_idx <= cur_idx { break }
+                indices[j] = indices[j - 1].clone()
+                j -= 1
+            }
+            indices[j] = cur
+        }
+        let out = std.json.object()
+        for e in indices { out.push(e.key, e.value) }
+        for e in others { out.push(e.key, e.value) }
+        return .Some(out.finish())
+    }
+    if b == '[' {
+        r.at += 1
+        r.space()
+        let items: Vec<std.json.Value> = []
+        if r.at < r.text.len() && r.text.byte(r.at) == ']' {
+            r.at += 1
+            return .Some(value_list(items))
+        }
+        loop {
+            let v = r.value(depth + 1)?
+            items.push(v)
+            r.space()
+            if r.at >= r.text.len() { return .None }
+            let sep = r.text.byte(r.at)
+            r.at += 1
+            if sep == ']' { break }
+            if sep != ',' { return .None }
+        }
+        return .Some(value_list(items))
+    }
+    if b == 't' {
+        if r.at + 4 <= r.text.len() && r.text[r.at..r.at + 4] == "true" { r.at += 4; return .Some(.Bool(true)) }
+        return .None
+    }
+    if b == 'f' {
+        if r.at + 5 <= r.text.len() && r.text[r.at..r.at + 5] == "false" { r.at += 5; return .Some(.Bool(false)) }
+        return .None
+    }
+    if b == 'n' {
+        if r.at + 4 <= r.text.len() && r.text[r.at..r.at + 4] == "null" { r.at += 4; return .Some(.Null) }
+        return .None
+    }
+    if b == '-' || (b >= '0' && b <= '9') { return r.number() }
+    .None
+}
+
+pub fn parse_json(text: str) -> Option<std.json.Value> {
+    let r = JsonReader.new(text)
+    let v = r.value(0)?
+    r.space()
+    if r.at != r.text.len() { return .None }
+    .Some(v)
+}
+
+pub fn same_value(a: std.json.Value, b: std.json.Value) -> bool {
+    if a.is_null() || b.is_null() { return a.is_null() && b.is_null() }
+    if a.is_bool() || b.is_bool() {
+        let .Some(x) = a.as_bool() else { return false }
+        let .Some(y) = b.as_bool() else { return false }
+        return x == y
+    }
+    if a.is_number() || b.is_number() {
+        let .Some(x) = a.as_f64() else { return false }
+        let .Some(y) = b.as_f64() else { return false }
+        return x == y
+    }
+    if a.is_str() || b.is_str() {
+        let .Some(x) = a.as_str() else { return false }
+        let .Some(y) = b.as_str() else { return false }
+        return x == y
+    }
+    if a.is_array() || b.is_array() {
+        if !a.is_array() || !b.is_array() { return false }
+        if a.len() != b.len() { return false }
+        for i in 0..a.len() {
+            if !same_value(a.at(i) ?? .Null, b.at(i) ?? .Null) { return false }
+        }
+        return true
+    }
+    if a.is_object() || b.is_object() {
+        if !a.is_object() || !b.is_object() { return false }
+        if a is .Object { keys: ak, values: av } && b is .Object { keys: bk, values: bv } {
+            if ak.len() != bk.len() { return false }
+            for i in 0..ak.len() {
+                if ak[i] != bk[i] { return false }
+                if !same_value(av[i], bv[i]) { return false }
+            }
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_object_key(v: std.json.Value, key: str) -> bool {
+    if !v.is_object() { return false }
+    v.get_view(key).is_some()
+}

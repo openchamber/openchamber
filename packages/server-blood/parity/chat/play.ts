@@ -64,7 +64,7 @@ const DOOR = `#!/usr/bin/node
 const net = require('node:net');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.7.0'); process.exit(0); }
-require('node:fs').writeFileSync('/p/tmp/opencode-env.json', JSON.stringify({ env: process.env, args, pid: process.pid }));
+require('node:fs').writeFileSync('/p/tmp/opencode-env.json', JSON.stringify({ env: process.env, args }));
 const of = (name, other) => { const at = args.indexOf(name); return at < 0 ? other : args[at + 1]; };
 const server = net.createServer((near) => {
   const far = net.connect(STUB, '127.0.0.1');
@@ -225,7 +225,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     open.set(name, { close: () => { open.delete(name); ws.close(); } });
   };
   const start = async () => {
-    child = spawn(['bwrap', '--die-with-parent', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
+    child = spawn(['bwrap', '--die-with-parent', '--unshare-pid', '--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...['bin', 'sbin', 'lib', 'lib64'].flatMap((name) => ['--symlink', `usr/${name}`, `/${name}`]),
       '--dev', '/dev', '--proc', '/proc', '--dir', '/tmp', '--ro-bind', old, old, ...mounts, ...(world ? world.world.binds(world.number) : []), ...(existsSync(kit) ? ['--ro-bind', kit, kit] : []), '--bind', root, '/p', '--chdir', '/p/project', '--clearenv',
       ...Object.entries(env).flatMap(([key, value]) => ['--setenv', key, value]), ...command], { env: { PATH: process.env.PATH ?? '' }, stdout: Bun.file(path.join(root, 'log.txt')), stderr: Bun.file(path.join(root, 'err.txt')) });
     for (let i = 0; i < 400; i += 1) {
@@ -246,15 +246,14 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   const halt = async (signal: 'SIGTERM' | 'SIGKILL') => {
     for (const item of [...open.values()]) item.close();
     if (!child) return;
-    // Without namespaces of processes bwrap turns into the server, so the signal reaches it.
-    child.kill(signal);
+    // Everything a scene starts lives in its own namespace of processes and dies with it, also when this run is killed.
+    // bwrap and the first process in there pass no signals on, so the server is found under them.
+    const below = (pid: string) => { try { return readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(' ')[0]!; } catch { return ''; } };
+    const server = Number(below(below(String(child.pid))));
+    if (server > 1) process.kill(server, signal);
     await Promise.race([child.exited, Bun.sleep(6000)]);
     child.kill('SIGKILL');
     await child.exited;
-    // A killed server leaves its OpenCode behind, and in here the next one cannot look at it to take it over.
-    const mark = path.join(root, 'tmp/opencode-env.json');
-    const pid = existsSync(mark) ? Number(fieldOf(JSON.parse(readFileSync(mark, 'utf8')) as Json, 'pid')) : 0;
-    if (pid > 1 && existsSync(`/proc/${pid}/cmdline`) && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('/p/bin/opencode')) process.kill(pid, 'SIGKILL');
   };
   const mint = async (role: Role) => {
     if (tokens.has(role) || !['device', 'hub', 'revoked'].includes(role)) return;
