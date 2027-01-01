@@ -96,6 +96,8 @@ const calmText = (text: string, server: Server, exact = false) => {
 
 // Bookkeeping of the new server alone: the old one keeps the open folders in memory.
 const OWN_FILES = new Set(['data/skills-github-meta.json', 'data/opencode-trust.open', 'data/opencode-trust.open.lock']);
+// Empty files two servers of one profile lock, see server/shared_store.blood. The old one had no such locks.
+const ownFile = (name: string) => OWN_FILES.has(name) || name === 'data/turns/' || name === 'data/turns' || name.startsWith('data/turns/');
 type Seen = { status: number; headers: Record<string, string>; text: string; files: Record<string, string>; sent: string[]; world: Json[] };
 const auth = (server: Server, who: Step['who'] = 'owner'): Record<string, string> => {
   const own = { origin: server.url, 'sec-fetch-site': 'same-origin' };
@@ -178,8 +180,8 @@ const rawRequest = (server: Server, step: Step, vars: Record<string, string>, be
     await Bun.sleep(status === 101 ? 450 : (step.settle ?? 0));
     const after = look(server.dir);
     const seen: Seen = { status, headers: responseHeaders, text: calmText(text, server), files: {}, sent: [], world: [] };
-    for (const [name, entry] of after) if (!OWN_FILES.has(name) && !same(before.get(name), entry)) seen.files[name] = calmText(describe(entry), server);
-    for (const name of before.keys()) if (!after.has(name) && !OWN_FILES.has(name)) seen.files[name] = '<removed>';
+    for (const [name, entry] of after) if (!ownFile(name) && !same(before.get(name), entry)) seen.files[name] = calmText(describe(entry), server);
+    for (const name of before.keys()) if (!after.has(name) && !ownFile(name)) seen.files[name] = '<removed>';
     before.clear(); for (const [name, entry] of after) before.set(name, entry);
     seen.sent = await stubRequests(server, step.target);
     seen.world = await worldRequests(server);
@@ -294,8 +296,8 @@ const ask = async (server: Server, step: Step, before: Map<string, Entry>) => {
   const seen: Seen = { status: answer.status, headers: {}, text: '', files: {}, sent: [], world: [] };
   for (const [name, value] of answer.headers) if (!(name in quietHeaders)) seen.headers[name] = name === 'etag' ? '<etag>' : calmText(value, server);
   seen.text = rawText.startsWith('base64:') ? rawText : calmText(rawText, server, step.exact);
-  for (const [name, entry] of after) if (!OWN_FILES.has(name) && !same(before.get(name), entry)) seen.files[name] = calmText(describe(entry), server);
-  for (const name of before.keys()) if (!after.has(name) && !OWN_FILES.has(name)) seen.files[name] = '<removed>';
+  for (const [name, entry] of after) if (!ownFile(name) && !same(before.get(name), entry)) seen.files[name] = calmText(describe(entry), server);
+  for (const name of before.keys()) if (!after.has(name) && !ownFile(name)) seen.files[name] = '<removed>';
   for (const folder of step.left ?? []) seen.files[`${folder} holds`] = readdirSync(path.join(server.dir, folder)).filter((name) => /^(openchamber-update-check-|tmp_)|\.keep$/.test(name)).sort().join(' ');
   before.clear(); for (const [name, entry] of after) before.set(name, entry);
   seen.sent = await stubRequests(server, step.target);
