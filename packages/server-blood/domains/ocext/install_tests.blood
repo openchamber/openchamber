@@ -1,0 +1,106 @@
+namespace ocext
+
+priv layer TestHost: Host needs { std.sys.Fs } {
+    fn lock(path: str, _wait_ms: u64) -> str {
+        if exists(path) { return "" }
+        if put_new(path, "x", 0o600) { "x" } else { "" }
+    }
+    fn unlock(path: str, _token: str) { std.sys.Fs.remove(path) ?? () }
+    fn stop(_id: str) {}
+    fn forget_options(_id: str) {}
+    fn warn(_text: str) {}
+    fn git(_args: Vec<str>, _timeout_ms: u64) -> Ran { Ran { ok: false } }
+    fn git_network(_source: str, _identity: str, _args: Vec<str>, _timeout_ms: u64) -> Option<Ran> { .None }
+}
+
+priv fn write_package(root: str, id: str, version: str, extra: str = "") needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(root) ?? ()
+    let manifest = "{\"name\":\"$id\",\"version\":\"$version\",\"openchamber\":{\"apiVersion\":1,\"contributes\":{\"panel\":{\"id\":\"$id\",\"name\":\"N\",\"icon\":\"puzzle\",\"entry\":\"index.html\"}$extra}}}"
+    std.sys.Fs.write("$root/package.json", std.bytes.of_str(manifest)) ?? ()
+    std.sys.Fs.write("$root/index.html", std.bytes.of_str("<script src=\"./a.js\"></script>")) ?? ()
+    std.sys.Fs.write("$root/a.js", std.bytes.of_str("1")) ?? ()
+}
+
+priv fn listed(place: Place, mut memory: Memory) -> Listing needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Host } { installed(place, mut memory) ?? Listing { guests: [] } }
+
+priv fn code_of(result: Option<Installed>) -> str {
+    match result { .Some(.Done { replaced, .. }) => if replaced { "replaced" } else { "done" }, .Some(.Failed { code, .. }) => code.clone(), .None => "none" }
+}
+
+priv fn install_round() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.NotFound } {
+    let tmp = std.r#test.TempDir.with_prefix("ocext")?
+    defer tmp.close_quiet()
+    let base = real(folder_of(tmp.join("x")?)) ?? ""
+    let place = Place { file: "$base/profile/extensions.json", home: base.clone(), version: "9.9.9" }
+    provide { TestHost } {
+        let memory = Memory {}
+        write_package("$base/src", "demo", "1.0.0", ",\"capabilities\":[\"prompt\"]")
+        assert code_of(install_folder(place, mut memory, "$base/src", Wanted { source: "path" })) == "done"
+        assert code_of(install_folder(place, mut memory, "$base/src", Wanted { source: "path" })) == "already-installed"
+        let store = read_store(place.file) ?? .Null
+        assert strings(field(store, "paths")) == ["$base/src"] && text(field(store, "installedIds"), "$base/src") == "demo"
+        assert !has(store, "portableSources") && std.sys.Fs.stat(place.file)?.mode & 0o777 == 0o600
+        let rows = listed(place, mut memory).guests
+        assert rows.len() == 1 && text(rows[0], "entry") == "index.html" && is_uuid(text(rows[0], "storageId"))
+        assert (approve(place, mut memory, "demo", ["files"], .Null) ?? Approval { status: 0 }).status == 400
+        assert (approve(place, mut memory, "demo", ["prompt"], .Null) ?? Approval { status: 0 }).status == 200
+        assert approved((find(listed(place, mut memory).guests, "demo") ?? .Null))
+        // A copy of the same extension takes its place and keeps its storage.
+        let staging = new_staging(place)
+        write_package(staging, "demo", "2.0.0")
+        assert code_of(install_copied(place, mut memory, staging, Wanted { source: "zip" })) == "id-taken" && !exists(staging)
+        write_package(staging, "demo", "2.0.0")
+        assert code_of(install_copied(place, mut memory, staging, Wanted { source: "zip", replace: true })) == "replaced"
+        let next = (find(listed(place, mut memory).guests, "demo") ?? .Null)
+        assert text(next, "storageId") == text(rows[0], "storageId") && granted(next).is_empty() && text(next, "packageRoot") == "$base/profile/extensions/demo"
+        assert exists("$base/src/package.json")
+        // An update interrupted between its two renames is undone by the next read.
+        write_package("$base/profile/extensions/.old-demo-0123456789ab", "demo", "2.0.0")
+        let st = std.sys.Fs.stat("$base/profile/extensions/.old-demo-0123456789ab")?
+        std.sys.Fs.remove_tree("$base/profile/extensions/demo")?
+        assert write_journal("$base/profile/extensions/.swap-demo-0123456789ab.json", Journal { root: "$base/profile/extensions/demo", identity: "${st.dev}:${st.inode}", parked: [] })
+        memory.forget()
+        assert listed(place, mut memory).recovered == ["demo"] && !exists("$base/profile/extensions/.swap-demo-0123456789ab.json")
+        write_package("$base/next", "demo", "3.0.0")
+        assert swap_checkout(place, "demo", "$base/profile/extensions/demo", "$base/next")
+        discard(detached(place))
+        memory.forget()
+        assert text((find(listed(place, mut memory).guests, "demo") ?? .Null), "version") == "3.0.0"
+        assert checkout_unchanged(place, rows[0]) == false && check_update(place, rows[0]).error == "fetch-failed"
+        assert apply_update(place, mut memory, rows[0], "$base/src") == ("swap-failed", "")
+        assert uninstall(place, mut memory, "demo") == .Some("") && uninstall(place, mut memory, "demo") == .Some("not-found")
+        assert !exists("$base/profile/extensions/demo") && read_text(place.file) == .Some("{\n  \"paths\": []\n}\n")
+    }
+}
+
+test "install, replace, approve, update and remove leave the store the old server expects" { provide { std.sys.Host } { install_round()? } }
+
+test "versions order like the old server" {
+    assert compare_versions("1.2.3", "1.2.10") == .Some(-1) && compare_versions("1.0.0", "1.0.0-rc.1") == .Some(1)
+    assert compare_versions("1.0.0-rc.2", "1.0.0-rc.10") == .Some(-1) && compare_versions("1.0.0-2", "1.0.0-a") == .Some(-1)
+    assert compare_versions("1.0.0+a", "1.0.0") == .Some(0) && compare_versions("1.0", "1.0.0").is_none() && compare_versions(" 1.0.0 ", "1.0.0") == .Some(0)
+}
+
+priv fn archive_names() needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.NotFound } {
+    let tmp = std.r#test.TempDir.with_prefix("ocext")?
+    defer tmp.close_quiet()
+    let base = real(folder_of(tmp.join("x")?)) ?? ""
+    assert extract_zip(one_file("a/b.txt", "hi").view_of(), "$base/x") && read_text("$base/x/a/b.txt") == .Some("hi")
+    for name in ["../b.txt", "/b.txt", "./b.txt", "a\\b"] { assert !extract_zip(one_file(name, "hi").view_of(), "$base/y") }
+    assert !exists("$base/b.txt")
+}
+
+test "an archive cannot write outside its folder" { provide { std.sys.Host } { archive_names()? } }
+
+priv fn one_file(name: str, data: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([0x50, 0x4b, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    out.push_u32_le(data.len().to_u32())
+    out.push_u32_le(data.len().to_u32())
+    out.push_u16_le(name.len().to_u16())
+    out.push_u16_le(0)
+    out.push_str(name)
+    out.push_str(data)
+    out.push_bytes([0x50, 0x4b, 1, 2])
+    std.bytes.Bytes.into_vec(move out)
+}

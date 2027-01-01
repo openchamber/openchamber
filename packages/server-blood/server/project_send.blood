@@ -178,7 +178,7 @@ priv fn project_subfolders(config: Access, root: ocfiles.Root) -> Vec<ProjectSub
         let .Some(pin) = ocfiles.Root.pin(path) else { continue }
         let folder = ProjectSubfolder { directory: path.clone(), dev: pin.dev, inode: pin.inode }
         if trees.lookup(path) is .Some(admin) {
-            if repo_text("$path/.git") != .Some("gitdir: $admin\n") || !repo_missing("$admin/config.worktree") { continue }
+            if repo_file("$path/.git") != .Some("gitdir: $admin\n") || !repo_missing("$admin/config.worktree") { continue }
             let .Some(marker) = ocfiles.Root.pin(admin) else { continue }
             let .Some(co) = repo_bind(path) else { continue }
             if co.git_dir != admin || co.common_dir != "${root.path}/.git" || !marker.current() { continue }

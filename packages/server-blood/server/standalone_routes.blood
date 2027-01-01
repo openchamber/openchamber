@@ -160,48 +160,49 @@ priv fn standalone_routes(mut b: http.RouterBuilder) fails { http.RouteConflict 
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/github", 333, small_flow)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/rotate", 334, small_flow)?
     b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/webhook/secret", 335, small_flow)?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/workflow-reads", 359, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Delete, "/api/guests/{id}", 340, read)?
-    b.add_with_plan(http.Method.Get, "/api/guest-files/{grant}/*filePath", 341, read)?
-    b.add_with_plan(http.Method.Get, "/api/guests", 342, read)?
-    b.add_with_plan(http.Method.Get, "/api/guests/{id}/*filePath", 343, read)?
-    b.add_with_plan(http.Method.Get, "/api/guests/sync-removals", 344, read)?
-    b.add_with_plan(http.Method.Post, "/api/guests", 345, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/frame-grant", 346, read)?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/sync-removal/keep", 347, read)?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/update", 348, read)?
-    b.add_with_plan(http.Method.Post, "/api/guests/updates/check", 349, .Worker { max_bytes: .Some(16384) })?
-    b.add(http.Method.Post, "/api/guests/upload", 350, http.RoutePolicy { max_body: .Some(52428800), body_plan: .Worker { max_bytes: .Some(52428800) } })?
-    b.add_with_plan(http.Method.Put, "/api/guests/{id}/capabilities", 351, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Put, "/api/guests/{id}/enabled", 352, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Put, "/api/guests/{id}/folders", 353, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Put, "/api/guests/{id}/notify-enabled", 354, .Worker { max_bytes: .Some(16384) })?
-    b.add(http.Method.Post, "/api/guests/{id}/storage", 355, http.RoutePolicy { max_body: .Some(81920), body_plan: .Worker { max_bytes: .Some(81920) } })?
-    b.add_with_plan(http.Method.Delete, "/api/guests/{id}/oauth", 360, read)?
-    b.add_with_plan(http.Method.Get, "/api/guests/marks", 361, read)?
-    b.add_with_plan(http.Method.Get, "/api/guests/{id}/oauth/callback", 362, read)?
-    b.add_with_plan(http.Method.Get, "/api/guests/{id}/oauth/status", 363, read)?
-    b.add_with_plan(http.Method.Get, "/api/guests/{id}/opencode-plugin/options", 364, read)?
-    b.add_with_plan(http.Method.Get, "/api/guests/{id}/service/failure", 365, read)?
-    b.add_with_plan(http.Method.Get, "/api/guests/{id}/service/status", 366, read)?
-    b.add_with_plan(http.Method.Patch, "/api/guests/{id}/settings", 367, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/files", 368, .Worker { max_bytes: .Some(12582912) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/generate", 369, .Worker { max_bytes: .Some(524288) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/mentions/resolve", 370, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/notify", 371, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/oauth/start", 372, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/opencode-plugin/global-config", 373, .Worker { max_bytes: .Some(1048576) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/request", 374, .Worker { max_bytes: .Some(81920) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/service/request", 375, .Worker { max_bytes: .Some(1048576) })?
-    b.add(http.Method.Post, "/api/guests/{id}/service/transfer", 376, http.RoutePolicy { max_body: .Some(67371012), body_plan: .Worker { max_bytes: .Some(67371012) } })?
-    b.add_with_plan(http.Method.Post, "/api/guests/mentions/search", 377, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Put, "/api/guests/{id}/oauth/client", 378, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Put, "/api/guests/{id}/opencode-plugin/options", 379, .Worker { max_bytes: .Some(98304) })?
-    b.add_with_plan(http.Method.Put, "/api/guests/{id}/service/sockets", 380, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Put, "/api/guests/{id}/settings", 381, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Put, "/api/guests/{id}/token", 382, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/inline-widgets/content", 383, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Post, "/api/guests/{id}/inline-widgets/action", 384, .Worker { max_bytes: .Some(16384) })?
+    // Names arrive encoded, as Express read them. ext_limit refuses a large body in the old words.
+    b.add(http.Method.Post, "/api/guests/{id}/workflow-reads", 359, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Delete, "/api/guests/{id}", 340, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Get, "/api/guest-files/{grant}/*filePath", 341, ext_plan(0))?
+    b.add(http.Method.Get, "/api/guests", 342, ext_plan(0))?
+    b.add(http.Method.Get, "/api/guests/{id}/*filePath", 343, ext_plan(0))?
+    b.add(http.Method.Get, "/api/guests/sync-removals", 344, ext_plan(0))?
+    b.add(http.Method.Post, "/api/guests", 345, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/frame-grant", 346, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/sync-removal/keep", 347, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/update", 348, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/updates/check", 349, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/upload", 350, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/guests/{id}/capabilities", 351, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/guests/{id}/enabled", 352, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/guests/{id}/folders", 353, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/guests/{id}/notify-enabled", 354, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/storage", 355, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Delete, "/api/guests/{id}/oauth", 360, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Get, "/api/guests/marks", 361, ext_plan(0))?
+    b.add(http.Method.Get, "/api/guests/{id}/oauth/callback", 362, ext_plan(0))?
+    b.add(http.Method.Get, "/api/guests/{id}/oauth/status", 363, ext_plan(0))?
+    b.add(http.Method.Get, "/api/guests/{id}/opencode-plugin/options", 364, ext_plan(0))?
+    b.add(http.Method.Get, "/api/guests/{id}/service/failure", 365, ext_plan(0))?
+    b.add(http.Method.Get, "/api/guests/{id}/service/status", 366, ext_plan(0))?
+    b.add(http.Method.Patch, "/api/guests/{id}/settings", 367, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/files", 368, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/generate", 369, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/mentions/resolve", 370, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/notify", 371, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/oauth/start", 372, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/opencode-plugin/global-config", 373, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/request", 374, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/service/request", 375, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/service/transfer", 376, ext_plan(67371012))?
+    b.add(http.Method.Post, "/api/guests/mentions/search", 377, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/guests/{id}/oauth/client", 378, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/guests/{id}/opencode-plugin/options", 379, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/guests/{id}/service/sockets", 380, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/guests/{id}/settings", 381, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Put, "/api/guests/{id}/token", 382, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/inline-widgets/content", 383, ext_plan(WEB_WIRE))?
+    b.add(http.Method.Post, "/api/guests/{id}/inline-widgets/action", 384, ext_plan(WEB_WIRE))?
     let net = http.BodyPlan.Worker { max_bytes: .Some(65536) }
     b.add_with_plan(http.Method.Delete, "/api/git/remote-branches", 390, net)?
     b.add_with_plan(http.Method.Delete, "/api/git/remotes", 391, net)?

@@ -65,6 +65,8 @@ priv struct Access {
     git_group_access: bool = false,
     // The open project of a request outside the launch folder.
     git_primary: str = "",
+    // The folder a Git request named, when `root` is the checkout around it.
+    git_from: str = "",
     session_tree_root: Profile = Profile {},
     git_empty: bool = false,
     git_destination: str = "",
@@ -158,12 +160,13 @@ priv struct Access {
     session_ms: u64 = 43200000,
     trusted_ms: u64 = 604800000,
     refused_selection: str = "",
+    extensions: ExtPin = ExtPin {},
     pub options: octrust.Options = octrust.Options { home: "", global_dirs: [] },
     speech: SpeechEnv = SpeechEnv {},
 }
 
 priv fn directory_scope(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<http.Response> needs { std.sys.Fs } {
-    if git_group_route(req.route_id) || knowledge_group(req.route_id) { return .None }
+    if git_group_route(req.route_id) || knowledge_group(req.route_id) || (ext_route(req.route_id) && ext_open(config)) { return .None }
     // Any folder may be named elsewhere, see folder_open. The answer to a wrong one waits for the sign-in.
     if !folder_fixed(config) { return .None }
     let marker = fields.get("x-opencode-directory-encoding")
@@ -585,7 +588,8 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     }
     // A device key opens what a browser session opens. It never manages others.
     let device = (!in_tunnel || session.machine) && valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
-    if git_group_route(req.route_id) || knowledge_group(req.route_id) {
+    if git_group_route(req.route_id) || knowledge_group(req.route_id) || (ext_route(req.route_id) && ext_open(config)) {
+        if ext_free(req.route_id) { return .Proceed }
         // Repository credentials authenticate themselves in their handler.
         if req.route_id == 404 || valid || device_request(req, config) || (hub(req, config).is_some() && !machine_transit(req)) { return .Proceed }
         if config.web_session && !config.ui_password.is_empty() {
@@ -608,7 +612,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return machine_action_admit(req, config, fields, valid, device || session.keyed.is_some())
     }
     if view_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
-    if node_background(req.route_id) && !file_here(req, config) && !valid && carried_hub(req, fields, config).is_some() {
+    if node_background(req.route_id) && !git_group_route(req.route_id) && !file_here(req, config) && !valid && carried_hub(req, fields, config).is_some() {
         if !node_background_allowed(req,config) { return .Reply(transit()) }
         return .Proceed
     }
@@ -845,7 +849,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if guest_route(req.route_id) || service_route(req.route_id) {
-        if builtin_route(req.route_id) && builtin_host(config) { return builtin_admit(req, fields, valid) }
         if config.guest_failed && req.route_id != 341 && !valid { return .Reply(problem(401, "Authentication required")) }
         if config.guest_failed { return .Reply(problem(503, "registry-unavailable")) }
         if !config.local_guests { return .Reply(problem(404, "Not found")) }

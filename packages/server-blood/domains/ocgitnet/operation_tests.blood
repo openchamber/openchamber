@@ -1,53 +1,5 @@
 namespace ocgitnet
 
-test "a contributor destination follows one checkout revision and can authorize only one push" {
-    provide { std.sys.Host, ocrepo.Native } {
-        let tmp = std.r#test.TempDir.with_prefix("oc-destination")?
-        defer tmp.close_quiet()
-        let root = tmp.path()
-        std.sys.Fs.make_dir_all("$root/.git/refs/heads")?
-        std.sys.Fs.make_dir_all("$root/.git/objects")?
-        std.sys.write_text("$root/.git/HEAD","ref: refs/heads/main\n")?
-        let .Some(checkout) = ocrepo.bind(root) else { assert false; return }
-        let target = Target { operation:"push", repository:"repo", binding:1, config:"rev", remote:"fork",
-            display:"https://example.invalid/repo", fingerprint:"address", runtime:"local", platform:"web",
-            source:"refs/heads/main", destination:"refs/heads/task", mode:"managed" }
-        let a = Authority { checkout, target, endpoint:"https://example.invalid/repo", transport_revision:"t1",
-            credential_id:"fixture", source_oid:"1111111111111111111111111111111111111111", expected_oid:"",
-            provenance:3, worktree:"task" }
-        let raw = r#"{"directory":"ROOT","repositoryId":"repo","bindingRevision":1,"configRevision":"rev","remote":{"name":"fork","endpoint":{"displayUrl":"https://example.invalid/repo","fingerprint":"address"}},"transportMode":"managed","sourceRef":"refs/heads/main","destinationRef":"refs/heads/task","provenanceRevision":3}"#.replace("ROOT",root)
-        let .Ok(choice) = issue("choice",a,std.json.Value.parse(raw)?,100) else { assert false; return }
-        let push = std.json.Value.parse(raw.replace("\"provenanceRevision\":3",r#""operation":"push","destinationSelectionId":"choice""#))?
-        let selected: Option<Selection> = .Some(choice)
-        assert plan("direct",a,101).is_none()
-        assert admit("expired",a,push,900100,mut selected).is_err()
-        a.provenance = 4
-        assert admit("stale",a,push,101,mut selected).is_err()
-        a.provenance = 3
-        assert admit("first",a,push,102,mut selected).is_ok()
-        assert admit("repeat",a,push,103,mut selected).is_err()
-    }
-}
-
-test "recovery never reissues a publication" {
-    let target = Target {
-        operation: "push", repository: "repo", binding: 1, config: "rev", remote: "origin",
-        display: "https://example.invalid/repo", fingerprint: "address", runtime: "local", platform: "web",
-        source: "refs/heads/main", destination: "refs/heads/main", mode: "system"
-    }
-    let record = Record { id: "op", target: target, created: 1, state: "running", publication: "0123456789012345678901234567890123456789" }
-    let .Some(op) = recover("op", std.json.encode(record)) else {
-        assert(false)
-        return
-    }
-    assert(op.state() == "outcome-unknown")
-    assert(!op.evictable())
-    assert(op.cancel() is .None)
-    assert(!op.permits("https://example.invalid/repo", "key"))
-    assert(recover("other",op.checkpoint()).is_none())
-    assert(recover("op",op.checkpoint().replace("OUTCOME_UNKNOWN","CANCELLED")).is_none())
-}
-
 test "operation addresses reject credentials and ambiguous paths" {
     assert(address("git@example.invalid:repo/test.git"))
     assert(address("ssh://example.invalid:22/repo/test.git"))

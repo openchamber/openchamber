@@ -70,11 +70,15 @@ priv fn mode_stored(config: Access) -> ocpermissions.Stored needs { std.sys.Fs, 
     ocpermissions.Stored.load(queue_value(service_settings(config), "permissionAutoAccept"), if safety { .Safety } else { .Auto })
 }
 
-priv fn mode_keep(config: Access, mut stored: ocpermissions.Stored) needs { std.sys.Fs, std.os.Libc } {
+priv fn mode_keep(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut stored: ocpermissions.Stored) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let patch = std.json.Value.parse(stored.pending() ?? return) ?? return
-    let doc = limit_settings(config)
-    if !doc.is_object() { return }
-    if limit_save(config, "settings.json", fork_replace(doc, "permissionAutoAccept", queue_value(patch, "permissionAutoAccept")).encode()) { stored.persisted() }
+    if !valid_profile(config) { return }
+    let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
+    // Windows are not told of it: nothing changes for them.
+    pages.with_mutex { mut p => p.shared_events.settings_told += 1 }
+    let reader = ocsettings.Reader.new(config.profile.path)
+    let saved = reader.save(config.profile.dev, config.profile.inode, patch, options, machine_time(), occomposer.profile_key, false, { => false })
+    if saved { stored.persisted() }
 }
 
 priv fn mode_parent(row: std.json.Value) -> str {
@@ -94,6 +98,20 @@ priv fn mode_owner(config: Access, id: str, stored: ocpermissions.Stored) -> Opt
         let row = service_session(config, current)?
         if ocpermissions.metadata_mode(queue_value(row, "metadata")) is .Some(mode) { return .Some((current, mode, false)) }
         if stored.mode(current) is .Some(mode) { return .Some((current, mode, true)) }
+        current = mode_parent(row)
+    }
+    .None
+}
+
+// The chat whose kept mode this one runs under. A mode of its own further up ends the search.
+priv fn mode_keeper(config: Access, id: str, stored: ocpermissions.Stored) -> Option<(str, ocpermissions.Mode)>
+    needs { http.Client } fails { ServiceStop } {
+    let current = id.clone()
+    for _ in 0..MODE_LINEAGE {
+        if current.is_empty() { break }
+        if stored.mode(current) is .Some(mode) { return .Some((current, mode)) }
+        let row = service_session(config, current)?
+        if ocpermissions.metadata_mode(queue_value(row, "metadata")).is_some() { break }
         current = mode_parent(row)
     }
     .None
@@ -128,12 +146,12 @@ priv fn mode_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, 
         },
         .Kept => {
             let stored = mode_stored(config)
-            if stored.dirty { mode_keep(config, mut stored) }
+            if stored.dirty { mode_keep(config, pages, mut stored) }
             if stored.is_empty() { return }
-            let .Some((owner, mode, true)) = mode_owner(config, job.id, stored)? else { return }
+            let .Some((owner, mode)) = mode_keeper(config, job.id, stored)? else { return }
             marks_move_mode(config, pages, owner, job.directory, mode)?
             stored.forget(owner)
-            mode_keep(config, mut stored)
+            mode_keep(config, pages, mut stored)
         },
     }
 }

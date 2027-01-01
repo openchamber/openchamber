@@ -51,8 +51,8 @@ priv fn gitdiff_batch_lines(value: std.json.Value, nested: bool = false) -> u64 
     if count.to_f64() == n { count } else { 3 }
 }
 
-priv fn gitdiff_batch(req: http.Request, root: str) -> http.Response
-    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native } {
+priv fn gitdiff_batch(req: http.Request, root: str, start: str) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, ocgitdiff.Native } {
     let invalid = "paths must be 1 to 1000 non-empty strings"
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, invalid)
     let body = std.json.Value.parse(raw) ?? return problem(400, invalid)
@@ -67,8 +67,10 @@ priv fn gitdiff_batch(req: http.Request, root: str) -> http.Response
     }
     let staged = (body.get("staged") ?? .Null).as_bool() == .Some(true)
     let context = if body.get_view("context") is .Some(value) { gitdiff_batch_lines(value) } else { 3 }
-    if directory(root).is_empty() { return problem(403, "Directory not authorized") }
-    let reply = ocgitdiff.diffs(root, root, paths, staged, context)
+    let fault = git_folder_fault(root)
+    if fault.starts_with("fatal: cannot change to") { return problem(500, fault) }
+    if !fault.is_empty() { return git_trouble_code(409, "This directory is not a Git repository.", "not_repository") }
+    let reply = ocgitdiff.diffs(root, start, paths, staged, context)
     json(reply.code.to_u16(), reply.body)
 }
 
@@ -80,7 +82,7 @@ priv fn git_query_value(key: str, value: str) -> str {
 }
 
 priv fn gitdiff_api(req: http.Request, config: Access) -> http.Outcome
-    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, ocgitdiff.Native } {
     let route = req.route_id
     let batch = route == 82
     let method = req.method()
@@ -103,7 +105,7 @@ priv fn gitdiff_api(req: http.Request, config: Access) -> http.Outcome
     for (key, raw) in pairs {
         let value = git_query_value(key, raw)
         if key == "directory" {
-            if seen || (!value.is_empty() && value != root) {
+            if seen || (!value.is_empty() && !git_named(config, value)) {
                 return .Reply(problem(403, "Directory not authorized"))
             }
             seen = true
@@ -126,12 +128,12 @@ priv fn gitdiff_api(req: http.Request, config: Access) -> http.Outcome
         }
     }
     if !seen { return .Reply(problem(400, "directory parameter is required")) }
-    if batch { return .Reply(gitdiff_batch(req, root)) }
+    if batch { return .Reply(gitdiff_batch(req, root, git_start(config))) }
     if path_count != 1 || options.path.is_empty() { return .Reply(problem(400, "path parameter is required")) }
     if directory(root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
     options.previous = std.text.join(previous, ",")
     options.context = gitdiff_lines(std.text.join(contexts, ","))
-    let reply = if route == 80 { ocgitdiff.diff(root, root, options) }
-        else { ocgitdiff.file_diff(root, root, options) }
+    let reply = if route == 80 { ocgitdiff.diff(root, git_start(config), options) }
+        else { ocgitdiff.file_diff(root, git_start(config), options) }
     .Reply(json(reply.code.to_u16(), reply.body))
 }

@@ -1,0 +1,97 @@
+namespace octerminal
+
+/// A run of a project action, as the agent tool sees it.
+pub struct Run {
+    pub id: str,
+    pub cwd: str,
+    pub running: bool,
+    pub created: i64,
+    /// The chat whose agent started it. Empty for a run of the user.
+    pub agent: str,
+}
+
+pub struct RunOutput {
+    pub running: bool,
+    pub code: Option<u32>,
+    pub text: str,
+    pub truncated: bool,
+}
+
+/// The run that goes now, or the latest one that ended.
+pub fn action_run(reg: Registry, at: str, action: str) -> Option<Run> {
+    reg.inner.with_mutex { mut state =>
+        let found: Option<Run> = .None
+        for t in state.terminals.view_of() {
+            if t.action != action || !same_directory(state, at, t.at) { continue }
+            let run = Run { id: t.id.clone(), cwd: t.cwd.clone(), running: !t.exited, created: t.created, agent: t.agent.clone() }
+            if run.running { return .Some(run) }
+            if found is .Some(last) && last.created >= run.created { continue }
+            found = .Some(run)
+        }
+        found
+    }
+}
+
+pub fn run_output(reg: Registry, id: str, bytes: f64) -> Option<RunOutput> {
+    let (out, raw) = reg.inner.with_mutex { mut state =>
+        for t in state.terminals.view_of() {
+            if t.id != id { continue }
+            let code: Option<u32> = if t.exited { .Some(t.code ?? 0) } else { .None }
+            return (Option.Some(RunOutput { running: !t.exited, code, text: "", truncated: t.discarded }), t.history.clone())
+        }
+        (Option<RunOutput>.None, "")
+    }
+    let found = out?
+    let (text, truncated) = tail(raw, bytes, found.truncated)
+    found.text = text
+    found.truncated = truncated
+    .Some(found)
+}
+
+/// A start takes a moment. The chat can be archived or deleted meanwhile.
+pub fn run_starting(reg: Registry, session: str) {
+    reg.inner.with_mutex { mut state => state.starting.insert(session.clone(), (state.starting.lookup(session) ?? 0) + 1) }
+}
+
+/// True when the chat ended while its run was starting.
+pub fn run_started(reg: Registry, session: str) -> bool {
+    reg.inner.with_mutex { mut state =>
+        let ended = state.ended.contains(session)
+        let left = state.starting.lookup(session) ?? 1
+        if left > 1 { state.starting.insert(session.clone(), left - 1) }
+        else {
+            let _ = state.starting.remove(session)
+            let _ = state.ended.remove(session)
+        }
+        ended
+    }
+}
+
+/// Stops the runs the agent of an archived or deleted chat started.
+pub fn stop_runs(reg: Registry, session: str) needs { pty.PtySys, std.os.Libc } {
+    if session.is_empty() { return }
+    let ids: Vec<str> = reg.inner.with_mutex { mut state =>
+        if state.starting.lookup(session).is_some() { let _ = state.ended.insert(session.clone()) }
+        let own: Vec<str> = []
+        for t in state.terminals.view_of() { if t.agent == session && !t.exited { own.push(t.id.clone()) } }
+        own
+    }
+    for id in ids { let _ = close(reg, id) }
+}
+
+/// A call that waits for a run. The number names it until `wait_end`.
+pub fn wait_begin(reg: Registry, session: str) -> u64 {
+    reg.inner.with_mutex { mut state =>
+        state.serial += 1
+        state.waits.push((state.serial, session.clone()))
+        state.serial
+    }
+}
+
+pub fn wait_end(reg: Registry, wait: u64) { reg.inner.with_mutex { mut state => state.waits.retain { one => one.0 != wait } } }
+
+/// False once the turn that waits was stopped.
+pub fn wait_open(reg: Registry, wait: u64) -> bool { reg.inner.with_mutex { mut state => state.waits.any { one => one.0 == wait } } }
+
+/// A stopped turn waits for nothing more. Its run goes on.
+pub fn stop_waits(reg: Registry, session: str) { reg.inner.with_mutex { mut state => state.waits.retain { one => one.1 != session } } }

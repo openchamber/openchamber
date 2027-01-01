@@ -749,6 +749,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         // A scheduled run can create or remove its worktree.
         if !scheduled.is_empty() { tree_notice(config, pages, config.root, false) }
         // Not kept for a reconnect: a client reads the list again then.
+        action_tick(pages, reg)
         for _ in 0..octerminal.take_changes(reg) {
             notices.push(TERMINALS_CHANGED.clone())
             shown.push(TERMINALS_CHANGED.clone())
@@ -1092,7 +1093,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         }
         if quota_kept(_meta.route_id, status) { head.headers.remove("cache-control") }
         if _meta.route_id == 220 && status == 200 { head.headers.set("cache-control", "no-store") ?? () }
-        if _meta.route_id == 25 { head.headers.set("cache-control", "no-store, no-transform") ?? () }
+        if _meta.route_id == 25 && status == 200 { head.headers.set("cache-control", "no-store, no-transform") ?? () }
         if plugin_config_route(_meta.route_id) { head.headers.set("cache-control", "no-store") ?? () }
         if !forward_proxy(_meta.route_id) && (head.headers.get("content-type") ?? "").starts_with("text/event-stream") {
             head.headers.set("cache-control", "no-cache, no-transform") ?? ()

@@ -1149,6 +1149,26 @@ const labSync = post('/api/git/network-operations', {
   pull: { destinationRef: 'refs/heads/main' },
   push: { remote: origin, sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/main', transportMode: 'managed' },
 }, {}, { keep: { id: 'operationId' } });
+// A checkout of someone else's branch, known as such since its pull request was opened here.
+const saveFork = (revision = 1, folder = '{{repo}}') => sh(`/usr/bin/node - <<'FORK'
+const fs = require('fs');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const git = (...args) => execFileSync('git', ['-C', '${folder}', ...args], { encoding: 'utf8' }).trim();
+const gitDirectory = fs.realpathSync(git('rev-parse', '--absolute-git-dir'));
+const stat = fs.statSync(gitDirectory);
+const worktreeId = 'worktree_' + crypto.createHash('sha256').update(['{{rid}}', gitDirectory, stat.dev, stat.ino].join(String.fromCharCode(0))).digest('base64url');
+const provenance = { kind: 'contributor-fork', remoteName: 'origin', endpointFingerprint: '{{fp}}', sourceSha: git('rev-parse', 'HEAD'), sourceRef: 'refs/heads/main',
+  sourceProjectId: 'project-source', targetProjectId: 'project-target', provider: 'gitlab', instance: new URL('{{url}}').origin, accountId: '${LAB_ACCOUNT}',
+  bindingRevision: 1, primaryRemote: 'origin', projectId: 'project-one', setupCommand: '' };
+const record = { worktreeId, repositoryId: '{{rid}}', revision: ${revision}, gitDirectory, provenance };
+fs.writeFileSync('/p/data/git-contributor-provenance.json', JSON.stringify({ version: 1, records: [record] }, null, 2) + String.fromCharCode(10), { mode: 0o600 });
+FORK`);
+const forgetFork = sh('rm -f /p/data/git-contributor-provenance.json');
+const pick = (destinationRef = 'refs/heads/topic', directory = '{{repo}}'): Step => post('/api/git/contributor-destinations', {
+  directory, repositoryId: '{{rid}}', bindingRevision: 1, configRevision: '{{cfg}}', provenanceRevision: 1, remote: origin,
+  sourceRef: 'refs/heads/main', destinationRef, transportMode: 'managed',
+}, {}, { keep: { pick: 'selectionId' } });
 const ahead = sh('echo mine > mine.txt; git add mine.txt; git commit -qm mine');
 const behind = sh('git clone -q "{{root}}/remote.git" "{{root}}/other" && cd "{{root}}/other" && echo theirs > theirs.txt && git add theirs.txt && git commit -qm theirs && git push -q origin HEAD:main; cd "{{root}}" && rm -rf other');
 const pointer = sh('printf "version https://git-lfs.github.com/spec/v1\\noid sha256:%064d\\nsize 12\\n" 7 > big.bin; git add big.bin; git commit -qm pointer');
@@ -1163,6 +1183,7 @@ scenes.push(
   labScene('push_behind', ahead, behind, labPush(), execute()),
   labScene('push_lease', ahead, behind, labPush({ forceWithLease: { expectedRemoteSha: wrongSha } }), execute()),
   labScene('push_pointer', pointer, labPush(), execute(), readOp()),
+  labScene('push_pointer_gone', pointer, sh('git rm -q big.bin; git commit -qm gone'), labPush(), execute()),
   labScene('delete', sh('git push -q "{{root}}/remote.git" HEAD:refs/heads/extra'), labPlan('delete-remote-branch', { destinationRef: 'refs/heads/extra' }), execute(), labPlan('delete-remote-branch', { destinationRef: 'refs/heads/main' }), execute()),
   labScene('sync', ahead, behind, labSync, execute(), readOp()),
   labScene('sync_pointer', pointer, labSync, execute(), readOp()),
@@ -1176,4 +1197,21 @@ scenes.push(
   labScene('clone', cloneWith({ remoteUrl: '{{url}}', destinationPath: '{{root}}/cloned', transportMode: 'managed', credentialAccount: { provider: 'gitlab', instance: '{{url_origin}}', accountId: LAB_ACCOUNT } }), sh('true')),
   labScene('clone_run', { ...cloneWith({ remoteUrl: '{{url}}', destinationPath: '{{root}}/cloned', transportMode: 'managed', credentialAccount: { provider: 'gitlab', instance: '{{url_origin}}', accountId: LAB_ACCOUNT }, providerAccount: { provider: 'gitlab', instance: '{{url_origin}}', accountId: LAB_ACCOUNT } }), keep: { id: 'operationId' } }, execute(), readOp(), lookCloned),
   labScene('unused_login', labFetch, sh('sleep 0.1'), cancel(), execute()),
+);
+
+const forkScene = (id: string, ...steps: Step[]): Scene => labScene(`fork_${id}`, ahead, saveFork(), ...steps, forgetFork);
+const forkPush = (extra: Record<string, Json> = {}): Step => labPush({ destinationRef: 'refs/heads/topic', destinationSelectionId: '{{pick}}', ...extra });
+scenes.push(
+  forkScene('offers', get('/api/git/contributor-destinations', { directory: '{{repo}}' })),
+  forkScene('push', pick(), forkPush(), execute(), readOp(), forkPush()),
+  forkScene('push_elsewhere', pick(), forkPush({ destinationRef: 'refs/heads/other' }), forkPush({ destinationSelectionId: 'git_destination_none' }), forkPush({ destinationSelectionId: 5 }), forkPush()),
+  forkScene('push_moved', pick(), ahead, sh('echo more >> mine.txt; git commit -qam more'), forkPush()),
+  forkScene('pick_wrong', pick('refs/remotes/origin/topic'), pick('refs/tags/one'), labPush(), labPlan('push', { transportMode: 'system', sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/topic' })),
+  forkScene('fetch', behind, labFetch, execute(), readOp()),
+  forkScene('pull', behind, labPull, execute()),
+  forkScene('changed', pick(), forkPush(), saveFork(2), execute()),
+  forkScene('forgotten', pick(), forkPush(), forgetFork, execute()),
+  labScene('fork_worktree', sh('git worktree add -q wt -b side'), saveFork(1, '{{repo}}/wt'), pick('refs/heads/topic', wt),
+    post('/api/git/network-operations', { operation: 'push', directory: wt, repositoryId: '{{rid}}', bindingRevision: 1, configRevision: '{{cfg}}', remote: origin, transportMode: 'managed',
+      sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/topic', destinationSelectionId: '{{pick}}' }, {}, { keep: { id: 'operationId' } }), execute(), forgetFork),
 );

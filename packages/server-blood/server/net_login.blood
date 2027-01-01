@@ -126,7 +126,7 @@ priv fn net_upload_text(code: str) -> str {
 // Only a saved credential needs this: the person's own Git runs its LFS hook.
 // True when files were sent.
 priv fn net_upload(turn: NetTurn, op: NetOp, part: NetPart, sha: str) -> bool
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } fails { NetStop } {
     if part.mode != "managed" || !part.push || op.action == "delete-remote-branch" { return false }
     let sent = false
     net_upload_files(turn, op, part, sha, mut sent) catch { err => {
@@ -207,7 +207,7 @@ priv fn net_published(turn: NetTurn, op: NetOp, part: NetPart, sha: str) -> Vec<
 }
 
 priv fn net_upload_files(turn: NetTurn, op: NetOp, part: NetPart, sha: str, mut sent: bool)
-    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } fails { NetStop } {
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random, ocrepo.Native } fails { NetStop } {
     let files = net_published(turn, op, part, sha)?
     if files.is_empty() { return }
     let _ = net_plain_keys(turn)?

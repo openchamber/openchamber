@@ -22,9 +22,7 @@ priv fn local_pull_access(config:Access,path:str) -> Option<Access>
     child.root = path.clone()
     child.session_work_root = fork_root(path)
     if child.session_work_root.path != path { return .None }
-    if inside(path,config.profile.path) {
-        let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
-        if (std.path.parent(path) ?? "") != "${config.profile.path}/worktrees/$key" { return .None }
+    if tree_ours(config,path) {
         child.session_tree_root = config.automation_root.clone()
         if !session_tree_profile(child) { return .None }
     }

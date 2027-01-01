@@ -224,7 +224,7 @@ priv fn hub_search(branch: str, homes: Vec<HubHome>) -> Option<(str,str,std.json
 priv fn hub_tracking(root: str, branch: str = "", primary: str = "") -> str needs { std.sys.Fs, std.os.Libc } {
     let current = branch.clone()
     if current.is_empty() {
-        let head = repo_text("$root/.git/HEAD") ?? return ""
+        let head = repo_file("$root/.git/HEAD") ?? return ""
         if !head.starts_with("ref: refs/heads/") { return "" }
         current = head[16..].trim()
     }
@@ -232,7 +232,7 @@ priv fn hub_tracking(root: str, branch: str = "", primary: str = "") -> str need
     let inside = false
     let remote = ""
     let name = ""
-    for row in (repo_text("$root/.git/config") ?? return "").lines() {
+    for row in (repo_file("$root/.git/config") ?? return "").lines() {
         let line = row.trim()
         if line.starts_with("[") { inside = line == section }
         else if inside && line.starts_with("remote = ") { remote = line[9..].clone() }

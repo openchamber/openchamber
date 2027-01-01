@@ -1,0 +1,946 @@
+namespace ocmanifest
+
+pub struct Parsed {
+    pub version: str,
+    pub manifest: std.json.Value,
+}
+
+pub enum Outcome {
+    Ok { parsed: Parsed },
+    Failed { code: str, message: str },
+    TooOld { required: str },
+}
+
+fn capabilities_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 9 {
+        check_arr_max(items.len(), 9, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    let allowed = ["prompt", "sessions", "files", "model", "shells", "knowledge", "workflows", "microphone", "notify"]
+    for i in 0..items.len() {
+        if as_enum(.Some(items[i].clone()), allowed.clone(), index_at(base.clone(), i), mut issues) is .Some(s) {
+            list.push(.Str(s))
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start { check_arr_max(items.len(), 9, base.clone(), mut issues) }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}
+
+fn filesystem_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 16 {
+        check_arr_max(items.len(), 16, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        let ep = index_at(base.clone(), i)
+        if as_string(.Some(items[i].clone()), ep.clone(), mut issues) is .Some(s) {
+            if check_str_max(s.clone(), 256, ep.clone(), mut issues) {
+                if filesystem_pattern_ok(s.clone()) { list.push(.Str(s)) }
+                else { add_issue(mut issues, ep, "custom", "Invalid input", false); list.push(.Null) }
+            } else { list.push(.Null) }
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_min(items.len(), 1, base.clone(), mut issues)
+        if issues.len() == arr_start { check_arr_max(items.len(), 16, base.clone(), mut issues) }
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}
+
+fn origins_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 8 {
+        check_arr_max(items.len(), 8, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    let vals: Vec<str> = []
+    for i in 0..items.len() {
+        let ep = index_at(base.clone(), i)
+        if as_string(.Some(items[i].clone()), ep.clone(), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if approvable_origin_ok(s.clone()) { vals.push(s.clone()); list.push(.Str(s)) }
+            else { add_issue(mut issues, ep, "custom", "Invalid input", false); list.push(.Null) }
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_min(items.len(), 1, base.clone(), mut issues)
+        if issues.len() == arr_start { check_arr_max(items.len(), 8, base.clone(), mut issues) }
+        if issues.len() == arr_start {
+            let seen = Set.new<str>()
+            let unique = true
+            for val in vals { if !seen.insert(val.clone()) { unique = false } }
+            if !unique { add_issue(mut issues, base.clone(), "custom", "origins must be unique", false) }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}
+
+fn url_schemes_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 8 {
+        check_arr_max(items.len(), 8, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    let vals: Vec<str> = []
+    for i in 0..items.len() {
+        let ep = index_at(base.clone(), i)
+        if as_string(.Some(items[i].clone()), ep.clone(), mut issues) is .Some(s) {
+            if app_url_scheme_ok(s.clone()) { vals.push(s.clone()); list.push(.Str(s)) }
+            else { add_issue(mut issues, ep, "custom", "Invalid input", false); list.push(.Null) }
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_min(items.len(), 1, base.clone(), mut issues)
+        if issues.len() == arr_start { check_arr_max(items.len(), 8, base.clone(), mut issues) }
+        if issues.len() == arr_start {
+            let seen = Set.new<str>()
+            let unique = true
+            for val in vals { if !seen.insert(val.clone()) { unique = false } }
+            if !unique { add_issue(mut issues, base.clone(), "custom", "URL schemes must be unique", false) }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}
+
+fn provider_logos_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let rec = as_record(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    let count: u64 = 0
+    if rec is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            if key == "__proto__" { continue }
+            if !provider_id_ok(key.clone()) {
+                add_issue(mut issues, key_at(base.clone(), key.clone()), "invalid_key", "Invalid key in record", true)
+                continue
+            }
+            let kp = key_at(base.clone(), key.clone())
+            if as_string(.Some(values[i].clone()), kp.clone(), mut issues) is .Some(raw) {
+                let s = js_trim(raw)
+                if provider_logo_path_ok(s.clone()) { out.push(key, .Str(s)); count += 1 }
+                else { add_issue(mut issues, kp, "custom", "Invalid input", false) }
+            }
+        }
+        if issues.len() == start {
+            if count < 1 || count > 256 { add_issue(mut issues, base.clone(), "custom", "Invalid input", false) }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+fn icon_packs_field_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let items = as_array(v, base.clone(), mut issues) ?? return .None
+    if items.len() > 8 {
+        check_arr_max(items.len(), 8, base.clone(), mut issues)
+        return .None
+    }
+    let arr_start = issues.len()
+    let list: Vec<std.json.Value> = []
+    let vals: Vec<str> = []
+    for i in 0..items.len() {
+        let ep = index_at(base.clone(), i)
+        if as_string(.Some(items[i].clone()), ep.clone(), mut issues) is .Some(s) {
+            if !check_str_max(s.clone(), 500, ep.clone(), mut issues) { list.push(.Null); continue }
+            if !icon_path_ok(s.clone()) {
+                add_issue(mut issues, ep.clone(), "custom", ICON_PACK_OUT_MESSAGE.clone(), false)
+                list.push(.Null)
+                continue
+            }
+            if !check_regex(std.text.ascii_lower_str(s.clone()).ends_with(".json"), "/\\.json$/i", ep.clone(), mut issues) {
+                list.push(.Null)
+                continue
+            }
+            vals.push(s.clone()); list.push(.Str(s))
+        } else { list.push(.Null) }
+    }
+    if issues.len() == arr_start {
+        check_arr_min(items.len(), 1, base.clone(), mut issues)
+        if issues.len() == arr_start { check_arr_max(items.len(), 8, base.clone(), mut issues) }
+        if issues.len() == arr_start {
+            let seen = Set.new<str>()
+            let unique = true
+            for val in vals { if !seen.insert(val.clone()) { unique = false } }
+            if !unique { add_issue(mut issues, base.clone(), "custom", "Icon pack paths must be unique", false) }
+        }
+    }
+    if issues.len() != start { return .None }
+    .Some(value_list(list))
+}
+
+fn marker_true_schema(v: Option<std.json.Value>, path: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    if true_literal(v, path, mut issues) is .Some(_) { return .Some(.Bool(true)) }
+    .None
+}
+
+fn contributes_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "panel") is .Some(x) {
+        if panel_schema(.Some(x), key_at(base, "panel"), mut issues) is .Some(val) { out.push("panel", val) }
+    } else { add_type_issue(mut issues, key_at(base, "panel"), "object", .None) }
+    if get_field(obj, "background") is .Some(x) {
+        if background_schema(.Some(x), key_at(base, "background"), mut issues) is .Some(val) { out.push("background", val) }
+    }
+    if get_field(obj, "attach") is .Some(x) {
+        if attach_schema(.Some(x), key_at(base, "attach"), mut issues) is .Some(val) { out.push("attach", val) }
+    }
+    if get_field(obj, "page") is .Some(x) {
+        if page_schema(.Some(x), key_at(base, "page"), mut issues) is .Some(val) { out.push("page", val) }
+    }
+    if get_field(obj, "statusSection") is .Some(x) {
+        if status_section_schema(.Some(x), key_at(base, "statusSection"), mut issues) is .Some(val) { out.push("statusSection", val) }
+    }
+    if get_field(obj, "capabilities") is .Some(x) {
+        if capabilities_schema(.Some(x), key_at(base, "capabilities"), mut issues) is .Some(val) { out.push("capabilities", val) }
+    }
+    if get_field(obj, "integration") is .Some(x) {
+        if integration_schema(.Some(x), key_at(base, "integration"), mut issues) is .Some(val) { out.push("integration", val) }
+    }
+    if get_field(obj, "settings") is .Some(x) {
+        if settings_schema(.Some(x), key_at(base, "settings"), mut issues) is .Some(val) { out.push("settings", val) }
+    }
+    if get_field(obj, "service") is .Some(x) {
+        if service_schema(.Some(x), key_at(base, "service"), mut issues) is .Some(val) { out.push("service", val) }
+    }
+    if get_field(obj, "filesystem") is .Some(x) {
+        if filesystem_schema(.Some(x), key_at(base, "filesystem"), mut issues) is .Some(val) { out.push("filesystem", val) }
+    }
+    if get_field(obj, "origins") is .Some(x) {
+        if origins_schema(.Some(x), key_at(base, "origins"), mut issues) is .Some(val) { out.push("origins", val) }
+    }
+    if get_field(obj, "urlSchemes") is .Some(x) {
+        if url_schemes_schema(.Some(x), key_at(base, "urlSchemes"), mut issues) is .Some(val) { out.push("urlSchemes", val) }
+    }
+    if get_field(obj, "actions") is .Some(x) {
+        if actions_schema(.Some(x), key_at(base, "actions"), mut issues) is .Some(val) { out.push("actions", val) }
+    }
+    if get_field(obj, "commands") is .Some(x) {
+        if commands_schema(.Some(x), key_at(base, "commands"), mut issues) is .Some(val) { out.push("commands", val) }
+    }
+    if get_field(obj, "tools") is .Some(x) {
+        if tools_schema(.Some(x), key_at(base, "tools"), mut issues) is .Some(val) { out.push("tools", val) }
+    }
+    if get_field(obj, "toolAccents") is .Some(x) {
+        if tool_accents_schema(.Some(x), key_at(base, "toolAccents"), mut issues) is .Some(val) { out.push("toolAccents", val) }
+    }
+    if get_field(obj, "providerLogos") is .Some(x) {
+        if provider_logos_schema(.Some(x), key_at(base, "providerLogos"), mut issues) is .Some(val) { out.push("providerLogos", val) }
+    }
+    if get_field(obj, "iconPacks") is .Some(x) {
+        if icon_packs_field_schema(.Some(x), key_at(base, "iconPacks"), mut issues) is .Some(val) { out.push("iconPacks", val) }
+    }
+    if get_field(obj, "fileEditors") is .Some(x) {
+        if file_editors_schema(.Some(x), key_at(base, "fileEditors"), mut issues) is .Some(val) { out.push("fileEditors", val) }
+    }
+    if get_field(obj, "sourceControl") is .Some(x) {
+        if source_control_schema(.Some(x), key_at(base, "sourceControl"), mut issues) is .Some(val) { out.push("sourceControl", val) }
+    }
+    if get_field(obj, "sessionEvents") is .Some(x) {
+        if session_events_schema(.Some(x), key_at(base, "sessionEvents"), mut issues) is .Some(val) { out.push("sessionEvents", val) }
+    }
+    if get_field(obj, "waits") is .Some(x) {
+        if waits_schema(.Some(x), key_at(base, "waits"), mut issues) is .Some(val) { out.push("waits", val) }
+    }
+    if get_field(obj, "notifications") is .Some(x) {
+        if notifications_schema(.Some(x), key_at(base, "notifications"), mut issues) is .Some(val) { out.push("notifications", val) }
+    }
+    if get_field(obj, "tracker") is .Some(x) {
+        if tracker_schema(.Some(x), key_at(base, "tracker"), mut issues) is .Some(val) { out.push("tracker", val) }
+    }
+    if get_field(obj, "quota") is .Some(x) {
+        if quota_schema(.Some(x), key_at(base, "quota"), mut issues) is .Some(val) { out.push("quota", val) }
+    }
+    if get_field(obj, "sessionControl") is .Some(x) {
+        if session_control_schema(.Some(x), key_at(base, "sessionControl"), mut issues) is .Some(val) { out.push("sessionControl", val) }
+    }
+    if get_field(obj, "instructions") is .Some(x) {
+        if marker_true_schema(.Some(x), key_at(base, "instructions"), mut issues) is .Some(val) { out.push("instructions", val) }
+    }
+    if get_field(obj, "marks") is .Some(x) {
+        if marker_true_schema(.Some(x), key_at(base, "marks"), mut issues) is .Some(val) { out.push("marks", val) }
+    }
+    if get_field(obj, "providerAccounts") is .Some(x) {
+        if marker_true_schema(.Some(x), key_at(base, "providerAccounts"), mut issues) is .Some(val) { out.push("providerAccounts", val) }
+    }
+    if get_field(obj, "skills") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "skills"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            if safe_asset_path(s.clone()) { out.push("skills", .Str(s)) }
+            else { add_issue(mut issues, key_at(base, "skills"), "custom", "Invalid input", false) }
+        }
+    }
+    if get_field(obj, "opencodePlugin") is .Some(x) {
+        if opencode_plugin_schema(.Some(x), key_at(base, "opencodePlugin"), mut issues) is .Some(val) { out.push("opencodePlugin", val) }
+    }
+    if get_field(obj, "mentions") is .Some(x) {
+        if mentions_schema(.Some(x), key_at(base, "mentions"), mut issues) is .Some(val) { out.push("mentions", val) }
+    }
+    if get_field(obj, "blocks") is .Some(x) {
+        if blocks_schema(.Some(x), key_at(base, "blocks"), mut issues) is .Some(val) { out.push("blocks", val) }
+    }
+    if get_field(obj, "links") is .Some(x) {
+        if guest_links_schema(.Some(x), key_at(base, "links"), mut issues) is .Some(val) { out.push("links", val) }
+    }
+    if get_field(obj, "inlineWidgets") is .Some(x) {
+        if inline_widgets_schema(.Some(x), key_at(base, "inlineWidgets"), mut issues) is .Some(val) { out.push("inlineWidgets", val) }
+    }
+    let out_val = out.finish()
+    if issues.len() == start {
+        check_setting_ids(out_val.clone(), base.clone(), mut issues)
+        tool_rule_issues(out_val.clone(), base.clone(), mut issues)
+        if issues.len() == start { contributes_rules(out_val, base.clone(), mut issues) }
+    }
+    if issues.len() != start { return .None }
+    .Some(out_val)
+}
+
+priv fn has_status_source(c: std.json.Value) -> bool {
+    if get_field(c, "statusSection") is .Some(s) {
+        if s.is_object() && get_field(s, "source").is_some() { return true }
+    }
+    false
+}
+
+priv fn status_is_true(c: std.json.Value) -> bool {
+    if get_field(c, "statusSection") is .Some(s) { return s.as_bool() == .Some(true) }
+    false
+}
+
+priv fn status_has_frame(c: std.json.Value) -> bool {
+    if get_field(c, "statusSection") is .Some(s) {
+        if s.as_bool() == .Some(true) { return true }
+        if s.is_object() && get_field(s, "entry").is_some() { return true }
+    }
+    false
+}
+
+priv fn page_is_frame(c: std.json.Value) -> bool {
+    if get_field(c, "page") is .Some(p) { return p.is_object() }
+    false
+}
+
+priv fn page_is_true(c: std.json.Value) -> bool {
+    if get_field(c, "page") is .Some(p) { return p.as_bool() == .Some(true) }
+    false
+}
+
+priv fn attach_declared(c: std.json.Value) -> bool {
+    if get_field(c, "attach") is .Some(a) { return !(a.is_bool() && a.as_bool() == .Some(false)) }
+    false
+}
+
+priv fn service_provides(c: std.json.Value, role: str) -> bool {
+    if get_field(c, "service") is .Some(s) {
+        if get_field(s, "provides") is .Some(p) {
+            if p is .List { items } {
+                for i in 0..items.len() { if items[i].is_str() && (items[i].as_str() ?? "") == role { return true } }
+            }
+        }
+    }
+    false
+}
+
+priv fn contributes_rules(c: std.json.Value, base: Vec<Segment>, mut issues: Vec<Issue>) {
+    let has_service = get_field(c, "service").is_some()
+    let has_page = has_guest_page(c.clone())
+    let sc = service_provides(c.clone(), "source-control")
+    if sc != get_field(c, "sourceControl").is_some() {
+        add_issue(mut issues, key_at(key_at(base.clone(), "service"), "provides"), "custom", "service.provides \"source-control\" and contributes.sourceControl come together: declare both or neither.", false)
+        return
+    }
+    let panel = get_field(c, "panel") ?? .Null
+    let panel_id = (panel.get("id") ?? .Null).as_str() ?? ""
+    if sc && units(panel_id.clone()) > 28 {
+        add_issue(mut issues, key_at(key_at(base.clone(), "service"), "provides"), "custom", "A source-control extension's panel.id is at most 28 characters: OpenChamber names its Git host \"ext-<panel.id>\".", false)
+        return
+    }
+    let nt = service_provides(c.clone(), "notifications")
+    if nt != get_field(c, "notifications").is_some() {
+        add_issue(mut issues, key_at(key_at(base.clone(), "service"), "provides"), "custom", "service.provides \"notifications\" and contributes.notifications come together: declare both or neither.", false)
+        return
+    }
+    if nt && units(panel_id.clone()) > 28 {
+        add_issue(mut issues, key_at(key_at(base.clone(), "service"), "provides"), "custom", "A notifications extension's panel.id is at most 28 characters: OpenChamber names its channel \"ext-<panel.id>\".", false)
+        return
+    }
+    let tr = service_provides(c.clone(), "tracker")
+    if tr != get_field(c, "tracker").is_some() {
+        add_issue(mut issues, key_at(key_at(base.clone(), "service"), "provides"), "custom", "service.provides \"tracker\" and contributes.tracker come together: declare both or neither.", false)
+        return
+    }
+    if tr && units(panel_id.clone()) > 28 {
+        add_issue(mut issues, key_at(key_at(base.clone(), "service"), "provides"), "custom", "A tracker extension's panel.id is at most 28 characters: OpenChamber names its tracker \"ext-<panel.id>\".", false)
+        return
+    }
+    if tr && sc {
+        add_issue(mut issues, key_at(key_at(base.clone(), "service"), "provides"), "custom", "An extension is a Git host (\"source-control\") or a tracker (\"tracker\"), never both: the two roles would share the id \"ext-<panel.id>\".", false)
+        return
+    }
+    let qu = service_provides(c.clone(), "quota")
+    if qu != get_field(c, "quota").is_some() {
+        add_issue(mut issues, key_at(key_at(base.clone(), "service"), "provides"), "custom", "service.provides \"quota\" and contributes.quota come together: declare both or neither.", false)
+        return
+    }
+    if qu && units(panel_id.clone()) > 28 {
+        add_issue(mut issues, key_at(key_at(base.clone(), "service"), "provides"), "custom", "A quota extension's panel.id is at most 28 characters: OpenChamber names its usage provider \"ext-<panel.id>\".", false)
+        return
+    }
+    let docked = get_field(panel.clone(), "dock").is_some() || get_field(panel.clone(), "size").is_some()
+    let surface = if get_field(c, "service") is .Some(s) { get_field(s, "surface").is_some() } else { false }
+    if docked && !(surface && has_page) {
+        add_issue(mut issues, key_at(key_at(base.clone(), "panel"), "dock"), "custom", "panel.dock and panel.size place panel.entry beside service.surface; they need both.", false)
+        return
+    }
+    if status_is_true(c.clone()) && !has_page {
+        add_issue(mut issues, key_at(base.clone(), "statusSection"), "custom", "contributes.statusSection: true reuses panel.entry; without a panel page, name its own { \"entry\": \"<package .html>\" }.", false)
+        return
+    }
+    if has_status_source(c.clone()) && !has_service {
+        add_issue(mut issues, key_at(key_at(base.clone(), "statusSection"), "source"), "custom", "contributes.statusSection.source is read from the extension's service; declare contributes.service.", false)
+        return
+    }
+    if get_field(c, "sessionEvents").is_some() && !has_service {
+        add_issue(mut issues, key_at(base.clone(), "sessionEvents"), "custom", "contributes.sessionEvents are posted to the extension's service; declare contributes.service.", false)
+        return
+    }
+    if get_field(c, "links") is .Some(links) {
+        if (links.get("action") ?? .Null).as_str() == .Some("open") && !has_page {
+            add_issue(mut issues, key_at(key_at(base.clone(), "links"), "action"), "custom", "contributes.links action \"open\" opens panel.entry with the link; declare panel.entry, or use action \"attach\".", false)
+            return
+        }
+    }
+    let before_widget = issues.len()
+    inline_widget_issue(c.clone(), base.clone(), mut issues)
+    if issues.len() != before_widget { return }
+    for key in ["sessionControl", "instructions", "marks", "mentions", "waits", "providerAccounts"] {
+        if get_field(c.clone(), key).is_some() && !has_service {
+            add_issue(mut issues, key_at(base.clone(), key), "custom", "contributes.$key is served by the extension's service; declare contributes.service.", false)
+            return
+        }
+    }
+    if has_page { return }
+    if get_field(c, "background").is_some() {
+        let needs: Vec<str> = []
+        if page_is_true(c.clone()) { needs.push("page: true".clone()) }
+        if attach_declared(c.clone()) { needs.push("attach".clone()) }
+        if get_field(c, "actions") is .Some(actions) {
+            if actions is .List { items } {
+                for i in 0..items.len() {
+                    let mode = (items[i].get("mode") ?? .Null).as_str() ?? ""
+                    if mode != "background" { needs.push("actions with mode \"open\"".clone()); break }
+                }
+            }
+        }
+        if needs.len() > 0 {
+            add_issue(mut issues, key_at(base.clone(), "panel"), "custom", "${std.text.join(needs, ", ")} needs panel.entry; background-only actions must declare mode \"background\".", false)
+        }
+        return
+    }
+    if status_has_frame(c.clone()) || get_field(c, "fileEditors").is_some() || get_field(c, "blocks").is_some() || page_is_frame(c.clone()) {
+        let needs: Vec<str> = []
+        if page_is_true(c.clone()) { needs.push("page".clone()) }
+        if attach_declared(c.clone()) { needs.push("attach".clone()) }
+        if get_field(c, "actions").is_some() { needs.push("actions".clone()) }
+        if get_field(c, "commands").is_some() { needs.push("commands".clone()) }
+        if needs.len() > 0 {
+            let mapped: Vec<str> = []
+            for key in needs { mapped.push("contributes.$key") }
+            add_issue(mut issues, key_at(base.clone(), "panel"), "custom", "${std.text.join(mapped, ", ")} needs panel.entry or background.entry; a status section, file editor or block only hosts itself.", false)
+        }
+        return
+    }
+    let runtime: Vec<str> = []
+    if get_field(c, "page").is_some() { runtime.push("page".clone()) }
+    if attach_declared(c.clone()) { runtime.push("attach".clone()) }
+    if get_field(c, "capabilities") is .Some(caps) {
+        if caps.len() > 0 { runtime.push("capabilities".clone()) }
+    }
+    if get_field(c, "integration").is_some() { runtime.push("integration".clone()) }
+    if get_field(c, "service") is .Some(s) {
+        let plain_service = true
+        if get_field(s, "provides") is .Some(p) { if p.len() > 0 { plain_service = false } }
+        if get_field(s, "surface").is_some() { plain_service = false }
+        if get_field(s, "keepRunning").is_some() { plain_service = false }
+        if get_field(s, "schedule").is_some() { plain_service = false }
+        if has_status_source(c.clone()) { plain_service = false }
+        if get_field(c, "sessionEvents").is_some() { plain_service = false }
+        if get_field(c, "mentions").is_some() { plain_service = false }
+        if get_field(c, "waits").is_some() { plain_service = false }
+        if inline_widgets_call_service(get_field(c, "inlineWidgets")) { plain_service = false }
+        if plain_service { runtime.push("service".clone()) }
+    }
+    if get_field(c, "filesystem").is_some() { runtime.push("filesystem".clone()) }
+    if get_field(c, "origins").is_some() { runtime.push("origins".clone()) }
+    if get_field(c, "urlSchemes").is_some() { runtime.push("urlSchemes".clone()) }
+    if get_field(c, "actions").is_some() { runtime.push("actions".clone()) }
+    if get_field(c, "commands").is_some() { runtime.push("commands".clone()) }
+    if runtime.len() == 0 { return }
+    let mapped: Vec<str> = []
+    for key in runtime { mapped.push("contributes.$key") }
+    add_issue(mut issues, key_at(base, "panel"), "custom", "${std.text.join(mapped, ", ")} needs panel.entry or background.entry; an extension without either may only declare tools, tool accents, provider logos and icon packs.", false)
+}
+
+pub fn openchamber_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "apiVersion") is .Some(x) {
+        if one_literal(.Some(x), key_at(base, "apiVersion"), mut issues) is .Some(_) { out.push("apiVersion", std.json.Value.from_f64(1.0)) }
+    } else { add_issue(mut issues, key_at(base, "apiVersion"), "invalid_value", "Invalid input: expected 1", true) }
+    if get_field(obj, "engines") is .Some(x) {
+        let p = key_at(base, "engines")
+        let e_start = issues.len()
+        if as_object(.Some(x), p.clone(), mut issues) is .Some(eobj) {
+            let eout = std.json.object()
+            if get_field(eobj, "openchamber") is .Some(ev) {
+                if as_string(.Some(ev), key_at(p.clone(), "openchamber"), mut issues) is .Some(raw) {
+                    let s = js_trim(raw)
+                    if check_regex(engine_pattern_ok(s.clone()), "/^(>=)?\\d+\\.\\d+\\.\\d+$/", key_at(p.clone(), "openchamber"), mut issues) {
+                        eout.push("openchamber", .Str(s))
+                    }
+                }
+            } else { add_type_issue(mut issues, key_at(p.clone(), "openchamber"), "string", .None) }
+            if issues.len() == e_start { unrecognized(eobj, ["openchamber"], p.clone(), mut issues) }
+            if issues.len() == e_start { out.push("engines", eout.finish()) }
+        }
+    }
+    if get_field(obj, "contributes") is .Some(x) {
+        if contributes_schema(.Some(x), key_at(base, "contributes"), mut issues) is .Some(val) { out.push("contributes", val) }
+    } else { add_type_issue(mut issues, key_at(base, "contributes"), "object", .None) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+fn envelope_valid(raw: std.json.Value) -> bool {
+    if !raw.is_object() { return false }
+    if get_field(raw, "openchamber") is .Some(x) {
+        if x.is_null() { return true }
+        if x.is_object() { return true }
+    }
+    false
+}
+
+fn identity_ok(v: std.json.Value) -> bool {
+    if !v.is_object() { return false }
+    for key in ["id", "name", "icon"] {
+        if get_field(v, key) is .Some(x) { if !x.is_str() { return false } }
+    }
+    if get_field(v, "contributes") is .Some(c) {
+        if !c.is_object() { return false }
+        if get_field(c, "panel") is .Some(p) { if !p.is_object() { return false } }
+    }
+    true
+}
+
+fn lift_identity(block: std.json.Value) -> std.json.Value {
+    if !identity_ok(block) { return block.clone() }
+    let has_id = get_field(block, "id").is_some()
+    let has_name = get_field(block, "name").is_some()
+    let has_icon = get_field(block, "icon").is_some()
+    if !has_id && !has_name && !has_icon { return block.clone() }
+    let out = std.json.object()
+    if block is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            if key != "id" && key != "name" && key != "icon" && key != "contributes" {
+                out.push(key, values[i].clone())
+            }
+        }
+    }
+    let contributes_out = std.json.object()
+    let has_panel = false
+    if get_field(block, "contributes") is .Some(contributes) {
+        if contributes.is_object() {
+            if get_field(contributes, "panel").is_some() { has_panel = true }
+            if contributes is .Object { keys, values } {
+                for i in 0..keys.len() {
+                    let key = keys[i].clone()
+                    if key != "panel" { contributes_out.push(key, values[i].clone()) }
+                }
+            }
+        }
+    }
+    let panel_out = std.json.object()
+    if has_panel {
+        if get_field(block, "contributes") is .Some(contributes) {
+            if get_field(contributes, "panel") is .Some(panel) {
+                if panel is .Object { keys, values } {
+                    for i in 0..keys.len() { panel_out.push(keys[i].clone(), values[i].clone()) }
+                }
+            }
+        }
+    }
+    for key in ["id", "name", "icon"] {
+        if get_field(block, key) is .Some(x) {
+            // overwrite in place if key exists
+            let existing = if has_panel {
+                if get_field(block, "contributes") is .Some(contributes) {
+                    if get_field(contributes, "panel") is .Some(panel) { get_field(panel, key).is_some() } else { false }
+                } else { false }
+            } else { false }
+            if !existing { panel_out.push(key, x) }
+        }
+    }
+    let panel_val = if has_panel {
+        let rebuilt = std.json.object()
+        if get_field(block, "contributes") is .Some(contributes) {
+            if get_field(contributes, "panel") is .Some(panel) {
+                if panel is .Object { keys, values } {
+                    for i in 0..keys.len() {
+                        let key = keys[i].clone()
+                        if get_field(block, key) is .Some(newv) && (key == "id" || key == "name" || key == "icon") {
+                            rebuilt.push(key, newv)
+                        } else { rebuilt.push(key, values[i].clone()) }
+                    }
+                    for key in ["id", "name", "icon"] {
+                        if get_field(panel, key).is_none() {
+                            if get_field(block, key) is .Some(newv) { rebuilt.push(key, newv) }
+                        }
+                    }
+                }
+            }
+        }
+        rebuilt.finish()
+    } else { panel_out.finish() }
+    let new_contributes = std.json.object()
+    if has_panel {
+        // preserve panel in its original position among contributes keys, replace value
+        if get_field(block, "contributes") is .Some(contributes) {
+            if contributes is .Object { keys, values } {
+                for i in 0..keys.len() {
+                    let key = keys[i].clone()
+                    if key == "panel" { new_contributes.push("panel", panel_val.clone()) }
+                    else { new_contributes.push(key, values[i].clone()) }
+                }
+            }
+        }
+    } else {
+        if get_field(block, "contributes") is .Some(contributes) {
+            if contributes is .Object { keys, values } {
+                for i in 0..keys.len() {
+                    let key = keys[i].clone()
+                    if key != "panel" { new_contributes.push(key, values[i].clone()) }
+                }
+            }
+        }
+        new_contributes.push("panel", panel_val)
+    }
+    out.push("contributes", new_contributes.finish())
+    out.finish()
+}
+
+fn with_lifted_identity(document: std.json.Value) -> std.json.Value {
+    if document.is_object() && get_field(document, "openchamber") is .Some(oc) && identity_ok(oc) {
+        let out = std.json.object()
+        let lifted = lift_identity(oc)
+        if document is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let key = keys[i].clone()
+                if key == "openchamber" { out.push(key, lifted.clone()) }
+                else { out.push(key, values[i].clone()) }
+            }
+        }
+        return out.finish()
+    }
+    if identity_ok(document) && !has_field(document, "openchamber") {
+        return lift_identity(document)
+    }
+    document.clone()
+}
+
+fn openchamber_engine_minimum(engine: str) -> Option<str> {
+    let s = js_trim(engine)
+    if !engine_pattern_ok(s.clone()) { return .None }
+    if s.starts_with(">=") { return .Some(s[2..s.len()].clone()) }
+    .Some(s)
+}
+
+priv fn version_part(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    for i in 0..s.len() { if !is_ascii_digit(s.byte(i)) { return .None } }
+    let n = std.num.parse_u64(s) ?? return .None
+    .Some(n)
+}
+
+priv fn host_version_parts(value: str) -> Option<Vec<u64>> {
+    let s = js_trim(value)
+    if s.starts_with("v") || s.starts_with("V") { s = s[1..s.len()].clone() }
+    let minus = s.find("-") ?? s.len()
+    let plus = s.find("+") ?? s.len()
+    let stop = std.num.min(minus, plus)
+    let core = s[0..stop].clone()
+    let parts = core.split(".")
+    if parts.len() != 3 { return .None }
+    let a = version_part(parts[0].clone())?
+    let b = version_part(parts[1].clone())?
+    let c = version_part(parts[2].clone())?
+    .Some([a, b, c])
+}
+
+fn host_meets(host_version: str, engine: str) -> bool {
+    let minimum = openchamber_engine_minimum(engine) ?? return false
+    let hp = host_version_parts(host_version) ?? return false
+    let mp = host_version_parts(minimum) ?? return false
+    if hp[0] != mp[0] { return hp[0] > mp[0] }
+    if hp[1] != mp[1] { return hp[1] > mp[1] }
+    hp[2] >= mp[2]
+}
+
+fn package_schema(v: Option<std.json.Value>, base: Vec<Segment>, mut issues: Vec<Issue>) -> Option<std.json.Value> {
+    let start = issues.len()
+    let obj = as_object(v, base.clone(), mut issues) ?? return .None
+    let out = std.json.object()
+    if get_field(obj, "version") is .Some(x) {
+        if as_string(.Some(x), key_at(base, "version"), mut issues) is .Some(raw) {
+            let s = js_trim(raw)
+            let p = key_at(base, "version")
+            if check_regex(package_version_ok(s.clone()), "/^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$/", p.clone(), mut issues) {
+                if check_str_max(s.clone(), 64, p, mut issues) { out.push("version", .Str(s)) }
+            }
+        }
+    }
+    if get_field(obj, "openchamber") is .Some(x) {
+        if openchamber_schema(.Some(x), key_at(base, "openchamber"), mut issues) is .Some(val) { out.push("openchamber", val) }
+    } else { add_type_issue(mut issues, key_at(base, "openchamber"), "object", .None) }
+    if issues.len() != start { return .None }
+    .Some(out.finish())
+}
+
+priv fn fail_out(code: str, message: str) -> Outcome {
+    Outcome.Failed { code: code.clone(), message: message.clone() }
+}
+
+priv fn failure_from_issue(issue: Issue) -> Outcome {
+    let segments: Vec<str> = []
+    for seg in issue.path.clone() { segments.push(seg.key.clone()) }
+    let strip = segments.len() > 0 && segments[0] == "openchamber"
+    let stripped: Vec<str> = []
+    let from: u64 = if strip { 1 } else { 0 }
+    for i in from..segments.len() { stripped.push(segments[i].clone()) }
+    let path = std.text.join(stripped.clone(), ".")
+    let is_package = strip
+    let code = issue.code.clone()
+    if path.is_empty() && code == "invalid_type" {
+        if is_package { return fail_out("missing-openchamber", "package.json openchamber must be a plain object.") }
+        return fail_out("not-object", "Manifest must be a plain object.")
+    }
+    if segments.len() == 1 && segments[0] == "version" {
+        return fail_out("invalid-version", "package.json version must be semver like 1.0.0.")
+    }
+    if path == "apiVersion" {
+        return fail_out("unsupported-api-version", "Unsupported apiVersion. This host accepts 1.")
+    }
+    if path == "engines" || path.starts_with("engines.") {
+        return fail_out("invalid-engines", "engines.openchamber must be a version like 1.22.0 or >=1.22.0.")
+    }
+    if path == "contributes.panel" && code == "custom" {
+        return fail_out("invalid-panel", issue.message.clone())
+    }
+    if path == "contributes" || path == "contributes.panel" {
+        return fail_out("missing-panel", "The manifest needs id, name and icon.")
+    }
+    if path == "contributes.panel.id" { return fail_out("invalid-panel-id", "id must be kebab-case starting with a letter.") }
+    if path == "contributes.panel.name" { return fail_out("invalid-panel-name", "name must be a non-empty string.") }
+    if path == "contributes.panel.icon" { return fail_out("invalid-panel-icon", "icon must be a Remixicon name or a package .svg path.") }
+    if path == "contributes.panel.entry" { return fail_out("invalid-panel-entry", "panel.entry must be a relative path inside the package.") }
+    if path == "contributes.panel.dock" {
+        if code == "custom" { return fail_out("invalid-panel", issue.message.clone()) }
+        return fail_out("invalid-panel", "panel.dock is one of top, bottom, left, right.")
+    }
+    if path == "contributes.panel.size" { return fail_out("invalid-panel", "panel.size is a whole number of CSS pixels from 24 to 480.") }
+    if path == "contributes.panel.mobile" { return fail_out("invalid-panel", "panel.mobile is true or left out.") }
+    if path == "contributes.page" || path.starts_with("contributes.page.") {
+        return fail_out("invalid-page", "contributes.page must be true or { entry: \"<package HTML>\", title?: \"Page title\", mobile?: true }.")
+    }
+    if path == "contributes.statusSection" || path.starts_with("contributes.statusSection.") {
+        if code == "custom" { return fail_out("invalid-status-section", issue.message.clone()) }
+        return fail_out("invalid-status-section", "contributes.statusSection must be true or { entry?: \"<package .html>\", source?: { path: \"/status\", interval?: 1000 to 60000 }, title?: \"1 to 60 characters\", height?: 24 to 480 } with entry, source, or both.")
+    }
+    if path == "contributes.background" || path.starts_with("contributes.background.") {
+        return fail_out("invalid-background", "contributes.background needs an entry ending in .html inside the package.")
+    }
+    if path == "contributes.attach" || path.starts_with("contributes.attach.") {
+        return fail_out("invalid-attach", "contributes.attach must be true, false, \"panel\", \"dialog\", or { \"mode\": \"panel\" | \"dialog\", \"entry\"?: \"<html inside the package, dialog only>\" }.")
+    }
+    if path.starts_with("contributes.capabilities") {
+        return fail_out("invalid-capabilities", "contributes.capabilities may list \"prompt\", \"sessions\", \"files\", \"model\", \"shells\", \"knowledge\", \"workflows\", \"microphone\", \"notify\".")
+    }
+    if path.starts_with("contributes.filesystem") {
+        return fail_out("invalid-filesystem", "contributes.filesystem lists 1 to 16 patterns starting with \"/\" or \"~/\", without \"..\", empty segments, or backslashes.")
+    }
+    if path.starts_with("contributes.origins") {
+        return fail_out("invalid-origins", "contributes.origins lists 1 to 8 unique https origins like \"https://fonts.example.com\", without a path.")
+    }
+    if path.starts_with("contributes.urlSchemes") {
+        return fail_out("invalid-url-schemes", "contributes.urlSchemes lists 1 to 8 unique lowercase URL schemes without \":\", like \"slack\". http, https, mailto, file, javascript and other schemes a browser or OpenChamber reserves are refused.")
+    }
+    if path.starts_with("contributes.actions") {
+        return fail_out("invalid-actions", "contributes.actions lists up to 8 entries with a unique kebab-case id, a label of 1 to 40 characters, where \"message\", \"session\", \"selection\", \"file\" or \"diff\", optional roles (message only), optional payload [\"messages\"] (session only), and optional display \"label\", \"icon\" or \"both\" (selection only).")
+    }
+    if path.starts_with("contributes.commands") {
+        return fail_out("invalid-commands", "contributes.commands lists up to 8 entries with a unique name matching /^[a-z][a-z0-9-]{0,23}$/ and an optional description of 1 to 80 characters.")
+    }
+    if path.starts_with("contributes.toolAccents") {
+        return fail_out("invalid-tools", "${field_path(issue.path.clone())}: ${TOOL_ACCENT_ISSUE.clone()}")
+    }
+    if path.starts_with("contributes.tools") {
+        let specific = false
+        for seg in segments.clone() {
+            if seg == "inputCode" || seg == "hideInputPreview" { specific = true }
+        }
+        if code == "custom" {
+            for seg in segments.clone() { if seg == "card" { specific = true } }
+        }
+        if specific { return fail_out("invalid-tools", "${field_path(issue.path.clone())}: ${issue.message.clone()}") }
+        return fail_out("invalid-tools", TOOL_RULE_SUMMARY.clone())
+    }
+    if path.starts_with("contributes.iconPacks") {
+        return fail_out("invalid-icon-packs", "contributes.iconPacks lists 1 to 8 distinct JSON paths inside the package.")
+    }
+    if path.starts_with("contributes.providerLogos") {
+        return fail_out("invalid-provider-logos", "contributes.providerLogos maps 1 to 256 OpenCode provider ids, like \"openrouter\", to a .svg or .png file inside the package.")
+    }
+    if path.starts_with("contributes.fileEditors") {
+        return fail_out("invalid-file-editors", "contributes.fileEditors lists 1 to 8 editors with a unique kebab-case id, a title of 1 to 60 characters, match: 1 to 16 file-name patterns (no \"/\", not only wildcards, like \"*.excalidraw\"), an entry ending in .html inside the package, and optional content \"text\" or \"binary\".")
+    }
+    if path == "contributes.sessionEvents" || path.starts_with("contributes.sessionEvents.") {
+        if code == "custom" && path == "contributes.sessionEvents" { return fail_out("invalid-session-events", issue.message.clone()) }
+        return fail_out("invalid-session-events", "contributes.sessionEvents is { events: [1 to 8 distinct of \"turn-finished\", \"turn-failed\", \"permission-asked\", \"question-asked\", \"turn-started\", \"session-created\", \"session-archived\", \"session-deleted\"], content?: true }.")
+    }
+    if path == "contributes.sessionControl" || path.starts_with("contributes.sessionControl.") {
+        if code == "custom" { return fail_out("invalid-session-control", issue.message.clone()) }
+        return fail_out("invalid-session-control", "contributes.sessionControl is { content?: true, answers?: true }.")
+    }
+    if path == "contributes.instructions" || path == "contributes.marks" || path == "contributes.providerAccounts" {
+        let key = if path == "contributes.instructions" { "invalid-instructions" }
+            else if path == "contributes.marks" { "invalid-marks" }
+            else { "invalid-provider-accounts" }
+        if code == "custom" { return fail_out(key, issue.message.clone()) }
+        return fail_out(key, "$path is true.")
+    }
+    if path == "contributes.skills" {
+        return fail_out("invalid-skills", "contributes.skills is a folder inside the package.")
+    }
+    if path == "contributes.opencodePlugin" || path.starts_with("contributes.opencodePlugin.") {
+        return fail_out("invalid-opencode-plugin", opencode_plugin_issue_message(issue.clone()))
+    }
+    if path == "contributes.mentions" || path.starts_with("contributes.mentions.") {
+        if code == "custom" { return fail_out("invalid-mentions", issue.message.clone()) }
+        return fail_out("invalid-mentions", "contributes.mentions is { label: 1 to 40 characters }.")
+    }
+    if path == "contributes.blocks" || path.starts_with("contributes.blocks") {
+        if path.ends_with(".jsonArgs") { return fail_out("invalid-blocks", "$path must list unique names from args.") }
+        return fail_out("invalid-blocks", "contributes.blocks lists 1 to 4 components, each with a unique PascalCase name, a description of 1 to 120 characters, up to 8 unique camelCase args, an entry ending in .html inside the package, and an optional height.")
+    }
+    if path == "contributes.links" || path.starts_with("contributes.links.") {
+        let field = field_path(issue.path.clone())
+        if code == "custom" { return fail_out("invalid-links", "$field: ${issue.message.clone()}") }
+        return fail_out("invalid-links", "$field is invalid: contributes.links is { action: \"open\" | \"attach\", identifier?: { keys: 1 to 8 upper-case keys like \"PROJ\" }, urls?: { origin: \"https://...\", identifier: \"key-number\" | \"number\" | \"short-code\", item: link templates } }.")
+    }
+    if path == "contributes.inlineWidgets" || path.starts_with("contributes.inlineWidgets.") {
+        let field = field_path(issue.path.clone())
+        if code == "custom" { return fail_out("invalid-inline-widgets", "$field: ${issue.message.clone()}") }
+        return fail_out("invalid-inline-widgets", invalid_inline_widgets_message(field))
+    }
+    if path == "contributes.waits" || path.starts_with("contributes.waits.") {
+        if code == "custom" && path == "contributes.waits" { return fail_out("invalid-waits", issue.message.clone()) }
+        return fail_out("invalid-waits", "${field_path(issue.path.clone())} is invalid: contributes.waits lists 1 to 8 entries with a unique kebab-case id, a title of 1 to 40 characters, a description of 1 to 200, up to 8 params of type \"string\", \"number\", \"boolean\", an optional interval of 10000 to 3600000 ms, and optional stop: true.")
+    }
+    if path.starts_with("contributes.settings") {
+        return fail_out("invalid-settings", "${field_path(issue.path.clone())}: ${issue.message.clone()}")
+    }
+    if path.starts_with("contributes.integration") {
+        return fail_out("invalid-integration", "contributes.integration needs a name, description, and oauth, token, or host.")
+    }
+    if path.starts_with("contributes.sourceControl") {
+        let field = field_path(issue.path.clone())
+        if code == "custom" { return fail_out("invalid-service", "$field: ${issue.message.clone()}") }
+        return fail_out("invalid-service", "$field is invalid: see \"contributes.sourceControl\" in GUEST_SERVICES.md for every field.")
+    }
+    if path.starts_with("contributes.notifications") {
+        let field = field_path(issue.path.clone())
+        if code == "custom" { return fail_out("invalid-service", "$field: ${issue.message.clone()}") }
+        return fail_out("invalid-service", "$field is invalid: see \"contributes.notifications\" in GUEST_SERVICES.md for every field.")
+    }
+    if path.starts_with("contributes.tracker") {
+        let field = field_path(issue.path.clone())
+        if code == "custom" { return fail_out("invalid-service", "$field: ${issue.message.clone()}") }
+        return fail_out("invalid-service", "$field is invalid: see \"contributes.tracker\" in GUEST_SERVICES.md for every field.")
+    }
+    if path.starts_with("contributes.quota") {
+        let field = field_path(issue.path.clone())
+        if code == "custom" { return fail_out("invalid-service", "$field: ${issue.message.clone()}") }
+        return fail_out("invalid-service", "$field is invalid: contributes.quota is { providers: string[] } of up to 16 OpenCode provider ids; see \"Usage provider\" in GUEST_SERVICES.md.")
+    }
+    if path.starts_with("contributes.service") {
+        if code == "custom" { return fail_out("invalid-service", issue.message.clone()) }
+        return fail_out("invalid-service", "contributes.service needs entry, runtime \"host\", optional permissions, optional provides (\"browser\", \"source-control\", \"notifications\", \"tracker\", \"quota\", \"opencode\"), optional surface (true), optional keepRunning (true), and optional schedule (up to 8 of { id, cron, timezone? }).")
+    }
+    fail_out("missing-panel", "The manifest needs id, name and icon.")
+}
+
+pub fn parse(text: str, host_version: str) -> Outcome {
+    let raw = parse_json(text) ?? return fail_out("not-object", "Manifest must be a plain object.")
+    let is_package = envelope_valid(raw.clone())
+    if !host_version.is_empty() {
+        let source = if is_package { get_field(raw.clone(), "openchamber") ?? .Null } else { raw.clone() }
+        let engine: Option<str> = .None
+        if source.is_object() {
+            if get_field(source.clone(), "engines") is .Some(engines) {
+                if engines.is_object() {
+                    if get_field(engines, "openchamber") is .Some(ev) {
+                        if ev.is_str() { engine = .Some(ev.as_str() ?? "") }
+                    }
+                }
+            }
+        }
+        if engine is .Some(e) {
+            if openchamber_engine_minimum(e.clone()) is .Some(required) {
+                if !host_meets(host_version, e.clone()) {
+                    return Outcome.TooOld { required }
+                }
+            }
+        }
+    }
+    let document = with_lifted_identity(raw)
+    let issues: Vec<Issue> = []
+    if is_package {
+        if package_schema(.Some(document), [], mut issues) is .Some(val) {
+            let version = ""
+            if get_field(val.clone(), "openchamber") is .Some(manifest) {
+                if get_field(val.clone(), "version") is .Some(v) {
+                    if v.as_str() is .Some(s) { version = s.clone() }
+                }
+                return Outcome.Ok { parsed: Parsed { version, manifest } }
+            }
+        }
+    } else {
+        if openchamber_schema(.Some(document), [], mut issues) is .Some(manifest) {
+            return Outcome.Ok { parsed: Parsed { version: "", manifest } }
+        }
+    }
+    if issues.len() == 0 { return fail_out("not-object", "Manifest must be a plain object.") }
+    failure_from_issue(issues[0].clone())
+}

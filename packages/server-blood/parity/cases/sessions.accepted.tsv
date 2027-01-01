@@ -24,3 +24,9 @@ queue-retries-after-a-failure	3 wait for /prompt file message-queue.json: nothin
 queue-slow-send	4 wait for /prompt file message-queue.json: nothing -> {"revision":"<now>","sessions":{},"version":1}
 # review-holds-the-queue: the review names its message itself, so a repeated request cannot arrive twice
 review-holds-the-queue	1 1200 ms later file auto-review.json.runs.0.awaiting.messageID: nothing -> <msg 1>
+# actions-chat-deleted: the signal to read the terminal list again follows the deleted chat; the old server sent it first
+actions-chat-deleted	event 2 lost: {"directory":"global","payload":{"properties":{},"type":"openchamber:terminal-sessions-changed"},"type":"event"}
+actions-chat-deleted	event 3 added: {"directory":"global","payload":{"properties":{},"type":"openchamber:terminal-sessions-changed"},"type":"event"}
+# actions-still-building: the old server sends spaces every few seconds of a long wait, so its headers are of a stream; the answer is the same
+actions-still-building	1 POST /api/openchamber/agent-tool as none header.cache-control: no-transform -> nothing
+actions-still-building	1 POST /api/openchamber/agent-tool as none header.vary: nothing -> Accept-Encoding
