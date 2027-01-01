@@ -37,7 +37,7 @@ priv fn local_agent_timer(config:Access,call:occaller.Call,pages:std.sync.Shared
         return reply
     }
     if call.action.starts_with("wait.") {
-        return provide { LivePullReader } { waits_tool(config,call,queue) }
+        return provide { LivePullReader } { waits_tool(config,call,pages,queue) }
     }
     denied
 }

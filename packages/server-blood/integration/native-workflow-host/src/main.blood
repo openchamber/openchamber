@@ -68,6 +68,8 @@ priv fn lookup(rows: std.json.Value, steps: bool) -> Map<str,str> {
         for i in 0..items.len() {
             if !steps || text(items[i],"state") == "completed" {
                 let key = text(items[i],if steps { "key" } else { "call" })
+                // The server wants to hear which of its finished steps the script reached.
+                if steps && has(items[i],"mark") { result.insert(":marks","1") }
                 result.insert(move key,field(items[i],if steps { "result" } else { "value" }).encode())
             }
         }
@@ -79,6 +81,8 @@ priv fn hit(table: Map<str,str>, key: str) -> str {
     if table.get_view(key) is .Some(value) { return "{\"hit\":true,\"value\":$value}" }
     "{\"hit\":false}"
 }
+
+priv fn step_reached(key: str) -> str { "{\"type\":\"step-reused\",\"key\":\"$key\"}" }
 
 priv fn now() -> u64 needs { std.sys.Clock } {
     (std.sys.Clock.wall().ns / 1000000).to_u64()
@@ -236,7 +240,7 @@ priv fn replay_run(request: std.json.Value, native: std.json.Value, saved: std.j
     }
     if Engine.finish() != 0 { fail .Channel }
     let parsed = prepare(script,mut buffer)?
-    .Some(run(request,text(parsed,"source"),snapshot,mut buffer)?)
+    .Some(run(request,parsed,snapshot,mut buffer)?)
 }
 
 // Validate the same parsed header the executor would resume.
@@ -249,7 +253,8 @@ priv fn check_header(mut buffer: std.bytes.Bytes, snapshot: str, id: str, source
     }
 }
 
-priv fn run(request: std.json.Value, source: str, resumed: str, mut buffer: std.bytes.Bytes) -> str needs { Engine, std.sys.Clock } fails { Failure } {
+priv fn run(request: std.json.Value, parsed: std.json.Value, resumed: str, mut buffer: std.bytes.Bytes) -> str needs { Engine, std.sys.Clock } fails { Failure } {
+    let source = text(parsed,"source")
     let steps = lookup(field(request,"steps"),true)
     let answers = lookup(field(request,"answers"),false)
     let calls: Vec<str> = []
@@ -268,12 +273,12 @@ priv fn run(request: std.json.Value, source: str, resumed: str, mut buffer: std.
         let data = field(message,"data")
         if op == "done" || op == "failed" || op == "park" {
             let extra = if op == "done" { "\"value\":${data.encode()}" }
-                else if op == "failed" { "\"error\":${data.encode()}" }
+                else if op == "failed" { "\"error\":${q(thrown_at(text(request,"script"),field(parsed,"at").as_u64() ?? 0,data.as_str() ?? ""))}" }
                 else { "\"snapshot\":${data.encode()},\"calls\":${list(calls)}" }
             return "{\"kind\":\"$op\",$extra,\"changes\":${list(changes)}}"
         }
         if op == "fatal" {
-            return "{\"kind\":\"failed\",\"error\":${data.encode()},\"changes\":${list(changes)}}"
+            return "{\"kind\":\"failed\",\"error\":${q(thrown_at(text(request,"script"),field(parsed,"at").as_u64() ?? 0,data.as_str() ?? ""))},\"changes\":${list(changes)}}"
         }
         if op == "clock" { reply = "${now()}"; continue }
         if op == "hash" { reply = q(hash(data.as_str() ?? "")); continue }
@@ -295,7 +300,11 @@ priv fn run(request: std.json.Value, source: str, resumed: str, mut buffer: std.
             let name = text(data,"name")
             let occurrence = field(data,"occurrence").as_u64() ?? fail .Channel
             let key = "step-${hash(name)}-$occurrence"
-            if op == "find" { reply = hit(steps,key); continue }
+            if op == "find" {
+                reply = hit(steps,key)
+                if steps.contains(key) && steps.contains(":marks") { changes.push(step_reached(key)) }
+                continue
+            }
             let phase = field(data,"phase").encode()
             let started = field(data,"startedAt").as_u64() ?? fail .Channel
             let outcome = if has(data,"error") {
@@ -363,6 +372,8 @@ priv fn native_slice(request: std.json.Value, native: std.json.Value, saved: std
             Slice { frame:"{\"kind\":\"failed\",\"error\":${q(truncate(reason))},\"changes\":[]}", engine:true, caught:true }
         },
     }
+    // Only the engine knows where a script threw, so it repeats a slice that failed.
+    if paired && !slice.engine && text(std.json.Value.parse(slice.frame) ?? .Null,"kind") == "failed" { slice.engine = true }
     if slice.engine && imported && !paired { return .None }
     if !slice.engine || !paired { return .Some(slice.frame.clone()) }
     if imported || saved.is_null() {
@@ -435,7 +446,7 @@ priv fn process(request: std.json.Value) -> str needs { Engine, Nesting, std.sys
     let buffer = std.bytes.Bytes.zeroed(33554432)
     let parsed = prepare(script,mut buffer)?
     let metadata = compile(request,parsed,mut buffer)?
-    if op == "run" { return run(request,text(parsed,"source"),text(request,"snapshot"),mut buffer)? }
+    if op == "run" { return run(request,parsed,text(request,"snapshot"),mut buffer)? }
     move metadata
 }
 

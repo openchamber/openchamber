@@ -100,6 +100,25 @@ pub fn PolicyEnv.hides_skill_catalogs(env: PolicyEnv) -> bool needs { std.sys.Fs
     hides(system_file().1, env)
 }
 
+priv fn blocks_webhooks(found: Found, env: PolicyEnv) -> bool needs { Idna } {
+    let raw = match found {
+        .Absent => return env.enterprise && !env.hooks,
+        .Broken(_) => return true,
+        .Text(text) => text.clone(),
+    }
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let value = std.json.Value.parse(raw[start..raw.len()].clone()) ?? return true
+    let policy = resolve(value, env) ?? return true
+    if !policy.enterpriseMode { return false }
+    let allowed = (boolean(value, "allowWebhooks") ?? .None) ?? (policy.source != .Some("policy-file") && env.hooks)
+    !allowed
+}
+
+/// Whether other services may not start workflows here.
+pub fn PolicyEnv.webhooks_blocked(env: PolicyEnv) -> bool needs { std.sys.Fs, Idna } {
+    blocks_webhooks(system_file().1, env)
+}
+
 /// Workers without Env can use the booleans captured from the host at start.
 /// The administrator's file is always re-read at the point of use.
 pub fn PolicyEnv.policy(env: PolicyEnv) -> Policy needs { std.sys.Fs, Idna } {

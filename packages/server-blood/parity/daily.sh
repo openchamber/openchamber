@@ -2,7 +2,7 @@
 # The daily check: recorded requests against the whole Blood server in memory.
 #   daily.sh [--accept] settings|files|quota|speech
 #   daily.sh account|machines|opencode
-#   daily.sh sessions|knowledge|load [options of chat/run.ts]
+#   daily.sh sessions|knowledge|workflows|load [options of chat/run.ts]
 # --accept writes the differences it found into cases/<group>.accepted.tsv. Read them before you commit.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -10,7 +10,7 @@ accept=
 if [[ ${1:-} == --accept ]]; then accept=1; shift; fi
 group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
-if [[ $group == sessions || $group == knowledge || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
+if [[ $group == sessions || $group == knowledge || $group == workflows || $group == leads || $group == load ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
 if [[ $group == quota || $group == scm || $group == speech ]]; then
   # These groups are about what the server asks others, so they need real connections: one Blood server, a

@@ -283,3 +283,6 @@ done:
     return size;
 }
 #endif
+
+// Nothing is kept between steps here.
+void ocautomation_rest(void) {}

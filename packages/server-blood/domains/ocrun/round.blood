@@ -1,0 +1,206 @@
+namespace ocrun
+
+// An approved round of jobs: the plan, what its coordinator released so far,
+// and how the script reads the next job. From engine/round.ts.
+
+priv fn word(s: str) -> bool {
+    if s.is_empty() || s.len() > 100 { return false }
+    for c in s.chars() { if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 46 || c == 58 || c == 45) { return false } }
+    true
+}
+
+priv fn words(v: std.json.Value, most: u64) -> Option<Vec<str>> {
+    if !v.is_array() || v.len() > most { return .None }
+    let out: Vec<str> = []
+    for one in octasks.rows(v) { let text = one.as_str() ?? return .None; if !word(text) { return .None }; out.push(text.clone()) }
+    .Some(out)
+}
+
+priv fn model_fits(s: str) -> bool {
+    if s.len() > 160 { return false }
+    for c in s.chars() { if std.text.is_whitespace(c) { return false } }
+    let base = s.find("#") ?? s.len()
+    if base < s.len() && (base + 1 == s.len() || s[base + 1..s.len()].contains("#")) { return false }
+    let slash = s.find("/") ?? return false
+    slash > 0 && slash + 1 < base
+}
+
+priv fn only(v: std.json.Value, names: Vec<str>) -> bool {
+    let .Object { keys, .. } = v else { return false }
+    for i in 0..keys.len() { if !names.contains(keys[i]) { return false } }
+    true
+}
+
+priv fn lane(v: std.json.Value) -> bool {
+    let kind = octasks.get(v, "lane").as_str() ?? ""
+    let keys = words(octasks.get(v, "keys"), 200) ?? return false
+    only(v, ["lane", "agent", "model", "keys"]) && (kind == "light" || kind == "edit") && word(octasks.get(v, "agent").as_str() ?? "") && model_fits(octasks.get(v, "model").as_str() ?? "") && !keys.is_empty()
+}
+
+priv fn parts(group: std.json.Value) -> Vec<std.json.Value> { if group.get_view("parts").is_some() { octasks.rows(octasks.get(group, "parts")) } else { [group.clone()] } }
+
+priv fn size(group: std.json.Value) -> u64 { let n: u64 = 0; for p in parts(group) { n += octasks.get(p, "keys").len() }; n }
+
+priv fn lanes(round: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for g in octasks.rows(octasks.get(round, "plan")) { for p in parts(g) { out.push(p.clone()) } }
+    out
+}
+
+/// A plan the chat proposes, or a refusal.
+pub fn round_new(plan: std.json.Value, limit: u64) -> std.json.Value fails { Refused } {
+    let bad = refused(400, "A round needs 1 to 8 groups of up to $limit unique keys with an agent and model")
+    if !plan.is_array() || plan.len() == 0 || plan.len() > 8 { fail bad }
+    let seen: Set<str> = Set.new()
+    for g in octasks.rows(plan) {
+        if g.get_view("parts").is_some() && (!only(g, ["parts"]) || !octasks.get(g, "parts").is_array() || octasks.get(g, "parts").len() == 0 || octasks.get(g, "parts").len() > 4) { fail bad }
+        for p in parts(g) {
+            if !lane(p) { fail bad }
+            for key in words(octasks.get(p, "keys"), 200) ?? [] { if !seen.insert(key.clone()) { fail bad } }
+        }
+        if size(g) > limit { fail bad }
+    }
+    octasks.fields([("plan", plan.clone()), ("released", octasks.list([])), ("closed", .Bool(false))])
+}
+
+pub fn round_budget(round: std.json.Value) -> u64 { let n: u64 = 0; for g in octasks.rows(octasks.get(round, "plan")) { n += size(g) }; n }
+
+pub fn round_words(round: std.json.Value) -> str {
+    let out: Vec<str> = []
+    for p in lanes(round) { out.push("${octasks.get(p, "keys").len()} ${octasks.text(p, "agent")} (${octasks.text(p, "model")})") }
+    "Up to ${round_budget(round)} calls: ${std.text.join(out, ", ")}."
+}
+
+/// Whether this agent() is the one the round approved and released.
+pub fn round_allows(round: std.json.Value, o: Options) -> bool {
+    if o.id.is_empty() || !(words(octasks.get(round, "released"), 1600) ?? []).contains(o.id) || !o.target.is_null() || !o.fork.is_empty() { return false }
+    for p in lanes(round) { if (words(octasks.get(p, "keys"), 200) ?? []).contains(o.id) { return o.model == octasks.text(p, "model") && o.agent == octasks.text(p, "agent") } }
+    false
+}
+
+/// The job at a place of the queue. None while nobody released it.
+pub fn round_next(round: std.json.Value, index: u64) -> Option<std.json.Value> fails { Refused } {
+    if index >= round_budget(round) + 8 { fail refused(400, "Invalid round cursor") }
+    let released = octasks.rows(octasks.get(round, "released"))
+    if index < released.len() { return .Some(released[index].clone()) }
+    if octasks.yes(round, "closed") { .Some(.Null) } else { .None }
+}
+
+priv const OUTCOMES: str = " merged draft skip decline close waiting red blocked decision evidence deferred push merge unfinished "
+
+priv fn outcomes_fit(v: std.json.Value) -> bool {
+    if !v.is_array() { return false }
+    for pair in octasks.rows(v) {
+        if pair.len() != 2 || ((pair.at(0) ?? .Null).as_u64() ?? 0) == 0 { return false }
+        let kind = (pair.at(1) ?? .Null).as_str() ?? ""
+        if kind.is_empty() || kind.contains(" ") || !OUTCOMES.contains(" $kind ") { return false }
+    }
+    true
+}
+
+pub struct RoundTurn {
+    // The round after this call, if it changed.
+    pub next: Option<std.json.Value> = .None
+    // A notice to send to the chat before the answer.
+    pub notice: bool = false
+    pub told: Option<bool> = .None
+    pub read: Vec<str> = []
+}
+
+/// What a coordinator's call does with the round.
+pub fn round_advance(r: Run, args: std.json.Value, message: str, now: u64) -> RoundTurn fails { Refused } {
+    let round = r.round ?? octasks.fields([])
+    let bad = refused(400, "Expected round keys or close")
+    if !only(args, ["release", "read", "close", "outcomes", "needs"]) { fail bad }
+    let release = if args.get_view("release").is_some() { words(octasks.get(args, "release"), 8) ?? fail bad } else { [] }
+    let read = if args.get_view("read").is_some() { words(octasks.get(args, "read"), 8) ?? fail bad } else { [] }
+    if args.get_view("close").is_some() && octasks.get(args, "close").as_bool().is_none() { fail bad }
+    let close = octasks.yes(args, "close")
+    let results = field_of(args, "outcomes")
+    if results is .Some(given) { if !outcomes_fit(given) { fail bad } }
+    let needs = field_of(args, "needs")
+    let wanted: Vec<str> = []
+    let sequence: u64 = 0
+    if needs is .Some(n) {
+        wanted = words(octasks.get(n, "jobs"), 200) ?? fail bad
+        sequence = octasks.get(n, "sequence").as_u64() ?? 0
+        if !only(n, ["sequence", "jobs"]) || wanted.is_empty() || sequence == 0 { fail bad }
+    }
+    if results is .Some(given) {
+        let roster: Vec<str> = []
+        let whole = r.args.is_some() && octasks.get(r.args ?? .Null, "roster").is_array()
+        for entry in octasks.rows(octasks.get(r.args ?? .Null, "roster")) {
+            let text = entry.as_str() ?? ""
+            let at = text.find(":") ?? 0
+            if (std.num.parse_u64(text[0..at]) ?? 0) == 0 { whole = false } else { roster.push(text[0..at].clone()) }
+        }
+        let left: Set<str> = Set.new()
+        for pair in octasks.rows(given) { if !left.insert("${(pair.at(0) ?? .Null).as_u64() ?? 0}") { whole = false } }
+        if roster.len() != left.len() { whole = false }
+        for n in roster { if !left.contains(n) { whole = false }; left.remove(n) }
+        if !close || !release.is_empty() || !whole { fail refused(400, "Expected one outcome per approved PR at close") }
+    }
+    let released = words(octasks.get(round, "released"), 1600) ?? []
+    let closed = octasks.yes(round, "closed")
+    if needs.is_some() {
+        let known = true
+        for job in wanted { if !released.contains(job) { known = false } }
+        if closed || r.parent.is_empty() || !release.is_empty() || close || !read.is_empty() || !known { fail refused(400, "Expected released round jobs") }
+        let last = octasks.get(round, "notice")
+        let before = octasks.get(last, "sequence").as_u64() ?? 0
+        let delivered = octasks.yes(last, "delivered")
+        if sequence > before + 1 { fail refused(400, "Invalid notice sequence") }
+        if !last.is_null() && sequence <= before && delivered { return RoundTurn { told: .Some(true) } }
+        if !last.is_null() && sequence != before && (!delivered || now < (octasks.moment(last, "at") ?? 0) + 60000) { return RoundTurn { told: .Some(false) } }
+        let next = round.clone()
+        if last.is_null() || before != sequence {
+            let jobs: Vec<std.json.Value> = []
+            for job in wanted { jobs.push(.Str(job.clone())) }
+            octasks.set(mut next, "notice", octasks.fields([("sequence", .from_u64(sequence)), ("id", .Str(message.clone())), ("at", .from_u64(now)), ("delivered", .Bool(false)), ("jobs", octasks.list(jobs))]))
+        }
+        return RoundTurn { next: .Some(next), notice: true }
+    }
+    let added: Vec<str> = []
+    for id in release { if !released.contains(id) && !added.contains(id) { added.push(id.clone()) } }
+    let edit: Set<str> = Set.new()
+    let all: Set<str> = Set.new()
+    for p in lanes(round) { for key in words(octasks.get(p, "keys"), 200) ?? [] {
+        all.insert(key.clone())
+        if octasks.text(p, "lane") == "edit" { edit.insert(key.clone()) }
+    } }
+    for id in added { if !all.contains(id) { fail refused(400, "Cannot extend the approved round") } }
+    if !added.is_empty() && (close || closed) { fail refused(400, "Cannot extend the approved round") }
+    if !added.is_empty() {
+        let over: Set<str> = Set.new()
+        for a in r.agents { if a.state == "completed" || a.state == "failed" || a.state == "stopped" { over.insert(a.name.clone()) } }
+        let edits: u64 = 0
+        let light: u64 = 0
+        for id in released { if !over.contains(id) { if edit.contains(id) { edits += 1 } else { light += 1 } } }
+        for id in added { if edit.contains(id) { edits += 1 } else { light += 1 } }
+        if edits > 2 || light > 6 { fail refused(400, "Round lane full") }
+    }
+    let turn = RoundTurn { read }
+    if !added.is_empty() || close && !closed {
+        let next = round.clone()
+        let out: Vec<std.json.Value> = []
+        for id in released { out.push(.Str(id.clone())) }
+        for id in added { out.push(.Str(id.clone())) }
+        octasks.set(mut next, "released", octasks.list(out))
+        octasks.set(mut next, "closed", .Bool(close))
+        octasks.set(mut next, "outcomes", results ?? .Null)
+        turn.next = .Some(next)
+    }
+    turn
+}
+
+pub fn round_read(r: Run, names: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for a in r.agents {
+        if a.name.is_empty() || !names.contains(a.name) { continue }
+        let rows: Vec<(str, std.json.Value)> = [("job", .Str(a.name.clone())), ("state", .Str(a.state.clone()))]
+        if a.state == "completed" { put(mut rows, "result", a.result) }
+        put_text(mut rows, "error", a.error)
+        out.push(octasks.fields(rows))
+    }
+    octasks.list(out)
+}

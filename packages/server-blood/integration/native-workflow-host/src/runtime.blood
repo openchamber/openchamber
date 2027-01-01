@@ -91,6 +91,7 @@ priv fn step_value(mut state: Continuation, name: str, node: std.json.Value, ste
     if steps.get_view(key) is .Some(value) {
         // Only a retrace counts these. See retrace.blood.in.
         if state.counts.lookup(":hits") is .Some(hits) { state.counts.insert(":hits",hits+1) }
+        if steps.contains(":marks") { changes.push(step_reached(key)) }
         return js_data(std.json.Value.parse(value) ?? fail .Channel)?
     }
     let started = now()
