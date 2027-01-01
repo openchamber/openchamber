@@ -1,4 +1,4 @@
-// Records git scenes played to the old server a for the daily check.
+// Records git scenes played to the old servers a and b, half of them each, for the daily check.
 //   bun scenes/record.ts <state.json> cases/git.jsonl [--only regexp]
 import { spawn } from 'bun';
 import { gzipSync } from 'node:zlib';
@@ -25,12 +25,16 @@ type Tokens = { device: string; hub: string };
 const rawArgs = process.argv.slice(2);
 const positional: string[] = [];
 let only: RegExp | undefined;
+let half: 0 | 1 | undefined;
 for (let i = 0; i < rawArgs.length; i += 1) {
   const arg = rawArgs[i] as string;
   if (arg === '--only') {
     const value = rawArgs[i + 1];
     if (!value) { console.error('record: --only needs a regexp'); process.exit(2); }
     try { only = new RegExp(value); } catch { console.error('record: bad --only regexp'); process.exit(2); }
+    i += 1;
+  } else if (arg === '--half') {
+    half = rawArgs[i + 1] === '1' ? 1 : 0;
     i += 1;
   } else if (arg.startsWith('--')) { console.error(`record: unknown option ${arg}`); process.exit(2); }
   else positional.push(arg);
@@ -40,9 +44,22 @@ if (positional.length !== 2) {
   process.exit(2);
 }
 const [statePath, outPath] = positional as [string, string];
+if (half === undefined) {
+  const parts = [0, 1].map((n) => `${outPath}.${n}`);
+  const codes = await Promise.all(parts.map((part, n) => spawn([process.execPath, import.meta.path, ...rawArgs.map((arg) => arg === outPath ? part : arg), '--half', String(n)], { stdout: 'inherit', stderr: 'inherit' }).exited));
+  if (codes.some((code) => code !== 0)) process.exit(1);
+  const [first = [], second = []] = parts.map((part) => readFileSync(part, 'utf8').trimEnd().split('\n'));
+  const head = JSON.parse(first[0] ?? '{}');
+  const other = JSON.parse(second[0] ?? '{}');
+  Object.assign(head.fixtures, other.fixtures);
+  head.skipped = [...new Map([...head.skipped, ...other.skipped].map((item) => [item.scene, item])).values()];
+  writeFileSync(outPath, `${[JSON.stringify(head), ...first.slice(1), ...second.slice(1)].join('\n')}\n`);
+  for (const part of parts) rmSync(part);
+  process.exit(0);
+}
 const state = JSON.parse(readFileSync(statePath, 'utf8')) as { old: string; servers: Server[] };
-const server = state.servers.find((item) => item.name === 'a');
-if (!server) { console.error('record: no server a in state'); process.exit(2); }
+const server = state.servers.find((item) => item.name === (half === 0 ? 'a' : 'b'));
+if (!server) { console.error('record: no old server a or b in state'); process.exit(2); }
 
 const scratch = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), 'parity-record-'));
 const wrapperPath = path.join(scratch, 'git');
@@ -625,7 +642,10 @@ await Bun.sleep(200);
 const outputScenes: Record<string, unknown>[] = [];
 const skippedExtra: { scene: string; why: string }[] = [];
 let totalRequests = 0;
-for (const scene of recordable) {
+for (const [index, scene] of recordable.entries()) {
+  if (index % 2 !== half) continue;
+  // A stand nobody asks for a while stops itself.
+  await fetch(server.stub);
   let info: FixtureInfo;
   try { info = await prepareFixture(scene.repo, scene.id); }
   catch (error) { skippedExtra.push({ scene: scene.id, why: `fixture failed: ${error instanceof Error ? error.message : String(error)}` }); continue; }
