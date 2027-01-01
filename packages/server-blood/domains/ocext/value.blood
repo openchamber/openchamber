@@ -115,7 +115,7 @@ pub fn valid_id(id: str) -> bool {
     true
 }
 
-pub fn new_uuid() -> str needs { std.sys.Random } fails { std.sys.IoError } {
+pub fn new_uuid() -> str needs { std.sys.Random } fails { std.os.Errno } {
     let raw = std.sys.Random.bytes(16)?
     raw[6] = (raw[6] & 15) | 64
     raw[8] = (raw[8] & 63) | 128
