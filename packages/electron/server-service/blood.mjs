@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchBloodChild } from '../../server-blood/host/controller.mjs';
 import { bloodPlatform } from '../blood-platform.mjs';
-import { checkWindowsFiles } from '../scripts/windows-executable.mjs';
 
 export function desktopBloodRoot({ packaged, resourcesPath }, env = process.env) {
   const root = packaged ? path.join(resourcesPath, 'openchamber-native') : env.OPENCHAMBER_DESKTOP_BLOOD_ROOT;
@@ -160,10 +159,6 @@ export async function startDesktopBlood(launch, options) {
   const platform = bloodPlatform();
   const windows = process.platform === 'win32';
   const binary = path.join(root, windows ? 'libexec/server.exe' : platform.launcher);
-  if (windows) {
-    const sums = await fs.promises.readFile(path.join(root, 'SHA256SUMS'), 'utf8');
-    await checkWindowsFiles(root, process.arch, sums, ['bin', 'lib', 'libexec']);
-  }
   let bundled;
   if (windows) {
     bundled = path.join(root, 'libexec', 'opencode-server', platform.core);

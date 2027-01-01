@@ -1,7 +1,6 @@
 #!/bin/sh
 set -eu
 base=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd -P)
-(cd "$base/data" && sha256sum --quiet --strict -c SHA256SUMS)
 umask 077
 profile=${OPENCHAMBER_LOCAL_PROFILE:?}
 dir=$profile/speech-models
