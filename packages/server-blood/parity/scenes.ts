@@ -293,4 +293,3 @@ if (import.meta.main) {
   console.log(`${all.length} scenes, ${requests} requests, ${differ.size} scenes differ in ${found.length} places, ${Math.round((Date.now() - began) / 1000)} s`);
   process.exit(all.length === 0 ? 2 : found.length > 0 ? 1 : 0);
 }
-

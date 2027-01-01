@@ -209,4 +209,3 @@ priv fn push_clear_queue(mut q: QueueOwner, id: str, viewed: bool = false) -> bo
     q.push_jobs.push(PushJob { session: id.clone(), kind: "read", event: if viewed { "view" } else { "" } })
     true
 }
-

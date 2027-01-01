@@ -457,7 +457,7 @@ priv fn quota_once(ask: QuotaAsk, left: u64, config: Access) -> QuotaHeard
         .Proxy(proxy) => return quota_native(ask, ms, proxy),
         .Direct => (),
     }
-    let req = if ask.body is .Some(body) { 
+    let req = if ask.body is .Some(body) {
             let post = http.ClientRequest.post(ask.url)
             if body.is_empty() { post } else { post.with_bytes_body(std.bytes.of_str(body)) }
         }
