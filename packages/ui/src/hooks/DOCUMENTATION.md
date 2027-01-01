@@ -60,7 +60,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 ### Chat timeline scroll
 
 - `useChatTimelineScroll` decides which of two modes is active, `following-end` or `free-scrolling`, and issues one deterministic scroll command for the list. The list's own `maintainScrollAtEnd` stays off so only one writer moves the viewport.
-- Opting out of automatic movement follows real gestures (wheel, touchmove, pointerdown, key, frame scroll, row expand), not inferred intent from scroll positions. Each gesture bumps a generation counter; in-flight automatic movement compares its captured generation and aborts when they differ. There are no guard, settle or entry-stick timers.
+- Opting out of automatic movement follows real gestures (wheel, touchmove, pointerdown, key, frame scroll, row expand), not inferred intent from scroll positions. Each gesture bumps a generation counter; in-flight automatic movement compares its captured generation and aborts when they differ. There are no guard, settle or entry-stick timers, with one exception: the room the activity card takes back from under a reader (`useCardRoomHold`). While the card's room has just changed, the reader's position decides whether they are at the end, and a 150 ms timer waits for the layout to be still. See "Room the activity card takes back" in [the scroll documentation](../components/chat/lib/scroll/DOCUMENTATION.md).
 - A remembered reading position is captured before the list is hidden, because ref cleanup can run after the hide when nothing measurable is left. A hidden container never overwrites it.
 - A message link is an explicit request: it loads history until the message is found or the history ends. A remembered position is a convenience and gives up after a few batches.
 
@@ -251,6 +251,8 @@ Every echo of a sent message decodes its inline image into a new Blob: the optim
 ### Why the chat timeline uses gesture generations and not timer windows
 
 Timer windows had to infer whether a scroll write came from the hook or the user. A generation counter records the user's gesture directly, so in-flight automatic movement can abort on its next frame. This removed the guard, settle and entry-stick timers.
+
+The activity card's room is the exception (`useCardRoomHold`). A card that closes or folds shortens the chat under a reader without any gesture of theirs, so only their position can tell whether they are still above the end, and only a layout that has been still for 150 ms can tell content that ends there from content that is growing past it. The timer never writes a scroll position. [The scroll documentation](../components/chat/lib/scroll/DOCUMENTATION.md) has the rules under "Room the activity card takes back".
 
 ### Why a form whose tool call ended no longer holds the turn
 

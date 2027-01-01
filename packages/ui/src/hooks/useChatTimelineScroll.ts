@@ -1,10 +1,13 @@
 import { useTurnEndArrival } from './useTurnEndArrival';
+import { useCardRoomHold } from './useCardRoomHold';
+import { useColumnsMovingMark } from './useColumnsMovingMark';
+import type { CardRoomHold } from '@/components/chat/lib/scroll/cardRoomHold';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 import React from 'react';
 
 import { MessageFreshnessDetector } from '@/lib/messageFreshness';
 import { useActiveTurnSpy } from './useActiveTurnSpy';
-import { cancelWhenLayoutSettled, isLayoutAnimating, onLayoutAnimationStart, onWidthDragStart, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { cancelWhenLayoutSettled, isLayoutAnimating, onLayoutAnimationStart, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { createKeyboardFollowGlide, type KeyboardFollowGlide } from '@/components/chat/lib/scroll/keyboardFollowGlide';
 import { createLiveFollow, type LiveFollow } from '@/components/chat/lib/scroll/liveFollow';
 import { holdPosition } from '@/components/chat/lib/scroll/positionHold';
@@ -166,6 +169,7 @@ export const useChatTimelineScroll = ({
     const followGlideRef = React.useRef<KeyboardFollowGlide | null>(null);
     const followGlideHeld = () => followGlideRef.current?.isHeld() === true;
     const liveFollowRef = React.useRef<LiveFollow | null>(null);
+    const cardRoomRef = React.useRef<CardRoomHold | null>(null);
     const lateUnreadRef = React.useRef<{ key: string; generation: number } | null>(null);
     const followStoppedAtGenerationRef = React.useRef<number | null>(null);
     const rowExpandReleaseRef = React.useRef<{ generation: number; grew: boolean } | null>(null);
@@ -215,7 +219,7 @@ export const useChatTimelineScroll = ({
         const linkRequest = peekMessageFocus(currentSessionIdRef.current, pinned);
         if (linkRequest) settleMessageFocus(linkRequest);
         const listState = listRef.current?.getState();
-        const atEndNow = listState ? resolveTimelineIsAtEnd(listState) : isAtEndRef.current;
+        const atEndNow = listState && !cardRoomRef.current?.decidesEnd() ? resolveTimelineIsAtEnd(listState) : isAtEndRef.current;
         isAtEndRef.current = atEndNow;
         if (!atEndNow) {
             setIsPinned(false);
@@ -242,7 +246,7 @@ export const useChatTimelineScroll = ({
         if (modeRef.current === 'following-end' && isAtEndRef.current) { if (list) rememberSessionViewport(sessionKey, node, true); return; }
         const state = list?.getState();
         if (!state || state.scrollLength <= 0) return;
-        rememberSessionViewport(sessionKey, node, resolveTimelineIsAtEnd(state));
+        rememberSessionViewport(sessionKey, node, resolveTimelineIsAtEnd(state) && !cardRoomRef.current?.decidesEnd());
     }, []);
 
     const captureOutgoingPosition = React.useCallback(() => {
@@ -251,6 +255,7 @@ export const useChatTimelineScroll = ({
 
     React.useEffect(() => captureScrollOnStorageFlush(captureOutgoingPosition), [captureOutgoingPosition]);
     const resumeFollow = React.useCallback((passStop: boolean) => {
+        cardRoomRef.current?.drop();
         isAtEndRef.current = true;
         setIsPinned(true);
         setUserOwnsScroll(false);
@@ -501,7 +506,7 @@ export const useChatTimelineScroll = ({
         }
         if (!isAtEnd && followGlideHeld()) return;
         if (!isAtEnd && pinnedThroughAnimationRef.current) return;
-        if (isAtEndRef.current === isAtEnd) return;
+        if (isAtEndRef.current === isAtEnd || cardRoomRef.current?.decidesEnd()) return;
         if (isAtEnd && isTurnRunning() && followStoppedAtGenerationRef.current === userGenerationRef.current) return;
         isAtEndRef.current = isAtEnd;
         setIsPinned(isAtEnd);
@@ -995,19 +1000,8 @@ export const useChatTimelineScroll = ({
         };
     }, [scrollNode]);
 
-    React.useEffect(() => {
-        if (!scrollNode) return;
-        const settle = () => scrollNode.removeAttribute('data-columns-moving');
-        const release = onWidthDragStart(() => {
-            scrollNode.setAttribute('data-columns-moving', '');
-            runWhenLayoutSettled(settle);
-        });
-        return () => {
-            release();
-            cancelWhenLayoutSettled(settle);
-            settle();
-        };
-    }, [scrollNode]);
+    useColumnsMovingMark(scrollNode);
+    useCardRoomHold({ cardRoomRef, scrollNode, listRef, isAtEndRef, restoreRef, isLiveFollowActive, onIsAtEndChange, offerEnd: holdRememberedPosition, goToBottom });
 
     React.useEffect(() => {
         setIsFollowingProgrammatically(!showScrollButton && !userOwnsScroll);

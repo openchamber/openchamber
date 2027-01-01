@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
+import { onCardRoomChange } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import {
     publishActivityCardRoom,
     publishComposerInsets,
@@ -13,7 +14,7 @@ import {
     withdrawFloatingPanelClearance,
 } from './composerInsetReaders';
 
-const DOM_GLOBAL_NAMES = ['window', 'document', 'HTMLElement'] as const;
+const DOM_GLOBAL_NAMES = ['window', 'document', 'HTMLElement', 'CustomEvent'] as const;
 
 describe('composer inset readers', () => {
     let win: Window;
@@ -36,7 +37,7 @@ describe('composer inset readers', () => {
     beforeEach(() => {
         win = new Window();
         const previous = DOM_GLOBAL_NAMES.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
-        const values = { window: win, document: win.document, HTMLElement: win.HTMLElement };
+        const values = { window: win, document: win.document, HTMLElement: win.HTMLElement, CustomEvent: win.CustomEvent };
         for (const name of DOM_GLOBAL_NAMES) Object.defineProperty(globalThis, name, { value: values[name], configurable: true, writable: true });
         restoreGlobals = () => {
             for (const [name, descriptor] of previous) {
@@ -226,6 +227,22 @@ describe('composer inset readers', () => {
         expect(spacer.style.getPropertyValue('--chat-activity-card-room')).toBe('');
         expect(band.style.getPropertyValue('--chat-activity-card-room')).toBe('');
         expect(otherSpacer.style.getPropertyValue('--chat-activity-card-room')).toBe('380px');
+    });
+
+    test('the chat around a reader learns how the room changes before it does', async () => {
+        const seen: Array<[number, number, string]> = [];
+        const publisher = () => {};
+        register(spacer);
+        const stop = onCardRoomChange(column, ({ from, to }) => seen.push([from, to, spacer.style.getPropertyValue('--chat-activity-card-room')]));
+        publishActivityCardRoom(column, publisher, 420);
+        publishActivityCardRoom(column, publisher, 420);
+        publishActivityCardRoom(column, publisher, 300);
+        withdrawActivityCardRoom(column, publisher);
+        await Promise.resolve();
+        stop();
+        publishActivityCardRoom(column, publisher, 200);
+
+        expect(seen).toEqual([[0, 420, ''], [420, 300, '420px'], [300, 0, '300px']]);
     });
 
     test('a released reader no longer takes the room of the card', () => {

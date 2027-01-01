@@ -1286,7 +1286,7 @@ It skips without Chrome and fails on an explicit invalid Chrome path.
 
 ## Activity card room regression
 
-`activity-card-room.browser.test.mjs` renders the real `SessionActivity` over two laid-out transcripts with the real `useChatTimelineScroll` and a stand-in for the list, at 375 px with touch, in an isolated Vite fixture. The first transcript is hidden and stands elsewhere, as chats kept on desktop do. It checks that the end of the chat meets the open card's top edge as sections fold, commands arrive and the prompt box grows, lifts or is pinned outside its slot, that the pill stays in place, and that closing gives the room back. A reader 600 px up must not move in any frame as the card opens, folds, grows, closes or loses its last entry, and no reader may move as it opens. A question that closes as the reader scrolls up must not move the text, and must stand clear of it when it opens again. The return button must lead to the end. With a reply coming in, the follow must end at the same reply height as without the card.
+`activity-card-room.browser.test.mjs` renders the real `SessionActivity` over two laid-out transcripts with the real `useChatTimelineScroll` and a stand-in for the list, at 375 px with touch, in an isolated Vite fixture. The first transcript is hidden and stands elsewhere, as chats kept on desktop do. It checks that the end of the chat meets the open card's top edge as sections fold, commands arrive and the prompt box grows, lifts or is pinned outside its slot, that the pill stays in place, and that closing gives the room back. A reader 5 to 600 px up must not move in any frame as the card opens, folds, grows, closes or loses its last entry. A reply must fill the gap this leaves, scrolling up must take it away, and a new text size, width or height must not widen it. The return button, a sent message, End and Cmd+Down must lead out of it to the real end, also with the focus on a link or button in the chat; End in a text field or a box with its own scrolling must leave the chat alone. A question that closes as the reader scrolls up must not move the text, and must stand clear of it when it opens again; one that arrives a little above the end must stay open. With a reply coming in, the follow must end at the same reply height as without the card.
 
 ```bash
 node --test scripts/perf/activity-card-room.browser.test.mjs
@@ -1294,6 +1294,13 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/activity-card-r
 ```
 
 It skips without Chrome and fails on an explicit invalid Chrome path.
+
+`activity-card-room-random.browser.test.mjs` plays random sequences against the same parts with the real `TranscriptList`: scrolling, a coasting touch scroll, content that grows above and below, also in the frame of a scroll in both orders, the card opening, folding and closing, questions, permissions, the keyboard, a new layout, a send, rows that open and fold, a revert, and a switch between two laid-out chats, also there and back while a reply comes in. After each step it checks every painted frame against the reader's own scroll, and the empty space, the follow and the return button once all is still. No step may raise a `window` error. Each sequence opens with a few fixed steps into a known trap and goes on at random. By default it plays 21 sequences of 30 steps from fixed seeds, in about 3 minutes. A failure prints the seed, the last steps and the frames of the failing one. It also fails when the sequences hardly ever leave empty space, because then they test little.
+
+```bash
+node --test scripts/perf/activity-card-room-random.browser.test.mjs
+OPENCHAMBER_CARD_ROOM_SEED=1 OPENCHAMBER_CARD_ROOM_SEQUENCES=70 OPENCHAMBER_CARD_ROOM_STEPS=60 node --test scripts/perf/activity-card-room-random.browser.test.mjs
+```
 
 ## Background commands strip regression
 

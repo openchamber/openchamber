@@ -11,6 +11,7 @@ export interface TimelineListHandle {
     readonly rows?: () => readonly unknown[];
     readonly releaseEnd?: () => void;
     readonly resumeEnd?: () => void;
+    readonly keepPlace?: () => void;
     readonly anchorNode?: (node: Node) => void;
     readonly buildInView?: () => boolean;
     scrollToEnd: (options?: { animated?: boolean }) => unknown;

@@ -1,5 +1,6 @@
 import React from 'react';
 import { publishActivityCardRoom, withdrawActivityCardRoom } from '@/components/chat/composer/state/composerInsetReaders';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 import { hasOpenDropdown } from './keyboard-shortcut-dom';
 
 const heightWithMargin = (element: HTMLElement): number => (
@@ -9,6 +10,7 @@ const heightWithMargin = (element: HTMLElement): number => (
 export function useActivityCardRoom(anchorRef: React.RefObject<HTMLElement | null>, open: boolean, keepRoom: boolean) {
     const openRef = React.useRef(open);
     openRef.current = open;
+    const afterRenderRef = React.useRef<(() => void) | null>(null);
     const reserves = open || keepRoom;
     React.useLayoutEffect(() => {
         const anchor = anchorRef.current;
@@ -22,16 +24,36 @@ export function useActivityCardRoom(anchorRef: React.RefObject<HTMLElement | nul
                 form = anchor.offsetParent;
                 observer?.observe(form, { box: 'border-box' });
             }
-            publishActivityCardRoom(column, publish, Math.ceil(heightWithMargin(anchor) + heightWithMargin(form)));
+            room = Math.ceil(heightWithMargin(anchor) + heightWithMargin(form));
+            publishActivityCardRoom(column, publish, room);
         };
-        const observer = globalThis.ResizeObserver && new ResizeObserver(publish);
+        let room = 0;
+        let stillFrames = 0;
+        let cancelFrame: (() => void) | null = null;
+        const publishUntilStill = () => {
+            const before = room;
+            publish();
+            stillFrames = room === before ? stillFrames + 1 : 0;
+            cancelFrame = stillFrames < 2 ? onNextFrame(publishUntilStill) : null;
+        };
+        const followHeight = () => {
+            stillFrames = 0;
+            cancelFrame ??= onNextFrame(publishUntilStill);
+        };
+        const observer = globalThis.ResizeObserver && new ResizeObserver(followHeight);
         observer?.observe(anchor, { box: 'border-box' });
-        publish();
+        afterRenderRef.current = () => {
+            if (!cancelFrame) publish();
+            followHeight();
+        };
         return () => {
+            afterRenderRef.current = null;
+            cancelFrame?.();
             observer?.disconnect();
             withdrawActivityCardRoom(column, publish);
         };
     }, [anchorRef, reserves]);
+    React.useLayoutEffect(() => afterRenderRef.current?.());
 }
 
 export function useActivitySectionInView(card: React.RefObject<HTMLElement | null>, target: string | null, items: readonly object[]) {

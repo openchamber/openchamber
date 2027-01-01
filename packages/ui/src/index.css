@@ -960,7 +960,7 @@ html:not(.dark) .chat-scroll {
    (`holdLayoutAnimation`, lib/layoutAnimation.ts) the transcript re-wraps on
    every pointer frame, and a row
    is a whole turn, so most of the text it lays out is off screen. The
-   timeline marks itself `data-columns-moving` meanwhile (useChatTimelineScroll),
+   timeline marks itself `data-columns-moving` meanwhile (useColumnsMovingMark),
    and the messages outside the viewport skip layout at the size they last
    had: `contain-intrinsic-size: auto` records it at rest, so turning the skip
    on changes no height. With an accessibility client on, re-wrapping that

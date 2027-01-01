@@ -1,3 +1,4 @@
+import { dispatchCardRoomChange } from '@/components/chat/lib/scroll/timelineScrollIntent';
 
 interface ComposerInsets {
     readonly inset: number;
@@ -66,6 +67,8 @@ const floatingPanelClearance = createReaderChannel<FloatingPanelClearance>('data
 });
 
 const activityCardRoom = createReaderChannel<number>('data-activity-card-column', (reader, room) => {
+    const from = Number.parseFloat(reader.style.getPropertyValue('--chat-activity-card-room')) || 0;
+    dispatchCardRoomChange(reader, { from, to: room ?? 0 });
     setPx(reader, '--chat-activity-card-room', room);
 });
 

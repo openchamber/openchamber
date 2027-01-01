@@ -326,13 +326,14 @@ export class TranscriptList {
         if (this.connected) this.captureAnchor();
     }
 
-    anchorNode(node: Node): void {
+    anchorNode(node: Node | null): void {
         const slot = slotOfNode(node, this.options.list, this.slotByCarrier);
-        if (!slot || !this.connected || !this.options.sizeAnchoring()) return;
+        if ((node && !slot) || !this.connected || !this.options.sizeAnchoring()) return;
         const { scrollTop } = this.options.scroller;
         if (this.ownScrollTop !== null) this.ownScrollTop = scrollTop;
         this.lastScrollTop = scrollTop;
-        this.anchor = { slot, offset: this.carrierTop(slot) - scrollTop - this.deferredShift };
+        if (!slot) this.captureAnchor();
+        else this.anchor = { slot, offset: this.carrierTop(slot) - scrollTop - this.deferredShift };
     }
 
     readMetrics(): ListMetrics {
@@ -443,7 +444,7 @@ export class TranscriptList {
         return this.options.list.parentElement ?? this.options.list;
     }
 
-    private reportAtEnd(): void {
+    reportAtEnd(): void {
         const { scroller } = this.options;
         const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight - Math.max(this.deferredShift, 0) <= AT_END_BAND_PX;
         if (atEnd === this.atEnd) return;

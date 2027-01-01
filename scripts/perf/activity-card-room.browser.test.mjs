@@ -163,7 +163,47 @@ async function createCardFixture() {
         pill: document.querySelector('.oc-activity-pill')?.getBoundingClientRect().top ?? null,
         lift: document.querySelector('[data-rider]').style.getPropertyValue('--chat-floating-panel-clearance') || '0px',
         following: window.following,
+        button: window.timeline.showScrollButton,
+        gap: scroller.firstElementChild.getBoundingClientRect().bottom - shown('[data-tail-reserve]').getBoundingClientRect().bottom,
       };
+    };
+    const painted = () => new Promise((resolve) => requestAnimationFrame(() => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = resolve;
+      channel.port2.postMessage(0);
+    }));
+    window.errors = [];
+    window.addEventListener('error', (event) => window.errors.push(event.message));
+    window.cardOverEndWhile = async (act) => {
+      let most = -Infinity;
+      await painted();
+      act();
+      const until = performance.now() + 600;
+      while (performance.now() < until) {
+        await painted();
+        const { lastBottom, cardTop } = window.measure();
+        if (cardTop !== null) most = Math.max(most, lastBottom - cardTop);
+      }
+      return most;
+    };
+    window.buttonAfterPaint = async (act) => {
+      const seen = [];
+      act();
+      const until = performance.now() + 900;
+      while (performance.now() < until) {
+        await painted();
+        const state = (window.timeline.showScrollButton ? 'button' : 'no button') + (document.querySelector('.oc-activity-card:not([inert])') ? ', open' : ', closed');
+        if (state !== seen.at(-1)) seen.push(state);
+      }
+      return seen;
+    };
+    window.focusInside = (html) => {
+      if (html === null) return window.scroller().focus({ preventScroll: true });
+      const holder = document.createElement('div');
+      holder.style.position = 'absolute';
+      holder.innerHTML = html;
+      shown('[data-line="55"]').append(holder);
+      holder.firstElementChild.focus({ preventScroll: true });
     };
     window.linePlacesDuring = async (act, ms = 450) => {
       const line = shown('[data-line="50"]');
@@ -242,6 +282,11 @@ async function assertCardRoom(client, url) {
     clear(await act('window.fold()'), 'folded');
     clear(await act('window.fold()'), 'unfolded');
     clear(await act('window.setScene({ rows: 7 })'), 'grown');
+    for (const change of ['window.fold()', 'window.fold()', 'window.setScene({ rows: 5 })', 'window.setScene({ rows: 7 })']) {
+      const over = await evaluate(`window.cardOverEndWhile(() => { ${change} })`);
+      assert.ok(over <= 2, `the card covers the last line in no painted frame of ${change}: ${over}px`);
+    }
+    assert.deepEqual(await evaluate('window.errors'), [], 'no observer is left behind while the card changes its height');
     clear(await act('window.insets(152, 144)'), 'above a grown prompt box');
     clear(await act("(document.querySelector('form').style.transform = 'translateY(-90px)', window.insets(140, 132), document.querySelector('form').style.transform = '')"), 'measured while a transform moves the prompt box');
     clear(await act("(document.querySelector('form').style.top = '-90px', window.insets(152, 144), document.querySelector('form').style.top = '')"), 'measured while the prompt box is lifted');
@@ -263,9 +308,109 @@ async function assertCardRoom(client, url) {
     await act(`window.readUp(${up})`);
     await stays('window.toggle()', `the card opens, ${up}px up`);
     await stays('window.setScene({ rows: 7 })', `the card grows, ${up}px up`);
-    assert.ok((await places('window.toggle()')).length <= 2, 'closing moves the text at most once');
+    await stays('window.toggle()', `the card closes, ${up}px up`);
     assert.equal((await act("window.timeline.goToBottom('smooth')")).lastBottom, before.lastBottom, `no gap is left at the end, ${up}px up`);
   }
+
+  for (const up of [5, 30, 100, 160]) {
+    const before = await load();
+    await act('window.toggle()');
+    await act(`window.readUp(${up})`);
+    const open = await measure();
+    await stays('window.fold()', `a section folds, ${up}px up`);
+    await stays('window.fold()', `a section opens, ${up}px up`);
+    const closed = await stays('window.toggle()', `the card closes, ${up}px up`);
+    assert.ok(closed.gap > 0 && !closed.following, `the room under him stays, ${up}px up: ${JSON.stringify(closed)}`);
+    assert.equal(closed.button, open.button || closed.gap > 50, `the return button is as before, or leads out of a large gap, ${up}px up`);
+    await stays('window.toggle()', `the card opens again, ${up}px up`);
+    assert.ok(Math.abs((await measure()).below - open.below) <= 1, `the card gives back the earlier view, ${up}px up`);
+    await stays('window.toggle()', `the card closes again, ${up}px up`);
+    const filled = await stays('window.grow(40)', `a reply grows into the gap, ${up}px up`);
+    assert.ok(Math.abs(closed.gap - filled.gap - 40) <= 1 || filled.gap === 0, `the reply fills the gap, ${up}px up: ${JSON.stringify([closed, filled])}`);
+    await act('window.readUp(300)');
+    const left = await measure();
+    assert.ok(left.gap === 0 && left.button, `scrolling up takes the gap away, ${up}px up: ${JSON.stringify(left)}`);
+    const back = await act('window.scroller().scrollTop = 1e6');
+    assert.deepEqual([back.lastBottom, back.following], [before.lastBottom, true], `scrolling down reaches the real end, ${up}px up`);
+  }
+
+  for (const question of [false, true]) {
+    await load();
+    await act(question ? 'window.setScene({ question: true, rows: 0 })' : 'window.toggle()');
+    await act('window.readUp(15)');
+    assert.deepEqual([(await measure()).button, (await measure()).cardTop !== null], [false, true], 'a little above the end the card is open and no button shows');
+    const seen = await evaluate('window.buttonAfterPaint(() => window.toggle())');
+    assert.deepEqual(seen, ['button, closed'], 'the return button is there from the first frame without the card, and nothing swings');
+    const reopened = await stays('window.toggle()', 'the card opens over the gap, 15px up');
+    assert.ok(reopened.cardTop !== null, 'the card opened by hand stays open');
+    await stays('window.toggle()', 'the card closes again, 15px up');
+    const back = await act("window.timeline.goToBottom('instant', { takeViewport: true })");
+    assert.deepEqual([back.button, back.gap, back.below <= 1, back.cardTop !== null], [false, 0, true, question], 'the button leads to the real end, where a waiting question opens');
+  }
+
+  const calm = await load();
+  const gapUnder = async () => {
+    await load();
+    await act('window.toggle()');
+    await act('window.readUp(100)');
+    const row = await act('window.toggle()');
+    assert.ok(row.gap > 60, `there is a gap: ${JSON.stringify(row)}`);
+    return row;
+  };
+  const press = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+    for (const type of ['keyDown', 'keyUp']) await client.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode, modifiers });
+    await wait(450);
+    return measure();
+  };
+  const atRealEnd = (row, how) => assert.deepEqual([row.lastBottom, row.gap, row.following], [calm.lastBottom, 0, true], `${how} leads to the real end: ${JSON.stringify(row)}`);
+  for (const [name, inside] of [['the chat', null], ['a button in it', '<button>copy</button>'], ['a link in it', '<a href="#x">link</a>'], ['a code block that only scrolls sideways', '<div tabindex="0" style="overflow:auto;width:40px;height:30px"><div style="width:400px;height:10px"></div></div>']]) {
+    for (const [key, code, modifiers] of [['End', 35, 0], ['ArrowDown', 40, 4]]) {
+      await gapUnder();
+      await evaluate(`window.focusInside(${JSON.stringify(inside)})`);
+      atRealEnd(await press(key, code, modifiers), `${modifiers ? 'Cmd+Down' : key} with the focus on ${name}`);
+    }
+  }
+  for (const [name, inside] of [['a text field', '<textarea>text</textarea>'], ['a box with its own scrolling', '<div tabindex="0" style="overflow-y:auto;width:40px;height:40px"><div style="height:300px"></div></div>']]) {
+    const gap = await gapUnder();
+    await evaluate(`window.focusInside(${JSON.stringify(inside)})`);
+    assert.equal((await press('End', 35)).lastBottom, gap.lastBottom, `End in ${name} leaves the chat alone`);
+  }
+  for (const [key, code] of [['PageDown', 34], [' ', 32]]) {
+    const gap = await gapUnder();
+    await evaluate('window.focusInside(null)');
+    const after = await press(key, code);
+    assert.ok(Math.abs(after.lastBottom - gap.lastBottom) <= 11 && after.gap > 0, `${key} in the gap is an ordinary scroll: ${JSON.stringify([gap, after])}`);
+  }
+  await gapUnder();
+  atRealEnd(await act('window.timeline.scrollToBottomOnSend()'), 'a sent message');
+
+  for (const [change, back] of [["document.querySelector('main').style.fontSize = '150%'", "document.querySelector('main').style.fontSize = ''"], ["document.querySelector('main').style.width = '240px'", "document.querySelector('main').style.width = ''"], ["document.querySelector('main').style.height = '420px'", "document.querySelector('main').style.height = '100dvh'"]]) {
+    const gap = await gapUnder();
+    for (const step of [change, back]) {
+      const row = await act(step);
+      assert.ok(row.gap <= gap.gap && (row.button || (row.following && row.gap === 0)), `a new layout widens no gap and leaves a way out of it: ${JSON.stringify([gap, row])}`);
+    }
+    atRealEnd(await act("window.timeline.goToBottom('instant', { takeViewport: true })"), 'the return button after a new layout');
+  }
+
+  for (const up of [4, 30]) {
+    await load();
+    await act('window.setScene({ rows: 0 })');
+    await act(`window.readUp(${up})`);
+    await stays('(window.setScene({ question: true }), window.grow(33))', `a question arrives, ${up}px up`);
+    const asked = await measure();
+    assert.deepEqual([asked.cardTop !== null, asked.button], [true, false], `a question that arrives stays open, ${up}px up`);
+    for (const px of [1, 3, 30]) {
+      const nudged = await act(`window.readUp(${px})`);
+      assert.deepEqual([nudged.cardTop, nudged.button], [asked.cardTop, false], `less than 40px up in all leaves it open, ${up}px up`);
+    }
+    assert.equal((await act('window.readUp(60)')).cardTop, null, 'it closes once he scrolls up');
+  }
+  await load();
+  await act('window.setScene({ question: true, rows: 1 })');
+  await act('window.readUp(30)');
+  await stays('window.setScene({ rows: 5 })', 'more commands run beside the question');
+  assert.equal((await act('window.readUp(20)')).cardTop, null, 'a card that changes its height does not forget how far he scrolled up');
 
   await load();
   await act('window.readUp(600)');
@@ -357,7 +502,7 @@ try {
   if (process.env.OPENCHAMBER_TEST_CHROME) throw error;
 }
 test('the end of the chat makes room for the open activity card, and a reader further up stays in place', {
-  skip: !chrome && 'Set OPENCHAMBER_TEST_CHROME to run the browser regression', timeout: 240_000,
+  skip: !chrome && 'Set OPENCHAMBER_TEST_CHROME to run the browser regression', timeout: 480_000,
 }, async () => {
   const fixture = await createCardFixture();
   let browser;
