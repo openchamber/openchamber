@@ -765,7 +765,9 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
         }
         // Global replay already gets these through queued.
         for frame in control_frames(queued) { notices.push(frame.clone()) }
+        let chats = queue.with_mutex { mut q => std.mem.take(mut q.chat_events) }
         pages.with_mutex { mut p =>
+            for (folder,event) in chats { p.folder_events.push((folder.clone(),event.clone())) }
             for event in std.mem.take(mut p.control_events) { notices.push(event.clone()) }
             for i in p.folder_shown..p.folder_events.len() { notices.push(p.folder_events[i].1.clone()) }
             p.folder_shown = p.folder_events.len()

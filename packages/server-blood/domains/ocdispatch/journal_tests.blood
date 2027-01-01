@@ -371,3 +371,31 @@ fn names(list: Vec<str>) -> Set<str> {
     for name in list { let _ = out.insert(name.clone()) }
     out
 }
+
+priv fn begun() -> Journal {
+    let j = Journal.new()
+    let scope = Scope { caller: .Plugin, session: "p", directory: "/repo", project: "repo", allowed: true, now: 1 }
+    let p = plan(scope,"session.create",std.json.Value.parse(r#"{"prompt":"do","ownWork":true}"#) ?? .Null)
+    let receipt = std.json.Value.parse(r#"{"sessionId":"c","directory":"/repo","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":null}"#) ?? .Null
+    assert(j.register(p,receipt).status == 200)
+    j
+}
+
+test "a deleted worker is reported once and an archived one only when it owes an answer" {
+    let live = Live { child: "c", parent: "p", owner: "p", allowed: true, idle: true, previous: "", turn: "", outcome: "", answer: "", message: "msg_a" }
+    let gone = begun()
+    let .Some(last) = gone.finish(live,true) else { assert(false); return }
+    let .Some(restart) = Journal.decode(gone.encode()) else { assert(false); return }
+    let .Some(again) = restart.finish(live,true) else { assert(false); return }
+    assert(again.shown() == last.shown())
+    assert(gone.ack(last,200) && gone.pending().is_empty())
+    let quiet = begun()
+    assert(quiet.finish(live,false).is_none())
+    let ended = begun()
+    live.turn = "a"
+    live.outcome = "succeeded"
+    live.answer = "The last words"
+    let .Some(farewell) = ended.finish(live,false) else { assert(false); return }
+    assert(farewell.shown().contains("The last words") && farewell.shown().contains("was archived and sends nothing more"))
+    assert(ended.ack(farewell,200) && ended.pending().is_empty())
+}

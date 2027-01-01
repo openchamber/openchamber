@@ -23,6 +23,9 @@ const out = option('out');
 const acceptedPath = option('accepted');
 const reportPath = option('report');
 const seenPath = option('seen');
+// Compares what an earlier check wrote with --seen instead of playing again.
+const fromPath = option('from');
+const before = new Map(fromPath ? readFileSync(fromPath, 'utf8').split('\n').filter(Boolean).map((line) => { const item = JSON.parse(line) as Transcript; return [item.scene, item] as const; }) : []);
 const seen: Transcript[] = [];
 const place = path.join(import.meta.dir, folder);
 const [mode = '', old = '', casesPath = '', binary = ''] = args;
@@ -90,6 +93,17 @@ export function compare(a: Transcript, b: Transcript): string[] {
     const [before, after] = [last(a), last(b)];
     for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) differ(`end ${name}`, before[name], after[name], found);
   }
+  if (group === 'leads') {
+    // "Read it again" may come more than once for a change. What counts is that one comes after the last change.
+    const signal = /"type":"(openchamber:lead-overview-changed|openchamber:source-control\.activity)"/;
+    const last = (list: string[], kind: string) => { const at = list.findLastIndex((line) => line.includes(kind)); return at < 0 ? -1 : list.slice(0, at).filter((line) => !signal.test(line)).length; };
+    for (const kind of new Set([...a.events, ...b.events].flatMap((line) => signal.exec(line)?.[1] ?? []))) {
+      const [before, after] = [last(a.events, kind), last(b.events, kind)];
+      if (kind.includes('source-control')) continue; // The Git group compares it.
+      if (after < before - 2) found.push(`last ${kind}: after event ${before} -> ${after}`);
+    }
+    [a, b] = [a, b].map((t) => ({ ...t, events: t.events.filter((line) => !signal.test(line)) })) as [Transcript, Transcript];
+  }
   lines('event', a.events, b.events, found);
   lines('queue event', a.queue, b.queue, found);
   lines('aside', a.aside, b.aside, found);
@@ -138,7 +152,7 @@ await Promise.all(Array.from({ length: Math.min(jobs, chosen.length) }, async (_
       if (!first) { wrong.push(`${scene.id}\tnot recorded`); continue; }
       played += 1;
       if (mode === 'record') { recorded.set(scene.id, first); continue; }
-      const second = await play(scene, old, mode === 'check' ? binary : '', outside);
+      const second = before.get(scene.id) ?? await play(scene, old, mode === 'check' ? binary : '', outside);
       if (seenPath) seen.push(second);
       const mine = accepted.get(scene.id) ?? [];
       const found = compare(first, second);

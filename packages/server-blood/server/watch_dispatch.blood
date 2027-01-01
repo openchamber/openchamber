@@ -46,7 +46,8 @@ priv fn watch_schedule(config: Access) -> str
     let retry = machine_time() + 30000
     let unavailable = "{\"status\":503,\"nextDueAt\":$retry}"
     let _ = WatchStore.arm(.Some(retry))
-    if !watch_replay(config,Map.new()) || !dispatch_allowed(config) { return unavailable }
+    let told: Vec<str> = []
+    if !watch_replay(config,Map.new(),mut told) || !dispatch_allowed(config) { return unavailable }
     let ctx = ocwatch.Context { owner: config.watch_owner.clone(), now: machine_time() }
     let .Some(reply) = WatchStore.apply(ctx, .List, std.json.object().finish()) else { return unavailable }
     let doc = std.json.Value.parse(reply.json) ?? return unavailable
@@ -63,7 +64,8 @@ priv fn watch_schedule(config: Access) -> str
     r#"{"status":200,"nextDueAt":null}"#
 }
 
-priv fn watch_replay(config: Access, heard: Map<str,u64>) -> bool
+// `told` gets what windows should hear: kinds of events about this owner.
+priv fn watch_replay(config: Access, heard: Map<str,u64>, mut told: Vec<str>) -> bool
     needs { ocrepo.Native, WatchStore, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
     if config.watch_owner.is_empty() { return false }
     let saved = replay_results(config, heard, { owner, previous, next =>
@@ -73,6 +75,8 @@ priv fn watch_replay(config: Access, heard: Map<str,u64>) -> bool
         let .Some(ctx) = watch_context(config, target, 0) else { return .None }
         if !dispatch_allowed(config) { return .None }
         let .Some(result) = WatchStore.accept(ctx, post, true, target.row) else { return .None }
+        if result is .Deferred { told.push("openchamber:watch-changed") }
+        if ctx.lead == .Some(true) && !(result is .Replay) { told.push("openchamber:lead-overview-changed") }
         .Some(!(result is .Deliver))
     }
     if !saved || !dispatch_allowed(config) { return false }
