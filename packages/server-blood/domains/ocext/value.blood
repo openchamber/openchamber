@@ -1,0 +1,124 @@
+namespace ocext
+
+// The record of an extension and the store are kept as the JSON the old server wrote, so a field
+// it knows and Blood does not survives.
+pub fn field(v: std.json.Value, key: str) -> std.json.Value { occonfig.field(v, key) }
+pub fn text(v: std.json.Value, key: str) -> str { occonfig.text(v, key) }
+pub fn has(v: std.json.Value, key: str) -> bool { occonfig.has(v, key) }
+pub fn names(v: std.json.Value) -> Vec<str> { occonfig.names(v) }
+pub fn assign(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value { occonfig.assign(v, key, value) }
+pub fn without(v: std.json.Value, key: str) -> std.json.Value { occonfig.without(v, key) }
+pub fn empty() -> std.json.Value { std.json.object().finish() }
+
+pub fn is_true(v: std.json.Value, key: str) -> bool { field(v, key).as_bool() == .Some(true) }
+
+pub fn items(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.is_array() { for i in 0..v.len() { out.push(v.at(i) ?? .Null) } }
+    out
+}
+
+pub fn list(rows: Vec<std.json.Value>) -> std.json.Value {
+    let copy = rows.clone()
+    .List { items: copy.items }
+}
+
+pub fn strings(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items(v) { if item.as_str() is .Some(s) { out.push(s.clone()) } }
+    out
+}
+
+pub fn string_list(rows: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for row in rows { out.push(.Str(row.clone())) }
+    list(out)
+}
+
+// An object inside the store, empty when it is missing.
+pub fn section(v: std.json.Value, key: str) -> std.json.Value {
+    let value = field(v, key)
+    if value.is_object() { value } else { empty() }
+}
+
+pub fn put(v: std.json.Value, part: str, key: str, value: std.json.Value) -> std.json.Value {
+    assign(v, part, assign(section(v, part), key, value))
+}
+
+pub fn drop(v: std.json.Value, part: str, key: str) -> std.json.Value {
+    if !has(section(v, part), key) { return v.clone() }
+    assign(v, part, without(section(v, part), key))
+}
+
+// Array.prototype.sort compares UTF-16 units, where a pair sorts before the top of the first plane.
+pub fn js_before(a: str, b: str) -> bool {
+    let left = units(a)
+    let right = units(b)
+    let n = std.num.min(left.len(), right.len())
+    for i in 0..n { if left[i] != right[i] { return left[i] < right[i] } }
+    left.len() < right.len()
+}
+
+priv fn units(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let u: u32 = c
+        if u > 65535 {
+            out.push(0xd800 + ((u - 0x10000) >> 10))
+            out.push(0xdc00 + ((u - 0x10000) & 1023))
+        } else { out.push(u) }
+    }
+    out
+}
+
+pub fn js_sort(mut rows: Vec<str>) {
+    rows.sort_by() { a, b => if a == b { std.Ordering.Equal } else if js_before(a, b) { std.Ordering.Less } else { std.Ordering.Greater } }
+}
+
+pub fn sorted_unique(rows: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in rows { if !out.contains(row) { out.push(row.clone()) } }
+    js_sort(mut out)
+    out
+}
+
+pub fn is_uuid(s: str) -> bool {
+    if s.len() != 36 { return false }
+    if s == "00000000-0000-0000-0000-000000000000" || std.text.ascii_lower_str(s) == "ffffffff-ffff-ffff-ffff-ffffffffffff" { return true }
+    for i in 0..36 {
+        let c = s.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+            continue
+        }
+        if !hex(c) { return false }
+    }
+    let variant = s.byte(19)
+    s.byte(14) >= '1' && s.byte(14) <= '8' && (variant == '8' || variant == '9' || variant == 'a' || variant == 'b' || variant == 'A' || variant == 'B')
+}
+
+priv fn hex(c: u8) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+pub fn lower_hex(s: str, size: u64) -> bool {
+    if s.len() != size { return false }
+    for i in 0..size { if !((s.byte(i) >= '0' && s.byte(i) <= '9') || (s.byte(i) >= 'a' && s.byte(i) <= 'f')) { return false } }
+    true
+}
+
+// A panel id, which also names the folders and files of an extension.
+pub fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.byte(0) < 'a' || id.byte(0) > 'z' { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+pub fn new_uuid() -> str needs { std.sys.Random } fails { std.sys.IoError } {
+    let raw = std.sys.Random.bytes(16)?
+    raw[6] = (raw[6] & 15) | 64
+    raw[8] = (raw[8] & 63) | 128
+    let h = std.enc.hex_str(raw)
+    "${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}"
+}
