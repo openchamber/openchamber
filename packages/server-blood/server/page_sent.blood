@@ -4,7 +4,7 @@ namespace server
 // relay, which holds the sealed page until it is answered or withdrawn.
 
 priv fn page_sent(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, input: std.json.Value) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, LaunchImage, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, LaunchImage, PushDisk, http.Client } {
     let side = page_side(config)
     let now = queue_now()
     let step = page_step(req)
@@ -98,14 +98,14 @@ pub fn PageJob.save(mut job: PageJob, group: std.json.Value) -> bool needs { std
 
 pub fn PageJob.show(job: PageJob) -> http.Response { json(200, page_view(job.group, true).encode()) }
 
-pub fn PageJob.ask(job: PageJob, action: str, row: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.os.Libc, PushDisk } {
+pub fn PageJob.ask(job: PageJob, action: str, row: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.os.Libc, PushDisk, std.sys.Random, http.Client, occapabilities.Idna, std.sys.Clock } {
     let id = queue_value(row, "shareId")
     page_relay(job.config, job.side, field_text(job.group, "relayBase"), squad_fields([("action", .Str(action.clone())), ("id", id.clone()),
         ("ids", queue_list([id])), ("access", .Str("pin")), ("key", queue_value(row, "linkKey")), ("pin", queue_value(row, "pin"))]))
 }
 
 // The link leaves the relay, unless its answer came first.
-pub fn PageJob.withdraw(mut job: PageJob, index: u64) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+pub fn PageJob.withdraw(mut job: PageJob, index: u64) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk, http.Client, occapabilities.Idna } {
     let row = job.row(index)
     if page_by_account(row) {
         // No account of this server can take such a page back.
@@ -154,7 +154,7 @@ priv fn page_answered_at(state: std.json.Value) -> std.json.Value needs { std.sy
 }
 
 priv fn page_recorded(config: Access, side: PageSide, row: std.json.Value, state: std.json.Value) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk, http.Client, occapabilities.Idna } {
     let next = page_put(row, "answeredAt", page_answered_at(state))
     let bad = page_all(next, [("status", .Str("failed")), ("error", .Str("The answer could not be decrypted"))])
     let reply = page_relay(config, side, "", squad_fields([("action", .Str("unseal")), ("access", .Str("pin")), ("key", queue_value(row, "linkKey")),
@@ -169,7 +169,7 @@ priv fn page_recorded(config: Access, side: PageSide, row: std.json.Value, state
 
 // What the relay says about a link that was open until now.
 priv fn page_merged(config: Access, side: PageSide, group: std.json.Value, row: std.json.Value, state: std.json.Value) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk, http.Client, occapabilities.Idna } {
     let next = if page_maybe(state, "opens") is .Some(opens) { page_put(row, "opens", opens) } else { row.clone() }
     let closed: std.json.Value = .Bool(queue_flag(state, "closed"))
     match field_text(state, "status") {
@@ -185,7 +185,7 @@ priv fn page_merged(config: Access, side: PageSide, group: std.json.Value, row: 
 }
 
 priv fn page_closed(config: Access, side: PageSide, row: std.json.Value, state: std.json.Value) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk, http.Client, occapabilities.Idna } {
     let next = page_put(row, "relayClosed", .Bool(true))
     if field_text(state, "answer").is_empty() || queue_value(row, "answer").is_object() || field_text(row, "status") == "failed" { return next }
     page_recorded(config, side, next, state)
@@ -200,7 +200,7 @@ pub fn PageJob.discard(job: PageJob, row: std.json.Value) -> std.json.Value need
         ("attempted", .Bool(false)), ("sealedOnDisk", .Bool(false))]))
 }
 
-pub fn PageJob.cancel(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+pub fn PageJob.cancel(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk, http.Client, occapabilities.Idna } {
     match field_text(job.row(index), "status") {
         "cancelled" => return job.show(),
         "answered" => return page_error(409, "They already answered"),
@@ -236,7 +236,7 @@ priv fn page_new_key() -> Option<(str, str)> needs { std.sys.Random } {
     }
 }
 
-pub fn PageJob.resend(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+pub fn PageJob.resend(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk, http.Client, occapabilities.Idna } {
     let row = job.row(index)
     match field_text(row, "status") {
         "answered" => return page_error(409, "They already answered"),
@@ -255,7 +255,7 @@ pub fn PageJob.resend(mut job: PageJob, index: u64) -> http.Response needs { std
     job.upload(.Null, ["preparing"])
 }
 
-pub fn PageJob.contact(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk } {
+pub fn PageJob.contact(mut job: PageJob, index: u64) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, PushDisk, http.Client, occapabilities.Idna } {
     let row = job.row(index)
     if !page_by_account(row) { return page_error(409, "This person gets a link, not a page in their account") }
     if !"draft preparing confirm no-account failed".split(" ").contains(field_text(row, "status")) {
@@ -311,7 +311,7 @@ priv fn page_source(job: PageJob, title: str, raw: std.json.Value) -> std.json.V
 
 // Seals the page for everyone who still waits for it and hands it to the relay.
 pub fn PageJob.upload(mut job: PageJob, input: std.json.Value, statuses: Vec<str>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, PushDisk, std.sys.Random, http.Client, occapabilities.Idna } {
     let waiting: Vec<u64> = []
     let draft = false
     let rows = queue_value(job.group, "recipients")

@@ -2,7 +2,7 @@ namespace server
 
 priv fn managed_account_request(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, mut req: http.Request) -> http.Response
-    needs { PushDisk, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { PushDisk, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     writer.with_mutex { mut _host =>
         if !owned_live(gate) || LaunchImage.check(0) != 1 { return problem(503,"Server stopping") }
         let event = ""
@@ -86,10 +86,7 @@ priv fn account_worker_route(id: u32) -> bool needs { ochandoff.Channel } {
 priv fn image_bound_request(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, book: std.sync.Shared<std.sync.Mutex<PromptBook>>,
     meta: http.RequestMeta, mut req: http.Request) -> http.Outcome
-    needs { FetchNative, PushDisk, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel,
-        AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna,
-        ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire,
-        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    needs { FetchNative, PushDisk, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
     if (req.route_id >= 461 && req.route_id <= 464) || (req.route_id >= 471 && req.route_id <= 477) {
         if req.route_id <= 464 && LaunchImage.check(0) == 1 { login_prepare_request(req,config) }
         let reply = managed_account_request(config,gate,writer,mut req)
@@ -329,7 +326,7 @@ priv fn image_owned_routes(config: Access, mut b: http.RouterBuilder) fails { ht
     b.add_with_plan(http.Method.Put, path, 464, .Worker { max_bytes: .Some(1048576) })?
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
     let write = http.BodyPlan.Worker { max_bytes: .Some(32768) }
-    local_page_routes(mut b, 471)?
+    page_addresses(mut b, 471)?
     if !config.image.api.is_empty() {
         b.add_with_plan(http.Method.Post, "/api/session/{id}/prompt", 28, write)?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/interrupt", 647, .Worker { max_bytes: .Some(64) })?

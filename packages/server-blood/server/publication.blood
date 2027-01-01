@@ -2,14 +2,6 @@ namespace server
 
 // A walkthrough published by link, with a PIN or for anyone who has it.
 
-priv fn publication_policy(env:occapabilities.PolicyEnv,pin:str) -> (str,occapabilities.RelayPolicy)
-    needs { std.sys.Fs, occapabilities.Idna } {
-    let revision = if std.os.target() is .MacOs {
-        policy_revision_at("/Library/Application Support/OpenChamber/policy.json")
-    } else { relay_revision() }
-    (revision,env.relay(pin))
-}
-
 priv fn publication_signer(config:Access,_profile:std.os.DirFd,expected:str) -> str needs { PushDisk } {
     let dir = push_profile_lock(config)
     if dir < 0 { return "" }
@@ -98,7 +90,7 @@ priv fn publication_lost(reply:std.json.Value) -> http.Response {
 }
 
 priv fn publication_http(mut req:http.Request,config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock } {
+    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock, std.sys.Random, http.Client } {
     if web_body(mut req,true,41943040) is .Some(answer) { return answer }
     if !valid_profile(config) { return page_bad_store() }
     let input = page_parse(std.text.from_utf8_slice(req.body_bytes()) ?? "")
@@ -111,7 +103,7 @@ priv fn publication_http(mut req:http.Request,config:Access,pages:std.sync.Share
 }
 
 priv fn publication_work(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,key:str,input:std.json.Value) -> http.Response
-    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock } {
+    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock, std.sys.Random, http.Client } {
     let old = match publication_keep(config,pages,key,.None) { .Ok(row) => row.clone(), .Err(text) => return page_error(500,text) }
     let side = page_side(config)
     let base = if old.is_null() { side.base.clone() } else { field_text(old,"base") }
