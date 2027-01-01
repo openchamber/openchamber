@@ -316,7 +316,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let flows_done = fork { provide { std.sys.Env.Fixed(tree_env.clone()), LivePullReader } { runs_lanes(config, tree_env, linear, pages, queue, runs_due_now) } }
             let dispatch = fork {
                 let next = boot
-                if config.writer_pin.path == "schedule.lock" { dispatch_import(config) }
+                let taken = config.writer_pin.path != "schedule.lock" || dispatch_import(config)
                 while !queue.with_mutex({ mut q => q.stopped }) {
                     queue_tick(config, queue,pages)
                     let (results, trees_left) = queue.with_mutex { mut q => (queue_has_results(q), q.tasks.sweepable(task_clock())) }
@@ -324,6 +324,7 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                     if trees_left { let _ = task_sweep.try_send(1) }
                     let hurry = queue.with_mutex { mut q => std.mem.replace(mut q.hurry,false) }
                     if config.writer_pin.path == "schedule.lock" && (hurry || machine_time() >= next) {
+                        if !taken { taken = dispatch_import(config) }
                         if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) ||
                             (std.sys.Fs.exists("${config.profile.path}/workflow-runs-native") ?? false) {
                             let _ = cron_ready.try_send(1)

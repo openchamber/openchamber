@@ -65,14 +65,16 @@ const fresh = (text: string) => { const known = new Map<string, number>(); retur
 const renumbered = (t: Transcript): Transcript => ({
   ...t, // A squad's revision only counts internal writes.
   took: t.took.map((step) => JSON.parse(fresh(JSON.stringify(step)).replace(/"revision":\d+/g, '"revision":0').replace(/"id":"[0-9a-f]{24}"/g, '"id":"<client>"')
-    // Whether the look at the brief is over when the switch answers is a race. The overview after it tells.
-    .replace(/^(?!.*"stats").*$/s, (whole) => whole.replace(',"reason":"brief"', ''))) as typeof step),
+    // Whether a look at the method began when the switch answers is a race. The overview after it tells.
+    ) as typeof step).map((step, i, all) => all.slice(i + 1).some((next) => JSON.stringify(next.body ?? null).includes('"strategy":'))
+      ? { ...step, body: JSON.parse(JSON.stringify(step.body ?? null).replace(',"reason":"brief"', '').replace(/"nextReviewInMs":("[^"]*"|\d+|null)/, '"nextReviewInMs":0')) } as typeof step : step),
   events: t.events.map(fresh), queue: t.queue.map(fresh), // Both servers call a chat idle two seconds after its turn, and check on a silent agent at the same moment.
   aside: t.aside.filter((event) => !/"phase":"idle".*openchamber:session-activity/.test(event)).map(fresh), sent: t.sent.map(fresh), marks: t.marks.map(fresh), reads: t.reads.map(fresh),
 });
 // Names and counters inside a table that no answer shows, and rows that count how often a background pass looked.
 const inside = (name: string, value: Json | undefined): Json | undefined => {
-  if (name === 'table pool_schedule') return undefined;
+  // Alerts on their way, seen in between or not, and how one stretch of work was cut into rows.
+  if (['table pool_schedule', 'table watch_deliveries', 'table lead_intervals'].includes(name)) return undefined;
   const bare = (item: Json): Json => Array.isArray(item) ? item.map(bare) : !item || typeof item !== 'object' ? item
     : Object.fromEntries(Object.entries(item).filter(([key, one]) => !['batchWakes', 'revision', 'token'].includes(key) && !(key === 'muted' && one === false) && !(key === 'failures' && one === 0)).map(([key, one]) => [key, bare(one as Json)]));
   if (!Array.isArray(value)) return value === undefined ? undefined : bare(value);
@@ -115,7 +117,7 @@ export function compare(a: Transcript, b: Transcript): string[] {
     for (const kind of new Set([...a.events, ...b.events].flatMap((line) => signal.exec(line)?.[1] ?? []))) {
       const [before, after] = [last(a.events, kind), last(b.events, kind)];
       if (kind.includes('source-control')) continue; // The Git group compares it.
-      if (after < before - 2) found.push(`last ${kind}: after event ${before} -> ${after}`);
+      if (after < before - 2) found.push(`last ${kind}: earlier than the last change`);
     }
     [a, b] = [a, b].map((t) => ({ ...t, events: t.events.filter((line) => !signal.test(line)) })) as [Transcript, Transcript];
   }
