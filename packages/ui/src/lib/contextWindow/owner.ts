@@ -5,6 +5,7 @@ import { flushDeferredStorage, getSafeSessionStorage, getSafeStorage } from '@/s
 import { useUIStore } from '@/stores/useUIStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { AttachmentLimitError } from '@/sync/document-archive-limits';
 import { useInputStore } from '@/sync/input-store';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { focusDesktopWindow, invokeDesktop, isElectronShell } from '@/lib/desktop';
@@ -380,7 +381,9 @@ const attachForPanel = async (message: Extract<ContextWindowMessage, { kind: 'at
       landed = { ...landed, files: [...files] };
     }, message.options);
   } catch (error) {
-    landed = { ...landed, files: null, error: error instanceof Error ? error.message : undefined };
+    landed = error instanceof Error
+      ? { ...landed, files: null, error: error.message, tooLarge: error.cause instanceof AttachmentLimitError }
+      : { ...landed, files: null };
   }
   if (!post(landed)) post({ ...landed, files: null });
 };
