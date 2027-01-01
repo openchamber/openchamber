@@ -121,8 +121,8 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
             }
             .ReadDone { chunk, .. } => {
                 e.fed = true
-                ok = consume_events(mut e, config, pages, todos, queue, links, chunk, now)
                 e.silent = now + feed_patience(pages)
+                ok = consume_events(mut e, config, pages, todos, queue, links, chunk, now)
                 if chunk.done { Events.end_read(mut e, now) }
                 else if ok {
                     for handle in e.handles { ok = feed_read(mut e.core, socket, handle, now) }

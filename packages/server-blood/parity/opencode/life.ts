@@ -185,8 +185,12 @@ const silent = async (run: Run) => {
   const next = async (from: number) => { const had = streams().length; await run.until(() => streams().length > had, 80); return streams().length > had ? Math.round(((streams()[had] ?? 0) - from) / 5000) * 5 : 'never'; };
   await next(0);
   run.note('asked again after', await next(streams().at(-1) ?? 0));
-  run.file('say.json', JSON.stringify(['ses_one', 'ses_two'].map((sessionID) => ['session.execution.started', { sessionID }])));
-  await run.until(() => run.seen('say.json') === '', 10);
+  // The second time the chats already work when something arrives, which gives the stream longer.
+  for (const _ of [1, 2]) {
+    run.file('say.json', JSON.stringify(['ses_one', 'ses_two'].map((sessionID) => ['session.execution.started', { sessionID }])));
+    await run.until(() => run.seen('say.json') === '', 10);
+    await Bun.sleep(2000);
+  }
   run.note('with two working chats', await next(Date.now()));
 };
 // What of OpenCode still runs once the server itself stopped, died or restarted it, and what the next server does with it.
