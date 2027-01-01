@@ -1,6 +1,6 @@
 # sessions: old server at ee5b826bb2 against `blood`
 
-The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 287 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
+The group lives through time, so it is compared as scenes: requests, turns that start and end, restarts, second connections. Every scene runs on both servers against one OpenCode stand-in. Compared: status, body, headers, files of the profile, requests to OpenCode, events in order, sockets. 292 scenes, run with `parity/daily.sh sessions`. Old against old: 0 differences.
 
 | Address | Requests | Scenes | Callers | Differences | Accepted |
 |---|---:|---:|---|---:|---:|
@@ -20,17 +20,17 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/message-queue/sessions/{}/items/{}/take` | 8 | 6 | owner | 0 | 0 |
 | `PUT /api/message-queue/sessions/{}/order` | 13 | 4 | device, foreign origin, hub, no origin, none, owner, revoked, wrong cookie | 0 | 0 |
 | `POST /api/message-queue/sessions/{}/take` | 14 | 6 | device, foreign origin, hub, no origin, none, owner, revoked, wrong cookie | 0 | 0 |
-| `POST /api/openchamber/agent-tool` | 54 | 6 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/agent-tool` | 146 | 26 | device, foreign origin, hub, no origin, none, owner | 0 | 2 |
 | `POST /api/openchamber/agent-tool/lead-compaction` | 9 | 2 | none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/lead-review` | 10 | 3 | hub, none, owner | 0 | 0 |
 | `POST /api/openchamber/agent-tool/subagent-context` | 11 | 3 | device, none, owner | 0 | 0 |
-| `POST /api/openchamber/control` | 225 | 38 | device, foreign origin, hub, no origin, none, owner | 3 | 0 |
+| `POST /api/openchamber/control` | 226 | 39 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `GET /api/openchamber/message-search` | 33 | 9 | foreign origin, no origin, none, owner | 0 | 0 |
 | `DELETE /api/openchamber/message-search/index` | 6 | 4 | foreign origin, owner | 0 | 0 |
 | `GET /api/openchamber/message-search/sessions` | 27 | 6 | owner | 0 | 0 |
 | `GET /api/openchamber/message-search/status` | 14 | 6 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/node/agent-action` | 7 | 2 | hub, owner | 0 | 0 |
-| `POST /api/openchamber/permission-evaluate` | 36 | 9 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/permission-evaluate` | 42 | 12 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/render/answer` | 18 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `GET /api/openchamber/render/later` | 14 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/secret/answer` | 15 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
@@ -39,13 +39,13 @@ The group lives through time, so it is compared as scenes: requests, turns that 
 | `POST /api/openchamber/secret/forget-saved` | 4 | 2 | hub, owner | 0 | 0 |
 | `GET /api/openchamber/session-index/children` | 34 | 9 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/sessions` | 57 | 20 | hub, owner | 0 | 0 |
-| `POST /api/openchamber/sessions/archive` | 22 | 4 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
+| `POST /api/openchamber/sessions/archive` | 23 | 5 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
 | `POST /api/openchamber/sessions/unarchive` | 10 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/delete-if-archived` | 16 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/fork` | 7 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/links` | 15 | 2 | owner | 0 | 0 |
 | `GET /api/openchamber/sessions/{}/metadata` | 26 | 11 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
-| `POST /api/openchamber/sessions/{}/metadata` | 23 | 12 | owner | 0 | 0 |
+| `POST /api/openchamber/sessions/{}/metadata` | 26 | 15 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/metadata/compare-and-set` | 14 | 2 | owner | 0 | 0 |
 | `POST /api/openchamber/sessions/{}/send` | 14 | 2 | owner | 0 | 0 |
 | `GET /api/permission-auto-accept` | 11 | 3 | device, foreign origin, hub, no origin, none, owner | 0 | 0 |
