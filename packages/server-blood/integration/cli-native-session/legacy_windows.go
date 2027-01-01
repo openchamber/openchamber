@@ -240,7 +240,7 @@ func stopLegacy(rec legacyRecord) error {
 }
 
 func (o *options) launchFromLegacy(i installation, rec legacyRecord) (launch, error) {
-	dir, err := startDirectory()
+	dir, err := startDirectory(i.profile)
 	if err != nil {
 		return launch{}, err
 	}
