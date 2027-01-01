@@ -1,0 +1,289 @@
+namespace server
+
+// Talking to what runs inside a space: curl through `docker exec`, so nothing of
+// it is ever open on a network. As exec-http.ts, space-server.ts and
+// gatekeeper-channel.ts of the old server. What comes back is text of a place
+// that may be hostile, so sizes are capped and only known fields are read.
+
+priv struct SpaceAsk { path: str, method: str = "GET", headers: Vec<(str, str)> = [], body: Option<str> = .None, seconds: u64 = 20, gate: bool = false }
+
+priv struct SpaceAnswer { status: u64, body: str }
+
+priv fn space_width(c: std.text.Char) -> u64 { if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 } }
+
+priv fn space_tail(text: str) -> str {
+    let whole = plain_trim(text)
+    let units = action_units(whole)
+    if units <= 2000 { return whole }
+    let skip = units - 2000
+    let at: u64 = 0
+    for c in whole.chars() {
+        if skip == 0 { break }
+        let size: u64 = if c > 65535 { 2 } else { 1 }
+        skip = if skip > size { skip - size } else { 0 }
+        at += space_width(c)
+    }
+    whole[at..whole.len()].clone()
+}
+
+priv fn space_curl_quote(text: str) -> str fails { SpaceFault } {
+    if text.contains("\0") { fail space_fault("invalid_request", "A request to a container cannot hold a NUL character") }
+    "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")}\""
+}
+
+priv fn space_curl_config(ask: SpaceAsk) -> str fails { SpaceFault } {
+    let base = if ask.gate { "http://127.0.0.1:9099" } else { "http://127.0.0.1:27600" }
+    let rows: Vec<str> = ["url = ${space_curl_quote("$base${ask.path}")?}", "request = ${space_curl_quote(ask.method)?}", "header = \"Expect:\""]
+    for (name, value) in ask.headers { rows.push("header = ${space_curl_quote("$name: $value")?}") }
+    if ask.body is .Some(body) { rows.push("data-raw = ${space_curl_quote(body)?}") }
+    std.text.join(rows, "\n")
+}
+
+priv fn space_unreadable(gate: bool, why: str) -> SpaceFault {
+    if gate { space_fault("gatekeeper_answer_unreadable", "The network filter of the space $why") }
+    else { space_fault("space_server_answer_unreadable", "The server inside the space $why") }
+}
+
+priv fn space_http_parse(output: str, gate: bool) -> SpaceAnswer fails { SpaceFault } {
+    let end = output.find("\r\n\r\n") ?? { fail space_unreadable(gate, "answered with something that is not HTTP") }
+    if end > 65536 { fail space_unreadable(gate, "answered with more than 65536 bytes of headers") }
+    let head = output[0..end].clone()
+    let lines = head.split("\r\n")
+    let first = lines[0]
+    let parts = first.split(" ")
+    let status = if first.starts_with("HTTP/") && parts.len() > 1 && parts[1].len() >= 3 { parts[1][0..3].parse_u64() ?? 0 } else { 0 }
+    if status == 0 { fail space_unreadable(gate, "answered with something that is not HTTP") }
+    if lines.len() > 201 { fail space_unreadable(gate, "answered with more than 200 header lines") }
+    SpaceAnswer { status, body: output[end + 4..output.len()].clone() }
+}
+
+// A failed `docker exec` is told apart from a server that is not up yet: only the
+// second is worth another try. `outside` in the details marks the first.
+priv fn space_ask(docker: SpaceDocker, id: str, ask: SpaceAsk, raw: bool = false) -> SpaceAnswer
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let code = if ask.gate { "gatekeeper_unreachable" } else { "space_server_unreachable" }
+    let argv: Vec<str> = ["/usr/bin/curl", "--disable", "--noproxy", "*", "--silent", "--show-error", "--include", "--max-time", "${ask.seconds}", "--config", "-"]
+    let how = SpaceExec { input: "${space_curl_config(ask)?}\n", timeout_ms: (ask.seconds + 10) * 1000, gate: ask.gate }
+    let done: Result<SpaceResult, SpaceFault> = if raw { try space_exec_raw(docker, id, argv, how) } else { try space_exec(docker, id, argv, how) }
+    let result = match done {
+        .Ok(found) => found,
+        .Err(fault) => {
+            if fault.code == "command_output_too_large" { fail space_unreadable(ask.gate, "answered with more data than the host accepts") }
+            if fault.code == "command_timeout" || fault.code == "command_killed" {
+                let what = if ask.gate { "The request to the network filter did not finish in time" } else { "The request to the server inside the space did not finish in time" }
+                fail SpaceFault { code, message: "$what: ${fault.message}", details: std.json.Value.parse("{\"curlExitCode\":null,\"execFailed\":false}") ?? .Null }
+            }
+            fail fault.clone()
+        },
+    }
+    if result.code != 0 {
+        let said = space_tail(result.err)
+        let outside = (result.code == 1 || (result.code >= 125 && result.code <= 127)) && !result.err.trim_start().starts_with("curl:")
+        let what = if ask.gate { "The gatekeeper of the space did not answer" } else { "The server inside the space did not answer" }
+        fail SpaceFault { code, message: "$what: ${if said.is_empty() { "curl exit code ${result.code}" } else { said }}",
+            details: std.json.Value.parse("{\"curlExitCode\":${result.code},\"execFailed\":$outside}") ?? .Null }
+    }
+    space_http_parse(result.out, ask.gate)?
+}
+
+priv fn space_sleep(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (ms * 1000000).to_i64() }) }
+
+priv fn space_wait_ready(docker: SpaceDocker, id: str, gate: bool) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let started = std.sys.Clock.now()
+    let limit: u64 = if gate { 60000000000 } else { 120000000000 }
+    let last = "no answer yet"
+    for _ in 0..1000 {
+        if std.sys.Clock.now() - started >= limit { break }
+        let answer: Result<SpaceAnswer, SpaceFault> = try space_ask(docker, id, SpaceAsk { path: "/health", seconds: 3, gate }, true)
+        match answer {
+            .Ok(found) => {
+                if gate {
+                    if found.status == 200 { return }
+                    last = "the control channel answered ${found.status}"
+                } else {
+                    let ready = found.status == 200 && found.body.len() <= 65536 &&
+                        space_at(std.json.Value.parse(found.body) ?? .Null, "isOpenCodeReady") == .Bool(true)
+                    if ready { return }
+                    last = "the answer does not report OpenCode ready"
+                }
+            },
+            .Err(fault) => {
+                let inside = fault.code.ends_with("_answer_unreadable") ||
+                    (fault.code.ends_with("_unreachable") && space_at(fault.details, "execFailed") != .Bool(true))
+                if !inside { fail fault.clone() }
+                last = fault.message.clone()
+            },
+        }
+        space_sleep(if gate { 250 } else { 500 })
+    }
+    let spent = (std.sys.Clock.now() - started + 500000000) / 1000000000
+    if gate {
+        fail space_fault("gatekeeper_not_ready", "The gatekeeper of the space did not become ready within $spent seconds ($last). Look at the output of its container.")
+    }
+    fail space_fault("space_server_not_ready", "The server inside the space did not become ready within $spent seconds ($last). Look at the output of the space container, and check that the space has enough memory.")
+}
+
+// The text goes in through stdin: an argument would show it to every process of the Docker host.
+priv fn space_script(docker: SpaceDocker, id: str, argv: Vec<str>, input: str, what: str, raw: bool = false)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let how = SpaceExec { input: input.clone() }
+    let result = if raw { space_exec_raw(docker, id, argv, how)? } else { space_exec(docker, id, argv, how)? }
+    if result.code == 0 { return }
+    let said = space_tail(result.err)
+    fail space_fault("space_setup_failed", "Could not $what inside the space: ${if said.is_empty() { "exit code ${result.code}" } else { said }}")
+}
+
+// `name` is a constant of this file: token, idle-stop.json, permission-default.json or user-task-title.json.
+priv fn space_write_file(docker: SpaceDocker, id: str, name: str, text: str, what: str, raw: bool = false)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let file = "$SPACE_TOKEN_DIR/$name"
+    let script = "$SPACE_ONLY_PATH umask 077; mkdir -p $SPACE_TOKEN_DIR && chmod 700 $SPACE_TOKEN_DIR && cat > $file.new && mv $file.new $file"
+    space_script(docker, id, ["/bin/sh", "-c", script], text, what, raw)?
+}
+
+priv fn space_link_plugin(docker: SpaceDocker, id: str, raw: bool = false) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let script = "$SPACE_ONLY_PATH mkdir -p \"$$1/node_modules/@opencode\" && ln -sfn \"$$2\" \"$$1/node_modules/@opencode/plugin\""
+    space_script(docker, id, ["/bin/sh", "-c", script, "sh", "/spaces/$id", "$SPACE_TOOLS/node_modules/@opencode/plugin"], "", "link the OpenCode plugin", raw)?
+}
+
+priv fn space_token_valid(text: str) -> bool {
+    if text.len() < 32 || text.len() > 128 { return false }
+    for c in text.chars() { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && c != '_' && c != '-' { return false } }
+    true
+}
+
+priv fn space_token_read(docker: SpaceDocker, id: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let refuse: str = "Something inside the space changed it."
+    let done: Result<SpaceResult, SpaceFault> = try space_exec(docker, id, ["/bin/cat", "$SPACE_TOKEN_DIR/token"], SpaceExec { timeout_ms: 10000 })
+    let result = match done {
+        .Ok(found) => found,
+        .Err(fault) => {
+            let why = if fault.code == "command_output_too_large" { "is far too large" }
+                else if fault.code == "command_timeout" || fault.code == "command_killed" { "could not be read in time" } else { "" }
+            if why.is_empty() { fail fault.clone() }
+            fail space_fault("space_token_unreadable", "The token file of the server inside the space $why. $refuse")
+        },
+    }
+    if result.code != 0 {
+        let said = space_tail(result.err)
+        fail space_fault("space_setup_failed", "Could not read the server token inside the space: ${if said.is_empty() { "exit code ${result.code}" } else { said }}")
+    }
+    let token = plain_trim(result.out)
+    if !space_token_valid(token) {
+        fail space_fault("space_token_unreadable", "The token file of the server inside the space ${if token.is_empty() { "is empty" } else { "does not hold a token" }}. $refuse")
+    }
+    token
+}
+
+// The network filter.
+priv fn space_gate_write(docker: SpaceDocker, id: str, address: str, raw: bool = false) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    if (try std.sys.IpAddr.parse(address)) is .Err(_) || address == "0.0.0.0" || address == "::" {
+        fail space_fault("gatekeeper_address_unknown", "The address of the network filter on the space's network is not known, so its listeners cannot be bound to it.")
+    }
+    let at = "/tmp/openchamber-gatekeeper"
+    let script = "$SPACE_ONLY_PATH mkdir -p $at && printf '%s' \"$$1\" > $at/bind.new && mv $at/bind.new $at/bind && cat > $at/gatekeeper.cjs.new && mv $at/gatekeeper.cjs.new $at/gatekeeper.cjs"
+    let argv: Vec<str> = ["/bin/sh", "-c", script, "sh", address.clone()]
+    let how = SpaceExec { input: space_gate_program(), gate: true }
+    let result = if raw { space_exec_raw(docker, id, argv, how)? } else { space_exec(docker, id, argv, how)? }
+    if result.code == 0 { return }
+    let said = space_tail(result.err)
+    fail space_fault("gatekeeper_setup_failed", "Could not store the network filter's program: ${if said.is_empty() { "exit code ${result.code}" } else { said }}")
+}
+
+priv fn space_gate_order(docker: SpaceDocker, id: str, path: str, body: str, what: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let answer = space_ask(docker, id, SpaceAsk { path: path.clone(), method: "POST", headers: [("Content-Type", "application/json")], body: .Some(body.clone()), gate: true })?
+    if answer.status == 200 { return }
+    let said = space_tail(answer.body)
+    fail SpaceFault { code: "gatekeeper_refused", message: "The network filter refused to $what: ${if said.is_empty() { "status ${answer.status}" } else { said }}",
+        details: std.json.Value.parse("{\"status\":${answer.status}}") ?? .Null }
+}
+
+priv fn space_network_set(docker: SpaceDocker, id: str, mode: str, domains: Vec<str>) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    space_gate_order(docker, id, "/network", "{\"mode\":${std.json.encode(mode)},\"domains\":${std.json.encode(domains)}}", "change the network of this space")?
+}
+
+// A door for one upstream. The secret stays in the filter's memory and is never written inside the space.
+priv struct SpaceDoor { id: str, upstream: str, header: Option<str> = .None, secret: Option<str> = .None, headers: Vec<(str, str)> = [] }
+
+priv fn space_door_open(docker: SpaceDocker, id: str, door: SpaceDoor) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let body = "{\"id\":${std.json.encode(door.id)},\"upstream\":${std.json.encode(door.upstream)}"
+    if door.secret is .Some(secret) {
+        body.push(",\"header\":${if door.header is .Some(header) { std.json.encode(header) } else { "null" }},\"secret\":${std.json.encode(secret)}")
+    }
+    if !door.headers.is_empty() {
+        let rows: Vec<str> = []
+        for (name, value) in door.headers { rows.push("${std.json.encode(name)}:${std.json.encode(value)}") }
+        body.push(",\"headers\":{${std.text.join(rows, ",")}}")
+    }
+    body.push("}")
+    space_gate_order(docker, id, "/grants", body, "add the grant '${door.id}'")?
+}
+
+// String(value), cut to 256 UTF-16 units; an object or nothing is an empty text.
+priv fn space_plain(value: std.json.Value) -> str {
+    let text = match value {
+        .Str(s) => s.clone(),
+        .Null => "",
+        _ => if value.is_object() || value.is_array() { "" } else { value.encode() },
+    }
+    space_cut(text, 256)
+}
+
+priv fn space_cut(text: str, units: u64) -> str {
+    let (at, used): (u64, u64) = (0, 0)
+    for c in text.chars() {
+        used += if c > 65535 { 2 } else { 1 }
+        if used > units { return text[0..at].clone() }
+        at += space_width(c)
+    }
+    text.clone()
+}
+
+priv fn space_policy(docker: SpaceDocker, id: str) -> std.json.Value needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let answer = space_ask(docker, id, SpaceAsk { path: "/policy", gate: true })?
+    if answer.status != 200 { fail space_unreadable(true, "answered ${answer.status} for its policy") }
+    if action_units(answer.body) > 262144 { fail space_unreadable(true, "answered with a policy larger than the host reads") }
+    let doc = std.json.Value.parse(answer.body) ?? { fail space_unreadable(true, "answered with a policy that is not JSON") }
+    if !doc.is_object() || !space_at(doc, "grants").is_array() || !space_at(doc, "domains").is_array() {
+        fail space_unreadable(true, "answered with a policy that holds no lists")
+    }
+    let lists: Vec<str> = []
+    for key in ["domains", "grants"] {
+        let names: Vec<str> = []
+        let found = space_rows(doc, key)
+        for i in 0..std.num.min(found.len(), 1000) {
+            let item = found[i]
+            let name = space_plain(item)
+            if !name.is_empty() { names.push(name) }
+        }
+        lists.push("\"$key\":${std.json.encode(names)}")
+    }
+    let mode = if field_text(doc, "mode") == "open" { "open" } else { "allowlist" }
+    std.json.Value.parse("{\"mode\":\"$mode\",${std.text.join(lists, ",")}}") ?? .Null
+}
+
+priv fn space_whole(value: std.json.Value) -> str {
+    let n = value.as_i64() ?? return "0"
+    if n < -9007199254740991 || n > 9007199254740991 { "0" } else { "$n" }
+}
+
+priv fn space_journal(docker: SpaceDocker, id: str) -> std.json.Value needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { SpaceFault } {
+    let answer = space_ask(docker, id, SpaceAsk { path: "/journal", gate: true })?
+    if answer.status != 200 { fail space_unreadable(true, "answered ${answer.status} for its journal") }
+    let size = action_units(answer.body)
+    if size > 1048576 { fail space_unreadable(true, "answered with a journal of $size characters, more than the 1048576 the host reads") }
+    let doc = std.json.Value.parse(answer.body) ?? { fail space_unreadable(true, "answered with a journal that is not JSON") }
+    if !space_at(doc, "records").is_array() { fail space_unreadable(true, "answered with a journal that holds no records") }
+    let rows: Vec<str> = []
+    let found = space_rows(doc, "records")
+    for i in 0..std.num.min(found.len(), 1000) {
+        let row = found[i]
+        let cells: Vec<str> = []
+        for key in ["at", "listener", "host"] { cells.push("\"$key\":${std.json.encode(space_plain(space_at(row, key)))}") }
+        cells.push("\"port\":${space_whole(space_at(row, "port"))}")
+        cells.push("\"decision\":${std.json.encode(space_plain(space_at(row, "decision")))}")
+        rows.push("{${std.text.join(cells, ",")}}")
+    }
+    let dropped = space_whole(space_at(doc, "dropped"))
+    std.json.Value.parse("{\"records\":[${std.text.join(rows, ",")}],\"dropped\":${if dropped.starts_with("-") { "0" } else { dropped }},\"since\":${std.json.encode(space_plain(space_at(doc, "since")))}}") ?? .Null
+}

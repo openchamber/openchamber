@@ -120,7 +120,7 @@ test "session creation always reaches the worker that knows paired machines" {
         defer bells_release(move bells)
         let skills = std.sync.Shared.new_mutex(new_skills())
         defer skills.release_mutex()
-        provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+        provide { http.SseHub.None, Routes(web_rules(config), "1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
             let plan = http.compile_exchange()?.policy(22) ?? fail std.NotFound {}
             assert plan.body_plan is .Worker { .. }
         }

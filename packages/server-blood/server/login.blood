@@ -64,6 +64,8 @@ priv struct Registration {
 }
 
 priv struct BrowserSession {
+    // The request at hand goes to an isolated space.
+    space: bool = false,
     priv keys: Option<ocpasskey.Runtime> = .None,
     priv registrations: Map<str, Registration> = Map.new(),
     priv active: Vec<BrowserGrant> = [],

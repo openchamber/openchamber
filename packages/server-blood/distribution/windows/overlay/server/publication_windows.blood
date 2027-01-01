@@ -57,7 +57,12 @@ priv fn publication_post(config:Access,profile:std.os.DirFd,fields:std.json.Valu
     let reply = http.Client.execute(req.with_max_response_bytes(65536).with_timeout(http.ClientTimeout {
         total_ms:timeout,connect_ms:15000,headers_ms:timeout
     })) ?? return .Null
-    if reply.status < 200 || reply.status >= 300 { return .Null }
+    if reply.status < 200 || reply.status >= 300 {
+        let detail = ""
+        for c in std.text.from_utf8_lossy(reply.body).chars() { if action_units(detail) >= 200 { break }; detail.push_char(c) }
+        let tail = if detail.is_empty() { "" } else { ": $detail" }
+        return squad_fields([("failure",.Str("The relay answered ${reply.status}$tail")),("code",std.json.Value.from_u64(reply.status.to_u64()))])
+    }
     let result = std.json.Value.parse_bytes(reply.body) ?? return .Null
     if !answer_unique(result) { return .Null }
     result
@@ -79,6 +84,13 @@ priv fn publication_call(config:Access,profile:std.os.DirFd,fields:std.json.Valu
     -> std.json.Value needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, PushDisk } {
     let action = field_text(packet,"action")
     let id = field_text(packet,"id")
+    // Pages for a person and their answers need the transport of Linux and macOS.
+    if !"create update read revoke states".split(" ").contains(action) || !field_text(packet,"kind").is_empty() {
+        return squad_fields([("failure",.Str("Sharing unavailable")),("code",std.json.Value.from_u64(0))])
+    }
+    if action == "states" {
+        return publication_post(config,profile,fields,"/p/states","",std.bytes.of_str("{\"ids\":${queue_value(packet,"ids").encode()}}"))
+    }
     if action != "create" && !page_token(id,22) { return .Null }
     if action == "read" {
         return publication_post(config,profile,fields,"/p/states","",std.bytes.of_str("{\"ids\":[\"$id\"]}"))
@@ -98,8 +110,8 @@ priv fn publication_call(config:Access,profile:std.os.DirFd,fields:std.json.Valu
     if PushDisk.walk_seal(key,salt,doc,mut blob.slice_mut(0,size),mut hash.slice_mut(0,32)) != 1 { return .Null }
     if action == "update" {
         let reply = publication_post(config,profile,fields,"/w/$id","",std.bytes.Bytes.into_vec(move blob))
-        if reply.is_null() { return .Null }
-        return service_replace(std.json.object().finish(),"updated",.Some(.Bool(field_text(reply,"id") == id)))
+        if reply.is_null() || !field_text(reply,"failure").is_empty() { return reply }
+        return squad_fields([(if field_text(reply,"id") == id { "updated" } else { "conflict" },.Bool(true))])
     }
     let meta = std.json.object()
     page_pick(mut meta,packet,"access expiresAt")
@@ -108,6 +120,7 @@ priv fn publication_call(config:Access,profile:std.os.DirFd,fields:std.json.Valu
     meta.push("wantsAnswer",.Bool(false))
     let encoded = std.enc.base64_str(std.bytes.of_str(meta.finish().encode()),.UrlNoPad)
     let reply = publication_post(config,profile,fields,"/w",encoded,std.bytes.Bytes.into_vec(move blob))
+    if !field_text(reply,"failure").is_empty() { return reply }
     let created = field_text(reply,"id")
     if !page_token(created,22) { return .Null }
     let url = field_text(reply,"url")
@@ -118,7 +131,7 @@ priv fn publication_call(config:Access,profile:std.os.DirFd,fields:std.json.Valu
     } else { false }
     if !valid || url.len() > 8192 || url.contains("@") || url.contains("?") || url.contains("#") || url.contains("\\") {
         let _ = publication_post(config,profile,fields,"/p/$created/close","",std.bytes.of_str("{}"))
-        return .Null
+        return squad_fields([("failure",.Str("Invalid publication URL")),("code",std.json.Value.from_u64(502))])
     }
     let row = std.json.object()
     page_pick(mut row,reply,"id url")

@@ -41,7 +41,7 @@ pub fn PageSide.bases(side: PageSide) -> Vec<str> {
 
 // The relay's answer, or `failure` with the words for the person and `code`.
 priv fn page_relay(config: Access, side: PageSide, base: str, packet: std.json.Value) -> std.json.Value
-    needs { std.sys.Fs, std.os.Libc, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, PushDisk, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna } {
     let lost = squad_fields([("failure", .Str("fetch failed")), ("code", std.json.Value.from_u64(0))])
     let profile = std.os.DirFd.open_dir(config.profile.path) ?? return lost
     defer profile.close_quiet()
@@ -53,8 +53,8 @@ priv fn page_relay(config: Access, side: PageSide, base: str, packet: std.json.V
         }
         if server.is_empty() { return page_set(lost, "failure", .Str("Relay identity is unavailable")) }
     }
-    let reply = relay_call(profile.raw_fd(), "publication", squad_fields([("path", .Str(base.clone())),
-        ("content", .Str(side.revision.clone())), ("serverId", .Str(server)), ("body", packet.clone())]))
+    let reply = publication_call(config, profile, squad_fields([("path", .Str(base.clone())),
+        ("content", .Str(side.revision.clone())), ("serverId", .Str(server))]), packet)
     if reply.is_null() { lost } else { reply }
 }
 
@@ -335,7 +335,7 @@ priv fn page_native(req: http.Request, route: u32, config: Access) -> bool needs
 }
 
 priv fn page_http(mut req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, LaunchImage, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, LaunchImage, PushDisk, http.Client } {
     let most = page_body_limit(req, route)
     if most > 0 { if web_body(mut req, true, most) is .Some(answer) { return answer } }
     if !valid_profile(config) { return page_bad_store() }
@@ -360,7 +360,7 @@ priv fn page_native_list(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
 }
 
 priv fn page_received(req: http.Request, route: u32, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, input: std.json.Value) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage, PushDisk, std.sys.Random, http.Client } {
     let side = page_side(config)
     let off = page_error(403, OPEN_OFF, "enterprise_mode")
     let now = queue_now()
@@ -503,7 +503,7 @@ priv fn page_opened(doc: std.json.Value) -> Option<(std.json.Value, str, std.jso
 priv fn summary_doc(summary: std.json.Value) -> std.json.Value { squad_fields([("summary", summary.clone())]) }
 
 priv fn page_answers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, side: PageSide, row: std.json.Value, input: std.json.Value) -> http.Response
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, PushDisk } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, PushDisk, std.sys.Random, http.Client, occapabilities.Idna } {
     let summary = model_prefix(field_text(input, "summary").trim(), 500)
     if summary.trim().is_empty() { return page_error(400, "summary is required") }
     let data = queue_value(input, "data")
