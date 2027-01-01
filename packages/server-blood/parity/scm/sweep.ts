@@ -29,13 +29,13 @@ export function sweep(service: Service): Scene[] {
   const look: Step = { target: '/api/source-control/repository-context?directory=%2Fp%2Fproject', take: { repository: 'repositoryId', config: 'configRevision' } };
   const files = (one: Account) => ({ ...repository({ origin: url(provider), fork: url(provider, 'worker/widget') }), ...service.files?.(one), ...signedIn([[provider, one]]) });
   const person = () => account(provider, (n += 1));
-  const wide = (name: string, steps: (one: Account) => Step[], all: World) => { const one = person(); out.push(scene(`${provider}: ${name}`, [look, ...steps(one)], { files: files(one), world: all })); };
+  const wide = (name: string, steps: (one: Account) => Step[], all: World, loose = false) => { const one = person(); out.push({ ...(loose ? { loose } : {}), ...scene(`${provider}: ${name}`, [look, ...steps(one)], { files: files(one), world: all }) }); };
   for (const item of reads) {
     const all = { ...world, ...item.world };
     wide(`${item.name}`, (one) => [read(provider, one, item.path, item.ask), read(provider, one, item.path, { ...item.ask, linked: '1' })], all);
     // A refused token ends the account, so every fault has a scene with its own account.
     for (const spot of calm ? [] : spots(all, item.touch)) for (const [fault, answer] of Object.entries(service.faults ?? spot.faults))
-      wide(`${item.name}, ${spot.name}: ${fault}`, (one) => [read(provider, one, item.path, item.ask)], spot.set(answer));
+      wide(`${item.name}, ${spot.name}: ${fault}`, (one) => [read(provider, one, item.path, item.ask)], spot.set(answer), true);
   }
   for (const item of writes) {
     const all = { ...world, ...item.world };

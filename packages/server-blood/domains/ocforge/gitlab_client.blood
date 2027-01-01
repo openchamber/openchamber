@@ -142,8 +142,8 @@ priv fn lab_ask(api: LabApi, call: LabCall) -> Ask {
 }
 pub fn lab_net_fail(h: Heard) -> Fail {
     if h.error == "timeout" { return Fail { message: "This operation was aborted", kind: "unreachable" } }
-    if h.error == "blocked" || h.error == "redirect" || h.error == "large" { return Fail { message: "fetch failed", kind: "provider-error" } }
-    Fail { message: "fetch failed", kind: "unreachable" }
+    // The code of the failure is on its cause, where the old server did not look.
+    Fail { message: "fetch failed", kind: "provider-error" }
 }
 // Error text and status requestError() builds from a refused response.
 priv fn lab_http_refuse(h: Heard) -> Fail {
@@ -596,5 +596,7 @@ pub fn lab_download(api: LabApi, api_path: str, range: str) -> Heard needs { Hos
     }
     let again: Vec<(str, str)> = []
     if !range.is_empty() { again.push(("range", range.clone())) }
-    Host.send(Ask { url: next.href(), method: "GET", headers: again, ms: 0, redirect: "error" })
+    let second = Host.send(Ask { url: next.href(), method: "GET", headers: again, ms: 0, redirect: "error" })
+    if !second.error.is_empty() { fail lab_net_fail(second) }
+    second
 }

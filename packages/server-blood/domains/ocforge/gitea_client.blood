@@ -30,7 +30,9 @@ pub struct Page {
 pub fn provider_error(message: str, status: u16 = 0) -> Fail { Fail { message: message.clone(), status, kind: "provider-error" } }
 pub fn network_fail(h: Heard) -> Fail {
     if h.error == "timeout" { return Fail { message: "This operation was aborted", kind: "unreachable" } }
-    Fail { message: "fetch failed", kind: if h.error == "blocked" { "" } else { "unreachable" } }
+    // Only some codes of Node mean that the server is away.
+    let away = ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET"].any({ code => h.why.contains(code) })
+    Fail { message: "fetch failed", kind: if away { "unreachable" } else { "provider-error" } }
 }
 priv fn gitea_refused(api: Api, h: Heard) -> Fail needs { Host } {
     let said = t(h.json() ?? .Null, "message")

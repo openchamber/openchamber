@@ -32,10 +32,19 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
   skip?: string;
   // Listens to /api/notifications/stream meanwhile.
   listen?: boolean;
+  // A read that fails halfway: how many of the requests sent beside the failed one still go out is a race.
+  loose?: boolean;
   // The sessions of this scene. What a server still does about the sessions of the last one is not compared.
   mine?: string };
 type Seen = { answers: Json; asked: Json; core: Json; files: Json; heard?: Json };
 export type Difference = { scene: string; place: string; old: string; now: string };
+
+// One list holds the other: the rest is what went out before the failure was known.
+const settle = (scene: Scene, old: Seen, now: Seen): Seen => {
+  if (!scene.loose || !Array.isArray(old.asked) || !Array.isArray(now.asked)) return now;
+  const within = (few: Json[], many: Json[]) => { const left = many.map(ordered); return few.every((item) => { const at = left.indexOf(ordered(item)); if (at >= 0) left.splice(at, 1); return at >= 0; }); };
+  return within(now.asked, old.asked) || within(old.asked, now.asked) ? { ...now, asked: old.asked } : now;
+};
 
 const wide = Number(process.env.WIDE ?? 220);
 const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : JSON.stringify(value); return text.length > wide ? `${text.slice(0, wide)}…` : text; };
@@ -255,7 +264,7 @@ async function daily(files: string[], mode: string, cases: string, state: string
     const now = moving(await play(blood, scene) as unknown as Json, began);
     played += 1;
     requests += scene.steps.length;
-    for (const [at, x, y] of compare('', want.old, now)) {
+    for (const [at, x, y] of compare('', want.old, settle(scene, want.old as Seen, now as Seen) as Json)) {
       if (want.shaky?.includes(at)) continue;
       const line = `${key}\t${at}: ${x} -> ${y}`;
       if (accepted.has(line)) { known += 1; continue; }
@@ -295,7 +304,7 @@ if (import.meta.main) {
       record.push({ scene, old: first, now: seen[2] });
       const shaky = compare('', first, seen[1]).map(([at]) => at);
       for (const at of shaky) noise[place(at)] = (noise[place(at)] ?? 0) + 1;
-      const diffs = target === 'old' ? compare('', first, seen[1]) : compare('', first, seen[2]).filter(([at]) => !shaky.includes(at));
+      const diffs = target === 'old' ? compare('', first, seen[1]) : compare('', first, settle(scene, first as Seen, seen[2] as Seen) as Json).filter(([at]) => !shaky.includes(at));
       for (const [at, old, now] of diffs) found.push({ scene: scene.name, place: at, old, now });
     }
   }));

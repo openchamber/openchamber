@@ -59,7 +59,9 @@ priv layer SessionWorker(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: 
             if fence < 0 { return .Reply(move_writer_denied(fence)) }
             defer move_writer_leave(fence)
             let scoped = match chat_scope_now(req,config,pages) {
-                .Ok(value) => value, .Err(answer) => return .Reply(answer),
+                .Ok(value) => value,
+                // Watches live in this server, so they end while OpenCode is silent too.
+                .Err(answer) => if pull_watch_route(meta.route_id) && answer.status == 503 { config.clone() } else { return .Reply(answer) },
             }
             desktop_refresh(mut scoped,pages)
             http.Outcome.Reply(if pull_watch_route(meta.route_id) { pull_watch_http(req,meta,config,pages) }
