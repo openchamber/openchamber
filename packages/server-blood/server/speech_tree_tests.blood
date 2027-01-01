@@ -279,8 +279,8 @@ test "a repair never follows a link out of the engine" {
         let base = temp.path().clone()
         std.sys.Fs.make_dir_all("$base/a/runtime/trie-1.data/purelib/trie/in")?
         std.sys.Fs.make_dir_all("$base/other")?
-        std.sys.Fs.write_text("$base/a/runtime/trie-1.data/purelib/trie/a.py", "code")?
-        std.sys.Fs.write_text("$base/a/runtime/trie-1.data/purelib/trie/in/b.py", "code")?
+        std.sys.write_text("$base/a/runtime/trie-1.data/purelib/trie/a.py", "code")?
+        std.sys.write_text("$base/a/runtime/trie-1.data/purelib/trie/in/b.py", "code")?
         std.sys.Fs.symlink("$base/other", "$base/a/runtime/trie")?
         speech_tree_repair("$base/a")
         assert std.sys.Fs.list("$base/other")?.is_empty()
