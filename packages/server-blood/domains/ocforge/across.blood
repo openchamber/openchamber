@@ -138,7 +138,7 @@ priv fn page_load(mut lane: Lane, wish: Wish) needs { Host } fails { Fail } {
     let key = "across:${dump(list([s(trusted.provider), s(trusted.instance), s(trusted.account), s(t(lane.context, "directory")), s(trusted.repository), n(trusted.revision), s(trusted.remote), s(wish.kind), s(wish.state), s(wish.people), s(wish.query), n(lane.page)]))}"
     let now = Host.now()
     let held = std.json.Value.parse(Host.recall(key) ?? "") ?? std.json.Value.Null
-    if held.is_null() || now - count(held, "at") >= ACROSS_MS {
+    if held.is_null() || since(now, count(held, "at")) >= ACROSS_MS {
         let got = gitea_candidates(session, t(lane.context, "directory"), trusted.remote, wish, lane.page)?
         let rows = [obj([("raw", x.0.clone()), ("keep", b(x.1))]) for x in got.rows]
         held = obj([("at", n(now)), ("repo", got.repo.clone()), ("rows", list(rows)), ("more", b(got.more)), ("order", s(got.order)), ("detail", b(got.detail))])

@@ -21,10 +21,9 @@ func TestWindowsTransportPrograms(t *testing.T) {
 	t.Setenv("GIT_BINARY", `.\git.exe`)
 	t.Setenv("GIT_CONFIG_GLOBAL", `.\config`)
 	const system = `D:\Windows`
-	const git = `E:\Program Files\Git\`
+	const git = `E:\Tools\Git\cmd\git.exe`
 	tools, ok := windowsPrograms(system, git, true)
-	if !ok || tools.git != git+`cmd\git.exe` || tools.dir != `D:\` ||
-		tools.path != `PATH=D:\Windows\System32;D:\Windows` {
+	if !ok || tools.git != git || tools.dir != `D:\` || tools.path != "PATH=." {
 		t.Fatal(tools)
 	}
 	cmd := tools.credentialCommand(context.Background())
@@ -39,9 +38,9 @@ func TestWindowsTransportPrograms(t *testing.T) {
 		if _, ok := windowsPrograms(root, git, false); ok {
 			t.Fatal("accepted SSH root", root)
 		}
-		if _, ok := windowsPrograms(system, root, true); ok {
-			t.Fatal("accepted Git root", root)
-		}
+	}
+	if _, ok := windowsPrograms(system, "", true); ok {
+		t.Fatal("credentials need Git")
 	}
 }
 

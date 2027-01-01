@@ -95,10 +95,10 @@ priv fn update_api_env() -> str needs { std.sys.Env } {
     if value.is_empty() { "https://api.openchamber.dev/v1/update/check" } else { value }
 }
 
-priv fn desktop_notify_enabled() -> bool needs { std.sys.Env, std.sys.Fs } {
+priv fn desktop_notify_enabled() -> bool needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     if std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true") { return true }
     if std.sys.Env.var("OPENCHAMBER_RUNTIME") == .Some("desktop") { return true }
-    let exe = std.sys.Fs.resolve("/proc/self/exe") ?? ""
+    let exe = ocdirlock.program()
     std.text.ascii_lower_str(exe).contains("openchamber-server")
 }
 

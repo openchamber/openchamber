@@ -7,7 +7,7 @@ priv shareable extern service ExternalCore {
 }
 
 priv fn managed_address(mut config: Access) -> bool needs { ExternalCore, std.sys.Env, std.sys.Stdio } {
-    if !(std.os.target() is .Linux) || !config.cli_ui || config.external_core { return true }
+    if !config.cli_ui || config.external_core { return true }
     let .Some(raw) = std.sys.Env.var("OPENCHAMBER_OPENCODE_HOSTNAME") else { return true }
     let data = std.bytes.Bytes.zeroed(64)
     let n = ExternalCore.address(std.bytes.of_str(raw.trim()), mut data.slice_mut(0,64))
@@ -36,7 +36,7 @@ priv fn managed_transport(config: Access) -> bool {
 // The native HTTP, event and attachment clients share one loopback route.
 // Its lifetime is one launch, including a fresh password on every restart.
 priv fn managed_connect(config: Access, mut child: ocprocess.Child) -> bool needs { ExternalCore } {
-    if !(std.os.target() is .Linux) || !managed_transport(config) { return true }
+    if !managed_transport(config) { return true }
     let host = config.opencode_hostname.clone()
     let address = if host.contains(":") { "[$host]" } else { host.clone() }
     let origin = "http://$address:${child.port()}"
@@ -47,7 +47,7 @@ priv fn managed_connect(config: Access, mut child: ocprocess.Child) -> bool need
 }
 
 priv fn managed_close(config: Access) needs { ExternalCore } {
-    if (std.os.target() is .Linux) && managed_transport(config) { external_close() }
+    if managed_transport(config) { external_close() }
 }
 
 priv fn docker_launch(config: Access) -> bool needs { std.sys.Env } {
@@ -55,7 +55,6 @@ priv fn docker_launch(config: Access) -> bool needs { std.sys.Env } {
 }
 
 priv fn external_close() needs { ExternalCore } {
-    if std.os.target() is .Windows { return }
     ExternalCore.disconnect()
 }
 
@@ -111,8 +110,7 @@ priv fn external_open(mut config: Access) -> bool needs { ExternalCore, http.Cli
         return true
     }
     config.external_named = true
-    // The Windows desktop SDK does not include the loopback proxy.
-    if (std.os.target() is .Windows) || config.upstream != 0 { return origin.is_empty() && !config.skip_opencode_start }
+    if config.upstream != 0 { return origin.is_empty() && !config.skip_opencode_start }
     if origin.is_empty() { origin = "http://127.0.0.1:${config.opencode_port}" }
     let password = (std.sys.Env.var("OPENCODE_PASSWORD") ?? "").trim()
     if password.is_empty() { password = (std.sys.Env.var("OPENCODE_SERVER_PASSWORD") ?? "").trim() }

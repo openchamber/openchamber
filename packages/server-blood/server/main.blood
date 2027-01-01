@@ -558,7 +558,7 @@ pub fn main() -> u8 {
 priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Natives, std.sys.Host, tls.Tls, std.tasks.Tasks, ochandoff.Channel, pty.PtySys, octerminal.ProcessTable, VoiceProcs } {
         defer DuplexIO.close(0)
         let args = std.os.args()
-        if args.len() == 1 && args[0].starts_with("Enter passphrase for key ") {
+        if args.len() == 1 && args[0].starts_with("Enter passphrase") {
             let phrase = std.sys.Env.var("OC_GIT_SSH_UNLOCK") ?? return 1
             std.sys.Stdio.write_out("$phrase\n") ?? return 1
             return 0

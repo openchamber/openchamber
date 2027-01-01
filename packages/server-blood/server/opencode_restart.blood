@@ -343,15 +343,16 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
         let version = program_version(config, binary)
         if !version.is_empty() && !version_supported(version) { return .Err(OpencodeFault { why: version_refusal(version), again: false, launched: false }) }
     }
-    let fault = OpencodeFault { why: "OpenCode launch failed" }
-    if mark.is_empty() { return .Err(fault) }
+    if mark.is_empty() { return .Err(OpencodeFault { why: opencode_unmarked(binary, switches) }) }
+    let stopped = OpencodeFault { why: "OpenCode startup cancelled during shutdown" }
+    let fault = stopped.clone()
     for attempt in 0..2 {
         if attempt > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 750000000 }) }
-        if halted() { return .Err(fault) }
+        if halted() { return .Err(stopped) }
         let next = plugin.clone()
         old_chats_bring(config, next, halted)
-        if halted() { return .Err(fault) }
-        if !duplex_prepare(mut next) { return .Err(fault) }
+        if halted() { return .Err(stopped) }
+        if !duplex_prepare(mut next) { return .Err(OpencodeFault { why: "OpenCode launch failed: the channel for agent tools could not be opened" }) }
         let (file, text) = match launch_config(config, next.config, switches) { .Ok(pair) => pair, .Err(why) => return .Err(OpencodeFault { why }) }
         next.config = text
         let begun = try ocprocess.begin(binary, "${config.profile.path}/opencode", next, file, program_variables(config, binary), mark)
@@ -373,10 +374,24 @@ priv fn opencode_launch(config: Access, plugin: ocprocess.RetryPlugin, switches:
     .Err(fault)
 }
 
-// Node words a process the system refused the same way.
+// Node words a process the system refused the same way. On Windows the process is the Node beside the launcher.
+priv fn opencode_refused(binary: str, kind: std.sys.IoKind) -> str {
+    let program = if binary.ends_with("/opencode-server/launch.exe") && kind == .NotFound { "${binary[0..binary.len() - 10]}node.exe" } else { binary.clone() }
+    "spawn $program ${(std.os.Errno { code: io_code(kind) }).name()}"
+}
+
+// Without the program or the settings of the plugins there is no mark of a launch, and nothing to start.
+priv fn opencode_unmarked(binary: str, switches: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    // `resolve` accepts a missing last part.
+    let _ = std.os.lstat(std.sys.Fs.resolve(binary) ?? binary) catch {
+        std.os.Errno { code } => return "spawn $binary ${(std.os.Errno { code }).name()}",
+    }
+    "OpenCode launch failed: $binary or $switches cannot be read"
+}
+
 priv fn opencode_unstarted(binary: str, fault: ocprocess.Error) -> str {
     match fault {
-        .Refused { kind } => "spawn $binary ${(std.os.Errno { code: io_code(kind) }).name()}",
+        .Refused { kind } => opencode_refused(binary, kind),
         .Profile => "OpenCode launch failed: its folder in the profile is in use or not private",
         .Invalid => "OpenCode launch failed: $binary or its profile cannot be used",
         .Entropy => "OpenCode launch failed: no random numbers",
@@ -446,7 +461,10 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
     if opencode_halted(pages, server) { return stopping }
     if launch.opencode_nowhere { return opencode_down(pages, OPENCODE_NOWHERE, false) }
     // Whatever would refuse the launch refuses it while the old process still works.
-    if !valid_profile(launch) { return problem(403, "Profile unavailable") }
+    if !valid_profile(launch) {
+        let _ = opencode_down(pages, "The profile ${launch.profile.path} is not available")
+        return problem(403, "Profile unavailable")
+    }
     let program = opencode_program(launch)
     let config = launch.clone()
     config.opencode_binary = program.path.clone()
@@ -475,12 +493,12 @@ priv fn opencode_restart(launch: Access, pages: std.sync.Shared<std.sync.Mutex<P
         }
     }
     let before = pages.with_mutex { mut p => (p.opencode.port, p.opencode.auth.clone(), p.opencode.open) }
-    let .Some(limits) = limit_plugin(config) else { return opencode_failed("The account switching plugin could not be prepared") }
-    let .Some(plugin) = environment_plugin(config, move limits) else { return opencode_failed("The shell plugin could not be prepared") }
+    let .Some(limits) = limit_plugin(config) else { return opencode_down(pages, "The account switching plugin could not be prepared") }
+    let .Some(plugin) = environment_plugin(config, move limits) else { return opencode_down(pages, "The shell plugin could not be prepared") }
     plugin.hostname = config.opencode_hostname.clone()
     launch_place(config, mut plugin)
-    if !team_plugin(config,mut plugin) { return opencode_failed("Agent tools could not be prepared") }
-    let .Some(switches) = switch_install(config, ext_share(config, pages, true)) else { return opencode_failed("Plugin switches could not be prepared") }
+    if !team_plugin(config,mut plugin) { return opencode_down(pages, "Agent tools could not be prepared") }
+    let .Some(switches) = switch_install(config, ext_share(config, pages, true)) else { return opencode_down(pages, "Plugin switches could not be prepared") }
     DuplexIO.close(0)
     pages.with_mutex { mut p =>
         if p.opencode.pid != 0 { p.opencode.last_process = managed_process_snapshot(p.opencode.pid) }
