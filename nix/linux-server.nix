@@ -1,5 +1,5 @@
 {
-  lib, stdenv, callPackage, nodejs_24, clang, go, jq, bash, coreutils,
+  lib, stdenv, callPackage, nodejs_24, clang, go, jq, bash,
   openssl, libsodium, libgit2, icu, sqlite, patchelf, autoPatchelfHook,
   src, version, bunDeps, blood, ui,
 }:
@@ -49,7 +49,6 @@ in stdenv.mkDerivation {
   OC_NIX_NODE = "${nodejs_24}/bin/node";
   OC_NIX_LIB = "${stdenv.cc.cc.lib}/lib";
   OC_NIX_SHELL = "${bash}/bin/bash";
-  OC_NIX_SHA256SUM = "${coreutils}/bin/sha256sum";
   OC_NIX_FLAGS = flags;
   OC_NIX_WORKFLOW_CC = "${clang}/bin/clang";
   preBuild = ''

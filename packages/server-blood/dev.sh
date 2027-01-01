@@ -247,6 +247,7 @@ fi
 oc_nosync
 if [[ $scope == domains ]]; then cd domains; fi
 if [[ $scope == tests ]]; then settle_store tests; fi
+if [[ $scope != domains ]]; then oc_turn "$XDG_CACHE_HOME/openchamber"; fi
 if [[ ${1:-} == test ]]; then
   # Tests use fixed names below /tmp/opencode, where other people keep work.
   # Each run gets its own empty folder in that place and removes only that one.
@@ -268,12 +269,14 @@ if [[ ${1:-} == test ]]; then
       done
     }
     open_folder ""
-    bwrap "${box[@]}" --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode --setenv OC_TEST_OWN_TMP 1 "$BLOOD" --db "$cache/$scope" "$@" || rc=$?
+    bwrap "${box[@]}" --bind "$own" /tmp/opencode --setenv TMPDIR /tmp/opencode --setenv OC_TEST_OWN_TMP 1 "$BLOOD" --db "$cache/$scope" "$@" 5>&- || rc=$?
     exit "$rc"
   fi
-  exec "$BLOOD" --db "$cache/$scope" "$@"
+  rc=0
+  "$BLOOD" --db "$cache/$scope" "$@" 5>&- || rc=$?
+  exit "$rc"
 fi
-"$BLOOD" --db "$cache/server-store" build server.main --dev -o "$work/server.new" >&2
+"$BLOOD" --db "$cache/server-store" build server.main --dev -o "$work/server.new" >&2 5>&-
 output=$work/server
 if [[ ${1:-} == --account-loopback ]]; then output=$work/server-account; fi
 if [[ ${1:-} == --guest-packages ]]; then
