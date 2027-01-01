@@ -11,12 +11,14 @@ group=${1:-settings}
 # This group keeps connections and time of its own, so it runs the built server.
 if [[ $group == sessions || $group == knowledge ]]; then shift; PARITY_GROUP=$group exec ./chat.sh check "$@"; fi
 [[ -s cases/$group.jsonl || -n ${PARITY_RECORD:-} ]] || { echo "No recorded requests for $group" >&2; exit 2; }
-if [[ $group == quota ]]; then
+if [[ $group == quota || $group == scm ]]; then
   # This group is about what the server asks others, so it needs real connections: one Blood server, a
   # stand-in for OpenCode and one for the providers. PARITY_SERVER names a built server.
   #   PARITY_RECORD=<old checkout> daily.sh quota   writes the answers of the old server again
   export RUN=daily PARITY_VERSION=2.12.1
   scenes=roles,notices,usage,logins,resets,saved,providers
+  # SCENE=<pattern> plays only the scenes of this name.
+  [[ $group != scm ]] || scenes=scm-daily
   out=$(mktemp -d); stand=
   trap '[[ -z $stand ]] || { kill "$stand" 2>/dev/null || :; wait "$stand" 2>/dev/null || :; }; rm -rf -- "${out:?}"' EXIT
   mode=replay; place=$(cd ../../.. && pwd -P); servers=(--alone)

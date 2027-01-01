@@ -319,6 +319,9 @@ priv layer ReadWorker(spaces: SpaceHub, walks: std.sync.Mutex<WalkOwner>, pendin
         if meta.route_id == 61 || (meta.route_id >= 300 && meta.route_id <= 308) {
             provide { LiveTrees(config, home, scm_env.clone(), meta, pages, repo) } { return .Reply(marks_request(req, meta, config, pages)) }
         }
+        if (sb_route(meta.route_id) || forge_wide(meta.route_id)) && !config.scm_fixture {
+            provide { std.sys.Env.Fixed(scm_env.clone()) } { forge_guests_gone(config, home, pages, scm_env) }
+        }
         if sb_route(meta.route_id) && !config.scm_fixture {
             return network.with { mut owner =>
                 let current = config.clone()

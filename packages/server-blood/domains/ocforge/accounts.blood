@@ -312,3 +312,18 @@ pub fn instances_of(provider: str) -> Vec<str> needs { Host } fails { Fail } {
     if provider == "gitea" { for x in gt_instances() { if !out.contains(x) { out.push(x.clone()) } } }
     out
 }
+// Once after a start: bindings of accounts that were lost and signed in again while nobody looked.
+pub fn repair_bindings() needs { Host } {
+    let all: Vec<str> = ["github", "gitlab", "gitea", "forgejo", "gerrit"]
+    for row in ext_forge_rows() { all.push(t(row, "id")) }
+    for provider in all {
+        let files: Vec<str> = if provider == "github" { ["source-control-auth.json", "github-auth.json"] } else { ["source-control-auth.json"] }
+        for file in files {
+            let saved = auth_instances(provider, file) catch { _ => continue }
+            for instance in names(saved) { for row in arr(g(g(saved, instance), "credentials")) {
+                if t(row, "status") != "valid" || t(row, "credentialId").is_empty() || t(row, "providerUserId").is_empty() { continue }
+                adopt_account(provider, instance, t(row, "credentialId"), count(row, "revision"), t(row, "providerUserId")) catch { Fail { message, .. } => { Host.log("Failed to repair repository bindings of connected accounts: $message"); return } }
+            } }
+        }
+    }
+}
