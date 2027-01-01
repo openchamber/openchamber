@@ -1,9 +1,6 @@
 namespace server
 
 priv fn local_usage_enabled(config:Access) -> bool needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
-    let .Some(env) = config.policy else { return false }
-    let policy = env.policy()
-    if policy.enterpriseMode || policy.policyError.is_some() { return false }
     let .Some(doc) = duplex_settings(config) else { return false }
     (doc.get("agentUsageToolEnabled") ?? .Null) == .Bool(true)
 }

@@ -56,7 +56,7 @@ priv fn claim_hub_only() -> http.Response { json(403, r#"{"error":"Only a hub as
 priv fn provision_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
     let .Some(env) = config.policy else { return true }
     let policy = env.policy()
-    policy.policyError.is_some() || !policy.remoteMachines || policy.devicesBlocked
+    policy.policyError.is_some() || !policy.remoteMachines
 }
 
 priv fn provision_known(config: Access, id: str) -> bool needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {

@@ -10,9 +10,8 @@ priv fn node_store(config: Access) -> Option<ocpairing.Store> needs { occapabili
     if !valid_profile(config) { return .None }
     let .Some(env) = config.policy else { return .None }
     let policy = env.policy()
-    if policy.policyError.is_some() { return .None }
     let store = store_for(config)
-    store.hubs_allowed = policy.remoteMachines && !policy.devicesBlocked
+    store.hubs_allowed = policy.policyError.is_none() && policy.remoteMachines
     .Some(move store)
 }
 

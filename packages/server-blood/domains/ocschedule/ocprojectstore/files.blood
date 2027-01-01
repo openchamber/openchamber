@@ -5,7 +5,7 @@ priv const MAX_MARKDOWN: u64 = 131072
 
 priv fn pin(dir: std.os.DirFd) -> Option<str> needs { std.os.Libc } {
     let stat = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
-    if !ocdirlock.numbered(stat) || !ocdirlock.owned(dir.borrow(),stat,0o022) { return .None }
+    if !ocdirlock.numbered(stat) || !ocdirlock.owned(dir.borrow(),stat,0) { return .None }
     .Some("${std.sys.stat_dev(stat)}:${std.sys.stat_ino(stat)}")
 }
 
@@ -21,7 +21,7 @@ priv fn read(dir: std.os.DirFd, name: str, limit: u64) -> Option<str> needs { st
     let stat = fd.fstat() ?? return .None
     let meta = std.sys.stat_meta(stat)
     if meta.kind != .File || meta.len == 0 || meta.len > limit || std.sys.stat_nlink(stat) != 1 ||
-        !ocdirlock.owned(fd.borrow(),stat,0o7022) { return .None }
+        !ocdirlock.owned(fd.borrow(),stat,0) { return .None }
     let bytes = std.bytes.Bytes.zeroed(meta.len+1)
     let n: u64 = 0
     while n <= meta.len {
