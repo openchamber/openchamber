@@ -63,20 +63,19 @@ priv fn pat_gerrit_supported(version: str) -> bool {
     major > 3 || (major == 3 && minor >= 8)
 }
 
-priv fn pat_get(url: str, authorization: str) -> Option<(u64,std.json.Value)> needs { http.Client } {
-    let request = http.ClientRequest.get(url)
-    if !authorization.is_empty() { request = request.with_header("Authorization",authorization) ?? return .None }
-    let reply = http.Client.execute(request.with_max_response_bytes(65536).with_timeout(http.ClientTimeout {
-        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
-    })) ?? return .None
+priv fn pat_get(config: Access, move url: str, authorization: str) -> Option<(u64,std.json.Value)>
+    needs { http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let headers: Vec<(str,str)> = []
+    if !authorization.is_empty() { headers.push(("Authorization",authorization.clone())) }
+    let reply = outside_fetch(config,OutsideAsk { url, headers, ms: 5000, saved: false })
+    if reply.status == 0 { return .None }
     let status = reply.status.to_u64()
     if status != 200 { return .Some((status,.Null)) }
-    let raw = std.text.from_utf8_slice(reply.body) ?? return .None
-    .Some((status,gr_json(raw)?))
+    .Some((status,gr_json(reply.body)?))
 }
 
-priv fn pat_verify(state: SiState, origin: str, login: str, token: str, probe: bool)
-    -> Result<std.json.Value,ScmReply> needs { http.Client } {
+priv fn pat_verify(config: Access, state: SiState, origin: str, login: str, token: str, probe: bool)
+    -> Result<std.json.Value,ScmReply> needs { http.Client, FetchNative, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
     let provider = state.provider
     let gerrit = provider == "gerrit"
     let denied = scm_error(401,"INVALID_TOKEN")
@@ -86,7 +85,7 @@ priv fn pat_verify(state: SiState, origin: str, login: str, token: str, probe: b
     let base = sa_base(provider,origin)
     let path = if gerrit { "/accounts/self" } else if provider == "github" { "/user" }
         else if provider == "gitlab" { "/api/v4/user" } else { "/api/v1/user" }
-    let (status,who) = pat_get("$base$path",auth) ?? return .Err(failure)
+    let (status,who) = pat_get(config,"$base$path",auth) ?? return .Err(failure)
     if status == 401 || status == 403 { return .Err(denied) }
     if status != 200 { return .Err(failure) }
     let uid = (who.get(if gerrit { "_account_id" } else { "id" }) ?? .Null).as_u64() ?? return .Err(failure)
@@ -95,9 +94,9 @@ priv fn pat_verify(state: SiState, origin: str, login: str, token: str, probe: b
     if uid == 0 || uid > 9007199254740991 || !scm_project_part(name) || name == token { return .Err(failure) }
     if probe && gerrit {
         let path_version = "/config/server/version"
-        let (code,doc) = pat_get("$origin$path_version","") ?? return .Err(failure)
+        let (code,doc) = pat_get(config,"$origin$path_version","") ?? return .Err(failure)
         if code == 401 || code == 403 {
-            let (retry,payload) = pat_get("$base$path_version",auth) ?? return .Err(failure)
+            let (retry,payload) = pat_get(config,"$base$path_version",auth) ?? return .Err(failure)
             if retry != 200 { return .Err(failure) }
             doc = payload
         } else if code != 200 { return .Err(failure) }

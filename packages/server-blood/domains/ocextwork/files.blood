@@ -89,7 +89,7 @@ priv fn to_posix(value: str) -> str {
 priv fn node_resolve_any(path: str) -> Result<str, FileFault> needs { std.sys.Fs } {
     let flavor = std.path.host_flavor()
     if std.path.is_abs_in(flavor, path) { return .Ok(std.path.normalize_in(flavor, path)) }
-    let cwd = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "/".clone() }
+    let cwd = to_posix(std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => "/".clone() })
     .Ok(std.path.normalize_in(flavor, std.path.join_in(flavor, cwd, path)))
 }
 
@@ -105,18 +105,18 @@ priv fn canonicalize(absolute: str) -> Result<str, FileFault> needs { std.sys.Fs
     loop {
         let missing = false
         let real = ""
-        real = std.sys.Fs.resolve(current.clone()) catch {
+        real = to_posix(std.sys.Fs.resolve(current.clone()) catch {
             std.sys.IoError { kind: .NotFound, .. } => { missing = true; "" },
             std.sys.IoError { kind: .NotDir, .. } => { missing = true; "" },
             std.sys.IoError { kind, .. } => return .Err(fault_from_kind(kind)),
-        }
+        })
         if !missing {
             let joined = real.clone()
             for part in tail.clone() { joined = std.path.join(joined, part.clone()) }
-            return .Ok(std.path.normalize_in(std.path.host_flavor(), joined))
+            return .Ok(to_posix(std.path.normalize_in(std.path.host_flavor(), joined)))
         }
         let parent = std.path.parent_in(std.path.host_flavor(), current.clone()) ?? current.clone()
-        if parent == current { return .Ok(absolute.clone()) }
+        if parent == current { return .Ok(to_posix(absolute.clone())) }
         let name = std.path.file_name_in(std.path.host_flavor(), current.clone()) ?? ""
         let next_tail: Vec<str> = [name]
         for part in tail { next_tail.push(part.clone()) }
@@ -347,9 +347,9 @@ priv fn resolve_guest_file_path(raw: str, project: Option<str>, patterns: Vec<st
         let _present = std.sys.Fs.stat(project_dir.clone()) catch {
             std.sys.IoError { .. } => return .Err(public_fault("NO_DIRECTORY", "The open project directory is not available.")),
         }
-        let project_real = std.sys.Fs.resolve(project_dir) catch {
+        let project_real = to_posix(std.sys.Fs.resolve(project_dir) catch {
             std.sys.IoError { .. } => return .Err(public_fault("NO_DIRECTORY", "The open project directory is not available.")),
-        }
+        })
         let resolved = node_resolve_from(project_real.clone(), raw)
         let absolute = match canonicalize(resolved) { .Ok(v) => v, .Err(e) => return .Err(e) }
         if !is_inside(absolute.clone(), project_real) {

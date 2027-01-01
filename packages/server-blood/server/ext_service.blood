@@ -213,10 +213,23 @@ priv fn ext_node(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) 
     let known = pages.with_mutex { mut p => p.extensions.services.node.clone() }
     if !known.is_empty() && program_runs(known) { return known }
     let found = opencode_node(config, config.opencode_binary)
+    if found.is_empty() { found = ext_bundled_node(config) }
     if found.is_empty() { found = program_runtime(config, "node") }
     if found.is_empty() { found = program_runtime(config, "bun") }
     pages.with_mutex { mut p => p.extensions.services.node = found.clone() }
     found
+}
+
+// The one that came with this program, whatever OpenCode a person chose.
+priv fn ext_bundled_node(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
+    let dir = (occapabilities.found(config.opencode_names, "OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR") ?? "").trim()
+    for path in [config.opencode_binary.clone(), config.opencode_hint.clone(), if dir.is_empty() { "" } else { "$dir/serve.mjs" }] {
+        let plain = path.replace("\\", "/")
+        if !program_bundled(plain) { continue }
+        let beside = program_beside(plain)
+        if program_runs(beside) { return beside }
+    }
+    ""
 }
 
 // Stopped since the request began, or the server is ending.

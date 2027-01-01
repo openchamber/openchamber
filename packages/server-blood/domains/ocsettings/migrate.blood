@@ -110,7 +110,7 @@ priv fn migrate_upper_drive(value: str) -> str {
 priv fn migrate_canonical(value: str) -> str needs { std.sys.Fs } {
     if value.is_empty() { return "" }
     let _ = std.sys.Fs.lstat(value) catch { _ => return value.clone() }
-    let found = std.sys.Fs.resolve(value) catch { _ => return value.clone() }
+    let found = ocdirlock.wire(std.sys.Fs.resolve(value) catch { _ => return value.clone() })
     if found.is_empty() { value.clone() } else { found }
 }
 

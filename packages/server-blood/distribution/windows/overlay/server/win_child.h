@@ -237,16 +237,20 @@ static inline int win_child_start(win_child *c, const char *path, char *const ar
     int ok = 0, live = 0;
     HANDLE given[3] = {0};
     size_t size = 0, used = 0;
+    const char *step = "paths or variables";
+    SetLastError(0);
     LPPROC_THREAD_ATTRIBUTE_LIST list = NULL;
     char *line = malloc(131072);
     wchar_t *app = win_child_native(path), *dir = win_child_native(cwd), *block = win_child_block(env), *command = NULL;
     *c = (win_child){0};
     if (!line || !app || !dir || !block || !app[0] || app[1] != L':' || app[2] != L'\\') goto done;
+    step = "command line";
     for (; *argv; ++argv) if (!(used = win_child_quote(line, used, 131071, *argv))) goto done;
     line[used] = 0;
     command = win_child_wide(line);
     if (!command || wcslen(command) >= 32767) goto done;
 
+    step = "job";
     c->job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit = {0};
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
@@ -259,6 +263,7 @@ static inline int win_child_start(win_child *c, const char *path, char *const ar
     }
     if (!c->job || !SetInformationJobObject(c->job, JobObjectExtendedLimitInformation, &limit, sizeof limit)) goto done;
 
+    step = "standard handles";
     // Inheritable copies live only for this call. Every other launch in the
     // server names its handles too, so none of them can pick these up.
     for (int i = 0; i < 3; ++i) {
@@ -277,6 +282,7 @@ static inline int win_child_start(win_child *c, const char *path, char *const ar
     live = 1;
     if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, given, sizeof given, NULL, NULL) ||
         !UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &c->job, sizeof c->job, NULL, NULL)) goto done;
+    step = "CreateProcess";
     STARTUPINFOEXW start = {0};
     start.StartupInfo.cb = sizeof start;
     start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -292,6 +298,8 @@ static inline int win_child_start(win_child *c, const char *path, char *const ar
     c->process = made.hProcess;
     ok = 1;
 done:
+    // Callers answer only that nothing started, so the cause goes to the server's log.
+    if (!ok) fprintf(stderr, "Could not start %s in %s: %s, system error %lu\n", path, cwd, step, GetLastError());
     if (live) DeleteProcThreadAttributeList(list);
     for (int i = 0; i < 3; ++i) if (given[i]) CloseHandle(given[i]);
     if (!ok && c->job) { CloseHandle(c->job); c->job = NULL; }

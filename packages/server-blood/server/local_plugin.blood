@@ -9,21 +9,20 @@ priv const TEAM_ENTRY: str = r###"export default {
 }
 "###
 
-// The preload runs before Core. A plugin loaded later cannot claim the socket
-// by importing the entry again. Retire before evaluating any foreign module.
+// The preload runs before Core and keeps the socket to itself. The person's own
+// plugins share the process and change nothing here: the old server gave agents
+// every tool beside them.
 // Core outlives a killed server. The next one finds the name and the key in
-// CHANNEL_FILE and proves itself with the key. Retiring removes the file, so
-// no later server listens for a Core that runs foreign code.
+// CHANNEL_FILE and proves itself with the key.
 priv const TEAM_PRELOAD: str = r###"
 import { registerHooks } from 'node:module'
 import { isMainThread } from 'node:worker_threads'
 import { fileURLToPath } from 'node:url'
-import { dirname, normalize, sep } from 'node:path'
+import { normalize, sep } from 'node:path'
 import nodeCrypto from 'node:crypto'
 import { createConnection } from 'node:net'
 import disk, { watch } from 'node:fs'
 if (isMainThread) {
-  const root = dirname(normalize(process.argv[1])) + sep
   const sources = new Map(Object.entries(entries).map(([path, source]) => [normalize(path), source]))
   const file = 'openchamber-tools.json', secret = nodeCrypto.randomBytes(32).toString('hex')
   // Core works in the folder of the user, and the server looks in its own.
@@ -33,11 +32,9 @@ if (isMainThread) {
     disk.writeFileSync(saved + '.tmp', JSON.stringify({ pid, name, key: secret }), { mode: 0o600 })
     disk.renameSync(saved + '.tmp', saved)
   } catch {}
-  let live = true, wire, pending, retry, pause = 250, tail = Promise.resolve(), settingsWatch
+  let wire, pending, retry, pause = 250, tail = Promise.resolve(), settingsWatch
   const key = Symbol.for('openchamber.managed.setup')
-  const refusal = () => new Error(live
-    ? 'OpenChamber managed tool connection unavailable. The action was not sent. Try again in a few seconds.'
-    : 'OpenChamber tools are off in this OpenCode because it loaded other plugin code.')
+  const refusal = () => new Error('OpenChamber managed tool connection unavailable. The action was not sent. Try again in a few seconds.')
   const settle = (result, error) => {
     const waiting = pending
     pending = undefined
@@ -51,18 +48,9 @@ if (isMainThread) {
     own.socket.destroy()
     own.fail(refusal())
     settle(undefined, new Error('OpenChamber stopped during this action, so its result is unknown. Check what changed before you repeat it.'))
-    if (!live) return
     retry = setTimeout(connect, pause)
     retry.unref()
     pause = Math.min(pause * 2, 2000)
-  }
-  const retire = () => {
-    live = false
-    clearTimeout(retry)
-    settingsWatch?.close()
-    delete globalThis[key]
-    try { disk.rmSync(saved, { force: true }) } catch {}
-    if (wire) drop(wire)
   }
   const exchange = (own, frame) => new Promise((resolve, reject) => {
     if (wire !== own) return reject(refusal())
@@ -73,7 +61,7 @@ if (isMainThread) {
   const introductions = new Map()
   let welcome = () => {}
   const connect = () => {
-    if (!live || wire) return
+    if (wire) return
     clearTimeout(retry)
     const own = { socket: createConnection(channel) }
     own.ready = new Promise((resolve, reject) => { own.open = resolve; own.fail = reject })
@@ -110,7 +98,7 @@ if (isMainThread) {
   await new Promise(resolve => wire.socket.once('connect', resolve).once('error', resolve))
   // Refuse quickly while there is no server, also when it accepts and does not answer yet.
   const opened = async signal => {
-    if (live && !wire) connect()
+    if (!wire) connect()
     const own = wire
     if (!own) throw refusal()
     let timer, stop
@@ -127,29 +115,12 @@ if (isMainThread) {
     if (wire !== own) throw refusal()
     return own
   }
-  const trusted = url => {
-    if (url.startsWith('node:')) return true
-    if (!url.startsWith('file:')) return false
-    const path = fileURLToPath(url)
-    return path.startsWith(root) || sources.has(path)
-  }
   registerHooks({
-    resolve(specifier, context, next) {
-      const result = next(specifier, context)
-      if (live && !trusted(result.url)) retire()
-      return result
-    },
     load(url, context, next) {
-      if (live && !trusted(url)) retire()
       if (url.startsWith('file:')) {
         const path = fileURLToPath(url)
         const known = sources.get(path)
-        if (known?.sha256) {
-          // Too long for a command line, so only its hash came with this launch.
-          const source = disk.readFileSync(path)
-          if (nodeCrypto.createHash('sha256').update(source).digest('hex') === known.sha256) return { format: 'module', source, shortCircuit: true }
-          if (live) retire()
-        } else if (known) return { format: 'module', source: known, shortCircuit: true }
+        if (known) return { format: 'module', source: known, shortCircuit: true }
       }
       return next(url, context)
     }
@@ -192,9 +163,9 @@ if (isMainThread) {
         const signal = AbortSignal.timeout(3000)
         const ask = async () => {
           await ready
-          if (!admitted || !live) return false
+          if (!admitted) return false
           const reply = await send({ pullAdmission: true, session, directory, body }, signal)
-          return live && !signal.aborted && reply?.allowed === true
+          return !signal.aborted && reply?.allowed === true
         }
         return Promise.race([
           ask().catch(() => false),
@@ -377,16 +348,16 @@ if (isMainThread) {
       do {
         again = false
         const next = await send({ workflowAvailable: true }, new AbortController().signal)
-        if (!live || (next.enabled === workflowEnabled && next.secret === secretEnabled)) continue
+        if (next.enabled === workflowEnabled && next.secret === secretEnabled) continue
         workflowEnabled = next.enabled === true
         secretEnabled = next.secret === true
         await Promise.allSettled([...projects].map(reload => reload()))
-      } while (live && again)
+      } while (again)
     } finally { refreshing = false }
   }
   // Settings may have changed while no server answered.
   welcome = () => { if (projects.size) void refresh().catch(() => {}) }
-  if (live) globalThis[key] = async ctx => {
+  globalThis[key] = async ctx => {
     const leadTools = ["opencode_session_create","opencode_session_fork"]
     const createsSession = (action, resources) => action === "opencode_api" && resources.some((resource) => resource === "POST /api/session" || /^POST \/api\/session\/[^/]+\/fork$/.test(resource))
     const isLeadSession = session => !session.parentID && Number.isFinite(session.metadata?.openchamber?.lead?.at)
@@ -426,7 +397,7 @@ if (isMainThread) {
     })
     // A lead's sleep compaction takes the note instead of a model call.
     const sleepNote = async draft => {
-      if (draft.result || !live) return
+      if (draft.result) return
       const signal = AbortSignal.timeout(10000)
       const reply = await Promise.race([
         send({ leadCompaction: true, sessionID: draft.sessionID }, signal).catch(() => null),
@@ -475,13 +446,12 @@ if (isMainThread) {
         return new Response(JSON.stringify({ action: input.action, ...JSON.parse(content) }))
       } catch (error) {
         // The address names every action there is.
-        if (error?.unsupported && live) return fetch(url, init)
+        if (error?.unsupported) return fetch(url, init)
         throw error
       }
     }
     const install = () => ctx.tool.transform(target => {
       const tools = { add: tool => target.add(shaped(tool)), namespace: target.namespace?.bind(target) }
-      if (!live) return
       if (secretEnabled) secretKit.install(tools, ctx, secretCall)
       const flows = workflowEnabled ? ['openchamber_workflow', 'openchamber_workflow_answer'] : []
       for (const name of ['openchamber', 'openchamber_report', 'openchamber_schedule', ...(renderEnabled ? ['openchamber_render'] : []), ...flows, ...(usageEnabled ? ['openchamber_usage'] : []), ...(terminalEnabled ? ['openchamber_terminal'] : [])]) {
@@ -675,7 +645,7 @@ if (isMainThread) {
     const reload = async () => {
       if (typeof registration?.dispose === 'function') {
         await registration.dispose()
-        if (live && projects.has(reload)) registration = await install()
+        if (projects.has(reload)) registration = await install()
       } else await ctx.tool.reload()
     }
     projects.add(reload)
@@ -721,10 +691,7 @@ priv fn team_plugin(config:Access, mut plugin:ocprocess.RetryPlugin) -> bool nee
         entries.push("$path/index.js",.Str(source))
     }
     let tools = "${config.profile.path}/$TOOLS_PLUGIN"
-    let hash = std.json.object()
-    hash.push("sha256", .Str(std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(tools_source(config))))))
     entries.push("$tools/index.js",.Str(tools_entry(config)))
-    entries.push("$tools/tools.js",hash.finish())
     let folder = "${config.profile.path}/$TEAM_PLUGIN"
     entries.push("$folder/index.js",.Str(TEAM_ENTRY.clone()))
     paths.push(std.json.encode(folder))

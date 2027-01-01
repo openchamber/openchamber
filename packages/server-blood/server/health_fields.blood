@@ -68,7 +68,7 @@ priv fn health_setting_matches(config: Access, raw: str, binary: str) -> bool {
 
 priv fn health_bundled_path(config: Access, binary: str) -> bool {
     let normalized = health_trim_slash(binary.replace("\\", "/"))
-    if normalized.ends_with("/opencode-server/serve.mjs") || normalized.ends_with("/opencode-server/launch.exe") ||
+    if ocprocess.electron_launch(normalized) || normalized.ends_with("/opencode-server/serve.mjs") || normalized.ends_with("/opencode-server/launch.exe") ||
         normalized == "opencode-server/serve.mjs" || normalized == "opencode-server/launch.exe" { return true }
     let dir = health_expand(config, health_env(config, "OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR"))
     if !dir.is_empty() && health_same_path("$dir/serve.mjs", normalized) { return true }

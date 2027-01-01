@@ -1,0 +1,48 @@
+namespace server
+
+// What `bzip2 -9` makes of 300 lines "line N of the speech model" with a run of
+// 1000 letters after each hundredth, so that lengths, runs and both kinds of
+// repeats appear.
+priv const BUNZIP_PACKED: str = "QlpoOTFBWSZTWSJvG5QADC9ZgYAQQAB/4C9nzAAAgAAIUAM+geteAMBCahj/VKVNMAAKNDQAAAHan/+qlG/VVT//KqhMAAMf6pD9U/UnqAAAFKSkD9KGgDQ0+CkepSPcpHbc7v8N8ePl5897ze973ve9FAMjgDoOQcg6DgDIoBowAbQAGkY3ve972YANFAMjgDoOQcg6DgDIoBowAbQAGRwB0HIOQdBwBkUA0YANoADuImYmI9IiZiYjx7juO+4iIi+1jbbbSSSTYAAAAAE5USnOYXd3F3d3d5znOc5sqJisViJisViJisViJazWJrNYms1iazWJrNYms1iccuWcccXd22gBeta1rWm2ImKxWImKqpmKqpmKOuvA668DrrwOuvA668Drrxuczbbay32tttmkkkt/4AAAAbnNubba921bbZNJJLYAAAANzm287bX1bby22SaSS3sAAAAbnNtvW2vm22+bbJJpJb6AAAAG5zbbd7Xlttvq2SSaS3yAAAANzm2201W223uySSaW8AAAAHPb23nztttLVttt7777777kwAAAa1ma6x63sR6FI6FI6FI9ykcikfhSPspHaUj7KR/FI6FI7ikcdcZipZgqcykfpSP4pGikdSkYKR6F/i7kinChIETeNyg="
+
+priv fn bunzip_plain() -> str {
+    let out = ""
+    for n in 0u64..300 {
+        out = "${out}line $n of the speech model\n"
+        if n % 100 == 0 { out = "$out${"a".repeat(1000)}" }
+    }
+    out
+}
+
+priv fn bunzip_put(path: str, data: [u8]) needs { std.sys.Fs } {
+    let file = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { _e => { assert false; return } }
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, data) catch { _e => { assert false } }
+}
+
+test "a bzip2 archive unpacks to the same bytes and a damaged one is refused" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("oc-bunzip")?
+        defer temp.close_quiet()
+        let base = ocdirlock.wire(std.sys.Fs.resolve(temp.path())?)
+        let packed = std.enc.base64_decode_vec(std.bytes.of_str(BUNZIP_PACKED).view_of(), .Standard)?
+        bunzip_put("$base/good.bz2", packed)
+        assert speech_bunzip("$base/good.bz2", "$base/good") == ""
+        assert std.sys.Fs.read_text("$base/good")? == bunzip_plain()
+        let twice = packed.clone()
+        for byte in packed { twice.push(byte) }
+        bunzip_put("$base/twice.bz2", twice)
+        assert speech_bunzip("$base/twice.bz2", "$base/twice") == ""
+        assert std.sys.Fs.read_text("$base/twice")? == "${bunzip_plain()}${bunzip_plain()}"
+        // One changed byte in the block, then a cut file, then no archive at all.
+        let changed = packed.clone()
+        changed[packed.len() / 2] = changed[packed.len() / 2] ^ 1
+        bunzip_put("$base/changed.bz2", changed)
+        assert speech_bunzip("$base/changed.bz2", "$base/changed") == "The archive is damaged"
+        bunzip_put("$base/cut.bz2", packed[0..packed.len() / 2])
+        assert speech_bunzip("$base/cut.bz2", "$base/cut") == "The archive is damaged"
+        std.sys.write_text("$base/other.bz2", "not an archive")?
+        assert speech_bunzip("$base/other.bz2", "$base/other") == "The archive is damaged"
+        assert speech_bunzip("$base/none.bz2", "$base/none") == "open of the archive failed (ENOENT)"
+    }
+}

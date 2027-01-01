@@ -52,6 +52,27 @@ priv fn fixture() needs { Native, ocuisecret.Native, std.sys.Random, std.os.Libc
         std.sys.Fs.exists(std.path.join(orphan.path(), "jwt-secret"))? { fail .Invalid }
 }
 
+// A changed password starts a new list of keys, as in the old server, and signing out everywhere still works.
+priv fn changed_password() needs { Native, ocuisecret.Native, std.sys.Random, std.os.Libc, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Error } {
+    let tmp = std.r#test.TempDir.with_prefix("ocpasskey")?
+    defer tmp.close_quiet()
+    let c = Context { scope: .Direct, session: .Local, origin: "http://localhost:3000", now_ms: 1 }
+    let old = Runtime.new(tmp.path(), "")
+    if old.apply_checked(c, .Register(""), "old").status != 200 { fail .Invalid }
+    if status_readonly(tmp.path(), "new", c).body != status_reply("localhost", 0).body { fail .Invalid }
+    let r = Runtime.new(tmp.path(), "")
+    if r.apply_checked(c, .Clear, "new").action != .Cleared(0) { fail .Invalid }
+    if old.apply_checked(c, .Status, "old").status != 200 || r.apply_checked(c, .Register(""), "new").status != 200 { fail .Invalid }
+    if r.apply_checked(c, .Status, "new").status != 200 { fail .Invalid }
+}
+
+test "a changed password leaves passkeys usable" {
+    provide { Native, ocuisecret.Native, std.os.Libc, std.sys.Host } {
+        let result: Option<()> = try changed_password()
+        assert(result.is_some())
+    }
+}
+
 // An archive holds the lock of the profile itself while OpenCode answers.
 priv fn beside_archive() needs { Native, ocuisecret.Native, std.sys.Random, std.os.Libc, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.os.Errno, ocuisecret.Error, Error } {
     let tmp = std.r#test.TempDir.with_prefix("ocpasskey")?
