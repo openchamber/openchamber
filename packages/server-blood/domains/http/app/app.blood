@@ -16,6 +16,8 @@ priv const MAX_APP_PARAMS: u64 = 16u64
 /// backing buffer across requests with zero heap allocations.
 pub struct Request {
     pub rejected_blank_tail: u32 = NO_ROUTE,
+    // The route is the one without the slash the path ends with.
+    priv slash_cut: bool = false,
     pub head: RequestHead,
     pub body_span: std.bytes.Span,
     pub trailers: std.bytes.Span = EMPTY_APP_SPAN,
@@ -71,7 +73,8 @@ pub fn Request.method(req: Request) -> Method {
 /// Request target without its `?query`, borrowed from `req.rx` with zero allocation.
 @inline
 pub fn Request.path(req: Request) -> [u8] from { req } {
-    http.path_bytes(req.rx.view_of(), req.head)
+    let path = http.path_bytes(req.rx.view_of(), req.head)
+    if req.slash_cut { path[0..path.len - 1] } else { path }
 }
 
 /// Byte span of the raw `?query` (excluding the leading `?`) inside `req.rx`, or an empty span
@@ -426,6 +429,8 @@ priv fn populate_request_match(router: Router, mut req: Request) {
     } else if req.pattern.len() > 0u64 {
         std.text.clear(mut req.pattern)
     }
+    let whole = http.path_bytes(req.rx.view_of(), req.head)
+    req.slash_cut = matched_status == 200u16 && whole.len > 1 && whole[whole.len - 1] == '/' && !req.pattern.ends_with("/") && !req.pattern.contains("*")
     let n: u64 = matched_count.to_u64()
     for i in 0..MAX_APP_PARAMS {
         if i < n {

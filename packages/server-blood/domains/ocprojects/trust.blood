@@ -86,7 +86,7 @@ priv fn record(answers: Approvals, fingerprint: str) -> Approvals {
     let fingerprints: Vec<str> = [fingerprint.clone()]
     if answers.fingerprints.contains("") { return Approvals { repository: answers.repository.clone(), fingerprints } }
     for key in answers.fingerprints {
-        if fingerprints.len() == 20 { break }
+        if fingerprints.len() == 100 { break }
         if key != fingerprint { fingerprints.push(key.clone()) }
     }
     return Approvals { repository: answers.repository.clone(), fingerprints }

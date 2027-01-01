@@ -11,10 +11,16 @@ priv fn local(spec: str) -> bool {
 priv fn local_path(base: str, spec: str) -> str fails { Invalid } {
     if !std.text.ascii_lower_str(spec).starts_with("file:") { return absolute(base, spec) }
     let path = spec[5..spec.len()].clone()
-    if path.starts_with("///") { path = path[2..path.len()].clone() }
-    else if path.starts_with("//localhost/") { path = path[11..path.len()].clone() }
-    else if path.starts_with("//") || !path.starts_with("/") { fail Invalid {} }
-    if path.contains("?") || path.contains("#") || std.text.ascii_lower_str(path).contains("%2f") { fail Invalid {} }
+    for mark in ["?", "#"] { if (try path.find(mark)) is .Ok(at) { path = path[0..at].clone() } }
+    if path.starts_with("//") {
+        let host = path[2..path.len()].clone()
+        let end = host.find("/") ?? host.len()
+        let name = std.text.ascii_lower_str(host[0..end].clone())
+        if !name.is_empty() && name != "localhost" { fail Invalid {} }
+        path = host[end..host.len()].clone()
+    }
+    if !path.starts_with("/") { path = "/$path" }
+    if std.text.ascii_lower_str(path).contains("%2f") { fail Invalid {} }
     let result = ""
     std.enc.push_percent_decode(mut result, path) catch { std.Malformed { .. } => fail Invalid {} }
     if result.contains("\u{0}") { fail Invalid {} }
@@ -36,20 +42,18 @@ priv fn script(file: str) -> bool {
     false
 }
 
-priv fn resolve_import(file: str, spec: str) -> Option<str> needs { std.sys.Fs } fails { Invalid } {
-    let path = local_path(parent(file), spec)?
-    if kind(path)? is .Some(.File) { return .Some(path) }
-    for ext in [".js", ".jsx", ".mjs", ".cjs"] {
+priv fn resolve_import(file: str, spec: str) -> Option<str> needs { std.sys.Fs } {
+    let path = local_path(parent(file), spec) ?? return .None
+    if kind(path) is .Some(.File) { return .Some(path) }
+    for ext in [".js", ".jsx", ".mjs", ".cjs", ".mjsx", ".cjsx"] {
         if path.ends_with(ext) {
-            let prefix = path[0..path.len() - ext.len()]
-            let source = "$prefix${ext.replace("js", "ts")}"
-            if kind(source)? is .Some(.File) { return .Some(source) }
+            let source = "${path[0..path.len() - ext.len()]}${ext.replace("js", "ts")}"
+            if kind(source) is .Some(.File) { return .Some(source) }
         }
     }
     for prefix in [path.clone(), std.path.join(path, "index")] {
         for ext in [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"] {
-            let candidate = "$prefix$ext"
-            if kind(candidate)? is .Some(.File) { return .Some(candidate) }
+            if kind("$prefix$ext") is .Some(.File) { return .Some("$prefix$ext") }
         }
     }
     .None
@@ -59,73 +63,66 @@ priv fn word(c: u8) -> bool {
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }
 
-priv fn imports(text: str) -> Vec<str> fails { Invalid } {
+priv fn blank(text: str, from: u64) -> u64 {
+    let i = from
+    while i < text.len() && (space(text.byte(i)) || text.byte(i) == 11 || text.byte(i) == 12) { i += 1 }
+    i
+}
+
+// The local files a script names: /\b(?:from|import|require)\s*\(?\s*(['"`])([^'"`\n]+)\1/
+priv fn imports(text: str) -> Vec<str> {
     let result: Vec<str> = []
     let i: u64 = 0
     while i < text.len() {
         let b = text.byte(i)
-        if (b != 'i' && b != 'f' && b != 'r') || (i > 0 && word(text.byte(i - 1))) {
-            i += 1
-            continue
-        }
-        let tail = text[i..text.len()]
-        if tail.starts_with("import") { i += 6 }
-        else if tail.starts_with("require") { i += 7 }
-        else if tail.starts_with("from") { i += 4 }
-        else { i += 1; continue }
-        while i < text.len() && space(text.byte(i)) { i += 1 }
-        if i < text.len() && text.byte(i) == '(' {
-            i += 1
-            while i < text.len() && space(text.byte(i)) { i += 1 }
-            if i == text.len() || (text.byte(i) != '"' && text.byte(i) != '\'' && text.byte(i) != '`') {
-                fail Invalid {}
+        let length: u64 = 0
+        if (b == 'i' || b == 'f' || b == 'r') && (i == 0 || !word(text.byte(i - 1))) {
+            for name in ["import", "require", "from"] {
+                if i + name.len() <= text.len() && std.bytes.of_str(text[i..i + name.len()]) == std.bytes.of_str(name) { length = name.len() }
             }
         }
-        if i == text.len() { break }
-        let q = text.byte(i)
+        i += 1
+        if length == 0 { continue }
+        let at = blank(text, i - 1 + length)
+        if at < text.len() && text.byte(at) == '(' { at = blank(text, at + 1) }
+        if at >= text.len() { continue }
+        let q = text.byte(at)
         if q != '"' && q != '\'' && q != '`' { continue }
-        i += 1
-        let start = i
-        while i < text.len() && text.byte(i) != q {
-            if text.byte(i) == '\\' || text.byte(i) == '\n' { fail Invalid {} }
-            i += 1
-        }
-        if i == text.len() { fail Invalid {} }
-        let spec = text[start..i]
-        if spec.contains(r"${") { fail Invalid {} }
-        if local(spec) { result.push(spec.clone()) }
-        i += 1
+        let end = at + 1
+        while end < text.len() && text.byte(end) != '"' && text.byte(end) != '\'' && text.byte(end) != '`' && text.byte(end) != '\n' { end += 1 }
+        if end == at + 1 || end >= text.len() || text.byte(end) != q { continue }
+        let spec = text[at + 1..end]
+        if !spec.contains(r"${") && local(spec) { result.push(spec.clone()) }
+        i = end + 1
     }
     result
 }
 
 priv fn plugin_files(dir: str, depth: u64, mut files: Vec<str>) needs { std.sys.Fs } fails { Invalid } {
-    if depth > 128 { fail Invalid {} }
-    for name in names(dir)? {
+    if depth > 1024 { fail Invalid {} }
+    for name in names(dir) {
         if name == ".git" { continue }
         let file = std.path.join(dir, name)
-        if kind(file, false)? is .Some(.Dir) {
-            plugin_files(file, depth + 1, mut files)?
-        } else if kind(file)? is .Some(.File) {
-            files.push(move file)
-        } else {
-            // Untracked directory links could import code outside the hashed tree.
-            fail Invalid {}
-        }
+        if kind(file, false) is .Some(.Dir) { plugin_files(file, depth + 1, mut files)? }
+        else if kind(file) is .Some(.File) { files.push(move file) }
     }
 }
 
-priv fn plugin_hash(path: str) -> str needs { std.sys.Fs } fails { Invalid } {
-    let directory = kind(path)? is .Some(.Dir)
+// None when there is no file or folder.
+priv fn plugin_hash(path: str) -> Option<str> needs { std.sys.Fs } fails { Invalid } {
+    let found = kind(path)
+    let directory = found is .Some(.Dir)
+    if !directory && !(found is .Some(.File)) { return .None }
     let base = if directory { path.clone() } else { parent(path) }
     let files: Vec<str> = []
     if directory { plugin_files(path, 0, mut files)? } else { files.push(path.clone()) }
     let own_count = files.len()
+    let known: Set<str> = Set.new()
+    for file in files { known.insert(file.clone()) }
     let own: Vec<str> = []
     let dependencies: Vec<str> = []
     let i: u64 = 0
     while i < files.len() {
-        if files.len() > 32768 { fail Invalid {} }
         let file = files[i].clone()
         let rel = relative(base, file)
         let raw = bytes(file)?
@@ -134,10 +131,9 @@ priv fn plugin_hash(path: str) -> str needs { std.sys.Fs } fails { Invalid } {
         else if directory { own.push("$rel $hash") }
         else { own.push(hash.clone()) }
         if script(file) {
-            let text = raw.to_str() catch { std.Malformed { .. } => fail Invalid {} }
-            for spec in imports(text)? {
-                if resolve_import(file, spec)? is .Some(target) {
-                    if !files.contains(target) { files.push(target.clone()) }
+            for spec in imports(std.text.from_utf8_lossy(raw.view_of())) {
+                if resolve_import(file, spec) is .Some(target) {
+                    if known.insert(target.clone()) { files.push(target.clone()) }
                 } else {
                     dependencies.push("$rel imports $spec: missing")
                 }
@@ -146,21 +142,20 @@ priv fn plugin_hash(path: str) -> str needs { std.sys.Fs } fails { Invalid } {
         i += 1
     }
     let hash = if directory { digest(std.text.join(own, "\n")) } else { own[0].clone() }
-    if dependencies.is_empty() { return hash }
+    if dependencies.is_empty() { return .Some(hash) }
     dependencies.sort()
-    digest("$hash\n${std.text.join(dependencies, "\n")}")
+    .Some(digest("$hash\n${std.text.join(dependencies, "\n")}"))
 }
 
 priv fn plugins(dir: str, cwd: str, mut findings: Vec<Finding>) needs { std.sys.Fs } fails { Invalid } {
     for sub in ["plugin", "plugins"] {
         let root = std.path.join(dir, sub)
-        if kind(root)?.is_none() { continue }
-        for name in names(root)? {
+        for name in names(root) {
             let path = std.path.join(root, name)
-            let st = kind(path)?
-            if st is .Some(.Dir) || name.ends_with(".ts") || name.ends_with(".js") {
+            let found = kind(path)
+            if found is .Some(.Dir) || (found is .Some(.File) && (name.ends_with(".ts") || name.ends_with(".js"))) {
                 let f = finding(Item { kind: "plugin", source: relative(cwd, path) })
-                f.hash = .Some(plugin_hash(path)?)
+                f.hash = plugin_hash(path)?
                 findings.push(move f)
             }
         }

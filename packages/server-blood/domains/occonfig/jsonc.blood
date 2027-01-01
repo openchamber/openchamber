@@ -1,0 +1,207 @@
+namespace occonfig
+
+// Port of jsonc-parser's scanner and parser. The web server refuses a file at
+// its first error and names that error, so reading stops there.
+@derive(Copy)
+priv struct Token {
+    start: u64
+    end: u64
+    // Punctuation stands for itself, '"' is a string, '0' a number, 'w' a word,
+    // 0 the end.
+    first: u8
+}
+
+priv struct Fault {
+    code: str
+    at: u64
+}
+
+priv struct Document {
+    raw: str
+    tokens: Vec<Token>
+    root: std.json.Value
+    // Comments and nothing else: the file counts as an empty object.
+    vacant: bool = false
+}
+
+priv fn space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+
+priv fn string_end(raw: str, start: u64) -> u64 fails { Fault } {
+    let i = start + 1
+    let bad = ""
+    while i < raw.len() {
+        let c = raw.byte(i)
+        i += 1
+        if c == '"' {
+            if bad.is_empty() { return i }
+            fail Fault { code: bad, at: start }
+        }
+        if c == '\n' || c == '\r' { break }
+        if c < 0x20 { bad = "InvalidCharacter" }
+        if c != '\\' { continue }
+        if i == raw.len() { break }
+        let mark = raw.byte(i)
+        i += 1
+        if mark == 'u' {
+            let stop = i + 4
+            while i < stop && i < raw.len() && std.text.is_ascii_hexdigit(raw.byte(i)) { i += 1 }
+            if i < stop { bad = "InvalidUnicode" }
+        } else if mark != '"' && mark != '\\' && mark != '/' && mark != 'b' && mark != 'f' && mark != 'n' && mark != 'r' && mark != 't' {
+            bad = "InvalidEscapeCharacter"
+        }
+    }
+    fail Fault { code: "UnexpectedEndOfString", at: start }
+}
+
+priv fn number_end(raw: str, start: u64) -> u64 fails { Fault } {
+    let i = if raw.byte(start) == '-' { start + 1 } else { start }
+    if i == raw.len() || !digit(raw.byte(i)) { fail Fault { code: "InvalidSymbol", at: start } }
+    i = if raw.byte(i) == '0' { i + 1 } else { digits(raw, i) }
+    if i < raw.len() && raw.byte(i) == '.' {
+        let end = digits(raw, i + 1)
+        if end == i + 1 { fail Fault { code: "UnexpectedEndOfNumber", at: start } }
+        i = end
+    }
+    if i < raw.len() && (raw.byte(i) == 'e' || raw.byte(i) == 'E') {
+        i += 1
+        if i < raw.len() && (raw.byte(i) == '+' || raw.byte(i) == '-') { i += 1 }
+        let end = digits(raw, i)
+        if end == i { fail Fault { code: "UnexpectedEndOfNumber", at: start } }
+        i = end
+    }
+    i
+}
+
+priv fn next_token(raw: str, from: u64) -> Token fails { Fault } {
+    let i = from
+    while i < raw.len() {
+        let c = raw.byte(i)
+        if space(c) {
+            i += 1
+            continue
+        }
+        if c == '/' {
+            let mark = if i + 1 < raw.len() { raw.byte(i + 1) } else { 0 }
+            if mark == '/' {
+                while i < raw.len() && !line_break(raw.byte(i)) { i += 1 }
+                continue
+            }
+            if mark != '*' { fail Fault { code: "InvalidSymbol", at: i } }
+            i = (raw.find_from("*/", i + 2) ?? fail Fault { code: "UnexpectedEndOfComment", at: i }) + 2
+            continue
+        }
+        if punctuation(c) { return Token { start: i, end: i + 1, first: c } }
+        if c == '"' { return Token { start: i, end: string_end(raw, i)?, first: c } }
+        if c == '-' || digit(c) { return Token { start: i, end: number_end(raw, i)?, first: '0' } }
+        let end = i
+        while end < raw.len() {
+            let b = raw.byte(end)
+            if space(b) || punctuation(b) || b == '"' || b == '/' { break }
+            end += 1
+        }
+        let word = raw[i..end]
+        if word == "true" || word == "false" || word == "null" { return Token { start: i, end, first: 'w' } }
+        fail Fault { code: "InvalidSymbol", at: i }
+    }
+    Token { start: raw.len(), end: raw.len(), first: 0 }
+}
+
+priv struct Reading {
+    raw: str
+    tokens: Vec<Token> = []
+    now: Token
+    depth: u64 = 0
+}
+
+priv fn step(mut r: Reading) fails { Fault } {
+    r.tokens.push(r.now)
+    r.now = next_token(r.raw, r.now.end)?
+}
+
+priv fn expected(r: Reading, code: str) -> Fault { Fault { code: code.clone(), at: r.now.start } }
+
+priv fn literal(r: Reading) -> std.json.Value {
+    std.json.Value.parse(r.raw[r.now.start..r.now.end]) ?? .Str("\u{fffd}")
+}
+
+priv fn read_value(mut r: Reading) -> std.json.Value fails { Fault } {
+    let open = r.now.first
+    if open == '"' || open == '0' || open == 'w' {
+        let value = literal(r)
+        step(mut r)?
+        return value
+    }
+    if open != '{' && open != '[' { fail expected(r, "ValueExpected") }
+    if r.depth == 512 { fail expected(r, "ValueExpected") }
+    r.depth += 1
+    let close: u8 = if open == '{' { '}' } else { ']' }
+    step(mut r)?
+    let fields = std.json.object()
+    let items: Vec<std.json.Value> = []
+    let comma = false
+    while r.now.first != close && r.now.first != 0 {
+        if r.now.first == ',' {
+            if !comma { fail expected(r, "ValueExpected") }
+            step(mut r)?
+            if r.now.first == close { break }
+        } else if comma { fail expected(r, "CommaExpected") }
+        if open == '{' {
+            if r.now.first != '"' { fail expected(r, "PropertyNameExpected") }
+            let key = literal(r).as_str() ?? ""
+            step(mut r)?
+            if r.now.first != ':' { fail expected(r, "ColonExpected") }
+            step(mut r)?
+            fields.push(key, read_value(mut r)?)
+        } else { items.push(read_value(mut r)?) }
+        comma = true
+    }
+    if r.now.first != close { fail expected(r, if open == '{' { "CloseBraceExpected" } else { "CloseBracketExpected" }) }
+    step(mut r)?
+    r.depth -= 1
+    if open == '{' { fields.finish() } else { .List { items: items.items } }
+}
+
+priv fn document(raw: str) -> Document fails { Fault } {
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let r = Reading { raw: raw.clone(), now: next_token(raw, start)? }
+    let first = r.now.first
+    if first == 0 || first == '}' || first == ']' || first == ':' || first == ',' {
+        return Document { raw: raw.clone(), tokens: [], root: std.json.object().finish(), vacant: true }
+    }
+    let root = read_value(mut r)?
+    if r.now.first != 0 { fail expected(r, "EndOfFileExpected") }
+    Document { raw: raw.clone(), tokens: r.tokens.clone(), root }
+}
+
+priv fn skip(tokens: Vec<Token>, start: u64) -> u64 {
+    let depth: u64 = 0
+    for i in start..tokens.len() {
+        let c = tokens[i].first
+        if c == '{' || c == '[' { depth += 1 }
+        if c == '}' || c == ']' { depth -= 1 }
+        if depth == 0 { return i + 1 }
+    }
+    tokens.len()
+}
+
+priv fn splice(raw: str, start: u64, end: u64, replacement: str) -> str {
+    "${raw[0..start]}$replacement${raw[end..raw.len()]}"
+}
+
+priv fn refused(path: str, place: str) -> Failure {
+    Failure { invalid: true, message: "OpenCode configuration at $path contains invalid JSONC and cannot be loaded safely$place" }
+}
+
+// The object of a config file. `path` is only for the message of a failure.
+pub fn parse(raw: str, path: str) -> std.json.Value fails { Failure } {
+    let body = js_trim(raw)
+    let doc = document(body) catch {
+        Fault { code, at } => {
+            let offset: u64 = 0
+            for c in body[0..at].chars() { offset += if c > 65535 { 2 } else { 1 } }
+            fail refused(path, " ($code at offset $offset)")
+        },
+    }
+    if !doc.root.is_object() { fail refused(path, "") }
+    plain(doc.root)
+}

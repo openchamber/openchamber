@@ -1,0 +1,23 @@
+namespace occonfig
+
+// Scenes cannot wait a minute, so the age of a remembered answer is checked here.
+test "a late answer uses the remembered one and is complete for a minute" {
+    provide { std.sys.MemFs } {
+        let reader = SkillReader.new()
+        let disk: Vec<Skill> = [Skill { name: "disk", path: "/none/disk/SKILL.md", scope: "user", source: "opencode" }]
+        let built = Skill { name: "docs", path: "<built-in>", scope: "user", source: "opencode", id: "docs", model: "docs" }
+        let qualified = Skill { name: "mcp:help", path: "<built-in>", scope: "user", source: "opencode", id: "mcp:help" }
+        let gone = Skill { name: "gone", path: "/none/gone/SKILL.md", scope: "user", source: "opencode" }
+        assert(!reader.warm("project:/a"))
+        assert(!reader.list("project:/a", disk, .Failed, 1).complete)
+        let first = reader.list("project:/a", disk, .Answer([built, qualified, gone]), 100)
+        assert(first.complete && first.skills.len() == 4 && first.skills[0].name == "docs")
+        let late = reader.list("project:/a", disk, .Late, 60099)
+        assert(late.complete && late.model_ids == .Some(["docs"]))
+        assert(late.skills.len() == 3 && late.skills[0].name == "disk" && late.skills[2].name == "mcp:help")
+        assert(!reader.list("project:/a", disk, .Late, 60100).complete)
+        assert(!reader.list("project:/a", disk, .Failed, 101).complete)
+        let other = reader.list("project:/b", disk, .Late, 101)
+        assert(reader.warm("project:/b") && !other.complete && other.model_ids.is_none() && other.skills.len() == 2)
+    }
+}

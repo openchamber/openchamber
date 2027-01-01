@@ -1,0 +1,166 @@
+namespace occonfig
+
+// Files are read and written as the web server did it: links are followed, a
+// file that exists keeps its mode, and a new one takes the process mask.
+pub fn exists(path: str) -> bool needs { std.sys.Fs } { kind(path).is_some() }
+
+// What the links of `path` end at.
+priv fn kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) ?? return .None
+    if st.kind != .Symlink { return .Some(st.kind) }
+    let real = std.sys.Fs.resolve(path) ?? return .None
+    let st = std.sys.Fs.lstat(real) ?? return .None
+    .Some(st.kind)
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } { kind(path) is .Some(.File) }
+
+// The path with links resolved, or as it is when nothing is there.
+pub fn real(path: str) -> str needs { std.sys.Fs } {
+    if !exists(path) { return std.path.normalize(path) }
+    std.sys.Fs.resolve(path) ?? std.path.normalize(path)
+}
+
+// Node's words for the codes a caller can meet.
+priv fn reason(kind: std.sys.IoKind, call: str, path: str) -> Failure {
+    let said = match kind {
+        .NotFound => "ENOENT: no such file or directory",
+        .Denied => "EACCES: permission denied",
+        .Other { code } => if code == std.os.EACCES { "EACCES: permission denied" } else if code == std.os.ENOENT { "ENOENT: no such file or directory" }
+            else if code == std.os.ENOTDIR { "ENOTDIR: not a directory" } else if code == std.os.EISDIR { "EISDIR: illegal operation on a directory" }
+            else if code == std.os.EROFS { "EROFS: read-only file system" } else if code == std.os.ELOOP { "ELOOP: too many symbolic links encountered" } else { "EIO: i/o error" },
+        _ => "EIO: i/o error",
+    }
+    Failure { message: "$said, $call '$path'" }
+}
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+}
+
+pub fn read_open(path: str) -> str needs { std.sys.Fs } fails { Failure } {
+    if kind(path) is .Some(.Dir) { fail Failure { message: "EISDIR: illegal operation on a directory, read" } }
+    read_text(path) catch { std.sys.IoError { kind, .. } => fail reason(kind, "open", path) }
+}
+
+// The settings in a file. A missing or empty file has none.
+pub fn read_config(path: str) -> std.json.Value needs { std.sys.Fs } fails { Failure } {
+    if path.is_empty() { return std.json.object().finish() }
+    let raw = read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return std.json.object().finish(),
+        std.sys.IoError { .. } => fail Failure { message: "Failed to read OpenCode configuration" },
+    }
+    if js_trim(raw).is_empty() { return std.json.object().finish() }
+    parse(raw, path)?
+}
+
+pub fn make_dirs(path: str) needs { std.sys.Fs } fails { Failure } {
+    if kind(path) is .Some(.Dir) { return }
+    std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { kind, .. } => fail reason(kind, "mkdir", path) }
+}
+
+pub fn remove(path: str) needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.remove(path) catch { std.sys.IoError { kind, .. } => fail reason(kind, "unlink", path) }
+}
+
+priv fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
+
+priv fn write_target(path: str) -> str needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let st = std.sys.Fs.lstat(path) ?? return path.clone()
+    if st.kind != .Symlink { return path.clone() }
+    if exists(path) { return std.sys.Fs.resolve(path)? }
+    let link = std.sys.Fs.read_link(path)?
+    let target = std.path.normalize(if link.starts_with("/") { link } else { "${folder_of(path)}/$link" })
+    std.sys.Fs.make_dir_all(folder_of(target))?
+    target
+}
+
+priv fn replace(target: str, data: str, mode: Option<u16>) needs { std.sys.Fs, std.os.Libc } fails { std.os.Errno } {
+    let (pid, nonce) = std.sys.Fs.temp_seed(target)
+    let temp = "$target.tmp-$pid-$nonce"
+    let fd = std.os.open(temp, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, (mode ?? 0o666).to_u32())?
+    defer std.os.close_quiet(move fd)
+    errdefer std.sys.Fs.remove(temp) ?? ()
+    std.os.write_all(fd, data)?
+    std.os.sync(fd)?
+    if mode is .Some(bits) { std.os.fchmod(fd.borrow().raw_fd(), bits.to_u32())? }
+    std.sys.Fs.rename(temp, target) catch { std.sys.IoError { .. } => fail std.os.Errno { code: std.os.EIO } }
+}
+
+priv fn writable(path: str) -> Option<i32> needs { std.os.Libc } {
+    let fd = std.os.open(path, std.os.O_WRONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK, 0) catch { std.os.Errno { code } => return .Some(code) }
+    std.os.close_quiet(move fd)
+    .None
+}
+
+pub fn write_atomic(path: str, data: str, private_file: bool) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let target = write_target(path) ?? return false
+    let mode: Option<u16> = .None
+    if (try std.sys.Fs.lstat(target)) is .Ok(st) {
+        if st.kind != .File || writable(target).is_some() { return false }
+        mode = .Some(st.mode & 0o7777)
+    }
+    if private_file { mode = .Some(0o600) }
+    (try replace(target, data, mode)).is_ok()
+}
+
+// A copy beside the file, with the mode of the file.
+priv fn back_up(path: str, raw: std.Vec<u8>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let backup = "$path.openchamber.backup"
+    if (try std.sys.Fs.lstat(backup)) is .Ok(_) { std.sys.Fs.remove(backup) ?? return false }
+    let st = std.sys.Fs.lstat(real(path)) ?? return false
+    let fd = std.os.open(backup, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o600) ?? return false
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd, raw) ?? return false
+    (try std.os.fchmod(fd.borrow().raw_fd(), (st.mode & 0o7777).to_u32())).is_ok()
+}
+
+pub fn refuse_read_only(path: str) needs { std.os.Libc } fails { Failure } {
+    if writable(path) is .Some(code) {
+        fail Failure { message: if code == std.os.EACCES || code == std.os.EPERM || code == std.os.EROFS { "OpenCode configuration at $path is read-only" } else { "EIO: i/o error, access '$path'" } }
+    }
+}
+
+pub fn write_config(path: str, config: std.json.Value, backup: bool = true) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let broken = Failure { message: "Failed to write OpenCode configuration" }
+    let raw = ""
+    if exists(path) {
+        let bytes = std.sys.Fs.read(path) ?? fail broken
+        raw = std.text.from_utf8_lossy(bytes)
+        let before = std.json.object().finish()
+        if !js_trim(raw).is_empty() { before = parse(raw, path)? }
+        if writable(path) is .Some(code) {
+            if code != std.os.EACCES && code != std.os.EPERM && code != std.os.EROFS { fail broken }
+            fail Failure { message: "OpenCode configuration at $path is read-only" }
+        }
+        if backup && !has_secrets(before) && !back_up(path, bytes) { fail broken }
+    }
+    std.sys.Fs.make_dir_all(folder_of(path)) ?? fail broken
+    let wanted = plain(config)
+    if !write_atomic(path, rewritten(raw, wanted), has_secrets(wanted)) { fail broken }
+}
+
+pub fn write_note(path: str, fields: std.json.Value, body: str) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    make_dirs(folder_of(path))?
+    if !write_atomic(path, write_markdown(fields, body), false) { fail Failure { message: "Failed to write agent markdown file" } }
+}
+
+// The file of a `{file:...}` prompt, or "" when the text is not one.
+pub fn prompt_file(value: str, config_dir: str) -> str {
+    let text = js_trim(value)
+    if text.len() < 8 || !std.text.ascii_lower_str(text).starts_with("{file:") || !text.ends_with("}") || text.contains("\n") { return "" }
+    let target = js_trim(text[6..text.len() - 1].clone())
+    if target.is_empty() { return "" }
+    if target.starts_with("./") { target = target[2..target.len()].clone() }
+    else if target.starts_with("/") { return target }
+    std.path.normalize("$config_dir/$target")
+}
+
+pub fn write_prompt(path: str, text: str) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    make_dirs(folder_of(path))?
+    let fd = std.os.open(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC | std.os.O_CLOEXEC, 0o666) catch {
+        std.os.Errno { code } => fail reason(.Other { code }, "open", path),
+    }
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd, text) ?? fail Failure { message: "EIO: i/o error, write" }
+}

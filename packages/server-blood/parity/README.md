@@ -3,7 +3,7 @@
 Two checks answer one question: does an address of the Blood server do what the same address of `packages/web` did?
 
 - **Search** lives as long as the old server does. [tear](https://github.com/anomalyco/tear) sends any requests in any order to the old server, a second copy of it and a Blood binary, and shrinks each difference to the shortest sequence. What the two old copies disagree about is noise.
-- **Daily check** needs only Blood. It plays recorded requests to the whole server in memory and compares with the recorded old answers. No socket, no second process.
+- **Daily check** needs only Blood. It plays recorded requests to the whole server in memory and compares with the recorded old answers. No socket, no second process. The `quota` group is the exception, see below.
 
 ## Daily check
 

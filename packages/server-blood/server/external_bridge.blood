@@ -1,0 +1,310 @@
+namespace server
+
+// web: external-plugin-bridge.ts. An OpenCode this server did not start gets OpenChamber's tools from a plugin in the
+// data folder. The plugin finds this server through `runtime-bridge.json`, which exists while this server runs.
+// 1723 GET, 1877 POST …/global-config, 1878 DELETE …/global-config.
+priv const BRIDGE_PLUGIN: str = "plugins/openchamber"
+priv const BRIDGE_LOCKED: str = "OpenCode configuration at "
+priv const BRIDGE_FILE: str = "runtime-bridge.json"
+
+// How OpenCode gets the plugins of this server: `file` in the configuration it starts with, `none` not at all.
+priv fn bridge_delivery(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str {
+    if config.managed && !pages.with_mutex({ mut p => p.opencode.shared }) {
+        return if config.options.config_path.is_empty() { "file" } else { "restart" }
+    }
+    if config.external_remote { "remote" } else { "none" }
+}
+
+priv fn bridge_on(doc: std.json.Value, key: str, fallback: bool) -> std.json.Value {
+    let value = doc.get(key) ?? .Null
+    .Bool(if fallback { value != .Bool(false) } else { value == .Bool(true) })
+}
+
+priv fn bridge_tools(config: Access, doc: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let render = bridge_on(doc, "agentRenderToolEnabled", true)
+    let out = std.json.object()
+    out.push("control", bridge_on(doc, "agentControlToolEnabled", true))
+    out.push("schedule", bridge_on(doc, "agentScheduleToolEnabled", true))
+    out.push("web", bridge_on(doc, "agentWebToolEnabled", true))
+    out.push("memory", bridge_on(doc, "agentMemoryToolEnabled", false))
+    out.push("knowledge", bridge_on(doc, "agentKnowledgeToolEnabled", true))
+    out.push("notify", bridge_on(doc, "agentNotifyToolEnabled", false))
+    out.push("share", .Bool(render == .Bool(true) && (!environment_enterprise(config) || bridge_relay(config))))
+    out.push("render", render)
+    out.push("image", bridge_on(doc, "agentImageToolEnabled", false))
+    out.push("secret", bridge_on(doc, "agentSecretToolEnabled", true))
+    out.push("usage", bridge_on(doc, "agentUsageToolEnabled", false))
+    out.push("terminal", bridge_on(doc, "agentTerminalToolEnabled", false))
+    out.push("actions", bridge_on(doc, "agentActionsToolEnabled", false))
+    out.push("workflow", bridge_on(doc, "agentWorkflowToolEnabled", false))
+    out.finish()
+}
+
+priv fn bridge_relay(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    if config.policy is .Some(env) { env.relay(config.relay_pin).url.is_some() } else { false }
+}
+
+// Names one run of a process, so that a number given out again is not taken for it.
+priv fn process_instance(pid: u64) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    if std.os.target() is .Linux {
+        let boot = std.text.ascii_lower_str((std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? "").trim())
+        let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? return ""
+        let parts = stat.split(")")
+        let fields = parts[parts.len() - 1].trim().split(" ")
+        return if fields.len() > 19 && !boot.is_empty() { "linux:$boot:${fields[19]}" } else { "" }
+    }
+    if std.os.target() is .MacOs {
+        let env: Vec<str> = ["LC_ALL=C", "TZ=UTC", "PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
+        let boot = std.text.ascii_lower_str(claude_output("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], env, 2000))
+        let start: Vec<str> = []
+        for word in claude_output("/bin/ps", ["-p", "$pid", "-o", "lstart="], env, 2000).split(" ") { if !word.is_empty() { start.push(word.clone()) } }
+        return if start.is_empty() { "" } else { "darwin:$boot:${std.text.join(start, " ")}" }
+    }
+    ""
+}
+
+priv fn bridge_doc(config: Access) -> std.json.Value needs { std.sys.Fs } {
+    std.json.Value.parse(std.sys.Fs.read_text("${config.profile.path}/$BRIDGE_FILE") ?? return .Null) ?? .Null
+}
+
+// Another server with the same data folder that still runs keeps the bridge.
+priv fn bridge_taken(config: Access) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let doc = bridge_doc(config)
+    let pid = (doc.get("pid") ?? .Null).as_u64() ?? 0
+    if pid == 0 || pid == std.os.current_pid().to_u64() { return false }
+    if (try std.sys.Process.kill(pid, 0)).is_err() { return false }
+    let running = process_instance(pid)
+    let named = (doc.get("instance") ?? .Null).as_str() ?? ""
+    named.is_empty() || running.is_empty() || running == named
+}
+
+priv fn bridge_close(config: Access) needs { std.sys.Process, std.sys.Fs } {
+    if config.limit_token.is_empty() { return }
+    let doc = bridge_doc(config)
+    if doc.is_object() && (doc.get("pid") ?? .Null).as_u64() != .Some(std.os.current_pid().to_u64()) { return }
+    std.sys.Fs.remove("${config.profile.path}/$BRIDGE_FILE") ?? ()
+}
+
+priv fn bridge_plugin(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    bridge_folder("${config.profile.path}/$BRIDGE_PLUGIN", "${config.profile.path}/$BRIDGE_FILE")
+}
+
+priv fn bridge_folder(dir: str, file: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    occonfig.make_dirs(dir) ?? return false
+    let source = bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode(file))
+    let package = "{\n  \"name\": \"openchamber\",\n  \"version\": \"0.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"exports\": {\n    \".\": \"./index.js\"\n  }\n}\n"
+    for (name, text) in [("package.json", package), ("index.js", source)] {
+        if (std.sys.Fs.read_text("$dir/$name") ?? "") != text && !occonfig.write_atomic("$dir/$name", text, true) { return false }
+    }
+    true
+}
+
+// web: agent-context.ts and theme-authoring.ts. The guides agents read to build an extension or a theme.
+priv fn authoring_skills(config: Access) -> Vec<(str, str)> {
+    let core = update_target(config.version) == config.version
+    let floor = if core { config.version.split("-")[0].clone() } else { "0.0.0" }
+    [("openchamber-extensions", extension_skill().replace("{{sdkVersion}}", if core { config.version } else { "latest" }).replace("{{engineFloor}}", floor)),
+        ("openchamber-themes", theme_skill().replace("{{themesDir}}", "${config.profile.path}/themes"))]
+}
+
+priv fn authoring_commands(root: str) -> Vec<(str, str, str)> {
+    [("new-extension", "Build an OpenChamber extension", "Read $root/openchamber-extensions/SKILL.md and follow it to build this extension:\n\n$$ARGUMENTS"),
+        ("new-theme", "Make an OpenChamber theme", "Read $root/openchamber-themes/SKILL.md and follow it to make this theme:\n\n$$ARGUMENTS")]
+}
+
+// The folder with the guides, empty when it cannot be written.
+priv fn authoring_root(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
+    let root = "${config.profile.path}/authoring-skills"
+    for (name, text) in authoring_skills(config) {
+        occonfig.make_dirs("$root/$name") ?? return ""
+        let path = "$root/$name/SKILL.md"
+        if (std.sys.Fs.read_text(path) ?? "") != text && !occonfig.write_atomic(path, text, true) { return "" }
+    }
+    root
+}
+
+priv fn bridge_guides(config: Access) -> (std.json.Value, std.json.Value) needs { std.sys.Fs, std.os.Libc } {
+    let root = authoring_root(config)
+    let skills: Vec<std.json.Value> = []
+    let commands: Vec<std.json.Value> = []
+    if root.is_empty() { return (queue_list(skills), queue_list(commands)) }
+    for (name, text) in authoring_skills(config) {
+        let end = text.find("\n---") ?? 0
+        let head = occonfig.read_yaml(if end > 4 { text[4..end].clone() } else { "" }) ?? .Null
+        let rest = if end > 0 { text[end + 4..text.len()].clone() } else { text.clone() }
+        let row = std.json.object()
+        row.push("id", .Str(name.clone()))
+        row.push("name", .Str(if field_text(head, "name").is_empty() { name.clone() } else { field_text(head, "name") }))
+        if !field_text(head, "description").is_empty() { row.push("description", .Str(field_text(head, "description"))) }
+        row.push("path", .Str("$root/$name/SKILL.md"))
+        row.push("content", .Str(if rest.starts_with("\n") { rest[1..rest.len()].clone() } else { rest }))
+        skills.push(row.finish())
+    }
+    for (name, description, template) in authoring_commands(root) {
+        let row = std.json.object()
+        row.push("name", .Str(name.clone()))
+        row.push("description", .Str(description.clone()))
+        row.push("template", .Str(template.clone()))
+        commands.push(row.finish())
+    }
+    (queue_list(skills), queue_list(commands))
+}
+
+// Brings the bridge in line with how OpenCode runs now and with the settings.
+priv fn bridge_sync(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if config.limit_token.is_empty() || config.port == 0 { return }
+    let active = bridge_delivery(config, pages) == "none" && !bridge_taken(config) && bridge_publish(config)
+    if !active && bridge_delivery(config, pages) != "none" { bridge_close(config) }
+    let stopped = pages.with_mutex { mut p =>
+        p.opencode.bridge = active && !p.opencode.stopped
+        p.opencode.stopped
+    }
+    if active && stopped { bridge_close(config) }
+    // Waiting for a limit has a plugin of its own there.
+    if config.managed && !managed_tool_host(config) && !pages.with_mutex({ mut p => p.opencode.shared }) { let _ = bridge_write(config, TOOLS_FILE, false) }
+}
+
+priv fn bridge_publish(config: Access) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    bridge_plugin(config) && bridge_write(config, BRIDGE_FILE, oclimit.configured(limit_settings(config)))
+}
+
+priv fn bridge_write(config: Access, name: str, failover: bool) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let doc = limit_settings(config)
+    let (skills, commands) = bridge_guides(config)
+    let pid = std.os.current_pid().to_u64()
+    let instance = process_instance(pid)
+    let out = std.json.object()
+    out.push("version", .from_u64(1))
+    out.push("pid", .from_u64(pid))
+    out.push("instance", if instance.is_empty() { .Null } else { .Str(instance) })
+    out.push("url", .Str("http://127.0.0.1:${config.port}/api/openchamber/agent-tool"))
+    out.push("token", .Str(config.limit_token.clone()))
+    out.push("failoverEnabled", .Bool(failover))
+    out.push("tools", bridge_tools(config, doc))
+    out.push("skills", skills)
+    out.push("commands", commands)
+    occonfig.write_atomic("${config.profile.path}/$name", "${std.json.format_pretty(out.finish().encode()) ?? return false}\n", true)
+}
+
+// Whether this request comes from the plugin: the token is only in a file of this user.
+priv fn bridge_authorized(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    let fields = request_headers(req) ?? return false
+    !config.limit_token.is_empty() && pages.with_mutex({ mut p => p.opencode.bridge }) && authorized(fields, config.limit_token)
+}
+
+// web: isBridgePluginLoaded. Only the plugin knows the token, so it proves itself with it.
+priv fn bridge_loaded(config: Access, folder: str) -> std.json.Value needs { http.Client, std.sys.Random, std.sys.Clock } {
+    let scoped = config.clone()
+    scoped.root = folder.clone()
+    let until = std.sys.Clock.now() + 5000000000
+    loop {
+        let .Some(reply) = execute(scoped, "/api/plugin", .None) else { return .Null }
+        let rows = (std.json.Value.parse_bytes(reply.body) ?? return .Null).get("data") ?? .Null
+        if !reply.is_ok() || !rows.is_array() { return .Null }
+        if rows.len() > 0 { break }
+        if std.sys.Clock.now() >= until { return .Null }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    let nonce = bridge_word(std.bytes.Bytes.from_vec(std.sys.Random.bytes(18) ?? return .Null))
+    let ask = "{\"input\":{\"nonce\":${std.json.encode(nonce)}}}"
+    let .Some(reply) = execute(scoped, "/api/rpc/openchamber/prove", .Some(ask)) else { return .Null }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+    if !reply.is_ok() {
+        let kind = field_text(doc, "type")
+        if kind != "rpc.unavailable" && kind != "rpc.method_not_found" { return .Null }
+        let .Some(again) = execute(scoped, "/api/plugin", .None) else { return .Null }
+        let rows = (std.json.Value.parse_bytes(again.body) ?? .Null).get("data") ?? .Null
+        if !again.is_ok() || !rows.is_array() { return .Null }
+        for i in 0..rows.len() { if field_text(rows.at(i) ?? .Null, "id") == "openchamber" { return .Null } }
+        return .Bool(false)
+    }
+    let mac = std.bytes.Bytes.zeroed(32)
+    std.crypto.hmac_sha256_into(std.bytes.of_str(config.limit_token), std.bytes.of_str(nonce), mut mac.slice_mut(0, 32))
+    .Bool(field_text(doc.get("output") ?? .Null, "proof") == bridge_word(mac))
+}
+
+priv fn bridge_word(data: std.bytes.Bytes) -> str { std.enc.base64_str(data.view_of(), .Standard).replace("+", "-").replace("/", "_").replace("=", "") }
+
+priv struct BridgeList { layers: Vec<occonfig.Layer>, path: str, broken: str, listed: bool }
+
+// The user's own two files. A file named by the environment is not one of them.
+priv fn bridge_list(config: Access) -> BridgeList needs { std.os.Libc, std.sys.Fs } fails { occonfig.Failure } {
+    let found = occonfig.read_layers(config_paths(config, false))?
+    // The second file takes the entry when only it has a list.
+    let second = !found.other.path.is_empty() && found.user.broken.is_empty() &&
+        ocplugins.entries([plugin_config_layer(found.user, false)]).is_empty() && !ocplugins.entries([plugin_config_layer(found.other, false)]).is_empty()
+    let home = if second { found.other.clone() } else { found.user.clone() }
+    let out = BridgeList { layers: [found.user.clone()], path: home.path.clone(), broken: home.broken.clone(), listed: false }
+    if !found.other.path.is_empty() { out.layers.push(found.other.clone()) }
+    for layer in out.layers { if !bridge_named(config, layer).is_empty() { out.listed = true } }
+    out
+}
+
+// How a file spells the path of this plugin.
+priv fn bridge_named(config: Access, layer: occonfig.Layer) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let own = occonfig.real("${config.profile.path}/$BRIDGE_PLUGIN")
+    let out: Vec<str> = []
+    for entry in ocplugins.entries([plugin_config_layer(layer, false)]) {
+        if ocplugins.local_path(entry.item.spec, layer.path) is .Some(path) { if occonfig.real(path) == own { out.push(entry.item.spec.clone()) } }
+    }
+    out
+}
+
+priv fn bridge_state(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let delivery = bridge_delivery(config, pages)
+    let active = pages.with_mutex { mut p => p.opencode.bridge }
+    let (path, listed): (str, bool) = match try bridge_list(config) { .Ok(list) => (list.path, list.listed), .Err(_) => ("", false) }
+    let asked = query_values(req, "directory")
+    let folder = if asked.len() == 1 { occonfig.js_trim(asked[0]) } else { "" }
+    let out = std.json.object()
+    out.push("delivery", .Str(delivery.clone()))
+    out.push("pluginPath", .Str("${config.profile.path}/$BRIDGE_PLUGIN"))
+    out.push("globalConfigPath", if path.is_empty() { .Null } else { .Str(path) })
+    out.push("inGlobalConfig", .Bool(listed))
+    out.push("bridgeActive", .Bool(active))
+    out.push("loadedInDirectory", if delivery == "none" && active && !folder.is_empty() { bridge_loaded(config, folder) } else { .Null })
+    json(200, out.finish().encode())
+}
+
+priv fn bridge_broken(message: str) -> http.Response { json(409, "{\"error\":\"config-invalid\",\"message\":${std.json.encode(message)}}") }
+
+priv fn bridge_edit(add: bool, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } fails { occonfig.Failure } {
+    let folder = "${config.profile.path}/$BRIDGE_PLUGIN"
+    if add {
+        let delivery = bridge_delivery(config, pages)
+        if delivery != "none" && delivery != "restart" { return json(409, "{\"error\":\"not-needed\",\"delivery\":\"$delivery\"}") }
+        if !bridge_plugin(config) { return json(500, r#"{"error":"write-failed","message":"Failed to write the OpenCode config."}"#) }
+        let list = bridge_list(config)?
+        if !list.broken.is_empty() { return bridge_broken(list.broken) }
+        if !list.listed {
+            let doc = occonfig.read_config(list.path)?
+            let edit = ocplugins.create(ocplugins.Layer { path: list.path.clone(), doc }, folder, .Null) ?? return bridge_broken("")
+            occonfig.write_config(edit.path, edit.doc)?
+        }
+        bridge_sync(config, pages)
+        return json(200, "{\"path\":${std.json.encode(list.path)},\"added\":${!list.listed},\"pluginPath\":${std.json.encode(folder)}}")
+    }
+    let list = bridge_list(config)?
+    let removed = ""
+    for layer in list.layers {
+        if !layer.broken.is_empty() { return bridge_broken(layer.broken) }
+        if ocplugins.prune(plugin_config_layer(layer, false), bridge_named(config, layer)) is .Some(edit) {
+            occonfig.write_config(edit.path, edit.doc)?
+            removed = layer.path.clone()
+        }
+    }
+    json(200, "{\"path\":${std.json.encode(if removed.is_empty() { list.layers[0].path } else { removed })},\"removed\":${!removed.is_empty()}}")
+}
+
+priv fn bridge_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if req.route_id == 1723 { return bridge_state(req, config, pages) }
+    bridge_edit(req.route_id == 1877, config, pages) catch {
+        occonfig.Failure { message, .. } => if message.starts_with(BRIDGE_LOCKED) && message.ends_with(" is read-only") {
+            json(409, "{\"error\":\"config-read-only\",\"path\":${std.json.encode(message[BRIDGE_LOCKED.len()..message.len() - 13])}}")
+        } else { json(500, "{\"error\":\"write-failed\",\"message\":${std.json.encode(message)}}") },
+    }
+}

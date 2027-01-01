@@ -1,0 +1,32 @@
+namespace occonfig
+
+// The answer of a settings route.
+pub struct Reply {
+    pub status: u16 = 200
+    pub json: str
+}
+
+pub fn said(status: u16, message: str) -> Reply { Reply { status, json: "{\"error\":${std.json.encode(message)}}" } }
+
+priv fn known(value: str) -> std.json.Value { if value.is_empty() { .Null } else { .Str(value.clone()) } }
+
+priv fn name_list(v: std.json.Value) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for key in names(v) { items.push(.Str(key.clone())) }
+    .List { items: items.items }
+}
+
+// `{ success, message, ...details }`.
+pub fn done(message: str, details: std.json.Value) -> Reply {
+    let out = std.json.object()
+    out.push("success", .Bool(true))
+    out.push("message", .Str(message.clone()))
+    Reply { json: spread(out.finish(), details).encode() }
+}
+
+// Express takes the last content of a name as one path: no step leaves its folder.
+pub fn safe_name(name: str) -> bool {
+    if name.is_empty() || name.contains("\\") || name.contains("\u{0}") { return false }
+    for part in name.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}

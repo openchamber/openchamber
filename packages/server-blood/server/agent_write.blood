@@ -16,7 +16,7 @@ priv fn agent_current(dir: std.os.DirFd, before: AgentFile) -> bool needs { std.
 
 priv fn agent_live(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    valid_profile(config) && refusal(config, config.root, false).is_none() && call_live(pages, meta)
+    valid_profile(config) && call_live(pages, meta)
 }
 
 priv struct AgentStage {
@@ -123,74 +123,4 @@ priv fn agent_publish(config: Access, meta: http.RequestMeta, pages: std.sync.Sh
     }
     stage.published = false
     true
-}
-
-priv fn agent_edit(src: AgentSources, plan: ocagentconfig.Plan) -> Option<AgentEdit> {
-    let target = match plan.change {
-        .None => return .None,
-        .WriteMarkdown { path, .. } => path.clone(),
-        .WriteJson { path, .. } => path.clone(),
-        .DeleteMarkdown(path) => path.clone(),
-    }
-    for entry in src.files {
-        if entry.path != target { continue }
-        let file = entry.file
-        if file.raw.is_some() && (file.mode & 0o200) == 0 { return .None }
-        let edit = AgentEdit { before: file.clone(), after: .None }
-        if plan.change is .WriteMarkdown { raw, .. } { edit.after = .Some(raw.clone()) }
-        if plan.change is .WriteJson { doc, .. } {
-            let .Some(raw) = file.raw else { return .None }
-            let .Some(next) = occomposer.edit_config(raw, doc) else { return .None }
-            edit.after = .Some(next.clone())
-        }
-        return .Some(edit)
-    }
-    .None
-}
-
-priv fn agent_prompt_name(path: str) -> bool {
-    !"$path/".contains("/.git/") && (path.ends_with(".md") || path.ends_with(".txt"))
-}
-
-// Links in the path may lead only to a file this could name itself, in the same folder.
-priv fn agent_prompt(config: Access, plan: ocagentconfig.Plan, src: AgentSources) -> Option<AgentEdit>
-    needs { std.sys.Fs, std.os.Libc } {
-    let reference = plan.prompt_reference
-    if reference.len() <= 7 { return .None }
-    let user = entity_config_dir(config)
-    let path = reference[6..reference.len() - 1].trim()
-    if path.starts_with("./") { path = path[2..path.len()].clone() }
-    if !ocdirlock.rooted(path) { path = "$user/$path" }
-    let root = if path.starts_with("$user/") { user } else { config.root }
-    if root != user && (src.snap.project.path.is_empty() || !path.starts_with("$root/")) { return .None }
-    if std.path.normalize(path) != path || !agent_prompt_name(path) { return .None }
-    let .Some(target) = agent_follow(root, path) else { return .None }
-    if !agent_prompt_name(target) { return .None }
-    for entry in src.files {
-        if entry.path == path || entry.file.path == path || entry.link == path { return .None }
-        if entry.path == target || entry.file.path == target { return .None }
-    }
-    let .Some(before) = agent_file(target) else { return .None }
-    if before.raw.is_some() && (before.mode & 0o200) == 0 { return .None }
-    .Some(AgentEdit { before, after: .Some(plan.prompt_body.clone()) })
-}
-
-// The link this plan deletes. Its file stays, as in web.
-priv fn agent_unlinks(src: AgentSources, plan: ocagentconfig.Plan) -> Option<AgentEntry> {
-    let .DeleteMarkdown(path) = plan.change else { return .None }
-    for entry in src.files { if entry.path == path && !entry.link.is_empty() { return .Some(entry.clone()) } }
-    .None
-}
-
-priv fn agent_unlink(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, entry: AgentEntry) -> bool
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let parent = std.path.parent(entry.link) ?? return false
-    let name = entry.link[parent.len() + 1..entry.link.len()]
-    let dir = agent_dir(parent) ?? return false
-    defer dir.close_quiet()
-    if !agent_live(config, meta, pages) { return false }
-    let st = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? return false
-    if std.sys.stat_meta(st).kind != .Symlink || std.sys.stat_ino(st) != entry.link_inode { return false }
-    dir.unlink_at(name, 0) ?? return false
-    (try dir.sync()).is_ok()
 }

@@ -495,8 +495,7 @@ priv fn service_expand(config: Access, prompt: str) -> str needs { std.sys.Fs, s
     if config.options.global_dirs.is_empty() || !prompt.contains("#") { return prompt.clone() }
     let body = std.json.object()
     body.push("text", .Str(prompt.clone()))
-    let paths = occomposer.Paths { config: entity_config_dir(config), directory: config.root.clone(), custom: config.options.config_path.clone() }
-    let reply = occomposer.apply(paths, .Expand(body.finish()))
+    let reply = occonfig.expand_snippets(config_paths(config, true), body.finish()) ?? return prompt.clone()
     let doc = std.json.Value.parse(reply.json) ?? return prompt.clone()
     if reply.status != 200 { return prompt.clone() }
     (doc.get("text") ?? .Null).as_str() ?? prompt.clone()

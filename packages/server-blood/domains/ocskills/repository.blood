@@ -393,7 +393,10 @@ pub fn cached_scan(raw: str, key: str, now_ms: u64) -> Option<std.json.Value> {
 }
 
 /// The cache file with this scan added and expired scans dropped.
-pub fn cache_scan(raw: str, key: str, scan: std.json.Value, now_ms: u64) -> str {
+pub fn cache_scan(raw: str, key: str, scan: std.json.Value, now_ms: u64) -> str { cache_entry(raw, key, scan, now_ms, now_ms + 10800000) }
+
+/// Adds one entry to a cache file and drops the entries whose time is over.
+pub fn cache_entry(raw: str, key: str, scan: std.json.Value, now_ms: u64, expires: u64) -> str {
     let doc = std.json.object()
     let old = std.json.Value.parse(raw) ?? .Null
     if old is .Object { keys, .. } {
@@ -404,7 +407,7 @@ pub fn cache_scan(raw: str, key: str, scan: std.json.Value, now_ms: u64) -> str 
         }
     }
     let entry = std.json.object()
-    entry.push("expiresAt", std.json.Value.from_u64(now_ms + 10800000))
+    entry.push("expiresAt", std.json.Value.from_u64(expires))
     entry.push("value", scan.clone())
     doc.push(key.clone(), entry.finish())
     doc.finish().encode()

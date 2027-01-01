@@ -1,0 +1,378 @@
+namespace server
+
+// The models a provider lists itself. The key of a saved provider goes only to
+// the address it was saved for.
+priv struct DiscoverFail { status: u16 = 400, why: str, code: str = "invalid_request" }
+
+priv fn provider_lost(why: str, code: str = "provider_error") -> DiscoverFail { DiscoverFail { status: 502, why: why.clone(), code: code.clone() } }
+
+priv struct DiscoverStored {
+    address: str = ""
+    key: str = ""
+    // False for a value from the config, which may name a variable.
+    literal: bool = true
+    env: Vec<occapabilities.Variable> = []
+}
+
+// "{env:NAME}" stands for the variable, anything else for itself.
+priv fn discover_variable(value: str, env: Vec<occapabilities.Variable>) -> str fails { DiscoverFail } {
+    if !value.starts_with("{env:") || !value.ends_with("}") || value.len() < 7 { return value.clone() }
+    let name = value[5..value.len() - 1].clone()
+    if name.contains("}") { return value.clone() }
+    name = occonfig.js_trim(name)
+    let found = occapabilities.found(env, name) ?? ""
+    if name.is_empty() || found.is_empty() {
+        fail DiscoverFail { why: "Environment variable ${if name.is_empty() { "(empty)" } else { name }} is not set", code: "credential_unavailable" }
+    }
+    found
+}
+
+priv fn discover_certificate(value: std.json.Value, env: Vec<occapabilities.Variable>, field: str, home: str) -> str
+    needs { std.sys.Fs } fails { DiscoverFail } {
+    let raw = value.as_str() ?? return ""
+    let text = occonfig.js_trim(raw)
+    if text.is_empty() { return "" }
+    let named = text.starts_with("{file:") && text.ends_with("}") && !text[6..text.len() - 1].contains("}")
+    let file = if named { occonfig.js_trim(text[6..text.len() - 1].clone()) } else { "" }
+    if file.is_empty() { return if text.starts_with("{env:") { discover_variable(text, env)? } else { raw } }
+    let path = if file.starts_with("~/") { "$home/${file[2..file.len()]}" } else { file.clone() }
+    occonfig.js_trim(occonfig.read_open(path) catch {
+        occonfig.Failure { .. } => fail DiscoverFail { why: "Cannot read the client certificate $field file $file", code: "client_certificate" },
+    })
+}
+
+priv struct DiscoverCertificate { cert: str, key: str, passphrase: str }
+
+priv fn discover_tls(tls: std.json.Value, env: Vec<occapabilities.Variable>, home: str) -> Option<DiscoverCertificate>
+    needs { std.sys.Fs } fails { DiscoverFail } {
+    if tls.is_null() { return .None }
+    if !tls.is_object() { fail DiscoverFail { why: "Client certificate settings must be an object" } }
+    let cert = discover_certificate(occonfig.field(tls, "cert"), env, "certificate", home)?
+    let key = discover_certificate(occonfig.field(tls, "key"), env, "key", home)?
+    if cert.is_empty() || key.is_empty() {
+        fail DiscoverFail { why: "A client certificate needs both the certificate and the key", code: "client_certificate" }
+    }
+    .Some(DiscoverCertificate { cert, key, passphrase: discover_certificate(occonfig.field(tls, "passphrase"), env, "passphrase", home)? })
+}
+
+priv fn discover_headers(body: std.json.Value, key: str, env: Vec<occapabilities.Variable>) -> Vec<(str, str)> fails { DiscoverFail } {
+    let out: Vec<(str, str)> = [("Accept", "application/json")]
+    let given = occonfig.field(body, "headers")
+    if occonfig.has(body, "headers") && !given.is_object() { fail DiscoverFail { why: "Headers must be an object" } }
+    for raw in occonfig.names(given) {
+        let name = occonfig.js_trim(raw)
+        let plain = std.text.ascii_lower_str(name)
+        let skipped = match plain {
+            "" | "authorization" | "connection" | "content-length" | "host" | "proxy-authorization" | "te" | "trailer" | "transfer-encoding" | "upgrade" => true,
+            _ => false,
+        }
+        if skipped { continue }
+        let value = occonfig.js_trim(occonfig.text(given, raw))
+        if value.is_empty() { fail DiscoverFail { why: "Header \"$name\" requires a value" } }
+        value = discover_variable(value, env)?
+        if name.contains("\n") || name.contains("\r") || value.contains("\n") || value.contains("\r") { fail DiscoverFail { why: "Header \"$name\" is invalid" } }
+        out = discover_set(out, name, value)
+    }
+    if key.is_empty() { out } else { discover_set(out, "Authorization", "Bearer $key") }
+}
+
+priv fn discover_set(list: Vec<(str, str)>, name: str, value: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (old, kept) in list { if old != name { out.push((old.clone(), kept.clone())) } }
+    out.push((name.clone(), value.clone()))
+    out
+}
+
+priv fn discover_address(body: std.json.Value) -> (std.url.Url, str) fails { DiscoverFail } {
+    let base = occonfig.field(body, "baseURL")
+    let url = std.url.parse(if base.is_null() && !occonfig.has(body, "baseURL") { "undefined" } else { occonfig.stringify(base) }) ?? fail DiscoverFail { why: "Base URL is invalid" }
+    if url.scheme != "http" && url.scheme != "https" { fail DiscoverFail { why: "Base URL must use http or https" } }
+    let path = "/models"
+    if occonfig.has(body, "modelsPath") { path = occonfig.field(body, "modelsPath").as_str() ?? "" }
+    if !path.starts_with("/") || path.starts_with("//") { fail DiscoverFail { why: "Models path must start with one slash" } }
+    if path.contains("?") || path.contains("#") { fail DiscoverFail { why: "Models path cannot contain a query or fragment" } }
+    let root = url.path.clone()
+    while root.ends_with("/") { root = root[0..root.len() - 1].clone() }
+    let joined = "$root$path"
+    while joined.contains("//") { joined = joined.replace("//", "/") }
+    let login = if url.userinfo.is_empty() { "" } else { "${url.userinfo}@" }
+    let port = if url.port is .Some(number) { ":$number" } else { "" }
+    let address = std.url.parse("${url.scheme}://$login${url.host}$port$joined") ?? fail DiscoverFail { why: "Base URL is invalid" }
+    (url, address.href())
+}
+
+// Two spellings of one address: the query and a last slash do not count.
+priv fn discover_endpoint(raw: str) -> Option<str> {
+    let url = std.url.parse(occonfig.js_trim(raw)) ?? return .None
+    let path = url.path.clone()
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let port = if url.port is .Some(number) { ":$number" } else { "" }
+    .Some("${url.scheme}://${url.host}$port$path")
+}
+
+// Ports fetch refuses to open.
+priv const DISCOVER_PORTS: [u16; 82] = [1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]
+
+priv fn discover_closed(port: u16) -> bool {
+    for refused in DISCOVER_PORTS { if refused == port { return true } }
+    false
+}
+
+priv fn discover_reason(kind: http.RequestError, url: std.url.Url) -> str {
+    let port = url.port ?? (if url.scheme == "http" { 80 } else { 443 })
+    match kind {
+        .Dns { .. } => "getaddrinfo ENOTFOUND ${url.host}",
+        .Connect { .. } => "connect ECONNREFUSED ${url.host}:$port",
+        .Timeout { .. } => "The operation was aborted due to timeout",
+        .Tls { kind, .. } => match kind {
+            .Expired => "certificate has expired",
+            .HostnameMismatch => "Hostname/IP does not match certificate's altnames",
+            .UnknownCa => "unable to verify the first certificate",
+            _ => "the secure connection failed",
+        },
+        .InvalidHeader { .. } => "invalid header",
+        .Transport { .. } | .BodyRead { .. } => "other side closed",
+        _ => "fetch failed",
+    }
+}
+
+priv fn discover_fetch(config: Access, url: std.url.Url, address: str, headers: Vec<(str, str)>, certificate: Option<DiscoverCertificate>) -> (u16, Vec<u8>)
+    needs { FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.sys.Fs } fails { DiscoverFail } {
+    let failed = "Provider model endpoint failed:"
+    if certificate.is_some() {
+        fail DiscoverFail { why: "The client certificate cannot be used: this server cannot present one while it looks for models.", code: "client_certificate" }
+    }
+    if url.port is .Some(port) && discover_closed(port) { fail provider_lost("$failed bad port") }
+    if !url.userinfo.is_empty() { fail provider_lost("$failed Request cannot be constructed from a URL that includes credentials: $address") }
+    if outbound_proxy_target(config, address) is .Proxy(proxy) {
+        let heard = quota_native(QuotaAsk { url: address.clone(), key: "", scheme: "", authorize: false, headers: headers.clone() }, 8000, proxy)
+        return match heard.read {
+            .Answer { status, body } => (status, std.bytes.of_str(body).clone()),
+            .Timeout => fail provider_lost("$failed The operation was aborted due to timeout"),
+            _ => fail provider_lost("$failed fetch failed"),
+        }
+    }
+    let req = http.ClientRequest.get(address)
+    for (name, value) in headers { req = req.with_header(name, value) ?? fail provider_lost("$failed Headers.append: \"$name\" is an invalid header name.") }
+    for (name, value) in [("accept-language", "*"), ("sec-fetch-mode", "cors"), ("user-agent", "node"), ("accept-encoding", "identity")] {
+        let given = false
+        for (old, _value) in headers { if old.eq_ignore_ascii_case(name) { given = true } }
+        if !given { req = req.with_header(name, value) ?? fail provider_lost("$failed fetch failed") }
+    }
+    let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        http.Client.execute(req.with_max_response_bytes(5242880).with_timeout(http.ClientTimeout { total_ms: 8000, connect_ms: 8000, headers_ms: 8000, idle_ms: 8000 })) catch {
+            http.ClientError.Request { kind, .. } => fail provider_lost("$failed ${discover_reason(kind, url)}"),
+            http.ClientError.Response { kind, .. } => {
+                if kind is .BodyTooLarge { .. } { fail provider_lost("Provider model response is too large", "response_too_large") }
+                fail provider_lost("$failed other side closed")
+            },
+        }
+    }
+    (reply.status, reply.body.clone())
+}
+
+// models.dev through the same cache the model list uses. None when it cannot be read.
+priv fn discover_catalog(config: Access, models: std.sync.Mutex<ModelsCache>, turn: std.sync.Mutex<bool>, reader: std.sync.Mutex<ocsettings.Reader>)
+    -> Option<std.json.Value> needs { FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let answer = models_metadata(config, std.sys.Clock.now(), reader, models, turn)
+    if answer.status != 200 { return .None }
+    .Some(std.json.Value.parse_bytes(answer.body.as_bytes()) ?? return .None)
+}
+
+priv fn discover_models(config: Access, body: std.json.Value, stored: DiscoverStored, models: std.sync.Mutex<ModelsCache>, turn: std.sync.Mutex<bool>,
+    reader: std.sync.Mutex<ocsettings.Reader>, order: (str, str) -> Ordering) -> std.json.Value
+    needs { FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.sys.Fs, std.os.Libc } fails { DiscoverFail } {
+    if !body.is_object() { fail DiscoverFail { why: "Request body is required" } }
+    let (url, address) = discover_address(body)?
+    let key = occonfig.js_trim(occonfig.text(body, "apiKey"))
+    if !key.is_empty() { key = discover_variable(key, stored.env)? }
+    else if discover_endpoint(stored.address) is .Some(known) && discover_endpoint(occonfig.stringify(occonfig.field(body, "baseURL"))) == Option.Some(known.clone()) {
+        key = occonfig.js_trim(stored.key)
+        if !stored.literal && !key.is_empty() { key = discover_variable(key, stored.env)? }
+    }
+    let certificate: Option<DiscoverCertificate> = if url.scheme == "https" { discover_tls(occonfig.field(body, "tls"), stored.env, config.options.home)? } else { .None }
+    let headers = discover_headers(body, key, stored.env)?
+    let (status, raw) = discover_fetch(config, url, address, headers, certificate)?
+    if status >= 300 && status < 400 { fail provider_lost("Provider model endpoint redirected", "provider_redirect") }
+    if status == 401 || status == 403 { fail DiscoverFail { status: 401, why: "Provider rejected the credentials", code: "provider_auth" } }
+    if status < 200 || status > 299 { fail provider_lost("Provider model endpoint responded with $status") }
+    if status == 204 { fail provider_lost("Provider returned an empty response", "invalid_provider_response") }
+    let text = std.text.from_utf8_lossy(raw)
+    if text.starts_with("\u{feff}") { text = text[3..text.len()].clone() }
+    let payload = std.json.Value.parse(text) ?? fail provider_lost("Provider returned invalid JSON", "invalid_provider_response")
+    let .Some(rows) = ocproviderconfig.found_models(payload, order) else {
+        fail provider_lost("Provider response must contain a data array", "invalid_provider_response")
+    }
+    let wanted = occonfig.field(body, "enrich") != .Bool(false) && !rows.is_empty()
+    let catalog: Option<std.json.Value> = if wanted { discover_catalog(config, models, turn, reader) } else { .None }
+    ocproviderconfig.discovery_reply(rows, wanted, catalog, false, occonfig.js_trim(occonfig.text(body, "metadataProviderID")))
+}
+
+priv fn provider_discover(req: http.Request, call: ProviderCall, body: std.json.Value, models: std.sync.Mutex<ModelsCache>, turn: std.sync.Mutex<bool>,
+    reader: std.sync.Mutex<ocsettings.Reader>, order: (str, str) -> Ordering) -> http.Response
+    needs { FetchNative, http.Client, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.sys.Fs, std.os.Libc } {
+    let id = occonfig.js_trim(occonfig.text(body, "providerID"))
+    let stored = DiscoverStored { env: call.config.shell_env.clone() }
+    if !id.is_empty() {
+        let named = query_values(req, "directory")
+        if !call.named && !named.is_empty() && !named[0].is_empty() { return problem(404, "The selected checkout is unavailable.") }
+        let found: Result<(Option<std.json.Value>, ocproviderconfig.Owner), ()> = provider_owner(call, id)
+        if found is .Ok((account, owner)) && owner.authorized {
+            stored.address = owner.url.clone()
+            stored.literal = owner.inline_key.is_empty()
+            stored.key = owner.key(call.config.shell_env)
+            if account is .Some(value) && field_text(value, "type") == "key" {
+                stored.key = field_text(value, "key")
+                stored.literal = true
+            }
+        }
+    }
+    let reply = discover_models(call.config, body, stored, models, turn, reader, order) catch {
+        DiscoverFail { status, why, code } => {
+            let out = std.json.object()
+            out.push("error", .Str(why))
+            out.push("code", .Str(code))
+            return json(status, out.finish().encode())
+        },
+    }
+    json(200, reply.encode())
+}
+
+priv fn provider_owner(call: ProviderCall, id: str) -> Result<(Option<std.json.Value>, ocproviderconfig.Owner), ()> needs { http.Client, std.sys.Fs } {
+    let account = provider_account(call.config, id) ?? return .Err(())
+    let owner = ocproviderconfig.owner(config_paths(call.config, false), call.paths, id) ?? return .Err(())
+    .Ok((account, owner))
+}
+
+priv fn ocproviderconfig.Owner.key(owner: ocproviderconfig.Owner, env: Vec<occapabilities.Variable>) -> str {
+    if !owner.inline_key.is_empty() { return owner.inline_key.clone() }
+    for name in owner.env { if occapabilities.found(env, name) is .Some(value) && !value.is_empty() { return value.clone() } }
+    ""
+}
+
+// A paired editor asks for a project's own provider. Its key goes out only to
+// an address this key was confirmed for.
+priv struct ProjectEndpoint { key: str, file: str, mark: str }
+
+priv fn provider_pair(a: str, b: str) -> str {
+    std.enc.hex_32(std.crypto.sha256("[${std.json.encode(a)},${std.json.encode(b)}]"))
+}
+
+priv fn project_endpoint(call: ProviderCall, id: str, address: str) -> Option<ProjectEndpoint> needs { http.Client, std.sys.Fs } fails { FolderWrong } {
+    let active: Vec<std.json.Value> = []
+    for row in provider_credentials(call.config)? {
+        if field_text(row, "integrationID") == id && occonfig.field(row, "active") == .Bool(true) { active.push(row.clone()) }
+    }
+    if active.len() != 1 { return .None }
+    let value = occonfig.field(active[0], "value")
+    if field_text(value, "type") != "key" { return .None }
+    .Some(ProjectEndpoint {
+        key: field_text(value, "key"), mark: provider_pair(field_text(active[0], "id"), address),
+        file: "${call.config.profile.path}/project-provider-endpoints/${provider_pair(occonfig.real(call.paths.directory), id)}",
+    })
+}
+
+priv fn ProjectEndpoint.confirmed(e: ProjectEndpoint) -> bool needs { std.sys.Fs } { (occonfig.read_text(e.file) ?? "") == e.mark }
+
+priv fn provider_discover_machine(call: ProviderCall, body: std.json.Value, models: std.sync.Mutex<ModelsCache>, turn: std.sync.Mutex<bool>,
+    reader: std.sync.Mutex<ocsettings.Reader>, order: (str, str) -> Ordering) -> http.Response
+    needs { FetchNative, http.Client, occapabilities.Idna, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.sys.Fs, std.os.Libc } {
+    if !ocproviderconfig.machine_discovery(body) {
+        return problem(400, "Use an HTTP(S) provider address and literal credentials for remote discovery.")
+    }
+    let failed = problem(502, "Could not discover models on the selected machine.")
+    let id = field_text(body, "providerID")
+    let address = occonfig.js_trim(field_text(body, "baseURL"))
+    let asked = occonfig.assign(body, "baseURL", .Str(address.clone()))
+    let given = field_text(body, "apiKey")
+    let plain = occonfig.field(body, "headers").len() == 0
+    let stored = DiscoverStored { env: call.config.shell_env.clone() }
+    let confirm: Option<ProjectEndpoint> = .None
+    if !id.is_empty() {
+        let owner = ocproviderconfig.owner(config_paths(call.config, false), call.paths, id) ?? return failed
+        if owner.readable && call.named && owner.selected == address && owner.url.is_empty() && plain {
+            let found: Option<ProjectEndpoint> = match try project_endpoint(call, id, address) {
+                .Ok(value) => value.clone(),
+                .Err(_) => { if given.is_empty() { return failed }; .None },
+            }
+            if found is .Some(endpoint) {
+                if given == endpoint.key { confirm = .Some(endpoint.clone()) }
+                else if given.is_empty() && endpoint.confirmed() {
+                    stored.address = address.clone()
+                    stored.key = endpoint.key.clone()
+                }
+            }
+        } else if given.is_empty() && owner.authorized && owner.url == address && plain {
+            // The environment OpenCode was started with.
+            let env: Vec<occapabilities.Variable> = if call.config.managed { call.config.shell_env.clone() } else { [] }
+            let key = owner.key(env)
+            let account: Option<std.json.Value> = match try provider_account(call.config, id) {
+                .Ok(value) => value.clone(),
+                .Err(_) => { if key.is_empty() { return failed }; .None },
+            }
+            stored = DiscoverStored { address: owner.url.clone(), key, literal: owner.inline_key.is_empty(), env }
+            if account is .Some(value) && field_text(value, "type") == "key" {
+                stored.key = field_text(value, "key")
+                stored.literal = true
+            }
+        }
+    }
+    let reply = discover_models(call.config, asked, stored, models, turn, reader, order) catch {
+        DiscoverFail { status, .. } => {
+            if status == 401 { return problem(422, "The provider rejected the credentials. Enter its API key and try again.") }
+            return problem(status, "Could not discover models on the selected machine.")
+        },
+    }
+    if confirm is .Some(endpoint) {
+        private_folder("${call.config.profile.path}/project-provider-endpoints") ?? return failed
+        if !occonfig.write_atomic(endpoint.file, endpoint.mark, true) { return failed }
+    }
+    json(200, reply.encode())
+}
+
+// What `claude auth status` printed, or "" when it did not run to its end.
+priv fn claude_output(program: str, args: Vec<str>, env: Vec<str>, wait_ms: u64 = 6000) -> str needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.env = .Some(env.clone())
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stderr = .Null
+    let until = std.sys.Clock.now() + wait_ms * 1000000
+    let child = std.sys.spawn_io(cmd, options) ?? return ""
+    defer std.sys.IoChild.abort(move child)
+    let data = std.bytes.Bytes.new()
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until || data.len() > 1048576 { break }
+        if (child.read_stdout_within(mut data, until - now) ?? break) == 0 { break }
+    }
+    occonfig.js_trim(std.text.from_utf8_lossy(data.view_of()))
+}
+
+// Whether the Claude CLI of this machine is signed in. It may be on the PATH of a login shell only.
+priv fn claude_cli_signed_in(config: Access) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    let env: Vec<str> = []
+    let path = ""
+    let shell = "/bin/zsh"
+    for item in config.shell_env {
+        if item.name == "PATH" { path = item.value.clone() }
+        if item.name == "SHELL" && !item.value.is_empty() { shell = item.value.clone() }
+        if item.name == "ANTHROPIC_API_KEY" || item.name == "ANTHROPIC_AUTH_TOKEN" || item.name == "CLAUDE_CODE_OAUTH_TOKEN" { continue }
+        env.push("${item.name}=${item.value}")
+    }
+    let program = ""
+    for folder in path.split(":") {
+        if !folder.is_empty() && occonfig.is_file("$folder/claude") { program = "$folder/claude"; break }
+    }
+    let status: Vec<str> = ["auth", "status", "--json"]
+    let text = if program.is_empty() { "" } else { claude_output(program, status, env) }
+    if text.is_empty() {
+        let words = claude_output(shell, ["-lic", "command -v claude"], env).replace("\n", " ").split(" ")
+        let found = words[words.len() - 1]
+        if found.is_empty() { return false }
+        text = claude_output(found, status, env)
+    }
+    let doc = std.json.Value.parse(text) ?? return false
+    occonfig.field(doc, "loggedIn") == .Bool(true)
+}

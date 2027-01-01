@@ -1,0 +1,130 @@
+namespace server
+
+// Agents, commands, snippets and MCP servers in the configuration files of
+// OpenCode. occonfig does the work, this is what the web server did around it.
+priv fn entity_route(id: u32) -> bool { id == 153 || (id >= 230 && id <= 234) || mcp_route(id) || (composer_route(id) && id != 150 && id != 151) }
+
+// Routes with a name. It reaches the handler as it was sent, and the handler
+// refuses one that leaves its folder before it is part of a path.
+priv const ENTITY_NAMED: [u32; 30] = [1632, 1634, 1635, 1636, 1637, 1639, 1640, 1641, 1643, 1644, 153, 155, 156, 157, 158, 160, 162, 163, 164, 185, 187, 188, 189, 190, 230, 231, 232, 233, 234, 1730]
+
+priv fn mcp_route(id: u32) -> bool { id >= 184 && id <= 190 }
+
+priv fn config_paths(config: Access, project: bool) -> occonfig.Paths {
+    occonfig.Paths { config: entity_config_dir(config), custom: config.options.config_path.clone(), directory: if project { config.root.clone() } else { "" } }
+}
+
+// trust_options has already checked the target CLI's CONFIG_DIR override.
+priv fn entity_config_dir(config: Access) -> str {
+    let dirs = config.options.global_dirs
+    if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() }
+}
+
+// What a failed read answers. Its cause stays in the log of the web server.
+priv fn entity_failure(route: u32) -> str {
+    match route {
+        230 => "Failed to get agent configuration metadata",
+        231 => "Failed to get agent configuration",
+        232 => "Failed to get agent permissions",
+        152 => "Failed to list disabled agents",
+        1730 => "Failed to get command configuration metadata",
+        155 => "Failed to get command configuration",
+        _ => "",
+    }
+}
+
+priv fn snippet_status(message: str) -> u16 {
+    if message.contains("Snippet name") || message.contains("Project directory") { 400 }
+    else if message.contains("already exists") { 409 }
+    else if message.contains("not found") { 404 } else { 500 }
+}
+
+priv fn entity_missing(route: u32) -> str {
+    match route {
+        233 => "Select a checkout to create a project agent.",
+        234 => "Select a checkout to delete a project agent.",
+        156 => "Select a checkout to create a project command.",
+        158 => "Select a checkout to delete a project command.",
+        188 => "Select a checkout to create a project MCP server.",
+        _ => "",
+    }
+}
+
+priv fn entity_apply(req: http.Request, config: Access, paths: occonfig.Paths, name: str, body: std.json.Value, order: (str, str) -> Ordering) -> occonfig.Reply
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { occonfig.Failure } {
+    let route = req.route_id
+    let project = occonfig.text(body, "scope") == "project"
+    let machine = mcp_route(route) && call_access(req, config).authority is .Hub(_)
+    match route {
+        230 => occonfig.agent_sources(paths, name)?,
+        231 => occonfig.agent_config_reply(paths, name)?,
+        232 => occonfig.agent_permissions(paths, name)?,
+        233 => occonfig.create_agent(paths, name, body, project)?,
+        153 => occonfig.update_agent(paths, name, body)?,
+        234 => occonfig.delete_agent(paths, name, if project { "project" } else if occonfig.text(body, "scope") == "user" { "user" } else { "" })?,
+        152 => occonfig.disabled_agents(paths, order)?,
+        154 => {
+            let wanted: Vec<str> = []
+            for value in query_values(req, "name") { if !value.is_empty() { wanted.push(value.clone()) } }
+            occonfig.command_configs(paths, wanted)
+        },
+        155 => occonfig.command_reply(paths, name)?,
+        1730 => occonfig.command_sources(paths, name)?,
+        156 => occonfig.create_command(paths, name, body, project)?,
+        157 => occonfig.update_command(paths, name, body)?,
+        158 => occonfig.delete_command(paths, name)?,
+        159 => occonfig.snippet_list(paths, order),
+        160 => occonfig.read_snippet(paths, name)?,
+        161 => occonfig.expand_snippets(paths, body)?,
+        162 => occonfig.create_snippet(paths, name, body)?,
+        163 => occonfig.update_snippet(paths, name, body)?,
+        164 => occonfig.delete_snippet(paths, name)?,
+        184 | 186 => {
+            let rows: Vec<str> = []
+            for source in occonfig.mcp_sources(paths)? { rows.push(occonfig.mcp_row(source, machine || route == 186).encode()) }
+            occonfig.Reply { json: "[${std.text.join(rows, ",")}]" }
+        },
+        185 | 187 => {
+            let .Some(source) = occonfig.mcp_source(paths, name)? else { return occonfig.said(404, "MCP server \"$name\" not found") }
+            occonfig.Reply { json: occonfig.mcp_row(source, machine || route == 187).encode() }
+        },
+        188 => occonfig.create_mcp(paths, name, body, project)?,
+        189 => occonfig.update_mcp(paths, name, body, machine)?,
+        _ => occonfig.delete_mcp(paths, name)?,
+    }
+}
+
+priv fn entity_request(req: http.Request, config: Access, order: (str, str) -> Ordering) -> http.Response
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    let route = req.route_id
+    let name = ""
+    std.enc.push_percent_decode(mut name, req.param(0) ?? "") ?? return web_broken(400)
+    let nested = !mcp_route(route) && !(route >= 159 && route <= 164) && route != 152 && route != 154
+    if nested && !occonfig.safe_name(name) { return problem(400, "Invalid name") }
+    let body = if req.body_bytes().is_empty() { std.json.Value.Null } else { request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null) }
+    if (route == 233 || route == 156) && body.is_null() {
+        return problem(500, "Cannot destructure property 'scope' of 'req.body' as it is undefined.")
+    }
+    let found = settings_folder(req, config) catch { FolderWrong { why } => return problem(400, why) }
+    let missing = entity_missing(route)
+    if !missing.is_empty() && !found.named && occonfig.text(body, "scope") == "project" { return problem(400, missing) }
+    let paths = config_paths(found.config, found.named)
+    let covered = false
+    if (route == 188 || route == 189) && found.named {
+        if route == 189 && occonfig.mcp_switches_on(paths, name, body) && trust_disabled(found.config, name) {
+            if folder_trust(found.config, found.config.root, true, name) is .Some(answer) { return answer }
+        }
+        covered = folder_trust(found.config, found.config.root, true, name).is_none()
+    }
+    let write: Option<TrustWrite> = if covered { trust_write(found.config, paths, name, body) } else { .None }
+    let reply = entity_apply(req, config, paths, name, body, order) catch {
+        occonfig.Failure { message, .. } => {
+            let fixed = entity_failure(route)
+            let status: u16 = if route >= 160 && route <= 164 && route != 161 { snippet_status(message) } else { 500 }
+            return problem(status, if fixed.is_empty() { message } else { fixed })
+        },
+    }
+    if write is .Some(saved) && reply.status == 200 { trust_follow(found.config, saved) }
+    json(reply.status, move reply.json)
+}

@@ -13,7 +13,7 @@ test "references keep their kind and policy name" {
 test "a write moves the legacy list and keeps unrelated settings" {
     let doc = std.json.Value.parse(r#"{"plugin":[["a",{"n":1}]],"theme":"x","plugins":["b"]}"#)?
     let layer = Layer { path: "/c/opencode.json", exists: true, doc }
-    let edit = remove([layer], encode_id("config", "user:b"), false)?
+    let edit = remove([layer], encode_id("config", "user:b"))?
     assert edit.doc.encode() == r#"{"theme":"x","plugins":[{"package":"a","options":{"n":1}}]}"#
 }
 

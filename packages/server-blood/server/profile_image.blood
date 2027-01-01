@@ -11,12 +11,9 @@ priv fn checked_settings(req: http.Request, meta: http.RequestMeta, config: Acce
     owned: bool, choice: Selection, tool_owner:bool, project_live: () -> bool) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
     if !valid_profile(config) { return problem(503, "Temporary profile unavailable") }
-    let .Some(pairs) = parameters(req) else { return problem(400, "Invalid query") }
-    let surface = ""
-    for (name, value) in pairs {
-        if name == "surface" { surface = value.clone() }
-        else if name != "client" { return problem(400, "Invalid query") }
-    }
+    let asked = query_values(req, "surface")
+    let surface = if asked.len() == 1 { asked[0].trim().clone() } else { "" }
+    if surface.is_empty() { surface = (req.header("x-openchamber-surface") ?? "").trim().clone() }
     let home = if config.options.home.is_empty() { config.profile.path.clone() } else { config.options.home.clone() }
     let options = ocsettings.Options { surface, overview: config.overview,
         outbound_proxy: req.method() == http.Method.Get,

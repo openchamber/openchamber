@@ -259,13 +259,13 @@ priv fn normalize_related(data: Map<str, std.json.Value>, mut out: Map<str, std.
     }
 }
 
+priv const NOTIFY_DEFAULTS: [(str, bool); 8] = [("notifyOnSubtasks", true), ("notifyOnCompletion", true), ("notifyOnPullRequests", true),
+    ("notifyOnError", true), ("notifyOnQuestion", true), ("notifyOnSubagentErrors", false), ("notifyOnWorkDone", false), ("notifyOnWaitingOnYou", false)]
+
 priv fn response(data: Map<str, std.json.Value>, options: Options, migrated: bool) -> std.json.Value {
     let out = Map.new<str, std.json.Value>()
     if migrated {
-        for k in ["notifyOnSubtasks", "notifyOnCompletion", "notifyOnPullRequests", "notifyOnError", "notifyOnQuestion"] {
-            out.insert(k.clone(), .Bool(true))
-        }
-        for k in ["notifyOnSubagentErrors", "notifyOnWorkDone", "notifyOnWaitingOnYou"] { out.insert(k.clone(), .Bool(false)) }
+        for (key, on) in NOTIFY_DEFAULTS { out.insert(key.clone(), .Bool(on)) }
     }
     for k in ["agentMemoryFeatureAvailable", "agentWorkflowFeatureAvailable", "routingFeatureAvailable",
         "messageSearchEnabled", "sessionDoneHintEnabled", "collapsibleThinkingBlocks"] { out.insert(k.clone(), .Bool(true)) }

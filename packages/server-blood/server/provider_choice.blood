@@ -10,6 +10,8 @@ priv fn provider_choice_routes(mut b: http.RouterBuilder) fails { http.RouteConf
     for id in [1772u32, 1773, 1774, 1775] { b.take_any_tail(id) }
 }
 
+priv fn provider_choice_route(id: u32) -> bool { id >= 1772 && id <= 1775 }
+
 priv fn provider_icon(name: str) -> bool {
     match name {
         "server" | "cloud" | "database" | "terminal" | "code" | "ai" => true,

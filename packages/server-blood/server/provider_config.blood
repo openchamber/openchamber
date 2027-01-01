@@ -1,188 +1,234 @@
 namespace server
 
+// Providers in the configuration files of OpenCode: where one is defined, its
+// entry, its labels. ocproviderconfig does the work, this is what the web
+// server did around it. Creating a provider on this machine, giving it another
+// address and removing it with its accounts is provider_machine.blood.
+priv const PROVIDER_LOCKED: str = r#"{"error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode.","code":"enterprise_mode"}"#
+
 priv fn provider_config_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
-    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(52428800) }
     b.add_with_plan(http.Method.Put, "/api/provider", 1660, write)?
     // A remote list needs a worker to request the peer's catalog projection.
     b.add_with_plan(http.Method.Get, "/api/provider", 1665, forward_copy_plan())?
     b.add_with_plan(http.Method.Get, "/api/websearch/provider", 2214, forward_copy_plan())?
-    b.add_with_plan(http.Method.Put, "/api/provider/{provider}/disabled", 1661, .Worker { max_bytes: .Some(16384) })?
-    b.add_with_plan(http.Method.Get, "/api/provider/{provider}/source", 1662, read)?
-    b.add_with_plan(http.Method.Get, "/api/provider/{provider}/removal-check", 1663, read)?
-    b.add_with_plan(http.Method.Delete, "/api/provider/{provider}/auth", 1664, read)?
+    b.add(http.Method.Put, "/api/provider/{provider}/disabled", 1661, http.RoutePolicy { max_body: .Some(52428800), encoding: .Encoded, body_plan: write })?
+    b.add(http.Method.Get, "/api/provider/{provider}/source", 1662, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+    b.add(http.Method.Get, "/api/provider/{provider}/removal-check", 1663, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+    b.add(http.Method.Delete, "/api/provider/{provider}/auth", 1664, http.RoutePolicy { max_body: .Some(52428800), encoding: .Encoded, body_plan: write })?
+    b.add(http.Method.Get, "/api/provider/{provider}/labels/machine", 1770, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+    b.add(http.Method.Get, "/api/provider/{provider}/source/machine", 1771, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+    b.add_with_plan(http.Method.Post, "/api/provider/edit/machine", 1776, write)?
+    b.add_with_plan(http.Method.Post, "/api/provider/edit-connection/machine", 1777, write)?
+    b.add_with_plan(http.Method.Post, "/api/provider/create/machine", 1778, write)?
+    b.add_with_plan(http.Method.Post, "/api/provider/discover-models", 1779, write)?
+    b.add_with_plan(http.Method.Post, "/api/provider/discover-models/machine", 1769, write)?
+    for id in [1661u32, 1662, 1663, 1664, 1770, 1771] { b.take_any_tail(id) }
+    provider_choice_routes(mut b)?
 }
 
-priv fn provider_config_route(id: u32) -> bool { id >= 1660 && id <= 1664 }
-
-priv struct ProviderFiles {
-    snap: ocproviderconfig.Snapshot
-    files: Vec<AgentFile> = []
+priv fn provider_config_route(id: u32) -> bool {
+    (id >= 1660 && id <= 1664) || id == 1769 || id == 1770 || id == 1771 || (id >= 1776 && id <= 1779)
 }
 
-priv fn provider_layer(file: AgentFile) -> ocproviderconfig.Layer {
-    let layer = ocproviderconfig.Layer { path: file.path.clone(), doc: std.json.object().finish() }
-    let .Some(raw) = file.raw else { return layer }
-    layer.read_only = (file.mode & 0o200) == 0
-    if raw.trim().is_empty() { return layer }
-    if occomposer.parse_config(raw) is .Some(doc) && doc.is_object() { layer.doc = doc.clone() } else { layer.invalid = true }
-    layer
+// These read their body the way express.json gave it.
+priv fn provider_body_route(id: u32) -> bool { provider_config_route(id) || id == 1872 }
+
+// One request for provider settings and the folder it works in.
+priv struct ProviderCall {
+    config: Access
+    // Without a folder only the files of the user count, and OpenCode is asked for its own folder.
+    named: bool
+    paths: occonfig.Paths
+    machine: bool
+    // Why the folder cannot be used.
+    why: str = ""
 }
 
-priv fn provider_file(mut src: ProviderFiles, path: str) -> Option<AgentFile> needs { std.os.Libc, std.sys.Fs } {
-    for item in src.files { if item.path == path { return .Some(item.clone()) } }
-    let .Some(file) = agent_file(path) else { return .None }
-    src.files.push(file.clone())
-    .Some(file)
-}
-
-// OpenCode also merges files above the checkout. The server has no authority
-// to read those, so any that exists, or cannot be ruled out, blocks removal.
-priv fn provider_outside(root: str, user: str) -> bool needs { std.os.Libc } {
-    let dir = std.path.parent(root) ?? return false
-    loop {
-        // std gives "C:" for the folder above C:/dir.
-        let top = dir == "/" || ((std.os.target() is .Windows) && dir.len() <= 3)
-        let prefix = if dir == "/" { "" } else { dir.clone() }
-        for name in ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"] {
-            let path = "$prefix/$name"
-            if path == "$user/opencode.json" || path == "$user/opencode.jsonc" { continue }
-            match (try std.os.lstat(path)) {
-                .Ok(_) => return true,
-                .Err(reason) => { if reason.code != std.os.ENOENT && reason.code != std.os.ENOTDIR { return true } },
-            }
-        }
-        if top { return false }
-        dir = std.path.parent(dir) ?? return false
-    }
-}
-
-priv fn provider_files(config: Access, id: str, checkout: bool) -> Option<ProviderFiles> needs { std.os.Libc, std.sys.Fs } {
-    let user = config.options.global_dirs[0]
-    let src = ProviderFiles { snap: ocproviderconfig.Snapshot { id: id.clone(), user: ocproviderconfig.Layer {} } }
-    let .Some(base) = provider_file(mut src, "$user/opencode.json") else { return .None }
-    let .Some(extra) = provider_file(mut src, "$user/opencode.jsonc") else { return .None }
-    src.snap.user = provider_layer(if base.raw.is_none() && extra.raw.is_some() { extra } else { base })
-    if base.raw.is_some() && extra.raw.is_some() { src.snap.overlay = provider_layer(extra) }
-    let custom = config.options.config_path
-    if !custom.is_empty() {
-        let .Some(file) = provider_file(mut src, custom) else { return .None }
-        src.snap.custom = provider_layer(file)
-    }
-    if !checkout { return .Some(src) }
-    let found = false
-    let local = ocdirlock.placed(config.root, ".opencode") ?? return .None
-    for path in ["$local/opencode.json", "$local/opencode.jsonc", "${config.root}/opencode.json", "${config.root}/opencode.jsonc"] {
-        let .Some(file) = provider_file(mut src, path) else { return .None }
-        if file.raw.is_none() && !src.snap.project.path.is_empty() { continue }
-        if found {
-            if file.path != custom { src.snap.extra.push(provider_layer(file)) }
-            continue
-        }
-        src.snap.project = provider_layer(file)
-        found = file.raw.is_some()
-    }
-    src.snap.blocked = provider_outside(config.root, user)
-    .Some(src)
-}
-
-priv fn provider_edits(src: ProviderFiles, changes: Vec<ocproviderconfig.Change>) -> Option<Vec<AgentEdit>> {
-    let edits: Vec<AgentEdit> = []
-    for change in changes {
-        let found = false
-        for file in src.files {
-            if file.path != change.path { continue }
-            found = true
-            let before = file.raw ?? ""
-            let .Some(next) = occomposer.edit_config(before, change.doc) else { return .None }
-            if next != before { edits.push(AgentEdit { before: file.clone(), after: .Some(next) }) }
-            break
-        }
-        if !found { return .None }
-    }
-    .Some(edits)
-}
-
-// agent_publish rolls back a pair together. Removal can touch more files, so
-// the caller has to be told when an earlier pair is already on disk.
-priv fn provider_publish(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
-    edits: Vec<AgentEdit>) -> u64 needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let done: u64 = 0
-    while done < edits.len() {
-        let pair: Option<AgentEdit> = if done + 1 < edits.len() { .Some(edits[done + 1].clone()) } else { .None }
-        let size: u64 = if pair.is_some() { 2 } else { 1 }
-        if !agent_publish(config, meta, pages, edits[done], pair) { return done }
-        done += size
-    }
-    done
-}
-
-priv fn provider_config_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let route = req.route_id
-    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    // Settings can list providers without a checkout. Otherwise this server's
-    // only project is the active one.
-    let checkout = route != 1661 && req.header("x-openchamber-settings-global").is_none()
-    let scope = "auth"
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in params {
-        if (key == "directory" || key == "location[directory]") && value != config.root {
-            return problem(403, "Directory not authorized")
-        }
-        if key == "machineOnly" && value == "1" { checkout = false }
-        if key == "scope" { scope = value.clone() }
-    }
-    // A paired computer never reaches this handler, so its owner may still turn
-    // a provider off in enterprise mode, as on the web server.
-    if route != 1661 && route != 1662 {
-        let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
-        if env.policy().enterpriseMode {
-            return json(403, r#"{"error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode.","code":"enterprise_mode"}"#)
-        }
-    }
-    let body: std.json.Value = .Null
-    if route == 1660 || route == 1661 {
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415, "Expected application/json")
-        }
-        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
-    }
-    let id = ""
-    if route == 1660 {
-        id = (if (body.get("providerID") ?? .Null).is_str() { field_text(body, "providerID") } else { field_text(body, "providerId") }).trim()
-    } else {
-        std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid provider ID")
-        if id.is_empty() { return problem(400, "Provider ID is required") }
-    }
-    if id.len() > 256 || id.contains("\0") { return problem(400, "Invalid provider ID") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
-    if !call_live(pages, meta) { return problem(401, "Authentication required") }
-    let .Some(src) = provider_files(config, id, checkout) else {
-        return if route == 1663 { problem(409, "The provider configuration could not be read or is read-only.") }
-            else { problem(500, "Failed to read OpenCode configuration") }
-    }
-    let plan = match route {
-        1660 => {
-            let target = body.get("scope") ?? .Null
-            let place = target.as_str() ?? "user"
-            let credential = (body.get("hasCredential") ?? .Null).as_bool() == .Some(true)
-            ocproviderconfig.save(src.snap, body.get("config") ?? .Null, place, credential)
+priv fn provider_call(req: http.Request, config: Access) -> ProviderCall needs { std.sys.Fs, std.os.Libc } {
+    match try settings_checkout(req, config) {
+        .Ok(found) => ProviderCall { config: found.config.clone(), named: true, paths: config_paths(found.config, true), machine: machine_only(req) },
+        .Err(FolderWrong { why }) => {
+            ProviderCall { config: config.clone(), named: false, paths: config_paths(config, false), machine: machine_only(req), why: why.clone() }
         },
-        1661 => ocproviderconfig.toggle(src.snap, body.get("disabled") ?? .Null),
-        1662 => ocproviderconfig.source(src.snap),
-        1663 => ocproviderconfig.removal_check(src.snap),
-        _ => ocproviderconfig.remove(src.snap, scope, checkout),
     }
-    if plan.status != 200 || plan.changes.is_empty() { return json(plan.status, plan.body.clone()) }
-    let failed = problem(500, "Failed to write OpenCode configuration")
-    let .Some(edits) = provider_edits(src, plan.changes) else { return failed }
-    if edits.is_empty() { return json(200, plan.body.clone()) }
-    if !agent_live(config, meta, pages) { return problem(403, "Provider access revoked") }
-    let .Some(latest) = provider_files(config, id, checkout) else { return failed }
-    if latest.files != src.files { return problem(409, "The provider configuration changed on disk") }
-    let done = provider_publish(config, meta, pages, edits)
-    if done == edits.len() { return json(200, plan.body.clone()) }
-    if done == 0 { return failed }
-    problem(500, "Only part of the provider configuration was removed. Reload it before retrying.")
+}
+
+priv fn provider_locked(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs } { if config.policy is .Some(env) { env.policy().enterpriseMode } else { false } }
+
+// The accounts OpenCode has, or what the old client said about its answer.
+priv fn provider_credentials(config: Access) -> Vec<std.json.Value> needs { http.Client } fails { FolderWrong } {
+    let ask = signed_request(config, "/api/credential", .None) ?? fail FolderWrong { why: "Transport" }
+    let reply = opencode_execute(ask.with_max_response_bytes(16777216)) ?? fail FolderWrong { why: "Transport: fetch failed" }
+    let parsed = try std.json.Value.parse_bytes(reply.body)
+    let body: std.json.Value = if parsed is .Ok(value) { value.clone() } else { .Null }
+    if reply.status == 400 || reply.status == 401 { fail FolderWrong { why: field_text(body, "message") } }
+    if reply.status != 200 { fail FolderWrong { why: "UnexpectedStatus: ${reply.status}" } }
+    if parsed.is_err() { fail FolderWrong { why: "MalformedResponse" } }
+    let rows = occonfig.field(body, "data")
+    let result: Vec<std.json.Value> = []
+    for i in 0..rows.len() { result.push(rows.at(i) ?? .Null) }
+    result
+}
+
+// The value of the account OpenCode uses for a provider. The last active one counts.
+priv fn provider_account(config: Access, id: str) -> Option<std.json.Value> needs { http.Client } fails { FolderWrong } {
+    let found: Option<std.json.Value> = .None
+    for row in provider_credentials(config)? {
+        if occonfig.field(row, "active") == .Bool(true) && field_text(row, "integrationID") == id { found = .Some(occonfig.field(row, "value")) }
+    }
+    found
+}
+
+// Keyed, so the revision cannot confirm a guessed key or header value.
+priv fn provider_seal(key: Vec<u8>, data: str) -> str {
+    let mac = std.bytes.Bytes.zeroed(32)
+    std.crypto.hmac_sha256_into(std.enc.hex_str(key), std.bytes.of_str(data), mut mac.slice_mut(0, 32))
+    std.enc.hex_str(mac.view_of())
+}
+
+// Lives as long as the server, like the web server's revision key.
+priv fn provider_label_key(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec<u8> needs { std.sys.Random } {
+    pages.with_mutex { mut p =>
+        if p.label_key.is_empty() { p.label_key = std.sys.Random.bytes(32) ?? [] }
+        p.label_key.clone()
+    }
+}
+
+priv fn provider_sources(call: ProviderCall, id: str, paired: bool, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let fallback = "Failed to get provider sources"
+    let found = ocproviderconfig.source(call.paths, id) catch { occonfig.Failure { message, .. } => return problem(500, message) }
+    let signed = if id == "claude-code" { claude_cli_signed_in(call.config) } else {
+        (provider_account(call.config, id) catch { FolderWrong { why } => return problem(500, if why.is_empty() { fallback } else { why }) }).is_some()
+    }
+    let places = occonfig.assign(found.places, "auth", occonfig.assign(.Null, "exists", .Bool(signed)))
+    if paired {
+        let key = provider_label_key(pages)
+        let rows = ocproviderconfig.labels(call.paths, id, { data => provider_seal(key, data) }) catch { occonfig.Failure { message, .. } => return problem(500, message) }
+        places = occonfig.assign(places, "editableLabels", .Bool(rows.is_some()))
+    }
+    let out = std.json.object()
+    out.push("providerId", .Str(id.clone()))
+    out.push("sources", places)
+    out.push("config", if paired { .Null } else { found.config })
+    out.push("inheritedCanonical", found.inherited)
+    json(200, out.finish().encode())
+}
+
+priv fn provider_applied(message: str, head: std.json.Value) -> str {
+    let out = std.json.object()
+    out.push("success", .Bool(true))
+    out.push("message", .Str(message.clone()))
+    occonfig.spread(head, out.finish()).encode()
+}
+
+priv fn provider_save(call: ProviderCall, asked: bool, body: std.json.Value, writes: std.sync.Mutex<u64>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let id = occonfig.js_trim(if occonfig.field(body, "providerID").is_str() { occonfig.text(body, "providerID") } else { occonfig.text(body, "providerId") })
+    let config = occonfig.field(body, "config")
+    let scope = occonfig.field(body, "scope").as_str() ?? "user"
+    if id.is_empty() { return problem(400, "Provider ID is required") }
+    if !config.is_object() { return problem(400, "Provider config is required") }
+    if scope != "user" && scope != "project" && scope != "custom" { return problem(400, "Invalid scope") }
+    if !call.named && (scope == "project" || asked) { return problem(400, call.why) }
+    let stored = occonfig.field(body, "hasCredential") == .Bool(true)
+    if !stored {
+        stored = (provider_account(call.config, id) catch { FolderWrong { why } => return problem(500, if why.is_empty() { "Failed to save provider config" } else { why }) }).is_some()
+    }
+    let saved = writes.with { mut _guard => try ocproviderconfig.save(call.paths, id, config, scope, stored) { _entry => true } }
+    match saved {
+        .Err(refusal) => problem(refusal.status, refusal.message),
+        .Ok(done) => {
+            let out = std.json.object()
+            out.push("success", .Bool(true))
+            out.push("message", .Str("Provider $id saved."))
+            out.push("providerId", .Str(id.clone()))
+            out.push("path", .Str(done.path.clone()))
+            out.push("config", done.config.clone())
+            json(200, out.finish().encode())
+        },
+    }
+}
+
+priv fn provider_switch(paths: occonfig.Paths, id: str, body: std.json.Value, writes: std.sync.Mutex<u64>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc } {
+    let .Some(off) = occonfig.field(body, "disabled").as_bool() else { return problem(400, "disabled must be true or false") }
+    let done = writes.with { mut _guard => try ocproviderconfig.toggle(paths, id, off) }
+    match done {
+        .Ok(list) => json(200, provider_applied("Provider updated.", occonfig.assign(.Null, "providers", list.clone()))),
+        .Err(refusal) => if refusal.status == 400 { problem(400, refusal.message) } else { problem(500, "Failed to update disabled providers") },
+    }
+}
+
+priv fn provider_remove(req: http.Request, call: ProviderCall, id: str, writes: std.sync.Mutex<u64>) -> http.Response
+    needs { occapabilities.Idna, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let scopes = query_values(req, "scope")
+    let scope = if scopes.len() == 1 { scopes[0].clone() } else { "auth" }
+    if !call.named && (scope == "project" || folder_asked(req)) { return problem(400, call.why) }
+    if scope == "auth" {
+        return json(409, r#"{"error":"OpenCode 2 stores provider credentials itself. Disconnect the provider in Settings, which asks OpenCode to remove it.","code":"PROVIDER_CREDENTIAL_OWNED_BY_OPENCODE"}"#)
+    }
+    let removed = false
+    if scope == "machine" {
+        let failure = provider_remove_machine(call, id, writes) catch { FolderWrong { why } => return problem(500, if why.is_empty() { "Failed to disconnect provider" } else { why }) }
+        if failure is .Some(answer) { return answer }
+        removed = true
+    } else if scope == "user" || scope == "project" || scope == "custom" || scope == "all" {
+        let gone = writes.with { mut _guard => try ocproviderconfig.remove(call.paths, id, scope) }
+        match gone {
+            .Ok(done) => removed = done,
+            .Err(failure) => return problem(500, failure.message),
+        }
+    } else { return problem(400, "Invalid scope") }
+    json(200, if removed { r#"{"success":true,"removed":true,"message":"Provider disconnected successfully."}"# }
+        else { r#"{"success":true,"removed":false,"requiresReload":false,"message":"Provider was not connected"}"# })
+}
+
+priv fn provider_labels(call: ProviderCall, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let key = provider_label_key(pages)
+    let found = ocproviderconfig.labels(call.paths, id, { data => provider_seal(key, data) }) catch { occonfig.Failure { .. } => return web_send_status(409) }
+    let .Some(view) = found else { return web_send_status(404) }
+    json(200, view.json.encode())
+}
+
+priv fn provider_config_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, models: std.sync.Mutex<ModelsCache>, models_turn: std.sync.Mutex<bool>, reader: std.sync.Mutex<ocsettings.Reader>, order: (str, str) -> Ordering) -> http.Response
+    needs { FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, std.sys.Fs, std.os.Libc } {
+    let route = meta.route_id
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    // Another machine may still turn a provider off here unless the policy locks it.
+    let paired = call_access(req, config).authority is .Hub(_)
+    if provider_locked(config) && route != 1662 && route != 1771 && (route != 1661 || paired) { return json(403, PROVIDER_LOCKED.clone()) }
+    let body = if req.body_bytes().is_empty() { std.json.Value.Null } else { std.json.Value.parse_bytes(req.body_bytes()) ?? .Null }
+    let id = ""
+    if route != 1660 && route < 1772 && route != 1769 { std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return web_broken(400) }
+    if route == 1661 { return provider_switch(config_paths(config, false), id, body, writes) }
+    if route == 1778 && !ocproviderconfig.machine_create(body) {
+        return problem(400, "Use a new provider ID and enter its credentials directly.")
+    }
+    let call = provider_call(req, config)
+    let missing = !call.named && !call.machine
+    match route {
+        1660 => provider_save(call, folder_asked(req), body, writes),
+        1662 | 1771 => {
+            if !call.named && folder_asked(req) { return problem(400, call.why) }
+            provider_sources(call, id, paired || route == 1771, pages)
+        },
+        1663 => {
+            if missing { return web_send_status(404) }
+            let found = ocproviderconfig.removable(call.paths, id) catch {
+                occonfig.Failure { .. } => return problem(409, "The provider configuration could not be read or is read-only."),
+            }
+            json(200, "{\"removable\":$found}")
+        },
+        1664 => provider_remove(req, call, id, writes),
+        1770 => if missing { web_send_status(404) } else { provider_labels(call, id, pages) },
+        1776 | 1777 => if missing { web_send_status(404) } else { provider_edit(call, body, route == 1777, pages, writes) },
+        1778 => if missing { web_send_status(404) } else { provider_create_answer(call, body, pages, writes) },
+        1779 => provider_discover(req, call, body, models, models_turn, reader, order),
+        _ => if missing { web_send_status(404) } else { provider_discover_machine(call, body, models, models_turn, reader, order) },
+    }
 }

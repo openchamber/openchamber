@@ -97,7 +97,7 @@ priv fn folder_away(path: str) -> bool {
 // folder may run through OpenCode is asked separately, see folder_trust.
 priv fn folder_open(config: Access, folder: str) -> bool needs { std.sys.Fs } {
     if folder_fixed(config) { return !folder.is_empty() && folder == config.root }
-    !folder_away(folder) && !directory(folder).is_empty()
+    !folder_away(folder) && (folder == "/" || !directory(folder).is_empty())
 }
 
 // The folder a caller wrote, under its real path. Empty when it is no folder of this computer.
@@ -520,6 +520,7 @@ priv fn project_scoped(config: Access, folder: str) -> Access {
     scope
 }
 
+// A forwarded request reaches OpenCode with the folder it names, which OpenCode judges itself.
 // A request that works in a folder never falls back to the launch folder when the named one cannot be used.
 // A request about a chat goes where the chat is.
 priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
@@ -527,7 +528,7 @@ priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Opt
     if (req.route_id == 148 && req.method() == .Get) || req.route_id == 100 { return .None }
     if git_group_route(req.route_id) || knowledge_group(req.route_id) { return .None }
     let named = request_folder(req)
-    if named.is_empty() || !project_route(req.route_id) || !request_chat(req).is_empty() || named == scope.root ||
+    if named.is_empty() || settings_folder_route(req.route_id) || (req.route_id >= 33 && req.route_id <= 35) || forward_proxy(req.route_id) || !project_route(req.route_id) || !request_chat(req).is_empty() || named == scope.root ||
         folder_real(config, named) == scope.root || named == config.root { return .None }
     .Some(problem(400, folder_error(named)))
 }
@@ -536,6 +537,7 @@ priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Opt
 priv fn project_dispatch(req: http.Request, config: Access) -> ChatScope needs { std.sys.Fs, std.os.Libc } {
     // These name a project by its ID and never the folder of a request.
     if knowledge_group(req.route_id) { return ChatScope { config: config.clone(), refused: .None } }
+    if settings_folder_route(req.route_id) && !folder_away(request_folder(req)) { return ChatScope { config: config.clone() } }
     if git_group_route(req.route_id) {
         return ChatScope { config: project_request_scope(req, config, git_group_folder(req)), refused: .None }
     }

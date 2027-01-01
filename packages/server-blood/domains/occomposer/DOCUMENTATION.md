@@ -22,7 +22,7 @@ checkout and worktree boundaries. Keep those directories stable while the
 lock is held. An explicit global file takes precedence, followed by user
 `opencode.json`, then user `opencode.jsonc`. A new file uses `opencode.json`.
 A project override or user overlay can still hide a successful global change.
-For the pricing check, pass `ocmcp.warming_layers` with authorized folders in
+For the pricing check, pass `occonfig.warming_layers` with authorized folders in
 `getConfigSourcePaths` order to `Runtime.reply`, including both user files,
 custom and authorized ancestor files, direct before `.opencode`.
 

@@ -198,4 +198,5 @@ scene('the first browser names the public address', {}, () => [{ method: 'POST',
 scene('a device loses its access', {}, (kit) => [{ ...browser(), auth: 'device' }, { ...phone(), auth: 'device' }, browser('https://push2.example.com/two'), wait(kit.turn()), { method: 'DELETE', target: '/api/client-auth/clients/<device>', blind: true, settle: 1500 }, wait(kit.turn()), { ...phone(), auth: 'device' }]);
 // The daily check takes what people meet most. Each scene waits for the server about a second.
 const often = /^(ready, (as it comes|own words|in Ukrainian)|ready of a subagent, as it|error, as it|question, as it|permission, as it|question with plan mode|a question answered|a permission given|seen before|a message sent after|the next turn|seeing the chat|waiting for a subagent$|a phone is open, hidden|work at the computer|the browser service says 410|the relay answers about a dead|several phones|the relay is silent|the answer: (waits|done), told both|a plugin notice$|odd plugin|a device loses)/;
-export default process.env.RUN ? out.filter((scene) => often.test(scene.name)) : out;
+// The last one lets the servers finish what these chats still cause before other scenes look.
+export default process.env.RUN ? [...out.filter((scene) => often.test(scene.name)), { name: 'quiet again', skip: '.', steps: [{ target: '', settle: 4000 }] } satisfies Scene] : out;

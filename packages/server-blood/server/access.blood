@@ -140,9 +140,10 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
     let dist = directory(path_env("OPENCHAMBER_LOCAL_DIST") ?? "")
     let classifier = std.num.parse_u64(std.sys.Env.var("OPENCHAMBER_LOCAL_CLASSIFIER_PORT") ?? "") ?? 0
     let binary = path_env("OPENCHAMBER_LOCAL_OPENCODE_BINARY") ?? ""
-    let managed = !binary.is_empty()
+    let discover = binary.is_empty() && raw.is_empty() && std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_DISCOVER") == .Some("1")
+    let managed = !binary.is_empty() || discover
     let options = if kept {
-        octrust.Options { home: durable.home.clone(), global_dirs: ["${durable.config}/opencode", machine_config()] }
+        durable_options(durable)
     } else { trust_options(root, temporary.path, managed) }
     let password = std.sys.Env.var("OPENCHAMBER_LOCAL_UI_PASSWORD") ?? ""
     let desktop = std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty()
@@ -167,6 +168,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         api_only: headless_flag(std.sys.Env.var("OPENCHAMBER_API_ONLY") ?? ""),
         durable: durable.clone(),
         opencode_env: durable_environment(durable),
+        opencode_port: opencode_port_env(),
         git_store: kept || path_env("OPENCHAMBER_DATA_DIR") == .Some(temporary.path.clone()),
         git_live: git_grant(root, temporary.path),
         scm_identity: if std.sys.Env.var("OPENCHAMBER_LOCAL_SCM_FIXTURE") == .Some("web-pat") {
@@ -224,7 +226,10 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         upstream: if (std.sys.Env.var("OPENCHAMBER_LOCAL_DISPOSABLE_OPENCODE") ?? "") == "1" &&
             auth.starts_with("Basic ") && auth.trim().len() > 6 && n <= 65535 && n != port.to_u64() { n.to_u16() } else { 0 },
         upstream_auth: auth,
-        opencode_binary: binary,
+        opencode_binary: binary.clone(),
+        opencode_hint: binary,
+        opencode_discover: discover,
+        opencode_names: opencode_names(),
     }
 }
 

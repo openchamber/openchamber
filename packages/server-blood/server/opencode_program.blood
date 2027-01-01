@@ -1,0 +1,268 @@
+namespace server
+
+// web: env-runtime.ts and opencode-resolution-runtime.ts. Which OpenCode this server starts:
+// the administrator's choice, the user's setting, the environment, the bundled server, then a search.
+priv const OPENCODE_ADVICE: str = "OpenChamber needs the standalone opencode CLI. Install it and set settings.opencodeBinary to the CLI path, for example ~/.opencode/bin/opencode, or leave the setting empty to use PATH lookup."
+priv const OPENCODE_MINIMUM: str = "2.2.4"
+
+priv struct OpencodeProgram {
+    path: str = "",
+    source: str = "",
+    error: str = "",
+}
+
+priv fn opencode_names() -> Vec<occapabilities.Variable> needs { std.sys.Env } {
+    let out: Vec<occapabilities.Variable> = []
+    for name in ["OPENCODE_BINARY", "OPENCODE_PATH", "OPENCHAMBER_OPENCODE_PATH", "OPENCHAMBER_OPENCODE_BIN",
+        "OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR", "NODE_BINARY", "OPENCHAMBER_NODE_BINARY", "BUN_BINARY", "OPENCHAMBER_BUN_BINARY", "SHELL", "XDG_STATE_HOME", "OPENCHAMBER_OPENCODE_CWD",
+        "OPENCHAMBER_OPENCODE_HEALTH_INTERVAL_MS", "OPENCHAMBER_OPENCODE_HEALTH_CONSECUTIVE_FAILURES", "OPENCHAMBER_OPENCODE_HEALTH_TIMEOUT_MS"] {
+        if std.sys.Env.var(name) is .Some(value) { occapabilities.put(mut out, name, value) }
+    }
+    out
+}
+
+priv fn environment_lines(config: Access) -> Vec<str> {
+    let out: Vec<str> = []
+    for (name, value) in environment_pairs(environment_sealed(config.shell_env)) { out.push("$name=$value") }
+    out
+}
+
+// What an OpenCode of the user gets when this server runs it.
+priv fn program_env(config: Access, binary: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if config.opencode_env.is_empty() { return environment_lines(config) }
+    let out: Vec<str> = []
+    for (name, value) in program_variables(config, binary) { if name != "OPENCODE_BINARY" && !value.contains("\0") { out.push("$name=$value") } }
+    if !binary.is_empty() && !program_bundled(binary) { out.push("OPENCODE_BINARY=$binary") }
+    out
+}
+
+// The folder of the program, and that of the Node or Bun its first line asks for, come first in PATH,
+// the last one in front.
+priv fn program_variables(config: Access, binary: str) -> Vec<(str, str)> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if binary.is_empty() || program_bundled(binary) || (std.os.target() is .Windows) { return config.opencode_env.clone() }
+    let folders: Vec<str> = [std.path.parent(binary) ?? ""]
+    let runtime = program_shebang(binary)
+    if !runtime.is_empty() { folders.push(std.path.parent(program_runtime(config, runtime)) ?? "") }
+    let out: Vec<(str, str)> = []
+    let path = ""
+    for (name, value) in config.opencode_env { if name == "PATH" { path = value.clone() } else { out.push((name.clone(), value.clone())) } }
+    let parts: Vec<str> = []
+    path_parts(path, mut parts)
+    for folder in folders { if !folder.is_empty() && !parts.contains(folder) { parts.insert(0, folder.clone()) ?? () } }
+    out.push(("PATH", std.text.join(parts, ":")))
+    out
+}
+
+priv fn program_file(path: str) -> Option<std.sys.CStat> needs { std.sys.Fs, std.os.Libc } {
+    if path.is_empty() || path.contains("\0") { return .None }
+    try std.os.lstat(std.sys.Fs.resolve(path) ?? return .None)
+}
+
+priv fn program_runs(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let .Some(st) = program_file(path) else { return false }
+    if std.sys.stat_meta(st).kind != .File { return false }
+    if std.os.target() is .Windows {
+        let name = std.text.ascii_lower_str(std.path.file_name(path.replace("\\", "/")) ?? "")
+        return !name.contains(".") || name.ends_with(".exe") || name.ends_with(".cmd") || name.ends_with(".bat") || name.ends_with(".com")
+    }
+    (std.sys.stat_mode(st) & 0o111) != 0
+}
+
+priv fn program_unquoted(raw: str) -> str {
+    let text = occonfig.js_trim(raw)
+    if text.len() >= 2 && ((text.starts_with("\"") && text.ends_with("\"")) || (text.starts_with("'") && text.ends_with("'"))) {
+        return occonfig.js_trim(text[1..text.len() - 1].clone())
+    }
+    text
+}
+
+priv fn program_named(config: Access, raw: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let text = program_unquoted(raw)
+    let home = config.options.home.clone()
+    if !home.is_empty() {
+        if text == "~" { text = home.clone() }
+        else if text.starts_with("~/") || text.starts_with("~\\") { text = "$home/${text[2..text.len()]}" }
+    }
+    if program_file(text) is .Some(st) {
+        if std.sys.stat_meta(st).kind == .Dir {
+            return std.path.normalize("$text/${if std.os.target() is .Windows { "opencode.exe" } else { "opencode" }}")
+        }
+    }
+    text
+}
+
+priv fn program_bundled(path: str) -> bool {
+    let plain = path.replace("\\", "/")
+    plain.ends_with("/serve.mjs") || plain.ends_with("/opencode-server/launch") || plain.ends_with("/opencode-server/launch.exe")
+}
+
+priv fn program_search(config: Access, name: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let windows = std.os.target() is .Windows
+    let names: Vec<str> = if windows { ["$name.com", "$name.exe", "$name.bat", "$name.cmd", name.clone()] } else { [name.clone()] }
+    for dir in (occapabilities.found(config.shell_env, "PATH") ?? "").split(if windows { ";" } else { ":" }) {
+        if dir.is_empty() { continue }
+        for file in names {
+            let path = std.path.normalize("$dir/$file")
+            if program_runs(path) { return path }
+        }
+    }
+    ""
+}
+
+priv fn program_shells(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    for path in [occapabilities.found(config.opencode_names, "SHELL") ?? "", "/bin/zsh", "/bin/bash", "/bin/sh"] {
+        if program_runs(path) && !out.contains(path) { out.push(path.clone()) }
+    }
+    out
+}
+
+priv fn program_login(config: Access, name: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .Windows { return "" }
+    for shell in program_shells(config) {
+        let found = ""
+        for word in claude_output(shell, ["-lic", "command -v $name"], environment_lines(config), 5000).replace("\n", " ").split(" ") {
+            if !word.trim().is_empty() { found = word.trim().clone() }
+        }
+        if program_runs(found) { return found }
+    }
+    ""
+}
+
+// Where a runtime the program needs is: `node` or `bun`.
+priv fn program_runtime(config: Access, name: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let upper = std.text.ascii_upper_str(name)
+    let places: Vec<str> = [(occapabilities.found(config.opencode_names, "${upper}_BINARY") ?? "").trim().clone(),
+        (occapabilities.found(config.opencode_names, "OPENCHAMBER_${upper}_BINARY") ?? "").trim().clone(), program_search(config, name)]
+    if name == "bun" && !config.options.home.is_empty() { places.push("${config.options.home}/.bun/bin/bun") }
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] { places.push("$dir/$name") }
+    for path in places { if program_runs(path) { return path.clone() } }
+    program_login(config, name)
+}
+
+// The program without anybody's setting, and how it was found.
+priv fn program_detect(config: Access) -> OpencodeProgram needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    for name in ["OPENCODE_BINARY", "OPENCODE_PATH", "OPENCHAMBER_OPENCODE_PATH", "OPENCHAMBER_OPENCODE_BIN"] {
+        let path = program_unquoted(occapabilities.found(config.opencode_names, name) ?? "")
+        if !program_runs(path) { continue }
+        // The command line names a program from the PATH in OPENCODE_BINARY, which comes before the other names.
+        if config.cli_ui && config.opencode_discover && name != "OPENCODE_BINARY" && !program_bundled(path) {
+            let searched = program_search(config, "opencode")
+            if !searched.is_empty() { return OpencodeProgram { path: searched, source: "env" } }
+        }
+        return OpencodeProgram { path, source: "env" }
+    }
+    let hint = config.opencode_hint.clone()
+    let dir = (occapabilities.found(config.opencode_names, "OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR") ?? "").trim()
+    if hint.is_empty() && !dir.is_empty() {
+        let path = "$dir/serve.mjs"
+        if program_file(path) is .Some(st) && std.sys.stat_meta(st).kind == .File { return OpencodeProgram { path, source: "bundled" } }
+    }
+    if program_bundled(hint) { return OpencodeProgram { path: hint.clone(), source: "bundled" } }
+    let searched = program_search(config, "opencode")
+    // Whoever starts this server with a program of its own gets that program.
+    if !hint.is_empty() { return OpencodeProgram { path: hint.clone(), source: if hint == searched { "path" } else { "env" } } }
+    if !config.opencode_discover { return OpencodeProgram {} }
+    // The command line names what it found on the PATH in OPENCODE_BINARY.
+    if !searched.is_empty() { return OpencodeProgram { path: searched, source: if config.cli_ui { "env" } else { "path" } } }
+    let home = config.options.home.clone()
+    let places: Vec<str> = []
+    if !home.is_empty() { for part in [".opencode/bin", ".bun/bin", ".local/bin", "bin"] { places.push("$home/$part/opencode") } }
+    for part in ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/bin", "/bin"] { places.push("$part/opencode") }
+    for path in places { if program_runs(path) { return OpencodeProgram { path: path.clone(), source: "fallback" } } }
+    let found = program_login(config, "opencode")
+    if found.is_empty() { OpencodeProgram {} } else { OpencodeProgram { path: found, source: "shell" } }
+}
+
+// Older desktop builds shipped a CLI here. A setting that still names it counts as empty.
+priv fn program_retired(raw: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let path = program_unquoted(raw)
+    while path.ends_with("/") || path.ends_with("\\") { path = path[0..path.len() - 1].clone() }
+    let plain = std.text.ascii_lower_str(path.replace("\\", "/"))
+    for tail in ["/opencode.exe", "/opencode"] { if plain.ends_with(tail) { plain = plain[0..plain.len() - tail.len()].clone(); break } }
+    plain.ends_with("/resources/opencode-cli") && plain.contains("openchamber") && program_file(path).is_none()
+}
+
+priv fn program_wrong(raw: str, named: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let set = occonfig.js_trim(raw)
+    let path = if named.is_empty() { set.clone() } else { named.clone() }
+    let file = if std.os.target() is .Windows { "opencode.exe" } else { "opencode" }
+    for one in [set.clone(), path.clone()] {
+        if program_file(one) is .Some(st) && std.sys.stat_meta(st).kind == .Dir {
+            return "Configured OpenCode binary directory does not contain an executable $file: $one. $OPENCODE_ADVICE"
+        }
+    }
+    let .Some(st) = program_file(path) else { return "Configured OpenCode binary not found: $path. $OPENCODE_ADVICE" }
+    if std.sys.stat_meta(st).kind != .File { return "Configured OpenCode binary is not a file: $path. $OPENCODE_ADVICE" }
+    "Configured OpenCode binary is not executable: $path. $OPENCODE_ADVICE"
+}
+
+// The program to start. `error` tells why a chosen one cannot run; `path` then is
+// what the server would use without that choice.
+priv fn opencode_program(config: Access) -> OpencodeProgram
+    needs { occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let pinned = if config.policy is .Some(env) { env.policy().opencodeBinary ?? "" } else { "" }
+    if !pinned.is_empty() {
+        let path = program_named(config, pinned)
+        if program_runs(path) { return OpencodeProgram { path, source: "policy" } }
+        let shown = if path.is_empty() { pinned } else { path }
+        return OpencodeProgram { error: "The OpenCode CLI pinned by your administrator (opencodeBinary in the OpenChamber policy file) is missing or not executable: $shown. Ask your administrator to install the standalone opencode CLI at that path or update the policy." }
+    }
+    let raw = (limit_settings(config).get("opencodeBinary") ?? .Null).as_str() ?? ""
+    let path = program_named(config, raw)
+    if path.is_empty() || program_retired(raw) { return program_detect(config) }
+    if program_runs(path) { return OpencodeProgram { path, source: "settings" } }
+    let out = program_detect(config)
+    out.error = program_wrong(raw, path)
+    out
+}
+
+// The server a bundle starts runs in Node, a program of its own runs itself.
+priv fn opencode_node(config: Access, path: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if !path.replace("\\", "/").ends_with("/serve.mjs") { return "" }
+    let beside = "${std.path.parent(path) ?? ""}/node"
+    if program_runs(beside) { return beside }
+    program_runtime(config, "node")
+}
+
+// Node before 24 has the numbers Code Mode needs behind a flag.
+priv fn opencode_node_args(node: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock } {
+    let out: Vec<str> = []
+    let ask = "process.stdout.write(typeof Float16Array)"
+    if claude_output(node, ["-e", ask.clone()], [], 5000) == "undefined" && claude_output(node, ["--js-float16array", "-e", ask], [], 5000) == "function" {
+        out.push("--js-float16array")
+    }
+    out.push("--title=OpenCode")
+    out
+}
+
+priv fn program_shebang(path: str) -> str needs { std.os.Libc } {
+    let fd = std.os.open(path, std.os.O_CLOEXEC, 0) ?? return ""
+    defer std.os.close_quiet(move fd)
+    let head = std.bytes.Bytes.zeroed(256)
+    let size = fd.read(mut head.slice_mut(0, 256)) ?? return ""
+    let line = std.text.from_utf8_lossy(head.view_of()[0..size]).split("\n")[0].clone()
+    if !line.starts_with("#!") { return "" }
+    for word in std.text.ascii_lower_str(line[2..line.len()].clone()).replace("/", " ").split(" ") {
+        if word.trim() == "node" || word.trim() == "bun" { return word.trim().clone() }
+    }
+    ""
+}
+
+// The version a program reports, empty when it reports none.
+priv fn program_version(config: Access, path: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let node = opencode_node(config, path)
+    let args: Vec<str> = if node.is_empty() { ["--version"] } else { [path.clone(), "--version"] }
+    let text = claude_output(if node.is_empty() { path.clone() } else { node }, args, program_env(config, path), 15000).trim().clone()
+    if text.starts_with("opencode ") { text = text[9..text.len()].trim().clone() }
+    if text.starts_with("v") { text = text[1..text.len()].clone() }
+    if update_target(text) == text { text } else { "" }
+}
+
+priv fn version_supported(version: str) -> bool {
+    !version.is_empty() && update_target(version) == version && version.starts_with("2.") && !(update_order(version, OPENCODE_MINIMUM, "release") is .Less)
+}
+
+priv fn version_refusal(version: str) -> str {
+    "OpenCode $version is installed. OpenChamber requires OpenCode $OPENCODE_MINIMUM or newer."
+}

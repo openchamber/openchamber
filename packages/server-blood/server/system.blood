@@ -17,7 +17,7 @@ priv fn system_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(http.Method.Post, "/api/system/probe-url", 2622, .Worker { max_bytes: .Some(16384) })?
     b.add_with_plan(http.Method.Post, "/api/debug/heap-dump", 2623, .Buffer { max_bytes: .Some(1024) })?
     b.add(http.Method.Post, "/api/openchamber/directory", 2624, large_body(WEB_WIRE))?
-    b.take_any_param(2624)
+    b.take_any_tail(2624)
     b.add_with_plan(http.Method.Post, "/api/system/shutdown", 2690, .Buffer { max_bytes: .Some(1048576) })?
 }
 

@@ -36,7 +36,7 @@ priv fn managed_local_routes(mut b: http.RouterBuilder) fails { http.RouteConfli
     b.add_with_plan(http.Method.Get, "/api/projects/{project}/config", 1266, read)?
     b.add(http.Method.Put, "/api/projects/{project}/config", 1267, large_body(WEB_WIRE))?
     b.add(http.Method.Put, "/api/projects/{project}/config/shared", 1268, large_body(WEB_WIRE))?
-    for id in 1250u32..1269 { b.take_any_param(id) }
+    for id in 1250u32..1269 { b.take_any_tail(id) }
     b.add_with_plan(http.Method.Get, "/api/config/skills", 168, read)?
     b.add_with_plan(http.Method.Get, "/api/config/skills/{name}", 169, read)?
     b.add_with_plan(http.Method.Get, "/api/config/skills/{name}/files/*file", 170, read)?
@@ -104,51 +104,6 @@ priv fn managed_local_config(id:u32) -> bool {
 
 priv fn managed_search(id:u32) -> bool { id == 670 || id == 671 }
 
-priv fn managed_search_request(req:http.Request, meta:http.RequestMeta, config:Access,
-    pages:std.sync.Shared<std.sync.Mutex<Pages>>, pin:Profile)
-    -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if !config.options.config_path.is_empty() { return problem(403,"Managed configuration required") }
-    if refusal(config,config.root,false) is .Some(answer) { return answer }
-    let body:Option<std.json.Value> = .None
-    if req.route_id == 671 {
-        let .Some(env) = config.policy else { return problem(503,"Policy unavailable") }
-        if env.policy().enterpriseMode { return problem(403,"Configuration changes are disabled") }
-        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return problem(415,"Expected application/json")
-        }
-        body = .Some(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON"))
-    }
-    let denied = problem(409,"OpenCode configuration unavailable or changed")
-    let dir = std.os.DirFd.open_dir(pin.path) ?? return denied
-    defer dir.close_quiet()
-    let info = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return denied
-    if std.sys.stat_dev(info) != pin.dev || std.sys.stat_ino(info) != pin.inode { return denied }
-    let other = if agent_absent(dir,"opencode.json") && !agent_absent(dir,"opencode.jsonc") {
-        "opencode.json"
-    } else { "opencode.jsonc" }
-    if !agent_absent(dir,other) { return denied }
-    let name = if other == "opencode.json" { "opencode.jsonc" } else { "opencode.json" }
-    let .Some(file) = agent_file("${pin.path}/$name") else { return denied }
-    if (file.mode & 0o133) != 0 || !agent_current(dir,file) { return denied }
-    let raw = file.raw ?? ""
-    if raw.len() > 5000000 { return denied }
-    let next:Option<str> = .None
-    let reply = occomposer.websearch(raw,body,mut next)
-    if next.is_none() { return composer_reply(move reply) }
-    if file.raw.is_some() && (file.mode & 0o200) == 0 { return denied }
-    let edit = AgentEdit { before:file, after:next }
-    let .Some(stage) = agent_stage(edit.before.path) else { return denied }
-    defer agent_discard(dir,stage)
-    if !agent_prepare(dir,edit,mut stage) || !agent_live(config,meta,pages) ||
-        private_directory(pin.path) != pin || !agent_absent(dir,other) || !agent_swap(dir,edit,mut stage) ||
-        private_directory(pin.path) != pin || !agent_absent(dir,other) {
-        agent_restore(dir,edit,mut stage)
-        return denied
-    }
-    stage.published = false
-    composer_reply(move reply)
-}
-
 priv fn managed_local_current(config:Access, local:Profile, id:u32) -> bool needs { std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return false }
     if !managed_local_config(id) && !managed_skill_route(id) && !managed_search(id) { return true }
@@ -172,14 +127,12 @@ priv fn managed_local_request(req:http.Request, meta:http.RequestMeta, config:Ac
         },
         196 | 197 | 198 | 199 | 200 => memory_request(req,meta,config,pages),
         51 | 53 | 54 | 55 => local_state(req,config),
-        155 | 156 => {
-            let reader = ocsettings.Reader.new(config.profile.path)
-            composer(req,config,mut reader)
-        },
+        155 | 156 | 184 | 185 | 188 | 231 | 233 => entity_request(req,config,occonfig.name_order),
         175 | 176 => theme_request(req,config,mut host.local_themes,changed),
-        670 | 671 => managed_search_request(req,meta,config,pages,host.local_config),
-        184 | 185 | 188 => mcp_request(req,meta,config,pages),
-        231 | 233 => agent_request(req,meta,config,pages),
+        670 | 671 => {
+            let job:Option<McpApps> = .None
+            config_switch_request(req,config,pages,mut job)
+        },
         14 => {
             let reader = settings_reader(config)
             defer { let _ = reader.into_inner() }
@@ -192,7 +145,7 @@ priv fn managed_local_request(req:http.Request, meta:http.RequestMeta, config:Ac
                 magic_request(req,meta,config,pages,mut reader)
             }
         },
-        1650 | 1651 => agents_md(req,meta,config,pages),
+        1650 | 1651 => agents_md(req,config),
         1652 | 1653 => {
             let reader = settings_reader(config)
             defer { let _ = reader.into_inner() }

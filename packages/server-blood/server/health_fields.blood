@@ -154,7 +154,10 @@ priv fn health_response(version: str, config: Access, pages: std.sync.Shared<std
             !p.opencode.restarting && !p.opencode.stopped
         (up, fault, p.opencode.shortage.clone(), p.opencode.last_process.clone(), managed_ready)
     }
-    let port = if config.opencode_public_port != 0 { config.opencode_public_port } else { config.upstream }
+    let (current, secured, shared) = pages.with_mutex { mut p =>
+        (p.opencode.port, config.managed && (if p.opencode.shared { !p.opencode.open } else { p.opencode.secured }), p.opencode.shared)
+    }
+    let port = if config.opencode_public_port != 0 { config.opencode_public_port } else if current != 0 { current } else { config.upstream }
     let binary = config.opencode_binary.clone()
     let binary_source: Option<str> = if config.external_core {
         .Some("external")
@@ -181,8 +184,8 @@ priv fn health_response(version: str, config: Access, pages: std.sync.Shared<std
         openCodePort: if up && port != 0 { .Some(port) } else { .None },
         openCodeRunning: up,
         isOpenCodeReady: up,
-        openCodeSecureConnection: config.external_password,
-        openCodeAuthSource: if config.external_password { .Some("user-env") } else { .None },
+        openCodeSecureConnection: config.external_password || secured,
+        openCodeAuthSource: if config.external_password { .Some("user-env") } else if secured { .Some(if shared { "shared-service" } else { "rotated" }) } else { .None },
         openCodeProxy: .None,
         openCodeWatchShortage: if config.managed { shortage } else { .Null },
         lastOpenCodeError: if fault.is_empty() { .None } else { .Some(fault) },

@@ -1,0 +1,54 @@
+namespace server
+
+priv layer FolderAnswer(config: Access): http.App needs { std.sys.Fs, std.os.Libc } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/optional", 1)?
+        b.add(http.Method.Get, "/required", 2)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        let found = try { if req.route_id == 1 { settings_folder(req, config)? } else { settings_checkout(req, config)? } } catch {
+            FolderWrong { why } => return problem(400, why)
+        }
+        http.Response.text(200, if found.named { found.config.root.clone() } else { "none" })
+    }
+}
+
+priv fn folder_query(path: str) -> str { "directory=${ocproxy.encode_directory(path, false)}" }
+
+test "a settings request names its folder the way the old server read it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.with_prefix("oc-folder")?
+        defer dir.close_quiet()
+        let top = std.sys.Fs.resolve(dir.path())?
+        for name in ["launch", "data", "home/work", "other"] { std.sys.Fs.make_dir_all("$top/$name")? }
+        std.sys.Fs.symlink("$top/other", "$top/link")?
+        std.sys.write_text("$top/file", "x")?
+        let data = std.os.DirFd.open_dir("$top/data")?
+        defer data.close_quiet()
+        std.os.fchmod(data.raw_fd(), 0o700)?
+        let config = Access { port: 0, token: "", root: "$top/launch", upstream: 0, profile: Profile { path: "$top/data" },
+            options: octrust.Options { home: "$top/home", global_dirs: [] } }
+        provide { FolderAnswer(config) } {
+            let cases: Vec<(str, u16, str)> = [
+                ("", 200, "none"), ("directory=", 200, "none"), ("directory[]=/none", 200, "none"), ("location[directory]=/none", 200, "none"),
+                (folder_query("$top/other"), 200, "$top/other"), (folder_query("$top/other/"), 200, "$top/other"), (folder_query("$top/link"), 200, "$top/other"),
+                (folder_query("'$top/other'"), 200, "$top/other"), (folder_query(" $top/launch/../other "), 200, "$top/other"), (folder_query("~"), 200, "$top/home"),
+                (folder_query("~/work"), 200, "$top/home/work"), (folder_query("$top/file"), 400, "Specified path is not a directory"), (folder_query("$top/none"), 400, "Directory not found"),
+                (folder_query(" "), 400, "Directory parameter is required"), ("directory=/nodes/aaaaaaaaaaaa/p", 400, "belongs to another machine"),
+                ("machineOnly=1&${folder_query("$top/other")}", 200, "none"), ("${folder_query("$top/other")}&directory=/none", 200, "$top/other"),
+            ]
+            for (query, status, body) in cases {
+                let answer = http.call_req(http.TestReq.get("/optional?$query"))
+                let text = std.text.from_utf8_lossy(answer.body)
+                if answer.status != status || !text.contains(body) { std.test.fail_msg("$query: ${answer.status} $text") }
+            }
+            // The header comes first, and a header that cannot be used leaves the word to the query.
+            let both = http.call_req(http.TestReq.get("/optional?${folder_query("$top/other")}").header("x-opencode-directory", "$top/none"))
+            assert std.text.from_utf8_lossy(both.body) == "$top/other"
+            let raw = http.call_req(http.TestReq.get("/optional").header("x-opencode-directory", "%2Fnone"))
+            assert raw.status == 400
+            assert http.call_req(http.TestReq.get("/required")).status == 400
+            assert http.call_req(http.TestReq.get("/required?machineOnly=1")).status == 400
+        }
+    }
+}

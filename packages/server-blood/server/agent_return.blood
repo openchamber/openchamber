@@ -326,7 +326,12 @@ priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
             if !dispatch_allowed(config) { continue }
             team_pass(config,mut team)
             if config.server_id.is_empty() { continue }
-            remote_pass(config,mut remote,pages.with_mutex({ mut p => std.mem.take(mut p.remote_ended) }))
+            let wrote = remote_pass(config,mut remote,pages.with_mutex({ mut p => std.mem.take(mut p.remote_ended) }))
+            if !wrote.is_empty() {
+                pages.with_mutex { mut p =>
+                    for hub in wrote { p.socket_events.push("{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(hub)}}}") }
+                }
+            }
             return_pass(config,queue,mut watch)
         }
     }

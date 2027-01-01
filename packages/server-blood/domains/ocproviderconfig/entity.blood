@@ -19,9 +19,7 @@ priv fn string_map(v: std.json.Value) -> std.json.Value {
     for k in keys(v) {
         let item = get(v, k)
         if k.is_empty() || item.is_null() { continue }
-        let raw = if item.as_str() is .Some(value) { value }
-            else if item.is_object() { "[object Object]" } else { item.encode() }
-        out.push(k, .Str(raw))
+        out.push(k, .Str(occonfig.stringify(item)))
     }
     out.finish()
 }
@@ -59,7 +57,7 @@ priv fn modalities(v: std.json.Value) -> std.json.Value {
     let out: Vec<std.json.Value> = []
     for i in 0..v.len() {
         let item = v.at(i) ?? .Null
-        let name = modality(item.as_str() ?? item.encode())
+        let name = modality(occonfig.stringify(item))
         if seen.contains(name) { continue }
         seen.push(name.clone())
         out.push(.Str(name))
@@ -151,8 +149,8 @@ priv fn model_entity(src: std.json.Value) -> std.json.Value {
     let pkg = package_name(if get(src, "package").is_null() { get(provider, "npm") } else { get(src, "package") })
     if !pkg.is_empty() { out.push("package", .Str(pkg)) }
     let settings = if get(src, "settings").is_object() { get(src, "settings") } else { get(src, "options") }
-    let api = get(provider, "api").as_str() ?? ""
-    if !api.is_empty() { settings = put(settings, "baseURL", .Str(api)) }
+    let api = get(provider, "api")
+    if truthy(api) { settings = put(settings, "baseURL", api) }
     if settings.is_object() { out.push("settings", settings) }
     let headers = string_map(get(src, "headers"))
     if headers.len() > 0 { out.push("headers", headers) }
@@ -181,6 +179,11 @@ priv fn discovery(v: std.json.Value) -> bool {
     true
 }
 
+priv fn found_settings(v: std.json.Value) -> std.json.Value {
+    let out = put(.Null, "format", get(v, "format"))
+    if has(v, "path") { put(out, "path", get(v, "path")) } else { out }
+}
+
 priv fn provider_entity(src: std.json.Value) -> std.json.Value {
     let old = get(src, "options")
     let settings = if old.is_object() { drop(drop(old, "headers"), "body") } else { empty() }
@@ -188,9 +191,13 @@ priv fn provider_entity(src: std.json.Value) -> std.json.Value {
     if base.is_empty() { base = text(settings, "baseURL") }
     if base.is_empty() { base = text(src, "api") }
     if get(src, "settings").is_object() { settings = merge(settings, get(src, "settings")) }
+    let compatible = if get(src, "compatibility").is_object() { get(src, "compatibility") } else { empty() }
+    let cached = get(settings, "setCacheKey")
+    settings = drop(settings, "setCacheKey")
+    if cached.is_bool() && !has(compatible, "supportsPromptCacheKey") { compatible = put(compatible, "supportsPromptCacheKey", cached) }
     if !base.is_empty() { settings = put(settings, "baseURL", .Str(base)) }
     let out = std.json.object()
-    if discovery(get(src, "discovery")) { out.push("discovery", get(src, "discovery")) }
+    if discovery(get(src, "discovery")) { out.push("discovery", found_settings(get(src, "discovery"))) }
     for k in ["canonical", "name"] {
         let value = text(src, k)
         if !value.is_empty() { out.push(k, .Str(value)) }
@@ -198,6 +205,7 @@ priv fn provider_entity(src: std.json.Value) -> std.json.Value {
     let pkg = package_name(either(src, "package", "npm"))
     if !pkg.is_empty() { out.push("package", .Str(pkg)) }
     if get(src, "env").is_array() { out.push("env", names(get(src, "env"))) }
+    if compatible.len() > 0 { out.push("compatibility", compatible) }
     if settings.len() > 0 { out.push("settings", settings) }
     let headers = string_map(if get(src, "headers").is_null() { get(old, "headers") } else { get(src, "headers") })
     if headers.len() > 0 { out.push("headers", headers) }

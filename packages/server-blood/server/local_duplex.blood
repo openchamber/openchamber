@@ -71,7 +71,6 @@ priv fn duplex_settings(config:Access, render:bool = false, workflow:bool = fals
 priv fn duplex_alive(config:Access, source:ocinvocation.Child, child:ocinvocation.Child, children:std.sync.Mutex<Vec<ocprocess.Child>>) -> bool needs { DuplexIO, std.os.Libc } {
     child.generation == source.generation && child.pid == source.pid && child.owner == source.owner &&
         children.with({ mut group => group.len() == 1 && group[0].pid() == child.pid &&
-            group[0].port() == config.upstream && opencode_auth(group[0]) == config.upstream_auth &&
             (group[0].running() ?? false) && DuplexIO.attach(child.pid.to_u64()) == child.generation })
 }
 
