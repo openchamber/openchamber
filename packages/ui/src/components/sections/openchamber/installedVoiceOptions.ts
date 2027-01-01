@@ -43,6 +43,7 @@ export const previews = new Map(Object.entries({
     es: 'Ya encontré el problema. ¿Quieres que abra el archivo?',
     fr: 'J’ai trouvé le problème. Tu veux que j’ouvre le fichier ?',
     hi: 'मुझे समस्या मिल गई है। क्या मैं फ़ाइल खोलूँ?',
+    te: 'సమస్యను గుర్తించాను. ఫైల్ తెరవాలా?',
     it: 'Ho trovato il problema. Vuoi che apra il file?',
     ja: '原因がわかりました。ファイルを開きましょうか？',
     pt: 'Encontrei o problema. Quer que eu abra o arquivo?',
@@ -59,6 +60,15 @@ export function installedVoiceOptions({ id: modelId, description, speakers }: Lo
     }
     if (modelId === 'holos-uk-v1') {
         return holosVoices.map((name, speakerId) => ({ modelId, speakerId, label: `${name} · HolosTTS` }));
+    }
+    if (modelId === 'zonos3-mini') {
+        const display = new Intl.DisplayNames([locale], { type: 'language' });
+        return (speakers ?? []).map((id, speakerId) => {
+            const lang = id.match(/_([a-z]{2})(?:-|_)/)?.[1] ?? 'en';
+            const name = id.replaceAll('_', ' ');
+            const label = `${name} · ZONOS3-Mini · ${display.of(lang) ?? lang}`;
+            return { modelId, speakerId, label, language: lang, sample: previews.get(lang) };
+        });
     }
     if (modelId === 'kokoro-multi-lang-v1_1' || modelId === 'kokoro-v1_0') {
         const legacy = modelId === 'kokoro-multi-lang-v1_1';

@@ -3,6 +3,7 @@ import { detectTextLanguage, languageOfLocale, pickVoiceForLanguage } from './la
 
 describe('detectTextLanguage', () => {
   it.each([
+    ['te', 'సమస్యను గుర్తించాను. ఫైల్ తెరవాలా?'],
     ['en', 'The build is green and the tests pass, so you can merge this now.'],
     ['uk', 'Привіт! Це тестове повідомлення, і воно написане українською мовою.'],
     ['uk', 'Тестуємо Dictation Engine, framework і Ukrainian.'],

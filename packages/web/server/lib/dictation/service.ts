@@ -1,5 +1,6 @@
 import { readVoiceKey } from '../tts/voice-keys.js';
 import { createSpeechEngine } from './local/holos.js';
+import { createZonosEngine } from './local/zonos.js';
 import { kokoroLanguage, qwenLanguages } from './local/speech-models.js';
 import { approvedProviderKey } from '../tts/provider-keys.js';
 import { detectTextLanguage } from '../tts/language-detect.js';
@@ -105,6 +106,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     void removeReplacedLocalSttModelDirs(modelsDir, modelId);
   }
   const workerClient = new DictationWorkerClient();
+  let stopped = false;
   const engines = new Map<string, ReturnType<typeof createSpeechEngine>>();
   const downloadStates = new Map<string, 'downloading' | 'error'>();
   const downloadErrors = new Map<string, unknown>();
@@ -374,6 +376,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
         }
       }
     }
+    if (stopped) throw new Error('Speech service is closed');
     if (!installed) {
       const state = downloadStates.get(modelId);
       if (state === 'error') {
@@ -385,7 +388,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
           reasonCode: 'model_download_failed',
         };
       }
-      if (modelId === 'supertonic-3' || modelId === 'qwen3-tts-0.6b' || modelId.startsWith('piper-')) {
+      if (modelId === 'supertonic-3' || modelId === 'qwen3-tts-0.6b' || modelId === 'zonos3-mini' || modelId.startsWith('piper-')) {
         return { error: 'Install a matching voice in Voice settings.', retryable: false, reasonCode: 'models_missing' };
       }
       void startModelDownload(modelId);
@@ -397,7 +400,19 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     }
 
     const spec = getLocalSttModelSpec(modelId);
-    const backend = 'backend' in spec ? spec.backend : 'bundle' in spec ? spec.bundle : undefined;
+    if (spec.type === 'zonos') {
+      const detected = resolvedLanguage ?? detectTextLanguage(languageSample || text).language;
+      const language = spec.languages?.includes(detected) ? detected : 'en';
+      let engine = engines.get(modelId);
+      if (!engine || engine.closed) {
+        engine = createZonosEngine(path.join(modelsDir, spec.extractedDir));
+        engines.set(modelId, engine);
+      }
+      const voice = spec.speakers?.[speakerId ?? 0] ?? spec.speakers?.[0] ?? 'Savannah_en-American_F_1';
+      const audio = await engine.synthesize(text, speakerId, speed, pitch, { voice, language });
+      return { audio, format: 'audio/wav', modelId, language: resolvedLanguage };
+    }
+    const backend = 'backend' in spec ? spec.backend : 'bundle' in spec && spec.bundle !== 'zonos' ? spec.bundle : undefined;
     if (backend && backend !== 'kokoro') {
       if (!spec.files.python) throw new Error('Missing speech runtime');
       const spoken = 'backend' in spec && /[a-z]/i.test(text) ? await workerClient.pronounceEnglish(text) : text;
@@ -457,6 +472,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
   };
 
   const shutdown = () => {
+    stopped = true;
     for (const engine of engines.values()) engine.close();
     engines.clear();
     workerClient.shutdown();
