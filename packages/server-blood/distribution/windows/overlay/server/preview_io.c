@@ -2,18 +2,56 @@
 #include <ws2tcpip.h>
 #include <mstcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #include <limits.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 uint64_t ocpreview_pid(void) { return GetCurrentProcessId(); }
 
-// Listeners without their arguments would offer other OpenCode and OpenChamber
-// servers as previews. Windows has no fixed tool that prints both, so refuse.
+// The table of listeners that netstat -ano prints. netstat translates its state
+// column, so its text is not read. NULL on failure.
+static void *listeners(ULONG family) {
+    DWORD size = 16384;
+    for (int i = 0; i < 8; ++i) {
+        void *table = malloc(size);
+        if (!table) return NULL;
+        DWORD rc = GetExtendedTcpTable(table, &size, TRUE, family, TCP_TABLE_OWNER_PID_LISTENER, 0);
+        if (rc == NO_ERROR) return table;
+        free(table);
+        if (rc != ERROR_INSUFFICIENT_BUFFER) return NULL;
+        size += 4096; // Others keep opening sockets.
+    }
+    return NULL;
+}
+
+// Kind 0 answers in the form of lsof -F pn. There is no command name, as in
+// netstat. Folders and arguments of other processes are not available here.
 int64_t ocpreview_capture(int32_t kind, const char *ids, uint64_t len, char *out, uint64_t cap) {
-    (void)kind; (void)ids; (void)len; (void)out; (void)cap;
-    return -1;
+    (void)ids; (void)len;
+    if (kind || cap > INT32_MAX) return -1;
+    MIB_TCPTABLE_OWNER_PID *four = listeners(AF_INET);
+    MIB_TCP6TABLE_OWNER_PID *six = listeners(AF_INET6);
+    uint64_t used = 0;
+    char host[INET6_ADDRSTRLEN];
+    for (DWORD i = 0; four && i < four->dwNumEntries && cap - used > 96; ++i) {
+        MIB_TCPROW_OWNER_PID *row = &four->table[i];
+        if (inet_ntop(AF_INET, &row->dwLocalAddr, host, sizeof host))
+            used += (uint64_t)snprintf(out + used, (size_t)(cap - used), "p%lu\nn%s:%u\n", row->dwOwningPid, host,
+                ntohs((u_short)row->dwLocalPort));
+    }
+    for (DWORD i = 0; six && i < six->dwNumEntries && cap - used > 96; ++i) {
+        MIB_TCP6ROW_OWNER_PID *row = &six->table[i];
+        if (inet_ntop(AF_INET6, row->ucLocalAddr, host, sizeof host))
+            used += (uint64_t)snprintf(out + used, (size_t)(cap - used), "p%lu\nn[%s]:%u\n", row->dwOwningPid, host,
+                ntohs((u_short)row->dwLocalPort));
+    }
+    int known = four || six;
+    free(four);
+    free(six);
+    return known ? (int64_t)used : -1;
 }
 
 static BOOL CALLBACK start(PINIT_ONCE once, PVOID arg, PVOID *context) {

@@ -139,16 +139,15 @@ priv fn preview_capture(kind: i32, ids: str) -> Option<str> needs { PreviewIO } 
 }
 
 priv fn preview_scan(own: u64, upstream: u64) -> Option<Vec<PreviewListener>> needs { std.sys.Fs, PreviewIO } {
-        // Nothing lists listeners with their arguments there, and /proc would be
-        // an ordinary folder on the current drive that anyone may create.
-        if (std.os.target() is .Windows) { return .None }
         let entries = Map.new<u64,PreviewListener>()
         let source = false
         if preview_capture(0,"") is .Some(data) {
             preview_lsof(mut entries,data)
             source = true
         }
-        for path in ["/proc/net/tcp","/proc/net/tcp6"] {
+        // On Windows /proc would be an ordinary folder on the current drive that anyone may create.
+        let tables: Vec<str> = if std.os.target() is .Windows { [] } else { ["/proc/net/tcp","/proc/net/tcp6"] }
+        for path in tables {
             let table: Option<str> = try std.sys.Fs.read_text(path)
             if table is .Some(data) {
                 preview_proc(mut entries,data)
