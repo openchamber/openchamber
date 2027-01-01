@@ -1,0 +1,159 @@
+namespace server
+
+// Logins outside OpenCode's credential list: the variables this server was started with, the files
+// of Claude Code and Codex, and keys an OpenCode config only points to.
+
+priv fn quota_variable(config: Access, name: str) -> str {
+    occapabilities.found(config.launch_env, name) ?? ""
+}
+
+// A relative path counts from the folder the server was started in.
+priv fn quota_path(config: Access, path: str) -> str {
+    if path.is_empty() || path.starts_with("/") || (std.os.target() is .Windows) { return path.clone() }
+    std.path.normalize("${occapabilities.found(config.launch_env, "PWD") ?? config.root}/$path")
+}
+
+priv fn quota_login_file(path: str) -> std.json.Value needs { std.sys.Fs } {
+    std.json.Value.parse(occonfig.js_trim(occonfig.read_text(path) ?? return .Null)) ?? .Null
+}
+
+// OpenCode's credentials and the keys it found in the variables it was started with. A stored login
+// counts before a variable, so the variables come first in the list.
+priv fn login_entries(config: Access) -> std.json.Value needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let stored = quota_entries(config)
+    if !stored.is_array() || !config.managed || config.opencode_env.is_empty() { return stored }
+    let req = signed_request(config, "/api/integration", .None) ?? return stored
+    let response = opencode_execute(req.with_timeout(http.ClientTimeout { total_ms: 2500 }).with_max_response_bytes(16777216)) ?? return .Null
+    if response.status != 200 { return .Str("UnexpectedStatus: ${response.status}") }
+    let doc = std.json.Value.parse_bytes(response.body) ?? return .Null
+    let parts: Vec<str> = []
+    let rows = doc.get("data") ?? .Null
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let links = row.get("connections") ?? continue
+        for j in 0..links.len() {
+            let .Some(link) = links.at_view(j) else { continue }
+            if field_text(link, "type") != "env" { continue }
+            let name = field_text(link, "name")
+            let key = ""
+            for (known, value) in config.opencode_env { if known == name { key = occonfig.js_trim(value) } }
+            if key.is_empty() { continue }
+            let value = std.json.object()
+            value.push("type", .Str("key"))
+            value.push("key", .Str(key))
+            let out = std.json.object()
+            out.push("integrationID", .Str(field_text(row, "id")))
+            out.push("active", .Bool(true))
+            out.push("value", value.finish())
+            parts.push(out.finish().encode())
+            break
+        }
+    }
+    for i in 0..stored.len() { if stored.at_view(i) is .Some(row) { parts.push(row.encode()) } }
+    std.json.Value.parse("[${std.text.join(parts, ",")}]") ?? .Null
+}
+
+// The folder of Claude Code: the user's variable in Settings, the variable OpenCode's own service
+// starts with, then this server's.
+priv fn claude_home(config: Access) -> str needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let name = "CLAUDE_CONFIG_DIR"
+    if !environment_enterprise(config) {
+        if environment_load(config) is .Some(file) {
+            if occapabilities.found(file.user.variables, name) is .Some(path) { return path.clone() }
+        }
+        if !config.options.global_dirs.is_empty() {
+            let variables = quota_login_file("${entity_config_dir(config)}/service.json").get("env") ?? .Null
+            if variables.get_view(name) is .Some(path) { if path.as_str() is .Some(text) { return text.clone() } }
+        }
+    }
+    quota_variable(config, name)
+}
+
+priv fn claude_blob(oauth: std.json.Value, home: str) -> QuotaLogin {
+    let key = field_text(oauth, "accessToken").trim()
+    if key.is_empty() { return QuotaLogin { home: home.clone() } }
+    QuotaLogin { key, refresh: field_text(oauth, "refreshToken").trim(), expires: quota_ms(oauth.get("expiresAt") ?? .Null),
+        plan: field_text(oauth, "subscriptionType").trim(), file: true, home: home.clone() }
+}
+
+// On a Mac Claude Code keeps its login in the Keychain.
+priv fn claude_keychain(config: Access, home: str) -> std.json.Value needs { std.sys.Process, std.sys.Clock } {
+    if !(std.os.target() is .MacOs) { return .Null }
+    let service = "Claude Code-credentials"
+    if !home.is_empty() { service.push("-${std.enc.hex_32(std.crypto.sha256(home))[0..8]}") }
+    let raw = claude_output("/usr/bin/security", ["find-generic-password", "-s", service, "-w"], environment_lines(config), 10000)
+    (std.json.Value.parse(raw) ?? .Null).get("claudeAiOauth") ?? .Null
+}
+
+priv fn claude_file(config: Access) -> QuotaLogin needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let home = claude_home(config)
+    let login = claude_blob(claude_keychain(config, home), home)
+    if login.file { return login }
+    let folder = if !home.is_empty() { quota_path(config, home) } else if config.options.home.is_empty() { return login } else { "${config.options.home}/.claude" }
+    claude_blob(quota_login_file("$folder/.credentials.json").get("claudeAiOauth") ?? .Null, home)
+}
+
+priv fn codex_file(config: Access) -> QuotaLogin needs { std.sys.Fs } {
+    let folder = quota_path(config, occonfig.js_trim(quota_variable(config, "CODEX_HOME")))
+    if folder.is_empty() {
+        if config.options.home.is_empty() { return QuotaLogin {} }
+        folder = "${config.options.home}/.codex"
+    }
+    let tokens = quota_login_file("$folder/auth.json").get("tokens") ?? .Null
+    QuotaLogin { key: field_text(tokens, "access_token").trim(), owner: field_text(tokens, "account_id").trim(), file: true }
+}
+
+priv fn cursor_file(config: Access, name: str) -> str needs { std.sys.Fs } {
+    let path = quota_path(config, quota_variable(config, name))
+    if path.is_empty() { "" } else { occonfig.js_trim(occonfig.read_text(path) ?? "") }
+}
+
+// A login from the variables is never written back.
+priv fn cursor_outside(config: Access) -> Option<QuotaLogin> needs { std.sys.Fs } {
+    let key = quota_variable(config, "CURSOR_TOKEN")
+    if key.is_empty() { key = quota_variable(config, "CURSOR_ACCESS_TOKEN") }
+    let refresh = quota_variable(config, "CURSOR_REFRESH_TOKEN")
+    if key.is_empty() && refresh.is_empty() {
+        key = cursor_file(config, "CURSOR_TOKEN_FILE")
+        refresh = cursor_file(config, "CURSOR_REFRESH_TOKEN_FILE")
+    }
+    if key.is_empty() && refresh.is_empty() { .None } else { .Some(QuotaLogin { key, refresh, outside: true }) }
+}
+
+priv fn quota_named(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || i > 0 && b >= '0' && b <= '9') { return false }
+    }
+    !name.is_empty()
+}
+
+// The key as OpenCode reads it: itself, `{env:NAME}` or `{file:path}`.
+priv fn config_key(config: Access, raw: str) -> str needs { std.sys.Fs } {
+    let text = occonfig.js_trim(raw)
+    if text.starts_with("{env:") && text.ends_with("}") {
+        let name = text[5..text.len() - 1].clone()
+        if quota_named(name) { return occonfig.js_trim(quota_variable(config, name)) }
+    }
+    if text.len() < 8 || !std.text.ascii_lower_str(text).starts_with("{file:") || !text.ends_with("}") || text.contains("\n") { return text }
+    let path = occonfig.js_trim(text[6..text.len() - 1].clone())
+    if path == "~" || path.starts_with("~/") { path = "${config.options.home}${path[1..path.len()]}" }
+    else if !path.starts_with("/") { path = "${entity_config_dir(config)}/$path" }
+    occonfig.js_trim(occonfig.read_text(path) ?? "")
+}
+
+// Zhipu's key may be kept in the OpenCode config only.
+priv fn zhipu_key(config: Access) -> str needs { std.sys.Fs } {
+    if config.options.global_dirs.is_empty() { return "" }
+    let layers = occonfig.read_layers(config_paths(config, false)) ?? return ""
+    for id in ["zhipuai-coding-plan", "zhipuai", "zhipu"] {
+        for doc in [layers.custom.config.clone(), layers.other.config.clone(), layers.user.config.clone()] {
+            let options = occonfig.field(occonfig.field(occonfig.field(doc, "provider"), id), "options")
+            let .Some(value) = options.get_view("apiKey") else { continue }
+            let raw = value.as_str() ?? ""
+            if raw.is_empty() { break }
+            return config_key(config, raw)
+        }
+    }
+    ""
+}

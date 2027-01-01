@@ -94,6 +94,8 @@ priv fn follow_tell(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     payload.push("requireHidden", .Bool(hidden))
     hub_put(mut payload, "itemUrl", "https://$host/$owner/$repo/pull/$number")
     if !news.directory.is_empty() { hub_put(mut payload, "directory", news.directory) }
+    payload.push("desktopNotificationDelivered", .Bool(false))
+    payload.push("desktopStdoutActive", .Bool(false))
     let notice = MergeNotice { payload: payload.finish(), hidden, shown: change_field(settings, "nativeNotificationsEnabled") == .Bool(true) }
     pages.with_mutex { mut p => if !p.admission.closed && p.merge_notices.len() < 64 { p.merge_notices.push(notice.clone()) } }
 }
@@ -104,12 +106,25 @@ priv struct MergeNotice {
     // Windows show it. Phones get it either way.
     shown: bool
 }
-priv fn follow_deliver(mut p: Pages, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, notice: MergeNotice, visible: bool, now: u64) needs { http.SseHub } {
-    if notice.hidden && visible { return }
-    if notice.shown { notice_broadcast(mut p, "{\"type\":\"openchamber:notification\",\"properties\":${notice.payload.encode()}}", now) }
-    let (title, body) = (field_text(notice.payload, "title"), field_text(notice.payload, "body"))
-    queue.with_mutex { mut q =>
-        if q.stopped || q.push_jobs.len() >= 128 { return }
-        q.push_jobs.push(PushJob { event: "", session: "", kind: "pull-request", notice: .Some(PushNotice { title: title.clone(), body: body.clone(), tag: field_text(notice.payload, "tag"), phone: "$title: $body", url: "/", link: field_text(notice.payload, "itemUrl") }) })
+priv fn follow_deliver(mut p: Pages, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, notice: MergeNotice, visible: bool, now: u64) needs { http.SseHub, std.sys.Clock } {
+    if notice.shown && !(notice.hidden && visible) {
+        notice_broadcast(mut p, "{\"type\":\"openchamber:notification\",\"properties\":${notice.payload.encode()}}", now)
     }
+    let (title, body) = (field_text(notice.payload, "title"), field_text(notice.payload, "body"))
+    let (item, folder) = (field_text(notice.payload, "itemUrl"), field_text(notice.payload, "directory"))
+    // An open window silences the browsers, not the phones. That is settled when the push is sent.
+    queue.with_mutex { mut q =>
+        if q.stopped { return }
+        ext_channel_note(mut q, "pull-request", title, body, field_text(notice.payload, "tag"), "", "", "", notice.hidden, machine_time())
+        if q.push_jobs.len() >= 128 { return }
+        q.push_jobs.push(PushJob { event: "", session: "", kind: "pull-request", notice: .Some(PushNotice { title: title.clone(), body: body.clone(),
+            tag: field_text(notice.payload, "tag"), phone: "$title: $body", url: follow_link("/?item=", item, "itemDir", folder),
+            link: follow_link("openchamber://tracker-item?url=", item, "dir", folder) }) })
+    }
+}
+
+// The web page and the phone name the same item in their own words.
+priv fn follow_link(start: str, item: str, field: str, directory: str) -> str {
+    let folder = if directory.is_empty() { "" } else { "&$field=${forward_form_encode(directory)}" }
+    "$start${forward_form_encode(item)}$folder"
 }

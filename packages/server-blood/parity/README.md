@@ -38,6 +38,8 @@ bun scenes.ts scenes/providers.ts blood out/found.json out/quota.json  # SCENE=<
 
 `world.ts` starts the stand-in for every public service. Inside the stand all names lead to it, so nothing leaves the machine, and all keys are invented. `unseal.ts` opens web pushes, sealed phone notices and account notices with the test keys, so their text is compared too. The daily check plays about a fifth of the scenes; the search plays all of them.
 
+Some things a server reads only when it starts. `--seed=scenes/<file>.ts` lets that file prepare each server's folder before the start: `scenes/pulls.ts` needs it for the repository, `SHARES=1` with `scenes/notices.ts` for the shared pages. Both wait for a poll of a minute, so the daily check leaves them out. `scenes/keys.ts` gives the stand its variables: `bun scenes/keys.ts folder` prints them as options of `stand.ts`, then play it with `KEYS=folder`.
+
 What is not a difference here: the order of requests that start together, a repeated look at the same OpenCode list, seconds left that moved between two servers, and random ids. Requests and files of a neighbouring group are named in `skip` of a scene.
 
 ## Search
