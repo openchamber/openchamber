@@ -37,10 +37,14 @@ inline std::string encode(const Text &text) {
 }
 
 // Match japanese-readings.ts: cheapest reading per word, then longest match.
-inline Text readings(const std::string &dir, const Text &text) {
+struct Readings {
     struct Entry { int cost; Text reading; };
     std::unordered_map<Text, Entry> words;
     size_t longest = 1;
+};
+
+inline void load(Readings &known, const std::string &dir) {
+    auto &[words, longest] = known;
     for (auto file : {"Adj", "Adverb", "Noun.adjv", "Noun.adverbal", "Noun", "Noun.place",
                       "Noun.proper", "Noun.verbal", "Prefix", "Suffix", "Verb"}) {
         std::ifstream csv(dir + "/" + file + ".csv");
@@ -66,6 +70,10 @@ inline Text readings(const std::string &dir, const Text &text) {
             words[key] = {score, decode(field, "EUC-JP")};
         }
     }
+}
+
+inline Text readings(const Readings &known, const Text &text) {
+    const auto &[words, longest] = known;
     Text result;
     for (size_t i = 0; i < text.size();) {
         size_t n = std::min(longest, text.size() - i);
@@ -78,24 +86,34 @@ inline Text readings(const std::string &dir, const Text &text) {
     return result;
 }
 
+inline Sentences espeak(const std::string &text, const char *voice) {
+    std::unique_ptr<PiperPhonemizeResult, decltype(&PiperPhonemizeDestroyResult)> result(
+        PiperPhonemizeText(text.c_str(), voice), PiperPhonemizeDestroyResult);
+    if (!result) throw std::runtime_error(std::string("espeak-ng failed to phonemize text with voice ") + voice);
+    Sentences lines;
+    for (int i = 0; i < PiperPhonemizeResultGetNumSentences(result.get()); ++i) {
+        const int n = PiperPhonemizeResultGetNumPhonemes(result.get(), i);
+        const auto phones = PiperPhonemizeResultGetPhonemes(result.get(), i);
+        if (n > 0) lines.emplace_back(phones, phones + n);
+    }
+    return lines;
+}
+
 class Frontend {
+    std::string dir;
+    Readings japanese;
     std::unordered_set<int32_t> tokens;
     std::unordered_map<Text, Sentence> lexicon;
     static bool han(char32_t cp) { return cp >= U'一' && cp <= U'鿿'; }
 
     Sentences phonemes(const std::string &text, const char *voice) const {
-        std::unique_ptr<PiperPhonemizeResult, decltype(&PiperPhonemizeDestroyResult)> result(
-            PiperPhonemizeText(text.c_str(), voice), PiperPhonemizeDestroyResult);
-        if (!result) throw std::runtime_error("Phonemization failed");
         Sentences lines;
-        for (int i = 0; i < PiperPhonemizeResultGetNumSentences(result.get()); ++i) {
+        for (const auto &phones : espeak(text, voice)) {
             Sentence line;
-            int n = PiperPhonemizeResultGetNumPhonemes(result.get(), i);
-            auto phones = PiperPhonemizeResultGetPhonemes(result.get(), i);
-            for (int j = 0; j < n; ++j) {
-                if (!tokens.count(phones[j])) continue;
-                line.push_back(phones[j]);
-                if (phones[j] == '.') line.push_back(' ');
+            for (auto cp : phones) {
+                if (!tokens.count(cp)) continue;
+                line.push_back(cp);
+                if (cp == '.') line.push_back(' ');
             }
             if (!line.empty()) lines.push_back(std::move(line));
         }
@@ -118,7 +136,7 @@ class Frontend {
     }
 
 public:
-    explicit Frontend(const std::string &dir) {
+    explicit Frontend(const std::string &root) : dir(root) {
         std::ifstream file(dir + "/tokens.txt");
         std::string row;
         while (std::getline(file, row)) {
@@ -128,12 +146,17 @@ public:
         if (tokens.empty()) throw std::runtime_error("Missing tokens");
     }
 
-    Sentences run(const std::string &dir, const std::string &text, const std::string &voice) {
-        if (voice == "ja") return phonemes(encode(readings(dir, decode(text))), "ja");
-        if (voice != "zh") return phonemes(text, voice.c_str());
+    // `latin` reads what is not Chinese in a Chinese text.
+    Sentences run(const std::string &text, const std::string &voice, const std::string &latin, bool chinese_lexicon) {
+        if (voice == "ja") {
+            if (japanese.words.empty()) load(japanese, dir);
+            return phonemes(encode(readings(japanese, decode(text))), "ja");
+        }
+        if (!chinese_lexicon) return phonemes(text, voice.c_str());
         std::ifstream file(dir + "/lexicon-zh.txt");
         if (!file) throw std::runtime_error("Missing lexicon");
         std::string row;
+        if (!lexicon.empty()) file.setstate(std::ios::eofbit);
         while (std::getline(file, row)) {
             std::istringstream fields(row);
             std::string key, symbol;
@@ -167,7 +190,7 @@ public:
             if (han(run[0])) part = chinese(run);
             else if (run.size() == 1 && Text(U";:,.!?—…\"()“”").find(run[0]) != Text::npos) {
                 if (tokens.count(run[0])) part.push_back({static_cast<int32_t>(run[0])});
-            } else part = phonemes(encode(run), "en-us");
+            } else part = phonemes(encode(run), latin.c_str());
             for (auto &line : part) {
                 size_t len = line.size() + 2;
                 if (!lines.empty() && len <= 12 && (lines.back().size() + 2 + len < 50 || len < 5)

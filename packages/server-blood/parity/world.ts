@@ -11,6 +11,7 @@ export const hosts = ['api.anthropic.com', 'platform.claude.com', 'console.anthr
   'ghe.example.com', 'api.ghe.example.com', 'api.minimax.io', 'www.minimax.io', 'api.minimaxi.com', 'www.minimaxi.com', 'ollama.com', 'pass.wafer.ai', 'opencode.ai', 'console.opencode.ai', 'api.neuralwatt.com', 'portal.neuralwatt.com',
   'api.kilo.ai', 'app.kilo.ai', 'zenmux.ai', 'grok.com', 'auth.x.ai', 'accounts.x.ai', 'api.x.ai', 'management-api.x.ai', 'api.mistral.ai', 'console.mistral.ai', 'gateway.example.com', 'push.example.com', 'push2.example.com',
   'api.push.apple.com', 'api.sandbox.push.apple.com', 'api.openchamber.dev', 'relay.example.com', 'registry.npmjs.org', 'models.dev', 'fcm.googleapis.com', 'oauth2.googleapis.com',
+  'huggingface.co', 'raw.githubusercontent.com', 'files.pythonhosted.org', 'speech.example.com', 'host.docker.internal',
   'else.example', 'tracker.example.com', 'forge.example.com', 'gitlab.com', 'gitlab.example.com', 'gitea.example.com', 'codeberg.org', 'forgejo.example.com', 'gerrit.example.com', 'linear.app', 'api.linear.app', 'uploads.linear.app'];
 
 const run = (command: string[]) => {

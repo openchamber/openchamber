@@ -1,34 +1,84 @@
 namespace server
 
-// Voices that arrive with their own engine. The release holds neither: Voice
-// settings downloads both, from addresses, sizes and SHA256 pinned in
-// speech_tree_data.blood.
+// The speech models of model-catalog.ts, in its order. The release holds none:
+// each one is downloaded on demand. Voices with an engine of their own take
+// their addresses, sizes and SHA256 from speech_tree_data.blood.
 priv const SUPERTONIC: str = "supertonic-3"
 priv const QWEN: str = "qwen3-tts-0.6b"
 priv const SUPERTONIC_LICENSE: str = "OpenRAIL-M-2022-08-18"
 
 priv fn voice_engines() -> Vec<str> { [SUPERTONIC, QWEN, HOLOS] }
 
-// Keep the order of LOCAL_TTS_MODEL_CATALOG in model-catalog.ts.
-priv fn voice_ids() -> Vec<str> { [KOKORO, SUPERTONIC, QWEN, HOLOS] }
+priv const STT_DEFAULT: str = "parakeet-ultra-int8"
+priv const STT_PREVIOUS: str = "parakeet-tdt-0.6b-v2-int8"
+priv const STT_REPLACED: str = "parakeet-tdt-0.6b-v3-int8"
+priv const UK_ASR: str = "parakeet-uk-v3-int8"
+priv const KOKORO_ZH: str = "kokoro-multi-lang-v1_1"
+priv const KOKORO_EN: str = "kokoro-en-v0_19"
 
-priv fn voice_download_route(route: u32) -> bool { route == 2600 || route == 2601 }
-
-priv const KOKORO_SPEAKERS: str = "af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis ef_dora em_alex ff_siwis hf_alpha hf_beta hm_omega hm_psi if_sara im_nicola jf_alpha jf_gongitsune jf_nezumi jf_tebukuro jm_kumo pf_dora pm_alex pm_santa zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia zm_yunyang em_santa"
-
-priv fn voice_speakers(id: str) -> Vec<str> {
-    match id {
-        "kokoro-v1_0" => KOKORO_SPEAKERS.split(" "),
-        "supertonic-3" => ["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"],
-        "qwen3-tts-0.6b" => ["Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu", "Dylan", "Eric", "Ono_Anna", "Sohee"],
-        "holos-uk-v1" => ["tetiana", "mykyta", "oleksa"],
-        _ => [],
-    }
+priv enum ModelFrom {
+    // Every file has an address of its own. An engine may come with them.
+    Files(SpeechTree),
+    Archive { url: str, sha256: str },
+    Piper { url: str, model: str, config: str },
+    // No engine exists for this machine.
+    Nowhere,
 }
 
-priv fn voice_languages(id: str) -> Vec<str> {
-    for bank in speech_banks() { if bank.id == id { return bank.languages.split(" ") } }
-    []
+priv struct SpeechModel {
+    id: str,
+    name: str,
+    kind: str,
+    dir: str,
+    // Older copies that still work until the current one arrives.
+    replaces: Vec<str> = [],
+    files: Vec<str>,
+    speakers: Vec<str> = [],
+    languages: Vec<str> = [],
+    from: ModelFrom,
+}
+
+priv const SHERPA_RELEASES: str = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+priv const UK_ASR_FILES: str = "https://huggingface.co/byte24/parakeet-tdt-0.6b-v3-uk-int8-sherpa/resolve/8edc8db756eda3cdb15093b86241d6eb6e1bf690"
+priv const PIPER_FILES: str = "https://huggingface.co/rhasspy/piper-voices/resolve/614fc090ceb399b07c52e6c9e4c8cc6523a44b9f/uk/uk_UA"
+
+priv fn sherpa_archive(group: str, dir: str) -> ModelFrom { .Archive { url: "$SHERPA_RELEASES/$group/$dir.tar.bz2", sha256: "" } }
+
+priv fn stt_parakeet() -> Vec<str> { ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"] }
+
+priv fn stt_models() -> Vec<SpeechModel> {
+    let v2 = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+    let v3 = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+    let ultra = "sherpa-onnx-nemo-parakeet-ultra-int8-2026-12-09"
+    let turbo = "sherpa-onnx-whisper-turbo"
+    let tiny = "sherpa-onnx-whisper-tiny"
+    let qwen = "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"
+    let uk = "sherpa-onnx-parakeet-uk-v3-int8-8edc8db7"
+    // In the order the web server downloads them.
+    let pinned: Vec<SpeechAsset> = []
+    let sizes: Vec<(str, u64, str)> = [
+        ("encoder.int8.onnx", 652836023, "e0ee98f1a7dcd862f8ad124a7483ebd3fb97ed26f7d7705ec8e37fcfae955128"),
+        ("decoder.int8.onnx", 11845274, "46427cd2a708c9982492b286464738980f124eff78003d88e24025b63229ab0d"),
+        ("joiner.int8.onnx", 6355277, "cbaf41a8d824cfa6c33d9db30a3765408b81fbc4b1e6a89967e5e9c1e203277e"),
+        ("tokens.txt", 93939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+    ]
+    for (name, bytes, sha256) in sizes { pinned.push(SpeechAsset { name: name.clone(), url: "$UK_ASR_FILES/$name", bytes, sha256: sha256.clone() }) }
+    [
+        SpeechModel { id: STT_PREVIOUS, name: "NVIDIA Parakeet TDT v2 (English)", kind: "nemo_transducer", dir: v2, files: stt_parakeet(), from: sherpa_archive("asr-models", v2) },
+        SpeechModel { id: STT_REPLACED, name: "NVIDIA Parakeet TDT v3 (25 European languages, auto-detected)", kind: "nemo_transducer", dir: v3, files: stt_parakeet(),
+            from: sherpa_archive("asr-models", v3) },
+        SpeechModel { id: STT_DEFAULT, name: "Moondream Parakeet Ultra (25 European languages, auto-detected)", kind: "nemo_transducer", dir: ultra,
+            replaces: ["sherpa-onnx-nemo-parakeet-ultra-int8"], files: stt_parakeet(),
+            from: .Archive { url: "https://github.com/openchamber/openchamber/releases/download/asr-models/$ultra.tar.bz2", sha256: "f129b5c67c9c601f7c10d6456717fbdff3f38ec026129ba39c840abe02fef99e" } },
+        SpeechModel { id: UK_ASR, name: "Parakeet Ukrainian v3 by Yurii Ihnatov (Ukrainian and English)", kind: "nemo_transducer", dir: uk.clone(), files: stt_parakeet(),
+            from: .Files(SpeechTree { model: UK_ASR, dir: uk, python: "", digest: "", assets: pinned }) },
+        SpeechModel { id: "whisper-large-v3-turbo-int8", name: "OpenAI Whisper large-v3 turbo (99 languages, auto-detected)", kind: "whisper", dir: turbo,
+            files: ["turbo-encoder.int8.onnx", "turbo-decoder.int8.onnx", "turbo-tokens.txt"], from: sherpa_archive("asr-models", turbo) },
+        SpeechModel { id: "qwen3-asr-0.6b-int8", name: "Qwen3-ASR 0.6B (30 languages, auto-detected)", kind: "qwen3_asr", dir: qwen,
+            files: ["conv_frontend.onnx", "encoder.int8.onnx", "decoder.int8.onnx", "tokenizer"], from: sherpa_archive("asr-models", qwen) },
+        SpeechModel { id: "whisper-tiny-int8", name: "OpenAI Whisper tiny (multilingual, fastest and lightest)", kind: "whisper", dir: tiny,
+            files: ["tiny-encoder.int8.onnx", "tiny-decoder.int8.onnx", "tiny-tokens.txt"], from: sherpa_archive("asr-models", tiny) },
+    ]
 }
 
 priv fn voice_platform() -> str {
@@ -47,38 +97,132 @@ priv fn voice_tree(id: str) -> Option<SpeechTree> {
     speech_tree(id, platform, voice_backend(platform))
 }
 
+// What has to be there for the voice to count as installed.
+priv fn voice_tree_files(id: str, tree: SpeechTree, backend: str) -> Vec<str> {
+    let files: Vec<str> = []
+    for asset in tree.assets { if !speech_archive(asset.name) { files.push(asset.name.clone()) } }
+    if !tree.python.is_empty() { files.push(tree.python.clone()) }
+    match id {
+        "supertonic-3" => files.push("runtime/supertonic/core.py"),
+        "qwen3-tts-0.6b" => files.push(if backend == "mlx" { "runtime/mlx_audio/tts/utils.py" } else { "runtime/tokenizers/__init__.py" }),
+        "holos-uk-v1" => files.push("voices.npz"),
+        _ => {},
+    }
+    files
+}
+
+priv fn engine_voice(id: str, name: str, kind: str, languages: str) -> SpeechModel {
+    let platform = voice_platform()
+    let backend = voice_backend(platform)
+    let speakers = if id == HOLOS { [] } else { voice_speakers(id) }
+    let tail = if id == SUPERTONIC { "" } else { "-$backend" }
+    let base = SpeechModel { id: id.clone(), name: name.clone(), kind: kind.clone(), dir: "$id-$platform$tail", files: ["engine"], speakers, languages: languages.split(" "), from: .Nowhere }
+    let .Some(tree) = voice_tree(id) else { return base }
+    base.dir = tree.dir.clone()
+    base.files = voice_tree_files(id, tree, backend)
+    base.from = .Files(tree)
+    base
+}
+
+priv fn piper_voice(stem: str, name: str, language: str) -> SpeechModel {
+    let dir = "vits-piper-$stem"
+    SpeechModel { id: "piper-$stem", name: name.clone(), kind: "vits", dir: dir.clone(), files: ["$stem.onnx", "tokens.txt", "espeak-ng-data"], languages: [language.clone()],
+        from: sherpa_archive("tts-models", dir) }
+}
+
+priv fn piper_ukrainian(name: str, model: str, config: str) -> SpeechModel {
+    let speaker = std.text.ascii_lower_str(name)
+    let stem = "uk_UA-$speaker-high"
+    SpeechModel { id: "piper-$stem", name: "Piper $name (Ukrainian, high)", kind: "vits", dir: "vits-piper-$stem", files: ["$stem.onnx", "tokens.txt"],
+        languages: ["uk"], from: .Piper { url: "$PIPER_FILES/$speaker/high/$stem.onnx", model: model.clone(), config: config.clone() } }
+}
+
+priv fn tts_models() -> Vec<SpeechModel> {
+    let qwen = std.text.ascii_upper_str(voice_backend(voice_platform()))
+    [
+        engine_voice(KOKORO, "Kokoro 1.0", "kokoro", "en es fr hi it ja pt zh"),
+        engine_voice(SUPERTONIC, "Supertonic 3 · OpenRAIL-M", "supertonic", "en ko ja ar bg cs da de el es et fi fr hi hr hu id it lt lv nl pl pt ro ru sk sl sv tr uk vi"),
+        engine_voice(QWEN, "Qwen3-TTS 0.6B · $qwen · 4-bit", "qwen", "en de fr es it pt ru ja ko zh"),
+        SpeechModel { id: KOKORO_EN, name: "Kokoro TTS (English, natural voices)", kind: "kokoro", dir: KOKORO_EN,
+            files: ["model.onnx", "voices.bin", "tokens.txt", "espeak-ng-data"], languages: ["en"], from: sherpa_archive("tts-models", KOKORO_EN) },
+        SpeechModel { id: KOKORO_ZH, name: "Kokoro TTS (Chinese and English, 103 voices)", kind: "kokoro", dir: KOKORO_ZH,
+            files: ["model.onnx", "voices.bin", "tokens.txt", "espeak-ng-data", "lexicon-us-en.txt", "lexicon-zh.txt"], languages: ["zh", "en"],
+            from: sherpa_archive("tts-models", KOKORO_ZH) },
+        engine_voice(HOLOS, "HolosTTS (Українська · Тетяна, Микита, Олекса)", "holos", "uk"),
+        piper_voice("uk_UA-lada-x_low", "Piper Lada (Ukrainian, x_low)", "uk"),
+        piper_ukrainian("Tetiana", "1206d8447b99632badeb63d6132241f76cf551874e5254eb8836db36aed7c85c", "c96a051028976afc74269f73470651384deb6872431f890cad3b6424d09e812b"),
+        piper_ukrainian("Mykyta", "081d253cd246d7d4d698c6dd147b74cad498dafd213527887a3a490519138243", "b5db6b4efb02d4a0e8f128253fd64e82dfa72d1105e9060b0c6fd9610eec6a4f"),
+        piper_ukrainian("Oleksa", "e5524d8d6b3685abd6daa616edae22c782b1eaa1541c0e5922183cf5f2d155b7", "296374263ad11d2c6c187a9e4cedf72a5b7ba3ddfc438da5eb8bf32fda3ede42"),
+        piper_voice("de_DE-thorsten-medium", "Piper TTS (German)", "de"),
+        piper_voice("fr_FR-siwis-medium", "Piper TTS (French)", "fr"),
+        piper_voice("es_ES-davefx-medium", "Piper TTS (Spanish)", "es"),
+        piper_voice("it_IT-paola-medium", "Piper TTS (Italian)", "it"),
+        piper_voice("pt_BR-faber-medium", "Piper TTS (Portuguese (Brazil))", "pt"),
+        piper_voice("pl_PL-gosia-medium", "Piper TTS (Polish)", "pl"),
+        piper_voice("ru_RU-irina-medium", "Piper TTS (Russian)", "ru"),
+        piper_voice("nl_NL-pim-medium", "Piper TTS (Dutch)", "nl"),
+        piper_voice("cs_CZ-jirka-medium", "Piper TTS (Czech)", "cs"),
+        piper_voice("tr_TR-dfki-medium", "Piper TTS (Turkish)", "tr"),
+        piper_voice("sv_SE-nst-medium", "Piper TTS (Swedish)", "sv"),
+    ]
+}
+
+priv fn speech_model(id: str) -> Option<SpeechModel> {
+    for model in stt_models() { if model.id == id { return .Some(model.clone()) } }
+    for model in tts_models() { if model.id == id { return .Some(model.clone()) } }
+    .None
+}
+
 priv fn voice_root(config: Access) -> str { "${config.profile.path}/speech-models" }
 
-// Status asks this every two seconds, so it compares sizes only. Every start
-// of an engine checks the content.
-priv fn voice_complete_tree(root: str, tree: SpeechTree) -> bool needs { std.sys.Fs } {
-    let dir = directory("$root/${tree.dir}")
-    if dir.is_empty() || directory("$dir/runtime").is_empty() { return false }
-    let python = std.sys.Fs.lstat("$dir/${tree.python}") ?? return false
-    if python.kind != std.sys.FileKind.File || python.len == 0 { return false }
-    for asset in tree.assets {
-        if speech_archive(asset.name) { continue }
-        // Changed code must reach the check at the start, which asks to reinstall.
-        if speech_code(asset.name) {
-            if !(std.sys.Fs.exists("$dir/${asset.name}") ?? false) { return false }
-            continue
-        }
-        if !model_entry("$dir/${asset.name}", asset.bytes) { return false }
+priv fn voice_download_route(route: u32) -> bool { route == 2600 || route == 2601 }
+
+priv const KOKORO_SPEAKERS: str = "af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis ef_dora em_alex ff_siwis hf_alpha hf_beta hm_omega hm_psi if_sara im_nicola jf_alpha jf_gongitsune jf_nezumi jf_tebukuro jm_kumo pf_dora pm_alex pm_santa zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia zm_yunyang em_santa"
+
+priv fn voice_speakers(id: str) -> Vec<str> {
+    match id {
+        "kokoro-v1_0" => KOKORO_SPEAKERS.split(" "),
+        "supertonic-3" => ["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"],
+        "qwen3-tts-0.6b" => ["Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu", "Dylan", "Eric", "Ono_Anna", "Sohee"],
+        "holos-uk-v1" => ["tetiana", "mykyta", "oleksa"],
+        _ => [],
+    }
+}
+
+priv fn model_files(dir: str, files: Vec<str>) -> bool needs { std.sys.Fs } {
+    for name in files {
+        let info = std.sys.Fs.stat("$dir/$name") ?? return false
+        if info.kind == std.sys.FileKind.Dir { continue }
+        if info.kind != std.sys.FileKind.File || info.len == 0 { return false }
     }
     true
 }
 
+priv fn model_current(config: Access, model: SpeechModel) -> bool needs { std.sys.Fs } {
+    model_files("${voice_root(config)}/${model.dir}", model.files)
+}
+
+// The folder to run from, or "". An older copy serves until the new one is here.
+priv fn model_home(config: Access, model: SpeechModel) -> str needs { std.sys.Fs } {
+    let root = voice_root(config)
+    if model_files("$root/${model.dir}", model.files) { return "$root/${model.dir}" }
+    for dir in model.replaces { if model_files("$root/$dir", model.files) { return "$root/$dir" } }
+    ""
+}
+
+priv fn model_here(config: Access, model: SpeechModel) -> bool needs { std.sys.Fs } {
+    (model.id == HOLOS && !holos_bundle(config).is_empty()) || !model_home(config, model).is_empty()
+}
+
 priv fn voice_installed(config: Access, id: str) -> bool needs { std.sys.Fs } {
-    if id == KOKORO { return installed_model(voice_root(config), true) }
-    if id == HOLOS && !holos_bundle(config).is_empty() { return true }
-    let .Some(tree) = voice_tree(id) else { return false }
-    voice_complete_tree(voice_root(config), tree)
+    let .Some(model) = speech_model(id) else { return false }
+    model_here(config, model)
 }
 
 priv struct VoiceJob {
     running: bool = false,
-    done: u64 = 0,
-    total: u64 = 0,
+    // None while the server has not said how much there is.
+    percent: Option<u64> = .None,
     error: str = "",
     // A failure is told once to whoever asks to speak. The next request tries again.
     told: bool = false,
@@ -96,103 +240,172 @@ priv fn voice_bytes(tree: SpeechTree) -> u64 {
     total
 }
 
-// The rows upstream sends for its voices. A Holos beside the server needs no
-// download and cannot be removed. A Kokoro waiting in the local inbox is
-// installed from there without a network.
-priv fn voice_catalog(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str needs { std.sys.Fs } {
-    let rows: Vec<str> = []
-    for id in voice_ids() {
-        let name = match id {
-            "kokoro-v1_0" => "Kokoro 1.0",
-            "supertonic-3" => "Supertonic 3 · OpenRAIL-M",
-            "qwen3-tts-0.6b" => "Qwen3-TTS 0.6B · ${std.text.ascii_upper_str(voice_backend(voice_platform()))} · 4-bit",
-            _ => "HolosTTS (Українська · Тетяна, Микита, Олекса)",
-        }
-        let shared = "\"id\":\"$id\",\"description\":${std.json.encode(name)},\"speakers\":${std.json.encode(voice_speakers(id))},\"languages\":${std.json.encode(voice_languages(id))}"
-        if id == HOLOS && !holos_bundle(config).is_empty() {
-            rows.push("{$shared,\"offline\":true,\"importable\":false,\"installed\":true,\"downloading\":false,\"downloadProgress\":null,\"downloadError\":null}")
-            continue
-        }
-        let .Some(tree) = voice_tree(id) else { continue }
-        let job = pages.with_mutex({ mut p => p.voice_files.jobs.lookup(id) }) ?? VoiceJob {}
-        let progress = if job.running && job.total > 0 { "${std.num.min(100, (job.done * 100 + job.total / 2) / job.total)}" } else { "null" }
-        let failed = if job.error.is_empty() { "null" } else { std.json.encode(job.error) }
-        let source = if id == KOKORO && installed_model("${config.profile.path}/speech-inbox", true) { "\"offline\":true,\"importable\":true," } else { "" }
-        rows.push("{$shared,$source\"downloadBytes\":${voice_bytes(tree)},\"installed\":${voice_installed(config, id)},\"downloading\":${job.running},\"downloadProgress\":$progress,\"downloadError\":$failed}")
-    }
-    std.text.join(rows, ",")
+priv fn voice_job(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> VoiceJob {
+    pages.with_mutex({ mut p => p.voice_files.jobs.lookup(id) }) ?? VoiceJob {}
 }
 
-// Accepts a download unless this voice already has one.
-priv fn voice_request(pages: std.sync.Shared<std.sync.Mutex<Pages>>, tree: SpeechTree) {
-    pages.with_mutex { mut p =>
-        if (p.voice_files.jobs.lookup(tree.model) ?? VoiceJob {}).running { return }
-        p.voice_files.jobs.insert(tree.model.clone(), VoiceJob { running: true, total: voice_bytes(tree) })
-        p.voice_files.waiting.push(tree.model.clone())
+// One entry of the status answer, without the fields the web server leaves out.
+priv fn model_row(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, model: SpeechModel, job: VoiceJob, installed: bool) -> str {
+    let out = "{\"id\":\"${model.id}\",\"description\":${std.json.encode(model.name)}"
+    // Only voices with pinned files are measured, as in speechDownloadBytes.
+    if model.id != UK_ASR { if model.from is .Files(tree) { out.push(",\"downloadBytes\":${voice_bytes(tree)}") } }
+    if !model.speakers.is_empty() { out.push(",\"speakers\":${std.json.encode(model.speakers)}") }
+    if !model.languages.is_empty() { out.push(",\"languages\":${std.json.encode(model.languages)}") }
+    let percent = if job.running { if job.percent is .Some(n) { "$n" } else { "null" } } else { "null" }
+    let failed = if job.error.is_empty() { "null" } else { std.json.encode(job.error) }
+    "$out,\"installed\":$installed,\"downloading\":${job.running},\"downloadProgress\":$percent,\"downloadError\":$failed}"
+}
+
+priv fn dictation_model(config: Access, asked: str) -> str needs { std.sys.Fs } {
+    for model in stt_models() { if model.id == asked { return asked.clone() } }
+    if voice_installed(config, STT_PREVIOUS) { return STT_PREVIOUS }
+    if !voice_installed(config, STT_DEFAULT) && voice_installed(config, STT_REPLACED) { return STT_REPLACED }
+    STT_DEFAULT
+}
+
+priv fn dictation_status(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Fs } {
+    let provider = ""
+    let asked = ""
+    for (name, value) in parameters(req) ?? [] {
+        if name == "provider" { provider = value.clone() } else if name == "localModel" { asked = value.clone() }
     }
+    let active = dictation_model(config, asked)
+    let state = ""
+    let rows: Vec<str> = []
+    for model in stt_models() {
+        let job = voice_job(pages, model.id)
+        let installed = model_here(config, model)
+        rows.push(model_row(config, pages, model, job, installed))
+        if model.id != active { continue }
+        state = if installed { "\"available\":true" }
+            else if job.running { "\"available\":false,\"reasonCode\":\"model_download_in_progress\"" }
+            else if !job.error.is_empty() { "\"available\":false,\"reasonCode\":\"model_download_failed\",\"error\":${std.json.encode(job.error)}" }
+            else { "\"available\":false,\"reasonCode\":\"models_missing\"" }
+    }
+    let voices: Vec<str> = []
+    for model in tts_models() {
+        let job = voice_job(pages, model.id)
+        let installed = model_here(config, model)
+        if !installed && !job.running && job.error.is_empty() && (model.kind == "vits" || model.id == KOKORO_EN) { continue }
+        voices.push(model_row(config, pages, model, job, installed))
+    }
+    let lists = "\"models\":[${std.text.join(rows, ",")}],\"ttsModels\":[${std.text.join(voices, ",")}]"
+    if provider == "openai-compatible" { return json(200, "{\"provider\":\"openai-compatible\",\"available\":true,$lists}") }
+    json(200, "{\"provider\":\"local\",$state,\"activeModel\":\"$active\",$lists}")
+}
+
+// Accepts a download unless this model already has one.
+priv fn voice_request(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) {
+    pages.with_mutex { mut p =>
+        if (p.voice_files.jobs.lookup(id) ?? VoiceJob {}).running { return }
+        p.voice_files.jobs.insert(id.clone(), VoiceJob { running: true, percent: .Some(0) })
+        p.voice_files.waiting.push(id.clone())
+    }
+}
+
+// The failure nobody has heard yet. Asking again starts the download anew.
+priv fn voice_failure(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> str {
+    pages.with_mutex { mut p =>
+        let job = p.voice_files.jobs.lookup(id) ?? VoiceJob {}
+        if job.running || job.error.is_empty() || job.told { return "" }
+        p.voice_files.jobs.insert(id.clone(), VoiceJob { error: job.error.clone(), told: true })
+        job.error
+    }
+}
+
+priv fn voice_errored(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> bool {
+    let job = voice_job(pages, id)
+    !job.running && !job.error.is_empty() && !job.told
+}
+
+// Opens a dictation with an engine of this machine, as createSttSession does.
+priv fn dictation_local(options: std.json.Value, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> VoiceStart needs { std.sys.Fs } {
+    let asked = field_text(options, "localModel")
+    let id = dictation_model(config, asked)
+    if id == STT_REPLACED && id != asked && !voice_errored(pages, STT_DEFAULT) { voice_request(pages, STT_DEFAULT) }
+    let .Some(model) = speech_model(id) else { return voice_refused("Unknown local speech model id: $id") }
+    let dir = model_home(config, model)
+    if dir.is_empty() {
+        let error = voice_failure(pages, id)
+        if !error.is_empty() { return .Refused { message: "Failed to download dictation model: $error", retryable: true, reason: "model_download_failed" } }
+        voice_request(pages, id)
+        return .Refused { message: "Dictation model is downloading", retryable: true, reason: "model_download_in_progress" }
+    }
+    if !model_current(config, model) && !voice_errored(pages, id) { voice_request(pages, id) }
+    let words = field_text(options, "localVocabulary")
+    let vocabulary: Option<str> = if (id == UK_ASR || id == STT_DEFAULT) && (options.get("localVocabulary") ?? .Null).as_str().is_some() && dictation_words(words) { .Some(words) } else { .None }
+    .Plan(VoicePlan { source: .Local, model: id, dir, vocabulary, language: voice_string(options.get("language") ?? .Null) })
+}
+
+// Up to twelve lowercase words of 5 to 24 Ukrainian or Latin letters.
+priv fn dictation_words(text: str) -> bool {
+    if text.is_empty() { return true }
+    if action_units(text) > 300 { return false }
+    let words = text.split(" ")
+    if words.len() > 12 { return false }
+    for word in words {
+        let size: u64 = 0
+        for c in word.chars() {
+            if !((c >= 'a' && c <= 'z') || (c >= 0x430 && c <= 0x449) || c == 0x44c || c == 0x44e || c == 0x44f || c == 0x454 || c == 0x456 || c == 0x457 || c == 0x491) { return false }
+            size += 1
+        }
+        if size < 5 || size > 24 { return false }
+    }
+    true
 }
 
 // The answer to a request for speech without its voice, as synthesizeSpeech
 // gives it: Kokoro and Holos start downloading, the others wait for Settings.
-priv fn voice_missing(config: Access, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Fs } {
-    let error = pages.with_mutex { mut p =>
-        let job = p.voice_files.jobs.lookup(id) ?? VoiceJob {}
-        if job.error.is_empty() || job.told { return "" }
-        p.voice_files.jobs.insert(id.clone(), VoiceJob { error: job.error.clone(), told: true })
-        job.error
-    }
+priv fn voice_missing(model: SpeechModel, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response {
+    let error = voice_failure(pages, model.id)
     if !error.is_empty() {
         return json(503, "{\"error\":${std.json.encode("Failed to download TTS model: $error")},\"retryable\":true,\"reasonCode\":\"model_download_failed\"}")
     }
-    if id == KOKORO || id == HOLOS {
-        if voice_tree(id) is .Some(tree) {
-            if id != KOKORO || !kokoro_import(config) { voice_request(pages, tree) }
-            return json(503, r#"{"error":"TTS model is downloading","retryable":true,"reasonCode":"model_download_in_progress"}"#)
-        }
+    if model.id == SUPERTONIC || model.id == QWEN || model.kind == "vits" {
+        return json(503, r#"{"error":"Install a matching voice in Voice settings.","retryable":false,"reasonCode":"models_missing"}"#)
     }
-    json(503, r#"{"error":"Install a matching voice in Voice settings.","retryable":false,"reasonCode":"models_missing"}"#)
-}
-
-priv fn kokoro_import(config: Access) -> bool needs { std.sys.Fs } {
-    let inbox = "${config.profile.path}/speech-inbox"
-    installed_model(inbox, true) && (try std.sys.Fs.rename("$inbox/kokoro-v1_0", "${voice_root(config)}/kokoro-v1_0")).is_ok()
+    voice_request(pages, model.id)
+    json(503, r#"{"error":"TTS model is downloading","retryable":true,"reasonCode":"model_download_in_progress"}"#)
 }
 
 priv fn voice_download_http(req: http.Request, meta: http.RequestMeta, config: Access,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Process } {
     let id = req.param(0) ?? ""
-    if !voice_ids().contains(id) { return problem(400, "Unknown model id") }
-    let .Some(tree) = voice_tree(id) else { return problem(400, "Unknown model id") }
-    if meta.route_id == 2601 { return voice_remove(config, id, tree, pages) }
+    let .Some(model) = speech_model(id) else { return problem(400, "Unknown model id") }
+    if meta.route_id == 2601 { return voice_remove(config, model, pages) }
     if id == SUPERTONIC {
         let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
         if field_text(input, "acceptedLicense") != SUPERTONIC_LICENSE {
             return problem(400, "Accept the Supertonic 3 license in Voice settings.")
         }
     }
-    if voice_installed(config, id) || (id == KOKORO && kokoro_import(config)) { return json(200, r#"{"ok":true,"installed":true}"#) }
-    voice_request(pages, tree)
+    if model_here(config, model) { return json(200, r#"{"ok":true,"installed":true}"#) }
+    voice_request(pages, id)
     json(200, r#"{"ok":true,"installed":false}"#)
 }
 
-priv fn voice_remove(config: Access, id: str, tree: SpeechTree, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+priv fn voice_remove(config: Access, model: SpeechModel, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
     needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Process } {
-    // A copy in the profile can still go, the one beside the server stays.
-    if id == HOLOS && !holos_bundle(config).is_empty() && directory("${voice_root(config)}/${tree.dir}").is_empty() { return problem(400, "This voice came with the server") }
     // Holds the name while the files go, so no download can start among them.
     let busy = pages.with_mutex { mut p =>
-        if (p.voice_files.jobs.lookup(id) ?? VoiceJob {}).running { return true }
-        p.voice_files.jobs.insert(id.clone(), VoiceJob { running: true })
+        if (p.voice_files.jobs.lookup(model.id) ?? VoiceJob {}).running { return true }
+        p.voice_files.jobs.insert(model.id.clone(), VoiceJob { running: true })
         false
     }
     if busy { return problem(400, "Model is downloading") }
-    if id != KOKORO { voice_engine_close(pages, id) }
-    // A Kokoro that came from the local inbox goes back there.
-    let kept = id == KOKORO && (try std.sys.Fs.rename("${voice_root(config)}/kokoro-v1_0", "${config.profile.path}/speech-inbox/kokoro-v1_0")).is_ok()
-    let gone = kept || voice_clear(voice_root(config), tree.dir)
-    pages.with_mutex { mut p => let _ = p.voice_files.jobs.remove(id) }
+    if voice_engines().contains(model.id) { voice_engine_close(pages, model.id) }
+    let root = model_root(config)
+    let gone = voice_clear(root, model.dir)
+    for dir in model.replaces { if !voice_clear(root, dir) { gone = false } }
+    pages.with_mutex { mut p => let _ = p.voice_files.jobs.remove(model.id) }
     if !gone { return problem(500, "Failed to delete model") }
     json(200, r#"{"ok":true}"#)
+}
+
+// A models folder kept on another disk is a link. Its target is what changes.
+priv fn model_root(config: Access) -> str needs { std.sys.Fs } {
+    let root = voice_root(config)
+    std.sys.Fs.resolve(root) ?? root
 }
 
 // Removes one folder of the models folder, without following a link at either.
