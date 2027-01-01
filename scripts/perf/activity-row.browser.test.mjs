@@ -79,6 +79,7 @@ async function createActivityRowFixture() {
     export { nothing as ConnectionNoticeHost, nothing as BackgroundConversation, nothing as VoiceDestination, nothing as SessionDocks, nothing as MessageSelectionBar, nothing as ReadOnlyPromptBanner, nothing as ReadOnlySessionRows, nothing as FolderGoneMoveButton, nothing as DictationStatusControls };
     export { nothing as abortCurrentOperation, nothing as readShownSessionId, nothing as useSelectedNestedSessionFolder, nothing as nodeIdOfLocation, nothing as useNodeMark, nothing as usePromptSession, nothing as useSlotComposerRecording, nothing as composerRadius, nothing as stopPrWatch, nothing as stopExtensionWaits };
     export { no as useChatActionUnavailable, no as isOperatorChildSession, no as useProjectFolderMissing, no as isSessionDirectoryAdmitted, no as useFolderGone, no as useSessionAwaitsDelete, no as useSlotHasComposerRecording };
+    export const machinePathOf = (path) => path;
   `);
   writeFileSync(path.join(fixture, 'chat-input.tsx'), `
     import { SessionActivity } from '@/components/chat/composer/ui/SessionActivity';
