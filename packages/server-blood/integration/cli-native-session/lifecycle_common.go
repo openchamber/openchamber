@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"os"
 	"strings"
 )
 
@@ -118,4 +119,26 @@ func unsafeBrowserPort(port int) bool {
 		return true
 	}
 	return false
+}
+
+func apiHost(host string) string {
+	value := strings.TrimSpace(host)
+	if value == "" || value == "0.0.0.0" {
+		return "127.0.0.1"
+	}
+	if value == "::" || value == "[::]" {
+		return "[::1]"
+	}
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		return value
+	}
+	if ip := net.ParseIP(value); ip != nil && strings.Contains(value, ":") {
+		return "[" + value + "]"
+	}
+	return value
+}
+
+func headlessEnv() bool {
+	value := strings.TrimSpace(strings.ToLower(os.Getenv("OPENCHAMBER_API_ONLY")))
+	return value == "true" || value == "1"
 }

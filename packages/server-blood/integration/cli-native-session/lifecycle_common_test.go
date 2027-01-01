@@ -63,3 +63,12 @@ func TestClosestCommandSuggestions(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestApiHostForUrls(t *testing.T) {
+	cases := map[string]string{"": "127.0.0.1", "0.0.0.0": "127.0.0.1", "::": "[::1]", "[::]": "[::1]", "localhost": "localhost", "192.168.1.5": "192.168.1.5", "::1": "[::1]", "[::1]": "[::1]"}
+	for host, want := range cases {
+		if got := apiHost(host); got != want {
+			t.Fatalf("apiHost(%q)=%q want %q", host, got, want)
+		}
+	}
+}

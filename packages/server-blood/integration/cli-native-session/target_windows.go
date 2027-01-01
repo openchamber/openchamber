@@ -303,10 +303,19 @@ func (i installation) readState() ([]locator, error) {
 }
 
 func (i installation) writeState(list []locator) error {
-	if list == nil {
-		list = []locator{}
+	if len(list) == 0 {
+		if err := os.Remove(i.state); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
 	}
-	raw, err := json.Marshal(list)
+	var raw []byte
+	var err error
+	if len(list) == 1 {
+		raw, err = json.Marshal(list[0])
+	} else {
+		raw, err = json.Marshal(list)
+	}
 	if err != nil {
 		return err
 	}
@@ -341,9 +350,13 @@ func (i installation) check(l locator) (windows.Handle, bool, error) {
 		return 0, false, nil
 	}
 	child, childErr := i.child(l)
-	if childErr != nil || child != l.ChildStarted || tcpOwner(l.Port, 0) != l.PID {
+	if childErr != nil || child != l.ChildStarted {
 		windows.CloseHandle(h)
 		return 0, false, nil
+	}
+	if tcpOwner(l.Port, 0) != l.PID {
+		windows.CloseHandle(h)
+		return 0, false, changed
 	}
 	return h, true, nil
 }

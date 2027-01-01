@@ -90,7 +90,7 @@ func removeLegacyFiles(rec legacyRecord) {
 	}
 }
 
-func loadLegacy(i installation) []liveLocator {
+func loadLegacy(i installation, native map[int]bool) []liveLocator {
 	dir := filepath.Join(i.profile, "run")
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -109,6 +109,10 @@ func loadLegacy(i installation) []liveLocator {
 		}
 		pidPath := filepath.Join(dir, name)
 		jsonPath := filepath.Join(dir, fmt.Sprintf("openchamber-%d.json", port))
+		if native[port] {
+			removeLegacyFiles(legacyRecord{pidPath: pidPath, jsonPath: jsonPath})
+			continue
+		}
 		rawPID, err := os.ReadFile(pidPath)
 		if err != nil {
 			continue
@@ -138,6 +142,10 @@ func loadLegacy(i installation) []liveLocator {
 			continue
 		}
 		if info.Runtime == "desktop" {
+			removeLegacyFiles(rec)
+			continue
+		}
+		if info.PID > 0 && info.PID != pid {
 			removeLegacyFiles(rec)
 			continue
 		}
@@ -178,7 +186,7 @@ func stopLegacy(rec legacyRecord) error {
 			if resp, err := client.Do(req); err == nil {
 				io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()
-				deadline := time.Now().Add(2 * time.Second)
+				deadline := time.Now().Add(30 * time.Second)
 				for time.Now().Before(deadline) && processAlive(rec.PID) {
 					time.Sleep(100 * time.Millisecond)
 				}
@@ -192,6 +200,10 @@ func stopLegacy(rec legacyRecord) error {
 			taskkill := exec.Command(name, "/pid", strconv.Itoa(rec.PID), "/t", "/f")
 			taskkill.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW, HideWindow: true}
 			taskkill.Run()
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) && processAlive(rec.PID) {
+				time.Sleep(100 * time.Millisecond)
+			}
 		}
 		if processAlive(rec.PID) {
 			if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(rec.PID)); err == nil {
@@ -218,12 +230,18 @@ func (o *options) launchFromLegacy(i installation, rec legacyRecord) (launch, er
 		host = "127.0.0.1"
 	}
 	s := launch{Profile: i.profile, Directory: dir, Port: rec.Port, Host: host,
-		ApiOnly: rec.ApiOnly || o.apiOnly, Settings: map[string]string{}}
+		ApiOnly: rec.ApiOnly || o.apiOnly || headlessEnv(), Settings: map[string]string{}}
 	capture := func(value func(string) (string, bool)) {
 		for _, key := range localSettings {
 			if v, ok := value(key); ok {
-				if key == "OPENCHAMBER_ACCOUNT_RELAY_URL" {
+				switch key {
+				case "OPENCHAMBER_ACCOUNT_RELAY_URL":
 					v = savedRelay(v)
+				case "OPENCODE_HOST":
+					v = savedOpenCodeHost(v)
+					if v == "" {
+						continue
+					}
 				}
 				s.Settings[key] = v
 			}

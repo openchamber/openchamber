@@ -158,6 +158,7 @@ type restartOutput struct {
 	Status         string          `json:"status"`
 	RestartedCount int             `json:"restartedCount"`
 	Results        []restartResult `json:"results"`
+	Password       string          `json:"password,omitempty"`
 }
 
 type logsEntry struct {
@@ -319,7 +320,7 @@ func runLifecycle(args []string) bool {
 			}
 		case "--lan":
 			o.lan = true
-		case "--relay", "--show-secrets", "--dry-run", "--qr", "--no-qr", "--token-stdin":
+		case "--relay":
 		default:
 			if strings.HasPrefix(arg, "--") {
 				o.removed = append(o.removed, "Unknown option: "+key)
@@ -480,26 +481,33 @@ func (o *options) protect(s *launch) error {
 		}
 		s.Password = strings.Trim(string(raw), "\ufeff \r\n\t\v\f")
 	case o.supplied:
-		s.Password = o.password
-		if strings.TrimSpace(s.Password) == "" {
-			o.generated = rand.Text()[:16]
+		if strings.TrimSpace(o.password) == "" {
+			if o.generated == "" {
+				o.generated = rand.Text()[:16]
+			}
 			s.Password = o.generated
+		} else {
+			s.Password = o.password
 		}
 	case s.Password != "":
 	default:
-		value := strings.TrimSpace(os.Getenv("OPENCHAMBER_UI_PASSWORD"))
-		if value != "" {
+		if value, ok := os.LookupEnv("OPENCHAMBER_UI_PASSWORD"); ok && strings.TrimSpace(value) != "" {
+			s.Password = value
+		} else if value, ok := os.LookupEnv("OPENCHAMBER_LOCAL_UI_PASSWORD"); ok && strings.TrimSpace(value) != "" {
 			s.Password = value
 		}
 	}
-	if s.Password != "" && (strings.TrimSpace(s.Password) == "" || strings.ContainsRune(s.Password, 0) || len(s.Password) > 30000) {
-		return errors.New("Invalid or blank UI password.")
+	if s.File != "" || o.supplied || s.Password != "" {
+		if strings.TrimSpace(s.Password) == "" || strings.ContainsRune(s.Password, 0) || len(s.Password) > 30000 {
+			return errors.New("Invalid or blank UI password.")
+		}
 	}
 	return nil
 }
 
 var localSettings = []string{"OPENCHAMBER_CHATS_DIR", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_SERVER_DIR",
-	"OPENCODE_BINARY", "OPENCODE_SKIP_START", "OPENCHAMBER_SKIP_OPENCODE_START", "NODE_BINARY", "OPENCHAMBER_NODE_BINARY",
+	"OPENCODE_BINARY", "OPENCODE_SKIP_START", "OPENCHAMBER_SKIP_OPENCODE_START", "OPENCODE_HOST", "OPENCODE_HOSTNAME",
+	"OPENCODE_PORT", "NODE_BINARY", "OPENCHAMBER_NODE_BINARY",
 	"OPENCHAMBER_BUN_BINARY", "OPENCHAMBER_GIT_BINARY", "OPENCHAMBER_WSL_BINARY", "OPENCHAMBER_ACCOUNT_API_URL", "OPENCHAMBER_ACCOUNT_RELAY_URL"}
 
 // Web saves only the relay origin. "invalid" keeps a restart from falling
@@ -514,6 +522,30 @@ func savedRelay(raw string) string {
 		return "invalid"
 	}
 	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+}
+
+func savedOpenCodeHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		if strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return u.Scheme + "://" + host + ":" + port
 }
 
 func (s launch) environment(i installation) []string {
@@ -1006,7 +1038,11 @@ func (o *options) execute() error {
 			entry.Close()
 		}
 	}()
-	legacy := loadLegacy(i)
+	nativePorts := map[int]bool{}
+	for _, entry := range live {
+		nativePorts[entry.Port] = true
+	}
+	legacy := loadLegacy(i, nativePorts)
 	targets := make([]liveLocator, 0, len(live)+len(legacy))
 	targets = append(targets, live...)
 	targets = append(targets, legacy...)
@@ -1314,7 +1350,7 @@ func (o *options) execute() error {
 				if len(s.Token) < 32 {
 					return errors.New("Invalid local token.")
 				}
-				if o.apiOnly {
+				if o.apiOnly || headlessEnv() {
 					s.ApiOnly = true
 				}
 			}
@@ -1369,7 +1405,11 @@ func (o *options) execute() error {
 			}
 		}
 		if o.json {
-			o.showJSON(restartOutput{Status: "ok", RestartedCount: len(results), Results: results})
+			out := restartOutput{Status: "ok", RestartedCount: len(results), Results: results}
+			if o.generated != "" {
+				out.Password = o.generated
+			}
+			o.showJSON(out)
 		} else if o.quiet {
 			line := fmt.Sprintf("restarted %d", len(results))
 			if o.generated != "" {
@@ -1386,6 +1426,15 @@ func (o *options) execute() error {
 	}
 
 	// start / serve
+	for _, entry := range legacy {
+		if o.explicitPort && entry.Port != o.port {
+			continue
+		}
+		if o.explicitPort && entry.Port == o.port {
+			return fmt.Errorf("OpenChamber is already running on port %d (PID: %d)", entry.Port, entry.PID)
+		}
+		return fmt.Errorf("An OpenChamber server from an earlier version is running on port %d. Stop it with `openchamber stop --port %d` before starting another.", entry.Port, entry.Port)
+	}
 	effectiveHost := resolveHost(o)
 	port, notice, err := o.choosePort(i, targets)
 	if err != nil {
@@ -1395,11 +1444,17 @@ func (o *options) execute() error {
 	if err != nil {
 		return err
 	}
-	s := launch{Profile: i.profile, Directory: dir, Port: port, Host: effectiveHost, Settings: map[string]string{}, ApiOnly: o.apiOnly}
+	s := launch{Profile: i.profile, Directory: dir, Port: port, Host: effectiveHost, Settings: map[string]string{}, ApiOnly: o.apiOnly || headlessEnv()}
 	for _, key := range localSettings {
 		if value, ok := os.LookupEnv(key); ok {
-			if key == "OPENCHAMBER_ACCOUNT_RELAY_URL" {
+			switch key {
+			case "OPENCHAMBER_ACCOUNT_RELAY_URL":
 				value = savedRelay(value)
+			case "OPENCODE_HOST":
+				value = savedOpenCodeHost(value)
+				if value == "" {
+					continue
+				}
 			}
 			s.Settings[key] = value
 		}
@@ -1510,7 +1565,7 @@ func (o *options) execute() error {
 			humanWarning(networkWarning)
 		}
 	}
-	urlText := fmt.Sprintf("http://127.0.0.1:%d/", next.Port)
+	urlText := fmt.Sprintf("http://%s:%d/", apiHost(next.Host), next.Port)
 	if o.json {
 		status := "ok"
 		if len(messages) > 0 {

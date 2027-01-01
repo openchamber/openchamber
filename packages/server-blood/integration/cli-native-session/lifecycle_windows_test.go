@@ -67,12 +67,34 @@ func TestLegacyDeadRecordIsRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	i := installation{profile: dir}
-	if got := loadLegacy(i); len(got) != 0 {
+	if got := loadLegacy(i, nil); len(got) != 0 {
 		t.Fatalf("dead legacy record reported live: %+v", got)
 	}
 	for _, path := range []string{pidPath, jsonPath} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("stale legacy file kept: %s", path)
 		}
+	}
+}
+
+func TestEmptyStateIsRemovedAndSingleIsObject(t *testing.T) {
+	dir := t.TempDir()
+	i := installation{state: filepath.Join(dir, "state")}
+	one := []locator{{Parent: 1, PID: 2, Port: 3000, Started: 3, ChildStarted: 4, Section: windows.Handle(5), Identity: "a", Protected: true, LaunchMode: "daemon", Host: "127.0.0.1"}}
+	if err := i.writeState(one); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(i.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) == 0 || raw[0] != '{' {
+		t.Fatalf("single state is not an object: %s", raw)
+	}
+	if err := i.writeState(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(i.state); !os.IsNotExist(err) {
+		t.Fatalf("empty state file kept: %v", err)
 	}
 }
