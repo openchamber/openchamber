@@ -80,8 +80,8 @@ priv enum CardAnswer { Data { doc: std.json.Value, errors: std.json.Value }, Gon
 priv fn card_pause(mut pauses: CardPauses, host: str, res: http.ClientResponse) needs { std.sys.Clock } {
     let now = machine_time()
     let wait: u64 = 60000
-    let after = std.num.parse_u64(res.header("retry-after") ?? "") ?? 0
-    let reset = (std.num.parse_u64(res.header("x-ratelimit-reset") ?? "") ?? 0) * 1000
+    let after = std.num.min(std.num.parse_u64(res.header("retry-after") ?? "") ?? 0,900)
+    let reset = std.num.min(std.num.parse_u64(res.header("x-ratelimit-reset") ?? "") ?? 0,1000000000000) * 1000
     if after > 0 { wait = after * 1000 } else if reset > now { wait = reset - now }
     let until = now + std.num.min(wait,900000)
     if until > (pauses.hosts.lookup(host) ?? 0) { pauses.hosts.insert(host.clone(),until) }

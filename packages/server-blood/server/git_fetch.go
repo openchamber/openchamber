@@ -1558,7 +1558,12 @@ func forgeFetch(q forgeRequest) forgeReply {
 		if q.Redirect == "error" || len(seen) > 20 {
 			return errForgeRedirect
 		}
-		if !sameOrigin(next.URL, seen[len(seen)-1].URL) {
+		// Go copies the first headers again on every hop, so one foreign hop is enough.
+		foreign := !sameOrigin(next.URL, seen[len(seen)-1].URL)
+		for i := 1; i < len(seen); i++ {
+			foreign = foreign || !sameOrigin(seen[i].URL, seen[i-1].URL)
+		}
+		if foreign {
 			for _, name := range []string{"Authorization", "Proxy-Authorization", "Cookie"} {
 				next.Header.Del(name)
 			}
