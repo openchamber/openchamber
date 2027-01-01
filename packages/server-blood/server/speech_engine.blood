@@ -10,7 +10,8 @@ priv struct VoiceEngine {
     idle: u64 = 0,
 }
 
-priv linear struct VoiceChild { id: str, child: std.sys.IoChild }
+// `spoke` once it has answered.
+priv linear struct VoiceChild { id: str, child: std.sys.IoChild, spoke: bool = false }
 
 // Resting processes. The scope that provides this ends whatever is left.
 priv shareable service VoiceProcs {
@@ -43,7 +44,7 @@ priv fn voice_shutdown(move list: std.sync.Mutex<Vec<VoiceChild>>) needs { std.s
 }
 
 priv fn voice_kill(move owned: VoiceChild) needs { std.sys.Process } {
-    let VoiceChild { id: _, child } = move owned
+    let VoiceChild { id: _, child, spoke: _ } = move owned
     std.sys.IoChild.abort(move child)
 }
 
@@ -129,11 +130,11 @@ priv fn voice_ask(id: str, launch: Option<VoiceLaunch>, line: str, pages: std.sy
     let (reply, kept) = match voice_child(launch, VoiceProcs.take(id)) {
         .Err(refused) => (move refused, false),
         .Ok(owned) => {
-            let answer = voice_answer(mut owned.child, line, pages, limit, id)
+            let answer = voice_answer(mut owned.child, line, pages, limit, id, !owned.spoke)
             // The process stays only after a whole answer.
             let whole = answer is .Line(_)
             let stay = whole && pages.with_mutex { mut p => !(p.voice_files.engines.lookup(id) ?? VoiceEngine {}).closed }
-            if stay { VoiceProcs.keep(move owned) } else { voice_kill(move owned) }
+            if stay { owned.spoke = true; VoiceProcs.keep(move owned) } else { voice_kill(move owned) }
             (move answer, stay)
         }
     }
@@ -158,10 +159,10 @@ priv fn voice_child(launch: Option<VoiceLaunch>, move kept: Option<VoiceChild>) 
 priv const VOICE_REFUSED: str = "Speech engine could not synthesize this text"
 priv const VOICE_STOPPED: str = "Speech engine stopped before returning audio"
 
-priv fn voice_answer(mut child: std.sys.IoChild, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64, id: str) -> VoiceReply needs { VoiceProcs, std.sys.Clock } {
+priv fn voice_answer(mut child: std.sys.IoChild, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, limit: u64, id: str, fresh: bool) -> VoiceReply needs { VoiceProcs, std.sys.Clock } {
     let worker = id == SPEECH_WORKER
     let said = std.bytes.Bytes.new()
-    if (try child.write_all("$line\n")).is_err() { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { voice_ended(mut child, mut said, id, line) }) }
+    if (try child.write_all("$line\n")).is_err() { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { voice_ended(mut child, mut said, id, line, fresh) }) }
     let start = std.sys.Clock.now()
     let out = std.bytes.Bytes.new()
     while std.sys.Clock.now() - start < limit {
@@ -173,7 +174,7 @@ priv fn voice_answer(mut child: std.sys.IoChild, line: str, pages: std.sync.Shar
             std.sys.IoError { kind: .TimedOut, .. } => continue,
             std.sys.IoError { .. } => 0,
         }
-        if count == 0 { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { voice_ended(mut child, mut said, id, line) }) }
+        if count == 0 { return .Failed(if worker { speech_worker_end(mut child, mut said) } else { voice_ended(mut child, mut said, id, line, fresh) }) }
         if out.view_of()[out.len() - 1] != 10 { continue }
         out.truncate(out.len() - 1)
         // Python ends a line with both on Windows.
@@ -183,29 +184,36 @@ priv fn voice_answer(mut child: std.sys.IoChild, line: str, pages: std.sync.Shar
     .Failed(if worker { "Dictation worker request timed out" } else { VOICE_STOPPED })
 }
 
-// The page only learns that the engine stopped, as in packages/web. The reason
-// goes to the log, without lines that repeat the spoken text.
-priv fn voice_ended(mut child: std.sys.IoChild, mut said: std.bytes.Bytes, id: str, line: str) -> str needs { VoiceProcs, std.sys.Clock } {
+// The page only learns that the engine stopped, as in packages/web. The log gets
+// the reason of an engine that never answered. Later stderr may come from an
+// earlier request, whose text is no longer known here.
+priv fn voice_ended(mut child: std.sys.IoChild, mut said: std.bytes.Bytes, id: str, line: str, fresh: bool) -> str needs { VoiceProcs, std.sys.Clock } {
     let (status, text) = speech_child_end(mut child, mut said)
-    VoiceProcs.note("$id stopped ($status): ${voice_reason(text, line)}")
+    VoiceProcs.note(if fresh { "$id stopped ($status): ${voice_reason(text, line)}" } else { "$id stopped ($status) after earlier answers" })
     VOICE_STOPPED
 }
 
+// The last line of stderr without paths, or nothing of it when it shares a word
+// with the spoken text.
 priv fn voice_reason(text: str, line: str) -> str {
+    let last = ""
+    let rows: u64 = 0
+    for row in text.lines() { if !row.trim().is_empty() { last = row.trim().clone(); rows += 1 } }
+    if last.is_empty() { return "no stderr" }
+    // The start of a longer line was cut off, perhaps inside a word.
+    if rows == 1 && text.len() > 400 { return "(hidden)" }
     let asked = std.json.Value.parse_bytes(std.bytes.of_str(line)) ?? .Null
     let spoken = if asked is .List { items } && items.len() > 0 && items[0] is .Str { value: first } { first.clone() } else { line.clone() }
-    let words: Vec<str> = []
-    // Python writes letters it cannot show as \u0441.
-    words.push("\\u")
-    for word in spoken.split(" ") { if word.len() >= 3 { words.push(word.clone()) } }
-    let kept: Vec<str> = []
-    for row in text.lines() {
-        if row.trim().is_empty() { continue }
-        let repeats = false
-        for word in words { if row.contains(word) { repeats = true; break } }
-        kept.push(if repeats { "(hidden)" } else { row.trim().clone() })
+    let low = std.text.lower(last)
+    let word = ""
+    for c in "${std.text.lower(spoken)} ".chars() {
+        if std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
+        if word.len() >= 3 && low.contains(word) { return "(hidden)" }
+        word = ""
     }
-    if kept.is_empty() { "no stderr" } else { std.text.join(kept, " | ") }
+    let parts: Vec<str> = []
+    for part in last.split(" ") { parts.push(if part.contains("/") || part.contains("\\") { "(path)" } else { part.clone() }) }
+    std.text.join(parts, " ")
 }
 
 priv fn voice_engine_close(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { VoiceProcs, std.sys.Process } {

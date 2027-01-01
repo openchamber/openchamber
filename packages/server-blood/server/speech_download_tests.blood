@@ -97,9 +97,12 @@ test "an engine speaks again without a restart and ends with its request" {
 }
 
 test "the reason an engine stopped keeps the spoken text to itself" {
-    let line = "[\"Secret words here\",0]"
-    assert voice_reason("Traceback\n  File \"<string>\", line 4\nImportError: DLL load failed\n", line) == "Traceback | File \"<string>\", line 4 | ImportError: DLL load failed"
-    assert voice_reason("bad text: Secret\nbad \\u0441\nlast", line) == "(hidden) | (hidden) | last"
+    let line = "[\"Hello, Secret!\\nПривіт\",0]"
+    assert voice_reason("Traceback\n  File \"/home/me/x.py\", line 4\nImportError: DLL load failed\n\n", line) == "ImportError: DLL load failed"
+    assert voice_reason("x\nNo file C:\\Users\\Jo Ann\\a.dll or /home/jo/b\n", line) == "No file (path) (path) or (path)"
+    for last in ["bad token 'hello'", "SECRET", "не привіт"] { assert voice_reason("x\n$last", line) == "(hidden)" }
+    assert voice_reason("x\n'\\u041f\\u0440'", line) == "(path)"
+    assert voice_reason("a ".repeat(240), line) == "(hidden)"
     assert voice_reason("", line) == "no stderr"
 }
 
