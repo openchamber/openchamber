@@ -1,10 +1,10 @@
 namespace server
 
-priv fn windows_peer_identity(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc, PushDisk } {
+priv fn profile_identity(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc, PushDisk } {
     let profile = std.os.DirFd.open_dir(config.profile.path) ?? return .None
     defer profile.close_quiet()
     if !valid_profile_dir(config,profile) { return .None }
-    let id = publication_signer(config,profile,"")
+    let id = publication_signer(config,"")
     if id.is_empty() || !valid_profile_dir(config,profile) { return .None }
     .Some(move id)
 }
@@ -137,6 +137,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
     let rules = web_rules(config)
     let upload_rules = web_rules(config)
     provide { Managed(children), Routes(rules, version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), WebWork(rules), http.WorkerLane.FromPool(pool), http.LiteralLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config), Squeezed(pages, rules) } {
+        let share_stop = std.sync.Channel.new<u8>(1)
+        defer share_stop.release()
         scope {
             let previews = fork { preview_loop(pages,queue,bells) }
             let lanes = fork { upload_lanes(uploads, config, upload_rules, upload_max, upload_root, pages) }
@@ -166,8 +168,6 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
             let asked = fork { if ext_open(config) { ext_calls_serve(config, pages, queue, asked_env, callers, jobs) } }
             let environments = fork { environment_loop(config, pages, bells) }
             let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
-            let share_stop = std.sync.Channel.new<u8>(1)
-            defer share_stop.release()
             let shares = fork { local_share_loop(config,pages,queue,answers,share_stop) }
             let relays = fork { relay_loop(config,share_stop) }
             let dreams = fork { dream_loop(config,pages,links,share_stop) }
@@ -419,7 +419,8 @@ priv fn serve(spaces_hub: SpaceHub, wake: std.sync.Mutex<http.OffloadWake>, port
                 std.tasks.Task.join_ok<()>(move duplex)
                 std.tasks.Task.join_ok<()>(move shares)
                 std.tasks.Task.join_ok<()>(move relays)
-                std.tasks.Task.join_ok<()>(move dreams)
+                // A silent OpenCode must not hold up the stop.
+                std.tasks.Task.cancel(move dreams)
                 std.tasks.Task.join_ok<()>(move lead_reviews)
                 std.tasks.Task.join_ok<()>(move monitoring)
                 uploads.close()
@@ -640,7 +641,7 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     }
                 }
                 if config.embedded_updates || config.embedded_forward {
-                    if DesktopChannel.open() != 1 {
+                    if DesktopChannel.open_calls(0) != 1 {
                         return startup_refused("embedded control channel")
                     }
                 }
@@ -678,6 +679,11 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     config.dist.is_empty() || DesktopChannel.open() != 1 { return 78 }
                 config.desktop_channel = true
                 if std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true") { config.desktop_notify = true }
+                config.embedded_updates = std.sys.Env.var("OPENCHAMBER_EMBEDDED_UPDATES") == .Some("1")
+                config.embedded_forward = std.sys.Env.var("OPENCHAMBER_EMBEDDED_FORWARD") == .Some("1")
+                if (config.embedded_updates || config.embedded_forward) && DesktopChannel.open_calls(1) != 1 {
+                    return startup_refused("desktop call channel")
+                }
             }
             if durable_requested() {
                 if !valid_profile(config) { return 78 }
@@ -883,14 +889,11 @@ priv fn launch(login_path: str = "") -> u8 needs { occrypt.Crypto, Front, Native
                     std.sys.Stdio.eprintln("Profile unavailable: check and finish the message queue in web before switching servers")
                     return 78
                 }
-                // The Windows transport DLL predates machine binding. Reuse
-                // the profile's public signing identity without starting Relay.
-                if std.os.target() is .Windows && !config.durable.home.is_empty() &&
-                    config.server_id.is_empty() && !config.token.is_empty() && relay_owner_host(config) {
-                    if node_store(config) is .Some(store) && store.hubs_allowed {
-                        if windows_peer_identity(config) is .Some(id) { config.server_id = id.clone() }
-                        else if config.embedded_forward { return startup_refused("embedded machine identity") }
-                    }
+                // Other computers know this one by the profile's public signing
+                // identity. It exists whether or not Relay is on.
+                if !config.durable.home.is_empty() && config.server_id.is_empty() && !config.token.is_empty() && relay_owner_host(config) {
+                    if profile_identity(config) is .Some(id) { config.server_id = id.clone() }
+                    else if config.embedded_forward { return startup_refused("embedded machine identity") }
                 }
                 let queue = std.sync.Shared.new_mutex(queue_init(config))
                 defer queue.release_mutex()

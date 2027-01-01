@@ -2,13 +2,30 @@ namespace server
 
 // A walkthrough published by link, with a PIN or for anyone who has it.
 
-priv fn publication_signer(config:Access,_profile:std.os.DirFd,expected:str) -> str needs { PushDisk } {
+priv fn publication_signer(config:Access,expected:str) -> str needs { PushDisk } {
     let dir = push_profile_lock(config)
     if dir < 0 { return "" }
     defer PushDisk.unlock(dir)
     let fields = std.json.object()
     fields.push("serverId",.Str(expected.clone()))
     field_text(relay_call(dir,"bind",fields.finish()),"id")
+}
+
+// The revision of the administrator's file and what it allows. The transport
+// reads the file again right before each request.
+priv fn publication_policy(env:occapabilities.PolicyEnv,pin:str) -> (str,occapabilities.RelayPolicy)
+    needs { std.sys.Fs, occapabilities.Idna } {
+    match std.os.target() {
+        .Windows => occapabilities.windows_publication(env,pin),
+        _ => (relay_revision(),env.relay(pin)),
+    }
+}
+
+// Sealing, signing and the request to the relay are in push_publication.go on every system.
+priv fn publication_call(config:Access,base:str,revision:str,server:str,packet:std.json.Value) -> std.json.Value needs { PushDisk } {
+    relay_call(-1,"publication",squad_fields([("path",.Str(base.clone())),("content",.Str(revision.clone())),("serverId",.Str(server.clone())),
+        ("root",.Str(config.profile.path.clone())),("dev",std.json.Value.from_u64(config.profile.dev)),("ino",std.json.Value.from_u64(config.profile.inode)),
+        ("body",packet.clone())]))
 }
 
 priv fn publication_base(address:str) -> str {

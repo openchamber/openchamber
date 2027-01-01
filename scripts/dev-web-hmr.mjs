@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
+import { canBuildServer, createBloodApi } from './lib/dev-blood.mjs';
 import { useBlood } from './workspace-runtime.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,7 +19,8 @@ const uiRoot = path.join(repoRoot, 'packages/ui');
 const serverOnly = process.argv.slice(2).includes('--server-only');
 const lanUi = !serverOnly && process.argv.includes('--lan-ui');
 const bloodPackage = process.env.OPENCHAMBER_HMR_BLOOD;
-const fromCheckout = !bloodPackage && (serverOnly || lanUi || useBlood || process.argv.includes('--blood'));
+const wantsBlood = Boolean(bloodPackage) || serverOnly || lanUi || useBlood || process.argv.includes('--blood');
+const fromCheckout = wantsBlood && !bloodPackage && canBuildServer();
 const bunExecutable = serverOnly ? null : resolveBunExecutable();
 
 function run(label, command, args, env = {}, options = {}) {
@@ -124,25 +126,25 @@ function clearViteCache() {
 }
 
 let blood = null;
-if (bloodPackage || fromCheckout) {
+if (wantsBlood) {
   try {
     if (lanUi) {
       const { isNetworkAccessBlocked } = await import('../packages/host-shared/lib/enterprise-mode.ts');
       networkBlocked = isNetworkAccessBlocked;
       if (networkBlocked()) throw new Error('LAN access is disabled by enterprise policy.');
     } else if (!['127.0.0.1', 'localhost'].includes(hmrHost)) {
-      throw new Error('OPENCHAMBER_HMR_BLOOD: the server answers only on this machine; unset OPENCHAMBER_HMR_HOST');
+      throw new Error('The server answers only on this machine. Unset OPENCHAMBER_HMR_HOST or run bun run dev --lan-ui');
     }
-    const { createBloodApi } = await import('./lib/dev-blood.mjs');
     blood = createBloodApi({
       packagePath: bloodPackage,
       nativeCli: serverOnly && !fromCheckout,
-      checkout: fromCheckout ? repoRoot : undefined,
+      checkout: repoRoot,
       port: backendPort,
       onCrash: (code, signal) => {
         console.error(`[dev] Blood server exited (code=${code ?? 'null'} signal=${signal ?? 'none'}); type rs and press Enter to start it again`);
       },
     });
+    if (lanUi && blood.needsPassword) throw new Error('Set OPENCHAMBER_UI_PASSWORD first: with --lan-ui everyone on your network can open this server.');
   } catch (error) {
     console.error(`[dev] ${error.message}`);
     process.exit(1);
@@ -278,6 +280,7 @@ if (blood) {
     console.log(fromCheckout
       ? `[dev] Blood from checkout.${watchServer ? ' Watching server sources.' : ''} Type rs and press Enter to rebuild and restart.`
       : '[dev] API server: prebuilt Blood; type rs and press Enter to restart it');
+    if (blood.note) console.log(`[dev] ${blood.note}`);
     let restarting = false;
     let pending = false;
     const restart = () => {

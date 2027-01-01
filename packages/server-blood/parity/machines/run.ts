@@ -102,4 +102,4 @@ if (accepted) {
 for (const line of lines) console.log(line);
 if (out) writeFileSync(out, JSON.stringify(Object.fromEntries([...results].map(([pair, found]) => [pair, Object.fromEntries(found)])), null, 1));
 console.log(`${measure.size} scenes, ${pairs.length} pairs, ${Math.round((performance.now() - began) / 1000)} s`);
-process.exit(measure.size === 0 || failed > 0 ? 2 : total > 0 ? 1 : 0);
+process.exit((measure.size === 0 && only.source === '.') || failed > 0 ? 2 : total > 0 ? 1 : 0);

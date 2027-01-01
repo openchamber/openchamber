@@ -9,60 +9,18 @@ priv struct LocalSchedule {
     again:bool = false,
 }
 
-// The account device of this process and the ones it was before. Account sync
-// writes the file, and what another process left there says nothing.
-priv fn account_devices(projects:str) -> (str,Vec<str>) needs { std.sys.Fs } {
-    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow("$projects/.account-sync/this-device.json",65536) else { return ("",[]) }
-    let raw = bytes.to_str() ?? return ("",[])
-    let value = std.json.Value.parse(raw) ?? return ("",[])
-    let (pid,_) = std.sys.Fs.temp_seed("device")
-    if field_text(value,"process") != "$pid" { return ("",[]) }
-    (field_text(value,"device"),std.json.decode<Vec<str>>(queue_value(value,"devices").encode()) ?? [])
-}
-
-priv fn timer_commit(view:LocalSchedule,candidate:ocschedule.Project,effect:ocschedule.Effect) -> ocdispatch.Reply
-    needs { std.sys.Fs,std.os.Libc,std.sys.Clock } {
-    let after = queue_value(candidate.config,"scheduledTasks")
-    let gone: Vec<str> = []
-    let before = queue_value(view.base.project.config,"scheduledTasks")
-    for i in 0..before.len() {
-        let task = before.at_view(i) ?? break
-        let id = field_text(task,"id")
-        let now = loop_row(after,id)
-        if !field_text(task,"loopFile").is_empty() || !now.is_null() && field_text(now,"loopFile").is_empty() { continue }
-        let synced = task.get_view("runsOn").is_some() || task.get_view("syncEnabled").is_some() || task.get_view("takenOver").is_some()
-        if synced || !view.source.devices.is_empty() { gone.push(id.clone()) }
-    }
-    let saved = ocprojectstore.commit_deleting(view.source,view.scope,view.base,candidate,effect,
-        ocknowledge.storage(view.scope.owner,view.source.id).id,gone)
-    if saved.status != 200 { return saved }
-    // approvePersonalLoop: a person turned on a loop that came from another machine.
-    if effect is .Write { file,replacement:.Some(_) } && file.synced {
-        let folder = std.path.parent(file.path) ?? ""
-        let name = file.path[folder.len()+1..file.path.len()].clone()
-        for i in 0..after.len() {
-            let row = after.at_view(i) ?? break
-            if field_text(row,"loopFile") == file.path && queue_flag(row,"enabled") {
-                let _ = try std.sys.Fs.write_atomic("$folder/.account-sync/$name","approved")
-            }
-        }
-    }
-    saved
-}
-
 priv fn local_schedule(config:Access,project:str) -> Option<LocalSchedule>
     needs { std.os.Libc,std.sys.Clock,std.sys.Fs } {
     let owner = config.profile.path.clone()
-    let (device,devices) = account_devices("$owner/projects")
-    let source = ocprojectstore.Source { device:device.clone(),devices:devices.clone(), projects:"$owner/projects",home:config.options.home.clone(),
+    let source = ocprojectstore.Source { projects:"$owner/projects",home:config.options.home.clone(),
         id:project.clone(),machine:owner.clone(),worktree:config.root.clone(),timezone:managed_clock_zone(),signed_out:true }
-    let scope = ocschedule.Scope { account:device.clone(),owner:owner.clone(),access:ocdispatch.Scope { caller:.Human,allowed:true,
+    let scope = ocschedule.Scope { owner:owner.clone(),access:ocdispatch.Scope { caller:.Human,allowed:true,
         project:project.clone(),owner:owner.clone(),directory:config.root.clone(),now:machine_time() } }
     let .Ok(base) = ocprojectstore.load(source,scope) else { return .None }
     for file in base.loops {
         if file.personal && (!schedule_core(config) || (source.home != "$owner/opencode" && source.home != config.durable.home)) { return .None }
     }
-    let context = ocschedule.Context { device:move device,devices:move devices, loops:base.loops.clone(),timezone:source.timezone.clone(),machine:owner.clone(),signed_out:true,targets:[],directories:[config.root.clone()] }
+    let context = ocschedule.Context { loops:base.loops.clone(),timezone:source.timezone.clone(),machine:owner.clone(),signed_out:true,targets:[],directories:[config.root.clone()] }
     .Some(LocalSchedule { source,scope,base,context })
 }
 
@@ -181,7 +139,7 @@ priv fn local_settle(mut q:QueueOwner,config:Access,view:LocalSchedule,run:Queue
     let result = candidate.settle(view.scope,run.key,run.run_id,run.due,ocdispatch.Reply { status:200,
         json:"{\"status\":\"$status\",\"sessionId\":${std.json.encode(run.session)},\"directory\":${std.json.encode(directory)}}" })
     if result.reply.status != 200 { return .None }
-    if timer_commit(view,candidate,.None).status != 200 { return .None }
+    if ocprojectstore.commit(view.source,view.scope,view.base,candidate,.None).status != 200 { return .None }
     schedule_publish_committed(mut q.schedule_notices,result.events,std.sys.Clock.now())
     if status != "queued" { queue_use_slot(mut q,config,run.key,local_slot(view,run),machine_time()) }
     .Some(move result.reply.json)
@@ -219,7 +177,7 @@ priv fn local_start(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwne
         let fence = move_writer_take(config, session)
         if move_writer_denied(fence) is .Some(answer) { return answer }
         defer move_writer_leave(fence)
-        let saved = timer_commit(view,candidate,step.effect)
+        let saved = ocprojectstore.commit(view.source,view.scope,view.base,candidate,step.effect)
         if !schedule_saved(view.source,view.scope,saved.status,key.id,run_id) { return json(saved.status,saved.json.clone()) }
         let fresh = local_schedule(config,view.source.id) ?? return problem(503,"Project unavailable")
         if !schedule_claims(fresh.base.project,id,run_id) { return problem(409,"Project changed") }

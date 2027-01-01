@@ -10,7 +10,7 @@ priv fn space_test_arc_json(text: str) -> std.json.Value { std.json.Value.parse(
 
 priv fn space_test_arc_info(id: str, parent: str, title: str) -> std.json.Value {
     let shown = if title.is_empty() { "chat $id" } else { title.clone() }
-    let parent_part = if parent.is_empty() { "".clone() } else { ",\"parentID\":${std.json.encode(parent)}" }
+    let parent_part = if parent.is_empty() { "" } else { ",\"parentID\":${std.json.encode(parent)}" }
     space_test_arc_json("{\"id\":${std.json.encode(id)},\"projectID\":\"p1\",\"cost\":0,\"tokens\":{\"input\":0,\"output\":0,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}},\"time\":{\"created\":1,\"updated\":2},\"title\":${std.json.encode(shown)}$parent_part}")
 }
 

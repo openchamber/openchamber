@@ -152,6 +152,8 @@ priv struct Access {
     foreground_host: str = "",
     desktop_lan_blocked: str = "",
     open_ui: bool = false,
+    // Names this start of a container for its health check.
+    container: str = "",
     cli_ui: bool = false,
     chats_root: str = "",
     proxy_origin: str = "",
