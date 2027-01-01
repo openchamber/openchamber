@@ -1,6 +1,6 @@
 // Trackers that an extension brings: descriptors, sign-in, reads, writes and what stays after it is gone.
 import { ok, scene, type Json, type Scene, type Step, type World } from '../scm/build.ts';
-import { installed, type Guest, type Rule } from '../scm/guest.ts';
+import { dropped, granted, installed, type Guest, type Rule } from '../scm/guest.ts';
 
 const site = 'https://tracker.example.com';
 const state = { id: 's-1', name: 'Doing', category: 'in-progress' };
@@ -23,7 +23,7 @@ const rules: Record<string, Rule> = {
 const offer = (more: Record<string, Json> = {}): Record<string, Json> => ({ tracker: { wire: 1, label: 'Acme Track', instances: { kind: 'user', label: 'Server', placeholder: site },
   auth: { token: { header: 'authorization', scheme: 'bearer', scopes: ['read'], createPath: '/tokens' }, oauth: { authorizeUrl: '/hub/auth', tokenUrl: '/hub/token', scopes: ['all'] } },
   capabilities: { multipleAccounts: true, stateUpdate: true, labels: true, priority: true, fields: true, comments: true, children: true, projectMapping: true, sessionComments: true, filters: { people: true, priority: true, saved: true } },
-  stateFilters: ['open', 'all', 'done'], identifier: 'key-number', urls: { item: ['/issue/{id}', '/issue/{id}/{slug}'] }, ...more } });
+  stateFilters: ['open', 'all', 'done'], identifier: 'key-number', urls: { item: ['/issue/{id}', '/issue/{id}/{segment}'] }, ...more } });
 const guest = (more: Partial<Guest> = {}, changed: Record<string, Rule> = {}, part: Record<string, Json> = {}): Guest => ({ id: 'acmetrack', name: 'Acme', provides: ['tracker'], contributes: offer(part), rules: { ...rules, ...changed }, ...more });
 const T = '/api/tracker/ext-acmetrack';
 const world: World = { [`GET ${site}/*`]: ok({ fine: true }, { etag: '"e"', 'x-ratelimit-left': '5', 'x-other': 'no' }), [`POST ${site}/*`]: ok({ fine: true }),
@@ -32,14 +32,16 @@ const get = (path: string): Step => ({ target: path });
 const send = (method: string, path: string, body?: Json): Step => ({ method, target: path, ...(body === undefined ? {} : { body }) });
 const out: Scene[] = [];
 const add = (name: string, steps: Step[], one: Guest | Guest[] = guest(), more: { world?: World; files?: NonNullable<Scene['files']> } = {}) => {
-  out.push(scene(`extension trackers: ${name}`, steps, { world: more.world ?? world, files: { ...installed(...(Array.isArray(one) ? one : [one])), ...more.files } }));
+  const all = Array.isArray(one) ? one : [one];
+  out.push(scene(`extension trackers: ${name}`, [...all.map(granted), ...steps, ...all.map(dropped)], { skip: '^guest-plugin-secret-bindings', world: more.world ?? world, files: { ...installed(...all), ...more.files } }));
 };
 const login = (more: Record<string, Json> = {}) => send('POST', `${T}/auth/token`, { instance: site, token: 'invented-token', ...more });
 const list = get('/api/tracker/providers?patterns=full');
 const views = ['/auth/status', '/items/list', '/items/get?id=ACME-5', '/states?containerId=c-1', '/filters', '/mapping', '/preferences'].map((path) => get(`${T}${path}`));
 
 add('offered', [list, get('/api/tracker/providers'), ...views]);
-add('signed in', [login(), list, ...views, login(), get(`${T}/auth/status`)]);
+// The old server lists the addresses of a new account a moment after the sign-in.
+add('signed in', [{ ...login(), settle: 500 }, list, ...views, login(), get(`${T}/auth/status`)]);
 add('sign-in refused', [login({ token: '' }), login({ token: 'x'.repeat(4097) }), login({ instance: '' }), login({ instance: 'nonsense' }), login({ instance: 'http://tracker.example.com' }), login({ instance: 'tracker.example.com/path' }), login({ accountId: 'nobody' }), login(), get(`${T}/auth/status`)],
   guest({}, { 'auth.verify': { error: { message: 'Bad token', code: 'NO', status: 401 } } }));
 add('server says 401', [login(), get(`${T}/auth/status`)], guest(), { world: { [`GET ${site}/*`]: { status: 401, json: { message: 'no' } } } });

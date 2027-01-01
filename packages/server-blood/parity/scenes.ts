@@ -48,7 +48,9 @@ export type Difference = { scene: string; place: string; old: string; now: strin
 const settle = (scene: Scene, old: Seen, now: Seen): Seen => {
   if (!scene.loose || !Array.isArray(old.asked) || !Array.isArray(now.asked)) return now;
   const odd = (a: Json[], b: Json[]) => { const left = b.map(ordered); return a.filter((item) => { const at = left.indexOf(ordered(item)); if (at >= 0) left.splice(at, 1); return at < 0; }); };
-  const reads = (list: Json[]) => list.every((item) => (item as { request: string }).request.startsWith('GET '));
+  // A GraphQL question is a POST that changes nothing.
+  const asks = ({ request, body }: { request: string; body?: Json }) => request.startsWith('GET ') || /^POST \S+\/graphql$/.test(request) && !/\bmutation\b/.test(JSON.stringify(body ?? 'mutation'));
+  const reads = (list: Json[]) => list.every((item) => asks(item as { request: string; body?: Json }));
   return reads(odd(now.asked, old.asked)) && reads(odd(old.asked, now.asked)) ? { ...now, asked: old.asked } : now;
 };
 
@@ -58,7 +60,10 @@ const brief = (value: Json | undefined) => { const text = value === undefined ? 
 // Times of a recording move with the clock. Both sides name them by what may stay the same:
 // seconds from now, the moment itself, and seconds from this midnight.
 const timed = /<([ts]) (-?\d+) (-?\d+) (-?\d+)>/g;
-function sameTimes(old: string, now: string) {
+// Older recordings marked a date twice, once as a date and once as the number inside the mark.
+const once = (text: string) => text.replace(/<t -?\d+ (<t -?\d+ -?\d+ -?\d+>) -?\d+>/g, '$1');
+function sameTimes(was: string, is: string) {
+  const [old, now] = [once(was), once(is)];
   if (old.replace(timed, '<$1>') !== now.replace(timed, '<$1>')) return false;
   const [x, y] = [old, now].map((text) => [...text.matchAll(timed)].map((item) => item.slice(2).map(Number)));
   return (x ?? []).every((left, i) => left.some((value, k) => Math.abs(value - (y?.[i]?.[k] ?? Infinity)) <= (k === 0 || old.includes('<s ') && k === 1 ? 8 : 0)));
@@ -66,7 +71,7 @@ function sameTimes(old: string, now: string) {
 export function moving(value: Json, began: number): Json {
   const day = 86_400_000, midnight = Math.floor(began / day) * day;
   const mark = (at: number, text: string) => (Math.abs(at - began) < 400 * day ? `<t ${Math.round((at - began) / 1000)} ${Math.round(at)} ${Math.round((at - midnight) / 1000)}>` : text);
-  const text = (item: string) => item.replace(/"durationMs":\d+/g, '"durationMs":<ms>').replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)/g, (found) => mark(Date.parse(found), found)).replace(/\b1[78]\d{8}(\d{3})?\b/g, (found) => mark(Number(found) * (found.length === 10 ? 1000 : 1), found))
+  const text = (item: string) => item.replace(/"durationMs":\d+/g, '"durationMs":<ms>').replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)/g, (found) => mark(Date.parse(found), found)).replace(/(?<!<t -?\d+ )\b1[78]\d{8}(\d{3})?\b/g, (found) => mark(Number(found) * (found.length === 10 ? 1000 : 1), found))
     .replace(/\b\d{4}-\d\d-\d\d\b/g, (found) => { const days = (Date.parse(found) - midnight) / day; return Math.abs(days) <= 12 ? `<day ${days}>` : found; });
   const walk = (item: Json): Json => {
     if (typeof item === 'string') return text(item);
@@ -284,7 +289,8 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
     // A lock may be gone by the time it is read.
     try { files[name] = { mode: mark.split(':')[3] ?? '', content: calm(parse(name === 'voice-keys.json' ? approvals(readFileSync(path.join(data, name), 'utf8')) : sound(readFileSync(path.join(data, name)))).value, server) }; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
-  for (const name of Object.keys(before)) if (!(name in after) && !skip?.test(name)) files[name] = 'removed';
+  // The guard of a lock lives for milliseconds and may be seen just before the scene.
+  for (const name of Object.keys(before)) if (!(name in after) && !name.endsWith('.lock.guard') && !skip?.test(name)) files[name] = 'removed';
   for (const name of scene.look ?? []) files[name] = existsSync(path.join(server.dir, name)) ? calm(parse(readFileSync(path.join(server.dir, name), 'utf8')).value, server) : 'missing';
   // The session of the browser is a secret of each server. Push registrations go by its hash.
   const token = server.cookie.slice(server.cookie.indexOf('=') + 1).split(';')[0] ?? '';
@@ -302,7 +308,7 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
       // Requests that run at once arrive in any order.
       .sort((x, y) => (ordered(x) < ordered(y) ? -1 : 1))),
     // Blood reads the logins again after an answer, to be sure it still belongs to them.
-    core: plain(core.filter((item, i) => item.path !== '/api/credential' || item.method !== 'GET' || core.findIndex((one) => one.path === item.path && one.method === 'GET') === i).map((item) => `${item.method} ${item.path}${item.body && ` ${item.body}`}`).filter((line) => !quietCore(line) && !skip?.test(line) && ours(line)).sort()), files: plain(stamps(files)), ...(scene.listen ? { heard: plain(heard.filter((item) => ours(JSON.stringify(item)))) } : {}) };
+    core: plain(core.filter((item, i) => item.path !== '/api/credential' || item.method !== 'GET' || core.findIndex((one) => one.path === item.path && one.method === 'GET') === i).map((item) => `${item.method} ${item.path}${item.body && ` ${item.path.endsWith('/synthetic') ? item.body.replace(/"id":"msg_\w+"/, '"id":"<message>"') : item.body}`}`).filter((line) => !quietCore(line) && !skip?.test(line) && ours(line)).sort()), files: plain(stamps(files)), ...(scene.listen ? { heard: plain(heard.filter((item) => ours(JSON.stringify(item)))) } : {}) };
 }
 
 // Several differences of a scene with one shape are one place: indexes say nothing.
@@ -313,6 +319,8 @@ async function daily(files: string[], mode: string, cases: string, state: string
   const { servers } = await Bun.file(state).json() as { servers: Server[] };
   const list: { key: string; scene: Scene }[] = [];
   for (const file of files) for (const [i, scene] of ((await import(path.resolve(`scenes/${file}.ts`))).default as Scene[]).entries()) list.push({ key: `${file}/${i} ${scene.name}`, scene });
+  // PARITY_PART=1/3 is the second of three shares.
+  const [part = 0, parts = 1] = (process.env.PARITY_PART ?? '').includes('/') ? (process.env.PARITY_PART as string).split('/').map(Number) : [];
   const only = process.env.SCENE ? new RegExp(process.env.SCENE) : null;
   const took = Date.now();
   let requests = 0;
@@ -333,8 +341,9 @@ async function daily(files: string[], mode: string, cases: string, state: string
   const accepted = new Set((existsSync(cases.replace('.jsonl', '.accepted.tsv')) ? readFileSync(cases.replace('.jsonl', '.accepted.tsv'), 'utf8') : '').split('\n').filter((line) => line && !line.startsWith('#')));
   const blood = servers.at(-1) as Server;
   let known = 0, wrong = 0, played = 0;
-  for (const { key, scene } of list) {
-    if (only && !only.test(key)) continue;
+  for (const [i, { key, scene }] of list.entries()) {
+    // Worktree scenes share one repository, so each sees the branches of those before it.
+    if ((/^worktree /.test(scene.name) ? 0 : i % parts) !== part || only && !only.test(key)) continue;
     const want = kept.get(key);
     if (!want) { wrong += 1; console.log(`DIFFERENT\t${key}\tnot recorded, record again`); continue; }
     const began = Date.now();

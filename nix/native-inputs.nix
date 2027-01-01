@@ -1,4 +1,4 @@
-{ lib, stdenv, fetchurl, runCommand, blood, src, git, cacert, unzip, autoPatchelfHook, clang }:
+{ lib, stdenv, fetchurl, runCommand, blood, src, git, cacert, curl, unzip, autoPatchelfHook, clang }:
 let
   arm = stdenv.hostPlatform.isAarch64;
   mac = stdenv.hostPlatform.isDarwin;
@@ -47,9 +47,9 @@ let
     sha256 = awslcHash;
   };
   # The compiler verifies the package.lock content hashes and creates the
-  # git, tag and workspace receipts. Only this fixed-output step needs Git.
+  # git, tag and workspace receipts. Only this fixed-output step needs Git, and curl for the native archives.
   fetched = runCommand "openchamber-blood-packages" {
-    nativeBuildInputs = [ blood git cacert ];
+    nativeBuildInputs = [ blood git cacert curl ];
     outputHashMode = "recursive";
     outputHash = "sha256-DIH//HjulZSdXo/+3uNuAQN3pturZabbFltSv8+FFl0=";
   } ''

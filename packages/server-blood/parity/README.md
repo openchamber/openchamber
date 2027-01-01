@@ -95,6 +95,19 @@ Scenes of `workflows` set the clock themselves (`clock`), so a day, a change to 
 
 Events are compared in order. Two kinds are compared as sets, because their order against the turn is chance in the old server too: notes about a chat (`aside`) and writes of such notes (`marks`).
 
+## Source control and trackers
+
+`scenes/scm-*.ts` play GitHub, GitLab, Gitea, Forgejo, Gerrit, Linear and the services of extensions the same way as usage does. Each address of a service is broken in turn: no answer, a refusal, a limit, an odd body.
+
+```sh
+PARITY_SERVER="$BLOOD" parity/daily.sh scm                 # scenes/scm-daily.ts, then the watches of scenes/scm-watch-daily.ts
+SCENE='^github: a merge' PARITY_SERVER="$BLOOD" parity/daily.sh scm
+PARITY_RECORD="$OLD" parity/daily.sh scm                   # records them again
+bun scenes.ts scenes/scm-github.ts blood out/github.json out/scm.json   # every broken answer, on a running stand
+```
+
+The daily check plays every ordinary scene and every twelfth broken answer. There is no list of accepted differences. The table of addresses is `reports/scm.md`.
+
 ## OpenCode: configuration, sign-ins, start and restart
 
 Addresses that read and write the configuration of OpenCode are played as scenes: files before the first request, answers of OpenCode, requests. Compared are status, body, headers, files with their modes and links, and what OpenCode was asked.
