@@ -1,0 +1,280 @@
+namespace ocext
+
+pub fn git_ref(name: str) -> bool {
+    if name.is_empty() || name.len() > 256 || name.contains("..") || name.contains("//") || name.ends_with("/") || name.ends_with(".lock") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !alnum(c) && (i == 0 || (c != '.' && c != '_' && c != '/' && c != '-')) { return false }
+    }
+    true
+}
+
+priv fn alnum(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') }
+
+priv fn worded(s: str, extra: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if alnum(c) { continue }
+        let allowed = false
+        for j in 0..extra.len() { if extra.byte(j) == c { allowed = true } }
+        if !allowed { return false }
+    }
+    true
+}
+
+pub struct GitUrl { pub url: str, pub name: str = "" }
+
+// An address an extension may be installed from, with its branch, tag or commit after `#`.
+pub fn parse_git_url(raw: str) -> Option<GitUrl> {
+    let hash = raw.find("#") ?? raw.len()
+    let url = raw[0..hash].clone()
+    if url.len() >= 6 && std.text.ascii_lower_str(url[0..6].clone()) == "ssh://" { url = "ssh://${url[6..url.len()]}" }
+    if !https_git_url(url) && !ssh_git_url(url) { return .None }
+    if hash == raw.len() { return .Some(GitUrl { url }) }
+    let name = raw[hash + 1..raw.len()].clone()
+    if !git_ref(name) { return .None }
+    .Some(GitUrl { url, name })
+}
+
+pub fn portable_git_url(url: str) -> bool {
+    for c in url.chars() { if c == '?' || c == '#' || c == 0 || std.text.is_whitespace(c) || c == 0xfeff { return false } }
+    parse_git_url(url) is .Some(parsed) && parsed.url == url
+}
+
+priv struct Parts { host: str, path: str, user: bool }
+
+// The parts of an https address, after what `new URL` does to them.
+priv fn https_parts(raw: str) -> Option<Parts> {
+    let url = occonfig.js_trim(raw).replace("\t", "").replace("\n", "").replace("\r", "")
+    if url.len() < 7 || std.text.ascii_lower_str(url[0..6].clone()) != "https:" { return .None }
+    let rest = url[6..url.len()].clone().replace("\\", "/")
+    while rest.starts_with("/") { rest = rest[1..rest.len()].clone() }
+    let end = rest.len()
+    for mark in ["/", "?", "#"] { end = std.num.min(end, rest.find(mark) ?? rest.len()) }
+    let login = rest[0..end].clone().split("@")
+    let host = login[login.len() - 1].clone()
+    let path = rest[end..rest.len()].clone()
+    let cut = std.num.min(path.find("?") ?? path.len(), path.find("#") ?? path.len())
+    let user = false
+    for i in 0..login.len() - 1 { if !login[i].is_empty() && login[i] != ":" { user = true } }
+    let parsed = http_host(host)?
+    .Some(Parts { host: parsed, path: path[0..cut].clone(), user })
+}
+
+// The host without its port, lower case, or .None for one a browser refuses.
+priv fn http_host(raw: str) -> Option<str> {
+    let host = raw.clone()
+    let close = if host.starts_with("[") { (host.find("]") ?? return .None) + 1 } else { host.find(":") ?? host.len() }
+    let port = host[close..host.len()].clone()
+    if port.len() > 1 {
+        if !port.starts_with(":") || !digits(port[1..port.len()].clone()) || (std.num.parse_u64(port[1..port.len()].clone()) ?? 70000) > 65535 { return .None }
+    }
+    host = std.text.ascii_lower_str(host[0..close].clone())
+    if host.is_empty() { return .None }
+    if !host.starts_with("[") {
+        for c in host.chars() {
+            if c <= 32 || c == 127 { return .None }
+            for bad in ["#", "/", "<", ">", "?", "@", "[", "\\", "]", "^", "|", "%", ":"] { if c == bad.byte(0) { return .None } }
+        }
+        host = numeric_host(host)?
+    }
+    .Some(host)
+}
+
+priv fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}
+
+// A browser reads 127.1 and 0x7f000001 as 127.0.0.1.
+priv fn numeric_host(host: str) -> Option<str> {
+    let parts = host.split(".")
+    if parts.len() > 1 && parts[parts.len() - 1].is_empty() { parts.truncate(parts.len() - 1) }
+    let last = parts[parts.len() - 1]
+    if !digits(last) && !(last.starts_with("0x") && number(last).is_some()) { return .Some(host.clone()) }
+    if parts.len() > 4 { return .None }
+    let total: u64 = 0
+    for i in 0..parts.len() {
+        let n = number(parts[i])?
+        if i + 1 < parts.len() {
+            if n > 255 { return .None }
+            total = total * 256 + n
+        } else {
+            let room: u64 = 1
+            for _ in i..4 { room *= 256 }
+            if n >= room { return .None }
+            total = total * room + n
+        }
+    }
+    .Some("${total >> 24}.${(total >> 16) & 255}.${(total >> 8) & 255}.${total & 255}")
+}
+
+priv fn number(raw: str) -> Option<u64> {
+    if raw.is_empty() { return .None }
+    let base: u64 = if raw.starts_with("0x") { 16 } else if raw.len() > 1 && raw.starts_with("0") { 8 } else { 10 }
+    let s = if base == 16 { raw[2..raw.len()].clone() } else if base == 8 { raw[1..raw.len()].clone() } else { raw.clone() }
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let d = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else { return .None }
+        if d >= base || n > 4294967296 { return .None }
+        n = n * base + d
+    }
+    .Some(n)
+}
+
+pub fn https_git_url(raw: str) -> bool {
+    let .Some(parts) = https_parts(raw) else { return false }
+    !parts.user && allowed_host(parts.host)
+}
+
+pub fn https_zip_url(raw: str) -> bool {
+    let .Some(parts) = https_parts(raw) else { return false }
+    !parts.user && allowed_host(parts.host) && std.text.ascii_lower_str(parts.path).ends_with(".zip")
+}
+
+priv fn bare_host(host: str) -> str {
+    let out = host.clone()
+    if out.starts_with("[") { out = out[1..out.len()].clone() }
+    if out.ends_with("]") { out = out[0..out.len() - 1].clone() }
+    std.text.ascii_lower_str(out)
+}
+
+priv fn is_ipv4(host: str) -> bool {
+    let parts = host.split(".")
+    if parts.len() != 4 { return false }
+    for part in parts { if !digits(part) || part.len() > 3 || (part.len() > 1 && part.starts_with("0")) || (std.num.parse_u64(part) ?? 256) > 255 { return false } }
+    true
+}
+
+// Eight groups of an address in its full form, or .None when it is not one.
+priv fn ipv6_groups(raw: str) -> Option<Vec<u64>> {
+    let host = raw.split("%")[0].clone()
+    let tail: Vec<u64> = []
+    if host.contains(".") {
+        let parts = host.split(":")
+        let last = parts[parts.len() - 1]
+        if !is_ipv4(last) { return .None }
+        let n = last.split(".")
+        tail = [(std.num.parse_u64(n[0]) ?? 0) * 256 + (std.num.parse_u64(n[1]) ?? 0), (std.num.parse_u64(n[2]) ?? 0) * 256 + (std.num.parse_u64(n[3]) ?? 0)]
+        host = host[0..host.len() - last.len()].clone()
+        if host.ends_with(":") && !host.ends_with("::") { host = host[0..host.len() - 1].clone() }
+    }
+    let halves = host.split("::")
+    if halves.len() > 2 { return .None }
+    let left = groups(halves[0])?
+    if halves.len() == 1 {
+        for n in tail { left.push(n) }
+        return if left.len() == 8 { .Some(left) } else { .None }
+    }
+    let right = groups(halves[1])?
+    for n in tail { right.push(n) }
+    if left.len() + right.len() > 7 { return .None }
+    while left.len() + right.len() < 8 { left.push(0) }
+    for n in right { left.push(n) }
+    .Some(left)
+}
+
+priv fn groups(s: str) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    if s.is_empty() { return .Some(out) }
+    for part in s.split(":") {
+        if part.is_empty() || part.len() > 4 { return .None }
+        out.push(number("0x${std.text.ascii_lower_str(part)}")?)
+    }
+    .Some(out)
+}
+
+pub fn allowed_host(raw: str) -> bool {
+    let host = bare_host(raw)
+    if host.is_empty() { return false }
+    if is_ipv4(host) { return !host.starts_with("169.254.") && !host.starts_with("0.") }
+    if !host.contains(":") { return true }
+    let .Some(g) = ipv6_groups(host) else { return true }
+    if (g[0] & 0xffc0) == 0xfe80 { return false }
+    for i in 0..5 { if g[i] != 0 { return true } }
+    if g[5] == 0xffff { return g[6] != 0xa9fe && (g[6] >> 8) != 0 }
+    !(g[5] == 0 && g[6] == 0 && g[7] == 0)
+}
+
+// The host of an address Git opens over SSH.
+pub fn ssh_git_url(raw: str) -> bool {
+    for c in raw.chars() { if c == '\\' || c == 0 || std.text.is_whitespace(c) || c == 0xfeff { return false } }
+    let uri = raw.len() >= 6 && std.text.ascii_lower_str(raw[0..6].clone()) == "ssh://"
+    let host = ""
+    let user = ""
+    let path = ""
+    if uri {
+        let rest = raw[6..raw.len()].clone()
+        if rest.contains("?") || rest.contains("#") { return false }
+        let end = rest.find("/") ?? rest.len()
+        let login = rest[0..end].clone()
+        path = rest[end..rest.len()].clone()
+        let at = login.split("@")
+        if at.len() > 2 { return false }
+        if at.len() == 2 { user = at[0].clone() }
+        if user.contains(":") { return false }
+        host = at[at.len() - 1].clone()
+        let close = if host.starts_with("[") { (host.find("]") ?? return false) + 1 } else { host.find(":") ?? host.len() }
+        let port = host[close..host.len()].clone()
+        if port.len() > 1 {
+            let n = std.num.parse_u64(port[1..port.len()].clone()) ?? return false
+            if !port.starts_with(":") || n < 1 || n > 65535 { return false }
+        }
+        host = host[0..close].clone()
+    } else {
+        let split = raw.find(":") ?? return false
+        let login = raw[0..split].clone().split("@")
+        if login.len() > 2 { return false }
+        if login.len() == 2 { user = login[0].clone(); if user.is_empty() { return false } }
+        host = login[login.len() - 1].clone()
+        path = raw[split + 1..raw.len()].clone()
+    }
+    let bare = bare_host(host)
+    let ip = is_ipv4(bare) || (bare.contains(":") && ipv6_groups(bare).is_some())
+    if !ip && (host.is_empty() || !alnum(host.byte(0)) || !worded(host, "._-")) { return false }
+    if !uri && user.is_empty() && !ip && !host.contains(".") { return false }
+    if !allowed_host(host) { return false }
+    if !user.is_empty() && (!worded(user, "_.-") || user.starts_with(".") || user.starts_with("-")) { return false }
+    let repository = if path.starts_with("/") { path[1..path.len()].clone() } else { path.clone() }
+    if repository.is_empty() || !(alnum(repository.byte(0)) || "_.~".contains(repository[0..1].clone())) || !worded(repository, "_./~-") { return false }
+    !path.split("/").contains("..")
+}
+
+// `host/path` that names one repository in every spelling of its address.
+pub fn repository_key(raw: str) -> Option<str> {
+    let text = occonfig.js_trim(raw)
+    text = text[0..text.find("#") ?? text.len()].clone()
+    let host = ""
+    let path = ""
+    let at = text.find("@") ?? 0
+    let colon = if at > 0 { text.find_from(":", at + 1) ?? 0 } else { 0 }
+    let scp = at > 0 && colon > at + 1 && colon + 1 < text.len() && !text[0..at].contains("/") && !text[at + 1..colon].contains("/")
+    if scp {
+        host = text[at + 1..colon].clone()
+        path = text[colon + 1..text.len()].clone()
+    } else {
+        let split = text.find("://") ?? return .None
+        let rest = text[split + 3..text.len()].clone()
+        let end = std.num.min(rest.find("/") ?? rest.len(), rest.find("?") ?? rest.len())
+        let login = rest[0..end].clone().split("@")
+        host = http_host(login[login.len() - 1])?
+        path = rest[end..rest.len()].clone().split("?")[0].clone()
+    }
+    while path.starts_with("/") { path = path[1..path.len()].clone() }
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    if path.len() >= 4 && std.text.ascii_lower_str(path[path.len() - 4..path.len()].clone()) == ".git" { path = path[0..path.len() - 4].clone() }
+    if path.is_empty() { return .None }
+    .Some("${std.text.ascii_lower_str(host)}/$path")
+}
+
+pub fn allowed_repository(url: str, allowed: Vec<str>) -> bool {
+    let .Some(key) = repository_key(url) else { return false }
+    for entry in allowed {
+        let .Some(name) = repository_key(entry) else { continue }
+        if occonfig.js_trim(entry).ends_with("/") { if key.starts_with("$name/") { return true } }
+        else if key == name { return true }
+    }
+    false
+}

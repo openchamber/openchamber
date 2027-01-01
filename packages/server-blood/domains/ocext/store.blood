@@ -1,0 +1,143 @@
+namespace ocext
+
+pub fn empty_store() -> std.json.Value {
+    let out = std.json.object()
+    out.push("paths", list([]))
+    for key in ["sources", "gitOrigins", "capabilityGrants", "capabilityScopes", "disabledGuests", "guestFolders", "serviceSocketOverrides"] {
+        out.push(key, empty())
+    }
+    out.finish()
+}
+
+// `extensions.json` as the old server reads it. .None means the file is there and cannot be used.
+pub fn parse_store(raw: str) -> Option<std.json.Value> {
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !doc.is_object() { return .None }
+    let seen = std.json.object()
+    let fine = has(doc, "paths") && copied(doc, "paths", mut seen) { v => strings_of(v, true, true) } &&
+        copied(doc, "installedIds", mut seen) { v => record_of(v) { x => string_of(x) } } &&
+        copied(doc, "sources", mut seen) { v => record_of(v) { x =>
+            let kind = x.as_str() ?? ""
+            if kind == "path" || kind == "zip" || kind == "git" { .Some(x.clone()) } else { .None }
+        } } &&
+        copied(doc, "gitOrigins", mut seen) { v => record_of(v) { x => .Some(x.clone()) } } &&
+        copied(doc, "capabilityGrants", mut seen) { v => record_of(v) { x => strings_of(x, false) } } &&
+        copied(doc, "capabilityScopes", mut seen) { v => record_of(v) { x => .Some(x.clone()) } } &&
+        copied(doc, "disabledGuests", mut seen) { v => record_of(v) { x => literal_true(x) } } &&
+        copied(doc, "notifyEnabledGuests", mut seen) { v => record_of(v) { x => literal_true(x) } } &&
+        copied(doc, "guestFolders", mut seen) { v => record_of(v) { x => strings_of(x, true, true) } } &&
+        copied(doc, "serviceSocketOverrides", mut seen) { v => record_of(v) { x => record_of(x) { y => string_of(y, true, true) } } } &&
+        copied(doc, "storageIds", mut seen) { v => record_of(v) { x => .Some(x.clone()) } } &&
+        copied(doc, "portableSources", mut seen) { v => record_of(v) { x => portable_of(x) } } &&
+        copied(doc, "syncApprovals", mut seen) { v => record_of(v) { x => approval_of(x) } } &&
+        copied(doc, "importedApprovals", mut seen) { v => record_of(v) { x => literal_true(x) } } &&
+        copied(doc, "pendingSyncRemovals", mut seen) { v => record_of(v) { x => literal_true(x) } }
+    if !fine { return .None }
+    let v = seen.finish()
+    let out = std.json.object()
+    out.push("paths", field(v, "paths"))
+    out.push("sources", section(v, "sources"))
+    out.push("gitOrigins", kept(section(v, "gitOrigins")) { x => git_origin_of(x) })
+    out.push("capabilityGrants", kept(section(v, "capabilityGrants")) { x =>
+        let known: Vec<str> = []
+        for name in strings(x) { if known_capability(name) { known.push(name.clone()) } }
+        .Some(string_list(known))
+    })
+    out.push("capabilityScopes", kept(section(v, "capabilityScopes")) { x => scope_of(x) })
+    for key in ["disabledGuests", "guestFolders", "serviceSocketOverrides"] { out.push(key, section(v, key)) }
+    for key in ["installedIds", "notifyEnabledGuests", "storageIds", "portableSources", "syncApprovals", "importedApprovals", "pendingSyncRemovals"] {
+        if !has(v, key) { continue }
+        out.push(key, if key == "storageIds" { kept(field(v, key)) { x => if is_uuid(x.as_str() ?? "") { .Some(x.clone()) } else { .None } } } else { field(v, key) })
+    }
+    .Some(out.finish())
+}
+
+priv fn kept(v: std.json.Value, check: std.json.Value -> Option<std.json.Value>) -> std.json.Value {
+    let out = std.json.object()
+    for key in names(v) { if check(field(v, key)) is .Some(value) { out.push(key, value.clone()) } }
+    out.finish()
+}
+
+// The text the old server writes for a store. Sections that end up empty are left out.
+pub fn store_text(store: std.json.Value) -> str {
+    let paths = strings(field(store, "paths"))
+    let out = std.json.object()
+    out.push("paths", string_list(paths))
+    let owners = std.json.object()
+    let installed = section(store, "installedIds")
+    for root in names(installed) { if paths.contains(root) { owners.push(root, field(installed, root)) } }
+    filled(mut out, "installedIds", owners.finish())
+    let sources = section(store, "sources")
+    let kinds = empty()
+    let origins = empty()
+    for entry in paths {
+        let kind = text(sources, entry)
+        if !kind.is_empty() && kind != "path" { kinds = assign(kinds, entry, .Str(kind.clone())) }
+        if kind != "git" { continue }
+        if git_origin_of(field(section(store, "gitOrigins"), entry)) is .Some(origin) { origins = assign(origins, entry, origin) }
+    }
+    filled(mut out, "sources", kinds)
+    filled(mut out, "gitOrigins", origins)
+    let grants = kept(section(store, "capabilityGrants")) { v => if v.is_array() && v.len() > 0 { .Some(v.clone()) } else { .None } }
+    let scopes = std.json.object()
+    let stored = section(store, "capabilityScopes")
+    for id in names(stored) { if has(grants, id) && scope_of(field(stored, id)).is_some() { scopes.push(id, field(stored, id)) } }
+    filled(mut out, "capabilityGrants", grants)
+    filled(mut out, "capabilityScopes", scopes.finish())
+    for key in ["disabledGuests", "notifyEnabledGuests"] {
+        filled(mut out, key, kept(section(store, key)) { v => if v.as_bool() == .Some(true) { .Some(v.clone()) } else { .None } })
+    }
+    filled(mut out, "guestFolders", kept(section(store, "guestFolders")) { v => if v.is_array() && v.len() > 0 { .Some(v.clone()) } else { .None } })
+    filled(mut out, "serviceSocketOverrides", kept(section(store, "serviceSocketOverrides")) { v =>
+        let clean = kept(v) { x =>
+            let path = occonfig.js_trim(x.as_str() ?? "")
+            if path.is_empty() || path.contains("\0") { .None } else { .Some(std.json.Value.Str(path)) }
+        }
+        if clean.len() > 0 { .Some(clean) } else { .None }
+    })
+    filled(mut out, "storageIds", kept(section(store, "storageIds")) { v => if is_uuid(v.as_str() ?? "") { .Some(v.clone()) } else { .None } })
+    let registered = empty()
+    for entry in paths {
+        let portable = field(section(store, "portableSources"), entry)
+        if portable.is_object() && text(field(portable, "source"), "type") == text(kinds, entry) { registered = assign(registered, entry, portable) }
+    }
+    filled(mut out, "portableSources", registered)
+    for key in ["syncApprovals", "importedApprovals", "pendingSyncRemovals"] { filled(mut out, key, section(store, key)) }
+    "${std.json.format_pretty(occonfig.plain(out.finish()).encode()) ?? "{}"}\n"
+}
+
+priv fn filled(mut out: std.json.ObjectBuilder, key: str, value: std.json.Value) { if value.len() > 0 { out.push(key, value) } }
+
+pub fn with_grants(store: std.json.Value, id: str, granted: Vec<str>, scope: std.json.Value) -> std.json.Value {
+    if granted.is_empty() { return drop(drop(store, "capabilityGrants", id), "capabilityScopes", id) }
+    let next = put(store, "capabilityGrants", id, string_list(granted))
+    if scope.is_object() { put(next, "capabilityScopes", id, scope) } else { drop(next, "capabilityScopes", id) }
+}
+
+pub fn with_folders(store: std.json.Value, id: str, folders: Vec<str>) -> std.json.Value {
+    if folders.is_empty() { drop(store, "guestFolders", id) } else { put(store, "guestFolders", id, string_list(folders)) }
+}
+
+// A new pin. An approval that arrived with the synced settings only covers the files it was given for.
+pub fn with_pin(store: std.json.Value, root: str, id: str, source: std.json.Value, digest: str) -> std.json.Value {
+    let entry = std.json.object()
+    entry.push("id", .Str(id.clone()))
+    entry.push("source", source)
+    let next = put(store, "portableSources", root, entry.finish())
+    if !is_true(section(store, "importedApprovals"), id) { return next }
+    let approval = field(section(store, "syncApprovals"), id)
+    if approval.is_object() && !digest.is_empty() && text(approval, "digest") == digest { return next }
+    drop(with_grants(next, id, [], .Null), "importedApprovals", id)
+}
+
+pub fn with_capabilities(store: std.json.Value, id: str, granted: Vec<str>, scope: std.json.Value, digest: str) -> std.json.Value {
+    let next = with_grants(drop(drop(store, "syncApprovals", id), "importedApprovals", id), id, granted, scope)
+    if digest.is_empty() || granted.is_empty() || !scope.is_object() { return next }
+    let sorted = granted.clone()
+    js_sort(mut sorted)
+    let approval = std.json.object()
+    approval.push("digest", .Str(digest.clone()))
+    approval.push("granted", string_list(sorted))
+    approval.push("scope", scope)
+    put(next, "syncApprovals", id, approval.finish())
+}
