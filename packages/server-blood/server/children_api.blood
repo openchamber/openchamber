@@ -5,9 +5,6 @@ namespace server
 priv struct ChildrenOwner {
     priv index: occhildren.Index,
     priv root: str,
-    // Used only to invalidate or conceal links suppressed by the event hub.
-    // Every read checks grants again before returning any links.
-    priv folders: Vec<str> = [],
     priv stream: u64 = 0,
     priv live: bool = false,
     priv requested: bool = false,
@@ -15,12 +12,11 @@ priv struct ChildrenOwner {
     priv until: u64 = 0,
     priv stopped: bool = false,
     priv hidden: Set<str>,
-    priv outside: Set<str>,
     priv learned: Vec<str> = [],
 }
 
 priv fn children_init(config: Access) -> ChildrenOwner {
-    ChildrenOwner { index: occhildren.Index.new(), root: config.root.clone(), hidden: Set.new(), outside: Set.new() }
+    ChildrenOwner { index: occhildren.Index.new(), root: config.root.clone(), hidden: Set.new() }
 }
 
 priv fn children_needed(owner: ChildrenOwner) -> bool {
@@ -87,26 +83,10 @@ priv fn children_blocked(mut owner: ChildrenOwner, block: str) needs { std.sys.C
     let payload = raw.get("payload") ?? raw.clone()
     let kind = field_text(payload, "type")
     if !kind.starts_with("session.") { return }
-    let source = ""
-    for label in [field_text(raw, "directory"), field_text(payload, "directory"),
-        field_text(raw.get("location") ?? .Null, "directory"), field_text(payload.get("location") ?? .Null, "directory")] {
-        if !label.is_empty() && label != "global" && label != owner.root && !owner.folders.contains(label) { return }
-        if !label.is_empty() && !source.is_empty() && label != source { return }
-        if !label.is_empty() { source = label.clone() }
-    }
     let fields = payload.get("data") ?? .Null
     let info = fields.get("info") ?? .Null
     let id = field_text(fields, "sessionID")
     if id.is_empty() { id = field_text(info, "id") }
-    for destination in [field_text(fields.get("location") ?? .Null, "directory"), field_text(info, "directory")] {
-        if !destination.is_empty() && destination != owner.root && !owner.folders.contains(destination) {
-            if kind == "session.moved" && !id.is_empty() {
-                let _ = owner.outside.insert(id.clone())
-                children_touch(mut owner, id)
-            }
-            return
-        }
-    }
     for record in [fields.clone(), info.clone()] {
         if record.get_view("metadata") is .Some(meta) && (meta.get("hidden") ?? .Null) == .Bool(true) {
             children_event(mut owner, payload)
@@ -174,34 +154,14 @@ priv fn children_guard(config: Access) -> Option<http.Response> needs { std.sys.
     refusal(config, config.root, false)
 }
 
-// A parent outside the granted folders may disappear on reconnect. Remember
-// its ID until Core returns an unambiguous placement in an open folder.
-priv fn children_scope(mut owner: ChildrenOwner, row: std.json.DocNode, roots: Vec<str>) {
-    let .Some(key) = row.get("id") else { return }
-    let .Some(id) = key.as_str() else { return }
-    let direct = ""
-    let location = ""
-    if row.get("directory") is .Some(value) { direct = value.as_str() ?? "" }
-    if row.get("location") is .Some(loc) && loc.get("directory") is .Some(value) {
-        location = value.as_str() ?? ""
-    }
-    if (direct.is_empty() || location.is_empty() || direct == location) &&
-        roots.contains(if direct.is_empty() { location } else { direct }) { let _ = owner.outside.remove(id) }
-    else { let _ = owner.outside.insert(id) }
-}
-
-priv fn children_record(mut owner: ChildrenOwner, path: str, body: str, roots: Vec<str>) -> bool {
+priv fn children_record(path: str, body: str) -> bool {
     let doc = std.json.Doc.parse_with(body, std.json.ParseOptions { max_depth: body.len() }) ?? return false
     let root = doc.root()
     if path.starts_with("/api/session?") {
         if root.get("partial") is .Some(partial) && partial.as_bool() == .Some(true) { return false }
         if root.get("complete") is .Some(complete) && complete.as_bool() == .Some(false) { return false }
         let .Some(rows) = root.get("data") else { return false }
-        if !rows.is_array() { return false }
-        let iter = rows.elems()
-        while iter.next(rows) is .Some(row) { children_scope(mut owner, row, roots) }
-    } else {
-        children_scope(mut owner, root.get("data") ?? root, roots)
+        return rows.is_array()
     }
     true
 }
@@ -224,35 +184,16 @@ priv fn children_tick(config: Access, links: std.sync.Shared<std.sync.Mutex<Chil
         .Get { token, path } => {
             let (status, body): (u64, str) = if allowed { children_get(config, path) ?? (0, "") } else { (0, "") }
             let valid = allowed && children_guard(config).is_none()
-            let roots = project_roots(config)
             let finished = std.sys.Clock.now() / 1000000
             links.with_mutex { mut c =>
                 if !c.live || c.stream != stream { return }
-                // A page or an earlier read can predate the move event. A
-                // missing record cannot authorize a child's parent reference.
-                if valid && status == 404 && path.starts_with("/api/session/") {
-                    let id = ""
-                    std.enc.push_percent_decode(mut id, path[13..path.len()]) ?? ()
-                    if !id.is_empty() { let _ = c.outside.insert(id) }
-                }
-                let accepted = valid && (status < 200 || status >= 300 || children_record(mut c, path, body, roots))
+                let accepted = valid && (status < 200 || status >= 300 || children_record(path, body))
                 c.index.reply(token, if accepted { status } else { 0 }, body, finished)
                 children_collect(mut c)
             }
         }
         _ => (),
     }
-}
-
-priv fn children_roots(config: Access, chats: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
-    let roots = [config.root.clone()]
-    for folder in project_paths(config) {
-        if refusal(project_scoped(config, folder), folder, false).is_none() { roots.push(folder.clone()) }
-    }
-    for folder in chats {
-        if managed_chat_open(config, folder) { roots.push(folder.clone()) }
-    }
-    roots
 }
 
 // The legacy API needs the metadata of every session, including roots and
@@ -303,55 +244,23 @@ priv fn children_permissions(config: Access, links: std.sync.Shared<std.sync.Mut
 priv fn children_api(req: http.Request, config: Access, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>) -> http.Outcome
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if req.route_id != 100 || (req.method() != http.Method.Get && req.method() != http.Method.Head) { return .Reply(problem(404, "Not found")) }
-    let query = std.text.from_utf8_slice(req.query()) ?? return .Reply(problem(400, "Invalid query"))
-    let pairs = request_query(query) ?? return .Reply(problem(400, "Invalid query"))
+    // The answer covers every folder, so a folder in the address changes nothing.
     if children_guard(config) is .Some(denied) { return .Reply(denied) }
     let started = std.sys.Clock.now() / 1000000
-    // The global sidebar request starts discovery. Restored Chat workspaces
-    // come from the walk itself, so collect their paths only after it settles.
-    // Directory hints still need authorization before starting any work.
-    let chats: Vec<str> = []
-    if managed_chat_host(config) {
-        let global = !directory_present(req) && pairs.is_empty()
-        loop {
-            let now = std.sys.Clock.now() / 1000000
-            let waiting = links.with_mutex { mut c =>
-                if global && !c.stopped && c.root == config.root && c.index.discovering(started, now) {
-                    c.requested = true
-                    c.until = started + 10000
-                    return true
-                }
-                chats = c.index.link_folders()
-                false
-            }
-            if !waiting { break }
-            std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
-        }
-    }
-    let roots = children_roots(config, chats)
-    let named = request_folder(req)
-    if directory_present(req) && !roots.contains(named) {
-        return .Reply(problem(403, "Directory not authorized"))
-    }
-    for (name, value) in pairs {
-        if (name == "directory" || name == "location[directory]") && (value != named || !roots.contains(value)) {
-            return .Reply(problem(403, "Directory not authorized"))
-        }
-    }
     loop {
         let now = std.sys.Clock.now() / 1000000
         let answer = links.with_mutex { mut c =>
             if c.stopped || c.root != config.root { return occhildren.Response.Unavailable(r#"{"state":"stale"}"#) }
             c.requested = true
             c.until = started + 10000
-            if c.folders != roots { c.folders = roots.clone() }
-            c.index.children(c.hidden, started, now, roots, c.outside)
+            // The first request starts the walk and waits for it.
+            if c.index.discovering(started, now) { return occhildren.Response.Wait }
+            c.index.children(c.hidden, started, now)
         }
         match move answer {
             .Unavailable(body) => return .Reply(json(503, move body)),
             .Ready(body) => {
                 if children_guard(config) is .Some(denied) { return .Reply(denied) }
-                if children_roots(config, chats) != roots { return .Reply(problem(403, "Directory access changed")) }
                 return .Reply(json(200, move body))
             }
             .Wait => std.sys.Clock.sleep(std.time.Duration { ns: 10000000 }),

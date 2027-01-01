@@ -54,7 +54,7 @@ const archiveBody = (ids: Json, archivedAt?: Json) => ({ ids, ...(archivedAt ===
 
 export const scenes: Scene[] = [
   // A client may ask only for the head of any address it can read.
-  { id: 'sessions-heads', chats: [chat()], steps: [{ sleep: 700 }, ...['/api/session', '/api/session?limit=1', '/api/session/active', '/api/session/ses_scene0001', '/api/session/ses_scene0001/message', '/api/session/ses_scene0001/inbox', '/api/auto-review', '/api/goals/objective/ses_scene0001', '/api/message-queue', '/api/openchamber/message-search?query=a', '/api/openchamber/message-search/status', '/api/openchamber/render/later', '/api/openchamber/session-index/children?parentID=ses_scene0001', '/api/openchamber/sessions/ses_scene0001/metadata', '/api/permission-auto-accept', '/api/session-drafts', '/api/session-folders', '/api/session-knowledge/summary', '/api/session-todos/ses_scene0001'].map((path): Ask => ({ method: 'HEAD', path }))] },
+  { id: 'sessions-heads', chats: [chat()], steps: [{ sleep: 1500 }, ...['/api/session', '/api/session?limit=1', '/api/session/active', '/api/session/ses_scene0001', '/api/session/ses_scene0001/message', '/api/session/ses_scene0001/inbox', '/api/auto-review', '/api/goals/objective/ses_scene0001', '/api/message-queue', '/api/openchamber/message-search?query=a', '/api/openchamber/message-search/status', '/api/openchamber/render/later', '/api/openchamber/session-index/children?parentID=ses_scene0001', '/api/openchamber/sessions/ses_scene0001/metadata', '/api/permission-auto-accept', '/api/session-drafts', '/api/session-folders', '/api/session-knowledge/summary', '/api/session-todos/ses_scene0001'].map((path): Ask => ({ method: 'HEAD', path }))] },
   {
     id: 'sessions-create-prompt-title',
     steps: [

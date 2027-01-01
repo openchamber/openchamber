@@ -326,7 +326,8 @@ pub fn Queue.enqueue(mut q: Queue, session: str, directory: str, move item: Item
 pub fn Queue.leave(mut q: Queue, session: str) -> Option<Vec<Item>> {
     if q.flights.contains(session) { return .None }
     let i = index(q, session)?
-    for row in q.state.sessions[i].rows { if row.uncertain || row.cancelled { return .None } }
+    // A message whose send failed may have arrived. It keeps its id, so OpenCode takes it once.
+    for row in q.state.sessions[i].rows { if (row.uncertain && row.item.task.is_some()) || row.cancelled { return .None } }
     let items: Vec<Item> = []
     for row in q.state.sessions[i].rows { items.push(row.item.clone()) }
     q.state.sessions.retain { s => s.id != session }

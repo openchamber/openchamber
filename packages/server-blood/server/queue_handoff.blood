@@ -73,12 +73,16 @@ priv fn queue_recover(path: str, doc: std.json.Value) -> bool needs { std.sys.Fs
     staged.before == observed && (try std.sys.Fs.remove("$path.pending")).is_ok()
 }
 
-priv fn merge_shared_queue(doc: std.json.Value, root: str, portable: std.json.Value, least: u64 = 0) -> Option<std.json.Value> {
+priv fn merge_shared_queue(doc: std.json.Value, root: str, portable: std.json.Value, least: u64 = 0, from: str = "") -> Option<std.json.Value> {
     let sessions = std.json.object()
     let .Object { keys, values } = queue_value(doc, "sessions") else { return .None }
     for i in 0..keys.len() {
         if field_text(values[i], "directory") == root { continue }
-        if portable.get_view(keys[i]).is_some() { return .None }
+        if portable.get_view(keys[i]).is_some() {
+            // A chat that moved brings its row from the folder it left.
+            if !from.is_empty() && field_text(values[i], "directory") == from { continue }
+            return .None
+        }
         sessions.push(keys[i], values[i].clone())
     }
     let .Object { keys: ids, values: entries } = portable else { return .None }
@@ -117,7 +121,7 @@ priv fn queue_write(config: Access, path: str, data: str) -> bool needs { std.sy
     (try dir.sync()).is_ok()
 }
 
-priv fn queue_publish(config: Access, queue: ocqueue.Queue) -> bool needs { std.sys.Fs, std.os.Libc } {
+priv fn queue_publish(config: Access, queue: ocqueue.Queue, from: str = "") -> bool needs { std.sys.Fs, std.os.Libc } {
     let path = queue_path(config)
     let profile = config.profile.path
     let doc = shared_queue(profile) ?? return false
@@ -128,7 +132,7 @@ priv fn queue_publish(config: Access, queue: ocqueue.Queue) -> bool needs { std.
     let (snapshot, portable) = if managed_chat_name(config, root) {
         (queue.checkpoint(), std.json.object().finish())
     } else { queue.portable() }
-    let next = merge_shared_queue(doc, root, portable, queue.revision()) ?? return false
+    let next = merge_shared_queue(doc, root, portable, queue.revision(), from) ?? return false
     if queue_value(doc, "sessions") == queue_value(next, "sessions") {
         let raw = std.json.encode(QueueFile { root, snapshot })
         return raw.len() <= 536870912 && queue_write(config, path, raw)

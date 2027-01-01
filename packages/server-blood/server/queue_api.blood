@@ -483,9 +483,9 @@ priv fn queue_home(config: Access) -> str {
     if config.queue_root.is_empty() { config.root.clone() } else { config.queue_root.clone() }
 }
 
-priv fn queue_store(config: Access, queue: ocqueue.Queue) -> bool needs { std.sys.Fs, std.os.Libc } {
+priv fn queue_store(config: Access, queue: ocqueue.Queue, from: str = "") -> bool needs { std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return false }
-    if !config.durable.home.is_empty() { return queue_publish(config, queue) }
+    if !config.durable.home.is_empty() { return queue_publish(config, queue, from) }
     let raw = std.json.encode(QueueFile { root: queue_home(config), snapshot: queue.checkpoint() })
     if raw.len() > 536870912 { return false }
     (try std.sys.Fs.write_atomic(queue_path(config), raw)).is_ok()
@@ -1231,7 +1231,7 @@ priv fn queue_move(mut root: QueueOwner, launch: Access, id: str, to: str) -> bo
         for item in items {
             let .Ok(.Some(_)) = (try next.enqueue(id, target.root, item.clone())) else { continue }
         }
-        if !queue_store(target, next) { return false }
+        if !queue_store(target, next, queue_home(source)) { return false }
         q.queue = move next
         let _ = q.known.insert(id.clone())
         for item in items { if queue_projection(item) is .Some(shown) { q.public_items.insert(item.id.clone(), move shown) } }

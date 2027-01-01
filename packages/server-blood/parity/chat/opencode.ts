@@ -15,7 +15,7 @@ export type Control =
   | { do: 'compact'; id: string; outcome?: 'succeeded' | 'failed' }
   | { do: 'emit'; type: string; data: Json; directory?: string; created?: number }
   // The next `times` requests that match answer this. `hang` keeps them waiting instead.
-  | { do: 'answer'; match: string; status?: number; body?: Json; times?: number; hang?: boolean }
+  | { do: 'answer'; match: string; status?: number; body?: Json; times?: number; hang?: boolean; delay?: number }
   | { do: 'set'; path: string; body: Json }
   | { do: 'stream'; open: boolean };
 
@@ -246,7 +246,8 @@ export function startOpenCode(known: string[] = ['/p/project']) {
       if (rule) {
         rule.left -= 1;
         if (rule.hang) await Bun.sleep(600_000);
-        return answer(rule.status ?? 500, rule.body ?? { _tag: 'UnknownError', message: 'The stand-in was told to fail' });
+        if (rule.delay) await Bun.sleep(rule.delay);
+        if (!rule.delay || rule.status) return answer(rule.status ?? 500, rule.body ?? { _tag: 'UnknownError', message: 'The stand-in was told to fail' });
       }
       return handle(request.method, url, (body && typeof body === 'object' && !Array.isArray(body) ? body : {}) as Doc, request);
     },

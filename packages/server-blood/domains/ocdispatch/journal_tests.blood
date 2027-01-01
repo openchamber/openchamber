@@ -292,3 +292,33 @@ test "a turn without a status gets one reminder, and its answer goes out with th
     live.folded = false
     assert(saved.tick(live).is_some() && saved.reminder(parent,"c").is_none())
 }
+
+test "an unanswered reminder does not hold an answer for good, and a wait that still runs holds it quietly" {
+    let journal = Journal.new()
+    let desk = Remote { hub:"hub",label:"Desk",session:"ses_owner" }
+    assert(journal.follow_remote(desk,"c","",true))
+    let p = desk.key()
+    let live = Live { child:"c",parent:p.clone(),owner:p.clone(),allowed:true,idle:true,previous:"",turn:"a",outcome:"succeeded",answer:"One",message:"msg_a",work_known:true,now:50 }
+    assert(journal.tick(live).is_none())
+    journal.reminder_sent(p,"c","msg_a")
+    assert(journal.tick(live).is_none())
+    live.now = 29000
+    assert(journal.tick(live).is_none())
+    live.now = 31000
+    let post = journal.tick(live) ?? fail std.NotFound {}
+    assert(post.turn == "a" && post.json.contains("One") && post.json.contains("without waking it"))
+
+    let waits = Journal.new()
+    assert(waits.follow_remote(desk,"c","",true))
+    live.now = 50
+    live.report = std.json.Value.parse(r#"{"state":"waiting","at":40,"afterIdleId":"","waitingFor":"the build"}"#)?
+    let told = waits.tick(live) ?? fail std.NotFound {}
+    assert(waits.ack(told,200))
+    live.previous = "a"
+    live.turn = "b"
+    live.message = "msg_b"
+    live.running = ["shell: build"]
+    assert(waits.tick(live).is_none() && waits.reminder(p,"c").is_none())
+    live.running = []
+    assert(waits.tick(live).is_none() && waits.reminder(p,"c") == .Some("msg_b"))
+}

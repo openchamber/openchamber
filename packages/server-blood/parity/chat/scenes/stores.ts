@@ -768,6 +768,9 @@ const indexScenes: Scene[] = [
   ], steps: [
     { sleep: 700 }, get(childrenPath), { sleep: 300 }, get(childrenPath), get(childrenPath),
   ] },
+  { id: 'index-children-elsewhere', files: { 'project/inner/a.txt': 'a' }, chats: [
+    chat(S), chat(S2, { parentID: S, directory: '/p/project/inner' }), chat(S3, { parentID: S, directory: '/p/gone' }),
+  ], steps: [{ sleep: 700 }, get(childrenPath), get(`${childrenPath}?directory=%2Fp%2Fgone`), get(`${childrenPath}?directory=%2Fp%2Fother&x=1`)] },
   { id: 'index-events', chats: [
     chat(S, { title: 'Root' }),
     chat(S2, { parentID: S, metadata: { openchamber: { kind: 'workflow-agent' } } }),

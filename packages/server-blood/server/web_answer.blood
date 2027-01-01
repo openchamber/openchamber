@@ -337,7 +337,8 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     }
     // The handshake never passed the middleware that adds these.
     if head.status == 101 { return }
-    if head.status >= 300 && head.headers.get("content-type") == .Some("text/plain") { head.headers.set("content-type", "text/plain; charset=utf-8") ?? () }
+    // OpenCode's own answers keep the type it gave them.
+    if head.status >= 300 && ask.route != 10 && ask.route != 22 && !forward_proxy(ask.route) && !projection_route(ask.route) && head.headers.get("content-type") == .Some("text/plain") { head.headers.set("content-type", "text/plain; charset=utf-8") ?? () }
     head.headers.set("x-robots-tag", "noindex, nofollow") ?? ()
     if !ask.path.starts_with("/api/preview/proxy/") {
         // A handler that set its own value meant it.
