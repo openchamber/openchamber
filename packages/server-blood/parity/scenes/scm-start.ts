@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { account, repository, scene, signedIn, url, type Json, type Scene, type Step } from '../scm/build.ts';
-import { installed } from '../scm/guest.ts';
+import { granted, installed } from '../scm/guest.ts';
 import { host as forge } from './scm-ext-hosts.ts';
 import { graphql, head, summary, world } from './scm-github.ts';
 
@@ -32,6 +32,6 @@ const core: NonNullable<Scene['core']> = { [`GET /api/session/${id}`]: { json: r
 const list: Step = { target: '/api/pr-watch' };
 // The order matters: each follows from what the one before it left.
 export default [
-  scene('start: profiles for accounts that had none', [{ target: '/api/git/identities' }, { target: '/api/git/identities' }], { world, files: {} }),
+  scene('start: profiles for accounts that had none', [{ ...granted(ext), settle: 1500 }, { target: '/api/source-control/providers' }, { target: '/api/git/identities' }, { target: '/api/git/identities' }], { world, files: {}, skip: 'pr-watch|tracked-items', hush: 'PrSummary' }),
   { ...scene('start: a saved watch goes on', [list, { ...list, settle: 36_000 }, list], { world: { ...world, ...said({ state: 'MERGED' }) }, mine: id, skip: 'tracked-items|lock\\.guard|^GET /api/session/', files: {} }), core },
 ].map((item) => ({ ...item, files: {} })) as Scene[];
