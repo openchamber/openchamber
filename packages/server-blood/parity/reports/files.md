@@ -1,6 +1,6 @@
 # files, terminal and preview: old server at ee5b826bb2 against Blood
 
-653 scenes, 5269 steps. Old against old: 5269 steps, 0 differences. Old against new: 0 differences. Another 62 requests went to neighbouring addresses.
+654 scenes, 5281 steps. Old against old: 5281 steps, 0 differences. Old against new: 0 differences. Another 62 requests went to neighbouring addresses.
 
 | Address | Result | Requests | Answered | Statuses of the old server |
 |---|---|---|---|---|
@@ -11,7 +11,7 @@
 | `GET /api/browser-control/uploads/{}/{}` | same | 19 | 12 | 200 401 404 |
 | `GET /api/dev-servers` | same | 12 | 9 | 200 401 |
 | `WS /api/dev-tunnel` | same | 23 | 8 | 101 400 401 403 |
-| `POST /api/fs/clone` | same | 70 | 0 | 400 401 403 409 500 |
+| `POST /api/fs/clone` | same | 80 | 9 | 200 400 401 403 409 500 |
 | `POST /api/fs/create` | same | 113 | 13 | 200 400 401 403 409 500 |
 | `POST /api/fs/delete` | same | 113 | 56 | 200 400 401 403 500 |
 | `GET /api/fs/directory-stat` | same | 101 | 19 | 200 400 401 403 404 500 |
@@ -22,7 +22,7 @@
 | `GET /api/fs/find-in-files` | same | 184 | 106 | 200 400 401 500 |
 | `GET /api/fs/git-dirs` | same | 88 | 12 | 200 400 401 404 500 |
 | `GET /api/fs/home` | same | 10 | 7 | 200 401 |
-| `GET /api/fs/list` | same | 118 | 50 | 200 400 401 403 404 500 |
+| `GET /api/fs/list` | same | 119 | 51 | 200 400 401 403 404 500 |
 | `POST /api/fs/mkdir` | same | 117 | 29 | 200 400 401 403 500 |
 | `POST /api/fs/preview` | same | 160 | 69 | 200 400 401 403 404 500 |
 | `GET /api/fs/preview/{}/{}` | same | 63 | 39 | 200 206 400 403 404 416 500 |
