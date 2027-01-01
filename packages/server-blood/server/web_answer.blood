@@ -7,8 +7,8 @@ namespace server
 priv const WEB_ORIGINS: [str; 4] = ["openchamber-ui://app", "capacitor://localhost", "http://localhost", "https://localhost"]
 priv const WEB_CORS_HEADERS: str = "Content-Type,Authorization,Accept,X-Requested-With,Cache-Control,X-OpenCode-Directory,X-OpenCode-Directory-Encoding,Ngrok-Skip-Browser-Warning,CF-Access-Client-Id,CF-Access-Client-Secret,X-OpenChamber-Surface,X-OpenChamber-Provider,X-OpenChamber-Model,X-OpenChamber-Part-Shells,X-OpenChamber-Roots-Only,X-OpenChamber-Machine-Head,X-OpenChamber-Settings-Global"
 priv const WEB_SQUEEZE_FROM: u64 = 1024
-// Big bodies are compressed on a worker thread, not on the thread that reads sockets.
-priv const WEB_INLINE_GZIP: u64 = 262144
+// Bigger bodies of the thread that reads sockets are compressed piece by piece.
+priv const WEB_INLINE_SQUEEZE: u64 = 262144
 // What a group address takes from the wire. web_limit then refuses in the old
 // words; past this the connection itself refuses.
 // A little more than the limit itself, so that a handler words the refusal.
@@ -180,17 +180,6 @@ priv fn web_squeezes(rules: WebRules, ask: WebAsk, kind: str, cache: str, ranged
         web_squeezable(kind) && !std.text.ascii_lower_str(cache).contains("no-transform")
 }
 
-priv fn web_takes_gzip(codings: str) -> bool {
-    for raw in codings.split(",") {
-        let parts = raw.split(";")
-        if !parts[0].trim().eq_ignore_ascii_case("gzip") { continue }
-        if parts.len() == 1 { return true }
-        let q = parts[1].trim()
-        return !(q == "q=0" || q == "q=0.0" || q == "q=0.00" || q == "q=0.000")
-    }
-    false
-}
-
 // Both sides may carry the weak mark.
 priv fn web_known(known: str, tag: str) -> bool {
     if known.trim() == "*" { return true }
@@ -234,8 +223,25 @@ priv fn web_tagged(move res: http.Response) -> http.Response {
     res.with_header("ETag", tag)
 }
 
-// Everything that needs the whole body: res.send() of Express, then compression.
-priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_cap: u64) -> http.Response {
+// The coding for a whole answer, when the compression middleware would have compressed it.
+priv fn web_coding(rules: WebRules, ask: WebAsk, res: http.Response) -> Option<ocsqueeze.Coding> {
+    if ask.head || res.status < 200 || res.status == 204 || res.status == 304 || res.body is .SizedEmpty(_) || res.body.len() < WEB_SQUEEZE_FROM ||
+        res.header("content-encoding").is_some() || res.header("x-oc-raw-error").is_some() ||
+        !web_squeezes(rules, ask, res.content_type, res.header("cache-control") ?? "", res.header("content-range").is_some()) { return .None }
+    squeeze_coding(ask.codings)
+}
+
+// res.send() of Express, then compression.
+priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response) -> http.Response needs { ocsqueeze.Native } {
+    let res = web_ready(rules, ask, move given)
+    let .Some(coding) = web_coding(rules, ask, res) else { return res }
+    let .Some(small) = ocsqueeze.whole(coding, res.body.as_bytes()) else { return res }
+    res.body = .Bytes(move small)
+    res.with_header("Content-Encoding", coding.name())
+}
+
+// Everything that needs the whole body before compression.
+priv fn web_ready(rules: WebRules, ask: WebAsk, move given: http.Response) -> http.Response {
     if given.header("x-oc-raw-error").is_some() { return given }
     let res = web_sign_in(rules, ask, move given)
     if res.body is .SizedEmpty(_) || res.body.is_empty() || res.status < 200 || res.status == 304 { return res }
@@ -249,14 +255,6 @@ priv fn web_reply(rules: WebRules, ask: WebAsk, move given: http.Response, gzip_
         res.content_type = ""
         res.body = .Empty
         return res
-    }
-    if res.status == 204 { return res }
-    if !ask.head && res.body.len() >= WEB_SQUEEZE_FROM && (gzip_cap == 0 || res.body.len() <= gzip_cap) &&
-        web_takes_gzip(ask.codings) && res.header("content-encoding").is_none() &&
-        web_squeezes(rules, ask, res.content_type, res.header("cache-control") ?? "", res.header("content-range").is_some()) {
-        let small = std.compress.gzip.compress(res.body.as_bytes())
-        res.body = .Bytes(move small)
-        res = res.with_header("Content-Encoding", "gzip")
     }
     res
 }
@@ -618,14 +616,16 @@ priv fn web_options(rules: WebRules, ask: WebAsk) -> Option<http.Response> {
     .Some(http.Response { status: 200, content_type: "text/plain", headers: "Allow: $allowed\r\nX-Oc-No-Etag: 1\r\n", body: .Text(allowed.clone()) })
 }
 
-priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.sys.Random, std.sys.Clock } {
+priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.sys.Random, std.sys.Clock, ocsqueeze.Native } {
     let asks: std.sync.Mutex<Map<u32, WebAsk>> = std.sync.Mutex.new(Map.new())
+    // Answers that leave in pieces and are compressed on the way.
+    let pulls: std.sync.Mutex<Map<u64, SqueezePull>> = std.sync.Mutex.new(Map.new())
     fn intercepting() -> bool { http.Exchange.intercepting() }
     fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
         let ask = web_ask(meta, req)
         asks.with { mut list => list.insert(meta.conn_id.slot, ask.clone()) }
         match move http.Exchange.intercept(meta, req) {
-            .Reply(answer) => .Reply(web_reply(rules, ask, move answer, WEB_INLINE_GZIP)),
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
             other => other,
         }
     }
@@ -635,7 +635,7 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.
         if req.method() == http.Method.Options { if web_options(rules, ask) is .Some(answer) { return .Reply(move answer) } }
         let verdict = http.Exchange.check_head(meta, req)
         match move verdict {
-            .Reply(answer) => .Reply(web_reply(rules, ask, move answer, WEB_INLINE_GZIP)),
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
             .Proceed => .Proceed,
             .ProceedNoContinue => .ProceedNoContinue,
         }
@@ -646,16 +646,35 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.
         if req.method() == http.Method.Options { if web_options(rules, ask) is .Some(answer) { return .Reply(move answer) } }
         let received = req.rx.len()
         let broken = web_body(mut req)
-        if broken is .Some(answer) { web_restore(mut req, received); return .Reply(web_reply(rules, ask, answer, WEB_INLINE_GZIP)) }
+        if broken is .Some(answer) { web_restore(mut req, received); return .Reply(web_reply(rules, ask, answer)) }
         let out = http.Exchange.handle(meta, mut req, body)
         web_restore(mut req, received)
         match move out {
-            .Reply(answer) => .Reply(web_reply(rules, ask, move answer, WEB_INLINE_GZIP)),
+            .Reply(answer) => {
+                let res = web_ready(rules, ask, move answer)
+                if res.body.len() > WEB_INLINE_SQUEEZE && web_coding(rules, ask, res) is .Some(coding) && squeeze_whole_head(res) is .Some(head) &&
+                    ocsqueeze.open(coding) is .Some(stream) {
+                    head.headers.set("content-encoding", coding.name()) ?? ()
+                    let http.Response { body, .. } = move res
+                    pulls.with { mut list => squeeze_keep(mut list, meta.request_id, SqueezePull { stream, body: .Some(move body) }) }
+                    return .Pull { head, flight: http.FlightId.new(meta.request_id) }
+                }
+                .Reply(web_reply(rules, ask, move res))
+            },
+            .Pull { head, flight } => .Pull { head: squeeze_pull(rules, ask, move head), flight },
             other => other,
         }
     }
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
         http.Exchange.on_send(meta, mut head)
+        if head.headers.get(SQUEEZE_PULL) is .Some(name) {
+            head.headers.remove(SQUEEZE_PULL)
+            if squeeze_named(name) is .Some(coding) && ocsqueeze.open(coding) is .Some(stream) {
+                head.headers.set("content-encoding", coding.name()) ?? ()
+                head.headers.remove("content-length")
+                pulls.with { mut list => squeeze_keep(mut list, meta.request_id, SqueezePull { stream }) }
+            }
+        }
         let ask = asks.with { mut list => list.lookup(meta.conn_id.slot) ?? WebAsk {} }
         let current = if ask.id == meta.request_id { ask } else { WebAsk {} }
         let framed = head.headers.get("x-oc-frame").is_some()
@@ -666,7 +685,31 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.
         let visitor = if framed || (current.keyed && !passed) || head.status >= 500 || (head.status == 401 && ask.route != 1901) { "" } else { web_visitor(rules, current) }
         if !visitor.is_empty() { head.headers.append("set-cookie", visitor) ?? () }
     }
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let .Some(sending) = pulls.with({ mut list => list.remove(meta.request_id) }) else { return http.Exchange.pull(meta, flight, mut out) }
+        let step: http.PullStep = .More
+        while out.len() == 0 {
+            let piece = std.bytes.Bytes.new()
+            step = if sending.body is .Some(body) { squeeze_slice(body, mut sending.at, mut piece) } else { http.Exchange.pull(meta, flight, mut piece) }
+            if step is .Abort { sending.stream.close(); return .Abort }
+            let last = step is .Done
+            sending.kept += piece.len()
+            let full = step is .Wait || sending.kept >= SQUEEZE_HELD
+            let .Some(small) = sending.stream.push(piece.view_of(), if last { .End } else if full { .Flush } else { .More }) else {
+                sending.stream.close()
+                return .Abort
+            }
+            out.push_bytes(small.view_of())
+            if last { sending.stream.close(); return .Done }
+            if step is .Wait { sending.kept = 0; break }
+            if piece.len() == 0 { break }
+            if out.len() > 0 { sending.kept = if full { 0 } else { piece.len() } }
+        }
+        pulls.with { mut list => list.insert(meta.request_id, move sending) }
+        step
+    }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        if pulls.with({ mut list => list.remove(meta.request_id) }) is .Some(sending) { sending.stream.close() }
         asks.with { mut list =>
             if list.lookup(meta.conn_id.slot) is .Some(ask) && ask.id == meta.request_id { let _ = list.remove(meta.conn_id.slot) }
         }
@@ -677,13 +720,14 @@ priv layer WebAnswer(rules: WebRules): http.Exchange needs { http.Exchange, std.
 
 // The same around handlers that run in the pool, so hashing and compression
 // never hold up the thread that reads the sockets.
-priv layer WebWork(rules: WebRules): http.WorkerHandler needs { http.WorkerHandler } {
+priv layer WebWork(rules: WebRules): http.WorkerHandler needs { http.WorkerHandler, ocsqueeze.Native } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         let ask = web_ask(meta, req)
-        if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer, 0)) }
+        if web_body(mut req) is .Some(answer) { return .Reply(web_reply(rules, ask, answer)) }
         let out = http.WorkerHandler.handle(meta, mut req, body)
         match move out {
-            .Reply(answer) => .Reply(web_reply(rules, ask, move answer, 0)),
+            .Reply(answer) => .Reply(web_reply(rules, ask, move answer)),
+            .Pull { head, flight } => .Pull { head: squeeze_pull(rules, ask, move head), flight },
             other => other,
         }
     }

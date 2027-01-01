@@ -1,0 +1,44 @@
+namespace ocsqueeze
+
+priv fn squeeze_sample() -> str {
+    let text = ""
+    for i in 0..9000 { text.push("{\"id\":\"msg_$i\",\"role\":\"assistant\",\"text\":\"Привіт, line ${i * 7919 % 1009}\"},") }
+    text
+}
+
+test "pieces read as one gzip answer, and a flushed piece can be read at once" {
+    provide { Native } {
+        let text = squeeze_sample()
+        let plain: [u8] = text
+        let .Some(stream) = open(.Gzip) else { assert false; return }
+        defer stream.close()
+        let wire: Vec<u8> = []
+        let at: u64 = 0
+        while at < plain.len() {
+            let end = std.num.min(at + 16384, plain.len())
+            let step: Step = if end == plain.len() { .End } else { .More }
+            wire.push_bytes((stream.push(plain[at..end], step) ?? []).view_of())
+            at = end
+        }
+        assert std.bytes.eq(std.compress.gzip.decompress(wire.view_of(), 16777216)?.view_of(), plain)
+        // One piece more or less costs nothing compared with the whole.
+        assert wire.len() * 100 < (whole(.Gzip, plain) ?? []).len() * 101
+        let .Some(held) = open(.Br) else { assert false; return }
+        defer held.close()
+        assert (held.push(plain[0..500], .More) ?? []).len() == 0
+        assert (held.push([], .Flush) ?? []).len() > 0
+        // Nothing new, nothing to send.
+        assert (held.push([], .Flush) ?? []).len() == 0
+    }
+}
+
+test "every coding starts as its format does and an empty answer ends" {
+    provide { Native } {
+        let none: Vec<u8> = []
+        for coding in [Coding.Br, .Gzip, .Deflate] { assert (whole(coding, none.view_of()) ?? []).len() > 0 }
+        let gzip = (whole(.Gzip, none.view_of()) ?? [])
+        let zlib = (whole(.Deflate, none.view_of()) ?? [])
+        assert gzip[0] == 31 && gzip[1] == 139 && zlib[0] == 120
+        assert std.compress.gzip.decompress(gzip.view_of(), 10)?.len() == 0
+    }
+}

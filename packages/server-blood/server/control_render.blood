@@ -62,6 +62,26 @@ priv fn render_title(input: std.json.Value, html: str) -> str {
 
 // Control has a Pages admission ticket but no trusted session or tool call.
 // The web action returns metadata only. Never register a wait from this input.
+// What is wrong with a page before anybody sees it. Empty when nothing is.
+priv fn page_refusal(html: str, ui: str, title: str) -> str {
+    let program = !context_trim(ui).is_empty()
+    if !context_trim(html).is_empty() {
+        if program { return "Send html or ui, not both" }
+    } else if !program {
+        return "html or ui is required: one complete, self-contained HTML document, or one complete openui-lang program. Send it and title together in one call"
+    }
+    let size = if program { action_units(ui) } else { action_units(html) }
+    if size > 200000 {
+        let field = if program { "ui" } else { "html" }
+        return "$field is $size characters; the limit is 200000. Make the page smaller"
+    }
+    let units = action_units(title)
+    if units > 120 { return "title is $units characters; the limit is 120" }
+    ""
+}
+
+priv const PAGE_SHOWN: str = "Shown to the user in the chat above your reply. Don't announce, describe or restate the page; reply with only what it doesn't already say."
+
 priv fn control_render(call: occaller.Call, config: Access, meta: http.RequestMeta,
     pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
@@ -84,19 +104,9 @@ priv fn control_render(call: occaller.Call, config: Access, meta: http.RequestMe
     let html = field_text(call.input,"html")
     let ui = field_text(call.input,"ui")
     let program = !context_trim(ui).is_empty()
-    if !context_trim(html).is_empty() {
-        if program { return call_error(call,400,"Send html or ui, not both") }
-    } else if !program {
-        return call_error(call,400,"html or ui is required: one complete, self-contained HTML document, or one complete openui-lang program. Send it and title together in one call")
-    }
-    let size = if program { action_units(ui) } else { action_units(html) }
-    if size > 200000 {
-        let field = if program { "ui" } else { "html" }
-        return call_error(call,400,"$field is $size characters; the limit is 200000. Make the page smaller")
-    }
     let title = render_title(call.input,html)
-    let units = action_units(title)
-    if units > 120 { return call_error(call,400,"title is $units characters; the limit is 120") }
+    let wrong = page_refusal(html,ui,title)
+    if !wrong.is_empty() { return call_error(call,400,wrong) }
     let wait = (call.input.get("awaitAnswer") ?? .Null) == .Bool(true)
     if (call.input.get("answerLater") ?? .Null) == .Bool(true) {
         if wait { return call_error(call,400,"Send awaitAnswer or answerLater, not both: awaitAnswer waits for the answer, answerLater returns at once and the answer comes later as a message") }
@@ -112,8 +122,7 @@ priv fn control_render(call: occaller.Call, config: Access, meta: http.RequestMe
     } else {
         result.push("shown",.Bool(true))
         result.push("title",.Str(title))
-        let note = "Shown to the user in the chat above your reply. Don't announce, describe or restate the page; reply with only what it doesn't already say."
-        occhatassets.describe_page(config.root,html,mut result,note)
+        occhatassets.describe_page(config.root,html,mut result,PAGE_SHOWN)
     }
     call_data(call,result.finish())
 }

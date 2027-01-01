@@ -4,6 +4,7 @@ Package {
     entry: "server.main"
     deps: [
         Dep { name: "ocdirlock", allow_ffi: true }
+        Dep { name: "ocsqueeze", allow_ffi: true }
         Dep { name: "ocservicehost", caps: [.Process, .Fs, .Random, .Net, .Clock, .Scheduler], allow_ffi: true }
         Dep { name: "ocextworkflow", caps: [.Fs] }
         Dep { name: "ocgitlive", allow_ffi: true }
