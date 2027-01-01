@@ -182,8 +182,10 @@ pub enum Outcome {
 }
 
 /// Unified, monomorphic, non-`shareable` Rung 2 HTTP server service.
-priv enum Capture { Pass, Refuse, Take }
-pub enum Intercept { Pass, Reply(Response), Take }
+priv enum Capture { Pass, Refuse, Take, Wait }
+/// `Wait` leaves the request unread in its connection and asks about it again every [[HELD_MS]], for as
+/// long as a request may take to arrive. Only the `Poll` reactor asks again.
+pub enum Intercept { Pass, Reply(Response), Take, Wait }
 pub service Exchange {
     fn intercepting() -> bool { false }
     fn intercept(_meta: RequestMeta, _req: Request) -> Intercept { .Pass }
@@ -662,6 +664,7 @@ priv layer ExchangeDispatchOps(session: ExchangeSession, reactor_id: u64): Servi
         let meta = RequestMeta.from_request(req,id,n,std.u64.saturating_mul(now,1000000),plan)
         match Exchange.intercept(meta,req) {
             .Pass => .Pass,
+            .Wait => .Wait,
             .Reply(answer) => {
                 exchange_write_reply(meta, move answer, date, .Close, req.head.method is .Head, false, mut tx)
                 .Refuse
@@ -2051,7 +2054,7 @@ priv fn serve_exchange_session_on(
             let before_ms: u64 = before_ns / 1_000_000u64
             let base_cap: Option<u64> = pipe_cap_wait_ms(rid, before_ns, next_wait_cap(r.is_draining(), eff_tick, before_ms, next_tick_ms))
             let wait_cap: Option<u64> = if pulls_more { Option.Some(0u64) } else { base_cap }
-            r.wait_until(before_ms, wait_cap)?
+            r.wait_until(before_ms, reactor_held_turn(mut r, before_ms, wait_cap))?
             let cur: Now = date_cache.now()
             let cur_ns: u64 = std.sys.Clock.now()
             match owned {

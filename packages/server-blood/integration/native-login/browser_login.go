@@ -29,6 +29,7 @@ const browserLiveMS = int64(3 * time.Minute / time.Millisecond)
 // Ask again before the answer runs out, so an open page never waits for it.
 const browserRefreshMS = int64(2 * time.Minute / time.Millisecond)
 const browserRetryMS = int64(10 * time.Second / time.Millisecond)
+const browserToldMS = int64(100)
 
 // What the persisted heartbeat grants. It outlives an outage and a restart
 // for seven days, unlike the unlocked session.
@@ -190,6 +191,8 @@ func browserUnavailable(reason string) browserMembership {
 // extend the head this server pinned, so the service cannot invent a browser.
 func (l *browserLease) read(ctx context.Context) (*browserMembers, string) {
 	ask := func(path string, target any) string {
+		ctx, cancel := context.WithTimeout(context.WithValue(ctx, loginPatient{}, true), acctKeysLimit)
+		defer cancel()
 		status, raw, err := loginHTTP(ctx, l.api, l.token, "GET", path, nil)
 		defer clear(raw)
 		if err != nil || status == 0 || loginUnavailable(status) {
@@ -282,7 +285,7 @@ func (l *browserLease) membership(ctx context.Context, device, sign string) brow
 
 func (l *browserLease) check(device string) {
 	key := browserKey(l.account, device)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*acctKeysLimit)
 	defer cancel()
 	result := browserUnavailable("unknown")
 	defer func() {
@@ -298,6 +301,10 @@ func (l *browserLease) check(device string) {
 			// The last answer stands while the service cannot be asked.
 			verdict := browserHost.verdicts[key]
 			verdict.retry = now + browserRetryMS
+			if !verdict.live {
+				// Whoever waits hears it now, and the next request asks anew.
+				verdict.retry = now + browserToldMS
+			}
 			browserHost.verdicts[key] = verdict
 			return
 		}

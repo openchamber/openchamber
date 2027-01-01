@@ -162,6 +162,29 @@ priv fn browser_claim(fields: http.ClientHeaders, session: BrowserSession) -> Op
     grant.claim.clone()
 }
 
+// Whether the account is being asked about this browser right now. The request then waits for the
+// answer, which comes even when the service cannot be reached.
+priv fn browser_awaited(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, conn: http.ConnId, session: std.sync.Mutex<BrowserSession>) -> bool
+    needs { occrypt.Crypto, AccountGate, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native } {
+    if !config.web_session || config.open_ui || config.image.api.is_empty() || req.header("cookie").is_none() || req.method() == .Options { return false }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if !account_awaits(path) { return false }
+    let fields = request_headers(req) ?? return false
+    if !(scope_state(pages, fields, conn).scope is .Local) || !local(fields, config, req.route_id, path) { return false }
+    session.with { mut current =>
+        if browser_grant(fields, current, false, std.sys.Clock.now()) is .Some(grant) {
+            let .Some(claim) = grant.claim else { return false }
+            return account_state(config, claim) == 2
+        }
+        restore_browser(fields, config, mut current, false) && current.account_state == 2
+    }
+}
+
+// Requests that ask who the browser is.
+priv fn account_awaits(path: str) -> bool {
+    path == "/auth/session" || path == "/auth/url-token" || path.starts_with("/auth/passkeys") || path.starts_with("/auth/passkey/register") || path.starts_with("/api/")
+}
+
 // The answer about this browser is on its way. Refusing now would sign it out.
 priv fn account_loading(fields: http.ClientHeaders, session: BrowserSession, path: str) -> Option<http.Response> {
     if session.account_state != 2 || session.keyed.is_some() || fields.get("cookie").is_none() { return .None }

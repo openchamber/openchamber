@@ -435,6 +435,8 @@ priv enum DriveResult {
     /// worker slot stay open across a clean peer write-side EOF until its response finishes.
     StartSse { config: SseConfig, rejected_head: bool, pause_reads: bool = false, peer_read: PeerRead = .Open },
     UpgradeDetach,
+    /// The request keeps its place in `rx` and its head is looked at again a little later.
+    Held,
 }
 
 /// Whether [[drive_with_action]] must gate request heads and re-scan written responses.

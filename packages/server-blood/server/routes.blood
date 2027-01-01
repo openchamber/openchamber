@@ -858,6 +858,7 @@ priv layer Routes(web: WebRules, version: str, config: Access, blocked: bool, re
     fn intercepting() -> bool { true }
 
     fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
+        if !pages.with_mutex({ mut p => p.admission.closed }) && browser_awaited(req,config,pages,meta.conn_id,session) { return .Wait }
         if meta.route_id == NODE_PREVIEW { return node_preview_intercept(meta,req,config,session,pages) }
         if node_dispatched(req) { return .Pass }
         let spaces = pages.with_mutex { mut p => p.spaces_on }
