@@ -109,4 +109,4 @@ Results of child sessions that an old server still held when it stopped stay in 
 
 ## Faults
 
-`mutants.tsv` holds 17 deliberate faults of this group. Built into one server they give differences in 53 scenes, and each one shows in the scene made for it.
+`mutants.tsv` holds 17 deliberate faults of this group. Built into one server they give differences in 57 scenes, and each one shows in the scene made for it.
