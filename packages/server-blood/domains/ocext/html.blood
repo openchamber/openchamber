@@ -1,0 +1,109 @@
+namespace ocext
+
+priv fn blank(c: u8) -> bool { c == 32 || (c >= 9 && c <= 13) }
+
+priv fn starts(s: str, at: u64, word: str) -> bool {
+    if at + word.len() > s.len() { return false }
+    for i in 0..word.len() {
+        let c = s.byte(at + i)
+        let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if low != word.byte(i) { return false }
+    }
+    true
+}
+
+priv fn word_at(s: str, at: u64) -> bool {
+    if at >= s.len() { return false }
+    let c = s.byte(at)
+    alnum(c) || c == '_'
+}
+
+// Where the relative addresses of some tags stand in a page.
+priv fn hrefs(html: str, tags: Vec<str>, attributes: Vec<str>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < html.len() {
+        if html.byte(i) != '<' {
+            i += 1
+            continue
+        }
+        let at: u64 = 0
+        for tag in tags { if starts(html, i + 1, tag) && !word_at(html, i + 1 + tag.len()) { at = i + 1 + tag.len() } }
+        if at == 0 {
+            i += 1
+            continue
+        }
+        let found: Option<(u64, u64)> = .None
+        while at < html.len() && html.byte(at) != '>' && found.is_none() {
+            if blank(html.byte(at)) {
+                for name in attributes { if found.is_none() && starts(html, at + 1, "$name=") { found = quoted(html, at + 2 + name.len()) } }
+            }
+            at += 1
+        }
+        if found is .Some(span) {
+            i = span.1 + 1
+            out.push(span)
+        } else { i += 1 }
+    }
+    out
+}
+
+priv fn quoted(html: str, at: u64) -> Option<(u64, u64)> {
+    if at >= html.len() { return .None }
+    let quote = html.byte(at)
+    if quote != '"' && quote != '\'' { return .None }
+    for prefix in ["http:", "https:", "//", "data:", "#"] { if starts(html, at + 1, prefix) { return .None } }
+    let end = at + 1
+    while end < html.len() && html.byte(end) != '"' && html.byte(end) != '\'' { end += 1 }
+    if end == at + 1 || end >= html.len() || html.byte(end) != quote { return .None }
+    .Some((at + 1, end))
+}
+
+pub fn script_hrefs(html: str) -> Vec<str> { texts(html, hrefs(html, ["script"], ["src"])) }
+
+pub fn asset_hrefs(html: str) -> Vec<str> { texts(html, hrefs(html, ["script", "link", "img"], ["src", "href"])) }
+
+priv fn texts(html: str, spans: Vec<(u64, u64)>) -> Vec<str> {
+    let out: Vec<str> = []
+    for span in spans { out.push(html[span.0..span.1].clone()) }
+    out
+}
+
+pub fn with_tokens(html: str, token: str) -> str {
+    if token.is_empty() { return html.clone() }
+    let encoded = ""
+    std.enc.push_percent(mut encoded, token, .Component)
+    let out = ""
+    let last: u64 = 0
+    for span in hrefs(html, ["script", "link", "img"], ["src", "href"]) {
+        out.push(html[last..span.1])
+        let url = html[span.0..span.1].clone()
+        if !url.contains("oc_url_token=") {
+            out.push(if url.contains("?") { "&" } else { "?" })
+            out.push("oc_url_token=$encoded")
+        }
+        last = span.1
+    }
+    out.push(html[last..html.len()])
+    out
+}
+
+// The file of a package that an address inside one of its pages names.
+pub fn page_file(entry: str, href: str) -> Option<str> {
+    let bare = href.split("#")[0].clone()
+    let raw = bare.split("?")[0].clone()
+    if raw.is_empty() || raw.contains("\0") || raw.contains("\\") { return .None }
+    let cut: u64 = 0
+    for i in 0..entry.len() { if entry.byte(i) == '/' { cut = i + 1 } }
+    let out: Vec<str> = []
+    for part in "${entry[0..cut]}$raw".split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if out.is_empty() { return .None }
+            let _ = out.pop() ?? ""
+            continue
+        }
+        out.push(part.clone())
+    }
+    .Some(std.text.join(out, "/"))
+}

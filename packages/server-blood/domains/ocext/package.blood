@@ -1,0 +1,5 @@
+Package {
+    name: "ocext"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "occonfig", caps: [.Fs], allow_ffi: true }]
+}

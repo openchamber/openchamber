@@ -1,0 +1,245 @@
+namespace ocext
+
+pub const CAPABILITIES: str = "prompt sessions files model shells knowledge workflows microphone notify conversation service network filesystem origins urlSchemes transcript sessionControl sessionAnswers instructions skills opencodePlugin opencode links inlineWidgets wake marks providerAccounts"
+
+pub fn known_capability(name: str) -> bool { CAPABILITIES.split(" ").contains(name) }
+
+// Each reader below returns what the schema of the old server leaves of a value, or .None when it refuses it.
+priv fn string_of(v: std.json.Value, filled: bool = true, plain: bool = false) -> Option<std.json.Value> {
+    let s = v.as_str()?
+    if (filled && s.is_empty()) || (plain && s.contains("\0")) { return .None }
+    .Some(v.clone())
+}
+
+priv fn strings_of(v: std.json.Value, filled: bool = true, plain: bool = false) -> Option<std.json.Value> {
+    if !v.is_array() { return .None }
+    for item in items(v) { if string_of(item, filled, plain).is_none() { return .None } }
+    .Some(v.clone())
+}
+
+priv fn record_of(v: std.json.Value, check: std.json.Value -> Option<std.json.Value>) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    for key in names(v) {
+        if key == "__proto__" { continue }
+        let .Some(value) = check(field(v, key)) else { return .None }
+        out.push(key, value)
+    }
+    .Some(out.finish())
+}
+
+priv fn literal_true(v: std.json.Value) -> Option<std.json.Value> { if v.as_bool() == .Some(true) { .Some(v.clone()) } else { .None } }
+
+// Copies a field that may be missing. False when it is there and refused.
+priv fn copied(v: std.json.Value, key: str, mut out: std.json.ObjectBuilder, check: std.json.Value -> Option<std.json.Value>) -> bool {
+    let .Some(raw) = v.get_view(key) else { return true }
+    let _ = raw
+    let .Some(value) = check(field(v, key)) else { return false }
+    out.push(key, value)
+    true
+}
+
+priv fn oauth_of(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    out.push("authorizeUrl", string_of(field(v, "authorizeUrl"))?)
+    out.push("tokenUrl", string_of(field(v, "tokenUrl"))?)
+    .Some(out.finish())
+}
+
+priv fn instances_of(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    match text(v, "kind") {
+        "fixed" => {
+            out.push("kind", .Str("fixed"))
+            out.push("origin", string_of(field(v, "origin"))?)
+        },
+        "user" => out.push("kind", .Str("user")),
+        _ => return .None,
+    }
+    .Some(out.finish())
+}
+
+priv fn bool_of(v: std.json.Value) -> Option<std.json.Value> { if v.is_bool() { .Some(v.clone()) } else { .None } }
+priv fn nullable_text(v: std.json.Value) -> Option<std.json.Value> { if v.is_null() { .Some(.Null) } else { string_of(v) } }
+
+priv fn source_control_scope(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    out.push("defaultInstances", strings_of(field(v, "defaultInstances"))?)
+    out.push("custom", bool_of(field(v, "custom"))?)
+    .Some(out.finish())
+}
+
+priv fn events_scope(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    out.push("events", strings_of(field(v, "events"))?)
+    out.push("content", bool_of(field(v, "content"))?)
+    .Some(out.finish())
+}
+
+priv fn control_scope(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    out.push("content", bool_of(field(v, "content"))?)
+    .Some(out.finish())
+}
+
+priv fn tracker_scope(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    out.push("instances", instances_of(field(v, "instances"))?)
+    if !has(v, "oauth") { return .None }
+    let oauth = field(v, "oauth")
+    out.push("oauth", if oauth.is_null() { .Null } else { oauth_of(oauth)? })
+    out.push("urls", strings_of(field(v, "urls"))?)
+    .Some(out.finish())
+}
+
+priv fn quota_scope(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    out.push("providers", strings_of(field(v, "providers"))?)
+    .Some(out.finish())
+}
+
+priv fn service_scope(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    out.push("exec", strings_of(field(v, "exec"))?)
+    out.push("sockets", strings_of(field(v, "sockets"))?)
+    let fine = copied(v, "sourceControl", mut out) { x => source_control_scope(x) } &&
+        copied(v, "sessionEvents", mut out) { x => events_scope(x) } &&
+        copied(v, "keepRunning", mut out) { x => literal_true(x) } &&
+        copied(v, "schedule", mut out) { x => strings_of(x) } &&
+        copied(v, "mentions", mut out) { x => literal_true(x) } &&
+        copied(v, "sessionControl", mut out) { x => control_scope(x) } &&
+        copied(v, "notifications", mut out) { x => instances_of(x) } &&
+        copied(v, "tracker", mut out) { x => tracker_scope(x) } &&
+        copied(v, "quota", mut out) { x => quota_scope(x) }
+    if fine { .Some(out.finish()) } else { .None }
+}
+
+priv fn links_scope(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() || !has(v, "origin") || !has(v, "identifier") { return .None }
+    let out = std.json.object()
+    out.push("action", string_of(field(v, "action"))?)
+    out.push("keys", strings_of(field(v, "keys"))?)
+    out.push("origin", nullable_text(field(v, "origin"))?)
+    out.push("identifier", nullable_text(field(v, "identifier"))?)
+    out.push("urls", strings_of(field(v, "urls"))?)
+    .Some(out.finish())
+}
+
+priv fn widget_scopes(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_array() { return .None }
+    let rows: Vec<std.json.Value> = []
+    for item in items(v) {
+        if !item.is_object() || !has(item, "origin") || !has(item, "identifier") { return .None }
+        let out = std.json.object()
+        out.push("name", string_of(field(item, "name"))?)
+        out.push("args", strings_of(field(item, "args"))?)
+        out.push("origin", nullable_text(field(item, "origin"))?)
+        out.push("identifier", nullable_text(field(item, "identifier"))?)
+        out.push("urls", strings_of(field(item, "urls"))?)
+        out.push("content", bool_of(field(item, "content"))?)
+        rows.push(out.finish())
+    }
+    .Some(list(rows))
+}
+
+pub fn scope_of(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    let fine = copied(v, "filesystem", mut out) { x => strings_of(x) } &&
+        copied(v, "origins", mut out) { x => strings_of(x) } &&
+        copied(v, "urlSchemes", mut out) { x => strings_of(x) } &&
+        copied(v, "wake", mut out) { x => strings_of(x) } &&
+        copied(v, "apiOrigin", mut out) { x => string_of(x) } &&
+        copied(v, "oauth", mut out) { x => oauth_of(x) } &&
+        copied(v, "service", mut out) { x => service_scope(x) } &&
+        copied(v, "links", mut out) { x => links_scope(x) } &&
+        copied(v, "inlineWidgets", mut out) { x => widget_scopes(x) }
+    if fine { .Some(out.finish()) } else { .None }
+}
+
+pub fn git_origin_of(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    out.push("url", string_of(field(v, "url"), true, true)?)
+    let fine = copied(v, "ref", mut out) { x =>
+            let .Some(s) = string_of(x, true, true) else { return .None }
+            if occonfig.js_length(s.as_str() ?? "") > 256 { .None } else { .Some(s) }
+        } && copied(v, "gitIdentityId", mut out) { x =>
+            let .Some(raw) = x.as_str() else { return .None }
+            let s = occonfig.js_trim(raw)
+            if s.is_empty() || occonfig.js_length(s) > 128 { .None } else { .Some(std.json.Value.Str(s)) }
+        }
+    if fine { .Some(out.finish()) } else { .None }
+}
+
+pub fn commit_id(s: str) -> bool { lower_hex(s, 40) || lower_hex(s, 64) }
+
+pub fn source_of(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    match text(v, "type") {
+        "git" => {
+            let url = field(v, "url").as_str()?
+            if occonfig.js_length(url) > 2048 || !portable_git_url(url) || !has(v, "ref") { return .None }
+            let name = field(v, "ref")
+            if !name.is_null() && !git_ref(name.as_str()?) { return .None }
+            let commit = field(v, "commit").as_str()?
+            if !commit_id(commit) { return .None }
+            out.push("type", .Str("git"))
+            out.push("url", .Str(url.clone()))
+            out.push("ref", name)
+            out.push("commit", .Str(commit.clone()))
+        },
+        "zip" => {
+            let digest = field(v, "digest").as_str()?
+            let archive = field(v, "archive").as_str()?
+            if !lower_hex(digest, 64) || !is_base64(archive) { return .None }
+            out.push("type", .Str("zip"))
+            out.push("digest", .Str(digest.clone()))
+            out.push("archive", .Str(archive.clone()))
+        },
+        _ => return .None,
+    }
+    .Some(out.finish())
+}
+
+priv fn is_base64(s: str) -> bool {
+    if s.len() % 4 != 0 { return false }
+    let end = s.len()
+    while end > 0 && s.len() - end < 2 && s.byte(end - 1) == '=' { end -= 1 }
+    for i in 0..end {
+        let c = s.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '+' || c == '/') { return false }
+    }
+    true
+}
+
+pub fn approval_of(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let digest = field(v, "digest").as_str()?
+    let granted = field(v, "granted")
+    if !lower_hex(digest, 64) || !granted.is_array() || granted.len() == 0 || granted.len() > 27 { return .None }
+    for item in items(granted) { if !known_capability(item.as_str()?) { return .None } }
+    let out = std.json.object()
+    out.push("digest", .Str(digest.clone()))
+    out.push("granted", granted)
+    out.push("scope", scope_of(field(v, "scope"))?)
+    .Some(out.finish())
+}
+
+priv fn portable_of(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    let out = std.json.object()
+    out.push("id", string_of(field(v, "id"), false)?)
+    out.push("source", source_of(field(v, "source"))?)
+    if has(v, "pinPending") { out.push("pinPending", literal_true(field(v, "pinPending"))?) }
+    .Some(out.finish())
+}
