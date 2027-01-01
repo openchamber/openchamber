@@ -206,15 +206,14 @@ fi
     fi
   else
     voice=$(sha256sum distribution/{voice.sh,verify-voice.sh,voice.sha256} integration/kokoro-ffi/native/{frontend.hpp,sherpa.cpp} \
-      integration/managed-voice/transcribe.c "$(command -v g++)")
-    voice+="${OC_VOICE_SDK:-} ${OC_VOICE_SOURCE:-} ${OC_TRANSCRIBE_SDK:-}"
+      "$(command -v g++)")
+    voice+="${OC_VOICE_SDK:-} ${OC_VOICE_SOURCE:-}"
     voice+=" ${OC_VOICE_ARM64_SHA256:-}"
     if [[ ! -f $work/voice.key || $(<"$work/voice.key") != "$voice" || ! -s $work/lib/liboc_kokoro.so ||
-          ! -s $work/data/espeak-ng-data/phondata || ! -s $work/include/frontend.hpp ||
-          ( -n ${OC_TRANSCRIBE_SDK:-} && ! -s $work/lib/liboc_asr.so ) ]]; then
+          ! -s $work/data/espeak-ng-data/phondata || ! -s $work/include/frontend.hpp ]]; then
       echo 'Building voice libraries'
       rm -rf "$work/data" "$work/voice-sdk" "$work/voice.key"
-      rm -f "$work/lib/"{liboc_asr,libtranscribe}.so "$work/include/transcribe.h"
+      rm -rf "$work/lib/"{liboc_asr,libtranscribe}.so "$work/lib/glibc-hwcaps" "$work/include/transcribe.h"
       bash distribution/voice.sh "$work"
       printf '%s\n' "$voice" > "$work/voice.key"
     fi
