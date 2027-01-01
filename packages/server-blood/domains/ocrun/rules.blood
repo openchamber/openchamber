@@ -298,12 +298,13 @@ pub fn Run.keep_step(mut r: Run, step: StepDone) {
     r.steps = move out
 }
 
+priv fn step_row(s: StepDone) -> std.json.Value { octasks.fields([("key", .Str(s.key.clone())), ("state", .Str("completed")), ("result", if s.result is .Some(v) { v.clone() } else { .Null })]) }
+
 /// The finished steps as the script machine reads them.
 pub fn Run.step_journal(r: Run) -> std.json.Value {
     let out: Vec<std.json.Value> = []
-    let add = { s: StepDone => if s.failed { octasks.fields([]) } else { octasks.fields([("key", .Str(s.key.clone())), ("state", .Str("completed")), ("result", s.result ?? .Null)]) } }
-    for s in r.steps { if !s.failed { out.push(add(s)) } }
-    if r.carried is .Some(c) { for s in c.steps { if !s.failed { out.push(add(s)) } } }
+    for s in r.steps { if !s.failed { out.push(step_row(s)) } }
+    if r.carried is .Some(c) { for s in c.steps { if !s.failed { out.push(step_row(s)) } } }
     octasks.list(out)
 }
 

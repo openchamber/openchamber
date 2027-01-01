@@ -124,6 +124,9 @@ export class Names {
   private name(kind: string, value: string) {
     const known = this.seen.get(value);
     if (known) return known;
+  // Everything beside the program is copied into memory, so a program left in a home would bring the home along.
+  const beside = path.dirname(realpathSync(binary));
+  if (path.basename(beside) !== 'libexec') throw new Error(`put ${binary} into a folder named libexec of its own`);
     const count = (this.counts.get(kind) ?? 0) + 1;
     this.counts.set(kind, count);
     this.seen.set(value, `<${kind} ${count}>`);
@@ -526,8 +529,11 @@ const packages = new Map<string, string>();
 function packageOf(binary: string) {
   const known = packages.get(binary);
   if (known) return known;
+  // Everything beside the program is copied into memory, so a program left in a home would bring the home along.
+  const beside = path.dirname(realpathSync(binary));
+  if (path.basename(beside) !== 'libexec') throw new Error(`put ${binary} into a folder named libexec of its own`);
   const place = mkdtempSync(path.join(existsSync('/dev/shm') ? '/dev/shm' : homedir(), 'parity-chat-package-'));
-  cpSync(path.dirname(realpathSync(binary)), path.join(place, 'libexec'), { recursive: true });
+  cpSync(beside, path.join(place, 'libexec'), { recursive: true });
   cpSync(realpathSync(binary), path.join(place, 'libexec/server'));
   mkdirSync(path.join(place, 'dist'));
   writeFileSync(path.join(place, 'dist/index.html'), '<!doctype html><title>parity</title>', { mode: 0o600 });

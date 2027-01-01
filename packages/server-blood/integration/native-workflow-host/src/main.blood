@@ -68,6 +68,8 @@ priv fn lookup(rows: std.json.Value, steps: bool) -> Map<str,str> {
         for i in 0..items.len() {
             if !steps || text(items[i],"state") == "completed" {
                 let key = text(items[i],if steps { "key" } else { "call" })
+                // The server wants to hear which of its finished steps the script reached.
+                if steps && has(items[i],"mark") { result.insert(":marks","1") }
                 result.insert(move key,field(items[i],if steps { "result" } else { "value" }).encode())
             }
         }
@@ -79,6 +81,8 @@ priv fn hit(table: Map<str,str>, key: str) -> str {
     if table.get_view(key) is .Some(value) { return "{\"hit\":true,\"value\":$value}" }
     "{\"hit\":false}"
 }
+
+priv fn step_reached(key: str) -> str { "{\"type\":\"step-reused\",\"key\":\"$key\"}" }
 
 priv fn now() -> u64 needs { std.sys.Clock } {
     (std.sys.Clock.wall().ns / 1000000).to_u64()
@@ -295,7 +299,11 @@ priv fn run(request: std.json.Value, source: str, resumed: str, mut buffer: std.
             let name = text(data,"name")
             let occurrence = field(data,"occurrence").as_u64() ?? fail .Channel
             let key = "step-${hash(name)}-$occurrence"
-            if op == "find" { reply = hit(steps,key); continue }
+            if op == "find" {
+                reply = hit(steps,key)
+                if steps.contains(key) && steps.contains(":marks") { changes.push(step_reached(key)) }
+                continue
+            }
             let phase = field(data,"phase").encode()
             let started = field(data,"startedAt").as_u64() ?? fail .Channel
             let outcome = if has(data,"error") {

@@ -1,0 +1,485 @@
+namespace server
+
+// Workflow runs, as workflows/runtime.ts kept them: every run of the profile
+// in memory, its file in `workflow-runs`, and what each one waits for. The
+// board lives inside QueueOwner. Nobody holds its mutex during a request.
+
+priv const RUNS_DIR: str = "workflow-runs"
+priv const RUNS_AGENTS: u64 = 8
+priv const RUNS_PER_RUN: u64 = 200
+priv const RUNS_KEPT: u64 = 500
+priv const RUNS_QUIET: u64 = 250
+priv const RUNS_PARK: u64 = 1000
+priv const RUNS_POLL: u64 = 5000
+priv const RUNS_TRIES: u64 = 4
+priv const RUNS_LANES: u64 = 4
+
+// A call of the script that has no answer yet.
+priv struct RunCall {
+    id: str
+    op: str
+    payload: std.json.Value
+    at: u64
+    // The agent or question it waits for.
+    key: str = ""
+}
+
+priv enum RunStage { Probe, Start, Watch, Reply }
+
+// An agent or a reply on its way.
+priv struct RunWork {
+    key: str
+    stage: RunStage
+    prompt: str = ""
+    phase: std.json.Value = .Null
+    options: ocrun.Options = ocrun.Options {}
+    fork: str = ""
+    counted: bool = false
+    reattach: bool = false
+    // It holds one of the places for agents.
+    slot: bool = false
+    busy: bool = false
+    // Which prompt of an answer with a schema this is.
+    attempt: u64 = 1
+    // When to look at the chat again, on the clock that never jumps.
+    next: u64 = 0
+}
+
+priv struct RunEnd {
+    state: str
+    error: str = ""
+    result: Option<std.json.Value> = .None
+    resume: bool = true
+}
+
+priv struct LiveRun {
+    run: ocrun.Run
+    // Its script runs here now.
+    active: bool = false
+    ready: bool = false
+    advancing: bool = false
+    snapshot: str = ""
+    calls: Vec<RunCall> = []
+    answers: Vec<(str, std.json.Value)> = []
+    work: Vec<RunWork> = []
+    // Names of calls and the chats of the finished ones.
+    named: Map<str, str> = Map.new()
+    seeded: Set<str> = Set.new()
+    stop: str = ""
+    end: Option<RunEnd> = .None
+    ending: bool = false
+    park: u64 = 0
+    parking: bool = false
+    saving: bool = false
+    removed: bool = false
+    // The announcement that is due, and the next try to deliver the report.
+    tell: u64 = 0
+    report: u64 = 0
+    tries: u64 = 0
+    delivering: bool = false
+    rotated: bool = false
+}
+
+priv struct RunBoard {
+    priv rang: bool = false
+    priv loaded: bool = false
+    priv loading: bool = false
+    priv stuck: bool = false
+    priv joined: bool = false
+    priv open: Vec<LiveRun> = []
+    // Finished runs whose chat knows it, without their long texts.
+    priv done: Map<str, ocrun.Run> = Map.new()
+    priv resume: Vec<str> = []
+    // Triggers whose run ended.
+    priv drained: Vec<str> = []
+}
+
+priv enum RunTurn { Nothing, Load, Resume(str), Advance(str), Work(str, str), Park(str), End(str), Deliver(str) }
+
+priv fn run_fault(status: u16, message: str) -> ServiceStop { ServiceStop { status, message: message.clone() } }
+
+pub fn RunBoard.at(b: RunBoard, id: str) -> Option<u64> {
+    for i in 0..b.open.len() { if b.open[i].run.id == id { return .Some(i) } }
+    .None
+}
+
+/// Runs of the profile, oldest first.
+pub fn RunBoard.all(b: RunBoard) -> Vec<ocrun.Run> {
+    let out: Vec<ocrun.Run> = []
+    for (_, r) in b.done.entries() { out.push(r.clone()) }
+    for live in b.open { out.push(live.run.light()) }
+    out.sort_by({ x, y => x.created.cmp(y.created) })
+    out
+}
+
+// Whether this chat works for a run.
+pub fn RunBoard.employs(b: RunBoard, session: str) -> bool {
+    for live in b.open {
+        if !live.active { continue }
+        for w in live.work { if live.run.find(w.key) is .Some(a) { if a.session == session && !a.session.is_empty() { return true } } }
+    }
+    false
+}
+
+/// Whether a server that stops now would interrupt work of a run.
+pub fn RunBoard.busy(b: RunBoard) -> bool {
+    for live in b.open { if live.active || live.ending { return true } }
+    false
+}
+
+pub fn LiveRun.working(live: LiveRun) -> bool {
+    if live.advancing || live.parking || live.saving { return true }
+    for w in live.work { if w.busy { return true } }
+    false
+}
+
+pub fn LiveRun.job(live: LiveRun, key: str) -> Option<u64> {
+    for i in 0..live.work.len() { if live.work[i].key == key { return .Some(i) } }
+    .None
+}
+
+// The script waits for people only.
+pub fn LiveRun.parkable(live: LiveRun) -> bool {
+    if !live.active || live.ready || live.advancing || live.parking || !live.stop.is_empty() || live.end.is_some() || !live.work.is_empty() || live.calls.is_empty() { return false }
+    for c in live.calls { if c.op != "ask" { return false } }
+    true
+}
+
+/// Answers a call and lets the script go on.
+pub fn LiveRun.reply(mut live: LiveRun, key: str, value: std.json.Value, now: u64) {
+    let left: Vec<RunCall> = []
+    for c in live.calls {
+        if c.key != key { left.push(c.clone()); continue }
+        let n = c.id.split(":")
+        let given = octasks.get(c.payload, "options")
+        let name = if c.op != "agent" { "" } else if !octasks.text(given, "id").is_empty() { octasks.text(given, "id") } else { octasks.text(given, "label") }
+        let took = if now > c.at { now - c.at } else { 0 }
+        live.run.log(now, "${c.op}() #${n[n.len() - 1]}${if name.is_empty() { "" } else { " ${octasks.clip(name, 120)}" }}: $took ms")
+        live.answers.push((c.id.clone(), value.clone()))
+        live.ready = true
+    }
+    live.calls = move left
+}
+
+pub fn LiveRun.leave(mut live: LiveRun, key: str) {
+    let left: Vec<RunWork> = []
+    for w in live.work { if w.key != key { left.push(w.clone()) } }
+    live.work = move left
+}
+
+priv fn runs_tell(mut q: QueueOwner, run: ocrun.Run) {
+    q.events.push("{\"type\":\"openchamber:workflow-run\",\"properties\":{\"run\":${run.summary().encode()}}}")
+}
+
+priv fn runs_gone(mut q: QueueOwner, id: str, parent: str) {
+    q.events.push("{\"type\":\"openchamber:workflow-run-removed\",\"properties\":${octasks.fields([("runId", .Str(id.clone())), ("parentSessionId", if parent.is_empty() { .Null } else { .Str(parent.clone()) })]).encode()}}")
+}
+
+// Tells soon about small changes, and about several of them once.
+priv fn runs_soon(mut live: LiveRun, clock: u64) { if live.tell == 0 { live.tell = clock + RUNS_QUIET } }
+
+priv fn runs_page(mut q: QueueOwner, run: ocrun.Run, question: ocrun.Question, waiting: bool) {
+    let session = if run.parent.is_empty() { "workflow-run:${run.id}" } else { run.parent.clone() }
+    let page = ocrun.page_id(run, question.key)
+    q.events.push(if waiting {
+        "{\"type\":\"openchamber:page-waiting\",\"properties\":${octasks.fields([("sessionID", .Str(session)), ("directory", .Str(run.directory.clone())), ("page", octasks.fields([("id", .Str(page)), ("title", .Str(question.question.clone()))]))]).encode()}}"
+    } else {
+        "{\"type\":\"openchamber:page-settled\",\"properties\":${octasks.fields([("sessionID", .Str(session)), ("pageID", .Str(page))]).encode()}}"
+    })
+}
+
+priv fn runs_pages(mut q: QueueOwner, run: ocrun.Run, waiting: bool) { for question in run.questions { if question.answer.is_none() { runs_page(mut q, run, question, waiting) } } }
+
+// Files.
+
+priv fn runs_file(config: Access, id: str, end: str = "json") -> str { "${config.profile.path}/$RUNS_DIR/$id.$end" }
+
+priv fn runs_write(path: str, text: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let folder = std.path.parent(path) ?? "/"
+    if !(std.sys.Fs.exists(folder) ?? false) { let _ = try std.sys.Fs.create_dir_mode(folder, 0o700) }
+    occonfig.write_atomic(path, text, true)
+}
+
+priv fn runs_read(config: Access, id: str) -> Option<ocrun.Run> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(runs_file(config, id)) ?? return .None
+    ocrun.read(raw)
+}
+
+priv fn runs_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc } {
+    if queue.with_mutex({ mut q => if q.flows.loaded || q.flows.loading { true } else { q.flows.loading = true; false } }) { return }
+    let folder = "${config.profile.path}/$RUNS_DIR"
+    let found: Vec<ocrun.Run> = []
+    let broken = false
+    if std.sys.Fs.exists(folder) ?? true {
+        let entries = std.sys.Fs.list(folder) catch { _ => { broken = true; [] } }
+        for entry in entries {
+            if !entry.name.ends_with(".json") { continue }
+            let path = "$folder/${entry.name}"
+            let run = ocrun.read(std.sys.Fs.read_text(path) ?? "")
+            if run is .Some(r) { found.push(r.clone()); continue }
+            let aside = "$path.corrupt-${machine_time()}"
+            std.sys.Fs.rename(path, aside) ?? ()
+            std.sys.Stdio.eprintln("[workflows] run file ${entry.name} was unreadable and moved to $aside")
+        }
+    }
+    if broken {
+        queue.with_mutex { mut q => q.flows.loading = false; q.flows.stuck = true }
+        return
+    }
+    // A run another living server works on stays with that server.
+    let foreign: Set<str> = Set.new()
+    for r in found {
+        if r.state != "running" && r.state != "waiting" { continue }
+        let pid = r.owner ?? 0
+        if pid == 0 || pid == own_pid() { continue }
+        match task_process(pid) {
+            .Gone => {},
+            .Unknown => { let _ = foreign.insert(r.id.clone()) },
+            .Alive(since) => if r.owner_since.is_empty() || since == r.owner_since { let _ = foreign.insert(r.id.clone()) },
+        }
+    }
+    queue.with_mutex { mut q =>
+        for r in found {
+            if r.settled() { q.flows.done.insert(r.id.clone(), r.light()); continue }
+            let live = LiveRun { run: r.clone() }
+            if !foreign.contains(r.id) && (r.state == "running" || r.state == "waiting") {
+                if r.version == 1 && r.state == "running" {
+                    for a in mut live.run.agents { if a.state == "running" || a.state == "queued" { a.state = "stopped"; a.error = "OpenChamber restarted" } }
+                    live.end = .Some(RunEnd { state: "stopped", error: "OpenChamber restarted while the workflow ran.", resume: false })
+                    live.active = true
+                } else {
+                    runs_pages(mut q, r, true)
+                    if r.state == "running" || r.waking { q.flows.resume.push(r.id.clone()) }
+                }
+            }
+            q.flows.open.push(move live)
+        }
+        q.flows.loading = false
+        q.flows.loaded = true
+        q.flows.joined = false
+        q.flows.rang = true
+    }
+}
+
+// Everybody who reads runs waits for the files to be read once.
+priv fn runs_ready(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc } fails { ServiceStop } {
+    for _ in 0..2000 {
+        let (loaded, stuck) = queue.with_mutex { mut q => (q.flows.loaded, q.flows.stuck) }
+        if loaded { return }
+        if stuck { queue.with_mutex { mut q => q.flows.stuck = false } }
+        runs_load(config, queue)
+        if queue.with_mutex({ mut q => q.flows.stuck }) { break }
+        if !queue.with_mutex({ mut q => q.flows.loaded }) { std.sys.Clock.sleep(std.time.Duration { ns: 5000000 }) }
+    }
+    if !queue.with_mutex({ mut q => q.flows.loaded }) { fail run_fault(500, "Could not read workflow runs") }
+}
+
+// Writes the run as it is now. One writer at a time, so an older copy never
+// replaces a newer one.
+priv fn runs_save(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, now: bool = true) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { ServiceStop } {
+    let text = ""
+    loop {
+        let taken: Option<str> = queue.with_mutex { mut q =>
+            let i = q.flows.at(id) ?? return .None
+            if q.flows.open[i].removed { return .None }
+            if q.flows.open[i].saving { return .Some("") }
+            q.flows.open[i].saving = true
+            .Some(q.flows.open[i].run.encode())
+        }
+        let .Some(raw) = taken else { return }
+        if !raw.is_empty() { text = raw.clone(); break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 2000000 })
+    }
+    let written = runs_write(runs_file(config, id), text)
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return
+        q.flows.open[i].saving = false
+        q.flows.rang = true
+        if !written { return }
+        if now { q.flows.open[i].tell = 0; runs_tell(mut q, q.flows.open[i].run.clone()) } else { runs_soon(mut q.flows.open[i], clock) }
+    }
+    if !written { fail run_fault(500, "Could not save workflow run") }
+    runs_prune(config, queue, id)
+}
+
+// Keeps the last finished runs of each workflow.
+priv fn runs_prune(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str) needs { std.sys.Fs } {
+    let drop: Vec<(str, str)> = queue.with_mutex { mut q =>
+        let out: Vec<(str, str)> = []
+        let i = q.flows.at(id) ?? return out
+        if !q.flows.open[i].run.finished() { return out }
+        let family = q.flows.open[i].run.family()
+        let count: u64 = 0
+        let old: Vec<(u64, str, str)> = []
+        for live in q.flows.open { if live.run.finished() && live.run.family() == family { count += 1 } }
+        for (key, r) in q.flows.done.entries() { if r.family() == family { count += 1; old.push((r.ended ?? r.created, key.clone(), r.parent.clone())) } }
+        if count <= RUNS_KEPT { return out }
+        old.sort_by({ x, y => x.0.cmp(y.0) })
+        for n in 0..std.num.min(old.len(), count - RUNS_KEPT) { let (_, key, parent) = old[n]; out.push((key.clone(), parent.clone())) }
+        out
+    }
+    for (key, parent) in drop {
+        if (try std.sys.Fs.remove(runs_file(config, key))) is .Err(_) && (std.sys.Fs.exists(runs_file(config, key)) ?? true) { continue }
+        let _ = try std.sys.Fs.remove(runs_file(config, key, "state"))
+        queue.with_mutex { mut q => let _ = q.flows.done.remove(key); runs_gone(mut q, key, parent) }
+    }
+}
+
+// A finished run whose chat knows it leaves the working memory.
+priv fn runs_shelve(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str) {
+    queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return
+        if q.flows.open[i].active || q.flows.open[i].ending || !q.flows.open[i].run.settled() { return }
+        let light = q.flows.open[i].run.light()
+        let _ = try q.flows.open.remove(i)
+        q.flows.done.insert(id.clone(), light)
+    }
+}
+
+/// The whole run, or a refusal in the words of the old server.
+priv fn runs_get(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, given: std.json.Value, session: str = "") -> ocrun.Run
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc } fails { ServiceStop } {
+    let id = octasks.trim(given.as_str() ?? "")
+    if !ocrun.valid_run(id) { fail run_fault(400, "runId is required: the id workflow.run answered") }
+    runs_ready(config, queue)?
+    let known: Option<ocrun.Run> = queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { .Some(q.flows.open[i].run.clone()) } else if q.flows.done.contains(id) { .None } else { .None } }
+    if known.is_none() && queue.with_mutex({ mut q => q.flows.done.contains(id) }) { known = runs_read(config, id) }
+    let .Some(r) = known else { fail run_fault(404, "No workflow run $id") }
+    if !session.is_empty() && r.parent != session { fail run_fault(403, "Workflow run $id belongs to another session") }
+    r.clone()
+}
+
+// Changes of a run's state.
+
+// Brings a finished run back into the working memory.
+priv fn runs_hold(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, run: ocrun.Run) {
+    let _ = config
+    queue.with_mutex { mut q =>
+        if q.flows.at(run.id).is_some() { return }
+        let _ = q.flows.done.remove(run.id)
+        q.flows.open.push(LiveRun { run: run.clone() })
+    }
+}
+
+/// Starts a new attempt, or goes on with the one a restart or a question left.
+priv fn runs_admit(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, again: bool, note: str)
+    needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.sys.Process } fails { ServiceStop } {
+    let now = machine_time()
+    let owner = task_own_process()
+    let before: Option<ocrun.Run> = queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return .None
+        let before = q.flows.open[i].run.clone()
+        let fresh = LiveRun { run: before.clone(), active: true, advancing: true }
+        if again { fresh.run.attempt_again(now) } else { fresh.run.state = "running"; fresh.run.log(now, note) }
+        fresh.run.owner = .Some(own_pid())
+        fresh.run.owner_since = octasks.text(owner, "instance")
+        fresh.run.waking = false
+        if !again { for a in fresh.run.agents { if !a.name.is_empty() {
+            let _ = fresh.seeded.insert(a.name.clone())
+            fresh.named.insert(a.name.clone(), if a.state == "completed" { a.session.clone() } else { "" })
+        } } }
+        q.flows.open[i] = move fresh
+        .Some(before)
+    }
+    let .Some(old) = before else { fail run_fault(404, "No workflow run $id") }
+    if (try runs_save(config, queue, id)) is .Err(stop) {
+        queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { q.flows.open[i] = LiveRun { run: old.clone() }; runs_tell(mut q, old.clone()) } }
+        fail stop.clone()
+    }
+    let file = runs_file(config, id, "state")
+    let state = if again { "" } else { std.sys.Fs.read_text(file) ?? "" }
+    let _ = try std.sys.Fs.remove(file)
+    let task = task_clock()
+    queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return
+        q.flows.open[i].advancing = false
+        q.flows.open[i].ready = true
+        if !state.is_empty() { runs_unpack(mut q.flows.open[i], state, now); if !q.flows.open[i].snapshot.is_empty() { runs_recall(mut q, i, now, task) } }
+        q.flows.rang = true
+    }
+}
+
+// What a parked script left: its memory, the answers it had and its open calls.
+priv fn runs_pack(live: LiveRun) -> str {
+    let answers: Vec<std.json.Value> = []
+    for (call, value) in live.answers { answers.push(octasks.fields([("call", .Str(call.clone())), ("value", value.clone())])) }
+    let calls: Vec<std.json.Value> = []
+    for c in live.calls { calls.push(octasks.fields([("call", .Str(c.id.clone())), ("op", .Str(c.op.clone())), ("payload", c.payload.clone()), ("at", .from_u64(c.at))])) }
+    octasks.fields([("snapshot", .Str(live.snapshot.clone())), ("answers", octasks.list(answers)), ("calls", octasks.list(calls))]).encode()
+}
+
+priv fn runs_unpack(mut live: LiveRun, raw: str, now: u64) {
+    let v = std.json.Value.parse(raw) ?? .Null
+    let snapshot = octasks.text(v, "snapshot")
+    if snapshot.is_empty() {
+        live.run.log(now, "The saved run state does not fit this version of OpenChamber (Invalid snapshot); the script replays from the start and reuses what it already did")
+        return
+    }
+    live.snapshot = snapshot
+    for row in octasks.rows(octasks.get(v, "answers")) { live.answers.push((octasks.text(row, "call"), octasks.get(row, "value"))) }
+    for row in octasks.rows(octasks.get(v, "calls")) {
+        live.calls.push(RunCall { id: octasks.text(row, "call"), op: octasks.text(row, "op"), payload: octasks.get(row, "payload"), at: octasks.moment(row, "at") ?? now })
+    }
+    live.ready = false
+}
+
+/// Parks a run whose script waits. `as` is the state its file gets.
+priv fn runs_park(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, stopping: bool) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let packed = queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return ""
+        if !stopping && !q.flows.open[i].parkable() || !q.flows.open[i].active || q.flows.open[i].snapshot.is_empty() { return "" }
+        q.flows.open[i].park = 0
+        q.flows.open[i].parking = true
+        runs_pack(q.flows.open[i])
+    }
+    if packed.is_empty() { return }
+    let file = runs_file(config, id, "state")
+    let _ = runs_write(file, packed)
+    let now = machine_time()
+    let parked = queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return false
+        q.flows.open[i].parking = false
+        // Someone answered or stopped the run meanwhile.
+        if !stopping && !q.flows.open[i].parkable() { return false }
+        q.flows.open[i].run.state = if stopping { "running" } else { "waiting" }
+        q.flows.open[i].run.log(now, if stopping { "OpenChamber shut down; the run continues when it starts again" } else { "Parked until the question is answered" })
+        let run = q.flows.open[i].run.clone()
+        q.flows.open[i] = LiveRun { run }
+        true
+    }
+    if !parked { let _ = try std.sys.Fs.remove(file); return }
+    let _ = try runs_save(config, queue, id)
+}
+
+/// The end of a run: what it says, its file, and the report to its chat.
+priv fn runs_settle(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, id: str, end: RunEnd) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, std.sys.Random } fails { ServiceStop } {
+    let now = machine_time()
+    let message = sleep_message_id(now) ?? "msg_$now"
+    let before: Option<ocrun.Run> = queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return .None
+        let old = q.flows.open[i].run.clone()
+        q.flows.open[i].run.state = end.state.clone()
+        q.flows.open[i].run.ended = .Some(now)
+        q.flows.open[i].run.error = end.error.clone()
+        q.flows.open[i].run.waking = false
+        if end.result.is_some() { q.flows.open[i].run.result = end.result.clone() }
+        q.flows.open[i].delivering = true
+        if !q.flows.open[i].run.parent.is_empty() { q.flows.open[i].run.report = .Some(ocrun.Report { message: message.clone(), resume: end.resume }) }
+        .Some(old)
+    }
+    let .Some(old) = before else { return }
+    if (try runs_save(config, queue, id)) is .Err(stop) {
+        queue.with_mutex { mut q => if q.flows.at(id) is .Some(i) { q.flows.open[i].run = old.clone(); q.flows.open[i].delivering = false; runs_tell(mut q, old.clone()) } }
+        fail stop.clone()
+    }
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        let i = q.flows.at(id) ?? return
+        q.flows.open[i].delivering = false
+        q.flows.open[i].tries = 0
+        q.flows.open[i].report = std.num.max(clock, 1)
+        if q.flows.open[i].run.parent.is_empty() { if q.flows.open[i].run.trigger is .Some(t) { q.flows.drained.push(octasks.text(t, "key")) } }
+        q.flows.rang = true
+    }
+}

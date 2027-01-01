@@ -115,8 +115,7 @@ priv fn round_lines(round: std.json.Value) -> Vec<str> {
         counts.insert(kind.clone(), group)
         if kind != "merged" && kind != "draft" && kind != "skip" { open.push(n) }
     }
-    let count = { kind: str => (counts.lookup(kind) ?? []).len() }
-    let out: Vec<str> = ["PRs: $all total, ${count("merged")} merged, ${count("draft")} drafts, ${count("skip")} skipped.", "Unfinished PRs: ${numbers(open)}."]
+    let out: Vec<str> = ["PRs: $all total, ${(counts.lookup("merged") ?? []).len()} merged, ${(counts.lookup("draft") ?? []).len()} drafts, ${(counts.lookup("skip") ?? []).len()} skipped.", "Unfinished PRs: ${numbers(open)}."]
     for kind in order {
         if kind == "merged" || kind == "draft" || kind == "skip" { continue }
         let label = match kind {
