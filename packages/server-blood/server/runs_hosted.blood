@@ -1,0 +1,357 @@
+namespace server
+
+// Agents that a run on another computer starts here, as node-self/workflow-agents.ts
+// did it: that computer names every prompt once, this one sends it once, follows the
+// turn and leaves its result in the outbox.
+
+priv const HOSTED_DIR: str = "node-workflow-turns"
+priv const AGENTS_OFF_SAID: str = "This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user."
+
+priv struct HostedTurn {
+    priv hub: str
+    priv run: str
+    priv agent: str
+    priv directory: str
+    priv title: str = ""
+    priv schema: Option<std.json.Value> = .None
+    priv request: str = ""
+    priv session: str
+    priv after: std.json.Value = .Null
+    priv next: u64 = 0
+    priv busy: bool = false
+}
+
+pub fn HostedTurn.turn(h: HostedTurn) -> str { "${h.session}:${h.after.as_str() ?? ""}" }
+// The name of its result. A repeated look never makes a second one.
+pub fn HostedTurn.entry(h: HostedTurn) -> str { "msg_${std.enc.hex_32(std.crypto.sha256("${h.hub}\n${h.turn()}"))[0..40]}" }
+pub fn HostedTurn.key(h: HostedTurn) -> str { if h.request.is_empty() { "" } else { machine_turn_key(h.hub, h.request) } }
+
+priv fn hosted_fault(status: u16, code: str, message: str) -> ServiceStop { ServiceStop { status, message: message.clone(), code: code.clone() } }
+priv fn hosted_cancelled() -> ServiceStop { hosted_fault(409, "workflow_admission_cancelled", "The hub cancelled this workflow admission") }
+
+priv fn hosted_file(config: Access, key: str) -> str { "${config.profile.path}/$HOSTED_DIR/$key.json" }
+
+priv fn hosted_saved(config: Access, key: str) -> std.json.Value needs { std.sys.Fs } {
+    if key.is_empty() { return .Null }
+    std.json.Value.parse(std.sys.Fs.read_text(hosted_file(config, key)) ?? return .Null) ?? .Null
+}
+
+priv fn hosted_keep(config: Access, key: str, change: std.json.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { ServiceStop } {
+    let held = outbox_hold(config) ?? fail run_fault(500, "Could not save the workflow turn")
+    defer held.close_quiet()
+    let old = hosted_saved(config, key)
+    let next = octasks.fields([])
+    for name in ["sessionId", "afterIdleId", "admitted", "delivered", "answer"] {
+        if change.get_view(name).is_some() { octasks.set_null(mut next, name, octasks.get(change, name)) }
+        else if old.get_view(name).is_some() { octasks.set_null(mut next, name, octasks.get(old, name)) }
+    }
+    if !runs_write(hosted_file(config, key), next.encode()) { fail run_fault(500, "Could not save the workflow turn") }
+}
+
+priv fn hosted_at(b: RunBoard, entry: str) -> Option<u64> {
+    for i in 0..b.hosted.len() { if b.hosted[i].entry() == entry { return .Some(i) } }
+    .None
+}
+
+priv fn hosted_drop(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: str) {
+    queue.with_mutex { mut q => if hosted_at(q.flows, entry) is .Some(i) { let _ = try q.flows.hosted.remove(i) } }
+}
+
+priv fn hosted_stopped(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, key: str) -> bool {
+    queue.with_mutex { mut q => q.stopped || (q.flows.admitting.lookup(key) ?? false) }
+}
+
+priv fn hosted_gone(scope: Access, session: str) -> bool needs { http.Client } {
+    (try service_session(scope, session)) is .Err(stop) && stop.code == "SessionNotFoundError"
+}
+
+priv fn hosted_usage(scope: Access, session: str) -> std.json.Value needs { http.Client } {
+    let row = service_session(scope, session) catch { ServiceStop { .. } => return .Null }
+    let (model, usage) = ocrun.usage_of(row)
+    let .Some(spent) = usage else { return .Null }
+    let out = octasks.fields([])
+    octasks.set_null(mut out, "model", if model.is_empty() { .Null } else { .Str(model) })
+    octasks.set(mut out, "usage", spent.clone())
+    out
+}
+
+/// Leaves the result for the other computer.
+priv fn hosted_report(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, h: HostedTurn, end: ocrun.Outcome) -> bool
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let usage = hosted_usage(service_scope(config, h.directory), h.session)
+    let told = octasks.fields([("turn", .Str(h.turn())), ("errorMessage", .Str(end.error.clone()))])
+    octasks.set_null(mut told, "usage", usage)
+    if !h.request.is_empty() { octasks.set(mut told, "requestId", .Str(h.request.clone())) }
+    let answer = octasks.get(hosted_saved(config, h.key()), "answer")
+    if answer.is_object() { octasks.set(mut told, "answer", answer) }
+    let meta = octasks.fields([("source", .Str("openchamber-session")), ("sessionID", .Str(h.session.clone())), ("state", .Str(end.state.clone()))])
+    if !h.title.is_empty() { octasks.set(mut meta, "title", .Str(h.title.clone())) }
+    octasks.set(mut meta, "outcome", told)
+    let text = end.text.clone()
+    if octasks.units(text) > 50000 { text = "${octasks.clip(text, 50000)}\n\n[Cut at 50000 characters; read the rest with session.messages for ${h.session}.]" }
+    let now = machine_time()
+    let entry = octasks.fields([("id", .Str(h.entry())), ("hub", .Str(h.hub.clone())),
+        ("recipient", octasks.fields([("kind", .Str("workflow-agent")), ("runId", .Str(h.run.clone())), ("agentKey", .Str(h.agent.clone()))])),
+        ("sessionId", .Str(h.session.clone())), ("text", .Str(text)), ("description", .Str(h.title.clone())), ("metadata", meta),
+        ("wake", .Bool(false)), ("at", .Str(ocnodes.stamp(now))), ("acked", .Bool(false))])
+    let held = outbox_hold(config) ?? return false
+    defer held.close_quiet()
+    if !outbox_put(config, held.dir, entry, now) { return false }
+    pages.with_mutex { mut p => p.socket_events.push("{\"type\":\"openchamber:dispatch.outbox\",\"properties\":{\"hub\":${std.json.encode(h.hub)}}}") }
+    true
+}
+
+/// One look at a turn that another computer waits for.
+priv fn hosted_look(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, entry: str)
+    needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let found: Option<HostedTurn> = queue.with_mutex { mut q => if hosted_at(q.flows, entry) is .Some(i) { .Some(q.flows.hosted[i].clone()) } else { .None } }
+    let .Some(h) = found else { return }
+    let end = hosted_end(config, h)
+    let done = if end is .Some(own) { hosted_report(config, pages, h, own) } else { false }
+    if done { workflow_load(pages, h.session, false); hosted_drop(queue, entry); return }
+    let clock = task_clock()
+    queue.with_mutex { mut q =>
+        q.flows.rang = true
+        let i = hosted_at(q.flows, entry) ?? return
+        q.flows.hosted[i].busy = false
+        // An end that came during the look set the time to nothing.
+        if q.flows.hosted[i].next == h.next { q.flows.hosted[i].next = clock + RUNS_POLL }
+    }
+}
+
+priv fn hosted_end(config: Access, h: HostedTurn) -> Option<ocrun.Outcome> needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc } {
+    let scope = service_scope(config, h.directory)
+    let (_, active, _) = waits_ask(scope, "GET", "/api/session/active")
+    if !active.is_object() || active.get_view(h.session).is_some() { return .None }
+    if runs_children(scope, active, h.session) != .Some(false) { return .None }
+    let records = runs_records(scope, h.session, .Some(h.after.clone())) catch { ServiceStop { .. } => return .None }
+    ocrun.outcome(records, h.after)
+}
+
+// Whether the prompt is in the chat after all.
+priv fn hosted_prompted(scope: Access, session: str, message: str, after: std.json.Value) -> bool needs { http.Client } fails { ServiceStop } {
+    let cursor = ""
+    loop {
+        let page = runs_page_of(scope, session, cursor)?
+        for row in octasks.rows(octasks.get(page, "data")) {
+            if octasks.text(row, "id") == message && octasks.text(row, "type") == "user" { return true }
+            if octasks.get(row, "id") == after { return false }
+        }
+        cursor = octasks.text(octasks.get(page, "cursor"), "next")
+        if cursor.is_empty() { return false }
+    }
+}
+
+priv fn hosted_note(scope: Access, session: str, folder: str, label: str) needs { http.Client, std.sys.Clock, std.sys.Random } {
+    let owner = if label.is_empty() { "another computer" } else { label.clone() }
+    let text = "Your working directory on this computer is ${std.json.encode(folder)}. Work there and resolve relative paths from that directory. The agent that started you runs on $owner. Hub paths, including /nodes/ directory keys, are not local paths here; find the corresponding files under your working directory."
+    let id = sleep_message_id(machine_time()) catch { _ => return }
+    let _ = waits_ask(scope, "POST", "/api/session/${service_part(session)}/synthetic", .Some(octasks.fields([("id", .Str(id)), ("text", .Str(text)),
+        ("description", .Str("Part of another session's work")), ("metadata", octasks.fields([("source", .Str("openchamber-operator-child"))])),
+        ("delivery", .Str("steer")), ("resume", .Bool(false))]).encode()))
+}
+
+/// The chat of a new agent. Another try with the same request finds the same one.
+priv fn hosted_make(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str, key: str, input: std.json.Value, prior: std.json.Value) -> str
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let folder = octasks.text(input, "directory")
+    let run = octasks.text(input, "runId")
+    let scope = service_scope(config, folder)
+    let title = octasks.text(input, "title")
+    let named = octasks.text(input, "agent")
+    let readonly = queue_flag(input, "readOnly")
+    let slot = queue_flag(input, "requireSlot")
+    let tools: Vec<str> = []
+    for tool in octasks.rows(octasks.get(input, "allowTools")) { if tool.as_str() is .Some(name) { tools.push(name) } }
+    let given = octasks.text(input, "model")
+    let model: std.json.Value = .Null
+    if !given.is_empty() {
+        model = runs_model(given) catch { ServiceStop { message, .. } => fail hosted_fault(400, "invalid_workflow_model", message) }
+    }
+    let link = octasks.fields([("openchamber", octasks.fields([("kind", .Str("workflow-agent")), ("parentID", .Str(run.clone())), ("parentKind", .Str("run")),
+        ("remoteOwner", octasks.fields([("hub", .Str(hub.clone())), ("hubLabel", .Str(label.clone())), ("sessionId", .Str(run.clone()))]))]))])
+    let from = octasks.text(input, "forkFromSessionId")
+    if !from.is_empty() {
+        let source = service_session(scope, from)?
+        if hosted_stopped(queue, key) { fail hosted_cancelled() }
+        let known = octasks.text(prior, "sessionId")
+        let made = if known.is_empty() { service_data(service_call(scope, "/api/session/${service_part(from)}/fork", .Some("{}"))?) } else { service_session(scope, known)? }
+        let session = octasks.text(made, "id")
+        if slot { workflow_load(pages, session, true) }
+        if known != session { hosted_keep(config, key, octasks.fields([("sessionId", .Str(session.clone()))]))? }
+        if hosted_stopped(queue, key) { fail hosted_cancelled() }
+        let rules: Vec<std.json.Value> = if readonly { runs_read_rules(tools) } else { [] }
+        if !readonly {
+            for rule in octasks.rows(octasks.get(source, "permissions")) { if octasks.text(rule, "action") != RUN_ANSWER { rules.push(rule.clone()) } }
+            rules.push(runs_rule(RUN_ANSWER, if tools.contains(RUN_ANSWER) { "allow" } else { "deny" }))
+        }
+        let path = "/api/session/${service_part(session)}"
+        let _ = service_call(scope, path, .Some(octasks.fields([("title", .Str(title)), ("metadata", link), ("permissions", octasks.list(rules))]).encode()), true)?
+        let agent = if named.is_empty() { octasks.text(source, "agent") } else { named.clone() }
+        if !agent.is_empty() && agent != octasks.text(made, "agent") { let _ = service_call(scope, "$path/agent", .Some(octasks.fields([("agent", .Str(agent.clone()))]).encode()))? }
+        let wanted = if model.is_null() { octasks.get(source, "model") } else { model.clone() }
+        if wanted.is_object() && !runs_same_model(wanted, octasks.get(made, "model")) { let _ = service_call(scope, "$path/model", .Some(octasks.fields([("model", wanted)]).encode()))? }
+        if readonly { runs_read_limits(scope, session, if agent.is_empty() { octasks.text(made, "agent") } else { agent }, tools)? }
+        let home = octasks.text(octasks.get(made, "location"), "directory")
+        hosted_note(scope, session, if home.is_empty() { folder } else { home }, label)
+        return session
+    }
+    let id = "ses_$key"
+    if slot { workflow_load(pages, id, true) }
+    let place = runs_place(config, folder)
+    let body = octasks.fields([("title", .Str(title)), ("metadata", link), ("location", octasks.fields([("directory", .Str(place.clone()))])), ("id", .Str(id))])
+    if !named.is_empty() { octasks.set(mut body, "agent", .Str(named)) }
+    if !model.is_null() { octasks.set(mut body, "model", model) }
+    let rules: Vec<std.json.Value> = if readonly { runs_read_rules(tools) } else { [] }
+    if !readonly { for tool in tools { rules.push(runs_rule(tool, "allow")) } }
+    if !rules.is_empty() { octasks.set(mut body, "permissions", octasks.list(rules)) }
+    let made = service_data(service_call(scope, "/api/session", .Some(body.encode()))?)
+    let session = octasks.text(made, "id")
+    if session.is_empty() { fail run_fault(500, "OpenCode created no session") }
+    if octasks.text(prior, "sessionId") != session { hosted_keep(config, key, octasks.fields([("sessionId", .Str(session.clone()))]))? }
+    let home = octasks.text(octasks.get(made, "location"), "directory")
+    hosted_note(scope, session, if home.is_empty() { place } else { home }, label)
+    if readonly { runs_read_limits(scope, session, octasks.text(made, "agent"), tools)? }
+    if hosted_stopped(queue, key) { fail hosted_cancelled() }
+    session
+}
+
+priv fn hosted_schema(input: std.json.Value) -> Option<std.json.Value> {
+    let schema = octasks.get(input, "schema")
+    if schema.is_object() { .Some(schema) } else { .None }
+}
+
+priv fn hosted_receipt(session: str, after: std.json.Value) -> std.json.Value {
+    let out = octasks.fields([("sessionId", .Str(session.clone()))])
+    octasks.set_null(mut out, "afterIdleId", after.clone())
+    out
+}
+
+priv fn hosted_admit(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str, key: str, input: std.json.Value, start: bool) -> std.json.Value
+    needs { occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let folder = octasks.text(input, "directory")
+    let scope = service_scope(config, folder)
+    let prior = hosted_saved(config, key)
+    let message = "msg_$key"
+    let session = octasks.text(prior, "sessionId")
+    let schema = hosted_schema(input)
+    let h = HostedTurn { hub: hub.clone(), run: octasks.text(input, "runId"), agent: octasks.text(input, "agentKey"), directory: folder, title: if start { octasks.text(input, "title") } else { "" },
+        schema: schema.clone(), request: octasks.text(input, "requestId"), session: session.clone(), after: octasks.get(prior, "afterIdleId") }
+    if session.is_empty() && schema.is_some() && !runs_enabled(config) {
+        fail hosted_fault(409, "workflow_schema_unavailable", "This machine needs Workflows enabled to accept a workflow agent with a schema answer")
+    }
+    let placed = prior.get_view("afterIdleId").is_some()
+    if !session.is_empty() && placed {
+        let admitted = queue_flag(prior, "admitted")
+        if admitted || hosted_prompted(scope, session, message, h.after)? {
+            if !admitted { hosted_keep(config, key, octasks.fields([("admitted", .Bool(true))]))? }
+            if hosted_stopped(queue, key) { fail hosted_cancelled() }
+            hosted_watch(queue, h)
+            return hosted_receipt(session, h.after)
+        }
+    }
+    if !start { h.session = octasks.text(input, "sessionId") }
+    let bound = false
+    try {
+        if start { h.session = hosted_make(config, pages, queue, hub, label, key, input, prior)? }
+        if !placed { h.after = ocrun.last_idle(runs_records(scope, h.session, .None)?) }
+        if hosted_stopped(queue, key) { fail hosted_cancelled() }
+        if !placed {
+            let place = octasks.fields([("sessionId", .Str(h.session.clone()))])
+            octasks.set_null(mut place, "afterIdleId", h.after.clone())
+            hosted_keep(config, key, place)?
+        }
+        // Its answer may come before OpenCode confirms the prompt.
+        h.busy = true
+        hosted_watch(queue, h)
+        bound = true
+        if hosted_stopped(queue, key) { fail hosted_cancelled() }
+        let _ = service_call(scope, "/api/session/${service_part(h.session)}/prompt", .Some(octasks.fields([("id", .Str(message)), ("text", .Str(octasks.get(input, "text").as_str() ?? ""))]).encode()))?
+        hosted_keep(config, key, octasks.fields([("admitted", .Bool(true))]))?
+        if hosted_stopped(queue, key) {
+            let _ = waits_ask(scope, "POST", "/api/session/${service_part(h.session)}/interrupt", .Some(""))
+            fail hosted_cancelled()
+        }
+    } catch {
+        stop => {
+            if bound { hosted_drop(queue, h.entry()) }
+            workflow_load(pages, h.session, false)
+            if hosted_stopped(queue, key) { fail hosted_cancelled() }
+            if !start && stop.code == "SessionNotFoundError" { fail hosted_fault(404, "workflow_session_gone", "Session ${h.session} no longer exists on the machine") }
+            fail stop
+        },
+    }
+    let clock = task_clock()
+    let entry = h.entry()
+    queue.with_mutex { mut q => if hosted_at(q.flows, entry) is .Some(i) { q.flows.hosted[i].busy = false; q.flows.hosted[i].next = clock; q.flows.rang = true } }
+    hosted_receipt(h.session, h.after)
+}
+
+// One follower for a turn, however often it is asked for.
+priv fn hosted_watch(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, h: HostedTurn) {
+    let entry = h.entry()
+    queue.with_mutex { mut q => if hosted_at(q.flows, entry).is_none() { q.flows.hosted.push(h.clone()); q.flows.rang = true } }
+}
+
+priv fn hosted_act(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str, action: str, input: std.json.Value, off: bool) -> std.json.Value
+    needs { occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { ServiceStop } {
+    let folder = octasks.text(input, "directory")
+    let scope = service_scope(config, folder)
+    let session = octasks.text(input, "sessionId")
+    let request = octasks.text(input, "requestId")
+    let key = if request.is_empty() { "" } else { machine_turn_key(hub, request) }
+    match action {
+        "workflow-agent.start" | "workflow-agent.follow-up" => {
+            // The same request again waits for the first one and gets its receipt.
+            while !queue.with_mutex({ mut q => if q.flows.admitting.contains(key) { false } else { q.flows.admitting.insert(key.clone(), false); true } }) {
+                std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+            }
+            defer { queue.with_mutex { mut q => let _ = q.flows.admitting.remove(key) } }
+            let receipt = hosted_admit(config, pages, queue, hub, label, key, input, action == "workflow-agent.start")?
+            if action == "workflow-agent.start" { return receipt }
+            let out = octasks.fields([])
+            octasks.set_null(mut out, "afterIdleId", octasks.get(receipt, "afterIdleId"))
+            out
+        },
+        "workflow-agent.attach" => {
+            let h = HostedTurn { hub: hub.clone(), run: octasks.text(input, "runId"), agent: octasks.text(input, "agentKey"), directory: folder, schema: hosted_schema(input),
+                request, session: session.clone(), after: octasks.get(input, "afterIdleId") }
+            let gone = !off && hosted_gone(scope, session)
+            if gone || off {
+                let why = if gone { "Session $session no longer exists on the machine" } else { AGENTS_OFF_SAID.clone() }
+                if !hosted_report(config, pages, h, ocrun.Outcome { state: "error", error: why }) { fail run_fault(500, "the outbox for other machines is not ready") }
+                hosted_drop(queue, h.entry())
+                return octasks.fields([("armed", .Bool(false))])
+            }
+            hosted_watch(queue, h)
+            octasks.fields([("armed", .Bool(true))])
+        },
+        "workflow-agent.interrupt" => {
+            let _ = waits_ask(scope, "POST", "/api/session/${service_part(session)}/interrupt", .Some(""))
+            octasks.fields([("interrupted", .Bool(true))])
+        },
+        "workflow-agent.cancel-admission" => {
+            queue.with_mutex { mut q => if q.flows.admitting.contains(key) { q.flows.admitting.insert(key.clone(), true) } }
+            let known = octasks.text(hosted_saved(config, key), "sessionId")
+            if !known.is_empty() { let _ = waits_ask(scope, "POST", "/api/session/${service_part(known)}/interrupt", .Some("")) }
+            octasks.fields([("cancelled", .Bool(true))])
+        },
+        _ => {
+            let out = octasks.fields([("gone", .Bool(hosted_gone(scope, session)))])
+            octasks.set_null(mut out, "read", hosted_usage(scope, session))
+            out
+        },
+    }
+}
+
+priv fn hosted_request(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, hub: str, label: str, action: str, input: std.json.Value, off: bool) -> http.Response
+    needs { occapabilities.Idna, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let said = hosted_act(config, pages, queue, hub, label, action, input, off) catch {
+        ServiceStop { status, message, code, .. } => {
+            let body = octasks.fields([("error", .Str(if message.is_empty() { "The workflow agent request failed" } else { message.clone() }))])
+            if !code.is_empty() && !code.ends_with("Error") { octasks.set(mut body, "code", .Str(code.clone())) }
+            return json(status, body.encode())
+        },
+    }
+    json(200, said.encode())
+}

@@ -98,9 +98,12 @@ priv struct RunBoard {
     priv later: Vec<str> = []
     // Triggers whose run ended.
     priv drained: Vec<str> = []
+    // Turns another computer waits for, and its prompts on their way. True: taken back.
+    priv hosted: Vec<HostedTurn> = []
+    priv admitting: Map<str, bool> = Map.new()
 }
 
-priv enum RunTurn { Nothing, Load, Resume(str), Advance(str), Work(str, str), Park(str), End(str), Deliver(str), Trigger(TriggerTurn) }
+priv enum RunTurn { Nothing, Load, Resume(str), Advance(str), Work(str, str), Park(str), End(str), Deliver(str), Trigger(TriggerTurn), Hosted(str) }
 
 priv fn run_fault(status: u16, message: str) -> ServiceStop { ServiceStop { status, message: message.clone() } }
 

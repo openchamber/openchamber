@@ -213,7 +213,7 @@ priv fn machine_turn_execute(config:Access,owner:str,action:str,input:std.json.V
     let busy = problem(503,"Workflow admission unavailable")
     if !machine_turn_request(action,input) { return invalid }
     if field_text(input,"directory") != config.root { return denied }
-    if off && action != "workflow-agent.attach" { return machine_turn_error(403,"agents_off","Agents are off on this machine") }
+    if off && action != "workflow-agent.attach" { return machine_turn_error(403,"refused_by_policy",AGENTS_OFF_SAID) }
     let pinned = ocdirlock.pin(config.profile.path) ?? return busy
     let held = ocdirlock.hold(move pinned,false) ?? return busy
     defer held.close_quiet()
@@ -273,7 +273,7 @@ priv fn machine_turn_execute(config:Access,owner:str,action:str,input:std.json.V
     if (!start && id != session) || turn.run != field_text(input,"runId") || turn.agent != field_text(input,"agentKey") { return denied }
     if attach {
         if !turn.prompted || turn.baseline != field_text(input,"afterIdleId") { return denied }
-        if off { return machine_turn_result(turn,.Null,.Null,"Agents are off on this machine") }
+        if off { return machine_turn_result(turn,.Null,.Null,AGENTS_OFF_SAID) }
         let .Some(row) = queue_target(config,id) else {
             if !workflow_missing(config,id) { return busy }
             return machine_turn_result(turn,.Null,.Null,"Session $id no longer exists on the machine")
@@ -366,9 +366,9 @@ priv fn machine_turn_execute(config:Access,owner:str,action:str,input:std.json.V
     machine_turn_receipt(action,turn)
 }
 
-priv fn workflow_machine_host(req:http.Request,meta:http.RequestMeta,config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { occrypt.Crypto, ocrepo.Native, ocpairing.Native,std.sys.Clock,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
-    let peer = hub(req,config) ?? return machine_turn_error(403,"hub_only","A paired hub is required")
+priv fn workflow_machine_host(req:http.Request,meta:http.RequestMeta,config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    -> http.Response needs { std.sys.Random, occrypt.Crypto, ocrepo.Native, ocpairing.Native,std.sys.Clock,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let peer = hub(req,config) ?? return machine_turn_error(403,"hub_only","Only another OpenChamber that added this one as a machine may do this")
     let invalid = machine_turn_error(400,"invalid_request","The workflow agent request is not valid")
     let raw = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
     if !answer_unique(raw) { return invalid }
@@ -385,13 +385,24 @@ priv fn workflow_machine_host(req:http.Request,meta:http.RequestMeta,config:Acce
             if name.trim() != "" { label = name.trim() }
         }
     }
+    let action = field_text(body,"action")
+    let pooled = field_text(input,"runId").starts_with("pool_") || action.starts_with("workflow-agent.pool-") || action == "workflow-agent.team-rules"
+    if !pooled {
+        if !machine_turn_request(action,input) { return invalid }
+        let off = !peer.agents_known || peer.agents_off
+        if off && action != "workflow-agent.attach" { return machine_turn_error(403,"refused_by_policy",AGENTS_OFF_SAID) }
+        // A squad keeps its own record of a prompt on its way.
+        let squads = action == "workflow-agent.cancel-admission" &&
+            (std.sys.Fs.exists("${config.profile.path}/workflow-turn-${machine_turn_key(peer.client_id,field_text(input,"requestId"))}.json") ?? false)
+        if !squads { return hosted_request(config,pages,queue,peer.server_id,peer_label(config,peer.client_id),action,input,off) }
+    }
     provide { AnswerGate(meta,pages) } {
         if field_text(body,"action").starts_with("workflow-agent.pool-") {
-            if !peer.agents_known || peer.agents_off { return machine_turn_error(403,"agents_off","Agents are off on this machine") }
+            if !peer.agents_known || peer.agents_off { return machine_turn_error(403,"refused_by_policy",AGENTS_OFF_SAID) }
             return mail_receive(config,peer.client_id,field_text(body,"action"),input)
         }
         if field_text(body,"action") == "workflow-agent.team-rules" {
-            if !peer.agents_known || peer.agents_off { return machine_turn_error(403,"agents_off","Agents are off on this machine") }
+            if !peer.agents_known || peer.agents_off { return machine_turn_error(403,"refused_by_policy",AGENTS_OFF_SAID) }
             return team_receive(config,peer,input)
         }
         machine_turn_execute(config,peer.client_id,field_text(body,"action"),input,!peer.agents_known || peer.agents_off,pages,label)

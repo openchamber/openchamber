@@ -299,13 +299,14 @@ priv fn runs_report(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueO
 // The board and the clock.
 
 priv fn runs_event(mut b: RunBoard, payload: std.json.Value) {
-    if b.open.is_empty() { return }
+    if b.open.is_empty() && b.hosted.is_empty() { return }
     let kind = field_text(payload, "type")
     let data = queue_value(payload, "data")
     if !(kind == "session.idle" || kind == "session.execution.succeeded" || kind == "session.execution.failed" || kind == "session.execution.interrupted" ||
         kind == "session.status" && field_text(queue_value(data, "status"), "type") == "idle") { return }
     let session = field_text(data, "sessionID")
     if session.is_empty() { return }
+    for h in mut b.hosted { if h.session == session { h.next = 0; b.rang = true } }
     for live in mut b.open {
         for w in mut live.work {
             if !(w.stage is .Watch) { continue }
@@ -325,6 +326,7 @@ priv fn runs_due(mut q: QueueOwner, clock: u64) -> (bool, u64) needs { std.sys.C
     q.flows.joined = q.online
     let next = std.num.min(1000u64, triggers_due(mut q, machine_time(), clock))
     let now = q.online && !q.flows.resume.is_empty() || !q.triggers.turns.is_empty()
+    for h in q.flows.hosted { if !h.busy { if h.next <= clock { now = true } else { next = std.num.min(next, h.next - clock) } } }
     let told: Vec<ocrun.Run> = []
     let shelved: Vec<u64> = []
     for i in 0..q.flows.open.len() {
@@ -395,6 +397,11 @@ priv fn runs_take(mut q: QueueOwner, clock: u64) -> RunTurn {
         }
         return turn.clone()
     }
+    for i in 0..q.flows.hosted.len() {
+        if q.flows.hosted[i].busy || q.flows.hosted[i].next > clock { continue }
+        q.flows.hosted[i].busy = true
+        return .Hosted(q.flows.hosted[i].entry())
+    }
     if (try q.triggers.turns.remove(0)) is .Ok(turn) { return .Trigger(turn.clone()) }
     .Nothing
 }
@@ -456,6 +463,7 @@ priv fn runs_lane(config: Access, whole: std.sys.EnvMap, linear: str, pages: std
                 .Resume(id) => runs_again(config, queue, id),
                 .Advance(id) => runs_advance(config, queue, id),
                 .Work(id, key) => runs_hosted(config, whole, linear, pages, queue, id, key),
+                .Hosted(entry) => hosted_look(config, pages, queue, entry),
                 .Trigger(turn) => triggers_work(config, pages, queue, turn),
                 .Park(id) => runs_park(config, queue, id, false),
                 .End(id) => runs_over(config, queue, id),
