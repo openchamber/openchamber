@@ -685,7 +685,7 @@ priv fn bound_server_turn(
     } else {
         base_cap
     }
-    r.wait_until(before_ms, wait_cap)?
+    r.wait_until(before_ms, reactor_held_turn(mut r, before_ms, wait_cap))?
     let moved = r.ready.len() > 0
     if !r.is_draining() {
         ServerSignalOps.drain(handle)?

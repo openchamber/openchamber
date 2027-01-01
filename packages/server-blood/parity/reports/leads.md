@@ -2,7 +2,11 @@
 
 Leads, their agents and their squads. Every scene runs on both servers against the same stand-in for OpenCode, with no model requests. Compared: status, body and headers of every answer, requests to OpenCode, events in order, files of the profile and the tables of leads, watches, boards and squads at the end. Run it with `parity/daily.sh leads`. Scenes are in `parity/chat/leads`, recorded answers in `parity/cases/leads.jsonl`.
 
-@@RESULT@@
+Result on 1 January 2027: 79 scenes. 68 are the same in everything compared. 11 differ only in what `cases/leads.accepted.tsv` lists with a reason for each scene. Nothing in that list changes what a lead, an agent or the user gets.
+
+The switch itself is played too: `PARITY_MOVED=1 parity/daily.sh leads --only 'restart|while-down'` lets the old server work until the first restart and Blood go on with its files. No result is lost and none comes twice.
+
+Ten deliberate faults of this group are in `parity/mutants.tsv`. Nine are caught by scenes, `lead_idle_at_once` by the test of the board in `domains/oclead`.
 
 | Old behavior | In Blood | Scenes |
 |---|---|---|
@@ -22,6 +26,7 @@ Leads, their agents and their squads. Every scene runs on both servers against t
 | Private reviews of the method | yes | `strategy`, `review-switch`, `review-advice`, `review-nothing`, `review-silent`, `review-off-midway`, `review-no-brief`, `review-no-adviser`, `review-idle-lead`, `review-clock` |
 | Squads: creation, queue, dependencies, roles and refusals | yes | `squad-refused`, `squad-manual`, `squad-coordinated`, `squad-early-report`, `squad-early-plan`, `squad-elsewhere` |
 | Squads: questions, acceptance, verification, messages, pause, stop, failure | yes | `squad-question`, `squad-acceptance`, `squad-verify`, `squad-messages`, `squad-pause-stop`, `squad-failed` |
+| A chat of thousands of records still takes messages and reports back | yes | `long-chat` |
 | A restart in the middle of work loses nothing and delivers nothing twice | yes | `work-restart`, `work-ends-while-down`, `held-restart`, `squad-restart` |
 | Journals and squads saved by the old server | yes | the restart scenes with `PARITY_MOVED=1`, `saved-lead` |
 | Requests from a paired computer, also with its agents turned off | yes | `elsewhere`, `agents-off` |
@@ -29,10 +34,11 @@ Leads, their agents and their squads. Every scene runs on both servers against t
 ## Deliberately the same only from outside
 
 - Names and counters inside a table that no answer shows are left out of the comparison: `batchWakes`, `revision`, `token`, `muted: false`, `failures: 0` and the tables `pool_schedule`, `watch_deliveries` and `lead_intervals`.
-- The old server repeats "read the overview again" after an agent started, with nothing new to read. Blood sends it once.
+- "Read the overview again" for a turn that starts comes from Blood with the start, from the old server a moment later, after the marks of the chat's state. The overview is the same.
 - After a restart the old server wrote the length of a turn into the metadata of agents' chats and prepared recaps for them, until an event told it whose agents they are. Blood knows that at once and does neither.
 - The chat of a squad worker gets its name from Blood before the request, so a repeat after a crash cannot open a second one.
 - Raw validator text in the errors of `lead.wake`, `lead.board` and reports is a plain sentence in Blood.
+- In the second after another prompt to an archived agent the board says "working" without "between turns".
 - Reviews of several leads that are due at the same moment run one after another.
 
 ## Not compared

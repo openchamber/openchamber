@@ -34,6 +34,11 @@ priv struct SpaceHead {
     pub extra: Vec<Vec<str>> = [],
     // The server would compress a text answer at this address.
     pub squeeze: bool = false,
+    // Where another machine answers on this computer; 0 for a space.
+    pub port: u16 = 0,
+    // The address a desktop window wants live updates from.
+    pub realtime: bool = false,
+    pub target: str = "",
 }
 
 priv struct SpaceJob { serial: u64, id: str }
@@ -226,7 +231,7 @@ priv fn space_intercept(meta: http.RequestMeta, req: http.Request, config: Acces
 
 priv fn space_take(head: SpaceHead, move detached: http.DetachedConn, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { SpaceIO } {
     let (_,fd,early) = http.DetachedConn.into_raw(move detached)
-    if SpaceIO.open(fd,std.json.encode(head),early.view_of()) == 1 {
+    if SpaceIO.open(fd,std.json.encode(head),early.view_of()) == 1 && head.port == 0 && !head.realtime {
         pages.with_mutex { mut p => p.space_jobs.push(SpaceJob { serial: head.serial, id: head.id.clone() }) }
     }
 }

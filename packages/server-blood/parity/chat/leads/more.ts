@@ -37,7 +37,7 @@ export const scenes = [
   scene('job-at-work', [start(A), { pass: 20 }, { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: A, command: 'make' }] } }, job('sh_scene1', A, 'running'), end(A, 'Started the build'), pause(1500), overview, { pass: 30 }, overview, tool(L, 'lead.board'), { opencode: { do: 'jobs', jobs: [] } }, job('sh_scene1', A, 'completed'), pause(8000), { pass: 30 }, overview],
     { chats: [lead(), worker()], files, clock: true }),
   scene('held-by-work', [create(), { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: N, command: 'make' }] } }, end(N, 'Building'), pause(4000), tool(L, 'lead.board', { item: N }),
-    { opencode: { do: 'jobs', jobs: [] } }, start(N), report(N, 'done'), end(N, 'Built'), sent(`/api/session/${L}/`), tool(L, 'lead.board')], { files }),
+    { opencode: { do: 'jobs', jobs: [] } }, start(N), report(N, 'done'), end(N, 'Built'), sent(`/api/session/${L}/`), tool(L, 'lead.board'), pause(3000)], { files }),
   scene('held-by-wait', [create(), tool(N, 'wait.start', { source: 'timer', args: { minutes: 30, note: 'Look' } }), end(N, 'Waiting for the timer'), pause(4000), tool(L, 'lead.board', { item: N }), tool(N, 'wait.list')], { files }),
   // An answer held because the worker gave no status still goes out when its chat is closed, deleted or the server restarts.
   scene('held-archived', [create(), end(N, 'First'), pause(3000), tool(L, 'session.archive', { sessionId: N }), pause(4000), tool(L, 'lead.board')], { files }),
