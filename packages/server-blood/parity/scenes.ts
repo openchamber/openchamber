@@ -45,7 +45,7 @@ export type Scene = { name: string; core?: Core; world?: Record<string, Answer |
   mine?: string };
 // How often a server asked the sign-in broker meanwhile is chance, and so are the secrets in it.
 const polled = <T extends { url: string; body: string }>(list: T[]): T[] => {
-  const fixed = list.map((item) => item.url.includes('/v1/oauth/linear/') ? { ...item, body: item.body.replace(/"(state|claimSecret)":"[^"]*"/g, '"$1":"<random>"') } : item);
+  const fixed = list.map((item) => /\/v1\/oauth\/linear\/|linear\.app\/oauth\/token/.test(item.url) ? { ...item, body: item.body.replace(/"(state|claimSecret)":"[^"]*"/g, '"$1":"<random>"').replace(/code_verifier=[\w-]+/, 'code_verifier=<random>') } : item);
   return fixed.filter((item, i) => !item.url.endsWith('/linear/poll') || fixed.findIndex((one) => one.url === item.url && one.body === item.body) === i);
 };
 type Seen = { answers: Json; asked: Json; core: Json; files: Json; heard?: Json };
@@ -353,8 +353,8 @@ async function daily(files: string[], mode: string, cases: string, state: string
   const blood = servers.at(-1) as Server;
   let known = 0, wrong = 0, played = 0;
   for (const [i, { key, scene }] of list.entries()) {
-    // Worktree scenes share one repository, so each sees the branches of those before it.
-    if ((/^worktree /.test(scene.name) ? 0 : i % parts) !== part || only && !only.test(key)) continue;
+    // Neighbours stay together: a scene may see what the one before it left, and so did the recording.
+    if (Math.floor(i * parts / list.length) !== part || only && !only.test(key)) continue;
     const want = kept.get(key);
     if (!want) { wrong += 1; console.log(`DIFFERENT\t${key}\tnot recorded, record again`); continue; }
     const began = Date.now();
