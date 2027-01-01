@@ -183,7 +183,11 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
       return main.request(method, params, options);
     },
     close: () => new Promise((resolve) => {
-      for (const session of [...mains, ...observers]) session.socket.destroy();
+      // The app still has to read why the server stops, and on Windows a destroyed pipe drops what was just written.
+      for (const { socket } of [...mains, ...observers]) {
+        socket.end(() => socket.destroy());
+        setTimeout(() => socket.destroy(), 1000).unref();
+      }
       server.close(() => resolve());
     }),
   };

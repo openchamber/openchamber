@@ -92,7 +92,7 @@ priv fn runs_same_model(a: std.json.Value, b: std.json.Value) -> bool {
     octasks.get(a, "providerID") == octasks.get(b, "providerID") && octasks.get(a, "id") == octasks.get(b, "id") && octasks.get(a, "variant") == octasks.get(b, "variant")
 }
 
-priv fn runs_place(config: Access, folder: str) -> str needs { std.sys.Fs } { let _ = config; std.sys.Fs.resolve(folder) ?? folder.clone() }
+priv fn runs_place(config: Access, folder: str) -> str needs { std.sys.Fs } { let _ = config; ocdirlock.resolve(folder) ?? folder.clone() }
 
 /// A chat for a run that the panel starts.
 priv fn runs_chat(config: Access, folder: str, title: str) -> str needs { http.Client, std.sys.Fs, std.os.Libc } fails { ServiceStop } {

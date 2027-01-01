@@ -86,7 +86,9 @@ static int component(const WCHAR *s, size_t n) {
     return 1;
 }
 
-// Produces one component, or an NT path from an absolute drive path.
+static int separator(WCHAR c) { return c == L'/' || c == L'\\'; }
+
+// Produces one component, or an NT path from an absolute drive or share path.
 static int target(int dir, const char *name, Target *out) {
     WCHAR text[OCWF_PATH];
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, text, OCWF_PATH);
@@ -100,17 +102,21 @@ static int target(int dir, const char *name, Target *out) {
         out->root = handle(dir);
     } else {
         WCHAR drive = text[0] & ~0x20;
-        if (n < 3 || drive < L'A' || drive > L'Z' || text[1] != L':' || (text[2] != L'/' && text[2] != L'\\'))
+        int share = n > 4 && separator(text[0]) && separator(text[1]);
+        if (!share && (n < 3 || drive < L'A' || drive > L'Z' || text[1] != L':' || !separator(text[2])))
             return fail(EINVAL);
-        if (n > 3 && (text[n - 1] == L'/' || text[n - 1] == L'\\')) --n;
-        for (int at = 3, end; at < n; at = end + 1) {
+        if (n > 3 && separator(text[n - 1])) --n;
+        // component() refuses the "." and "?" that name devices.
+        for (int at = share ? 2 : 3, end; at < n; at = end + 1) {
             for (end = at; end < n && text[end] != L'/' && text[end] != L'\\'; ++end) {}
             if (!component(text + at, end - at) || end == n - 1) return fail(EINVAL);
             if (end < n) text[end] = L'\\';
         }
-        text[2] = L'\\';
-        memcpy(out->text, L"\\??\\", 4 * sizeof(WCHAR));
-        used = 4;
+        memcpy(out->text, L"\\??\\UNC", 7 * sizeof(WCHAR));
+        used = share ? 7 : 4;
+        // \\server becomes \??\UNC\server.
+        if (share) memmove(text, text + 1, (size_t)n-- * sizeof(WCHAR));
+        text[share ? 0 : 2] = L'\\';
     }
     memcpy(out->text + used, text, n * sizeof(WCHAR));
     out->bytes = (ULONG)((used + n) * sizeof(WCHAR));
@@ -504,8 +510,11 @@ char *ocwf_realpath(const char *path, char *out) {
     if (!h) return NULL;
     DWORD n = GetFinalPathNameByHandleW(h, text, OCWF_PATH, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
     CloseHandle(h);
-    if (n < 7 || n >= OCWF_PATH || wcsncmp(text, L"\\\\?\\", 4) || text[5] != L':') { fail(EINVAL); return NULL; }
-    int used = utf8(text + 4, (int)n - 4, full, sizeof full - 1);
+    int share = n > 8 && n < OCWF_PATH && !wcsncmp(text, L"\\\\?\\UNC\\", 8);
+    if (n < 7 || n >= OCWF_PATH || wcsncmp(text, L"\\\\?\\", 4) || (!share && text[5] != L':')) { fail(EINVAL); return NULL; }
+    int from = share ? 6 : 4;
+    if (share) text[6] = L'\\';
+    int used = utf8(text + from, (int)n - from, full, sizeof full - 1);
     if (used < 0) return NULL;
     full[used] = 0;
     for (int i = 0; i < used; ++i) if (full[i] == '\\') full[i] = '/';

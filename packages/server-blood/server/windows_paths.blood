@@ -10,17 +10,23 @@ priv fn agent_stored(path: str) -> bool {
 // open handle, and that it still has this name.
 priv fn agent_mine(path: str, st: std.sys.CStat) -> bool needs { std.os.Libc } {
     if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 { return false }
-    if !(std.os.target() is .Windows) { return std.os.current_euid() == .Some(std.sys.stat_uid(st)) }
+    if !(std.os.target() is .Windows) { return ocdirlock.mine(st) }
     let fd = std.os.open(path, std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(), 0) ?? return false
     defer std.os.close_quiet(move fd)
     let now = fd.fstat() ?? return false
     ocdirlock.numbered(now) && ocdirlock.same(st, now) && ocdirlock.named(fd.borrow(), path) && ocdirlock.owned(fd.borrow(), now, 0)
 }
 
+// The owner and the mode of something inside a folder that was checked already.
+// Modes on Windows are made up.
+priv fn own_mode(st: std.sys.CStat, mask: u16, mode: u16 = 0) -> bool {
+    std.os.target() is .Windows || (ocdirlock.mine(st) && (std.sys.stat_mode(st) & mask) == mode)
+}
+
 // Looking up a Windows share would contact another machine with this user's
 // credentials. Such a path is only shown.
 priv fn plugin_config_local(path: str) -> bool {
-    !(std.os.target() is .Windows) || ocdirlock.rooted(path)
+    !(std.os.target() is .Windows) || ocdirlock.drive(path)
 }
 
 priv fn plugin_config_real(path: str) -> str needs { std.sys.Fs } {
@@ -78,15 +84,14 @@ priv fn tree_below(root: str, path: str) -> bool {
     name == top || name.starts_with("$top/")
 }
 
-// The same for C:/dir/name. A share, a substituted or network drive and a name
-// Windows would rewrite may lead anywhere, so they are unusable. A drive that is
-// not there leads nowhere.
+// The same for C:/dir/name and //server/share/name. A name Windows would rewrite may
+// lead anywhere, so it is unusable. A drive that is not there leads nowhere.
 priv fn tree_inside_drive(root: str, path: str) -> Option<bool> needs { std.sys.Fs } {
     let plain = ocdirlock.normalized(ocdirlock.wire(path))
     if plain.is_empty() || !ocdirlock.absolute(root) { return .None }
     if tree_below(root, plain) { return .Some(true) }
     // Follows links, also to a folder that is gone.
-    let real = ocdirlock.normalized(ocdirlock.wire(std.sys.Fs.resolve(plain) ?? return .None))
+    let real = ocdirlock.normalized(ocdirlock.wire(ocdirlock.resolve(plain) ?? return .None))
     if real.is_empty() { return .None }
     // The part that still exists may be an 8.3 alias.
     let at = real.clone()
@@ -95,8 +100,8 @@ priv fn tree_inside_drive(root: str, path: str) -> Option<bool> needs { std.sys.
         if !stored.is_empty() { return .Some(tree_below(root, "$stored${real[at.len()..real.len()]}")) }
         let present = std.sys.Fs.exists(at) ?? return .None
         if present { return .None }
-        if at.len() <= 3 { return .Some(tree_below(root, real)) }
-        let up = std.path.parent(at) ?? return .None
-        at = if up.len() == 2 { "$up/" } else { up }
+        let up = ocdirlock.above(at)
+        if up.is_empty() { return .Some(tree_below(root, real)) }
+        at = up
     }
 }

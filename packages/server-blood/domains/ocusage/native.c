@@ -91,19 +91,26 @@ int32_t ocusage_lock(const char *path, int32_t acquire) {
     int dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0) return -1;
     int result = -1;
+    // Only the owner gives the lock back, so that needs no turn. The stop command holds the profile folder while it
+    // waits for this server to end.
+    if (!acquire) {
+        int owner = holder(dir);
+        if (owner >= 0) result = owner == getpid() ? unlinkat(dir, lock, 0) : 0;
+        close(dir);
+        return result;
+    }
 #ifdef _WIN32
     // Windows locks a file in the directory, the same one as ocdirlock.
     int guard = ocwf_lock(dir);
     if (guard < 0) goto done;
 #else
-    if (flock(dir, LOCK_EX) != 0) goto done;
+    for (int i = 0; flock(dir, LOCK_EX | LOCK_NB) != 0; i++) {
+        if (errno != EWOULDBLOCK || i == 100) { if (errno == EWOULDBLOCK) result = 0; goto done; }
+        usleep(10000);
+    }
 #endif
     int owner = holder(dir);
     if (owner < 0) goto done;
-    if (!acquire) {
-        result = owner == getpid() ? unlinkat(dir, lock, 0) : 0;
-        goto done;
-    }
     if (owner > 0 && owner != getpid() && (kill(owner, 0) == 0 || errno != ESRCH)) {
         result = 0;
         goto done;

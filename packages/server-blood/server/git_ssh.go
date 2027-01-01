@@ -31,8 +31,8 @@ import (
 // Only the server knows the OpenCode connection. The private terminal socket
 // carries a Git service request and the pack stream, never a credential.
 type sshOwner struct {
-	Root, Profile, Home, Auth string
-	Port                      int
+	Root, Profile, Place, Home, Auth string
+	Port                             int
 }
 
 var gitSSH atomic.Pointer[sshOwner]
@@ -136,19 +136,25 @@ func ocfetch_ssh_terminal(input *C.char, n C.uint64_t) C.int32_t {
 	if err != nil {
 		return 1
 	}
-	name := argv[1] + "/git-ssh.sock"
 	dir, err := os.Lstat(argv[1])
-	// Windows keeps the profile private by its access list, not by a mode.
+	// The folder can be a volume of another owner. Windows keeps the socket private by an access list, not by a mode.
 	posix := runtime.GOOS != "windows"
-	if err != nil || !dir.IsDir() || posix && dir.Mode().Perm() != 0700 {
+	if err != nil || !dir.IsDir() {
 		return 1
 	}
-	socket, err := os.Lstat(name)
-	if err != nil || socket.Mode()&os.ModeSocket == 0 || posix && socket.Mode().Perm() != 0600 {
-		return 1
+	// Each server of the profile listens under its own name. Any of them can answer.
+	names, _ := filepath.Glob(filepath.Join(argv[1], "server-*.git-ssh.sock"))
+	var conn net.Conn
+	for _, name := range append([]string{argv[1] + "/git-ssh.sock"}, names...) {
+		socket, err := os.Lstat(name)
+		if err != nil || socket.Mode()&os.ModeSocket == 0 || posix && socket.Mode().Perm() != 0600 {
+			continue
+		}
+		if conn, err = net.DialTimeout("unix", name, 2*time.Second); err == nil {
+			break
+		}
 	}
-	conn, err := net.DialTimeout("unix", name, 2*time.Second)
-	if err != nil {
+	if conn == nil {
 		return 1
 	}
 	defer conn.Close()
@@ -174,7 +180,7 @@ func ocfetch_ssh_start(input *C.char, n C.uint64_t) {
 		return
 	}
 	gitSSH.Store(owner)
-	name := owner.Profile + "/git-ssh.sock"
+	name := owner.Profile + "/" + owner.Place + "git-ssh.sock"
 	if st, err := os.Lstat(name); err == nil {
 		if st.Mode()&os.ModeSocket == 0 {
 			return

@@ -125,6 +125,8 @@ priv fn guest_storage(req: http.Request, meta: http.RequestMeta, config: Access,
         }
     }
     if !call_live(pages,meta) || !guest_owner_current(config) || !guest_folder(config) { return denied }
+    let turn = store_turn(profile, GUEST_STORE_TURN)
+    defer store_done(turn)
     let result = ocgueststore.apply(profile,id,body,snap.guest,snap.storage_enabled)
     json(result.status,result.body.clone())
 }

@@ -59,8 +59,8 @@ priv fn relocate_sessions_from_drive_targets(config: Access, pages: std.sync.Sha
     }
     let drives: Vec<(str, str)> = []
     for project in projects {
-        let spelling = ocdirlock.wire(std.sys.Fs.resolve(project.clone()) catch { std.sys.IoError { .. } => continue })
-        let target = ocdirlock.wire(std.sys.Fs.resolve(project.clone()) catch { std.sys.IoError { .. } => continue })
+        let spelling = ocdirlock.wire(ocdirlock.resolve(project.clone()) catch { std.sys.IoError { .. } => continue })
+        let target = ocdirlock.wire(ocdirlock.resolve(project.clone()) catch { std.sys.IoError { .. } => continue })
         if !spelling.is_empty() && !target.is_empty() && spelling != target { drives.push((spelling, target)) }
     }
     drives.sort_by { a, b => b.1.len().cmp(a.1.len()) }

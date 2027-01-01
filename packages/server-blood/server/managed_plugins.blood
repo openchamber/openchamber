@@ -124,7 +124,7 @@ priv fn plugin_files(pin: Profile) -> Option<Vec<PluginFileView>> needs { std.os
         if !plugin_filename(item.name) { continue }
         let info = dir.fstatat(item.name,std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
         if std.sys.stat_meta(info).kind != .File || std.sys.stat_nlink(info) != 1 ||
-            std.os.current_euid() != .Some(std.sys.stat_uid(info)) || (std.sys.stat_mode(info) & 0o7133) != 0 { return .None }
+            !own_mode(info,0o7133) { return .None }
         names.push(item.name.clone())
     }
     names.sort()

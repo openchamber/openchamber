@@ -131,7 +131,7 @@ priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<
     }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
     defer dir.close_quiet()
-    let raw = result_raw(dir,WAITS_FILE)?
+    let raw = result_raw(dir,own_name(config,WAITS_FILE))?
     if !raw.trim().is_empty() {
         let (rows,_) = ocwait.saved_read(raw,now) ?? return .None
         for w in rows {
@@ -140,7 +140,7 @@ priv fn own_work(config: Access, id: str, active: std.json.Value, children: Vec<
             out.lines.push("wait: ${w.source()}")
         }
     }
-    let pulls = result_raw(dir,PULLS_FILE)?
+    let pulls = result_raw(dir,own_name(config,PULLS_FILE))?
     if !pulls.trim().is_empty() {
         let (rows,_) = ocwait.watched_read(pulls) ?? return .None
         for w in rows {

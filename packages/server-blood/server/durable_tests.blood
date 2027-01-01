@@ -71,6 +71,22 @@ test "a profile opens in folders the old server opened" {
         assert pin.path == real
         assert (std.sys.stat_mode(dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)?) & 0o7777) == 0o700
         assert durable_pin(real) == pin
+        // A copy that lost its modes: the server's files are for this user again, other files keep their bits.
+        std.sys.Fs.make_dir_all("$real/projects/one")?
+        std.sys.Fs.make_dir_all("$real/extensions/one")?
+        let files: Vec<str> = ["$real/jwt-secret", "$real/projects/one/key", "$real/notes.sh", "$real/extensions/one/run"]
+        for path in files {
+            std.sys.write_text(path, "k")?
+            let fd = std.os.open(path, std.os.O_CLOEXEC, 0)?
+            defer std.os.close_quiet(move fd)
+            std.os.fchmod(fd.borrow().raw_fd(), 0o755)?
+        }
+        let modes: Vec<i64> = [0o600, 0o755, 0o755, 0o755]
+        durable_close(real, false)
+        for i in 0..4 { assert (std.sys.stat_mode(std.os.lstat(files[i])?) & 0o777).to_i64() == modes[i] }
+        modes = [0o600, 0o600, 0o700, 0o755]
+        durable_close(real, true)
+        for i in 0..4 { assert (std.sys.stat_mode(std.os.lstat(files[i])?) & 0o777).to_i64() == modes[i] }
         assert durable_real("$base/missing", false) == ""
     }
 }

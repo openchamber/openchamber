@@ -101,6 +101,7 @@ Upgrade traps:
 - A layer with host capabilities cannot be provided inside a closure unless the function taking it is `@inline`.
 - `yaml.Doc.as_f64` returns `None` for untagged integers.
 - `domains/http/` is a fork merged three ways with upstream. Keep the local `from_fetch_headers`.
+- `lab/blood.sh check` runs `distribution/host-paths.sh`. It refuses new lines that only work with Linux paths, such as `path.starts_with("/")`, a bare `Fs.resolve`, `HOME` or `/proc`, and names the shared replacement. After a merge conflict in `distribution/host-paths.txt` run it with `--accept`.
 - The Windows std extraction `distribution/windows/std.go` pins the hash and file count of the compiler's `std.pack`.
 - A non-Windows arm64 build needs Clang 18 or Apple Clang 17 (Xcode 16.3) since 0.0.30.
 - Give the kit a new name when a package of Blood changes, so that checkouts on the old version keep theirs.

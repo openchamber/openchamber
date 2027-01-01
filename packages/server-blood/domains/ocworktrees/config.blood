@@ -41,7 +41,7 @@ priv fn containing(root: str) -> Option<git.Repo> needs { std.sys.Fs, std.sys.En
 
 priv fn repository(root: str) -> Option<git.Repo> needs { std.sys.Fs, std.sys.Env } fails { Error } {
     if !ocdirlock.absolute(root) { fail .InvalidRoot }
-    if !ocdirlock.below_root(root) || root == ocdirlock.wire(std.sys.Env.var("HOME") ?? "") { return .None }
+    if !ocdirlock.below_root(root) || root == normalize_dir("~") { return .None }
     if !exists("$root/.git")? && !exists("$root/HEAD")? { return .None }
     let repo = git.discover(root) catch {
         git.Error.NotARepo => return .None,

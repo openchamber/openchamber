@@ -37,7 +37,7 @@ priv fn skipped_folder(name: str) -> bool {
 
 priv fn rooted_path(path: str) -> bool {
     if std.os.target() is .Windows {
-        return path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\')
+        return path.starts_with("//") || path.starts_with("\\\\") || (path.len() >= 3 && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\'))
     }
     path.starts_with("/")
 }

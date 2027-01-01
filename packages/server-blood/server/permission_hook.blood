@@ -17,7 +17,7 @@ priv fn permission_limit_files(config: Access) -> Vec<str> {
         },
         _ => files.push("/etc/openchamber/policy.json"),
     }
-    files.push("${config.profile.path}/$PERMISSION_PLUGIN/$BROKEN_POLICY")
+    files.push("${own_path(config,PERMISSION_PLUGIN)}/$BROKEN_POLICY")
     files
 }
 
@@ -31,7 +31,7 @@ priv fn permission_plugin(config: Access) -> bool needs { std.sys.Fs, std.os.Lib
     let broken = if config.policy is .Some(env) { env.policy().policyError.is_some() } else { false }
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
     defer dir.close_quiet()
-    let folder = dir.open_dir_at_nofollow(PERMISSION_PLUGIN) ?? return false
+    let folder = dir.open_dir_at_nofollow(own_name(config, PERMISSION_PLUGIN)) ?? return false
     defer folder.close_quiet()
     checkpoint(folder, config, BROKEN_POLICY, result_raw(folder, BROKEN_POLICY) ?? return false,
         if broken { "{\"permissionModes\":[\"ask\"]}\n" } else { "{}\n" })

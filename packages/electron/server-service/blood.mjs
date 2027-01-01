@@ -136,15 +136,20 @@ export function desktopEnvironment({ directory, root, profile, version, windowCh
   return env;
 }
 
+// The app waits 60 seconds for its service. The reason of a failure has to fit in before that.
+const START_TIMEOUT_MS = 55_000;
+// A server busy with its first work, as on a cold disk, answers the window late.
+const WINDOW_TIMEOUT_MS = 25_000;
+
 function windowChannel(socket, { onDesktopNotification, onWindowTrusted }) {
   let pending;
   let buffer = '';
-  const fail = () => {
-    pending?.reject(new Error('Blood desktop channel disconnected'));
+  const fail = (reason = 'Blood desktop channel disconnected') => {
+    pending?.reject(new Error(reason));
     socket.destroy();
   };
-  socket.on('error', fail);
-  socket.on('close', fail);
+  socket.on('error', () => fail());
+  socket.on('close', () => fail());
   socket.setEncoding('utf8');
   socket.on('data', (chunk) => {
     buffer += chunk;
@@ -176,10 +181,10 @@ function windowChannel(socket, { onDesktopNotification, onWindowTrusted }) {
       }
     }
   });
-  return async (token) => {
+  return async (token, timeoutMs = WINDOW_TIMEOUT_MS) => {
     requireBloodWindow(token);
     if (pending || socket.destroyed) throw new Error('Blood desktop channel unavailable');
-    const timer = setTimeout(fail, 4000);
+    const timer = setTimeout(() => fail(`Blood did not answer the window in ${Math.round(timeoutMs / 1000)} seconds`), timeoutMs);
     try {
       await new Promise((resolve, reject) => {
         pending = { resolve, reject };
@@ -259,7 +264,8 @@ export async function startDesktopBlood(launch, options) {
   }
   const config = {
     binary, root, bundled, directory: fs.realpathSync(directory), profile: path.dirname(settingsPath),
-    version: appVersion, ipc: {}, loginShellEnv: launch.loginShellEnv, startTimeoutMs: 25000, nativeVoice: true,
+    version: appVersion, ipc: {}, loginShellEnv: launch.loginShellEnv, startTimeoutMs: START_TIMEOUT_MS, nativeVoice: true,
+    onLine: options.onLine,
     windowChannel: options.service || options.onDesktopNotification ? (socket) => windowChannel(socket, options) : undefined,
   };
   if (config.windowChannel) config.hostCalls = desktopHostCalls(options);

@@ -57,7 +57,7 @@ priv fn agent_file(path: str) -> Option<AgentFile> needs { std.os.Libc, std.sys.
 // project, given as root, and never into Git's files. agent_file then refuses
 // any link that appears on the resolved path.
 priv fn agent_follow(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
-    let target = ocdirlock.wire(std.sys.Fs.resolve(path) ?? return .None)
+    let target = ocdirlock.wire(ocdirlock.resolve(path) ?? return .None)
     if target != path && (!"$target/".starts_with("$root/") || "$target/".contains("/.git/")) { return .None }
     .Some(target)
 }

@@ -1,10 +1,10 @@
 namespace ocdirlock
 
-// Windows paths have the form C:/dir. Network shares are refused.
+// Windows paths have the form C:/dir or //server/share/dir.
 priv fn root_length(path: str) -> u64 {
     if !absolute(path) { return 0 }
     if !(std.os.target() is .Windows) { return 1 }
-    if path.len() >= 3 && path.byte(1) == ':' && path.byte(2) == '/' { 3 } else { 0 }
+    windows_root(path) + 1
 }
 
 // A normalized absolute path below the filesystem root.
@@ -13,16 +13,17 @@ pub fn below_root(path: str) -> bool {
     root > 0 && path.len() > root
 }
 
-// The part of an absolute path that names its root: "/" or "C:/". "" when the
-// path is relative or a Windows share.
+// The part of an absolute path that names its root: "/", "C:/" or "//server/share/".
+// "" when the path is relative.
 pub fn top(path: str) -> str {
     if !rooted(path) { return "" }
     if !(std.os.target() is .Windows) { return "/" }
-    if path.byte(2) == '/' { path[0..3].clone() } else { "" }
+    if path.contains("\\") { "" } else { "${path[0..windows_root(path)]}/" }
 }
 
 priv fn parts(path: str, root: u64) -> Vec<str> {
     let result: Vec<str> = []
+    if path.len() <= root { return result }
     for part in path[root..path.len()].clone().split("/") {
         if !part.is_empty() { result.push(part.clone()) }
     }
@@ -46,13 +47,13 @@ pub fn levels(path: str) -> Vec<str> {
 }
 
 // Opens the directory an absolute path starts from. Windows has one root per
-// drive. A substituted or network drive stores another name and is refused.
+// drive and share.
 pub fn start(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
     if !(std.os.target() is .Windows) { return std.os.DirFd.open_dir("/")? }
     if !absolute(path) { fail std.os.Errno { code: std.os.EINVAL } }
     let root = top(path)
     let dir = std.os.DirFd.open_dir(root)?
-    if !named(dir.borrow(), root) {
+    if !named(dir.borrow(), if share(root) > 0 { root[0..root.len() - 1].clone() } else { root }) {
         dir.close_quiet()
         fail std.os.Errno { code: std.os.ELOOP }
     }
@@ -158,7 +159,11 @@ pub fn windows_guarded(fd: std.os.BorrowedFd, leaf: bool) -> bool {
 // bits. There the owner, SYSTEM and Administrators may be the only accounts
 // with access to the open handle.
 pub fn exclusive_mode(fd: std.os.BorrowedFd, st: std.sys.CStat, mode: u16) -> bool {
-    if !(std.os.target() is .Windows) && (std.sys.stat_mode(st) & 0o7777) != mode { return false }
+    if !(std.os.target() is .Windows) {
+        // The files in a folder are checked one by one.
+        if std.sys.stat_meta(st).kind == .Dir { return true }
+        if (std.sys.stat_mode(st) & 0o7777) != mode { return false }
+    }
     owned(fd, st, 0o077)
 }
 

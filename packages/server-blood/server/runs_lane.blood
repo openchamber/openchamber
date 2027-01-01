@@ -436,7 +436,7 @@ priv fn runs_hosted(config: Access, whole: std.sys.EnvMap, linear: str, pages: s
     needs { ocsatellite.Native, DesktopChannel, tls.Tls, occrypt.Crypto, AutomationVM, PushDisk, FetchNative, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, ocrepo.Native, occapabilities.Idna, http.Client } {
     let turn = std.sync.Shared.new_mutex(ForgeTurn {})
     defer turn.release_mutex()
-    provide { ForgeHost(config, path_env("HOME") ?? "", pages, turn, whole) } { runs_work(config, pages, linear, queue, id, key) }
+    provide { ForgeHost(config, host_home(), pages, turn, whole) } { runs_work(config, pages, linear, queue, id, key) }
 }
 
 /// Answers how long nothing else is due, and wakes the lanes for what is.
