@@ -21,7 +21,8 @@ export type Diff = { name: string; old: string; now: string; key: string };
 
 const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
 // Receipts of writes end a week or a month after them.
-const later = (value: number) => [7, 30].find((days) => near(value - days * 86_400_000));
+// Only minutes from that: the end of a month may also be thirty days away.
+const later = (value: number) => [7, 30].find((days) => Math.abs(value - days * 86_400_000 - Date.now()) < 600_000);
 // Values that are random by nature get a stable name, so old against old stays quiet:
 // - every kind of *Port and the key port: each server and its OpenCode stand-in has its own;
 // - rate-limit reset seconds and near timestamps: they follow the clock;

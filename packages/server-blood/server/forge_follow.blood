@@ -94,6 +94,8 @@ priv fn follow_tell(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
     payload.push("requireHidden", .Bool(hidden))
     hub_put(mut payload, "itemUrl", "https://$host/$owner/$repo/pull/$number")
     if !news.directory.is_empty() { hub_put(mut payload, "directory", news.directory) }
+    payload.push("desktopNotificationDelivered", .Bool(false))
+    payload.push("desktopStdoutActive", .Bool(false))
     let notice = MergeNotice { payload: payload.finish(), hidden, shown: change_field(settings, "nativeNotificationsEnabled") == .Bool(true) }
     pages.with_mutex { mut p => if !p.admission.closed && p.merge_notices.len() < 64 { p.merge_notices.push(notice.clone()) } }
 }

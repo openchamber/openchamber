@@ -203,7 +203,8 @@ export async function play(server: Server, scene: Scene): Promise<Seen> {
   const cut = JSON.stringify([scene.world, scene.steps]).includes('"drop":true');
   const core = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
   const skip = scene.skip ? new RegExp(scene.skip) : null;
-  const ours = (text: string) => !scene.mine || !text.includes('ses_') || text.includes(scene.mine);
+  // Clearing the notices of a seen chat may still go on when the next scene has begun.
+  const ours = (text: string) => !text.includes('ses_') || (scene.mine ? text.includes(scene.mine) : !/ses_\w+n\d+[a-z]?\b/.test(text));
   const files: Record<string, Json> = {};
   const after = walk(data);
   for (const [name, mark] of Object.entries(after)) if (before[name] !== mark && !skip?.test(name)) {
