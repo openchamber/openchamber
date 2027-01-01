@@ -12,7 +12,8 @@ import { openCore, type Core } from './core.ts';
 import { startOutside, type Outside } from './outside.ts';
 import { chains } from './scenes.ts';
 
-export type Record = { step: string; value: Json };
+export type Asked = { method: string; target: string; who: string; status: number };
+export type Record = { step: string; value: Json; asked?: Asked };
 type Ask = { body?: Json; raw?: string; who?: 'owner' | 'none' | string; headers?: { [key: string]: string }; timeout?: number };
 export type Answer = { status: number; headers: { [key: string]: string }; body: any; text: string };
 export type Kind = 'old' | 'blood';
@@ -123,6 +124,8 @@ export class Play {
   async ask(step: string, at: Machine, method: string, target: string, options: Ask = {}): Promise<Answer> {
     const reply = await this.send(at, method, target, options).catch((error): Answer => ({ status: 0, headers: {}, body: String(error), text: '' }));
     this.note(step, { status: reply.status, headers: reply.headers, body: reply.body });
+    const last = this.records.at(-1) as Record;
+    last.asked = { method, target: (target.startsWith('/api') ? target : BASE + target).split('?')[0] as string, who: options.who === undefined || options.who === 'owner' ? 'owner' : options.who === 'none' ? 'none' : 'device', status: reply.status };
     return reply;
   }
   async until(step: string, at: Machine, target: string, fits: (body: any, reply: Answer) => boolean, seconds = 30): Promise<Answer> {
