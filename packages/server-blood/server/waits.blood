@@ -191,7 +191,7 @@ priv fn waits_read_text(file: str, queue: std.sync.Shared<std.sync.Mutex<QueueOw
 
 priv fn waits_load(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ServiceStop } {
     if queue.with_mutex({ mut q => q.waits.loaded }) { return }
-    let file = "${config.profile.path}/$WAITS_FILE"
+    let file = own_path(config,WAITS_FILE)
     let now = machine_time()
     let found: (Vec<ocwait.Saved>, u64) = ([], 0)
     let raw = waits_read_text(file, queue)?
@@ -221,7 +221,7 @@ priv fn waits_change(config: Access, queue: std.sync.Shared<std.sync.Mutex<Queue
         let .Some((next, sessions)) = apply(q.waits.rows) else { return (false, true) }
         let before = std.mem.replace(mut q.waits.rows, next)
         if !silent { q.waits.revision += 1 }
-        let written = occonfig.write_atomic("${config.profile.path}/$WAITS_FILE", ocwait.saved_text(q.waits.rows, q.waits.revision, machine_time()), true)
+        let written = occonfig.write_atomic(own_path(config,WAITS_FILE), ocwait.saved_text(q.waits.rows, q.waits.revision, machine_time()), true)
         if !written && !keep { q.waits.rows = before; q.waits.revision += 1 }
         q.waits.rang = true
         if !silent { waits_tell(mut q, sessions) }

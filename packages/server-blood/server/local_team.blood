@@ -418,8 +418,8 @@ priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
 priv fn local_team_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> bool
     needs { ocrepo.Native, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files, occapabilities.Idna } {
-    let checkpoint = "${config.profile.path}/$RESULTS"
-    let receipts = "${config.profile.path}/$RECEIPTS"
+    let checkpoint = own_path(config,RESULTS)
+    let receipts = own_path(config,RECEIPTS)
     let pending = (std.sys.Fs.exists(checkpoint) ?? return false) || (std.sys.Fs.exists(receipts) ?? return false)
     if !pending && !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return false) { return true }
     provide { TimerGate(config,pages) } {

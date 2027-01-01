@@ -135,7 +135,7 @@ priv fn tools_entry(config: Access) -> str {
 
 priv fn tools_source(config: Access) -> str {
     let quoted = std.json.encode(browser_temp(config))
-    bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode("${config.profile.path}/$TOOLS_FILE"))
+    bridge_source().replace("\"/OPENCHAMBER-BRIDGE-FILE\"", std.json.encode(own_path(config,TOOLS_FILE)))
         .replace("  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return { connection: null, reason: null }\n", "")
         .replace("!process.env.OPENCHAMBER_AGENT_TOOL_URL", "true")
         .replace("for a page in /tmp/opencode.", "for a page in ${quoted[1..quoted.len() - 1]}.")
@@ -143,7 +143,7 @@ priv fn tools_source(config: Access) -> str {
 }
 
 priv fn tools_folder(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    bridge_files("${config.profile.path}/$TOOLS_PLUGIN", [("index.js", tools_entry(config)), ("tools.js", tools_source(config))])
+    bridge_files(own_path(config,TOOLS_PLUGIN), [("index.js", tools_entry(config)), ("tools.js", tools_source(config))])
 }
 
 priv fn bridge_files(dir: str, sources: Vec<(str, str)>) -> bool needs { std.sys.Fs, std.os.Libc } {

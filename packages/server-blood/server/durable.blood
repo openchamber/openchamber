@@ -16,6 +16,31 @@ priv struct Durable {
     pub state: str = "",
     // Held from before the first write until exit.
     pub lock: Profile = Profile {},
+    // Where a server beside another one keeps what only it writes: "servers/2/". Empty for the first.
+    pub place: str = "",
+}
+
+// The app and `openchamber serve` may share a profile. What only one process can own (its queue, its waits, its
+// OpenCode and the files that name its port) lies in the folder of its place. Everything else is shared.
+priv const DURABLE_PLACES: u64 = 32
+
+priv fn durable_place(at: u64) -> str { if at < 2 { "" } else { "servers/$at/" } }
+
+/// The name of a file only this server writes, counted from the profile.
+priv fn own_name(config: Access, name: str) -> str { "${config.durable.place}$name" }
+
+/// The same file with the profile in front.
+priv fn own_path(config: Access, name: str) -> str { "${config.profile.path}/${config.durable.place}$name" }
+
+/// A name beside `name`, which may lie in a folder below.
+priv fn beside(name: str, temp: str) -> str {
+    let .Some(at) = (try name.rfind("/")) else { return temp.clone() }
+    "${name[0..at + 1]}$temp"
+}
+
+priv fn last_part(name: str) -> str {
+    let parts = name.split("/")
+    parts[parts.len() - 1].clone()
 }
 
 priv fn durable_requested() -> bool needs { std.sys.Env } {

@@ -103,7 +103,7 @@ priv fn queue_write(config: Access, path: str, data: str) -> bool needs { std.sy
     if !writer_dir(config, dir) || !valid_profile(config) { return false }
     let name = path[config.profile.path.len() + 1..path.len()].clone()
     let (pid, nonce) = std.sys.Fs.temp_seed(name)
-    let temp = ".$name.$pid.$nonce.tmp"
+    let temp = beside(name, ".${last_part(name)}.$pid.$nonce.tmp")
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
     let fd = dir.open_at_bytes(std.bytes.of_str(temp), flags, 0o600) ?? return false
     defer std.os.close_quiet(move fd)

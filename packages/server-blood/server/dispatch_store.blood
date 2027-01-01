@@ -115,7 +115,7 @@ priv fn checkpoint(dir: std.os.DirFd, config: Access, name: str, original: str, 
     if next.len() > RESULT_LIMIT || !valid_profile(config) { return false }
     if next == original { return result_raw(dir, name) == .Some(next.clone()) }
     let (pid, nonce) = std.sys.Fs.temp_seed(name)
-    let temp = ".$name.$pid.$nonce.tmp"
+    let temp = beside(name, ".${last_part(name)}.$pid.$nonce.tmp")
     let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
     let output = dir.open_at_bytes(std.bytes.of_str(temp), flags, 0o600) ?? return false
     let committed = false

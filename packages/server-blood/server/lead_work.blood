@@ -98,7 +98,7 @@ priv fn work_nonce() -> str needs { std.sys.Random, std.sys.Clock } {
 priv fn lead_waits(config: Access, owner: str) -> Map<str,std.json.Value> needs { std.sys.Fs, std.os.Libc } {
     let out: Map<str,std.json.Value> = Map.new()
     out.insert("",.Null)
-    if result_file(config,std.sys.Fs.read_text("${config.profile.path}/$RESULTS") ?? "") is .Some(file) {
+    if result_file(config,std.sys.Fs.read_text(own_path(config,RESULTS)) ?? "") is .Some(file) {
         for (child,on) in file.journal.bound(owner) { out.insert(child.clone(),on.clone()) }
     }
     out

@@ -15,8 +15,9 @@ priv fn limit_save(config: Access, name: str, data: str) -> bool needs { std.sys
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
     defer dir.close_quiet()
     if !writer_dir(config,dir) || data.is_empty() { return false }
-    let previous = result_raw(dir,name) ?? return false
-    checkpoint(dir,config,name,previous,data)
+    let own = own_name(config,name)
+    let previous = result_raw(dir,own) ?? return false
+    checkpoint(dir,config,own,previous,data)
 }
 
 // OpenCode loads a plugin from a folder with a package.json. It skips a path to a lone file.
@@ -25,10 +26,11 @@ priv fn plugin_folder(config: Access, name: str, source: str) -> bool needs { st
     let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
     defer dir.close_quiet()
     if !valid_profile(config) || !writer_dir(config, dir) { return false }
-    ocdirlock.make_private(dir, name) catch {
+    let place = own_name(config, name)
+    ocdirlock.make_private(dir, place) catch {
         std.os.Errno { code } => { if code != std.os.EEXIST { return false } }
     }
-    let folder = dir.open_dir_at_nofollow(name) ?? return false
+    let folder = dir.open_dir_at_nofollow(place) ?? return false
     defer folder.close_quiet()
     let st = folder.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return false
     if !ocdirlock.exclusive_mode(folder.borrow(), st, 0o700) { return false }
@@ -54,11 +56,11 @@ priv fn limit_install(mut config: Access) -> Option<ocprocess.RetryPlugin>
 priv fn limit_plugin(config: Access) -> Option<ocprocess.RetryPlugin> needs { std.sys.Fs, std.os.Libc } {
     if config.limit_generation.is_empty() || !oclimit.configured(limit_settings(config)) { return .Some(ocprocess.RetryPlugin {}) }
     if !plugin_folder(config,LIMIT_PLUGIN,limit_source()) { return .None }
-    let asset = "${config.profile.path}/$LIMIT_PLUGIN"
+    let asset = own_path(config,LIMIT_PLUGIN)
     .Some(ocprocess.RetryPlugin {
         config: "{\"plugins\":[${std.json.encode(asset)}]}",
         token: config.limit_token.clone(), generation: config.limit_generation.clone(),
-        binding: "${config.profile.path}/$LIMIT_BINDING",
+        binding: own_path(config,LIMIT_BINDING),
     })
 }
 
