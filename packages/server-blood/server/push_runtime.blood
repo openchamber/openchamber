@@ -46,6 +46,9 @@ priv fn push_session(config: Access, req: http.Request, port: u16) -> Option<(st
     .Some((push_key(token),local_only))
 }
 
+// A browser without a name yet on a server without a password.
+priv const VISITOR: str = "visitor"
+
 // Names the caller the way the web server does: the session cookie, or the device.
 priv fn ui_token(config: Access, req: http.Request, port: u16) -> Option<(str,bool)>
     needs { occrypt.Crypto, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
@@ -56,9 +59,17 @@ priv fn ui_token(config: Access, req: http.Request, port: u16) -> Option<(str,bo
         let device = device_key(fields.get("authorization") ?? "",config,relayed(req,config))?
         return .Some(("client:${device.client_id}",device.local_only))
     }
+    let prefix = "${sc_session_cookie_name(fields)}="
+    if config.open_ui && !relayed(req,config) && fields.get("authorization").is_none() {
+        // Without a password the cookie only tells browsers apart, whatever it holds.
+        for raw in (fields.get("cookie") ?? "").split(";") {
+            let pair = raw.trim()
+            if pair.starts_with(prefix) && pair.len() > prefix.len() { return .Some((pair[prefix.len()..pair.len()].clone(),false)) }
+        }
+        return .Some((VISITOR,false))
+    }
     if !config.web_session || !web_available(config) || fields.get("authorization").is_some() ||
         fields.get_all("cookie").len() != 1 { return .None }
-    let prefix = "${sc_session_cookie_name(fields)}="
     for raw in (fields.get("cookie") ?? "").split(";") {
         let pair = raw.trim()
         if !pair.starts_with(prefix) { continue }
