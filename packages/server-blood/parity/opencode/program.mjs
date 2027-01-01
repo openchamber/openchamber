@@ -33,8 +33,12 @@ const server = createServer((request, response) => {
   if (request.headers.authorization !== wait) return send(401, { error: 'Unauthorized' });
   if (path === '/api/experimental/migration/v1') return send(200, { status: plan.stop ? 'error' : 'completed' });
   if (path === '/api/info') return read().sick ? send(500, { error: 'sick' }) : send(200, { version, pid: process.pid });
-  if (path === '/api/event') { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(':ok\n\n'); readers.add(response); response.on('close', () => readers.delete(response)); return undefined; }
+  if (path === '/api/event') { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(`data: ${JSON.stringify({ id: 'evt_connected', type: 'server.connected', data: {} })}\n\n`); const beat = setInterval(() => response.write(': still here\n\n'), 10000); response.on('close', () => clearInterval(beat)); readers.add(response); response.on('close', () => readers.delete(response)); return undefined; }
   if (path === '/api/experimental/generate/image') return undefined;
+  const chat = /^\/api\/session\/(ses_\w+)$/.exec(path)?.[1];
+  if (chat && read().chatty) return send(200, { data: { id: chat, title: 'Lab', projectID: 'project', location: { directory: '/p/project' }, time: { created: 1700000000000, updated: 1700000000000 }, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } });
+  if (path === '/api/session/active' && read().chatty) return send(200, { data: {} });
+  if (path === '/api/session' && read().chatty) return send(200, { data: [], cursor: {} });
   if (path.endsWith('/synthetic')) {
     let text = ''; request.on('data', (part) => { text += part; });
     request.on('end', () => { appendFileSync('/p/asked.log', `${JSON.stringify({ at: Date.now(), path, body: JSON.parse(text) })}\n`); const status = (read().synthetic ?? [])[asked++] ?? 200; send(status, status === 200 ? { data: {} } : { _tag: 'ConflictError' }); });

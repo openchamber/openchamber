@@ -37,13 +37,13 @@ const version = process.env.PARITY_VERSION ?? (JSON.parse(readFileSync(path.join
 const freePort = () => new Promise<number>((done) => {
   const probe = createServer().listen(0, '127.0.0.1', () => { const at = probe.address(); probe.close(() => done(typeof at === 'object' && at ? at.port : 0)); });
 });
-type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; load?: boolean; helper?: boolean; deaf?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
+type Plan = { version?: string; exit?: number; upgrade?: number; silent?: boolean; load?: boolean; synthetic?: number[]; chatty?: boolean; helper?: boolean; deaf?: boolean; sick?: boolean; mute?: boolean; stop?: string; ahead?: boolean };
 type Life = { name: string; plan?: Plan; chats?: string; settings?: Record<string, unknown>; env?: Record<string, string>; project?: Record<string, string>; shell?: string; variables?: Record<string, string>; keeper?: boolean; absent?: boolean; service?: string; fixed?: string; steps: (run: Run) => Promise<void> };
 type Row = { name: string; pid: number; args: string[]; env: Record<string, string | null>; secret: boolean; path: string; content?: string; asked?: boolean; cwd?: string; all?: Record<string, string> };
 type Run = {
   chats: () => unknown; leftovers: () => string[];  note: (label: string, value: unknown) => void; get: (at: string) => Promise<[number, unknown]>; post: (at: string, body?: unknown) => Promise<[number, unknown]>;
   put: (at: string, body: unknown) => Promise<[number, unknown]>; plan: (plan: Plan) => void; started: () => Row[]; until: (done: () => Promise<boolean> | boolean, seconds?: number) => Promise<boolean>;
-  file: (name: string, text: string, mode?: number) => void; kill: () => void; health: () => Promise<unknown>; seen: (name: string) => string; managed: () => unknown; bridge: () => unknown; remove: (at: string) => Promise<[number, unknown]>; up: () => Promise<boolean>; alive: () => unknown; signal: (name: 'TERM' | 'KILL' | 'INT') => Promise<void>; again: () => Promise<void>;
+  file: (name: string, text: string, mode?: number) => void; kill: () => void; listen: () => Promise<Record<string, unknown>[]>; health: () => Promise<unknown>; seen: (name: string) => string; managed: () => unknown; bridge: () => unknown; remove: (at: string) => Promise<[number, unknown]>; up: () => Promise<boolean>; alive: () => unknown; signal: (name: 'TERM' | 'KILL' | 'INT') => Promise<void>; again: () => Promise<void>;
 };
 const brief = (rows: Row[]) => rows.map(({ name, args, env, secret, path: search }) => ({ name, args, env, secret: secret && args[0] !== 'upgrade', tools: search.split(':').filter((at) => at.startsWith('/p/')) }));
 const resolution = async (run: Run) => { const [status, body] = await run.get('/api/config/opencode-resolution'); return [status, body]; };
@@ -104,6 +104,78 @@ const loaded = async (run: Run) => {
     const told = JSON.stringify({ ...answer, ...(typeof answer?.content === 'string' ? { content: JSON.parse(answer.content) as unknown } : {}) }).replace(/secrets\/[0-9a-f]{32}/g, 'secrets/one');
     run.note(`${at} ${tool} ${JSON.stringify(input)}`, JSON.parse(told));
   }
+};
+// Calls that last for minutes, with the client the plugin uses: it gives up after five minutes without an answer.
+const patient = async (run: Run) => {
+  await run.until(run.up);
+  await run.until(() => run.seen('loaded.json') !== '');
+  run.note('settings', (await run.put('/api/config/settings', { agentRenderToolEnabled: true, agentSecretToolEnabled: true, agentImageToolEnabled: true, agentImageModel: 'stub/picture' }))[0]);
+  const begun = run.started().length;
+  run.note('reload', (await run.post('/api/config/reload'))[0]);
+  await run.until(() => run.started().length > begun);
+  await run.until(run.up);
+  await Bun.sleep(2000);
+  const calls: [string, unknown][] = [
+    ['openchamber_render', { html: '<p>Lab</p>', title: 'Ask', awaitAnswer: true }],
+    ['openchamber_secret', { action: 'secret.request', parameters: { label: 'Key', reason: 'To test' } }],
+    ['openchamber_secret', { action: 'secret.run', parameters: { program: 'sh', args: ['-c', 'sleep 320; echo done'], reason: 'To test', timeoutMs: 600000, inputs: [{ env: 'LAB_KEY', label: 'Key' }] } }],
+    ['openchamber_image', { action: 'image.generate', parameters: { prompt: 'A lab' } }],
+  ];
+  for (const [id, [tool, input]] of calls.entries()) { run.file('call.json', JSON.stringify({ id, tool, input, wait: 900000 })); await run.until(() => run.seen('call.json') === '', 5); }
+  await Bun.sleep(2000);
+  run.note('value', await run.post('/api/openchamber/secret/answer', { sessionId: 'ses_one', callId: 'call_2', values: { LAB_KEY: 'lab-value' } }));
+  await Bun.sleep(330000);
+  run.note('page', await run.post('/api/openchamber/render/answer', { sessionId: 'ses_one', callId: 'call_0', summary: 'Blue', data: null }));
+  run.note('card', await run.post('/api/openchamber/secret/answer', { sessionId: 'ses_one', callId: 'call_1', declined: true }));
+  for (const [id, [tool]] of calls.entries()) {
+    await run.until(() => run.seen(`answer-${id}.json`) !== '', 30);
+    const { answer } = JSON.parse(run.seen(`answer-${id}.json`) || '{}') as { answer?: { content?: string } };
+    run.note(`${id} ${tool}`, { ...answer, ...(typeof answer?.content === 'string' ? { content: JSON.parse(answer.content) as unknown } : {}) });
+  }
+};
+// Chats that were answering while OpenCode was restarted.
+const cut = async (run: Run) => {
+  await run.until(run.up);
+  const heard = await run.listen();
+  const wanted = ['openchamber:session-status', 'openchamber:session-activity', 'session.error', 'openchamber:notification'];
+  const told = () => heard.splice(0).filter((event) => wanted.includes(String(event.type))).map((event) => {
+    const { timestamp, turnStartedAt, ...rest } = event.properties as Record<string, unknown>;
+    return { type: event.type, ...rest, ...(timestamp === undefined ? {} : { timed: typeof timestamp }), ...(turnStartedAt === undefined ? {} : { started: typeof turnStartedAt }) };
+  }).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+  const say = async (...list: [string, Record<string, unknown>][]) => { run.file('say.json', JSON.stringify(list)); await run.until(() => run.seen('say.json') === '', 10); await Bun.sleep(1500); };
+  const work = (...ids: string[]) => say(...ids.map((sessionID): [string, Record<string, unknown>] => ['session.execution.started', { sessionID }]));
+  const restart = async (label: string) => {
+    told();
+    const begun = run.started().length;
+    run.note(`${label} reload`, (await run.post('/api/config/reload'))[0]);
+    await run.until(() => run.started().length > begun);
+    await run.until(run.up);
+    await Bun.sleep(3000);
+    run.note(`${label} told`, told());
+  };
+  let ids: string[] = [];
+  const asked = () => { const rows = run.seen('asked.log').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { at: number; path: string; body: { id: string } }); run.file('asked.log', '');
+    ids = [...new Set([...ids, ...rows.map((row) => row.body.id)])];
+    return rows.map((row, at) => ({ path: row.path, after: at === 0 ? 0 : Math.round((row.at - (rows[at - 1]?.at ?? 0)) / 5000) * 5, body: { ...row.body, id: /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/.test(row.body.id) ? `id ${ids.indexOf(row.body.id)}` : row.body.id } })); };
+  await Bun.sleep(2000);
+  await work('ses_one', 'ses_two', 'ses_three');
+  await say(['session.execution.succeeded', { sessionID: 'ses_three' }]);
+  run.plan({ chatty: true, synthetic: [409, 409, 200] });
+  await restart('first');
+  await work('ses_two');
+  await Bun.sleep(62000);
+  run.note('asked', asked());
+  await say(['session.execution.succeeded', { sessionID: 'ses_two' }]);
+  await work('ses_one');
+  run.plan({ chatty: true, synthetic: [500, 500, 500, 500] });
+  await restart('again');
+  await Bun.sleep(62000);
+  run.note('not asked twice', asked());
+  await say(['session.inbox.enqueued', { sessionID: 'ses_one', inboxID: 'msg_user', item: { type: 'user', payload: { text: 'Go on' } } }]);
+  await work('ses_one');
+  await restart('after a message');
+  await Bun.sleep(110000);
+  run.note('tried', asked());
 };
 // What of OpenCode still runs once the server itself stopped, died or restarted it, and what the next server does with it.
 const ends = (name: 'TERM' | 'KILL' | 'INT') => async (run: Run) => {
@@ -276,6 +348,8 @@ const lives: Life[] = [
   { name: 'server dies with a deaf program', keeper: true, plan: { helper: true, deaf: true }, steps: ends('KILL') },
   { name: 'plugins of a chosen program', plan: { load: true }, steps: loaded },
   { name: 'plugins of the bundled program', plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: loaded },
+  { name: 'plugins wait for minutes', plan: { load: true }, settings: { opencodeBinary: '/p/opencode-server/serve.mjs' }, steps: patient },
+  { name: 'restart cuts chats short', plan: { chatty: true }, steps: cut },
   { name: 'setting names nothing', settings: { opencodeBinary: '/p/none' }, steps: async (run) => {
     await failed(run);
     run.note('reload', await run.post('/api/config/reload'));
@@ -408,6 +482,14 @@ async function play(kind: 'old' | 'blood', life: Life): Promise<Record<string, u
     const signIn = async () => { for (let i = 0; i < 600; i += 1) { const login = await fetch(`${url}/auth/session`, { method: 'POST', body: JSON.stringify({ password: PASSWORD }), headers: { origin: url, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }).catch(() => null); if (login?.ok) { cookie = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; '); return; } await Bun.sleep(100); } };
     await life.steps({ alive: () => { const now = inside(); const rows = started(); return { programs: now.filter((item) => !item.helper).map((item) => rows.findIndex((row) => row.pid === item.pid)).sort(), helpers: now.filter((item) => item.helper).length, started: rows.length }; },
       signal: async (name) => { file('signal', name); await until(() => !existsSync(path.join(dir, 'signal')), 30); }, again: async () => { file('again', ''); await signIn(); },
+      listen: async () => {
+        const heard: Record<string, unknown>[] = [];
+        const stream = await fetch(`${url}/api/notifications/stream`, { headers: { cookie, origin: url, 'sec-fetch-site': 'same-origin', accept: 'text/event-stream' } });
+        void (async () => { let rest = ''; const text = new TextDecoder();
+          for await (const part of stream.body ?? []) { rest += text.decode(part, { stream: true }); const frames = rest.split('\n\n'); rest = frames.pop() ?? '';
+            for (const frame of frames) { const data = frame.split('\n').find((line) => line.startsWith('data:')); if (data) try { heard.push(JSON.parse(data.slice(5)) as Record<string, unknown>); } catch { /* a note */ } } } })().catch(() => undefined);
+        return heard;
+      },
       chats, leftovers, note: (label, value) => { notes[label] = value; }, get: (at) => ask('GET', at), post: (at, body) => ask('POST', at, body), put: (at, body) => ask('PUT', at, body),
       plan: (plan) => file('program.json', JSON.stringify(plan)), started, until, file, health, managed: () => configOf(dir, started().at(-1)), remove: (at) => ask('DELETE', at),
       bridge: () => { const at = path.join(dir, 'data/runtime-bridge.json'); if (!existsSync(at)) return null; const text = readFileSync(at, 'utf8'); const doc = JSON.parse(placed(text)) as Record<string, unknown>;

@@ -35,7 +35,7 @@ pub fn Directory.restarted(mut d: Directory, now_ms: u64) -> (Vec<str>, Vec<str>
     let out: Vec<str> = []
     for id in chats {
         out.push(status_notice(id, "idle", reported_metadata(d, id), .None, now_ms))
-        if busy.contains(id) { out.push(phase_notice(id, "cooldown")) }
+        if busy.contains(id) { out.push(phase_notice(id, "idle")) }
         out.push("{\"type\":\"session.error\",\"properties\":{\"sessionID\":${std.json.encode(id)},\"error\":{\"name\":\"MessageAbortedError\",\"message\":\"The running turn was interrupted when OpenCode restarted.\"}}}")
     }
     (chats, out)

@@ -63,3 +63,5 @@ agent_runs_outlive_chat	sessions	server/local_actions.blood	if gone { octerminal
 agent_stops_foreign_run	sessions	server/local_actions.blood	if by != "you" { return dispatch_failure(403	if by == "nobody" { return dispatch_failure(403
 agent_ask_dropped	opencode	server/agent_wait.blood	let cancel = stopped || !alive.contains(one.id)	let cancel = true
 tools_unshaped	opencode	server/local_plugin.blood	      if (!known) return tool	      return tool
+restart_forgets_chats	opencode	server/restart_resume.blood	priv const RESUME_GRACE_MS: u64 = 60000	priv const RESUME_GRACE_MS: u64 = 600000
+patience_lost	opencode	server/agent_wait.blood	if now >= ask.beat { out.push_str(" ")	if now >= ask.beat { return .Abort
