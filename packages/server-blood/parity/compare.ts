@@ -18,7 +18,7 @@ export type Seen = { reply: Reply; files: Record<string, Json>; sent: string[] }
 export type Diff = { name: string; old: string; now: string; key: string };
 
 const near = (value: number) => Math.abs(value - Date.now()) < 86_400_000;
-const calm = (value: Json, own: Server): Json => {
+export const calm = (value: Json, own: Server): Json => {
   if (typeof value === 'number') return near(value) ? '<now ms>' : near(value * 1000) ? '<now s>' : value;
   if (typeof value === 'string') {
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && near(Date.parse(value))) return '<now iso>';
@@ -29,13 +29,13 @@ const calm = (value: Json, own: Server): Json => {
     : key === 'token' && typeof item === 'string' && /^[\w-]{43}$/.test(item) ? '<secret>' : calm(item, own)]));
   return value;
 };
-const parse = (text: string): { value: Json; text: boolean } => {
+export const parse = (text: string): { value: Json; text: boolean } => {
   try { return { value: JSON.parse(text), text: false }; } catch { return { value: text, text: true }; }
 };
-const kind = (value: Json | undefined) => (value === undefined ? 'nothing' : value === null ? 'null' : Array.isArray(value) ? 'list' : typeof value);
-const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : JSON.stringify(value); return text.length > 160 ? `${text.slice(0, 160)}…` : text; };
+export const kind = (value: Json | undefined) => (value === undefined ? 'nothing' : value === null ? 'null' : Array.isArray(value) ? 'list' : typeof value);
+export const brief = (value: Json | undefined) => { const text = value === undefined ? 'nothing' : JSON.stringify(value); return text.length > 160 ? `${text.slice(0, 160)}…` : text; };
 
-const form = (reply: Reply) => (!reply.text ? 'JSON' : /^<!doctype/i.test(String(reply.body)) ? 'a page' : 'plain text');
+export const form = (reply: Reply) => (!reply.text ? 'JSON' : /^<!doctype/i.test(String(reply.body)) ? 'a page' : 'plain text');
 
 export function differences(where: string, old: Json | undefined, now: Json | undefined, out: Diff[] = [], at = '', key = ''): Diff[] {
   if (old === now) return out;
@@ -53,7 +53,7 @@ export function differences(where: string, old: Json | undefined, now: Json | un
   return out;
 }
 
-const walk = (root: string, at = '', out = new Map<string, string>()) => {
+export const walk = (root: string, at = '', out = new Map<string, string>()) => {
   let entries;
   try { entries = readdirSync(path.join(root, at), { withFileTypes: true }); } catch { return out; }
   for (const entry of entries) {
