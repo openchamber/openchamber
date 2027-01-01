@@ -33,7 +33,7 @@ const agents = [{ id: 'build', name: 'build', mode: 'primary', hidden: false, pe
   { id: 'bare', name: 'bare', mode: 'primary', hidden: false, permissions: [{ action: 'openchamber*', resource: '*', effect: 'deny' }] }];
 const answer = (status: number, body?: unknown) => (body === undefined ? new Response(null, { status }) : Response.json(body, { status }));
 
-export function startOpenCode(known: string[] = ['/p/project'], now: () => number = Date.now) {
+export function startOpenCode(known: string[] = ['/p/project'], now: () => number = Date.now, order: string[] = []) {
   let ahead = 0;
   const clock = () => now() + ahead;
   let jobs: Doc[] = [];
@@ -111,7 +111,8 @@ export function startOpenCode(known: string[] = ['/p/project'], now: () => numbe
   };
   const make = (input: Doc): Chat => {
     const at = clock();
-    const id = typeof input.id === 'string' ? input.id : next('ses');
+    const place1 = order.indexOf(String(input.title));
+    const id = typeof input.id === 'string' ? input.id : place1 < 0 ? next('ses') : `ses_stub${String(place1 + 1).padStart(8, '0')}`;
     if (typeof input.id === 'string' && !input.id.startsWith('ses_scene') && !named.has(id)) named.set(id, next('ses'));
     const place = (input.location as { directory?: string } | undefined)?.directory ?? (typeof input.directory === 'string' ? input.directory : known[0] ?? '/p/project');
     const { directory: _d, time, ...rest } = input;

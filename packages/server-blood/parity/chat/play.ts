@@ -86,7 +86,13 @@ export type Scene = { id: string; steps: Step[];
   // Events this scene is not about.
   quiet?: string[];
   // A scene of workflows, which go on by themselves between the steps.
-  flows?: true };
+  flows?: true;
+  // What is asked of public services counts from the start of the server.
+  early?: true;
+  // After a restart the old server takes the chat of an agent for a person's and writes down how long its turn took.
+  unturned?: true;
+  // Chats that are made at once get their numbers by these titles, and their lines are compared in any order.
+  order?: string[] };
 export type Took = { at: string; status?: number; headers?: Record<string, string>; body?: Json; files?: Record<string, Json>; missed?: string };
 export type Transcript = { scene: string; took: Took[]; events: string[]; queue: string[]; aside: string[]; sent: string[]; marks: string[]; sockets: Record<string, string[]>; reads: string[]; asked?: string[] };
 
@@ -153,6 +159,7 @@ export class Names {
       .replace(/\bproject-[a-z]+-[a-z]+\b/g, 'project-<tree>')
       .replace(/^(linux:[0-9a-f-]{36}):\d+$/, '$1:<started>');
     if (this.flows) {
+      value = value.replace(/(?<="x-openchamber-sig":")[\w-]+/g, '<signature>').replace(/(?<=workflow-trigger-claims\/[0-9a-f]{24}-)[0-9a-f]{24}/g, '<claim>');
       // How long an agent or a reply of a workflow took.
       value = value.replace(/^((?:agent|reply)\(\) #\d+[^]*: )\d+ ms$/, '$1<ms>').replace(/(?<![\w.-])17\d{8}(?![\w.-])/g, '<seconds>').replace(/(?<=\/h\/)[\w-]{43}(?=\/|$)/g, (all) => this.name('relay', all)).replace(/(?<=\/h\/<relay \d+>\/)[\w-]{22}/g, (all) => this.name('hook', all));
       for (const [id, name] of this.seen) if (/^<(secret|hook) /.test(name)) value = value.replaceAll(id, name);
@@ -223,7 +230,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
   put('data/settings.json', { projects: ['/p/project', '/p/other'].map((place) => ({ id: idOf(place), path: place, label: place.slice(3), addedAt: 1700000000000 })), activeProjectId: idOf('/p/project'), lastDirectory: '/p/project', ...scene.settings });
   const timeline = typeof scene.clock === 'string' ? new Timeline(scene.clock, path.join(root, 'clock')) : undefined;
   const now = () => Date.now() + (timeline?.shift ?? 0);
-  const stub = startOpenCode(['/p/project', '/p/other'], now);
+  const stub = startOpenCode(['/p/project', '/p/other'], now, scene.order);
   for (const [name, content] of Object.entries(scene.files ?? {})) put(name, typeof content === 'string' ? content : JSON.stringify(content, null, 2).replace(':STUB/', `:${stub.port}/`));
   for (const act of scene.chats ?? []) stub.control(act);
   // Both servers start OpenCode themselves. What they start is a door to the stand-in, which outlives it as saved chats do.
@@ -405,7 +412,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
           if (marks.get(shown) === mark || (!settled && scene.flows && going.test(shown))) continue;
           marks.set(shown, mark);
           // Where a workflow script stands is an image of its process.
-          out[names.text(shown)] = /^workflow-runs\/[^/]+\.state$/.test(shown) ? '<state>' : names.value(parse(clean(text)));
+          out[names.text(shown)] = /^workflow-runs\/[^/]+\.state$/.test(shown) ? '<state>' : scene.flows && shown.startsWith('workflow-trigger-claims/') ? '<when>' : names.value(parse(clean(text)));
         } catch { /* gone meanwhile */ }
       }
     };
@@ -466,7 +473,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     gather.raw.length = 0;
     stub.log.length = 0;
     await gatherWorld();
-    asked.length = 0;
+    if (!scene.early) asked.length = 0;
     // What a wait has already seen does not count for the next one.
     let seenSent = 0; let seenEvents = 0;
     for (const step of scene.steps) {
@@ -564,7 +571,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
         for (const item of step.before ?? []) { const file = path.join(root, 'data', item.file); if (item.text === null) rmSync(file, { force: true }); else writeFileSync(file, item.text, { mode: 0o600 }); }
         await start();
         await settle();
-        hushed ||= !!scene.deaf; took.push({ at: `restart (${step.restart})`, files: filesNow() });
+        hushed ||= !!scene.deaf; took.push({ at: `restart (${step.restart})`, files: filesNow(false) });
       } else if ('clock' in step && !('restart' in step)) { timeline?.set(step.clock); took.push({ at: `it is ${step.clock}` }); }
       else if ('put' in step) { if (step.text === null) rmSync(path.join(root, step.put), { force: true }); else put(step.put, step.text); }
       else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
@@ -595,8 +602,10 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     const queued = /"type":"openchamber:(message-queue|extension-waits)/;
     const all = sent().map((line) => { const [method, where, ...rest] = line.split(' '); return names.text(clean(`${method} ${where} ${JSON.stringify(names.value(parse(rest.join(' '))))}`)); });
     const note = /^PATCH \/api\/session\/[^/ ]+ \{"metadata"/;
-    return { scene: scene.id, took, events: (scene.deaf ? [] : gather.raw).filter((line) => !aside.test(line) && !queued.test(line) && !ran.test(line)).map(tidy), queue: (scene.deaf ? [] : gather.raw).filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: (scene.deaf ? [] : gather.raw).filter((line) => aside.test(line)).map(tidy).concat(scene.deaf ? [] : runs()).sort(), sent: all.filter((line) => !note.test(line)), marks: all.filter((line) => note.test(line)).sort(),
-      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:(session-assist|workflow-run)"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort() } : {}) };
+    const turned = (line: string) => scene.unturned && /"turn":\{|session-assist/.test(line);
+    const loose = (lines: string[]) => (scene.order ? lines.map((line) => line.replace(/"msg_stub\d+"/g, '"<inbox>"').replace(/"<event \d+>"/g, '"<event>"')).sort() : lines);
+    return { scene: scene.id, took, events: loose((scene.deaf ? [] : gather.raw).filter((line) => !aside.test(line) && !queued.test(line) && !ran.test(line)).map(tidy)), queue: (scene.deaf ? [] : gather.raw).filter((line) => queued.test(line)).map(tidy).slice(scene.racing ? -1 : 0), aside: (scene.deaf ? [] : gather.raw).filter((line) => aside.test(line) && !turned(line)).map(tidy).concat(scene.deaf ? [] : runs()).sort(), sent: loose(all.filter((line) => !note.test(line))), marks: all.filter((line) => note.test(line) && !turned(line)).sort(),
+      sockets: Object.fromEntries(Object.entries(gather.sockets).map(([name, list]) => [name, list.filter((line) => !(timeline && /"openchamber:(session-assist|workflow-run)"/.test(line))).map((line) => (line.startsWith('{') ? tidy(line) : line))])), reads, ...(world ? { asked: asked.sort().filter((line, i, all) => !line.includes('/h/sync ') || line !== all[i - 1]) } : {}) };
   } finally {
     await halt('SIGKILL').catch(() => {});
     stub.stop();
