@@ -34,7 +34,7 @@ priv fn extras(before: std.json.Value, next: std.json.Value) -> std.json.Value {
 }
 
 pub fn keep_create(layer: Layer, body: std.json.Value) -> Edit fails { Error } {
-    keep(layer, create([layer.clone()], layer, body, false)?, .None)
+    keep(layer, create(layer, wanted([layer.clone()], body, false)?.name, body)?, .None)
 }
 
 pub fn keep_update(layer: Layer, id: str, body: std.json.Value) -> Edit fails { Error } {
@@ -42,5 +42,5 @@ pub fn keep_update(layer: Layer, id: str, body: std.json.Value) -> Edit fails { 
 }
 
 pub fn keep_remove(layer: Layer, id: str) -> Edit fails { Error } {
-    keep(layer, remove([layer.clone()], id, false)?, .Some(located_entry([layer.clone()], id, false)?.index))
+    keep(layer, remove([layer.clone()], id)?, .Some(located_entry([layer.clone()], id)?.index))
 }

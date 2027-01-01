@@ -13,20 +13,7 @@ priv fn image_admission(req: http.Request, fields: http.ClientHeaders, config: A
             directory_present(req) || req.query().len != 0 { return .Some(.Reply(problem(403,"Global plugins required"))) }
         return .Some(.Proceed)
     }
-    if req.route_id >= 660 && req.route_id <= 664 && !owned && config.supervised.is_none() {
-        if !config.move_session.is_empty() { return .Some(.Reply(problem(403,"Exclusive move launcher"))) }
-        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Some(.Reply(problem(400,"Ambiguous credentials")))
-        }
-        if !authorized(fields,config.token) && !browser_authorized(fields,session,false) {
-            return .Some(.Reply(if hub(req,config).is_some() { problem(403,"Owner access required") } else { problem(401,"Authentication required") }))
-        }
-        if req.route_id != 662 && req.route_id != 664 && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-            return .Some(.Reply(problem(415,"Expected application/json")))
-        }
-        return .Some(.Proceed)
-    }
-    if req.route_id >= 660 && req.route_id <= 664 {
+    if req.route_id >= 660 && req.route_id <= 664 && (owned || config.supervised.is_some()) {
         if !authorized(fields,config.token) || fields.get("cookie").is_some() { return .Some(.Reply(problem(403,"Owner required"))) }
         if directory_present(req) {
             if owned != config.supervised.is_some() || !project_skill_current(config) { return .Some(.Reply(problem(403,"Project permission required"))) }
@@ -38,8 +25,8 @@ priv fn image_admission(req: http.Request, fields: http.ClientHeaders, config: A
         }
         return .Some(.Proceed)
     }
-    if managed_search(req.route_id) {
-        if !owned || config.supervised.is_none() || !authorized(fields,config.token) || fields.get("cookie").is_some() ||
+    if owned && managed_search(req.route_id) {
+        if config.supervised.is_none() || !authorized(fields,config.token) || fields.get("cookie").is_some() ||
             directory_present(req) || (std.text.from_utf8_slice(req.query()) ?? "") != "scope=machine" {
             return .Some(.Reply(problem(403,"Machine settings required")))
         }

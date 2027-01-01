@@ -52,4 +52,3 @@ server/sync_skill_install.blood
 server/sync_state.blood
 server/sync_task_owner.blood
 server/sync_tasks.blood
-server/web_skills.blood

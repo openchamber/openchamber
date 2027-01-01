@@ -9,7 +9,7 @@ priv fn jsonc(text: str) -> std.json.Value fails { Invalid } {
     let quoted = false
     let comma = false
     let previous: u8 = 0
-    let i: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    let i: u64 = 0
     while i < text.len() {
         let b = text.byte(i)
         i += 1
@@ -76,17 +76,18 @@ priv fn array(parts: Vec<str>) -> str {
 
 priv fn quote(s: str) -> str { std.json.encode(s) }
 
-priv fn command(doc: std.json.Value) -> str fails { Invalid } {
+// The command line, or none when the entry starts nothing.
+priv fn command(doc: std.json.Value) -> Option<str> {
     let value = field(doc, "command")
-    if value is .Str { value: s } { return s.clone() }
-    if !value.is_array() { fail Invalid {} }
+    if value is .Str { value: s } { return .Some(s.clone()) }
+    if !value.is_array() { return .None }
     let args: Vec<str> = []
     for i in 0..value.len() {
         let arg = value.at(i) ?? .Null
-        let .Some(s) = arg.as_str() else { fail Invalid {} }
+        let .Some(s) = arg.as_str() else { return .None }
         args.push(move s)
     }
-    std.text.join(args, " ")
+    .Some(std.text.join(args, " "))
 }
 
 priv fn command_hash(v: std.json.Value) -> str {
@@ -98,6 +99,9 @@ priv fn command_hash(v: std.json.Value) -> str {
     let joined = std.text.join(parts, ",")
     digest("{$joined}")
 }
+
+/// The content hash a saved MCP entry gets.
+pub fn entry_hash(v: std.json.Value) -> str { launch_hash(v, "disabled") }
 
 priv fn launch_hash(v: std.json.Value, switch_key: str) -> str {
     let keys = keys_of(v)

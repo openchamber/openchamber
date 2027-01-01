@@ -22,25 +22,19 @@ priv fn real(path: str) -> str needs { std.sys.Fs } fails { Invalid } {
     // Fs.resolve permits a missing suffix. A missing target cannot certify
     // a checkout, linked directory or shared source.
     let result = ocdirlock.wire(std.path.resolve(path) catch { std.sys.IoError { .. } => fail Invalid {} })
-    if kind(result, false)?.is_none() { fail Invalid {} }
+    if kind(result, false).is_none() { fail Invalid {} }
     result
 }
 
-// A link that leads back to itself is a refusal, unless loops asks to see nothing there.
-priv fn kind(path: str, follow: bool = true, loops: bool = false) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { Invalid } {
-    // Every path passes here before it is read, listed or hashed.
+// What is there, or none when nobody can tell.
+priv fn kind(path: str, follow: bool = true) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
     if std.os.target() is .Windows {
-        if !ocdirlock.absolute(path) { fail Invalid {} }
+        if !ocdirlock.absolute(path) { return .None }
     }
     try {
         let st = if follow { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } else { std.sys.Fs.lstat(path)? }
         .Some(st.kind)
-    } catch {
-        std.sys.IoError { kind: .NotFound, .. } => .None,
-        std.sys.IoError { kind: .NotDir, .. } => .None,
-        std.sys.IoError { kind: .Other { code }, .. } => if loops && code == std.os.ELOOP { .None } else { fail Invalid {} },
-        std.sys.IoError { .. } => fail Invalid {},
-    }
+    } catch { std.sys.IoError { .. } => .None }
 }
 
 priv fn bytes(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Invalid } {
@@ -48,13 +42,12 @@ priv fn bytes(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Invalid
 }
 
 priv fn read(path: str) -> str needs { std.sys.Fs } fails { Invalid } {
-    let b = bytes(path)?
-    b.to_str() catch { std.Malformed { .. } => fail Invalid {} }
+    std.text.from_utf8_lossy(bytes(path)?.view_of())
 }
 
-priv fn names(path: str) -> Vec<str> needs { std.sys.Fs } fails { Invalid } {
+priv fn names(path: str) -> Vec<str> needs { std.sys.Fs } {
     let result: Vec<str> = []
-    let entries = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => fail Invalid {} }
+    let entries = std.sys.Fs.list(path) ?? return result
     for entry in entries { result.push(entry.name.clone()) }
     result.sort()
     result
@@ -66,32 +59,52 @@ priv struct Repository {
     pub primary: str = ""
 }
 
-priv fn repository(directory: str) -> Repository needs { std.sys.Fs } fails { Invalid } {
+// The repository a folder belongs to. Without a readable, matching pair of links
+// between checkout and repository the folder shares no approvals.
+priv fn repository(directory: str) -> Repository needs { std.sys.Fs } {
     let level = directory.clone()
+    let doubtful = false
     loop {
         let git = std.path.join(level, ".git")
-        let marker = kind(git, false)?
-        if marker is .Some(.Dir) {
-            return Repository { key: real(git)?, root: level.clone(), primary: level.clone() }
+        let marker = try std.sys.Fs.lstat(git)
+        match marker {
+            .Ok(info) => {
+                if info.kind is .Dir {
+                    let key = real(git) ?? ""
+                    if !doubtful && key == git { return Repository { key, root: level.clone(), primary: level.clone() } }
+                    return Repository { key: if key.is_empty() { git } else { key } }
+                }
+                if info.kind is .File {
+                    if checkout(level, git, doubtful) is .Some(found) { return found }
+                }
+                doubtful = true
+            },
+            .Err(std.sys.IoError { kind, .. }) => if !(kind is .NotFound || kind is .NotDir) { doubtful = true },
         }
-        if marker is .Some(.File) {
-            let pointer = read(git)?.trim()
-            if !pointer.starts_with("gitdir: ") || pointer.contains("\n") { fail Invalid {} }
-            let target = absolute(level, pointer[8..pointer.len()].trim())
-            let metadata = real(target)?
-            let common = std.path.join(metadata, "commondir")
-            if kind(common)?.is_none() { return Repository { key: metadata } }
-            let key = real(absolute(metadata, read(common)?.trim()))?
-            if key.ends_with("/.git") && parent(metadata) == std.path.join(key, "worktrees")
-                && absolute(metadata, read(std.path.join(metadata, "gitdir"))?.trim()) == git {
-                return Repository { key: key.clone(), root: level, primary: parent(key) }
-            }
-            return Repository { key }
-        }
-        if marker.is_some() { fail Invalid {} }
         let next = parent(level)
         if next == level { break }
         level = move next
     }
     Repository { key: directory.clone() }
+}
+
+// None when the file names no Git folder.
+priv fn checkout(level: str, git: str, doubtful: bool) -> Option<Repository> needs { std.sys.Fs } {
+    let pointer = read(git) ?? ""
+    let target = ""
+    for line in pointer.lines() { if target.is_empty() && line.starts_with("gitdir:") { target = line[7..line.len()].trim() } }
+    if target.is_empty() { return .None }
+    let metadata = absolute(level, target)
+    let common = (read(std.path.join(metadata, "commondir")) ?? "").trim()
+    let folder = if common.is_empty() { metadata.clone() } else { absolute(metadata, common) }
+    let key = real(folder) ?? ""
+    let alone = Repository { key: if key.is_empty() { folder.clone() } else { key.clone() } }
+    let plain = pointer.replace("\r", "\n")
+    while plain.ends_with("\n") { plain = plain[0..plain.len() - 1].clone() }
+    if doubtful || plain != "gitdir: $target" || common.is_empty() || key.is_empty() || !key.ends_with("/.git") { return .Some(alone) }
+    let place = real(metadata) ?? return .Some(alone)
+    if parent(place) != std.path.join(key, "worktrees") { return .Some(alone) }
+    let back = (read(std.path.join(place, "gitdir")) ?? "").trim()
+    if back.is_empty() || absolute(place, back) != git { return .Some(alone) }
+    .Some(Repository { key: key.clone(), root: level.clone(), primary: parent(key) })
 }

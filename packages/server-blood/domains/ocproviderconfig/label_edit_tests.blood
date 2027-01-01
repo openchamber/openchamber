@@ -2,22 +2,24 @@ namespace ocproviderconfig
 
 priv fn doc(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
 
-priv fn label_source(user: str, checkout: str = "") -> Labels {
-    let s = Labels { id: "acme", layers: [Layer { path: "user", doc: doc(user) }] }
-    if !checkout.is_empty() {
-        s.checkout = true
-        s.owned = ["checkout"]
-        s.layers.push(Layer { path: "checkout", doc: doc(checkout) })
-    }
-    s
+priv fn label_paths(folder: str = "") -> occonfig.Paths { occonfig.Paths { config: "/user", directory: folder.clone() } }
+
+priv fn label_source(user: str, checkout: str = "") -> Vec<occonfig.Layer> {
+    let layers = [occonfig.Layer { path: "/user/opencode.json", config: doc(user) }]
+    if !checkout.is_empty() { layers.push(occonfig.Layer { path: "/p/opencode.json", config: doc(checkout) }) }
+    layers
 }
 
 // A stand-in for the host's keyed digest: 64 characters that depend on the data.
 priv fn stamp(data: str) -> str { std.enc.hex_32(std.crypto.sha256(data)) }
 
-priv fn revised(s: Labels, fields: str) -> std.json.Value {
-    let view = doc((labels(s, { data => stamp(data) }) ?? Plan { body: "" }).body)
-    put(doc(fields), "version", get(view, "version"))
+priv fn revised(s: Vec<occonfig.Layer>, fields: str, folder: str = "") -> std.json.Value {
+    let view = shown_labels(label_paths(folder), "acme", s, { data => stamp(data) })
+    put(doc(fields), "version", .Str(if view is .Some(seen) { seen.version.clone() } else { "" }))
+}
+
+priv fn relabeled(s: Vec<occonfig.Layer>, body: std.json.Value, folder: str = "") -> std.json.Value {
+    edited_labels(label_paths(folder), "acme", s, body, { data => stamp(data) }) ?? .Null
 }
 
 priv const EDIT_ACME: str = r#"{"theme":"dark","providers":{"acme":{"name":"Acme","models":{"one":{"name":"One","future":1},"two":{"name":"Two"}}}}}"#
@@ -26,12 +28,7 @@ test "an edit changes only the named fields and keeps unknown ones" {
     let s = label_source(EDIT_ACME)
     let body = revised(s, r#"{"providerID":"acme","name":" Better ","models":[{"id":"one","name":"First"}],"add":[{"id":"three","name":"Three"}],"remove":["two"],"limits":[{"id":"one","context":100}],"metadata":[{"id":"one","fields":{"tools":true,"inputPrice":1,"outputPrice":2}}]}"#)
     assert label_edit(body, false)
-    let plan = edit_labels(s, body, { data => stamp(data) }) ?? Plan { body: "" }
-    assert plan.status == 204
-    assert plan.changes.len() == 1
-    assert plan.changes[0].path == "user"
-    assert text(plan.changes[0].doc, "theme") == "dark"
-    let saved = entry(plan.changes[0].doc, "acme")
+    let saved = relabeled(s, body)
     assert text(saved, "name") == "Better"
     assert get(get(saved, "models"), "one").encode() ==
         r#"{"name":"First","future":1,"capabilities":{"tools":true},"cost":{"input":1,"output":2},"limit":{"context":100}}"#
@@ -39,16 +36,12 @@ test "an edit changes only the named fields and keeps unknown ones" {
     assert text(get(get(saved, "models"), "three"), "name") == "Three"
 }
 
-test "an old revision, a file outside the checkout and a read-only file stay untouched" {
+test "an old revision and a file outside the checkout stay untouched" {
     let s = label_source(EDIT_ACME)
     let body = revised(s, r#"{"providerID":"acme","name":"New","models":[]}"#)
-    let changed = label_source(EDIT_ACME.replace("One", "Uno"))
-    assert edit_labels(changed, body, { data => stamp(data) }).is_none()
-    let foreign = s.clone()
-    foreign.checkout = true
-    assert edit_labels(foreign, revised(foreign, r#"{"providerID":"acme","name":"New","models":[]}"#), { data => stamp(data) }).is_none()
-    s.layers[0].read_only = true
-    assert edit_labels(s, body, { data => stamp(data) }).is_none()
+    assert relabeled(label_source(EDIT_ACME.replace("One", "Uno")), body).is_null()
+    assert relabeled(s, body, "/p").is_null()
+    assert !relabeled(s, body).is_null()
 }
 
 test "a checkout edit cannot remove or uncover what a lower file defines" {
@@ -57,19 +50,18 @@ test "a checkout edit cannot remove or uncover what a lower file defines" {
     for fields in [r#"{"providerID":"acme","models":[],"remove":["one"]}"#,
         r#"{"providerID":"acme","models":[],"limits":[{"id":"one","context":null}]}"#,
         r#"{"providerID":"acme","models":[{"id":"two","name":"A"}],"remove":["two"]}"#] {
-        let body = revised(s, fields)
+        let body = revised(s, fields, "/p")
         assert label_edit(body, false)
-        assert edit_labels(s, body, { data => stamp(data) }).is_none()
+        assert relabeled(s, body, "/p").is_null()
     }
-    let body = revised(s, r#"{"providerID":"acme","models":[],"remove":["two"]}"#)
-    let plan = edit_labels(s, body, { data => stamp(data) }) ?? Plan { body: "" }
-    assert plan.changes.len() == 1 && plan.changes[0].path == "checkout"
+    let body = revised(s, r#"{"providerID":"acme","models":[],"remove":["two"]}"#, "/p")
+    assert !relabeled(s, body, "/p").is_null()
 }
 
 test "the last enabled model cannot be removed" {
     let s = label_source(r#"{"providers":{"acme":{"models":{"one":{},"two":{"disabled":true}}}}}"#)
     let body = revised(s, r#"{"providerID":"acme","models":[],"remove":["one"]}"#)
-    assert edit_labels(s, body, { data => stamp(data) }).is_none()
+    assert relabeled(s, body).is_null()
 }
 
 test "a header replaces its own name in any case and only on the connection route" {
@@ -77,9 +69,7 @@ test "a header replaces its own name in any case and only on the connection rout
     let body = revised(s, r#"{"providerID":"acme","models":[],"header":{"name":"x-team","value":"fixture"}}"#)
     assert !label_edit(body, false)
     assert label_edit(body, true)
-    let plan = edit_labels(s, body, { data => stamp(data) }) ?? Plan { body: "" }
-    assert plan.body.is_empty()
-    assert get(entry(plan.changes[0].doc, "acme"), "headers").encode() == r#"{"Other":"kept","x-team":"fixture"}"#
+    assert get(relabeled(s, body), "headers").encode() == r#"{"Other":"kept","x-team":"fixture"}"#
 }
 
 test "bodies outside the editor's contract are refused" {

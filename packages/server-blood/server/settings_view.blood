@@ -2,23 +2,8 @@ namespace server
 
 // What settings screens ask about this machine. 1720: what it supports.
 // 1721: the configuration OpenCode merged, reduced to the fields web shows.
-// 1722: which OpenCode program runs. 1723: how OpenCode gets OpenChamber's plugin.
-priv fn settings_view_route(id: u32) -> bool { id >= 1720 && id <= 1723 }
-
-priv fn settings_view_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
-    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
-        return .Reply(problem(404, "Not found"))
-    }
-    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-        return .Reply(problem(400, "Ambiguous credentials"))
-    }
-    if valid { return .Proceed }
-    let .Some(identity) = hub(req, config) else { return .Reply(problem(401, "Authentication required")) }
-    identity.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return .Reply(transit())
-    if req.route_id != 1720 && req.route_id != 1721 { return .Reply(problem(403, "Owner access required")) }
-    .Proceed
-}
+// 1722: which OpenCode program runs.
+priv fn settings_view_route(id: u32) -> bool { id >= 1720 && id <= 1722 }
 
 // Copies these text fields. None when one has another type or a required one is missing.
 priv fn settings_view_text(doc: std.json.Value, required: Vec<str>, optional: Vec<str>) -> Option<std.json.ObjectBuilder> {
@@ -94,77 +79,64 @@ priv fn settings_view_documents(entries: std.json.Value) -> Option<str> {
 
 priv fn settings_view_config(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    let dirs = config.options.global_dirs
-    if !valid_profile(config) || dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    if behavior_scope(req, config) is .Some(answer) { return answer }
-    let access = call_access(req, config)
-    if access.authority is .Denied { return problem(401, "Unauthorized") }
-    let paired = access.authority is .Hub(_)
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
-    if config.upstream == 0 { return problem(503, "OpenCode unavailable") }
-    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
-    // Machine settings leave the project's own configuration out.
-    let machine = req.header("x-openchamber-settings-global").is_some()
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    for (key, value) in params {
-        if key == "machineOnly" && value == "1" { machine = true }
-    }
-    let place = config.clone()
-    if machine { place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() } }
-    let failed = problem(502, "OpenCode configuration is unavailable")
-    let .Some(ask) = signed_request(place, "/api/config", .None) else { return failed }
-    // Two workers serve every request, so a silent OpenCode may hold one only briefly.
+    let failed = web_send_status(502)
+    if !valid_profile(config) || config.upstream == 0 || !call_live(pages, meta) { return failed }
+    let query = std.text.from_utf8_lossy(req.query())
+    let .Some(ask) = signed_request(view_place(req, config), if query.is_empty() { "/api/config" } else { "/api/config?$query" }, .None) else { return failed }
     let reply = http.Client.execute(ask.with_max_response_bytes(16777216).with_timeout(page_timeout())) ?? return failed
-    if !call_live(pages, meta) || (paired && hub(req, config).is_none()) { return problem(401, "Unauthorized") }
-    if reply.status < 200 || reply.status > 299 { return problem(reply.status, "OpenCode refused to show its configuration") }
+    if reply.status < 200 || reply.status > 299 { return web_send_status(reply.status) }
     json(200, settings_view_documents(std.json.Value.parse_bytes(reply.body) ?? return failed) ?? return failed)
 }
 
 // Only the program this server was told to start. It never searches for one,
 // so without one there is nothing to name.
-priv fn settings_view_program(config: Access) -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+priv fn settings_view_program(config: Access) -> http.Response
+    needs { occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    let binary = config.opencode_binary
-    let present = false
-    if !binary.is_empty() {
-        let info: Option<std.sys.CStat> = try std.os.lstat(std.sys.Fs.resolve(binary) ?? "")
-        if info is .Some(st) { present = std.sys.stat_meta(st).kind == .File && (std.sys.stat_mode(st) & 0o111) != 0 }
+    let program = opencode_program(config)
+    let path = program.path.clone()
+    let binary = path.clone()
+    let args: Vec<str> = []
+    let wrapper = ""
+    let node = ""
+    let bun = ""
+    if program_bundled(path) {
+        let found = opencode_node(config, path)
+        if !found.is_empty() {
+            binary = found.clone()
+            args = opencode_node_args(found)
+            args.push(path.clone())
+        }
+        wrapper = "bundled-server"
+    } else if !path.is_empty() {
+        match program_shebang(path) {
+            "node" => { node = program_runtime(config, "node") },
+            "bun" => { bun = program_runtime(config, "bun") },
+            _ => {},
+        }
     }
-    let source: std.json.Value = .Null
-    if !binary.is_empty() {
-        let pinned = if config.policy is .Some(env) { env.policy().opencodeBinary ?? "" } else { "" }
-        source = .Str(if pinned == binary { "policy" } else { "env" })
-    }
-    let named: std.json.Value = if binary.is_empty() { .Null } else { .Str(binary.clone()) }
     let out = std.json.object()
     let configured = limit_settings(config).get("opencodeBinary") ?? .Null
     out.push("configured", if configured.is_str() { configured } else { .Null })
-    out.push("resolved", named)
-    out.push("resolvedDir", if binary.is_empty() { .Null } else { .Str(std.path.parent(binary) ?? "/") })
-    out.push("source", source)
-    out.push("detectedNow", if present { named } else { .Null })
-    out.push("detectedSourceNow", if present { source } else { .Null })
-    out.push("launchBinary", named)
-    out.push("launchArgs", std.json.Value.parse("[]") ?? .Null)
-    out.push("launchWrapperType", .Null)
+    out.push("resolved", update_optional(path))
+    out.push("resolvedDir", if path.is_empty() { .Null } else { .Str(std.path.parent(path) ?? "/") })
+    out.push("source", update_optional(program.source))
+    out.push("detectedNow", update_optional(path))
+    out.push("detectedSourceNow", update_optional(program.source))
+    out.push("launchBinary", update_optional(binary))
+    out.push("launchArgs", std.json.Value.parse(std.json.encode(args)) ?? .Null)
+    out.push("launchWrapperType", update_optional(wrapper))
     out.push("viaWsl", .Bool(false))
-    for key in ["wslBinary", "wslPath", "wslDistro", "node", "bun"] { out.push(key, .Null) }
+    for key in ["wslBinary", "wslPath", "wslDistro"] { out.push(key, .Null) }
+    out.push("node", update_optional(node))
+    out.push("bun", update_optional(bun))
     json(200, out.finish().encode())
 }
 
-// This server publishes no bridge, so there is no plugin folder to add to a
-// configuration and no loaded plugin to find. An OpenCode it did not start is
-// always on this machine.
-priv fn settings_view_plugin(config: Access) -> http.Response {
-    let delivery = if config.managed { "file" } else { "none" }
-    json(200, "{\"delivery\":\"$delivery\",\"pluginPath\":null,\"globalConfigPath\":null,\"inGlobalConfig\":false,\"bridgeActive\":false,\"loadedInDirectory\":null}")
-}
-
 priv fn settings_view_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
-    -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
     if meta.route_id == 1721 { return settings_view_config(req, meta, config, pages) }
     if meta.route_id == 1722 { return settings_view_program(config) }
-    if meta.route_id == 1723 { return settings_view_plugin(config) }
     let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
     json(200, "{\"machineSettings\":1,\"enterpriseMode\":${env.policy().enterpriseMode}}")
 }

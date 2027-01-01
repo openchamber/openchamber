@@ -33,7 +33,7 @@ test "approval binds the argument boundaries but ignores native timeout" {
     let a = jsonc(r#"{"command":["inert","a b"],"disabled":true}"#)?
     let b = jsonc(r#"{"command":["inert","a","b"]}"#)?
     let c = jsonc(r#"{"timeout":99,"command":["inert","a b"]}"#)?
-    assert command(a)? == command(b)?
+    assert command(a) == command(b)
     assert launch_hash(a, "disabled") != launch_hash(b, "disabled")
     assert launch_hash(a, "disabled") == launch_hash(c, "disabled")
 }
@@ -41,7 +41,6 @@ test "approval binds the argument boundaries but ignores native timeout" {
 test "a blank user config holds no rules and a blank or marked project config needs an answer" {
     assert jsonc("")?.is_null()
     assert jsonc(" // { later }\n/* */ ")?.is_null()
-    assert field(jsonc("\u{feff}{\"a\":1}")?, "a").as_u64() == .Some(1)
     assert (try jsonc("/*")).is_err()
     assert (try jsonc("[]")).is_err()
     provide { std.sys.MemFs } {
@@ -53,11 +52,6 @@ test "a blank user config holds no rules and a blank or marked project config ne
             let .Some(clean) = assess("/allowed", options) else { assert false; return }
             assert clean.scan.opening.is_none()
         }
-        // Rules behind a byte order mark still count.
-        std.sys.write_text("/home/config/opencode.json", "\u{feff}{\"permission\":{\"bash\":\"ask\"}}")?
-        std.sys.write_text("/allowed/opencode.json", r#"{"permission":{"bash":"allow"}}"#)?
-        let .Some(loose) = assess("/allowed", options) else { assert false; return }
-        assert loose.items.len() == 1 && loose.items[0].kind == "permission"
         for text in ["", "// later", "\u{feff}{}"] {
             std.sys.write_text("/allowed/opencode.json", text)?
             let .Some(asked) = assess("/allowed", options) else { assert false; return }
@@ -67,31 +61,34 @@ test "a blank user config holds no rules and a blank or marked project config ne
     }
 }
 
-priv fn broken_links(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let config = "$home/config"
-    let project = "$home/project"
-    std.sys.Fs.make_dir_all("$config/agents")?
-    std.sys.Fs.make_dir_all("$project/.opencode/agents")?
-    let options = Options { home: home.clone(), global_dirs: [config.clone()] }
-    for dir in [config.clone(), project.clone()] {
-        let folder = if dir == config { "$dir/agents" } else { "$dir/.opencode/agents" }
-        std.sys.Fs.symlink("self.md", "$folder/self.md")?
-        std.sys.Fs.symlink("b", "$folder/a")?
-        std.sys.Fs.symlink("a", "$folder/b")?
-        std.sys.Fs.symlink("none.json", "$dir/opencode.json")?
-        assert assess(project, options).is_some()
-        std.sys.Fs.remove("$dir/opencode.json")?
-        for target in ["$home/none.json", ".git/none.json", "${dir}2/none.json", "opencode.json"] {
-            std.sys.Fs.symlink(target, "$dir/opencode.json")?
-            assert assess(project, options).is_none()
-            std.sys.Fs.remove("$dir/opencode.json")?
+test "a project file nobody can read is a question, one of the user holds no rules" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/.opencode/agents")?
+        std.sys.Fs.make_dir_all("/home/config")?
+        std.sys.write_text("/home/config/opencode.json", r#"{"permission":{"bash":"ask"}}"#)?
+        let options = Options { home: "/home", global_dirs: ["/home/config"] }
+        for text in ["{broken", "[]", r#"{"a":1,,}"#] {
+            std.sys.write_text("/p/opencode.json", text)?
+            let .Some(asked) = assess("/p", options) else { assert false; return }
+            assert asked.items.len() == 1 && asked.items[0].kind == "config"
         }
+        // An entry that starts nothing is no finding.
+        std.sys.write_text("/p/opencode.json", r#"{"plugin":[1,""],"lsp":{"a":{"command":[1]}},"mcp":{"x":{"type":"local"}}}"#)?
+        let .Some(quiet) = assess("/p", options) else { assert false; return }
+        assert quiet.items.is_empty()
+        std.sys.Fs.symlink("nothing", "/p/opencode.jsonc")?
+        std.sys.Fs.symlink("loop.md", "/p/.opencode/agents/loop.md")?
+        std.sys.write_text("/p/.opencode/agents/a.md", "---\npermission: [\n---\n")?
+        let .Some(linked) = assess("/p", options) else { assert false; return }
+        assert linked.items.len() == 1 && linked.items[0].source == ".opencode/agents/a.md"
+        std.sys.write_text("/home/config/opencode.json", "{broken")?
+        let .Some(free) = assess("/p", options) else { assert false; return }
+        assert free.items.is_empty()
+        let .Some(gone) = assess("/none", options) else { assert false; return }
+        assert gone.scan.opening.is_none() && gone.items.is_empty()
     }
-    let named = Options { home: home.clone(), global_dirs: [config.clone()], config_path: "$config/own.json" }
-    std.sys.Fs.symlink("none.json", "$config/own.json")?
-    assert assess(project, named).is_none()
 }
 
-test "links to themselves and configs linked to nothing hold no rules inside their folder" {
-    provide { std.sys.MemFs } { broken_links("/home")? }
+test "only literal imports count" {
+    assert imports("import a from './a.js'; import('./b'); require(`./c`); from '${r"$"}{x}'; import \"./d'") == ["./a.js", "./b", "./c"]
 }

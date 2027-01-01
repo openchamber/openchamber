@@ -91,6 +91,19 @@ pub fn npm_name(spec: str) -> Option<str> {
     .Some(spec[0..at].clone())
 }
 
+// 1.2.3 with an optional -beta or +build.
+pub fn exact_version(version: str) -> bool {
+    let end = version.len()
+    for i in 0..version.len() { if version.byte(i) == '-' || version.byte(i) == '+' { end = i; break } }
+    let parts = version[0..end].clone().split(".")
+    if parts.len() != 3 { return false }
+    for part in parts {
+        if part.is_empty() { return false }
+        for i in 0..part.len() { if !digit(part.byte(i)) { return false } }
+    }
+    end == version.len() || chars_ok(version[end + 1..version.len()], "_.-")
+}
+
 priv fn package_name(name: str) -> bool {
     let parts = name.split("/")
     let last = parts[parts.len() - 1]

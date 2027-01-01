@@ -1,0 +1,190 @@
+namespace occonfig
+
+// The formatting half of jsonc-parser's `modify`, which the web server uses:
+// after an edit it lays out the touched line again, two spaces a level. Both
+// servers edit the same files, so the bytes have to agree on odd input too.
+@derive(Copy)
+priv struct Lexeme {
+    start: u64
+    end: u64
+    // Punctuation stands for itself, '"' is a string, '0' a number or keyword,
+    // '/' a line comment, '*' a block comment, '?' unknown, 0 the end.
+    kind: u8
+    bad: bool = false
+}
+
+priv struct Splice {
+    start: u64
+    end: u64
+    text: str = ""
+}
+
+priv fn line_break(c: u8) -> bool { c == '\n' || c == '\r' }
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn punctuation(c: u8) -> bool { c == '{' || c == '}' || c == '[' || c == ']' || c == ':' || c == ',' }
+
+priv fn digits(line: str, from: u64) -> u64 {
+    let i = from
+    while i < line.len() && digit(line.byte(i)) { i += 1 }
+    i
+}
+
+priv fn scan_string(line: str, start: u64) -> Lexeme {
+    let i = start + 1
+    let bad = false
+    while i < line.len() {
+        let c = line.byte(i)
+        i += 1
+        if c == '"' { return Lexeme { start, end: i, kind: '"', bad } }
+        if c < 0x20 { bad = true }
+        if c != '\\' || i == line.len() { continue }
+        let mark = line.byte(i)
+        i += 1
+        if mark == 'u' {
+            let stop = i + 4
+            while i < stop && i < line.len() && std.text.is_ascii_hexdigit(line.byte(i)) { i += 1 }
+            if i < stop { bad = true }
+        } else if mark != '"' && mark != '\\' && mark != '/' && mark != 'b' && mark != 'f' && mark != 'n' && mark != 'r' && mark != 't' { bad = true }
+    }
+    Lexeme { start, end: i, kind: '"', bad: true }
+}
+
+priv fn scan_number(line: str, start: u64) -> Lexeme {
+    let i = if line.byte(start) == '-' { start + 1 } else { start }
+    if i == line.len() || !digit(line.byte(i)) { return Lexeme { start, end: i, kind: '?', bad: true } }
+    i = if line.byte(i) == '0' { i + 1 } else { digits(line, i) }
+    if i < line.len() && line.byte(i) == '.' {
+        let end = digits(line, i + 1)
+        if end == i + 1 { return Lexeme { start, end, kind: '0', bad: true } }
+        i = end
+    }
+    if i < line.len() && (line.byte(i) == 'e' || line.byte(i) == 'E') {
+        i += 1
+        if i < line.len() && (line.byte(i) == '+' || line.byte(i) == '-') { i += 1 }
+        let end = digits(line, i)
+        return Lexeme { start, end, kind: '0', bad: end == i }
+    }
+    Lexeme { start, end: i, kind: '0' }
+}
+
+priv fn scan(line: str, from: u64) -> Lexeme {
+    let i = from
+    while i < line.len() && (line.byte(i) == ' ' || line.byte(i) == '\t') { i += 1 }
+    let start = i
+    if start == line.len() { return Lexeme { start, end: start, kind: 0 } }
+    let c = line.byte(start)
+    if punctuation(c) { return Lexeme { start, end: start + 1, kind: c } }
+    if c == '"' { return scan_string(line, start) }
+    if c == '-' || digit(c) { return scan_number(line, start) }
+    if c == '/' {
+        let next = if start + 1 < line.len() { line.byte(start + 1) } else { 0 }
+        if next == '/' { return Lexeme { start, end: line.len(), kind: '/' } }
+        if next == '*' {
+            let end = line.find_from("*/", start + 2) ?? return Lexeme { start, end: line.len(), kind: '*', bad: true }
+            return Lexeme { start, end: end + 2, kind: '*' }
+        }
+        return Lexeme { start, end: start + 1, kind: '?', bad: true }
+    }
+    while i < line.len() {
+        let b = line.byte(i)
+        if space(b) || punctuation(b) || b == '"' || b == '/' { break }
+        i += 1
+    }
+    let word = line[start..i]
+    if word == "true" || word == "false" || word == "null" { return Lexeme { start, end: i, kind: '0' } }
+    Lexeme { start, end: i, kind: '?', bad: true }
+}
+
+// `feed` is the ending the file had before the first edit, for a file whose
+// last line break an earlier edit removed.
+priv fn newline(raw: str, feed: str) -> str {
+    for i in 0..raw.len() {
+        if raw.byte(i) == '\n' { return "\n" }
+        if raw.byte(i) == '\r' { return if i + 1 < raw.len() && raw.byte(i + 1) == '\n' { "\r\n" } else { "\r" } }
+    }
+    feed.clone()
+}
+
+priv fn indented(prefix: str, level: i64) -> str {
+    let out = prefix.clone()
+    for _ in 0..(if level > 0 { level.to_u64() } else { 0 }) { out.push("  ") }
+    out
+}
+
+// Only gaps that touch from..to change. That span holds no line break, so
+// everything the layout depends on is in its own line.
+priv fn layout(raw: str, from: u64, to: u64, feed: str) -> str {
+    let head = from
+    while head > 0 && !line_break(raw.byte(head - 1)) { head -= 1 }
+    let tail = to
+    while tail < raw.len() && !line_break(raw.byte(tail)) { tail += 1 }
+    let line = raw[head..tail].clone()
+    let width: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == ' ' { width += 1 }
+        else if line.byte(i) == '\t' { width += 2 }
+        else { break }
+    }
+    let level = (width / 2).to_i64()
+    let end = newline(raw, feed)
+    let first = scan(line, 0)
+    let gaps: Vec<Splice> = []
+    if first.kind != 0 && !first.bad { gaps.push(Splice { start: 0, end: first.start, text: indented("", level) }) }
+    while first.kind != 0 {
+        let at = first.end
+        let second = scan(line, at)
+        let text = ""
+        let commented = false
+        while second.kind == '/' || second.kind == '*' {
+            if !second.bad { gaps.push(Splice { start: at, end: second.start, text: " " }) }
+            at = second.end
+            commented = second.kind == '/'
+            text = if commented { indented(end, level) } else { "" }
+            second = scan(line, at)
+        }
+        let bad = second.bad
+        if second.kind == '}' || second.kind == ']' {
+            if first.kind != (if second.kind == '}' { '{' } else { '[' }) {
+                level -= 1
+                text = indented(end, level)
+            }
+        } else if first.kind == '{' || first.kind == '[' {
+            level += 1
+            text = indented(end, level)
+        } else if first.kind == ',' || first.kind == '/' {
+            text = indented(end, level)
+        } else if first.kind == ':' || first.kind == '*' {
+            if !commented { text = " " }
+        } else if first.kind == '"' {
+            if second.kind == ':' && !commented { text = "" }
+        } else if first.kind == '?' || (second.kind != ',' && second.kind != 0) {
+            bad = true
+        }
+        if second.kind == 0 { text = "" }
+        if !bad { gaps.push(Splice { start: at, end: second.start, text }) }
+        first = second
+    }
+    let out = raw[0..head].clone()
+    let pos: u64 = 0
+    for gap in gaps {
+        if head + gap.start >= to || head + gap.end <= from { continue }
+        out.push(line[pos..gap.start])
+        out.push(gap.text)
+        pos = gap.end
+    }
+    out.push(line[pos..line.len()])
+    out.push(raw[tail..raw.len()])
+    out
+}
+
+// An insertion lays out its whole line, a replacement only the new value.
+priv fn formatted(raw: str, start: u64, end: u64, text: str, feed: str) -> str {
+    let next = splice(raw, start, end, text)
+    let from = start
+    let to = start + text.len()
+    if start == end {
+        while from > 0 && !line_break(next.byte(from - 1)) { from -= 1 }
+        while to < next.len() && !line_break(next.byte(to)) { to += 1 }
+    }
+    layout(next, from, to, feed)
+}

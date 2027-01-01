@@ -1,19 +1,47 @@
 namespace ocproviderconfig
 
-/// The models URL for a base address already serialized by the host, which
-/// drops the query. `.None` when the path is not one plain absolute path.
-pub fn models_url(address: str, path: str) -> Option<str> {
-    if !path.starts_with("/") || path.starts_with("//") || path.contains("?") || path.contains("#") { return .None }
-    let start = (address.find("://") ?? return .None) + 3
-    let end = address.find("?") ?? address.len()
-    let slash = address.find_from("/", start) ?? end
-    if slash > end { slash = end }
-    let base = address[slash..end].clone()
-    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
-    let joined = "$base$path"
-    while joined.contains("//") { joined = joined.replace("//", "/") }
-    .Some("${address[0..slash]}$joined")
+/// Which address and key of a saved provider a discovery may use.
+pub struct Owner {
+    pub url: str = ""
+    pub selected: str = ""
+    pub readable: bool = false
+    pub authorized: bool = false
+    pub inline_key: str = ""
+    /// Variables that may hold the key.
+    pub env: Vec<str> = []
 }
+
+pub fn owner(user: occonfig.Paths, chosen: occonfig.Paths, id: str) -> Owner needs { std.sys.Fs } fails { occonfig.Failure } {
+    let layers = occonfig.read_layers(user)?
+    let whole = true
+    for layer in priority(layers) { if !layer.broken.is_empty() { whole = false } }
+    for layer in priority(occonfig.read_layers(chosen)?) { if !layer.broken.is_empty() { whole = false } }
+    let url = address_of(provider_entity(entry(occonfig.merged_config(user)?, id)))
+    let effective = provider_entity(entry(occonfig.merged_config(chosen)?, id))
+    let selected = address_of(effective)
+    let result = Owner { url: url.clone(), selected: selected.clone(), readable: whole, authorized: whole && !url.is_empty() && url == selected }
+    if !result.authorized { return result }
+    let key = get(get(effective, "settings"), "apiKey")
+    let sources = [layers.custom.clone(), layers.other.clone(), layers.user.clone()]
+    for layer in sources {
+        let row = provider_entity(entry(layer.config, id))
+        if !has(get(row, "settings"), "apiKey") { continue }
+        if address_of(row) == url && occonfig.same(get(get(row, "settings"), "apiKey"), key) { result.inline_key = key.as_str() ?? "" }
+        break
+    }
+    for layer in sources {
+        let row = provider_entity(entry(layer.config, id))
+        if !has(row, "env") { continue }
+        if address_of(row) == url && occonfig.same(get(row, "env"), get(effective, "env")) {
+            let names = get(row, "env")
+            for i in 0..names.len() { result.env.push((names.at(i) ?? .Null).as_str() ?? "") }
+        }
+        break
+    }
+    result
+}
+
+priv fn address_of(row: std.json.Value) -> str { get(get(row, "settings"), "baseURL").as_str() ?? "" }
 
 priv fn first_positive(items: Vec<std.json.Value>) -> std.json.Value {
     for item in items { if positive(item) { return item.clone() } }
@@ -92,9 +120,9 @@ priv fn found_model(raw: std.json.Value) -> Option<std.json.Value> {
     .Some(if cost.is_null() { out } else { put(out, "cost", cost) })
 }
 
-/// The models a provider listed, each ID once, in its order. `.None` when the
+/// The models a provider listed, each ID once, by name. `.None` when the
 /// answer holds no list.
-pub fn found_models(payload: std.json.Value) -> Option<Vec<std.json.Value>> {
+pub fn found_models(payload: std.json.Value, order: (str, str) -> Ordering) -> Option<Vec<std.json.Value>> {
     let rows = if payload.is_array() { payload.clone() } else { get(payload, "data") }
     if !rows.is_array() { return .None }
     let seen: Set<str> = Set.new()
@@ -103,6 +131,7 @@ pub fn found_models(payload: std.json.Value) -> Option<Vec<std.json.Value>> {
         let .Some(model) = found_model(rows.at(i) ?? .Null) else { continue }
         if seen.insert(get(model, "id").as_str() ?? "") { out.push(model) }
     }
+    out.sort_by { a, b => order(text(a, "id"), text(b, "id")) }
     .Some(out)
 }
 
@@ -195,10 +224,10 @@ pub fn discovery_reply(models: Vec<std.json.Value>, requested: bool, catalog: Op
     put(put(.Null, "models", list(out)), "enrichment", put(put(state, "available", .Bool(true)), "stale", .Bool(stale)))
 }
 
-/// Whether the machine route accepts this body. The host checks the address.
+/// Whether the machine route accepts this body.
 pub fn machine_discovery(body: std.json.Value) -> bool {
     if !only(body, ["baseURL", "providerID", "apiKey", "headers", "tls", "enrich", "metadataProviderID"]) { return false }
-    if !get(body, "baseURL").is_str() || !get(body, "tls").is_null() { return false }
+    if !web_address(get(body, "baseURL")) || !get(body, "tls").is_null() { return false }
     for k in ["providerID", "metadataProviderID"] { if has(body, k) && !get(body, k).is_str() { return false } }
     if has(body, "enrich") && !get(body, "enrich").is_bool() { return false }
     if has(body, "apiKey") && !literal(get(body, "apiKey")) { return false }

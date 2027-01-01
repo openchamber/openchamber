@@ -173,9 +173,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
         }
         if projection_route(meta.route_id) {
-            if paired_read && node_session_lookup(req) && !directory_present(req) && req.query().len == 0 {
-                return node_session_here(req,config)
-            }
             return projected_read(req, meta, config, pages, meta.conn_id.raw(), home)
         }
         let provider: Option<Access> = if node_provider_route(meta.route_id) && req.header("x-openchamber-settings-global").is_some() {
@@ -211,15 +208,12 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             return forward(req, meta, config, pages, home)
         }
         if meta.route_id >= 33 && meta.route_id <= 35 {
-            let place = provider ?? config.clone()
-            if provider.is_none() && !request_folder(req).is_empty() { place.root = forward_realpath(request_folder(req)) }
-            if oauth_forwarded(req, config) {
-                if meta.route_id == 34 { attempts.with { mut registry => oauth_forget(req, place, config, mut registry) } }
+            if meta.route_id == 34 {
+                attempts.with { mut registry => oauth_forget(req, mut registry) }
                 return forward(req, meta, config, pages, home)
             }
-            return attempts.with { mut registry =>
-                oauth(req, meta, place, config, mut registry, writes, pages, home)
-            }
+            let answer: Option<http.Outcome> = attempts.with { mut registry => oauth(req, config, mut registry, writes) }
+            return move answer ?? forward(req, meta, config, pages, home)
         }
         if meta.route_id == 2213 { return provider_disabled(config) }
         if provider_account_route(meta.route_id) { return provider_account_request(req, meta, config, pages, renewals) }
@@ -418,20 +412,17 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         }
         if repo_route(meta.route_id) { return .Reply(repo_request(req, meta, config, home, pages, repo)) }
         if provider_config_route(meta.route_id) {
+            return .Reply(provider_config_request(req, meta, config, pages, writes, models, models_turn, reader, search_order))
+        }
+        if provider_choice_route(meta.route_id) {
             return writes.with { mut _guard =>
-                reader.with { mut _settings => http.Outcome.Reply(provider_config_request(req, meta, config, pages)) }
+                reader.with { mut _settings => http.Outcome.Reply(provider_choice(req, meta, config, pages)) }
             }
         }
-        if provider_read_route(meta.route_id) {
+        if entity_route(meta.route_id) {
             return writes.with { mut _guard =>
-                reader.with { mut _settings => http.Outcome.Reply(provider_read(req, meta, config, pages)) }
-            }
-        }
-        if agent_route(meta.route_id) {
-            return writes.with { mut _guard =>
-                let result = reader.with { mut _settings => agent_request(req, meta, config, pages) }
-                if req.method() != http.Method.Get && result.status == 200 { skills.with_mutex { mut s => s.reader.invalidate() } }
-                http.Outcome.Reply(move result)
+                let answer = reader.with { mut _settings => entity_request(req, config, search_order) }
+                http.Outcome.Reply(move answer)
             }
         }
         if meta.route_id == 201 { return .Reply(passkey_status(req, config)) }
@@ -484,7 +475,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 .Reply(relay_request(req, config, reader, port))
             }
         }
-        if meta.route_id == 1835 { return .Reply(opencode_external(config)) }
+        if meta.route_id == 1835 { return .Reply(opencode_external(config, pages)) }
         if meta.route_id == 2624 {
             return writes.with { mut _guard => reader.with { mut state => http.Outcome.Reply(directory_open(req, meta, config, pages, mut state)) } }
         }
@@ -533,31 +524,23 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if call_route(meta.route_id) {
             provide { LiveTrees(config, home, scm_env.clone(), meta, pages, repo) } { return .Reply(control_request(req, meta, config, pages, reader, writes, queue, metadata, session_work, quota, home, repo)) }
         }
-        if mcp_route(meta.route_id) {
-            return writes.with { mut _guard =>
-                let answer = reader.with { mut _settings => mcp_request(req, meta, config, pages) }
-                if meta.route_id >= 188 && answer.status == 200 { skills.with_mutex { mut s => s.reader.invalidate() } }
-                http.Outcome.Reply(move answer)
-            }
-        }
         if settings_view_route(meta.route_id) { return .Reply(settings_view_request(req, meta, config, pages)) }
+        // The npm registry may take seconds to answer.
+        if meta.route_id == 1631 { return .Reply(plugin_config_request(req, meta, config, pages)) }
         if plugin_config_route(meta.route_id) {
             return writes.with { mut _guard => http.Outcome.Reply(plugin_config_request(req, meta, config, pages)) }
         }
-        if mcp_apps_route(meta.route_id) {
+        if config_switch_route(meta.route_id) {
             let job: Option<McpApps> = .None
-            let answer = writes.with { mut _guard => mcp_apps_request(req, meta, config, pages, mut job) }
+            let answer = writes.with { mut _guard => config_switch_request(req, config, pages, mut job) }
             if job is .Some(change) { mcp_apps_apply(config, pages, change) }
             return .Reply(move answer)
-        }
-        if config_switch_route(meta.route_id) {
-            return writes.with { mut _guard => http.Outcome.Reply(config_switch_request(req, meta, config, pages)) }
         }
         if meta.route_id == 1754 { return .Reply(models_metadata(config, meta.start_ns, reader, models, models_turn)) }
         if catalog_view_route(meta.route_id) { return .Reply(catalog_view_read(req, meta, config, pages)) }
         if behavior_route(meta.route_id) {
             return writes.with { mut _guard =>
-                http.Outcome.Reply(if meta.route_id <= 1651 { agents_md(req, meta, config, pages) }
+                http.Outcome.Reply(if meta.route_id <= 1651 { agents_md(req, config) }
                     else { behavior_settings(req, meta, config, pages, reader) })
             }
         }
@@ -568,18 +551,13 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id >= 110 && meta.route_id <= 117 { return queue_answer(output, meta, queue_api(req, config, queue)) }
         if meta.route_id == 130 { return todos_api(req, config, todos) }
         if skill_repository_route(meta.route_id) {
-            return .Reply(skill_repository_request(req, meta, config, pages, writes, reader, skills))
+            return .Reply(skill_repository_request(req, meta, config, pages, writes, reader))
         }
         if skill_catalog_route(meta.route_id) {
-            return writes.with { mut _guard =>
-                let answer = reader.with { mut state => skill_catalog_request(req, meta, config, pages, mut state) }
-                if meta.route_id == 1675 && answer.status == 200 { skills.with_mutex { mut s => s.reader.invalidate() } }
-                http.Outcome.Reply(move answer)
-            }
+            return .Reply(skill_catalog_request(req, config, reader))
         }
-        if ACCOUNT_IMAGE && meta.route_id >= 660 && meta.route_id <= 664 {
-            return .Reply(web_skill_write(req,meta,config,pages,writes,skills))
-        }
+        if meta.route_id == 663 || meta.route_id == 664 { return .Reply(skill_file_request(req, config, writes)) }
+        if skill_write_route(meta.route_id) { return writes.with { mut _guard => http.Outcome.Reply(skill_write_request(req, config)) } }
         if skill_route(meta.route_id) { return .Reply(skill_request(req, config, skills)) }
         if meta.route_id >= 1520 && meta.route_id <= 1526 {
             return .Reply(theme_package_request(req, meta, config, pages, themes, theme_change))
@@ -615,11 +593,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id >= 140 && meta.route_id <= 142 { return .Reply(capabilities(meta.route_id, config, rewind)) }
         if meta.route_id == 148 { return .Reply(knowledge_summary(req, config, reader)) }
         if composer_route(meta.route_id) {
-            return writes.with { mut _guard =>
-                let answer = reader.with { mut state => http.Outcome.Reply(composer_ordered(req, config, mut state, search_order)) }
-                if req.method() != http.Method.Get && meta.route_id != 161 { skills.with_mutex { mut s => s.reader.invalidate() } }
-                move answer
-            }
+            return writes.with { mut _guard => reader.with { mut state => http.Outcome.Reply(model_visibility(req, config, mut state)) } }
         }
         if meta.route_id == 61 {
             return metadata.with { mut _guard => mark_unread(req, config) }
@@ -630,13 +604,15 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             }
             return writes.with { mut _guard => http.Outcome.Reply(local_state(req, config)) }
         }
+        if opencode_upgrade_route(meta.route_id) { return .Reply(opencode_upgrade(req, config, pages)) }
         if meta.route_id == 809 { return .Reply(zen_models_response()) }
         if update_route(meta.route_id) { return .Reply(provide { std.sys.Env.Fixed(scm_env.clone()) } { update_request(req, config, pages) }) }
         if meta.route_id == 48 || meta.route_id == 149 {
-            if refusal(config, config.root, false) is .Some(denied) { return .Reply(denied) }
+            if meta.route_id == 149 && opencode_portless(config, pages) {
+                return .Reply(json(500, r#"{"version":null,"error":"OpenCode port is not available"}"#))
+            }
             if meta.route_id == 149 { return .Reply(opencode_version(config)) }
-            if ready(config) { return .Reply(json(200, r#"{"healthy":true}"#)) }
-            return .Reply(json(503, r#"{"healthy":false}"#))
+            return .Reply(opencode_health(req, config, pages))
         }
         if meta.route_id == 2652 {
             let ended: Vec<str> = []
@@ -674,7 +650,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if trust_route(meta.route_id) {
             return writes.with { mut _guard =>
                 let answer = trust_request(req, config)
-                if req.method() != http.Method.Get { skills.with_mutex { mut s => s.reader.invalidate() } }
                 http.Outcome.Reply(move answer)
             }
         }
@@ -708,7 +683,9 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                     ticket.id == meta.request_id && ticket.browser != 0
                 })
                 let owner = (browser || owner_request(req,config)) && call_live(pages,meta)
-                http.Outcome.Reply(checked_settings(req,meta,config,pages,reader,false,Selection {},owner,{ => false }))
+                let saved = checked_settings(req,meta,config,pages,reader,false,Selection {},owner,{ => false })
+                if saved.status == 200 { settings_applied(config, pages) }
+                http.Outcome.Reply(move saved)
             }
         }
         if meta.route_id == 14 { return .Reply(settings(req, meta, config, pages, reader)) }

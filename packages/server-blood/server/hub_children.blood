@@ -78,6 +78,7 @@ priv fn peer_work(input: std.json.Value, hub: str, label: str) -> RemoteWork fai
         .Ok(.Some(found)) => {
             let work = found.clone()
             work.auto = asked.get_view("chosenByAuto").is_some() && queue_flag(asked.to_owned(), "chosenByAuto")
+            work.owner.auto = work.auto
             work
         },
         _ => fail ServiceStop { status: 400, message: HUB_OWNER_SHAPE.clone() },

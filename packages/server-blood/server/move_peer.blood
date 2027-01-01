@@ -55,7 +55,7 @@ priv fn move_peer(req: http.Request, meta: http.RequestMeta, config: Access,
         fields = push_change(fields, "identity", .Str(identity))
     }
     if action != "plan" && action != "projects" {
-        if move_core(config) is .Some(core) { fields = push_change(fields, "core", core) }
+        if move_core(opencode_here(config, pages)) is .Some(core) { fields = push_change(fields, "core", core) }
     }
     let id = field_text(step, "sessionId")
     if action == "plan" || action == "capture" {

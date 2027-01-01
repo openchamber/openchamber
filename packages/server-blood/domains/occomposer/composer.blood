@@ -1,33 +1,8 @@
 namespace occomposer
 
-pub struct Paths {
-    pub config: str
-    pub directory: str = ""
-    pub worktree: str = ""
-    pub custom: str = ""
-}
-
-pub enum Operation {
-    DisabledAgents
-    SetDisabled { name: str, disabled: bool }
-    Commands(Vec<str>)
-    Command(str)
-    CommandSources(str)
-    CreateCommand { name: str, body: std.json.Value }
-    UpdateCommand { name: str, body: std.json.Value }
-    DeleteCommand(str)
-    Snippets
-    Snippet(str)
-    Expand(std.json.Value)
-    CreateSnippet { name: str, body: std.json.Value }
-    UpdateSnippet { name: str, body: std.json.Value }
-    DeleteSnippet(str)
-}
-
 pub struct Reply {
     pub status: u64 = 200
     pub json: str = ""
-    pub global_snippets_changed: bool = false
 }
 
 priv struct Error {
@@ -54,27 +29,6 @@ priv fn put(v: std.json.Value, key: str, move value: std.json.Value) -> std.json
     }
     if !value.is_null() { out.push(key, value) }
     out.finish()
-}
-
-priv fn stringify(v: std.json.Value) -> str {
-    if v.is_object() { return "[object Object]" }
-    if v.is_array() {
-        let parts: Vec<str> = []
-        for i in 0..v.len() {
-            let item = v.at(i) ?? .Null
-            parts.push(if item.is_null() { "" } else { stringify(item) })
-        }
-        return std.text.join(parts, ",")
-    }
-    v.as_str() ?? v.encode()
-}
-
-priv fn safe(name: str) -> bool {
-    if name.is_empty() || name.contains("\\") || name.contains("\u{0}") { return false }
-    for part in name.split("/") {
-        if part.is_empty() || part == "." || part == ".." { return false }
-    }
-    true
 }
 
 priv fn kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { Error } {
@@ -111,30 +65,6 @@ pub fn link_loop(root: str, path: str) -> bool needs { std.sys.Fs } {
     false
 }
 
-// The file behind the links of a path, if they all end inside `root`. .None
-// when there is no file, and an error for a link that leaves the folder. A link
-// that leads back to itself is an error too, unless loops asks to skip it.
-priv fn follow(root: str, path: str, loops: bool = false) -> Option<str> needs { std.sys.Fs } fails { Error } {
-    let target = std.sys.Fs.resolve(path) catch {
-        std.sys.IoError { .. } => {
-            if loops && link_loop(root, path) { return .None }
-            fail Error {}
-        },
-    }
-    if target != path && (!"$target/".starts_with("$root/") || "$target/".contains("/.git/")) { fail Error {} }
-    if !exists(target)? { return .None }
-    .Some(target)
-}
-
-priv fn files(dir: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
-    if !exists(dir)? { return [] }
-    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => fail Error {} }
-    let names: Vec<str> = []
-    for entry in entries { names.push(entry.name.clone()) }
-    names.sort()
-    names
-}
-
 priv fn read(path: str) -> str needs { std.sys.Fs } fails { Error } {
     if !exists(path)? { fail Error {} }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 16777216) catch { std.sys.IoError { .. } => fail Error {} }
@@ -153,43 +83,12 @@ priv fn remove(path: str) needs { std.sys.Fs } fails { Error } {
     std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail Error {} }
 }
 
-priv fn dispatch(p: Paths, op: Operation, order: (str, str) -> Ordering) -> Reply needs { std.sys.Fs } fails { Error } {
-    for root in [p.config.clone(), p.directory.clone(), p.custom.clone(), p.worktree.clone()] {
-        if !root.is_empty() && !ocdirlock.absolute(root) { fail Error {} }
-    }
-    if p.config.is_empty() || (!p.worktree.is_empty() && p.directory != p.worktree && !p.directory.starts_with("${p.worktree}/")) {
-        fail Error {}
-    }
-    match op {
-        .DisabledAgents => disabled_agents(p, order)?,
-        .SetDisabled { name, disabled } => set_disabled(p, name, disabled)?,
-        .Commands(names) => commands(p, names)?,
-        .Command(name) => Reply { json: command_json(command(p, name)?) },
-        .CommandSources(name) => command_sources(p, name) catch {
-            Error { status, message } => fail Error { status, message: if status == 500 { "Failed to get command configuration metadata" } else { message } },
-        },
-        .CreateCommand { name, body } => write_command(p, name, body, true)?,
-        .UpdateCommand { name, body } => write_command(p, name, body, false)?,
-        .DeleteCommand(name) => delete_command(p, name)?,
-        .Snippets => snippets(p)?,
-        .Snippet(name) => Reply { json: snippet_json(find_snippet(registry(p)?, name)?) },
-        .Expand(body) => expand(registry(p)?, body)?,
-        .CreateSnippet { name, body } => write_snippet(p, name, body, true)?,
-        .UpdateSnippet { name, body } => write_snippet(p, name, body, false)?,
-        .DeleteSnippet(name) => {
-            let item = find_snippet(registry(p)?, name)?
-            remove(item.path)?
-            Reply { json: r#"{"success":true}"#, global_snippets_changed: item.source == "global" }
-        },
-    }
+pub fn parse_config(raw: str) -> Option<std.json.Value> {
+    if occonfig.js_trim(raw).is_empty() { return .Some(std.json.object().finish()) }
+    .Some(occonfig.parse(raw, "") ?? return .None)
 }
 
-pub fn apply(paths: Paths, op: Operation) -> Reply needs { std.sys.Fs } {
-    apply_by(paths, op, name_order)
-}
-
-pub fn apply_by(paths: Paths, op: Operation, order: (str, str) -> Ordering) -> Reply needs { std.sys.Fs } {
-    dispatch(paths, op, order) catch {
-        Error { status, message } => Reply { status, json: "{\"error\":${quote(message)}}" },
-    }
+pub fn edit_config(raw: str, desired: std.json.Value) -> Option<str> {
+    if parse_config(raw).is_none() { return .None }
+    .Some(occonfig.rewritten(raw, occonfig.plain(desired)))
 }

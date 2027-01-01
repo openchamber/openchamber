@@ -8,12 +8,16 @@ priv fn next_revision(value: u64) -> u64 {
 }
 
 @derive(std.Json, Eq)
-priv struct Watched {
-    kind: str
-    id: str
-    label: str
+pub struct Watched {
+    pub kind: str
+    pub id: str
+    pub label: str
+    pub file: str = ""
+    pub directory: str = ""
     ended: bool = false
     lastOutputAt: Option<u64> = .None
+    // When it was first seen ended.
+    gone: Option<u64> = .None
 }
 
 @derive(std.Json, Eq)
@@ -27,6 +31,8 @@ priv struct Measure {
     blocked: bool
     open: bool
     on: Option<Vec<Watched>>
+    // The session was already asked about this wait.
+    checked: bool = false
 }
 
 @derive(std.Json, Eq)
@@ -41,6 +47,11 @@ priv struct Standing {
     reminder: str = ""
     // A second turn without a status went out as it was. No more reminders until a status.
     unreported: bool = false
+    // A question about a wait that will not end by itself. Empty for a missing status.
+    reason: str = ""
+    question: str = ""
+    // Answers of a waiting session nobody was told of yet.
+    passed: Vec<str> = []
 }
 
 priv fn new_standing() -> Standing {
@@ -154,7 +165,7 @@ priv fn nothing_left() -> str {
 priv fn remind(mut state: Standing, live: Live, outcome: str, status: str) -> bool {
     if status != "" || outcome != "completed" {
         state.reminded = ""
-        state.reminder = ""
+        state.calm()
         if status != "" { state.unreported = false }
         return false
     }
@@ -167,7 +178,7 @@ priv fn remind(mut state: Standing, live: Live, outcome: str, status: str) -> bo
     if state.reminded == live.turn { return state.reminder != "" }
     if state.reminded != "" {
         state.reminded = ""
-        state.reminder = ""
+        state.calm()
         state.unreported = true
         state.aside()
         return false
@@ -179,21 +190,127 @@ priv fn remind(mut state: Standing, live: Live, outcome: str, status: str) -> bo
     true
 }
 
+priv fn Standing.calm(mut state: Standing) {
+    state.reminder = ""
+    state.reason = ""
+    state.question = ""
+}
+
+// A waiting session ended a turn of its own and goes on waiting. Its owner
+// gets that answer with the next status.
+fn Standing.quiet(state: Standing, live: Live) -> bool {
+    let .Some(wait) = state.waiting else { return false }
+    state.held.is_none() && !state.unreported && !live.asked && live.work_known && still_runs(wait,live)
+}
+
+priv fn watched_live(item: Watched, live: Live) -> bool {
+    // A wait or a workflow wakes its session itself and is not listed here.
+    live.running_ids.contains(item.id) || item.kind == "wait" || item.kind == "workflow"
+}
+
+priv enum Resting { Calm, Asks, Alone }
+
+// Looks at a session that waits and does nothing. What ended without waking
+// it is marked here and told by Journal.stopped after 30 seconds.
+priv fn rest(mut state: Standing, live: Live) -> Resting {
+    let .Some(old) = state.waiting else { return .Calm }
+    if ((live.report.get("at") ?? .Null).as_u64() ?? 0) > old.at { return .Calm }
+    let wait = old.clone()
+    if live.blocked {
+        if wait.blocked { return .Calm }
+        wait.blocked = true
+        state.waiting = .Some(move wait)
+        return .Asks
+    }
+    if !live.work_known { return .Calm }
+    wait.blocked = false
+    let out: Resting = .Calm
+    let items: Vec<Watched> = []
+    if wait.on is .Some(held) { items = held.clone() }
+    if items.is_empty() {
+        if wait.checked { state.empty_since = .None } else if grace_elapsed(mut state,live) { out = .Alone }
+    } else {
+        for item in mut items {
+            if item.ended || watched_live(item,live) { item.gone = .None }
+            else if item.gone.is_none() { item.gone = .Some(live.now) }
+        }
+        wait.on = .Some(move items)
+    }
+    state.waiting = .Some(move wait)
+    out
+}
+
+priv fn Journal.at(journal: Journal, parent: str, child: str) -> Option<u64> {
+    for i in 0..journal.entries.len() {
+        let row = journal.entries.get_view(i)?
+        if row.parent == parent && row.child == child && row.follow && row.message == "" && row.standing.is_some() { return .Some(i) }
+    }
+    .None
+}
+
+/// What a waiting session waited for and what ended 30 seconds ago without waking it.
+pub fn Journal.stopped(journal: Journal, parent: str, child: str, now: u64) -> Vec<Watched> {
+    let out: Vec<Watched> = []
+    let row = journal.entries.get_view(journal.at(parent,child) ?? return out) ?? return out
+    let state = row.standing ?? return out
+    if state.reminder != "" { return out }
+    let wait = state.waiting ?? return out
+    for item in wait.on ?? [] { if item.gone is .Some(at) && now >= at && now - at >= 30000 { out.push(item.clone()) } }
+    out
+}
+
+/// Asks the session where things stand. `lines` say how each item ended.
+pub fn Journal.ask_ended(mut journal: Journal, parent: str, child: str, id: str, due: Vec<Watched>, lines: Vec<str>) {
+    let i = journal.at(parent,child) ?? return
+    let state = (journal.entries[i].standing ?? return).clone()
+    let wait = state.waiting ?? return
+    let items = wait.on ?? return
+    let left: Vec<str> = []
+    for item in mut items {
+        if due.contains(item) { item.ended = true; item.gone = .None }
+        else if !item.ended { left.push(item.named()) }
+    }
+    let text = "You reported waiting for: ${wait.reason}. Since then:"
+    for line in lines { text.push("\n- $line") }
+    if !left.is_empty() { text.push("\nStill running: ${std.text.join(left,"; ")}.") }
+    text.push("\nTake what you need from it and report where things stand.")
+    wait.on = .Some(move items)
+    state.waiting = .Some(move wait)
+    state.reminder = id.clone()
+    state.reason = "ended"
+    state.question = text
+    journal.entries[i].standing = .Some(move state)
+    journal.advance()
+}
+
+pub fn Watched.named(item: Watched) -> str {
+    let label = std.text.join(std.text.split_whitespace(item.label)," ")
+    label = capped(label,120) ?? label
+    if label.is_empty() { "${item.kind} ${item.id}" } else { "${item.kind} ${item.id} ($label)" }
+}
+
 // Whether what a waiting session waits for can still wake it.
 priv fn still_runs(wait: Measure, live: Live) -> bool {
     let items = wait.on ?? return !live.running.is_empty()
     if items.is_empty() { return !live.running.is_empty() }
     for item in items {
-        // A wait or a workflow wakes its session itself and is not listed here.
-        if !item.ended && (live.running_ids.contains(item.id) || item.kind == "wait" || item.kind == "workflow") { return true }
+        if !item.ended && watched_live(item,live) { return true }
     }
     false
 }
 
-/// The reminder a session still has to get.
-pub fn Journal.reminder(journal: Journal, parent: str, child: str) -> Option<str> {
+/// A question a session still has to get. An empty text asks for a missing status.
+pub struct Question {
+    pub id: str
+    pub reason: str
+    pub text: str
+}
+
+pub fn Journal.reminder(journal: Journal, parent: str, child: str) -> Option<Question> {
     for row in journal.entries {
-        if row.parent == parent && row.child == child && row.follow && row.standing is .Some(state) && state.reminder != "" { return .Some(state.reminder.clone()) }
+        if row.parent == parent && row.child == child && row.follow && row.standing is .Some(state) && state.reminder != "" {
+            return .Some(Question { id: state.reminder.clone(), reason: if state.reason.is_empty() { "no-status" } else { state.reason.clone() }, text: state.question.clone() })
+        }
     }
     .None
 }
@@ -204,7 +321,8 @@ pub fn Journal.reminder_sent(mut journal: Journal, parent: str, child: str, id: 
         let .Some(before) = row.standing else { continue }
         if before.reminder != id { continue }
         let next = before.clone()
-        next.reminder = ""
+        if next.reason != "" { next.reminded = row.cursor.clone() }
+        next.calm()
         row.standing = .Some(move next)
     }
 }

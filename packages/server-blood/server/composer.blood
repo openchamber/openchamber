@@ -10,28 +10,11 @@ priv fn composer_reply(move result: occomposer.Reply) -> http.Response {
     json(result.status.to_u16(), move result.json)
 }
 
-priv fn composer(req: http.Request, config: Access, mut reader: ocsettings.Reader) -> http.Response
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    composer_ordered(req, config, mut reader, occomposer.name_order)
-}
-
-priv fn composer_ordered(req: http.Request, config: Access, mut reader: ocsettings.Reader, order: (str, str) -> Ordering) -> http.Response
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+// The models the picker hides, in the server's own settings.
+priv fn model_visibility(req: http.Request, config: Access, mut reader: ocsettings.Reader) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) { return problem(503, "Private profile unavailable") }
     let route = req.route_id
-    let has_location = directory_present(req)
-    let global = req.header("x-openchamber-settings-global").is_some()
-    let names: Vec<str> = []
-    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
-    let params = request_query(query) ?? return problem(400, "Invalid query")
-    let seen = false
-    for (key, value) in params {
-        if key == "directory" {
-            if seen || global || value != config.root { return problem(403, "Directory not authorized") }
-            seen = true
-            has_location = true
-        } else if key == "name" && route == 154 && !value.is_empty() { names.push(value.clone()) }
-    }
     let data: Option<std.json.Value> = .None
     if !req.body_bytes().is_empty() {
         if !web_json_request(route, req.header("content-type") ?? "") {
@@ -39,49 +22,12 @@ priv fn composer_ordered(req: http.Request, config: Access, mut reader: ocsettin
         }
         data = .Some(request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")))
     }
-    if route <= 151 {
-        if route == 151 && data.is_none() { return problem(400, "Missing visibility update") }
-        if route == 150 { data = .None }
-        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
-        if route == 150 {
-            let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
-            let _ = reader.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key)
-        }
-        return composer_reply(occomposer.visibility(mut reader, config.profile.path, data, now))
+    if route == 151 && data.is_none() { return problem(400, "Missing visibility update") }
+    if route == 150 { data = .None }
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    if route == 150 {
+        let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
+        let _ = reader.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key)
     }
-    if config.options.global_dirs.is_empty() { return problem(503, "OpenCode configuration unavailable") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
-    let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
-    let changing = req.method() != http.Method.Get && route != 161
-    if changing && env.policy().enterpriseMode {
-        return json(403, r#"{"error":"Configuration changes are disabled","code":"enterprise_mode"}"#)
-    }
-    let user = if route <= 158 || route == 1730 { entity_config_dir(config) } else { config.options.global_dirs[0].clone() }
-    let paths = occomposer.Paths { config: user,
-        directory: if has_location { config.root.clone() } else { "" }, custom: config.options.config_path.clone() }
-    let name = ""
-    std.enc.push_percent_decode(mut name, req.param(0) ?? "") ?? return problem(400, "Invalid name")
-    let body = data ?? .Null
-    if body.get_view("directory") is .Some(dir) && (dir.as_str() ?? "") != config.root {
-        return problem(403, "Directory not authorized")
-    }
-    if route == 158 && !has_location && field_text(body, "scope") == "project" {
-        return problem(400, "Select a checkout")
-    }
-    let op: occomposer.Operation = match route {
-        152 => .DisabledAgents,
-        154 => .Commands(names),
-        155 => .Command(name),
-        1730 => .CommandSources(name),
-        156 => .CreateCommand { name, body },
-        157 => .UpdateCommand { name, body },
-        158 => .DeleteCommand(name),
-        159 => .Snippets,
-        160 => .Snippet(name),
-        161 => .Expand(body),
-        162 => .CreateSnippet { name, body },
-        163 => .UpdateSnippet { name, body },
-        _ => .DeleteSnippet(name),
-    }
-    composer_reply(occomposer.apply_by(paths, op, order))
+    return composer_reply(occomposer.visibility(mut reader, config.profile.path, data, now))
 }

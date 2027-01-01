@@ -1,26 +1,11 @@
 namespace server
 
 // 1672 to 1674 read a repository. See skill_repository.blood.
-priv fn skill_catalog_route(route: u32) -> bool { route == 1670 || route == 1671 || (route >= 1675 && route <= 1677) }
+priv fn skill_catalog_route(route: u32) -> bool { route == 1670 || route == 1671 || route == 1676 || route == 1677 }
 
 priv fn catalog_reply(move reply: ocskills.Reply) -> http.Response { json(reply.status.to_u16(), move reply.json) }
 
 priv fn catalog_status(code: u16) -> http.Response { web_send_status(code) }
-
-priv fn catalog_directory(req: http.Request, config: Access) -> str fails { http.Response } {
-    let .Some(params) = parameters(req) else { fail problem(400, "Invalid query") }
-    let global = req.header("x-openchamber-settings-global").is_some()
-    let located = directory_present(req)
-    let machine = false
-    for (key, value) in params {
-        if key == "directory" || key == "location[directory]" {
-            if global || value != config.root { fail problem(403, "Directory not authorized") }
-            located = true
-        }
-        if key == "machineOnly" { machine = value == "1" }
-    }
-    if global || (machine && !located) { "" } else { config.root.clone() }
-}
 
 priv fn catalog_install_error(body: std.json.Value, dir: str) -> str {
     let scope = field_text(body, "scope")
@@ -38,99 +23,74 @@ priv fn catalog_install_error(body: std.json.Value, dir: str) -> str {
     "No skills selected for installation"
 }
 
-priv fn switch_files(config: Access, project: bool, enabled: bool) -> Option<Vec<AgentFile>> needs { std.sys.Fs, std.os.Libc } {
-    let user = config.options.global_dirs[0]
-    let .Some(base) = agent_file("$user/opencode.json") else { return .None }
-    let .Some(extra) = agent_file("$user/opencode.jsonc") else { return .None }
-    let result: Vec<AgentFile> = []
-    if !config.options.config_path.is_empty() {
-        let .Some(custom) = agent_file(config.options.config_path) else { return .None }
-        result.push(custom)
-        if !enabled { return .Some(result) }
-    }
-    let local: Vec<AgentFile> = []
-    if project && config.root != user {
-        // Reading prefers .opencode. Clearing visits the folder itself first.
-        let inner = ocdirlock.placed(config.root, ".opencode") ?? return .None
-        let dirs: Vec<str> = if enabled { [config.root.clone(), inner] } else { [inner, config.root.clone()] }
-        for path in ["${dirs[0]}/opencode.json", "${dirs[0]}/opencode.jsonc", "${dirs[1]}/opencode.json", "${dirs[1]}/opencode.jsonc"] {
-            if (std.path.parent(path) ?? "") == user { continue }
-            let .Some(file) = agent_file(path) else { return .None }
-            local.push(file)
-        }
-    }
-    if !enabled {
-        for file in local { if file.raw.is_some() { return .Some([file.clone()]) } }
-        if !local.is_empty() { return .Some([local[0].clone()]) }
-        return .Some([if base.raw.is_none() && extra.raw.is_some() { extra } else { base }])
-    }
-    for file in [base, extra] { result.push(file.clone()) }
-    for file in local { result.push(file.clone()) }
-    let present: Vec<AgentFile> = []
-    let seen: Vec<str> = []
-    for file in result {
-        if file.raw.is_none() || seen.contains(file.path) { continue }
-        seen.push(file.path.clone())
-        present.push(file.clone())
-    }
-    .Some(present)
-}
+priv struct CatalogCall { config: Access, dir: str, body: std.json.Value, env: occapabilities.PolicyEnv }
 
-priv fn skill_switch(body: std.json.Value, dir: str, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let .Some(change) = ocskills.switch_request(body) else {
-        return problem(400, "id must be a skill id, enabled a boolean and scope user or project")
-    }
-    let project = change.scope == "project"
-    if project && dir.is_empty() { return problem(400, "A project skill needs a directory") }
-    let located = !dir.is_empty() && (project || change.enabled)
-    let .Some(files) = switch_files(config, located, change.enabled) else { return problem(500, "Failed to read OpenCode configuration") }
-    let edits: Vec<AgentEdit> = []
-    for file in files {
-        match ocskills.switch_skill(file.raw ?? "", change.id, change.enabled) {
-            .Unchanged => {},
-            .Invalid => {
-                if change.enabled { continue }
-                return problem(500, "OpenCode configuration at ${file.path} contains invalid JSONC and cannot be loaded safely")
-            },
-            .Changed(next) => {
-                if file.raw.is_some() && (file.mode & 0o200) == 0 {
-                    return problem(500, "OpenCode configuration at ${file.path} is read-only")
-                }
-                edits.push(AgentEdit { before: file.clone(), after: .Some(next.clone()) })
-            },
-        }
-    }
-    let changed: Vec<str> = []
-    for edit in edits {
-        if !agent_publish(config, meta, pages, edit, .None) { return problem(500, "Failed to write OpenCode configuration") }
-        changed.push(edit.before.path.clone())
-    }
-    json(200, "{\"changed\":${std.json.encode(changed)}}")
-}
-
-priv struct CatalogCall { dir: str, body: std.json.Value, env: occapabilities.PolicyEnv }
-
-// The checks every catalog route shares, before it reads or changes anything.
-priv fn catalog_open(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> CatalogCall
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { http.Response } {
+// What every catalog route needs, before it reads or changes anything.
+priv fn catalog_open(req: http.Request, config: Access) -> CatalogCall
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { http.Response } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { fail problem(503, "Private profile unavailable") }
     let route = req.route_id
-    let dir = catalog_directory(req, config)?
-    if refusal(config, config.root, false) is .Some(answer) { fail answer.clone() }
     let .Some(env) = config.policy else { fail problem(503, "Policy unavailable") }
-    let body: std.json.Value = .Null
-    if req.method() != http.Method.Get {
-        if route != 1673 && env.policy().enterpriseMode {
-            fail json(403, r#"{"error":"Configuration changes are disabled","code":"enterprise_mode"}"#)
-        }
-        if !web_json_request(route, req.header("content-type") ?? "") {
-            fail problem(415, "Expected application/json")
-        }
-        body = std.json.Value.parse_bytes(req.body_bytes()) ?? fail problem(400, "Invalid JSON")
+    let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
+    let project = route == 1674 && field_text(body, "scope") == "project"
+    if route != 1670 && route != 1672 && !project { return CatalogCall { config: config.clone(), dir: "", body, env } }
+    let wanted = if route == 1672 { try settings_skills(req, config) } else { try settings_folder(req, config) }
+    match wanted {
+        .Ok(found) => CatalogCall { config: found.config.clone(), dir: if found.named { found.config.root.clone() } else { "" }, body, env },
+        .Err(FolderWrong { why }) => fail if route == 1670 { problem(400, why) } else { catalog_reply(ocskills.catalog_error(400, "invalidSource", why)) },
     }
-    if !call_live(pages, meta) { fail problem(401, "Authentication required") }
-    CatalogCall { dir, body, env }
+}
+
+priv fn catalog_github(config: Access, name: str) -> Option<std.json.Value>
+    needs { FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    let url = "https://api.github.com/repos/$name"
+    let headers: Vec<(str, str)> = [("Accept", "application/vnd.github+json"), ("User-Agent", "openchamber-server/dev")]
+    match outbound_proxy_target(config, url) {
+        .Proxy(proxy) => {
+            let answer = quota_native(QuotaAsk { url, key: "", scheme: "", authorize: false, headers }, 1500, proxy)
+            let .Answer { status, body } = answer.read else { return .None }
+            if status < 200 || status > 299 { return .None }
+            .Some(std.json.Value.parse(body) ?? return .None)
+        },
+        .Direct => {
+            let req = http.ClientRequest.get(url)
+            for (key, value) in headers { req = req.with_header(key, value) ?? return .None }
+            let reply = provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+                http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
+                    total_ms: 1500, connect_ms: 1500, headers_ms: 1500, idle_ms: 1500
+                })) ?? return .None
+            }
+            if reply.status < 200 || reply.status > 299 { return .None }
+            .Some(std.json.Value.parse_bytes(reply.body) ?? return .None)
+        },
+    }
+}
+
+// The stars of every repository. GitHub's answer is kept for three hours and a failure for five minutes.
+priv fn catalog_stars(config: Access, names: Vec<str>) -> str
+    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    let file = "skills-github-meta.json"
+    let saved = skill_stored(config, file)
+    let missing: Vec<str> = []
+    for name in names { if !ocskills.catalog_fresh(saved, name, machine_time()) { missing.push(name.clone()) } }
+    if missing.is_empty() { return saved }
+    let answers = std.tasks.par_map(missing, { name => catalog_github(config, name) })
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return saved
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return saved }
+    let next = saved
+    for _ in 0..3 {
+        let raw = result_raw(dir, file) ?? return next
+        next = raw.clone()
+        let now = machine_time()
+        for i in 0..missing.len() {
+            if answers[i] is .Some(payload) {
+                if payload.is_object() || payload.is_array() { next = ocskills.cache_entry(next, missing[i], ocskills.catalog_meta(payload), now, now + 10800000) }
+            } else { next = ocskills.cache_entry(next, missing[i], ocskills.catalog_meta(.Null), now, now + 300000) }
+        }
+        if checkpoint(dir, config, file, raw, next) { break }
+    }
+    next
 }
 
 // The saved catalogs, or .None when the settings cannot be read.
@@ -140,36 +100,29 @@ priv fn catalog_custom(config: Access, mut reader: ocsettings.Reader) -> Option<
     .Some((std.json.Value.parse(snapshot.json) ?? return .None).get("skillCatalogs") ?? .Null)
 }
 
-priv fn skill_catalog_request(req: http.Request, meta: http.RequestMeta, config: Access,
-    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut reader: ocsettings.Reader) -> http.Response
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let CatalogCall { dir, body, env } = catalog_open(req, meta, config, pages) catch { answer => return answer }
+priv fn skill_catalog_request(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { std.tasks.Tasks, FetchNative, occapabilities.Idna, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Random, std.sys.Dns, std.os.Libc } {
+    let CatalogCall { config, body, env, .. } = catalog_open(req, config) catch { answer => return answer }
     let route = req.route_id
     if route == 1671 {
         let .Some(file) = agent_file("${config.profile.path}/git-identities.json") else { return catalog_status(500) }
         let .Some(reply) = ocskills.identities(file.raw) else { return catalog_status(500) }
         return catalog_reply(reply)
     }
-    if route == 1675 { return skill_switch(body, dir, meta, config, pages) }
     if route == 1677 {
         let .Some(rows) = ocsettings.catalog_update(body, ocskills.public_source) else { return catalog_status(400) }
-        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
-        let _ = reader.migrate_templates(config.profile.dev, config.profile.inode, ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }, now, occomposer.profile_key)
-        if !reader.save_catalogs(config.profile.dev, config.profile.inode, rows, ocskills.public_source) { return catalog_status(500) }
-        return web_send_status(204)
+        let saved = reader.with { mut state => state.save_catalogs(config.profile.dev, config.profile.inode, rows, ocskills.public_source) }
+        return catalog_status(if saved { 204 } else { 500 })
     }
-    if route == 1676 {
-        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
-        let _ = reader.migrate_templates(config.profile.dev, config.profile.inode, ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }, now, occomposer.profile_key)
-    }
-    let .Some(custom) = catalog_custom(config, mut reader) else {
+    let read = reader.with { mut state => catalog_custom(config, mut state) }
+    let .Some(custom) = read else {
         if route == 1676 { return catalog_status(500) }
         return catalog_reply(ocskills.catalog_error(500, "unknown", "Failed to read settings"))
     }
     if route == 1676 {
         return json(200, "{\"skillCatalogs\":${ocsettings.public_catalogs(custom, ocskills.public_source).encode()}}")
     }
-    let saved: Option<str> = .None
-    if agent_file("${config.profile.path}/skills-github-meta.json") is .Some(file) { saved = file.raw.clone() }
-    catalog_reply(ocskills.catalog(custom, !env.hides_skill_catalogs(), saved, (std.sys.Clock.wall().ns / 1000000).to_u64()))
+    let curated = !env.hides_skill_catalogs()
+    let stars = catalog_stars(config, ocskills.catalog_repositories(custom, curated))
+    catalog_reply(ocskills.catalog(custom, curated, .Some(stars), machine_time()))
 }

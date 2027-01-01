@@ -56,7 +56,7 @@ priv fn signed_request(config: Access, path: str, body: Option<str>, deleting: b
             write.with_json_body(data)
         }
         else if deleting { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
-    if path != "/api/credential" {
+    if path != "/api/credential" && !config.root.is_empty() {
         req = req.with_header("x-opencode-directory", encoded_root(config)) ?? return .None
     }
     req = req.with_header("accept", "application/json") ?? return .None

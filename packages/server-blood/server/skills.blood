@@ -1,231 +1,379 @@
 namespace server
 
-priv fn skill_route(route: u32) -> bool { (route >= 168 && route <= 170) || route == 173 || (route >= 1670 && route <= 1679) }
+// Skills: the list, one skill, its files and the switch. occonfig reads and
+// writes them, this asks OpenCode and answers as the web server did.
+priv fn skill_route(route: u32) -> bool { (route >= 168 && route <= 170) || route == 173 || (route >= 1670 && route <= 1677) || route == 1501 || route == 1502 || skill_write_route(route) }
 
-priv struct Skills {
-    reader: ocskills.Reader
-    pending: Option<(str, Option<FolderPin>, ocskills.Request)> = .None
-    refreshing: Option<str> = .None
-    waiting: bool = false
-    answer: Option<ocskills.Reply> = .None
+// A skill may be called `scan`, like an address of the catalog. Other methods of that address mean the skill.
+priv const SKILL_ALIASES: [u32; 9] = [169, 169, 660, 661, 661, 661, 662, 662, 662]
+
+priv fn skill_action(route: u32) -> u32 { if route >= 1501 && route <= 1509 { SKILL_ALIASES[(route - 1501).to_u64()] } else { route } }
+
+priv fn skill_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.RoutePolicy { encoding: .Encoded, body_plan: .Worker { max_bytes: .Some(0) } }
+    let write = http.RoutePolicy { encoding: .Encoded, body_plan: .Worker { max_bytes: .Some(52428800) } }
+    b.add(http.Method.Get, "/api/config/skills/{name}", 169, read)?
+    b.add(http.Method.Post, "/api/config/skills/{name}", 660, write)?
+    b.add(http.Method.Patch, "/api/config/skills/{name}", 661, write)?
+    b.add(http.Method.Delete, "/api/config/skills/{name}", 662, write)?
+    b.add(http.Method.Get, "/api/config/skills/scan", 1501, read)?
+    b.add(http.Method.Get, "/api/config/skills/install", 1502, read)?
+    b.add(http.Method.Post, "/api/config/skills/catalog", 1503, write)?
+    b.add(http.Method.Patch, "/api/config/skills/scan", 1504, write)?
+    b.add(http.Method.Patch, "/api/config/skills/install", 1505, write)?
+    b.add(http.Method.Patch, "/api/config/skills/catalog", 1506, write)?
+    b.add(http.Method.Delete, "/api/config/skills/scan", 1507, write)?
+    b.add(http.Method.Delete, "/api/config/skills/install", 1508, write)?
+    b.add(http.Method.Delete, "/api/config/skills/catalog", 1509, write)?
+    b.add(http.Method.Get, "/api/config/skills/{name}/files/*file", 170, read)?
+    b.add(http.Method.Put, "/api/config/skills/{name}/files/*file", 663, write)?
+    b.add(http.Method.Delete, "/api/config/skills/{name}/files/*file", 664, write)?
+    for id in [169u32, 170, 660, 661, 662, 663, 664] { b.take_any_tail(id) }
 }
 
-priv fn skill_fetch(config: Access, path: str, ms: u64) -> Option<http.ClientResponse>
+priv fn skill_write_route(route: u32) -> bool { (route >= 660 && route <= 664) || route == 1675 || (route >= 1503 && route <= 1509) }
+
+// A list that OpenCode was asked for and the requests that wait for it. The
+// one worker takes them in order.
+priv struct SkillJob {
+    id: u64
+    call: SkillCall
+    waiting: u64 = 1
+    started: bool = false
+    list: Option<occonfig.SkillList> = .None
+}
+
+priv struct Skills {
+    reader: occonfig.SkillReader
+    jobs: Vec<SkillJob> = []
+    last: u64 = 0
+}
+
+priv fn new_skills() -> Skills { Skills { reader: occonfig.SkillReader.new() } }
+
+priv fn skills_asked(s: Skills) -> bool {
+    for job in s.jobs { if !job.started { return true } }
+    false
+}
+
+priv fn Skills.place(s: Skills, id: u64) -> Option<u64> {
+    for i in 0..s.jobs.len() { if s.jobs[i].id == id { return .Some(i) } }
+    .None
+}
+
+// A request joins a job nobody has begun. One under way may miss what was just saved.
+priv fn Skills.ask(mut s: Skills, call: SkillCall) -> u64 {
+    let scope = call.scope()
+    for i in 0..s.jobs.len() {
+        if !s.jobs[i].started && s.jobs[i].call.scope() == scope { s.jobs[i].waiting += 1; return s.jobs[i].id }
+    }
+    s.last += 1
+    s.jobs.push(SkillJob { id: s.last, call: call.clone() })
+    s.last
+}
+
+priv fn Skills.leave(mut s: Skills, id: u64) {
+    let at = s.place(id) ?? return
+    s.jobs[at].waiting -= 1
+    if s.jobs[at].waiting == 0 && s.jobs[at].list.is_some() { let _ = try s.jobs.remove(at) }
+}
+
+priv struct SkillCall {
+    config: Access
+    // Without a folder OpenCode answers for its own.
+    named: bool
+    paths: occonfig.SkillPaths
+    machine: bool
+}
+
+priv fn SkillCall.scope(c: SkillCall) -> str { "${if c.machine { "machine" } else { "project" }}:${c.paths.files.directory}" }
+
+priv fn skill_call(config: Access, named: bool, machine: bool) -> SkillCall needs { std.sys.Fs } {
+    let paths = occonfig.SkillPaths {
+        files: config_paths(config, named), home: config.options.home.clone(), cwd: resolved_path("."),
+        cache: occonfig.js_trim(occapabilities.found(config.shell_env, "XDG_CACHE_HOME") ?? "")
+    }
+    SkillCall { config: config.clone(), named, paths, machine }
+}
+
+priv fn skill_open(req: http.Request, config: Access) -> SkillCall needs { std.sys.Fs, std.os.Libc } fails { FolderWrong } {
+    let found = settings_skills(req, config)?
+    skill_call(found.config, found.named, machine_only(req))
+}
+
+priv fn skill_fetch(config: Access, path: str, ms: u64, named: bool = true) -> Option<http.ClientResponse>
     needs { http.Client, std.sys.Fs, std.os.Libc } {
-    if config.upstream == 0 || !valid_profile(config) || refusal(config, config.root, false).is_some() { return .None }
-    let .Some(req) = signed_request(config, path, .None) else { return .None }
+    if config.upstream == 0 || !valid_profile(config) { return .None }
+    let asked = config.clone()
+    if !named { asked.root = "" }
+    let .Some(req) = signed_request(asked, path, .None) else { return .None }
     let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
         connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
     })) ?? return .None
-    if reply.status != 200 { return .None }
+    if reply.status < 200 || reply.status > 299 { return .None }
     .Some(move reply)
 }
 
-priv fn skill_rows(config: Access, path: str, ms: u64, machine: bool = false) -> Option<std.json.Value>
-    needs { http.Client, std.sys.Fs, std.os.Libc } {
-    let .Some(response) = skill_fetch(config, path, ms) else { return .None }
+priv fn skill_doc(config: Access, path: str, ms: u64, named: bool) -> Option<std.json.Value> needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(response) = skill_fetch(config, path, ms, named) else { return .None }
     let doc = std.json.Value.parse_bytes(response.body) ?? return .None
-    let dir = field_text(doc.get("location") ?? .Null, "directory")
-    let rows = location_rows(doc,config.root)?
-    if machine && dir.is_empty() {
-        let visible: Vec<std.json.Value> = []
-        for i in 0..rows.len() {
-            let .Some(row) = rows.at_view(i) else { continue }
-            if !field_text(row, "name").contains(":") { visible.push(row.to_owned()) }
-        }
-        return .Some(.List { items: visible.items })
-    }
-    .Some(move rows)
+    if !occonfig.field(doc, "data").is_array() { return .None }
+    .Some(move doc)
 }
 
-priv fn skill_upstream(config: Access, listing: bool, machine: bool = false) -> ocskills.Upstream
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    if listing {
-        let start = std.sys.Clock.now()
-        loop {
-            let elapsed = (std.sys.Clock.now() - start) / 1000000
-            if elapsed >= 5000 { break }
-            let .Some(plugins) = skill_rows(config, "/api/plugin", 5000 - elapsed) else { break }
-            if plugins.len() > 0 { break }
-            std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
-        }
+// OpenCode answers about skills before its plugins are loaded, so the list waits for them.
+priv fn skill_wait_plugins(config: Access, named: bool) needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    loop {
+        let elapsed = (std.sys.Clock.now() - start) / 1000000
+        if elapsed >= 5000 { return }
+        let .Some(doc) = skill_doc(config, "/api/plugin", 5000 - elapsed, named) else { return }
+        if occonfig.field(doc, "data").len() > 0 { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
     }
-    let .Some(rows) = skill_rows(config, "/api/skill", 8000, machine) else { return .Failed }
-    .Answer(move rows)
 }
 
-priv fn skill_body(config: Access, upstream: ocskills.Upstream, name: str) -> Option<str>
-    needs { http.Client, std.sys.Fs, std.os.Libc } {
-    let .Answer(rows) = upstream else { return .None }
-    for i in 0..rows.len() {
-        let .Some(row) = rows.at_view(i) else { continue }
-        if field_text(row, "name").trim() != name { continue }
-        let path = (row.get("path") ?? .Null).as_str() ?? field_text(row, "location")
-        if !(path == "<built-in>" || path.starts_with("skill://") || path.starts_with("/builtin/")) ||
-            !field_text(row, "content").is_empty() { return .None }
-        let id = field_text(row, "id").trim()
-        if id.is_empty() { id = name.clone() }
-        if id == "." || id == ".." || id.contains("\0") { return .None }
-        let encoded = ""
-        std.enc.push_percent(mut encoded, id, .Component)
-        let .Some(response) = skill_fetch(config, "/api/experimental/skill/$encoded/file/SKILL.md", 8000) else { return .None }
-        return .Some(std.text.from_utf8_lossy(response.body))
+priv fn skill_ask(call: SkillCall) -> Option<Vec<occonfig.Skill>> needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(doc) = skill_doc(call.config, "/api/skill", 8000, call.named) else { return .None }
+    .Some(occonfig.open_code_skills(call.paths, occonfig.field(doc, "data"), call.machine, occonfig.text(occonfig.field(doc, "location"), "directory")))
+}
+
+priv fn skill_answer(call: SkillCall) -> occonfig.SkillAnswer needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if call.config.upstream != 0 { skill_wait_plugins(call.config, call.named) }
+    let .Some(skills) = skill_ask(call) else { return .Failed }
+    .Answer(move skills)
+}
+
+// The skill OpenCode knows by this name. Its text is asked for only with `body`.
+priv fn skill_known(call: SkillCall, name: str, body: bool) -> Option<occonfig.Skill> needs { http.Client, std.sys.Fs, std.os.Libc } {
+    for skill in skill_ask(call) ?? [] {
+        if skill.name != name { continue }
+        let found = skill.clone()
+        if body && found.path == "<built-in>" && found.content.is_empty() && found.id != "." && found.id != ".." {
+            let id = ""
+            std.enc.push_percent(mut id, found.id, .Component)
+            if skill_fetch(call.config, "/api/experimental/skill/$id/file/SKILL.md", 8000, call.named) is .Some(response) { found.content = std.text.from_utf8_lossy(response.body) }
+        }
+        return .Some(found)
     }
     .None
 }
 
+priv fn skill_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
 priv fn skill_tick(config: Access, skills: std.sync.Shared<std.sync.Mutex<Skills>>)
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let job = skills.with_mutex { mut s => std.mem.replace(mut s.pending, .None) }
-    let .Some((root, checkout_pin, request)) = job else { return }
-    // The refresh worker starts in the launch folder, even when the picker
-    // belongs to another granted project.
-    let scope = project_scoped(config, root)
-    // Revalidate the checkout authorized for this request, even if it is
-    // not a separately registered project.
-    scope.checkout_pin = checkout_pin
-    let upstream = if skill_scope_current(scope) { skill_upstream(scope, true) } else { ocskills.Upstream.Failed }
-    let allowed = skill_scope_current(scope)
-    skills.with_mutex { mut s =>
-        if !allowed { s.reader.invalidate() }
-        let result = s.reader.list(request, upstream, std.sys.Clock.now() / 1000000)
-        if s.waiting { s.answer = .Some(move result) }
-        else { s.refreshing = .None }
-    }
-}
-
-priv fn skill_scope_current(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
-    if !valid_profile(config) || refusal(config, config.root, false).is_some() { return false }
-    if config.checkout_pin.is_some() { return true }
-    if config.queue_root.is_empty() { return true }
-    let launch = config.clone()
-    launch.root = config.queue_root.clone()
-    launch.queue_root = ""
-    project_paths(launch).contains(config.root) || managed_chat_open(launch, config.root) || managed_chat_root(launch, config.root)
-}
-
-priv fn skill_list(config: Access, skills: std.sync.Shared<std.sync.Mutex<Skills>>, paths: ocskills.Paths) -> ocskills.Reply
-    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    // Machine projections depend on the response directory and current MCP
-    // shadowing. A previous qualified name is not evidence for this request.
-    if paths.machine_only {
-        let current = ocskills.Reader.new()
-        let first = current.begin(paths)
-        let upstream = skill_upstream(config, true, true)
-        return current.list(first, upstream, std.sys.Clock.now() / 1000000)
-    }
-    let request = skills.with_mutex { mut s => s.reader.begin(paths) }
-    if !request.warm || config.upstream == 0 {
-        let upstream = skill_upstream(config, true)
-        if !skill_scope_current(config) {
-            skills.with_mutex { mut s => s.reader.invalidate() }
+    let job: Option<(u64, SkillCall)> = skills.with_mutex { mut s =>
+        for i in 0..s.jobs.len() {
+            if s.jobs[i].started { continue }
+            s.jobs[i].started = true
+            return .Some((s.jobs[i].id, s.jobs[i].call.clone()))
         }
-        return skills.with_mutex { mut s => s.reader.list(request, upstream, std.sys.Clock.now() / 1000000) }
-    }
-    // Keep at most one late refresh alive, even across repeated browser reloads.
-    let active = skills.with_mutex { mut s =>
-        if s.refreshing.is_some() { return s.refreshing.clone() }
-        s.refreshing = .Some(paths.directory.clone())
-        s.waiting = true
-        s.pending = .Some((config.root.clone(), config.checkout_pin.clone(), request.clone()))
         .None
     }
-    if active.is_none() {
-        let start = std.sys.Clock.now()
-        loop {
-            let answer = skills.with_mutex { mut s =>
-                if s.answer.is_some() {
-                    s.refreshing = .None
-                    s.waiting = false
-                    return std.mem.replace(mut s.answer, .None)
-                }
-                if std.sys.Clock.now() - start >= 1000000000 {
-                    s.waiting = false
-                    return .Some(s.reader.list(request, .Late, std.sys.Clock.now() / 1000000))
-                }
-                .None
-            }
-            if answer is .Some(result) { return result.clone() }
-            std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
-        }
-    }
-    if active == .Some(paths.directory.clone()) {
-        return skills.with_mutex { mut s => s.reader.list(request, .Late, std.sys.Clock.now() / 1000000) }
-    }
-    // Another directory can occupy the refresh worker. Its answer cannot
-    // satisfy this request, so read directly instead of losing the refresh.
-    let upstream = skill_upstream(config, true)
-    if !skill_scope_current(config) { skills.with_mutex { mut s => s.reader.invalidate() } }
-    skills.with_mutex { mut s => s.reader.list(request, upstream, std.sys.Clock.now() / 1000000) }
-}
-
-// The authorized roots for one reading of the skills.
-priv fn skill_paths(config: Access, dir: str, machine: bool) -> ocskills.Paths needs { std.sys.Fs, std.os.Libc } fails { http.Response } {
-    let configured: Vec<str> = []
-    let global_mcp: Vec<str> = []
-    if machine {
-        global_mcp = ocmcp.user_mcp(mcp_paths(config, true)) ?? fail problem(503, "MCP configuration unavailable")
-    } else if !dir.is_empty() {
-        let .Some(roots) = ocmcp.skill_paths(mcp_paths(config, true)) else { fail problem(503, "Skill configuration unavailable") }
-        for entry in roots {
-            let path = if entry.starts_with("~/") { ocdirlock.joined(config.options.home, entry[2..entry.len()].clone()) }
-                else { ocdirlock.joined(config.root, entry) }
-            if !path.starts_with("${config.root}/") || path.contains("\0") || configured.contains(path) { continue }
-            let checked = ocfiles.canonical_directory(config.root, path) ?? continue
-            if checked == path { configured.push(path.clone()) }
-        }
-    }
-    ocskills.Paths {
-        configured, global_mcp,
-        home: config.options.home.clone(), config: config.options.global_dirs[0].clone(),
-        // ocskills looks into ~/.cache by itself.
-        cache: if !config.durable.home.is_empty() { if config.durable.cache == "${config.options.home}/.cache" { "" } else { config.durable.cache.clone() } }
-            else if config.managed { "${config.options.home}/cache" } else { "" },
-        directory: dir.clone(), worktree: dir.clone(), machine_only: machine,
-        claude_disabled: if config.managed { .Some(false) } else { .None },
+    let .Some((id, call)) = job else { return }
+    let answer = skill_answer(call)
+    let disk = occonfig.disk_skills(call.paths)
+    skills.with_mutex { mut s =>
+        let list = s.reader.list(call.scope(), disk, answer, skill_now())
+        let at = s.place(id) ?? return
+        if s.jobs[at].waiting == 0 { let _ = try s.jobs.remove(at) } else { s.jobs[at].list = .Some(move list) }
     }
 }
 
+// Once OpenCode has answered, a slow answer is waited for one second. It still
+// arrives behind the scenes, for the next list.
+priv fn skill_listing(call: SkillCall, skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> occonfig.SkillList
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let scope = call.scope()
+    let disk = occonfig.disk_skills(call.paths)
+    let job: Option<u64> = skills.with_mutex { mut s =>
+        if call.config.upstream == 0 || !s.reader.warm(scope) { .None } else { .Some(s.ask(call)) }
+    }
+    let .Some(id) = job else {
+        let answer = skill_answer(call)
+        return skills.with_mutex { mut s => s.reader.list(scope, disk, answer, skill_now()) }
+    }
+    let start = std.sys.Clock.now()
+    loop {
+        let list: Option<occonfig.SkillList> = skills.with_mutex { mut s =>
+            let found: Option<occonfig.SkillList> = if s.place(id) is .Some(at) { s.jobs[at].list.clone() } else { .None }
+            if found.is_none() && std.sys.Clock.now() - start < 1000000000 { return .None }
+            s.leave(id)
+            if found.is_some() { found } else { .Some(s.reader.list(scope, disk, .Late, skill_now())) }
+        }
+        if list is .Some(found) { return found.clone() }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
+    }
+}
+
+// Every skill of a folder, for the catalog.
+priv fn skill_names(call: SkillCall) -> Set<str> needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let names: Set<str> = Set.new()
+    for skill in occonfig.merge_skills(skill_ask(call) ?? [], occonfig.disk_skills(call.paths)) { let _ = names.insert(skill.name.clone()) }
+    names
+}
+
+priv fn skill_flag(config: Access, name: str) -> bool {
+    let value = occapabilities.found(config.shell_env, name) ?? ""
+    value == "1" || std.text.ascii_lower_str(value) == "true"
+}
+
+priv fn skill_reply(move reply: occonfig.Reply) -> http.Response { json(reply.status, move reply.json) }
+
+// The list waits for OpenCode, and a detail asks it too. Neither holds the lock of the writes.
 priv fn skill_request(req: http.Request, config: Access, skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response
     needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
     if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
-    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
-    let global = req.header("x-openchamber-settings-global").is_some()
-    let located = directory_present(req)
-    let machine = false
-    for (key, value) in params {
-        if key == "directory" || key == "location[directory]" {
-            if global || value != config.root { return problem(403, "Directory not authorized") }
-            located = true
+    if req.route_id == 170 { return skill_file_read(req, config) }
+    let name = skill_name(req) ?? return web_broken(400)
+    let call = skill_open(req, config) catch { FolderWrong { why } => return problem(400, why) }
+    if req.route_id == 168 {
+        let list = skill_listing(call, skills)
+        let disabled: Option<bool> = if config.managed {
+            .Some(skill_flag(config, "OPENCODE_DISABLE_CLAUDE_CODE") || skill_flag(config, "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"))
+        } else { .None }
+        return skill_reply(occonfig.skill_list_reply(list, occonfig.managed_roots(call.paths), disabled))
+    }
+    let reply = occonfig.skill_detail(call.paths, name, skill_known(call, name, true)) catch { _why => return problem(500, "Failed to get skill configuration metadata") }
+    skill_reply(move reply)
+}
+
+// Names that are also addresses of their own, such as `scan`, come without a parameter.
+priv fn skill_name(req: http.Request) -> str fails { std.Malformed } {
+    let parts = std.text.from_utf8_lossy(req.path()).split("/")
+    let raw = req.param(0) ?? parts[parts.len() - 1].clone()
+    let name = ""
+    std.enc.push_percent_decode(mut name, raw)?
+    name
+}
+
+// The path of a file after Express and the handler have both decoded it. Its
+// parts come out joined with a comma unless the slashes were escaped.
+priv fn skill_child(raw: str) -> str fails { http.Response } {
+    let parts: Vec<str> = []
+    for part in raw.split("/") {
+        let plain = ""
+        std.enc.push_percent_decode(mut plain, part) ?? fail web_broken(400)
+        parts.push(plain)
+    }
+    let path = ""
+    std.enc.push_percent_decode(mut path, std.text.join(parts, ",")) ?? fail problem(500, "URI malformed")
+    path
+}
+
+priv fn skill_child_unsafe(path: str) -> bool {
+    let plain = path.replace("\\", "/")
+    plain.is_empty() || plain.starts_with("/") || plain.split("/").contains("..")
+}
+
+priv struct SkillFile { dir: str, child: str, content: std.json.Value = .Null }
+
+priv fn skill_file(req: http.Request, config: Access) -> SkillFile needs { http.Client, std.sys.Fs, std.os.Libc } fails { http.Response, occonfig.Failure } {
+    let name = skill_name(req) ?? fail web_broken(400)
+    let child = skill_child(req.param(1) ?? "")?
+    if skill_child_unsafe(child) { fail problem(400, "Invalid file path") }
+    let content: std.json.Value = .Null
+    if req.route_id == 663 {
+        let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
+        if body.is_null() { fail problem(500, "Cannot read skill file content") }
+        content = occonfig.field(body, "content")
+        if !catalog_truthy(content) { content = .Str("") }
+    }
+    let call = skill_open(req, config) catch { FolderWrong { why } => fail problem(400, why) }
+    let dir = occonfig.skill_sources(call.paths, name, skill_known(call, name, false))?.dir
+    if dir.is_empty() { fail problem(404, "Skill not found") }
+    SkillFile { dir, child, content }
+}
+
+priv fn skill_file_failed(why: str, said: str) -> http.Response {
+    if occonfig.skill_file_denied(why) { problem(403, "Access to file denied") } else { problem(500, said) }
+}
+
+priv fn skill_file_read(req: http.Request, config: Access) -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let broken = "Failed to read skill file"
+    try {
+        let found = skill_file(req, config)?
+        let .Some(text) = occonfig.read_skill_file(found.dir, found.child)? else { return problem(404, "File not found") }
+        json(200, "{\"path\":${std.json.encode(found.child)},\"content\":${std.json.encode(text)}}")
+    } catch {
+        http.Response { status: 500, .. } => problem(500, broken),
+        occonfig.Failure { message, .. } => skill_file_failed(message, broken),
+        answer => answer,
+    }
+}
+
+// OpenCode says which copy has the file, before the lock of the writes is taken.
+priv fn skill_file_request(req: http.Request, config: Access, writes: std.sync.Mutex<u64>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    let saving = req.route_id == 663
+    try {
+        let found = skill_file(req, config)?
+        let why = writes.with { mut _guard =>
+            let result: Result<(), occonfig.Failure> = if saving { try occonfig.write_skill_file(found.dir, .Str(found.child.clone()), found.content) }
+                else { try occonfig.delete_skill_file(found.dir, .Str(found.child.clone())) }
+            if result is .Err(occonfig.Failure { message, .. }) { message.clone() } else { "" }
         }
-        if key == "machineOnly" { machine = value == "1" }
+        if why.is_empty() { skill_reply(occonfig.done("File ${found.child} ${if saving { "saved" } else { "deleted" }} successfully", .Null)) }
+        else { skill_file_failed(why, why) }
+    } catch {
+        occonfig.Failure { message, .. } => skill_file_failed(message, message),
+        answer => answer,
     }
-    if refusal(config, config.root, false) is .Some(answer) {
-        skills.with_mutex { mut s => s.reader.invalidate() }
-        return answer
-    }
-    let dir = if global || (machine && !located) { "" } else { config.root.clone() }
-    let paths = skill_paths(config, dir, machine) catch { answer => return answer }
-    let result = if req.route_id == 168 { skill_list(config, skills, paths) } else {
-        let name = ""
-        // POST scan and install own these two paths. Read skills with the same names here.
-        if req.route_id == 1678 { name = "scan" } else if req.route_id == 1679 { name = "install" }
-        else { std.enc.push_percent_decode(mut name, req.param(0) ?? "") ?? return problem(400, "Invalid skill folder name") }
-        if name.contains("/") { return problem(400, "Invalid skill folder name") }
-        let file: Option<str> = .None
-        if req.route_id == 170 || req.route_id == 173 {
-            let path = ""
-            std.enc.push_percent_decode(mut path, req.param(1) ?? "") ?? return problem(400, "Invalid file path")
-            if path.split("/").contains("..") { return problem(400, "Invalid file path") }
-            file = .Some(move path)
+}
+
+priv fn skill_query(req: http.Request, name: str) -> str {
+    let found = query_values(req, name)
+    if found.len() == 1 { occonfig.js_trim(found[0]) } else { "" }
+}
+
+priv fn skill_folder_name(name: str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains("/") && !name.contains("\\") && !name.contains("\0") && !name.contains(":")
+}
+
+priv fn skill_delete(req: http.Request, config: Access, name: str) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if !skill_folder_name(name) { return problem(400, "Invalid skill folder name") }
+    let call = skill_open(req, config) catch { FolderWrong { why } => return problem(400, why) }
+    let place: Option<occonfig.SkillPlace> = .None
+    let wanted = occonfig.SkillPlace { scope: skill_query(req, "scope"), source: skill_query(req, "source"), id: skill_query(req, "installationId") }
+    let marked = !query_values(req, "installationId").is_empty()
+    if !wanted.scope.is_empty() || !wanted.source.is_empty() || marked {
+        if (wanted.scope != "user" && wanted.scope != "project") || (wanted.source != "opencode" && wanted.source != "claude" && wanted.source != "agents") || (marked && wanted.id.is_empty()) {
+            return problem(400, "scope must be user or project and source opencode, claude or agents")
         }
-        let upstream = skill_upstream(config, false, machine)
-        let allowed = !machine || !name.contains(":") || paths.global_mcp.contains(name.split(":")[0])
-        let body: Option<str> = if file.is_none() && allowed { skill_body(config, upstream, name) } else { .None }
-        ocskills.read(paths, upstream, name, file, body)
+        place = .Some(wanted)
     }
-    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
-    if !config.queue_root.is_empty() && !skill_scope_current(config) { return problem(403, "Directory not authorized") }
-    if refusal(config, config.root, false) is .Some(answer) { return answer }
-    json(result.status.to_u16(), move result.json)
+    let reply = occonfig.delete_skill(call.paths, name, place, "${config.profile.path}/skills-installed-sources.json") catch {
+        occonfig.Failure { message, .. } => return problem(500, message),
+    }
+    skill_reply(move reply)
+}
+
+// Runs under the lock of the writes, except for a file, whose skill OpenCode is asked about.
+priv fn skill_write_request(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    let route = skill_action(req.route_id)
+    let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
+    if route == 1675 {
+        let .Some((id, enabled, in_project)) = occonfig.skill_switch_request(body) else {
+            return problem(400, "id must be a skill id, enabled a boolean and scope user or project")
+        }
+        let call = skill_open(req, config) catch { FolderWrong { why } => return problem(400, why) }
+        if in_project && call.paths.files.directory.is_empty() { return problem(400, "A project skill needs a directory") }
+        let reply = occonfig.switch_skill(call.paths.files, id, enabled, in_project) catch { occonfig.Failure { message, .. } => return problem(500, message) }
+        return skill_reply(move reply)
+    }
+    let name = skill_name(req) ?? return web_broken(400)
+    if route == 662 { return skill_delete(req, config, name) }
+    if route == 660 && body.is_null() { return problem(500, "Cannot read skill fields") }
+    let call = skill_open(req, config) catch { FolderWrong { why } => return problem(400, why) }
+    let in_project = occonfig.text(body, "scope") == "project"
+    if route == 660 && in_project && call.paths.files.directory.is_empty() { return problem(400, "Project skill creation requires a directory") }
+    let reply = try {
+        if route == 660 { occonfig.create_skill(call.paths, name, body, in_project)? }
+        else if occonfig.field(body, "renameTo").is_str() { occonfig.rename_skill(call.paths, name, occonfig.js_trim(occonfig.text(body, "renameTo")))? }
+        else { occonfig.update_skill(call.paths, name, body)? }
+    } catch { occonfig.Failure { message, .. } => return problem(500, message) }
+    skill_reply(move reply)
 }

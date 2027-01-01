@@ -142,12 +142,12 @@ priv fn dispatch_replay(config: Access) -> bool
     replay_results(config, Map.new(), { _owner, _old, _next => false }) { _post, _target => .Some(false) }
 }
 
-priv fn status_reminder(entry: ocdispatch.Pending, id: str) -> str {
+priv fn status_reminder(entry: ocdispatch.Pending, ask: ocdispatch.Question) -> str {
     let parent = if entry.remote is .Some(remote) { remote.session.clone() } else { entry.parent.clone() }
-    squad_fields([("id",.Str(id.clone())),
-        ("text",.Str("You ended your turn without a status. Call openchamber_report with state done, waiting, needs-decision or failed, then end your turn. Without a status your owner will see that you stopped without a result.")),
+    squad_fields([("id",.Str(ask.id.clone())),
+        ("text",.Str(if !ask.text.is_empty() { ask.text.clone() } else { "You ended your turn without a status. Call openchamber_report with state done, waiting, needs-decision or failed, then end your turn. Without a status your owner will see that you stopped without a result." })),
         ("description",.Str("Status check")),
-        ("metadata",squad_fields([("source",.Str("openchamber-check-in")),("reason",.Str("no-status")),("parentSessionID",.Str(parent))])),
+        ("metadata",squad_fields([("source",.Str("openchamber-check-in")),("reason",.Str(ask.reason.clone())),("parentSessionID",.Str(parent))])),
         ("delivery",.Str("steer")),("resume",.Bool(true))]).encode()
 }
 
@@ -217,6 +217,67 @@ priv fn dispatch_work(config: Access, active: std.json.Value, mut live: ocdispat
     live.work_known = known
 }
 
+// How each thing a session waited for ended, as its own question tells it.
+priv fn dispatch_ended(config: Access, child: str, due: Vec<ocdispatch.Watched>) -> Option<Vec<str>>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let inbox = dispatch_get(config,"/api/session/$child/inbox")?
+    let rows = if inbox.is_array() { inbox } else { queue_value(inbox,"data") }
+    let jobs = queue_value(dispatch_get(config,"/api/experimental/job?sessionID=$child&descendants=true")?,"data")
+    if !rows.is_array() || !jobs.is_array() { return .None }
+    let out: Vec<str> = []
+    for item in due {
+        let name = item.named()
+        let lost = ""
+        let ended = ""
+        for i in 0..jobs.len() {
+            let job = jobs.at(i) ?? continue
+            let kind = field_text(job,"kind")
+            let nested = field_text(job,"childSessionID")
+            if item.kind == "subagent" && field_text(job,"sessionID") == item.id && field_text(job,"status") == "running" && lost.is_empty() {
+                lost = "its ${if kind == "shell" { "background command" } else { kind }} ${if nested.is_empty() { field_text(job,"id") } else { nested }} is gone"
+            }
+            if (if item.kind == "subagent" { kind == "subagent" && nested == item.id } else { field_text(job,"id") == item.id }) &&
+                field_text(job,"status") != "running" && ended.is_empty() { ended = field_text(job,"status") }
+        }
+        if !lost.is_empty() {
+            out.push("$name stopped: $lost, as after an OpenCode restart, and will not wake it. Send the subagent a message if you still need its work.")
+            continue
+        }
+        let notice: Option<str> = .None
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? continue
+            let meta = queue_value(queue_value(row,"payload"),"metadata")
+            let source = field_text(meta,"source")
+            if field_text(row,"type") != "synthetic" || notice.is_some() { continue }
+            if match item.kind {
+                "shell" | "job" => field_text(meta,"jobID") == item.id || field_text(meta,"shellID") == item.id,
+                "subagent" => source == "subagent" && field_text(meta,"childID") == item.id,
+                "session" => source == "openchamber-session" && field_text(meta,"sessionID") == item.id,
+                _ => false,
+            } { notice = .Some(field_text(meta,"state")) }
+        }
+        if notice is .Some(state) {
+            out.push("$name ended${if state.is_empty() { "" } else { " ($state)" }}; OpenCode's notice with its result arrives with this message.")
+            continue
+        }
+        let file = if item.file.is_empty() { "" } else { " Its output file: ${item.file}" }
+        if ended.is_empty() && item.kind == "shell" && !item.directory.is_empty() && safe_id(item.id) {
+            let doc = dispatch_get(config,"/api/shell/${item.id}") ?? .Null
+            let shell = if doc.get_view("data").is_some() { queue_value(doc,"data") } else { doc }
+            ended = field_text(shell,"status")
+            if !ended.is_empty() && queue_value(shell,"exit").as_i64() is .Some(code) { ended.push(", exit code $code") }
+        }
+        out.push(if !ended.is_empty() { "$name ended ($ended), but OpenCode has not delivered its result to you.$file" } else { match item.kind {
+            "shell" => "$name is gone: OpenCode no longer knows it and recorded no result.${if item.file.is_empty() { "" } else { " Its output file, if it survived: ${item.file}" }}",
+            "job" => "$name is gone: OpenCode no longer knows it and recorded no result.",
+            "subagent" => "$name stopped without reporting: it is idle and nothing of it runs. Read its last reply with session.messages for ${item.id}, and start it again if you still need it.",
+            "session" => "$name no longer runs; read its answer with session.messages for ${item.id}.",
+            _ => "$name ended without waking you.",
+        } })
+    }
+    .Some(out)
+}
+
 priv fn replay_results(config: Access, heard: Map<str,u64>,
     replace_child: (str, str, str) -> bool,
     defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
@@ -246,7 +307,16 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived {
             if entry.remote.is_some() && entry.follow && !child.archived {
                 let notice = "Taken over on ${server_label()}: the user works in this session there now, so its answers no longer come here."
-                if !remote_end(config,mut owner,entry,notice) { return false }
+                let last = ocdispatch.Parting { title: child.title.clone(), chosen_by_auto: if entry.remote is .Some(remote) { remote.auto } else { false } }
+                if entry.saved_turn.is_empty() && dispatch_history(config,entry.child,entry.cursor) is .Some(rows) {
+                    let live = ocdispatch.Live { child: entry.child.clone(), parent: entry.parent.clone(), owner: "", allowed: true, idle: true,
+                        previous: entry.cursor.clone(), turn: "", outcome: "", answer: "", message: "" }
+                    if live.read(rows,true) {
+                        live.fold(rows,"")
+                        last.answer = live.answer.clone()
+                    }
+                }
+                if !remote_end(config,mut owner,entry,notice,last) { return false }
                 continue
             }
             owner.file.journal.retire(entry.parent, entry.child)
@@ -277,8 +347,20 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
             parent_archived: parent.archived, parent_busy: active.get_view(entry.parent).is_some(),
             report: child.report.clone(), title: child.title.clone(), message: "msg_${std.enc.hex_str(random)}" }
         let found = oclead.read_turn(mut live, rows, true, entry.saved_turn)
+        live.reply = live.answer.clone()
         if found && entry.follow && boundary == entry.cursor && (entry.held || !entry.saved_turn.is_empty()) {
             live.fold(rows,entry.saved_turn)
+        }
+        let links = queue_value(queue_value(child.row,"metadata"),"openchamber")
+        live.chosen_by_auto = if entry.remote is .Some(remote) { remote.auto || queue_flag(queue_value(links,"remoteOwner"),"chosenByAuto") } else { queue_flag(links,"chosenByAuto") }
+        if found && entry.saved_turn.is_empty() {
+            live.assignment = ocdispatch.measured(rows,live.turn)
+            if live.assignment.is_null() && !boundary.is_empty() {
+                // The prompt came before the last result.
+                let page = dispatch_get(config,"/api/session/${entry.child}/message?limit=50&order=desc") ?? .Null
+                live.assignment = ocdispatch.measured(queue_value(page,"data"),live.turn)
+            }
+            live.context = context_line(config,entry.child) ?? ""
         }
         if recovery && found && entry.provider is .Some(p) && p.since != 0 {
             if p.interrupted(live) {
@@ -302,8 +384,8 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
         }
         // An active nested follower is work only while the same operator
         // child still owns it. A failed ownership read cannot end a hold.
-        live.at_cursor = !found && entry.watching && !boundary.is_empty() && rows.len() == 1 &&
-            field_text(rows.at(0) ?? .Null,"id") == boundary
+        live.at_cursor = !found && (entry.waiting || (entry.watching && rows.len() == 1)) && !boundary.is_empty() && rows.len() != 0 &&
+            field_text(rows.at(rows.len() - 1) ?? .Null,"id") == boundary
         if entry.follow && entry.saved_turn.is_empty() && (live.at_cursor || (found && live.outcome == "succeeded")) {
             live.now = machine_time()
             live.work_known = true
@@ -330,12 +412,18 @@ priv fn replay_results(config: Access, heard: Map<str,u64>,
             if !matched { continue }
         }
         let post = owner.file.journal.tick(live)
+        if live.at_cursor && live.work_known {
+            let due = owner.file.journal.stopped(entry.parent,entry.child,live.now)
+            if !due.is_empty() && dispatch_ended(config,entry.child,due) is .Some(lines) {
+                owner.file.journal.ask_ended(entry.parent,entry.child,live.message,due,lines)
+            }
+        }
         // tick can fold several baselines even without a new idle record.
         if !save_results(mut owner, config) { return false }
-        if owner.file.journal.reminder(entry.parent,entry.child) is .Some(id) && dispatch_allowed(config) {
-            let asked = execute(config,"/api/session/${entry.child}/synthetic",.Some(status_reminder(entry,id)))
+        if owner.file.journal.reminder(entry.parent,entry.child) is .Some(ask) && dispatch_allowed(config) {
+            let asked = execute(config,"/api/session/${entry.child}/synthetic",.Some(status_reminder(entry,ask)))
             if asked is .Some(reply) && (reply.status == 404 || reply.status == 409 || (reply.status >= 200 && reply.status < 300)) {
-                owner.file.journal.reminder_sent(entry.parent,entry.child,id)
+                owner.file.journal.reminder_sent(entry.parent,entry.child,ask.id)
                 if !save_results(mut owner, config) { return false }
             }
         }

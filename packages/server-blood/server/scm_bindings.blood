@@ -118,7 +118,7 @@ priv fn sb_read_repository(config: Access) -> Option<std.json.Value>
             if folder_pin(config.root) != config.checkout_pin || worktree_primary(config.root) != launch.root ||
                 refusal(launch,launch.root,false).is_some() { return .None }
             primary = launch.root.clone()
-        } else if !project_paths(launch).contains(config.root) { return .None }
+        } else if !folder_open(launch, config.root) { return .None }
     }
     let pin = git_local_pin(primary)
     if pin.is_empty() { return .None }

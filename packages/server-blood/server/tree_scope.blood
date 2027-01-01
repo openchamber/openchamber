@@ -114,9 +114,9 @@ priv fn tree_worktree_root(config: Access, origin: ocrepo.Checkout) -> Option<st
     let .Some(id) = ocrepo.project_id(origin.clone()) else { return .None }
     let primary = repo_primary(origin)
     if !config.options.global_dirs.is_empty() {
-        let paths = mcp_paths(config, false)
-        paths.folders.push(primary.clone())
-        if ocmcp.worktree_directory_setting(paths) is .Some(raw) {
+        let paths = config_paths(config, false)
+        paths.directory = primary.clone()
+        if occonfig.worktree_directory(paths) is .Some(raw) {
             let value = ocknowledge.clean(raw)
             if value.contains("\0") { return .None }
             if !value.is_empty() {

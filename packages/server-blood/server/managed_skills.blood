@@ -698,11 +698,7 @@ priv fn managed_skill_request(req: http.Request, meta: http.RequestMeta, config:
     if !managed_skill_root(base,mut host.local_skills,false) { return problem(403,"Skill directory unavailable") }
     if req.route_id == 168 || req.route_id == 169 {
         let paths = ocskills.Paths { home: config.options.home.clone(), config: base.path.clone(), machine_only: true, config_only: true }
-        let result = if req.route_id == 168 {
-            let reader = ocskills.Reader.new()
-            let query = reader.begin(paths)
-            reader.list(query,.Failed,std.sys.Clock.now() / 1000000)
-        } else { ocskills.read(paths,.Failed,name,.None,.None) }
+        let result = if req.route_id == 168 { ocskills.list(paths) } else { ocskills.read(paths,name,.None) }
         if !managed_skill_root(base,mut host.local_skills,false) { return problem(403,"Skill directory unavailable") }
         return json(result.status.to_u16(),move result.json)
     }
