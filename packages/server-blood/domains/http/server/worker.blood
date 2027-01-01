@@ -777,6 +777,7 @@ pub fn WorkerPool.run(pool: WorkerPool) needs { WorkerHandler, SseHub, std.tasks
 /// `budget`, which several pools share, so together they never use up [[std.tasks.Tasks.carrier_limit]].
 /// Past it a `fork` waits without a word for a thread, perhaps one held by the task that waits for it.
 /// A request beyond these limits waits in the pool's queue. Give `budget` no other use while this runs.
+/// Submit to a pool only while [[WorkerPool.has_seat]] when a request must not wait inside it.
 pub fn WorkerPool.run_within(pool: WorkerPool, budget: std.sync.Semaphore, kept: u64) needs { WorkerHandler, SseHub, std.tasks.Tasks } {
     let guard: WorkerPool = pool.share()
     defer guard.release()
@@ -798,10 +799,11 @@ pub fn WorkerPool.run_within(pool: WorkerPool, budget: std.sync.Semaphore, kept:
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
-            let .Some(own) = worker_take_seat(guard, seats, budget) else { break }
+            // An idle pool holds no permit of the budget.
             let next: Option<WorkerWork> = worker_recv_one(guard)
-            let .Some(work) = move next else {
-                worker_leave_seat(seats, budget, own)
+            let .Some(work) = move next else { break }
+            let .Some(own) = worker_take_seat(guard, seats, budget) else {
+                worker_cancel_work(move work)
                 break
             }
             tasks = worker_join_finished(move tasks)
@@ -819,6 +821,11 @@ pub fn WorkerPool.run_within(pool: WorkerPool, budget: std.sync.Semaphore, kept:
         }
     }
     guard.close()
+}
+
+/// Whether a request given to a pool of [[WorkerPool.run_within]] now would start at once.
+pub fn WorkerPool.has_seat(pool: WorkerPool, budget: std.sync.Semaphore, kept: u64) -> bool {
+    pool.in_flight() < kept || budget.available_permits() > 0
 }
 
 // How many requests of one pool may run: at all, and without a permit of the shared budget.

@@ -433,7 +433,10 @@ priv fn tcp_probe_server(probe: std.sync.Shared<std.sync.Mutex<TcpProbe>>, ready
             return
         }
         defer std.sys.Net.close_quiet(move fd)
-        std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => {} }
+        std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => {
+            probe.with_mutex { mut p => p.failed = true }
+            return
+        } }
         let raw = std.bytes.Bytes.new()
         let until = std.sys.Clock.now() + 5000000000
         let seen = false
