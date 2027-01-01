@@ -245,6 +245,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'copyMessagesAsPlainText'
   | 'imageExportTarget'
   | 'selectionQuickReplies'
+  | 'quickMessages'
   | 'showToolFileIcons'
   | 'showTurnChangedFiles'
   | 'keepEarlierReplies'
@@ -511,6 +512,7 @@ export const createInitialUIState = (): Pick<UIStore,
   copyMessagesAsPlainText: true,
   imageExportTarget: 'file',
   selectionQuickReplies: [...DEFAULT_SELECTION_QUICK_REPLIES],
+  quickMessages: [],
   showToolFileIcons: true,
   showTurnChangedFiles: false,
   keepEarlierReplies: true,

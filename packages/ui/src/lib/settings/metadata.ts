@@ -24,6 +24,7 @@ export type SettingsPageSlug =
   | 'routing'
   | 'magic-prompts'
   | 'snippets'
+  | 'quick-messages'
   | 'notifications'
   | 'voice'
   | 'tunnel'
@@ -223,6 +224,13 @@ export const SETTINGS_PAGE_METADATA: readonly SettingsPageMeta[] = [
     kind: 'split',
     keywords: ['prompt', 'templates', 'multi-run', 'strategy', 'approach'],
   },
+  {
+    slug: 'quick-messages',
+    title: 'Quick messages',
+    group: 'content',
+    kind: 'single',
+    keywords: ['quick', 'message', 'template', 'templates', 'one click', 'send', 'composer', 'canned'],
+  },
 
   { slug: 'account', title: 'Account', group: 'general', kind: 'single', keywords: ['account', 'sign in', 'sign out', 'login', 'profile', 'openchamber.dev'], isAvailable: (ctx) => !ctx.isVSCode && ctx.accountsAvailable },
   { slug: 'notifications', title: 'Notifications', group: 'general', kind: 'single', keywords: ['alerts', 'native', 'summary', 'summarization'], },
@@ -295,6 +303,8 @@ export function getSettingsNavIcon(slug: SettingsPageSlug): IconName | null {
       return 'ai-generate-2';
     case 'snippets':
       return 'chat-thread';
+    case 'quick-messages':
+      return 'flashlight';
     case 'notifications':
       return 'notification-3';
     case 'shortcuts':

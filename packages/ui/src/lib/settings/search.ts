@@ -23,6 +23,7 @@ import { CLASSIFICATION_SEARCH_ITEMS } from './search-classification';
 import { VOICE_SEARCH_ITEMS } from './search-voice';
 import { PROJECT_DATA_SEARCH_ITEMS } from './search-project-data';
 import { SKILLS_SEARCH_ITEMS } from './search-skills';
+import { QUICK_MESSAGES_SEARCH_ITEMS, SNIPPETS_SEARCH_ITEMS } from './search-saved-text';
 import { MCP_SEARCH_ITEMS } from './search-mcp';
 import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
@@ -1002,18 +1003,8 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.plugins.page.field.content',
     keywords: ['file', 'code'],
   },
-  {
-    id: 'snippets.create',
-    page: 'snippets',
-    titleKey: 'settings.snippets.sidebar.actions.create',
-    keywords: ['add', 'new snippet'],
-  },
-  {
-    id: 'snippets.content',
-    page: 'snippets',
-    titleKey: 'settings.snippets.page.field.content',
-    keywords: ['markdown', 'prompt', 'template'],
-  },
+  ...SNIPPETS_SEARCH_ITEMS,
+  ...QUICK_MESSAGES_SEARCH_ITEMS,
   {
     id: 'providers.connect',
     page: 'providers',

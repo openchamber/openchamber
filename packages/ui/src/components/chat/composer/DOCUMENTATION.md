@@ -3373,3 +3373,29 @@ so an unclosed fence runs to the end of the prompt.
 `getOrderedListContinuationEdit` in `text.ts` owns that rule and runs inside the
 same markdown-source branch as auto-pairing, so autocomplete and Alt/Option+Enter
 keep their own handling.
+
+## Quick messages
+
+`quickMessages/ComposerQuickMessages.tsx` draws one line of saved messages below
+the composer. The cells share the full width, names are shortened in the middle,
+and messages that do not fit go into a "more" menu. The line is not drawn for
+`/btw`, the expanded composer, message selection, mobile comments or a parallel
+draft. In an open chat the chat background is painted behind the line and the
+box's shadow, down to the end of the composer slot: older rows slide under the
+floating composer, and the end fade alone left them readable through the names.
+
+In an open chat, `sendQuickMessage` sends the saved text and never touches the
+draft. With an empty composer it uses the normal submit path. When the composer
+is in use, the text goes through the message queue as a preset instead, because
+the submit path takes the whole draft with it. In use means text, comments,
+attachments (also ones still being read), references, a special mode, an open
+large-paste offer, hidden notes waiting for the draft or an armed goal.
+
+A busy session follows the follow-up setting: `steer` sends at once, otherwise
+the message waits in the queue. An idle session whose open permission the submit
+path has just dismissed queues the preset text itself, because the composer is
+empty. A local or guest command other than `/compact` always takes the draft, so
+it is refused with a notice while the composer is in use.
+
+A new-session draft uses `submitPresetPrompt`, like the starters, so text already
+in the composer goes along with the quick message.

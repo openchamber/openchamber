@@ -17,6 +17,7 @@ export const MOBILE_SETTINGS_PAGES: readonly SettingsPageSlug[] = [
   'git',
   'magic-prompts',
   'snippets',
+  'quick-messages',
   'behavior',
   'agents',
   'commands',

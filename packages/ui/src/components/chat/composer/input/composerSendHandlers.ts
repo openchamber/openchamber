@@ -6,7 +6,7 @@ type Preparations = Map<string | null, { presetText?: string }>;
 export type ComposerSendHandlers = {
     preparationsRef: React.RefObject<Preparations>;
     handleSubmitRef: React.RefObject<(options?: SubmitOptions) => Promise<void>>;
-    handleQueueMessageRef: React.RefObject<(startedInDraft?: string | null) => Promise<void>>;
+    handleQueueMessageRef: React.RefObject<(startedInDraft?: string | null, presetText?: string) => Promise<void>>;
 };
 
 export const beginPreparation = (preparations: Preparations, key: string | null, presetText?: string): () => void => {

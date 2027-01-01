@@ -78,6 +78,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setCodeBlockLineWrap'
   | 'setTableCellWrap'
   | 'setSelectionQuickReplies'
+  | 'setQuickMessages'
   | 'setCopyMessagesAsPlainText'
   | 'setImageExportTarget'
   | 'setShowToolFileIcons'
@@ -412,6 +413,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setSelectionQuickReplies: (value) => {
     set({ selectionQuickReplies: value });
+  },
+
+  setQuickMessages: (value) => {
+    set({ quickMessages: value });
   },
 
   setCopyMessagesAsPlainText: (value) => {

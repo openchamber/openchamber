@@ -14,6 +14,7 @@ import { SettingsMachineTarget } from '@/components/sections/shared/SettingsMach
 import { SettingsMachineMark, SettingsNavGroup, SettingsTargetSelectionProvider } from '@/components/sections/shared/SettingsTargetPicker';
 import { useConfirmSnippetReplacement } from '@/components/sections/snippets/useConfirmSnippetReplacement';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { SETTINGS_PAGE_ORDER } from '@/lib/settings/pageOrder';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { useCommandsStore } from '@/stores/useCommandsStore';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
@@ -47,6 +48,7 @@ import { UsagePage } from '@/components/sections/usage/UsagePage';
 import { MagicPromptsSidebar } from '@/components/sections/magic-prompts/MagicPromptsSidebar';
 import { MagicPromptsPage } from '@/components/sections/magic-prompts/MagicPromptsPage';
 import { SnippetsSidebar } from '@/components/sections/snippets/SnippetsSidebar';
+import { QuickMessagesPage } from '@/components/sections/quick-messages/QuickMessagesPage';
 import { SnippetsPage } from '@/components/sections/snippets/SnippetsPage';
 import { GitPage } from '@/components/sections/git-identities/GitPage';
 import { IntegrationsPage } from '@/components/sections/integrations/IntegrationsPage';
@@ -101,38 +103,6 @@ interface SettingsViewProps {
   registerBackHandler?: (handler: (() => boolean) | null) => void;
   initialMobileStage?: MobileStage;
 }
-
-const pageOrder: SettingsPageSlug[] = [
-  'account',
-  'general',
-  'appearance',
-  'chat',
-  'notifications',
-  'sessions',
-  'routing',
-  'shortcuts',
-  'voice',
-  'integrations',
-  'extensions',
-  'usage',
-  'about',
-  'projects',
-  'remote-instances',
-  'tunnel',
-  'git',
-  'isolated-spaces',
-  'providers',
-  'web-search',
-  'agents',
-  'behavior',
-  'commands',
-  'mcp',
-  'plugins',
-  'magic-prompts',
-  'snippets',
-  'skills.installed',
-  'skills.catalog',
-];
 
 const NAV_GROUP_ORDER = ['general', 'projects', 'opencode', 'content'] as const;
 
@@ -201,7 +171,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   }, [runtimeCtx, isMobile, visiblePageSlugs]);
 
   const sortedFilteredPages = React.useMemo(() => {
-    const rank = new Map<SettingsPageSlug, number>(pageOrder.map((s, i) => [s, i]));
+    const rank = new Map<SettingsPageSlug, number>(SETTINGS_PAGE_ORDER.map((s, i) => [s, i]));
     return visiblePages
       .slice()
       .sort((a, b) => (rank.get(a.slug) ?? 999) - (rank.get(b.slug) ?? 999));
@@ -573,6 +543,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         return <MagicPromptsPage />;
       case 'snippets':
         return <SnippetsPage />;
+      case 'quick-messages':
+        return <QuickMessagesPage />;
       case 'git':
         return <GitPage />;
       case 'integrations':
