@@ -35,8 +35,6 @@ priv fn account_facts(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     out.push("sync", .Bool(sync))
     out.push("secrets", .Bool(secrets))
     out.push("proxy", .Str(outbound_proxy_raw(config, config.image.api.clone())))
-    // Pictures live elsewhere, and a loopback service never goes through a proxy.
-    out.push("outside", .Str(outbound_proxy_raw(config, "https://pictures.invalid/")))
     let (port, auth) = pages.with_mutex { mut p => (p.opencode.port, p.opencode.auth.clone()) }
     if port == 0 { port = config.upstream; auth = config.upstream_auth.clone() }
     out.push("opencode", .Str(if port == 0 { "" } else { "http://127.0.0.1:$port" }))
@@ -225,6 +223,7 @@ priv fn account_asked(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
         let out = std.json.object()
         out.push("id", ask.get("id") ?? .Null)
         out.push("value", match field_text(ask, "op") {
+            "route" => .Str(outbound_proxy_raw(config, value.as_str() ?? "")),
             "profile" => .Bool(ocsettings.readable_profile(value, occomposer.profile_key)),
             "plugin-switches" => .Bool(!config.managed || switch_refresh(config)),
             "memory-turn" => { page_wait(pages, MEMORY_TURN); .Bool(true) },

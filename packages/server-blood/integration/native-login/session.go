@@ -348,6 +348,9 @@ func loginHTTP(ctx context.Context, api, token, method, path string, body []byte
 	return loginSend(ctx, api, token, method, path, body, kind)
 }
 
+// The deadline of the context alone ends such a request.
+type loginPatient struct{}
+
 func loginSend(ctx context.Context, origin, token, method, path string, body []byte, kind string) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, origin+path, bytes.NewReader(body))
 	if err != nil {
@@ -366,6 +369,11 @@ func loginSend(ctx context.Context, origin, token, method, path string, body []b
 	client, ok := loginClientFor()
 	if !ok {
 		return 0, nil, accountUnavailable
+	}
+	if ctx.Value(loginPatient{}) != nil {
+		patient := *client
+		patient.Timeout = 0
+		client = &patient
 	}
 	resp, err := client.Do(req)
 	if err != nil {

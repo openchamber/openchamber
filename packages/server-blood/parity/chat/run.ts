@@ -126,7 +126,7 @@ export function compare(a: Transcript, b: Transcript): string[] {
     }
     [a, b] = [a, b].map((t) => ({ ...t, events: t.events.filter((line) => !signal.test(line)) })) as [Transcript, Transcript];
     // Here two agents start side by side, or a recap and an ended command race the next answer. What is said counts, its order is chance.
-    if (['leads-squad-messages', 'leads-work-send-result', 'leads-job-at-work'].includes(a.scene)) [a, b] = [a, b].map((t) => ({ ...t, events: t.events.map((line) => line.replace(/msg_stub\d+/g, 'msg_stub')).sort(), sent: [...t.sent].sort() })) as [Transcript, Transcript];
+    if (['leads-no-lead', 'leads-squad-messages', 'leads-squad-early-plan', 'leads-work-send-result', 'leads-job-at-work'].includes(a.scene)) [a, b] = [a, b].map((t) => ({ ...t, events: t.events.map((line) => line.replace(/msg_stub\d+/g, 'msg_stub')).sort(), sent: [...t.sent].sort() })) as [Transcript, Transcript];
   }
   lines('event', a.events, b.events, found);
   lines('queue event', a.queue, b.queue, found);

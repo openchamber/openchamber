@@ -80,7 +80,7 @@ priv fn watch_replay(config: Access, heard: Map<str,u64>, mut told: Vec<str>) ->
         .Some(!(result is .Deliver))
     }
     if !saved || !dispatch_allowed(config) { return false }
-    let lock = result_owner(config) ?? return false
+    let lock = work_owner(config,1000000000) ?? return false
     defer release_results(move lock)
     let id = config.watch_owner.clone()
     if lock.file.fork_pending || lock.file.quarantined.contains(id) { return false }

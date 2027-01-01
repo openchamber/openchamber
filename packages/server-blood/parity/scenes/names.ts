@@ -21,5 +21,7 @@ const signIn = (host: string, path = '/health'): Step[] => {
     [`GET ${base}/att_names`]: { json: { data: { status: 'pending' } } },
   } }, { method: 'POST', target: `${base}/att_names/callback`, auth: 'hub', body: { code: `${back}?code=invented&state=word` } }];
 };
-for (const host of ['localhost', '127.0.0.1']) for (const path of ['/health', '/api/nothing-here']) out.push({ name: `names: sign-in back to ${host}${path}`, world: {}, steps: signIn(host, path) });
+for (const host of ['localhost', '127.0.0.1']) for (const path of ['/health', '/api/nothing-here']) out.push({ name: `names: sign-in back to ${host}${path}`, world: {}, steps: signIn(host, path),
+  // The player pairs its hub and its phone on first use, so the list depends on which scenes went before.
+  skip: '^remote-clients' });
 export default out;

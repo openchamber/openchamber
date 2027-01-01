@@ -485,7 +485,7 @@ priv fn prepare_drive_transition(
     now_ms: u64,
 ) -> DriveTransition {
     match outcome {
-        .None => .Stay
+        .None | .Held => .Stay
         .StartSse { config: scfg, rejected_head, pause_reads, peer_read } => {
             if pause_reads { mark_wipe_rx(mut conn) }
             if rejected_head {
