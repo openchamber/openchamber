@@ -335,7 +335,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
     if head.headers.get("cache-control") == .Some("no-store") && !web_private(ask.path) { head.headers.remove("cache-control") }
     if web_squeezes(rules, ask, head.headers.get("content-type") ?? "", head.headers.get("cache-control") ?? "",
         head.headers.get("content-range").is_some()) && (ask.path != "/robots.txt" || !ask.read) &&
-        (ask.path != "/api/openchamber/realtime-proxy/sse" || head.status >= 400) { web_vary(mut head.headers, "Accept-Encoding") }
+        (ask.path != "/api/openchamber/realtime-proxy/sse" || (head.status >= 400 && head.status != 404)) { web_vary(mut head.headers, "Accept-Encoding") }
 }
 
 // Addresses whose handler reads its body the way express.json gave it. A group
