@@ -23,6 +23,11 @@ priv fn holos_english(text: str) -> str needs { Sherpa } {
     out
 }
 
+priv fn holos_latin(text: str) -> bool {
+    for i in 0..text.len() { if latin(text, i) { return true } }
+    false
+}
+
 priv fn latin(text: str, i: u64) -> bool {
     if i >= text.len() { return false }
     let c = text.byte(i) | 32

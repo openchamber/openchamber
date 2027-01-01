@@ -239,7 +239,7 @@ priv fn via_settle(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
 }
 
 priv fn via_here(config: Access, session: str, message: str) -> Option<ViaMark> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
-    let answer = marks_read(config,session) catch { _ => return .None }
+    let answer = marks_read(config,session) ?? return .None
     via_of(push_get(answer,"metadata"),message)
 }
 

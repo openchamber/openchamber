@@ -288,7 +288,7 @@ priv fn move_worktree(seat: MoveSeat, project: str, body: std.json.Value) -> (st
     let scope = git_group_scope(seat.config, project)
     let bound = repo_bind(project) ?? fail project_stopped("The repository is unavailable")
     scope.git_origin = .Some(bound.clone())
-    let meta = seat.meta.clone()
+    let meta = seat.meta
     meta.route_id = 272
     let tree = tree_scope(scope, bound, project, body, 272) ?? fail project_stopped("Worktree not authorized")
     let _ = contributor_repository(bound.common_dir, scope.profile.path)
@@ -473,7 +473,7 @@ priv fn move_carry(seat: MoveSeat, carry: MoveCarry, directory: str, mut ledger:
     for file in carry.files {
         let target = move_inside(directory, file.path)?
         move_real_inside(directory, target, file.path)?
-        let parent = std.path.parent(target) ?? directory.clone()
+        let parent = std.path.parent(target) ?? "$directory"
         std.sys.Fs.make_dir_all(parent) ?? fail move_unsaved()
         move_real_inside(directory, target, file.path)?
         let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(target), .CreateNew, file.mode ?? 0o644) ?? fail move_unsaved()

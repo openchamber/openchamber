@@ -386,7 +386,7 @@ priv fn space_archive_segment_after(text: str) -> Option<(str, str)> {
     let (segment, rest) = if slash_opt is .Some(at) {
         (text[0..at].clone(), text[at..text.len()].clone())
     } else {
-        (text.clone(), "".clone())
+        (text.clone(), "")
     }
     .Some((segment, rest))
 }
@@ -490,7 +490,7 @@ priv fn space_archive_guard(data_dir: str, method: str, path: str, query: str = 
     if method == "GET" || method == "HEAD" || method == "OPTIONS" { return SpaceArchiveDecision {} }
     let root = space_archive_root(data_dir)
     if method == "POST" && (std.text.eq_ignore_ascii_case(path, "/api/session") || std.text.eq_ignore_ascii_case(path, "/api/session/")) {
-        let params = std.url.QueryParams.parse(query) catch { _ => std.url.QueryParams.new() }
+        let params = std.url.QueryParams.parse(query) ?? std.url.QueryParams.new()
         let directories: Vec<str> = []
         for value in params.get_all("directory") { directories.push(value.clone()) }
         for value in params.get_all("location[directory]") { directories.push(value.clone()) }
@@ -500,8 +500,8 @@ priv fn space_archive_guard(data_dir: str, method: str, path: str, query: str = 
         }
         for directory in directories {
             if space_archive_is_under(root, directory) {
-                return SpaceArchiveDecision { pass: false, status: 409, code: "archive_directory_read_only".clone(),
-                    message: "This folder holds the chats of a deleted space. Start the chat in a project.".clone() }
+                return SpaceArchiveDecision { pass: false, status: 409, code: "archive_directory_read_only",
+                    message: "This folder holds the chats of a deleted space. Start the chat in a project." }
             }
         }
     }
@@ -522,8 +522,8 @@ priv fn space_archive_guard(data_dir: str, method: str, path: str, query: str = 
             decoded ?? matched.clone()
         } else { matched.clone() }
         if locked.contains(id) {
-            return SpaceArchiveDecision { pass: false, status: 409, code: "archived_chat_read_only".clone(),
-                message: "This chat belongs to a deleted space and is read-only.".clone() }
+            return SpaceArchiveDecision { pass: false, status: 409, code: "archived_chat_read_only",
+                message: "This chat belongs to a deleted space and is read-only." }
         }
     }
     SpaceArchiveDecision {}
@@ -553,7 +553,7 @@ priv fn space_archive_refusal(name: str, too_large: Vec<str>, failed: u64, liste
     details.push("tooLarge", space_archive_strings_json(too_large))
     details.push("failed", std.json.Value.from_u64(failed))
     details.push("listed", .Bool { value: listed })
-    SpaceFault { code: "chats_not_saved".clone(), message: "The chats of \"$name\" could not be saved.", details: details.finish() }
+    SpaceFault { code: "chats_not_saved", message: "The chats of \"$name\" could not be saved.", details: details.finish() }
 }
 
 priv fn space_archive_taken_parent(taken: Vec<SpaceArchiveTaken>, id: str) -> str {

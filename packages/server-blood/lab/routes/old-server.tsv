@@ -981,8 +981,8 @@ group	method	path	old source at ee5b826bb2	seen	registered in Blood
 11 speech	GET	/api/dictation/status	packages/web/server/lib/dictation/runtime.ts:159	live	yes
 11 speech	POST	/api/dictation/tts/speak	packages/web/server/lib/dictation/runtime.ts:123	live	yes
 11 speech	WS	/api/dictation/ws		socket	yes
-11 speech	POST	/api/stt/transcribe	packages/web/server/lib/tts/routes.ts:140	live	?
-11 speech	POST	/api/text/summarize	packages/web/server/lib/tts/routes.ts:140	live	?
+11 speech	POST	/api/stt/transcribe	packages/web/server/lib/tts/routes.ts:140	live	yes
+11 speech	POST	/api/text/summarize	packages/web/server/lib/tts/routes.ts:140	live	yes
 11 speech	POST	/api/tts/say/speak	packages/web/server/lib/tts/routes.ts:273	live	yes
 11 speech	GET	/api/tts/say/status	packages/web/server/lib/tts/routes.ts:269	live	yes
 11 speech	POST	/api/tts/speak	packages/web/server/lib/tts/routes.ts:143	live	yes
@@ -994,7 +994,7 @@ group	method	path	old source at ee5b826bb2	seen	registered in Blood
 11 speech	PUT	/api/voice/keys	packages/web/server/lib/tts/routes.ts:90	live	yes
 11 speech	GET	/api/voice/opencode/models	packages/web/server/lib/tts/routes.ts:108	live	yes
 11 speech	POST	/api/voice/opencode/speech	packages/web/server/lib/tts/routes.ts:117	live	yes
-11 speech	POST	/api/voice/token	packages/web/server/lib/tts/routes.ts:140	live	?
+11 speech	POST	/api/voice/token	packages/web/server/lib/tts/routes.ts:140	live	yes
 12 extensions	GET	/api/guest-files/{}/{}	packages/web/server/lib/guests/routes.ts:988	live	?
 12 extensions	GET	/api/guests	packages/web/server/lib/guests/routes.ts:392	live	yes
 12 extensions	POST	/api/guests	packages/web/server/lib/guests/routes.ts:415	live	yes
