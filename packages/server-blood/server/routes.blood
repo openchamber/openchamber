@@ -28,7 +28,7 @@ priv struct Health {
     pub openCodeProxy: Option<str> = .None,
     pub openCodeWatchShortage: std.json.Value = .Null,
     pub lastOpenCodeHealthFailure: Option<str> = .None,
-    pub lastManagedOpenCodeProcess: Option<str> = .None,
+    pub lastManagedOpenCodeProcess: std.json.Value = .Null,
     pub lastOpenCodeRestartDiagnostics: Option<str> = .None,
     pub opencodeBinaryResolved: Option<str> = .None,
     pub opencodeBinarySource: Option<str> = .None,
@@ -55,7 +55,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
     theme_change: std.sync.Shared<std.sync.Mutex<bool>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
     output: std.sync.Shared<std.sync.Mutex<GitOutput>>, voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>,
     uploads: std.sync.Channel<UploadJob>, bells: std.sync.Shared<Bells>, skills: std.sync.Shared<std.sync.Mutex<Skills>>): http.Exchange, http.Ticker
-    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
+    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable, tls.Tls } {
     let peers: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
     let previews: std.sync.Mutex<PreviewTunnels> = std.sync.Mutex.new(PreviewTunnels { live: Vec.new_linear<PreviewBridge>() })
     defer preview_shutdown(move previews)
@@ -1218,37 +1218,9 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             return pages.with_mutex { mut p => http.Outcome.Reply(status_snapshot(mut p, req, config, nodes, paired)) }
         }
         if meta.route_id == 1 {
-            let (up, fault, shortage) = pages.with_mutex { mut p =>
-                ((config.managed && p.opencode.port != 0) || p.opencode.external_ready, p.opencode.error.clone(), p.opencode.shortage.clone())
-            }
-            let port = if config.opencode_public_port != 0 { config.opencode_public_port } else { config.upstream }
-            let health = Health {
-                serverId: config.server_id.clone(),
-                timestamp: std.time.format_rfc3339(std.sys.Clock.wall()),
-                openchamberVersion: version.clone(),
-                runtime: config.runtime.clone(),
-                compatibility: Compatibility {
-                    capabilities: installed(),
-                    pendingCapabilities: ["api.session-revert-conversation-only.v1"],
-                },
-                openCodePort: if up && port != 0 { .Some(port) } else { .None },
-                openCodeRunning: up,
-                isOpenCodeReady: up,
-                openCodeSecureConnection: config.external_password,
-                openCodeAuthSource: if config.external_password { .Some("user-env") } else { .None },
-                openCodeProxy: .None,
-                openCodeWatchShortage: if config.managed { move shortage } else { .Null },
-                lastOpenCodeError: if fault.is_empty() { .None } else { .Some(fault) },
-                opencodeBinaryResolved: if config.opencode_binary.is_empty() { .None } else { .Some(config.opencode_binary.clone()) },
-                opencodeBinarySource: if !config.opencode_binary.is_empty() { .Some("managed") }
-                    else if config.external_core || config.upstream != 0 { .Some("external") } else { .None },
-                desktopNotifyEnabled: config.desktop_notify,
-                apiOnly: config.api_only,
-            }
-            let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
-            let body = std.json.encode(health)
-            if !health_local(fields, scope_state(pages, fields, meta.conn_id)) { body = health_public(body) }
-            return .Reply(http.Response { status: 200, content_type: "application/json; charset=utf-8", headers: "", body: .Text(move body) })
+            let full = health_response(version.clone(), config, pages)
+            if health_local_peer(req, config, pages, meta) { return .Reply(full) }
+            return .Reply(health_public_response(move full))
         }
         let path = std.text.from_utf8_slice(req.path()) ?? ""
         if event_socket(meta.route_id) {

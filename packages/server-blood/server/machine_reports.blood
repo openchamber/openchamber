@@ -168,6 +168,12 @@ priv fn machine_notice(pages: std.sync.Shared<std.sync.Mutex<Pages>>, status: st
 }
 
 priv fn machine_capabilities(mut local: ocnodes.Local) {
+    // Each capability names behavior this machine serves:
+    // node pairing/status; outbox 1930/1931; satellite 2140/2141;
+    // project key/sealed copy 1921/1922; update-check/install 801/803;
+    // quota 193 and 1294-1297; limit resets 1297/1298; agent-action 183;
+    // schedule approval on 183; node secret 2113-2115; squad 183;
+    // coordinator versions on 183; session move 1940-1943.
     local.capabilities = ["node.hub.v1","node.delegation.v1","node.satellite.v1","node.project-files.sealed.v1",
         "node.update.v1","node.quota.v1","node.quota-limit-resets.v1","node.agent-tools.v1",
         "node.schedule-approval.v1",NODE_SECRET_FEATURE,"node.squad.v1","node.squad.coordinator.v1",

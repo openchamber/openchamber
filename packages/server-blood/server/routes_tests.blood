@@ -46,6 +46,12 @@ test "health and desktop preflights are live before OpenCode is ready" {
             assert body.contains("\"isOpenCodeReady\":false")
             assert body.contains("\"openCodeWatchShortage\":null")
             assert body.contains("\"openchamberVersion\":\"1.2.3\"")
+            assert body.contains("\"openCodeApiPrefix\":\"\"")
+            let remote = app.call(http.TestReq.get("/health").host("localhost:4321").header("x-forwarded-for", "203.0.113.1"))
+            assert remote.status == 200
+            let remote_body = std.text.from_utf8_slice(remote.body)?
+            assert remote_body.contains("\"isOpenCodeReady\":false") && remote_body.contains("\"openCodeWatchShortage\":null")
+            assert !remote_body.contains("openCodeApiPrefix") && !remote_body.contains("opencodeLaunchBinary")
             assert app.call(http.TestReq.get("/missing").host("localhost:4321")).status == 404
             assert app.call(http.TestReq.get("/api/github").host("localhost:4321")).status == 401
             for path in ["/api/git/status", "/api/terminal/ws", "/api/terminal/shells", "/api/fs/find-by-name", "/api/session", "/auth/session",

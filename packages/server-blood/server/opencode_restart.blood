@@ -19,6 +19,7 @@ priv struct OpencodeLink {
     external_ready: bool = false,
     external_bootstrapped: bool = false,
     error: str = "",
+    last_process: str = "",
     shortage: std.json.Value = .Null,
     waiting: Map<u64, OpencodeWait> = Map.new(),
     replies: Vec<http.OffloadResult<http.Outcome>> = [],
@@ -221,6 +222,11 @@ priv fn opencode_halted(pages: std.sync.Shared<std.sync.Mutex<Pages>>, server: h
     !server.is_ready() || pages.with_mutex { mut p => p.opencode.stopped }
 }
 
+priv fn managed_process_snapshot(pid: u32) -> str {
+    if pid == 0 { return "" }
+    "{\"pid\":$pid,\"exitCode\":null,\"signalCode\":null,\"stderrTail\":\"\"}"
+}
+
 priv fn opencode_down(pages: std.sync.Shared<std.sync.Mutex<Pages>>, message: str) -> http.Response needs { std.sys.Clock } {
     pages.with_mutex { mut p =>
         p.opencode.error = message.clone()
@@ -264,6 +270,7 @@ priv fn opencode_restart(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     let .Some(switches) = switch_install(config) else { return opencode_failed("Plugin switches could not be prepared") }
     DuplexIO.close(0)
     pages.with_mutex { mut p =>
+        if p.opencode.pid != 0 { p.opencode.last_process = managed_process_snapshot(p.opencode.pid) }
         p.opencode.port = 0
         p.opencode.pid = 0
         p.opencode.shortage = .Null
@@ -288,7 +295,9 @@ priv fn opencode_restart(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     if mark.is_empty() || !duplex_prepare(mut plugin) { return opencode_down(pages, "OpenCode launch failed") }
     let begun: Option<ocprocess.Child> = try ocprocess.begin(config.opencode_binary, "${config.profile.path}/opencode", plugin, switches, config.opencode_env, mark)
     let .Some(child) = move begun else { DuplexIO.close(0); return opencode_down(pages, "OpenCode launch failed") }
+    let new_pid = child.pid()
     if !opencode_begun(config, pages, server, mut child) {
+        pages.with_mutex { mut p => if new_pid != 0 { p.opencode.last_process = managed_process_snapshot(new_pid) } }
         managed_close(config)
         DuplexIO.close(0)
         ocprocess.discard(move child)
@@ -340,9 +349,16 @@ priv fn opencode_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Page
     needs { ExternalCore, DuplexIO, WatchProbe, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.os.Libc, http.Client } {
     if config.external_core {
         let next: u64 = 0
+        let reported_port = if config.opencode_public_port != 0 { config.opencode_public_port } else { config.upstream }
         while !pages.with_mutex({ mut p => p.opencode.stopped }) {
             if std.sys.Clock.now() >= next {
                 let up = ready(config)
+                pages.with_mutex { mut p =>
+                    if up { p.opencode.error = "" }
+                    else if p.opencode.error.is_empty() {
+                        p.opencode.error = "External OpenCode server on port $reported_port is not responding"
+                    }
+                }
                 opencode_external_tick(pages, up)
                 next = std.sys.Clock.now() + (if up { 15000000000 } else { 2000000000 })
             }

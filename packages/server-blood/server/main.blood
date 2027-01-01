@@ -586,7 +586,7 @@ priv fn launch() -> u8 needs { Front, Natives, std.sys.Host, std.tasks.Tasks, oc
                     !durable_requested() || !config.desktop_embedded || !desktop_window(config) ||
                     config.dist.is_empty() || DesktopChannel.open() != 1 { return 78 }
                 config.desktop_channel = true
-                config.desktop_notify = std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true")
+                if std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true") { config.desktop_notify = true }
             }
             if durable_requested() {
                 if !valid_profile(config) { return 78 }

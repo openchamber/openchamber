@@ -122,6 +122,13 @@ priv fn npm_registry_env() -> str needs { std.sys.Env, std.sys.Fs, std.os.Libc }
     "https://registry.npmjs.org"
 }
 
+priv fn desktop_notify_enabled() -> bool needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true") { return true }
+    if std.sys.Env.var("OPENCHAMBER_RUNTIME") == .Some("desktop") { return true }
+    let exe = std.sys.Fs.resolve("/proc/self/exe") ?? ""
+    std.text.ascii_lower_str(exe).contains("openchamber-server")
+}
+
 priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idna, std.sys.Env, std.sys.Fs, std.os.Libc } {
     let token = std.sys.Env.var("OPENCHAMBER_LOCAL_TOKEN") ?? ""
     let raw = std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_PORT") ?? ""
@@ -149,6 +156,7 @@ priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idn
         desktop_lan: desktop && kept && std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") == .Some("true"),
         desktop_lan_blocked: std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON") ?? "",
         overview: ocsettings.overview_enabled(std.sys.Env.var("OPENCHAMBER_OVERVIEW_ENABLED") ?? ""),
+        desktop_notify: desktop_notify_enabled(),
         desktop_voice: std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_VOICE") == .Some("embedded") &&
             std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty(),
         speech: speech_env(std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty()),
