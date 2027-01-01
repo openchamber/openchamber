@@ -161,7 +161,7 @@ priv fn configure_owned_access(mut config: Access, pins: SupervisedPaths)
 priv fn image_serve(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
     handle: http.ServerHandle, signals: std.sys.SignalWatcher)
-    needs { occrypt.Crypto, ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+    needs { occlassify.Resolver, occrypt.Crypto, Sherpa, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks, std.sys.Env } fails { std.sys.IoError, http.RouteConflict } {
     // Never start a second owner if the guest registry already has a writer.
     let active = ochandoff.has_managed_host() && ochandoff.has_binding() && owned_live(gate)
@@ -303,7 +303,7 @@ priv fn paired_run(access: Access, guests: std.sync.Mutex<GuestOwner>,
     config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
     writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
     server: http.ServerHandle, signals: std.sys.SignalWatcher, portable: bool)
-    needs { occrypt.Crypto, ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+    needs { occlassify.Resolver, occrypt.Crypto, Sherpa, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, tls.Tls, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
         PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
     provide { ManagedZipOwner(access,gate,guests,state,db,portable) } {
         if managed_clock_config(config) is .Some(local) {

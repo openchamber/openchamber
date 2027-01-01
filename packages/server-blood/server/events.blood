@@ -310,6 +310,9 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     pages.with_mutex { mut p => search_event(mut p.indexing, accepted.directory, payload) }
     pages.with_mutex { mut p => node_event_publish(mut p,payload) }
     pages.with_mutex { mut p => action_event(mut p, payload) }
+    if config.managed && !config.external_core {
+        pages.with_mutex { mut p => chat_cleanup_observe(mut p, config, payload.clone()) }
+    }
     let happened = field_text(payload, "type")
     if happened.starts_with("session.execution.") || happened == "session.deleted" || happened == "session.moved" {
         pages.with_mutex { mut p =>
@@ -353,7 +356,7 @@ priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std
     if !admission.forward { return }
     let .Some(delivery) = e.hub.accept(.Host, block, placement) else { return }
     let heard = observe_event(pages, payload)
-    pages.with_mutex { mut p => goal_observe(mut p,payload) }
+    pages.with_mutex { mut p => goal_observe(mut p,payload); ext_hear(mut p,payload,accepted.directory) }
     queue.with_mutex { mut owner => waits_event(mut owner.waits, payload) }
     // The folder of the chat, whichever project it is in.
     let home = if accepted.directory != "global" { accepted.directory.clone() } else { placement.clone() }

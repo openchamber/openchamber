@@ -52,7 +52,22 @@ priv fn panel_checkpoint(config: Access) -> Option<str> needs { std.sys.Fs, std.
     .Some(std.json.encode(file))
 }
 
-priv fn lead_panel_read(config: Access, action: str, input: std.json.Value) -> oclead.Reply
+// Everything about a team only this server sees.
+priv fn lead_sight(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: str, chats: std.json.Value) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let away: Vec<std.json.Value> = []
+    if return_book(config) is .Some(book) {
+        for row in book.rows {
+            if !row.run.is_empty() { continue }
+            away.push(squad_fields([("id",.Str(row.session.clone())),("node",.Str(row.node.clone())),("parentID",.Str(row.parent.clone())),
+                ("title",if row.title.is_empty() { .Null } else { .Str(row.title.clone()) }),("closed",.Bool(!row.closed.is_empty()))]))
+        }
+    }
+    let (now,reviewing) = pages.with_mutex { mut p => (p.lead_time.sight(owner,machine_time()),p.lead_reviews.owner == owner && !p.lead_reviews.state.is_null()) }
+    lead_merge(now,squad_fields([("sessions",chats.clone()),("delegations",queue_list(away)),("reviewing",.Bool(reviewing))]))
+}
+
+priv fn lead_panel_read(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, action: str, input: std.json.Value) -> oclead.Reply
     needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock } {
     let failed = lead_error(503)
     let denied = lead_error(403)
@@ -69,7 +84,7 @@ priv fn lead_panel_read(config: Access, action: str, input: std.json.Value) -> o
     let db = ocorchestrator.open(config.profile.path) ?? return failed
     defer db.close()
     let reply = if action == "lead.readReview" { oclead.read_review(db,scope) ?? return failed }
-        else if action == "lead.overview" && input.get_view("before").is_some() { oclead.board_overview(db,scope,config.root,input) ?? return failed }
+        else if action == "lead.overview" && input.get_view("before").is_some() && queue_flag(input,"compact") { oclead.board_overview(db,scope,config.root,input) ?? return failed }
         else {
             let host = squad_local_host(config,owner,[])
             if action == "lead.poolDetails" {
@@ -84,7 +99,8 @@ priv fn lead_panel_read(config: Access, action: str, input: std.json.Value) -> o
                 if action == "lead.boardView" { oclead.board(db,scope,input,roster,runs,false,oclead.no_messages) ?? return failed }
                 else {
                     let start = queue_value(queue_value(squad_link(session.row),"lead"),"at")
-                    oclead.overview(db,scope,config.root,input,session.row,roster,runs,action == "lead.refreshOverview") { req =>
+                    let sight = lead_sight(config,pages,owner,queue_value(inventory,"chats"))
+                    oclead.overview(db,scope,config.root,input,session.row,roster,runs,sight,action == "lead.refreshOverview") { req =>
                         recap_io(config,db,start,req)
                     } ?? return failed
                 }

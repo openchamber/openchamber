@@ -23,6 +23,7 @@ if [[ $OC_PRIVATE_WORKFLOW == paired ]]; then
     sources+=("$(realpath -e "$source")")
   done
 fi
+bash isolated.sh bun --no-install distribution/guest-page.mjs "$stage"
 if [[ ${OC_DEV:-} == 1 ]]; then
   # Keep the two independent tools warm across edits to server.main.
   npm=$(sha256sum integration/native-npm-owner/{build.sh,owner/*.{blood,c}} "$compiler" "${BLOOD_CC:-$(command -v clang)}")

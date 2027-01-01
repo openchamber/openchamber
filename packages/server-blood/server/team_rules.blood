@@ -169,7 +169,7 @@ priv struct TeamWatch {
 
 // The file's identity, not its text: reading starts after this, so an edit
 // made in between shows up as one more change.
-priv fn team_files(config: Access) -> Option<Map<str,str>> needs { std.sys.Fs, std.os.Libc } {
+priv fn team_files(config: Access, suffix: str = TEAM_SUFFIX) -> Option<Map<str,str>> needs { std.sys.Fs, std.os.Libc } {
     let files: Map<str,str> = Map.new()
     let dir = "${config.profile.path}/leads"
     let list = std.sys.Fs.list(dir) catch {
@@ -177,8 +177,8 @@ priv fn team_files(config: Access) -> Option<Map<str,str>> needs { std.sys.Fs, s
         std.sys.IoError { .. } => return .None,
     }
     for entry in list {
-        if !entry.name.ends_with(TEAM_SUFFIX) { continue }
-        let id = entry.name[0..entry.name.len() - TEAM_SUFFIX.len()].clone()
+        if !entry.name.ends_with(suffix) { continue }
+        let id = entry.name[0..entry.name.len() - suffix.len()].clone()
         if !lead_id(id) { continue }
         let st = std.os.lstat("$dir/${entry.name}") ?? continue
         let time = std.sys.stat_mtime(st)

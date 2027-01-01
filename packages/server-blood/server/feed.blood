@@ -107,6 +107,7 @@ priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std
                         if e.retry != 0 { p.usage_events.push(("", "")) }
                         warming_connected(mut p.warming)
                         lead_sleep_connected(mut p.lead_sleep)
+                        chat_cleanup_connect(mut p, config)
                         p.quiet.reset()
                     }
                 }
@@ -220,6 +221,7 @@ priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sy
                 p.lead_time.lose(machine_time())
                 p.page_work.touched = true
                 search_gap(mut p.indexing)
+                chat_cleanup_disconnect(mut p)
                 let _ = p.activity.reconnect()
             }
         } else {

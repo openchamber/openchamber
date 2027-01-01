@@ -1,0 +1,337 @@
+namespace ocforge
+
+// Tests for the rules of extension trackers, run against a small host that
+// keeps files and memory in a map and answers the service from a table.
+
+priv fn st_get(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, key: str) -> Option<str> {
+    state.with_mutex { mut m => (try m.get(key)).ok() }
+}
+
+priv fn st_set(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, key: str, value: str) {
+    state.with_mutex { mut m => { m.insert(key.clone(), value.clone()); () } }
+}
+
+priv fn st_add(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, key: str, value: std.json.Value) {
+    let raw = st_get(state, key.clone()) ?? "[]"
+    let held = std.json.Value.parse(raw) ?? list([])
+    let rows = arr(held)
+    rows.push(value.clone())
+    st_set(state, key, dump(list(rows)))
+}
+
+priv fn st_set_answer(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, method: str, value: std.json.Value) {
+    let raw = st_get(state, "answers".clone()) ?? "{}"
+    let held = std.json.Value.parse(raw) ?? obj([])
+    st_set(state, "answers".clone(), dump(with(held, method, value)))
+}
+
+priv fn calls_count(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> u64 {
+    let raw = st_get(state, "calls".clone()) ?? "[]"
+    let held = std.json.Value.parse(raw) ?? list([])
+    held.len()
+}
+
+priv fn last_call_request(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>) -> std.json.Value {
+    let raw = st_get(state, "calls".clone()) ?? "[]"
+    let held = std.json.Value.parse(raw) ?? list([])
+    held.at(held.len() - 1) ?? .Null
+}
+
+priv fn test_guest(id: str, contribution: std.json.Value) -> std.json.Value {
+    obj([
+        ("id", s(id.clone())), ("name", s("YouTrack Bridge")), ("version", s("1.0.0")), ("packageRoot", s("/pkg/yt")), ("enabled", b(true)),
+        ("service", obj([("entry", s("service/main.js")), ("runtime", s("host")), ("provides", list([s("tracker")]))])),
+        ("tracker", contribution.clone()), ("capabilityGrants", list([s("service")])),
+    ])
+}
+
+priv fn test_contribution() -> std.json.Value {
+    obj([
+        ("wire", n(1)), ("label", s("YouTrack")), ("instances", obj([("kind", s("user")), ("label", s("Server address"))])),
+        ("auth", obj([
+            ("token", obj([("header", s("authorization")), ("scheme", s("bearer"))])),
+            ("oauth", obj([("authorizeUrl", s("/hub/auth")), ("tokenUrl", s("/hub/token")), ("scopes", list([s("YouTrack")]))])),
+        ])),
+        ("capabilities", obj([("multipleAccounts", b(true)), ("stateUpdate", b(true)), ("labels", b(true)), ("priority", b(false)), ("fields", b(false)),
+            ("filters", obj([("people", b(true)), ("priority", b(false)), ("saved", b(true))]))])),
+        ("stateFilters", list([s("open"), s("all"), s("todo")])), ("identifier", s("key-number")),
+        ("urls", obj([("item", list([s("/issue/{id}")]))])),
+    ])
+}
+
+priv fn fake_set_guests(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, guests: Vec<std.json.Value>) {
+    st_set(state, "guests".clone(), dump(list(guests)))
+}
+
+priv fn fake_set_answer(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, method: str, value: std.json.Value) {
+    st_set_answer(state, method, value)
+}
+
+priv fn fake_connect(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, account_id: str, login: str) -> std.json.Value needs { Host } fails { Fail } {
+    fake_set_answer(state, "auth.probe", obj([("ok", b(true)), ("data", obj([("supported", b(true))]))]))
+    fake_set_answer(state, "auth.verify", obj([("ok", b(true)), ("data", obj([("account", obj([("id", s(account_id)), ("login", s(login))]))]))]))
+    ext_tracker_call("ext-yt", "auth.connectToken", obj([("instance", s("https://yt.example.com")), ("token", s("secret-1"))]))?
+}
+
+layer Host.TrackerFake(state: std.sync.Shared<std.sync.Mutex<Map<str, str>>>): Host {
+    fn send(ask: Ask) -> Heard {
+        let raw = match st_get(state, "send:${ask.url}") { .Some(x) => x, .None => return Heard { error: "network" } }
+        let saved = std.json.Value.parse(raw) ?? obj([])
+        let status = count(saved, "status").to_u16()
+        let body = if is_text(g(saved, "body")) { text(g(saved, "body")) } else { "" }
+        Heard { status, body: std.bytes.of_str(body) }
+    }
+    fn send_all(asks: Vec<Ask>) -> Vec<Heard> { [Heard { error: "network" } for _ in asks] }
+    fn now() -> u64 { 1800000000000 }
+    fn sleep(ms: u64) {}
+    fn random(n: u64) -> Vec<u8> { [7 for _ in 0..n] }
+    fn sha256(text: str) -> Vec<u8> { [0 for _ in 0..32] }
+    fn load(name: str) -> Option<str> fails { Fail } { st_get(state, "file:$name") }
+    fn save(name: str, text: str) fails { Fail } { st_set(state, "file:$name", text) }
+    fn exists(path: str) -> bool { false }
+    fn lock(name: str) fails { Fail } {}
+    fn unlock(name: str) {}
+    fn recall(key: str) -> Option<str> { st_get(state, "mem:$key") }
+    fn keep(key: str, value: Option<str>) {
+        match value {
+            .Some(text_value) => st_set(state, "mem:$key", text_value),
+            .None => state.with_mutex { mut m => { let _ = m.remove("mem:$key".clone()); () } },
+        }
+    }
+    fn enter(name: str) {}
+    fn leave(name: str) {}
+    fn settings() -> std.json.Value { .Null }
+    fn remotes(directory: str) -> std.json.Value fails { Fail } { list([]) }
+    fn tracking(directory: str) -> str { "" }
+    fn contributor(directory: str) -> std.json.Value { .Null }
+    fn repository(directory: str) -> std.json.Value fails { Fail } { .Null }
+    fn ssh_name(alias: str, user: str) -> str { alias.clone() }
+    fn ssh_key(reference: str) -> Option<str> { .None }
+    fn auxiliary(directory: str, parent: str, remote: str, kind: str, path: str) -> std.json.Value fails { Fail } { .Null }
+    fn redact(url: str) -> str { url.clone() }
+    fn fingerprint(url: str) -> str { url.clone() }
+    fn identities(account: std.json.Value, user: std.json.Value, renewed: Vec<std.json.Value>) {}
+    fn git(directory: str, args: Vec<str>, input: str, env: Vec<(str, str)>) -> Ran { Ran {} }
+    fn cli(tool: str, args: Vec<str>, env: Vec<(str, str)>, ms: u64) -> Ran { Ran {} }
+    fn env(name: str) -> str { "" }
+    fn read(path: str) -> Option<str> { .None }
+    fn home() -> str { "/home/me" }
+    fn log(text: str) { st_add(state, "logs".clone(), s(text)) }
+    fn until(ms: u64) {}
+    fn event(name: str, detail: std.json.Value) fails { Fail } { st_add(state, "events".clone(), obj([("name", s(name)), ("detail", detail.clone())])) }
+    fn guests() -> Vec<std.json.Value> fails { Fail } {
+        let raw = st_get(state, "guests".clone()) ?? "[]"
+        arr(std.json.Value.parse(raw) ?? list([]))
+    }
+    fn guest_call(guest: std.json.Value, call: GuestCall) -> GuestHeard {
+        let request = std.json.Value.parse(call.body) ?? obj([])
+        st_add(state, "calls".clone(), request.clone())
+        let method = t(request, "method")
+        let answers_raw = st_get(state, "answers".clone()) ?? "{}"
+        let answers = std.json.Value.parse(answers_raw) ?? obj([])
+        let configured = g(answers, method.clone())
+        if is_undef(configured) || configured.is_null() {
+            return GuestHeard { status: 200, body: dump(obj([("ok", b(false)), ("error", obj([("message", s("no answer for $method")), ("status", n(500))]))])) }
+        }
+        let body = if is_text(configured) { text(configured) } else { dump(configured.clone()) }
+        if st_get(state, "outbound401".clone()) == .Some("1".clone()) && configured.is_object() && g(g(configured, "error"), "status").as_f64() == .Some(401.0) {
+            let handle = t(g(request, "session"), "handle")
+            st_set(state, "outbound:$handle", dump(list([list([s("GET"), n(401)])])))
+        }
+        GuestHeard { status: 200, body }
+    }
+    fn grant(guest: str, origin: str, header: str, value: str, methods: Vec<str>, end: u64, tracker: bool) -> str { "h" }
+    fn ungrant(handle: str) -> Vec<(str, u16)> {
+        let key = "outbound:$handle"
+        let raw = match st_get(state, key.clone()) { .Some(x) => x, .None => return [] }
+        let _ = state.with_mutex { mut m => { let _ = m.remove(key.clone()); () } }
+        let rows = arr(std.json.Value.parse(raw) ?? list([]))
+        let out: Vec<(str, u16)> = []
+        for row in rows {
+            let method = text(at(row, 0))
+            let status = (int(at(row, 1)) ?? 0).to_u16()
+            out.push((method, status))
+        }
+        out
+    }
+    fn ungrant_guest(guest: str) {}
+}
+
+test "link templates compile and match only on their server and identifier shape" {
+    let issue = match etk_compile_template("/issue/{id}", "key-number") { .Ok(x) => x, .Err(_) => return }
+    assert issue.path == "^/issue/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)"
+    assert !issue.has_query
+    let query = match etk_compile_template("/agiles/{segment}/current?issue={id}", "key-number") { .Ok(x) => x, .Err(_) => return }
+    assert query.has_query && query.query_name == "issue"
+    assert query.path == "^/agiles/[^/]{1,256}/current(?:/|$)"
+    let multiple = match etk_compile_template("/{segments+}/issue/{id}", "number") { .Ok(x) => x, .Err(_) => return }
+    assert multiple.path == "^/[^/]{1,256}(?:/[^/]{1,256}){0,19}/issue/(\\d{1,16})(?:/|$)"
+    let bad = match etk_compile_template("/browse/(.*)", "key-number") { .Err(reason) => reason, .Ok(_) => "" }
+    assert bad.contains("invalid segment")
+    let bad_query = match etk_compile_template("/browse/{id}?x={id}", "key-number") { .Err(reason) => reason, .Ok(_) => "" }
+    assert bad_query.contains("query template")
+    let contribution = test_contribution()
+    let descriptor = match etk_build_descriptor("yt", contribution.clone(), ["https://yt.example.com"]) { .Ok(x) => x, .Err(_) => return }
+    let ctx = EtkContext { id: "ext-yt", guest: obj([]), guest_id: "yt", contribution, descriptor, label: "YouTrack",
+        instances: obj([("kind", s("user"))]), fixed_origin: "", token_auth: .Null, oauth_auth: .Null, service_login: .Null }
+    assert etk_match_url(ctx.clone(), s("https://yt.example.com/issue/proj-42")) == .Some(("PROJ-42".clone(), "https://yt.example.com".clone()))
+    assert etk_match_url(ctx.clone(), s("https://yt.example.com/issue/42")).is_none()
+    assert etk_match_url(ctx.clone(), s("https://other.example.com/issue/PROJ-42")).is_none()
+    assert !etk_identifier_ok("key-number", "proj-12345678901234567".clone())
+}
+
+test "a version 1 accounts file becomes version 2 and keeps the rollback snapshot" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { Host.TrackerFake(state) } {
+        let guest = test_guest("yt", test_contribution())
+        fake_set_guests(state, [guest.clone()])
+        let described = ext_tracker_descriptor(guest.clone(), .Null) ?? return
+        assert t(described, "id") == "ext-yt" && t(described, "name") == "YouTrack"
+        assert g(described, "identifierPattern") == s("^[A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16}$")
+        let listed = ext_trackers()
+        assert listed.len() == 1 && t(listed[0], "id") == "ext-yt"
+        let original = "{\"version\":1,\"trackers\":{\"ext-yt\":{\"instance\":\"https://yt.example.com\",\"client\":{\"id\":\"c-1\",\"secret\":\"shh\",\"target\":{\"authorizeUrl\":\"https://yt.example.com/hub/auth\",\"tokenUrl\":\"https://yt.example.com/hub/token\"}},\"accounts\":[{\"id\":\"u-1\",\"login\":\"mona\",\"name\":\"Mona\",\"revision\":\"11111111-1111-4111-8111-111111111111\",\"connectedAt\":900,\"status\":\"valid\",\"credential\":{\"kind\":\"token\",\"token\":\"a\",\"login\":null}}],\"activeAccountId\":\"u-1\",\"preferences\":{\"sessionComments\":true}}}}"
+        st_set(state, "file:tracker-accounts.json", original.clone())
+        let status = ext_tracker_call("ext-yt", "auth.status", obj([]))?
+        assert flag(status, "connected")
+        assert t(g(status, "account"), "id") == "https://yt.example.com\0u-1"
+        assert t(g(status, "account"), "name") == "Mona"
+        assert flag(g(status, "connect"), "hasClient")
+        let changed = ext_tracker_call("ext-yt", "preferences.set", obj([("sessionComments", b(false))]))?
+        assert !flag(changed, "sessionComments")
+        let saved = st_get(state, "file:tracker-accounts.json".clone()) ?? ""
+        assert saved.starts_with("{\n  \"version\": 2,") && saved.ends_with("}\n")
+        let parsed = std.json.Value.parse(saved) ?? return
+        let section = g(g(parsed, "trackers"), "ext-yt")
+        assert is_undef(g(section, "instance"))
+        assert t(section, "activeAccountId") == "https://yt.example.com\0u-1"
+        assert !has(section, "clients")
+        assert t(g(section, "client"), "instance") == "https://yt.example.com"
+        assert text(g(at(g(section, "accounts"), 0), "instance")) == "https://yt.example.com"
+        assert st_get(state, "file:tracker-accounts.json.v1.json".clone()) == .Some(original)
+    }
+}
+
+test "reconnecting an account replaces only that one and refuses another account" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { Host.TrackerFake(state) } {
+        fake_set_guests(state, [test_guest("yt", test_contribution())])
+        let first = fake_connect(state, "u-1", "mona")?
+        assert t(first, "activeAccountId") == "https://yt.example.com\0u-1"
+        let second = fake_connect(state, "u-2", "bob")?
+        assert t(second, "activeAccountId") == "https://yt.example.com\0u-2"
+        // A token that signs in someone else is refused for the account being reconnected.
+        fake_set_answer(state, "auth.verify", obj([("ok", b(true)), ("data", obj([("account", obj([("id", s("u-2")), ("login", s("bob"))]))]))]))
+        let wrong = match try ext_tracker_call("ext-yt", "auth.connectToken", obj([("instance", s("https://yt.example.com")), ("token", s("wrong")), ("accountId", s("https://yt.example.com\0u-1"))])) {
+            .Ok(_) => Fail { message: "", code: "" },
+            .Err(why) => why,
+        }
+        assert wrong.status == 409 && wrong.code == "ACCOUNT_MISMATCH"
+        let after = ext_tracker_call("ext-yt", "auth.status", obj([]))?
+        assert t(g(after, "account"), "id") == "https://yt.example.com\0u-2"
+        assert g(after, "accounts").len() == 2
+        // The matching account replaces its own credential and leaves the other active.
+        fake_set_answer(state, "auth.verify", obj([("ok", b(true)), ("data", obj([("account", obj([("id", s("u-1")), ("login", s("mona")), ("name", s("Mona L."))]))]))]))
+        let replaced = ext_tracker_call("ext-yt", "auth.connectToken", obj([("instance", s("https://yt.example.com")), ("token", s("fresh")), ("accountId", s("https://yt.example.com\0u-1"))]))?
+        assert t(replaced, "activeAccountId") == "https://yt.example.com\0u-2"
+        assert t(at(g(replaced, "accounts"), 0), "id") == "https://yt.example.com\0u-2"
+        assert t(at(g(replaced, "accounts"), 1), "name") == "Mona L."
+        let saved = std.json.Value.parse(st_get(state, "file:tracker-accounts.json".clone()) ?? "") ?? return
+        let stored = arr(g(g(g(saved, "trackers"), "ext-yt"), "accounts"))
+        assert stored.len() == 2
+        assert text(g(g(stored[1], "credential"), "token")) == "fresh"
+        assert text(g(stored[0], "key")) == "https://yt.example.com\0u-2"
+    }
+}
+
+test "a refused credential writes the account off only when the server gave the 401" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { Host.TrackerFake(state) } {
+        fake_set_guests(state, [test_guest("yt", test_contribution())])
+        let _ = fake_connect(state, "u-1", "mona")?
+        fake_set_answer(state, "items.list", obj([("ok", b(false)), ("error", obj([("message", s("expired")), ("status", n(401))]))]))
+        let no_server_401 = match try ext_tracker_call("ext-yt", "list", obj([])) {
+            .Ok(_) => Fail { message: "", code: "" },
+            .Err(why) => why,
+        }
+        assert no_server_401.status == 502 && no_server_401.code == "MALFORMED_PROVIDER_RESPONSE"
+        let still_valid = ext_tracker_call("ext-yt", "auth.status", obj([]))?
+        assert t(at(g(still_valid, "accounts"), 0), "status") == "valid"
+        st_set(state, "outbound401".clone(), "1".clone())
+        let refused = match try ext_tracker_call("ext-yt", "list", obj([])) {
+            .Ok(_) => Fail { message: "", code: "" },
+            .Err(why) => why,
+        }
+        assert refused.status == 401 && refused.kind == "invalid-token"
+        let invalid = ext_tracker_call("ext-yt", "auth.status", obj([]))?
+        let account = at(g(invalid, "accounts"), 0)
+        assert t(account, "status") == "invalid" && t(account, "invalidReason") == "unauthorized"
+        let before = calls_count(state)
+        let disconnected = ext_tracker_call("ext-yt", "list", obj([]))?
+        assert !flag(disconnected, "connected") && calls_count(state) == before
+    }
+}
+
+test "session comments keep the item and site its session started on" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { Host.TrackerFake(state) } {
+        fake_set_guests(state, [test_guest("yt", test_contribution())])
+        let _ = fake_connect(state, "u-1", "mona")?
+        let _ = ext_tracker_call("ext-yt", "preferences.set", obj([("sessionComments", b(true))]))?
+        fake_set_answer(state, "comments.create", obj([("ok", b(true)), ("data", obj([("comment", obj([("id", s("c-1"))]))]))]))
+        let private_origin = ext_tracker_call("ext-yt", "sessionStatus.post", obj([("kind", s("started")), ("sessionId", s("ses_1")), ("identifier", s("proj-1")), ("sessionOrigin", s("http://localhost:3000"))]))?
+        assert t(private_origin, "skipped") == "origin-not-public"
+        let started = ext_tracker_call("ext-yt", "sessionStatus.post", obj([("kind", s("started")), ("sessionId", s("ses_1")), ("identifier", s("proj-1")), ("sessionOrigin", s("https://app.example.com"))]))?
+        assert flag(started, "posted") && t(started, "commentId") == "c-1"
+        let request = g(last_call_request(state), "input")
+        assert t(request, "identifier") == "PROJ-1"
+        assert t(request, "body") == "[OpenChamber session started](https://app.example.com/?session=ses_1)"
+        let again = ext_tracker_call("ext-yt", "sessionStatus.post", obj([("kind", s("started")), ("sessionId", s("ses_1"))]))?
+        assert t(again, "skipped") == "already-posted"
+        let completed = ext_tracker_call("ext-yt", "sessionStatus.post", obj([("kind", s("completed")), ("sessionId", s("ses_1"))]))?
+        assert flag(completed, "posted")
+        assert t(g(last_call_request(state), "input"), "body") == "[OpenChamber session completed](https://app.example.com/?session=ses_1)"
+        let record = etk_accounts_session_record("ext-yt", "ses_1".clone())?
+        assert flag(record, "started") && flag(record, "completed") && t(record, "instance") == "https://yt.example.com"
+    }
+}
+
+test "browser sign-in exchanges a code and stores an OAuth account" {
+    let state: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new(std.sync.Mutex.new(Map.new()))
+    defer state.release_mutex()
+    provide { Host.TrackerFake(state) } {
+        fake_set_guests(state, [test_guest("yt", test_contribution())])
+        let client = ext_tracker_call("ext-yt", "auth.setOAuthClient", obj([("instance", s("https://yt.example.com")), ("clientId", s("client-1")), ("clientSecret", s("s3"))]))?
+        assert flag(client, "hasClient") && g(client, "accounts").len() == 0
+        let started = ext_tracker_call("ext-yt", "auth.start", obj([("origin", s("web")), ("callbackOrigin", s("https://app.example.com"))]))?
+        let url = parse_url(t(started, "authorizationUrl")) ?? return
+        assert url.origin() == "https://yt.example.com" && url.path == "/hub/auth"
+        assert (query_get(url.search.clone(), "response_type".clone()) ?? "") == "code"
+        assert (query_get(url.search.clone(), "client_id".clone()) ?? "") == "client-1"
+        assert (query_get(url.search.clone(), "redirect_uri".clone()) ?? "") == "https://app.example.com/api/tracker/ext-yt/oauth/callback"
+        assert (query_get(url.search.clone(), "scope".clone()) ?? "") == "YouTrack"
+        assert (query_get(url.search.clone(), "code_challenge_method".clone()) ?? "") == "S256"
+        let oauth_state = query_get(url.search.clone(), "state".clone()) ?? ""
+        assert !oauth_state.is_empty()
+        let wrong = match try ext_tracker_call("ext-yt", "auth.completeAuthorization", obj([("code", s("c")), ("state", s("wrong")), ("error", s("")), ("errorDescription", s(""))])) {
+            .Ok(_) => Fail { message: "", code: "" },
+            .Err(why) => why,
+        }
+        assert wrong.code == "STATE_MISMATCH"
+        fake_set_answer(state, "auth.verify", obj([("ok", b(true)), ("data", obj([("account", obj([("id", s("u-1")), ("login", s("mona"))]))]))]))
+        st_set(state, "send:https://yt.example.com/hub/token", dump(obj([("status", n(200)), ("body", s("{\"access_token\":\"at-1\",\"refresh_token\":\"rt-1\",\"token_type\":\"bearer\",\"expires_in\":3600}"))])))
+        let view = ext_tracker_call("ext-yt", "auth.completeAuthorization", obj([("code", s("code-1")), ("state", s(oauth_state)), ("error", s("")), ("errorDescription", s(""))]))?
+        assert t(view, "activeAccountId") == "https://yt.example.com\0u-1"
+        let account = at(g(view, "accounts"), 0)
+        assert t(account, "method") == "oauth" && t(account, "status") == "valid"
+        let saved = std.json.Value.parse(st_get(state, "file:tracker-accounts.json".clone()) ?? "") ?? return
+        let section = g(g(saved, "trackers"), "ext-yt")
+        let stored_account = at(g(section, "accounts"), 0)
+        assert t(g(stored_account, "credential"), "accessToken") == "at-1"
+        assert t(g(stored_account, "credential"), "refreshToken") == "rt-1"
+    }
+}

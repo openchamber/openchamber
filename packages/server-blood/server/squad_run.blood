@@ -249,7 +249,8 @@ priv fn squad_attend(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host
             // The session read before the idle record can miss the final step.
             let spent = squad_ask(host,"spend",session,.Null,ticket)
             let total = if spent.status == 200 { spent.body.clone() } else { std.json.Value.Null }
-            let extra = squad_fields([("spend",total)])
+            let context = if end.idle.is_empty() { "" } else { squad_ask(host,"context",session,.Null,ticket).body.as_str() ?? "" }
+            let extra = squad_fields([("spend",total),("context",.Str(context))])
             if reported && !queue_flag(ticket,"stopping") {
                 let jobs = queue_value(turn.body,"jobs")
                 let live: Vec<std.json.Value> = []

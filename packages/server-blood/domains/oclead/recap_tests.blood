@@ -81,7 +81,7 @@ priv fn generate_test() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native }
     let roster = parsed(r#"{"owner":"ses_a","workers":[],"squads":[],"waits":[],"snapshot":true,"complete":true}"#)
     let pool = stored_board_pool(r#"{"owner":"ses_a","directory":"/p","poolId":"pool_ab","tasks":[{"key":"test","title":"Test","state":"queued"}]}"#)
     db.run("INSERT INTO pools VALUES('pool_ab','ses_a',1,?,'{}')",[.Text(pool)])?
-    let first = overview(db,scope,"/p",input,session,roster,parsed("[]"),true) { req =>
+    let first = overview(db,scope,"/p",input,session,roster,parsed("[]"),.Null,true) { req =>
         if req.op == "publication" {
             assert(req.data == .Str("first"))
             return ok(parsed(r#"{"id":"first","type":"assistant","finish":"stop","time":{"completed":1},"content":[{"type":"text","text":"The release works."}]}"#))
@@ -100,10 +100,10 @@ priv fn generate_test() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native }
     assert(text(field(first.body,"pools").at(0) ?? .Null,"poolId") == "pool_ab")
     assert(count(field(first.body,"refresh"),"nextAllowedAt") == 3900000)
     let changed = put(input,"locale",.Str("uk"))
-    let pending = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { _ => assert(false); error(503,"unexpected") }?
+    let pending = overview(db,scope,"/p",changed,session,roster,parsed("[]"),.Null,true) { _ => assert(false); error(503,"unexpected") }?
     assert(flag(pending.body,"summaryOutdated") && flag(field(pending.body,"refresh"),"needed"))
     scope.now = 4000000
-    let failed = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { req =>
+    let failed = overview(db,scope,"/p",changed,session,roster,parsed("[]"),.Null,true) { req =>
         if req.op == "userLanguage" { return ok(.Str("uk")) }
         if req.op == "choice" { return ok(.Str("other")) }
         assert(req.op == "generate" && !text(req.data,"prompt").contains("The release works."))
@@ -113,7 +113,7 @@ priv fn generate_test() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native }
     assert(text(refresh,"reason") == "not-configured" && count(refresh,"nextAllowedAt") == 4030000)
     assert(count(failed.body,"summaryAt") == 3000000 && text(failed.body,"summary") == "Готово.")
     scope.now += 1
-    let retried = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { req =>
+    let retried = overview(db,scope,"/p",changed,session,roster,parsed("[]"),.Null,true) { req =>
         if req.op == "choice" { return ok(.Str("other")) }
         if req.op == "userLanguage" { return ok(.Str("uk")) }
         assert(req.op == "generate")
@@ -124,7 +124,7 @@ priv fn generate_test() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native }
     assert(claim(db,scope.session,5000000,current)?)
     assert(!claim(db,scope.session,5000001,current)?)
     scope.now = 5000001
-    let joined = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { req =>
+    let joined = overview(db,scope,"/p",changed,session,roster,parsed("[]"),.Null,true) { req =>
         assert(req.op == "join")
         let result = try db.run("DELETE FROM lead_summary_flights WHERE owner='ses_a'",[])
         assert(result.is_ok())
@@ -133,11 +133,11 @@ priv fn generate_test() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native }
     assert(!flag(field(joined.body,"refresh"),"running"))
     let next = parsed(r#"{"id":"ses_a","metadata":{"openchamber":{"lead":{"at":5000002}}}}"#)
     scope.now = 5000003
-    let fresh = overview(db,scope,"/p",changed,next,roster,parsed("[]"),false) { _ => error(503,"unexpected") }?
+    let fresh = overview(db,scope,"/p",changed,next,roster,parsed("[]"),.Null,false) { _ => error(503,"unexpected") }?
     assert(text(fresh.body,"summary") == "" && field(fresh.body,"summaryAt").is_null())
     db.run("INSERT INTO pools VALUES('pool_bad','ses_a',1,'{','{}')",[])?
     scope.now = 5000000
-    let stale = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { _ => assert(false); error(503,"unexpected") }?
+    let stale = overview(db,scope,"/p",changed,session,roster,parsed("[]"),.Null,true) { _ => assert(false); error(503,"unexpected") }?
     assert(flag(stale.body,"stale") && field(stale.body,"pools").len() == 1)
     let worker = parsed(r#"{"id":"ses_worker","live":10,"held":true}"#)
     let event = parsed(r#"{"parentSessionId":"ses_a","sessionId":"ses_worker","deliveryProblem":true,"dispatchedAt":9,"provider":{"stall":{"since":5}}}"#)

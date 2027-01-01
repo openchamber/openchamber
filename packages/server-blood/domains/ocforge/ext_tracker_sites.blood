@@ -1,0 +1,380 @@
+namespace ocforge
+
+// Installing servers, accounts on them, links and public session origins, as
+// extension-sites.ts and session-origin.ts compute them.
+
+pub struct EtkDirect {
+    pub identifier: str,
+    pub linked: bool,
+    pub instance: std.json.Value,
+}
+
+pub fn etk_normalize_instance(value: std.json.Value) -> Option<str> {
+    if !is_text(value) { return .None }
+    let raw = trim(text(value))
+    if raw.is_empty() { return .None }
+    let url = parse_url(raw) ?? return .None
+    if !url.username.is_empty() || !url.password.is_empty() || !url.search.is_empty() || !url.hash.is_empty() { return .None }
+    if !url.path.is_empty() && url.path != "/" { return .None }
+    if url.protocol == "https:" { return .Some(url.origin()) }
+    if url.protocol == "http:" {
+        let host = url.hostname
+        if host == "127.0.0.1" || host == "localhost" || host == "[::1]" { return .Some(url.origin()) }
+    }
+    .None
+}
+
+pub fn etk_current_account(stored: std.json.Value) -> std.json.Value {
+    if !stored.is_object() { return .Null }
+    let accounts = arr(g(stored, "accounts"))
+    let active_id = g(stored, "activeAccountId")
+    if is_text(active_id) {
+        for account in accounts {
+            if t(account, "key") == text(active_id) && t(account, "status") == "valid" { return account.clone() }
+        }
+    }
+    for account in accounts {
+        if t(account, "status") == "valid" { return account.clone() }
+    }
+    .Null
+}
+
+pub fn etk_account_on_site(stored: std.json.Value, instance: std.json.Value) -> std.json.Value {
+    if !stored.is_object() { return .Null }
+    let active = etk_current_account(stored)
+    let site = if is_text(instance) { text(instance) } else { "" }
+    if site.is_empty() || active.is_object() && t(active, "instance") == site { return active }
+    for account in arr(g(stored, "accounts")) {
+        if t(account, "instance") == site && t(account, "status") == "valid" { return account.clone() }
+    }
+    .Null
+}
+
+fn etk_example(ctx: EtkContext) -> str {
+    let instances = g(ctx.contribution, "instances")
+    if has(instances, "placeholder") && truthy(g(instances, "placeholder")) && is_text(g(instances, "placeholder")) {
+        return text(g(instances, "placeholder"))
+    }
+    "https://example.org"
+}
+
+fn etk_typed_instance(ctx: EtkContext, typed: std.json.Value) -> std.json.Value fails { Fail } {
+    if !is_text(typed) || trim(text(typed)).is_empty() { return .Null }
+    let origin = etk_normalize_instance(typed)
+    if origin.is_none() {
+        let example = etk_example(ctx)
+        fail err("${ctx.label} needs an https origin, like $example.", "INSTANCE_INVALID", 400)
+    }
+    s(origin ?? "")
+}
+
+pub fn etk_site_arg(ctx: EtkContext, instance: std.json.Value) -> std.json.Value fails { Fail } {
+    if gone(instance) { return .Null }
+    etk_typed_instance(ctx, instance)?
+}
+
+fn etk_instance_required(ctx: EtkContext) -> Fail {
+    let example = etk_example(ctx)
+    err("Enter the server address as an https origin, like $example.", "INSTANCE_REQUIRED", 400)
+}
+
+fn etk_instance_mismatch(site: str, typed: str) -> Fail {
+    err("The connected accounts live on $site; disconnect them before connecting to $typed.", "INSTANCE_MISMATCH", 409)
+}
+
+fn etk_account_sites(stored: std.json.Value) -> Vec<str> {
+    let sites: Vec<str> = []
+    for account in arr(g(stored, "accounts")) {
+        let site = t(account, "instance")
+        if !sites.contains(site) { sites.push(site) }
+    }
+    sites
+}
+
+pub fn etk_account_instance_for(ctx: EtkContext, stored: std.json.Value, typed: std.json.Value) -> std.json.Value fails { Fail } {
+    if !ctx.fixed_origin.is_empty() { return s(ctx.fixed_origin) }
+    let typed_origin = etk_typed_instance(ctx, typed)?
+    let account_instances = etk_account_sites(stored)
+    let multiple = flag(g(ctx.contribution, "capabilities"), "multipleAccounts")
+    if account_instances.len() > 0 && !multiple {
+        let single = account_instances[0].clone()
+        if !typed_origin.is_null() {
+            let typed_text = text(typed_origin)
+            if typed_text != single { fail etk_instance_mismatch(single, typed_text) }
+        }
+        return s(single)
+    }
+    if !typed_origin.is_null() { return typed_origin }
+    let known: Vec<str> = []
+    if account_instances.len() > 0 {
+        known = account_instances
+    } else if g(stored, "client").is_object() {
+        known.push(t(g(stored, "client"), "instance"))
+    }
+    if known.len() == 1 { return s(known[0].clone()) }
+    let active = etk_current_account(stored)
+    if active.is_object() { return s(t(active, "instance")) }
+    fail etk_instance_required(ctx)
+}
+
+pub fn etk_oauth_instance_for(ctx: EtkContext, stored: std.json.Value, typed: std.json.Value) -> std.json.Value fails { Fail } {
+    if !ctx.fixed_origin.is_empty() { return s(ctx.fixed_origin) }
+    let typed_origin = etk_typed_instance(ctx, typed)?
+    let accounts = arr(g(stored, "accounts"))
+    let account_site: Option<str> = .None
+    let sites: Vec<str> = []
+    for account in accounts {
+        let site = t(account, "instance")
+        if !sites.contains(site) { sites.push(site.clone()) }
+        if account_site.is_none() && t(g(account, "credential"), "kind") == "oauth" { account_site = .Some(site) }
+    }
+    if account_site is .Some(site) {
+        if !typed_origin.is_null() && text(typed_origin) != site { fail etk_instance_mismatch(site, text(typed_origin)) }
+        return s(site)
+    }
+    if sites.len() == 1 {
+        let site = sites[0].clone()
+        if !typed_origin.is_null() && text(typed_origin) != site { fail etk_instance_mismatch(site, text(typed_origin)) }
+        return s(site)
+    }
+    if !typed_origin.is_null() { return typed_origin }
+    if g(stored, "client").is_object() { return s(t(g(stored, "client"), "instance")) }
+    fail etk_instance_required(ctx)
+}
+
+pub fn etk_reconnect_instance(ctx: EtkContext, stored: std.json.Value, reconnect: str, typed: std.json.Value) -> std.json.Value fails { Fail } {
+    if reconnect.is_empty() { return .Null }
+    let site = ""
+    for account in arr(g(stored, "accounts")) {
+        if t(account, "key") == reconnect { site = t(account, "instance") }
+    }
+    if site.is_empty() { return .Null }
+    if ctx.fixed_origin.is_empty() {
+        let typed_origin = etk_typed_instance(ctx, typed)?
+        if !typed_origin.is_null() && text(typed_origin) != site { fail etk_instance_mismatch(site, text(typed_origin)) }
+    }
+    s(site)
+}
+
+// ---- link templates ----
+
+fn etk_match_tokens(tokens: Vec<str>, ti: u64, segs: Vec<str>, si: u64, kind: str) -> Option<str> {
+    if ti >= tokens.len() { return .Some("") }
+    let tok = tokens[ti].clone()
+    if tok == "{segments+}" {
+        if si >= segs.len() { return .None }
+        // greedy count first, at most 20 segments
+        let max: u64 = 0
+        while max < 20 && si + max < segs.len() {
+            let seg = segs[si + max].clone()
+            if seg.is_empty() || units(seg) > 256 { break }
+            max += 1
+        }
+        let count = max
+        while count >= 1 {
+            if etk_match_tokens(tokens.clone(), ti + 1, segs.clone(), si + count, kind) is .Some(found) { return .Some(found) }
+            count -= 1
+        }
+        return .None
+    }
+    if si >= segs.len() { return .None }
+    let seg = segs[si].clone()
+    if tok == "{segment}" {
+        if seg.is_empty() || units(seg) > 256 { return .None }
+        return etk_match_tokens(tokens, ti + 1, segs, si + 1, kind)
+    }
+    if tok == "{id}" {
+        if !etk_identifier_ok(kind, seg) { return .None }
+        if etk_match_tokens(tokens.clone(), ti + 1, segs.clone(), si + 1, kind).is_some() {
+            return .Some(etk_upper(seg))
+        }
+        return .None
+    }
+    if seg != tok { return .None }
+    etk_match_tokens(tokens, ti + 1, segs, si + 1, kind)
+}
+
+fn etk_upper(x: str) -> str { x.upper() }
+
+fn etk_path_segments(path: str) -> Vec<str> {
+    if path == "/" { return [] }
+    cut(path, 1, path.len()).split("/")
+}
+
+fn etk_path_match(pat: EtkTemplate, pathname: str) -> Option<str> {
+    let query_at = (try pat.template.find("?")).ok()
+    let path_part = match query_at {
+        .Some(i) => cut(pat.template, 0, i),
+        .None => pat.template.clone(),
+    }
+    let tokens = etk_path_segments(path_part)
+    if tokens.len() == 0 {
+        if pathname == "/" { return .Some("") }
+        return .None
+    }
+    if !pathname.starts_with("/") { return .None }
+    let segs = tail(pathname, 1).split("/")
+    if etk_match_tokens(tokens, 0, segs, 0, pat.kind.clone()) is .Some(found) { .Some(found) } else { .None }
+}
+
+fn etk_host_norm(hostname: str) -> str {
+    let h = lower(hostname)
+    if h.starts_with("www.") { tail(h, 4) } else { h }
+}
+
+fn etk_url_host_ok(descriptor: std.json.Value, host_norm: str) -> bool {
+    for pattern in arr(g(descriptor, "urlPatterns")) {
+        if t(pattern, "host") == host_norm { return true }
+    }
+    false
+}
+
+fn etk_descriptor_matcher(ctx: EtkContext, value: std.json.Value) -> Option<str> {
+    if !is_text(value) { return .None }
+    let raw = trim(text(value))
+    if raw.is_empty() { return .None }
+    let url = parse_url(raw) ?? return .None
+    if url.protocol != "http:" && url.protocol != "https:" { return .None }
+    let host_norm = etk_host_norm(url.hostname)
+    if !etk_url_host_ok(ctx.descriptor, host_norm) { return .None }
+    let kind = t(ctx.contribution, "identifier")
+    for template_value in arr(g(g(ctx.contribution, "urls"), "item")) {
+        if !is_text(template_value) { continue }
+        let template = text(template_value)
+        let pat = match etk_compile_template(template, kind.clone()) { .Ok(x) => x, .Err(_) => continue }
+        let found = etk_path_match(pat.clone(), url.path)
+        if found.is_none() { continue }
+        if pat.has_query {
+            let candidate = query_get(url.search.clone(), pat.query_name.clone()) ?? continue
+            if !candidate.is_empty() && etk_identifier_ok(kind.clone(), candidate.clone()) { return .Some(candidate.upper()) }
+        } else {
+            let captured = found ?? ""
+            if !captured.is_empty() { return .Some(captured) }
+        }
+    }
+    .None
+}
+
+fn etk_verified_origin(ctx: EtkContext, url: Url) -> Option<str> {
+    let hosts: Map<str, Vec<str>> = Map.new()
+    let count: u64 = 0
+    for pattern in arr(g(ctx.descriptor, "urlPatterns")) {
+        let origin = g(pattern, "origin")
+        if !is_text(origin) || text(origin).is_empty() { continue }
+        let host = lower(t(pattern, "host"))
+        let sites: Vec<str> = (try hosts.get(host.clone())).ok() ?? []
+        if !sites.contains(text(origin)) { sites.push(text(origin)) }
+        hosts.insert(host, sites)
+        count += 1
+    }
+    if count == 0 { return .Some(url.origin()) }
+    let host = etk_host_norm(url.hostname)
+    let sites = (try hosts.get(host)).ok() ?? return .None
+    if sites.len() == 0 { return .None }
+    let origin = url.origin()
+    for site in sites.clone() { if site == origin { return .Some(origin) } }
+    if sites.len() == 1 { return .Some(sites[0].clone()) }
+    .None
+}
+
+pub fn etk_match_url(ctx: EtkContext, value: std.json.Value) -> Option<(str, str)> {
+    let identifier = etk_descriptor_matcher(ctx, value) ?? return .None
+    if !is_text(value) { return .None }
+    let raw = trim(text(value))
+    if raw.is_empty() { return .None }
+    let url = parse_url(raw) ?? return .None
+    if url.protocol != "http:" && url.protocol != "https:" { return .None }
+    let instance = etk_verified_origin(ctx, url) ?? return .None
+    .Some((identifier, instance))
+}
+
+pub fn etk_direct_identifier(ctx: EtkContext, query: std.json.Value, instance: std.json.Value) -> Option<EtkDirect> {
+    let text_value = if is_text(query) { trim(text(query)) } else { "" }
+    if text_value.is_empty() { return .None }
+    if etk_match_url(ctx, s(text_value.clone())) is .Some((identifier, site)) {
+        return .Some(EtkDirect { identifier, linked: true, instance: s(site) })
+    }
+    let kind = t(ctx.contribution, "identifier")
+    if etk_identifier_ok(kind, text_value.clone()) {
+        return .Some(EtkDirect { identifier: text_value.upper(), linked: false, instance: instance.clone() })
+    }
+    .None
+}
+
+// ---- session origins ----
+
+pub fn etk_read_session_origin(value: std.json.Value) -> str {
+    if !is_text(value) { return "" }
+    let raw = trim(text(value))
+    if raw.is_empty() { return "" }
+    let url = parse_url(raw) ?? return ""
+    if url.protocol != "http:" && url.protocol != "https:" { return "" }
+    if !url.username.is_empty() || !url.password.is_empty() || !url.search.is_empty() || !url.hash.is_empty() { return "" }
+    if !url.path.is_empty() && url.path != "/" { return "" }
+    url.origin()
+}
+
+fn etk_private_ipv4(hostname: str) -> bool {
+    let parts = hostname.split(".")
+    if parts.len() != 4 { return false }
+    let octets: Vec<i64> = []
+    for part in parts {
+        if part.is_empty() || part.len() > 3 { return false }
+        for i in 0..part.len() { if part.byte(i) < '0' || part.byte(i) > '9' { return false } }
+        let value = std.num.parse_u64(part) ?? 256
+        if value > 255 { return false }
+        octets.push(value.to_i64())
+    }
+    let a = octets[0]
+    let b = octets[1]
+    a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) || (a == 192 && b == 168) ||
+        (a == 172 && b >= 16 && b <= 31) || (a == 100 && b >= 64 && b <= 127)
+}
+
+fn etk_private_ipv6(hostname: str) -> bool {
+    let lower_host = lower(hostname)
+    let address = if lower_host.starts_with("[") { cut(lower_host, 1, lower_host.len()) } else { lower_host }
+    let address = if address.ends_with("]") { cut(address, 0, address.len() - 1) } else { address }
+    if address == "::1" || address == "::" || address.starts_with("::ffff:") { return true }
+    address.starts_with("fc") || address.starts_with("fd") || address.starts_with("fe8") || address.starts_with("fe9") ||
+        address.starts_with("fea") || address.starts_with("feb")
+}
+
+pub fn etk_is_public_session_origin(value: std.json.Value) -> bool {
+    let origin = etk_read_session_origin(value)
+    if origin.is_empty() { return false }
+    let url = parse_url(origin) ?? return false
+    let hostname = lower(url.hostname)
+    let hostname = if hostname.ends_with(".") { cut(hostname, 0, hostname.len() - 1) } else { hostname }
+    if hostname.is_empty() || hostname == "localhost" { return false }
+    for suffix in [".local", ".localhost", ".internal", ".lan", ".home.arpa"] {
+        if hostname.ends_with(suffix) { return false }
+    }
+    if hostname.contains(":") || hostname.starts_with("[") { return !etk_private_ipv6(hostname) }
+    let digits_dots = !hostname.is_empty()
+    for i in 0..hostname.len() { let c = hostname.byte(i); if !(c >= '0' && c <= '9' || c == '.') { digits_dots = false } }
+    if digits_dots { return !etk_private_ipv4(hostname) }
+    hostname.contains(".")
+}
+
+fn etk_trimmed_text(value: std.json.Value) -> str {
+    if is_text(value) { trim(text(value)) } else { "" }
+}
+
+pub fn etk_session_open_url(session_id: std.json.Value, origin: std.json.Value) -> str {
+    let id = etk_trimmed_text(session_id)
+    let site = etk_read_session_origin(origin)
+    if site.is_empty() { return "" }
+    "$site/?session=${component(id)}"
+}
+
+fn etk_status_word(kind: str) -> str {
+    if kind == "started" { "started" } else if kind == "completed" { "completed" } else { "failed" }
+}
+
+pub fn etk_status_comment(kind: str, session_url: str) -> str {
+    let url = trim(session_url)
+    let word = etk_status_word(kind)
+    let label = "OpenChamber session $word"
+    if url.is_empty() { label } else { "[$label]($url)" }
+}

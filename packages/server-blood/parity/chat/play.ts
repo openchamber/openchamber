@@ -49,6 +49,8 @@ export type Step = Ask
   // A file of the project or the home, `null` removes it.
   | { put: string; text: string | null }
   | { look: string }
+  // Hours of work a scene cannot wait for are written into openchamber.sqlite.
+  | { sql: string }
   | { world: World };
 export type Scene = { id: string; steps: Step[];
   // Files of the profile (`data/`), home or project before the start.
@@ -151,6 +153,8 @@ export class Names {
       .replace(/queued-\d{13}-[a-z0-9]+/g, (all) => this.name('queued', all))
       .replace(/attachment-(\d{13}|queued|<queued)[-a-z0-9 >]*/g, (all) => this.name('attachment', all))
       .replace(/\b(msg|ses|frm|per|evt|prt)_(?!stub|scene)[A-Za-z0-9]{12,}\b/g, (all, kind: string) => this.name(kind, all))
+      // A name for files of a worker, made of the secret of its turn.
+      .replace(/\boc-squad-[0-9a-f]{32}/g, 'oc-squad-<secret>')
       .replace(/\bevt_stub\d+/g, (all) => this.name('event', all))
       // A start of a process, written down with the boot of this computer.
       .replace(/\blinux:[0-9a-f-]{36}:\d+/g, '<process>')
@@ -225,6 +229,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
     cpSync(clockLibrary(), path.join(root, 'clock.so'));
     Object.assign(env, { LD_PRELOAD: '/p/clock.so', PARITY_CLOCK: '/p/clock' });
     for (const [name, text] of [['resolv.conf', ''], ['nsswitch.conf', 'passwd: files\ngroup: files\nhosts: files\n']] as const) { writeFileSync(path.join(root, name), text, { mode: 0o644 }); offline.push('--ro-bind', path.join(root, name), `/etc/${name}`); }
+  }
   const clockFile = path.join(root, 'tmp/clock');
   let ahead = 0;
   const setClock = (minutes: number) => { ahead += minutes * 60_000; writeFileSync(clockFile, new Uint8Array(new BigInt64Array([BigInt(ahead)]).buffer), { flag: 'r+' }); stub.ahead(ahead); };
@@ -496,6 +501,7 @@ export async function play(scene: Scene, old: string, binary: string, outside?: 
       } else if ('clock' in step && !('restart' in step)) { timeline?.set(step.clock); took.push({ at: `it is ${step.clock}` }); }
       else if ('put' in step) { if (step.text === null) rmSync(path.join(root, step.put), { force: true }); else put(step.put, step.text); }
       else if ('file' in step) put(`data/${step.file}`, step.json ?? step.text ?? '');
+      else if ('sql' in step) { const db = new Database(path.join(root, 'data/openchamber.sqlite')); try { db.exec('PRAGMA busy_timeout=5000'); db.exec(step.sql); } finally { db.close(); } }
       else if ('look' in step) { const file = path.join(root, step.look); took.push({ at: `file ${step.look}`, body: names.value(existsSync(file) ? parse(readFileSync(file, 'utf8')) : '<missing>') }); }
     }
     // Two seconds after a turn its chat is told to be idle.

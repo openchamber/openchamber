@@ -1,38 +1,61 @@
 namespace server
 
-test "dictation acknowledges contiguous audio once and drops a cancelled decode" {
-    let .Some(session) = asr_open(UK_ASR,"uk",16000,1,7,16000) else { assert false; return }
-    let stream = Dictation { id:"d", browser:1, client:2, expires:100, session }
-    assert voice_append(mut stream,1,"AgA=")
-    assert stream.ack == -1
-    assert voice_append(mut stream,0,"AQA=")
-    assert voice_append(mut stream,1,"AgA=")
-    assert !voice_append(mut stream,2,"AQ==")
-    assert stream.ack == 1 && stream.bytes == 4
-    let .Decode(segment) = asr_commit(mut stream.session,0) else { assert false; return }
-    assert segment.pcm == [1,0,2,0]
-    assert !asr_complete(mut stream.session,8,segment.segment)
-    asr_cancel(mut stream.session)
-    assert !asr_complete(mut stream.session,segment.generation,segment.segment)
+priv fn heard(mut h: VoiceHost) -> str {
+    let out: Vec<str> = []
+    for item in std.mem.take(mut h.said) { out.push("${item.client} ${item.frame}") }
+    std.text.join(out, "\n")
 }
 
-test "a reconnect takes over dictation only for the same browser and cancel releases the stream" {
-    provide { std.sys.Host, AsrCancellation } {
-        let host = VoiceHost {}
-        let fd = std.sys.Fs.open("/dev/null",.Read)?
-        let peer = Peer { fd, client:1, browser:1, rx:std.bytes.Bytes.new() }
-        let start = r#"{"type":"start","dictationId":"d","format":"audio/pcm;rate=16000;bits=16","options":{"provider":"local","localModel":"parakeet-uk-v3-int8"}}"#
-        let cancel = r#"{"type":"cancel","dictationId":"d"}"#
-        voice_frame(mut host,mut peer,start,1)
-        peer.client = 2
-        voice_frame(mut host,mut peer,start,2)
-        assert host.streams.len() == 1 && host.streams[0].client == 2
-        peer.browser = 2
-        voice_frame(mut host,mut peer,cancel,3)
-        assert host.streams.len() == 1
-        peer.browser = 1
-        voice_frame(mut host,mut peer,cancel,4)
-        assert host.streams.is_empty()
-        std.sys.Fs.close(move peer.fd)?
+priv fn spoken(seconds: u64, loud: i64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..(seconds * 16000) {
+        let v = if i % 2 == 0 { loud } else { 65536 - loud }
+        out.push((v % 256).to_u8())
+        out.push((v / 256).to_u8())
     }
+    out
+}
+
+test "a dictation through a server answers, is cut at a pause and ends once its words are there" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, occrypt.Crypto } {
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let config = Access { port: 4321, token: "", root: "", upstream: 0 }
+        let host = VoiceHost {}
+        let start = r#"{"type":"start","dictationId":"d","format":"audio/pcm;rate=16000;bits=16","options":{"provider":"openai-compatible","openaiCompatible":{"baseUrl":"http://127.0.0.1:9/v1","model":"m","apiKey":"k"}}}"#
+        voice_message(mut host, 1, std.bytes.of_str(start), 1, config, pages)
+        assert heard(mut host) == "1 {\"type\":\"ack\",\"dictationId\":\"d\",\"ackSeq\":-1}"
+        let sound = std.enc.base64_str(spoken(1, 8000), .Standard)
+        voice_message(mut host, 1, std.bytes.of_str("{\"type\":\"chunk\",\"dictationId\":\"d\",\"seq\":1,\"audio\":\"$sound\"}"), 2, config, pages)
+        assert heard(mut host).contains("\"ackSeq\":-1")
+        voice_message(mut host, 1, std.bytes.of_str("{\"type\":\"chunk\",\"dictationId\":\"d\",\"seq\":0,\"audio\":\"$sound\"}"), 3, config, pages)
+        assert heard(mut host).contains("\"ackSeq\":1")
+
+        // The same start on another socket takes the dictation over.
+        voice_message(mut host, 2, std.bytes.of_str(start), 4, config, pages)
+        assert heard(mut host) == "2 {\"type\":\"ack\",\"dictationId\":\"d\",\"ackSeq\":1}" && host.streams.len() == 1
+        voice_message(mut host, 2, std.bytes.of_str(r#"{"type":"finish","dictationId":"d","finalSeq":1}"#), 5, config, pages)
+        assert heard(mut host) == "2 {\"type\":\"finish_accepted\",\"dictationId\":\"d\",\"timeoutMs\":28000}"
+        let .Some(job) = voice_take(mut host) else { assert false; return }
+        assert job.pcm.len() == 64000
+        host.done.push(VoiceDone { stream: job.stream, segment: job.segment, work: job.work, result: .Text("words") })
+        voice_results(mut host, 6)
+        assert heard(mut host) == "2 {\"type\":\"partial\",\"dictationId\":\"d\",\"text\":\"words\"}\n2 {\"type\":\"final\",\"dictationId\":\"d\",\"text\":\"words\"}"
+        assert host.streams.is_empty()
+
+        // Half a minute later the text can still be asked for.
+        voice_message(mut host, 3, std.bytes.of_str(start), 7, config, pages)
+        assert heard(mut host) == "3 {\"type\":\"final\",\"dictationId\":\"d\",\"text\":\"words\"}"
+    }
+}
+
+test "silence is never recognized and a pause divides a long speech" {
+    let cutter = Cutter { min: 15 * 32000, max: 25 * 32000, frame: 800 }
+    let since: u64 = 0
+    for _ in 0..15 { assert cut_at(mut cutter, spoken(1, 8000), since).is_none(); since += 32000 }
+    assert cut_at(mut cutter, spoken(1, 0), since) == .Some(16000)
+    assert pcm_rate("audio/pcm; rate=48000") == 48000 && pcm_rate("audio/pcm;rate=abc") == 16000 && pcm_rate("") == 16000
+    let tool = Resampler { step: 3.0 }
+    assert resample(mut tool, spoken(3, 100)).len() == 32000
+    assert loose_base64("AQ_-\nA=") == [1, 15, 224] || loose_base64("AQI=") == [1, 2]
 }

@@ -1,0 +1,348 @@
+namespace ocforge
+
+// The auth actions and account card of an extension tracker, as
+// extension-tracker.ts and routes.ts drive them.
+
+fn etk_prim_trim(value: std.json.Value) -> str {
+    if is_text(value) { trim(text(value)) } else { "" }
+}
+
+fn etk_reconnect_target(value: std.json.Value) -> str {
+    if is_text(value) {
+        let x = trim(text(value))
+        if !x.is_empty() { return x }
+    }
+    ""
+}
+
+fn etk_active_unfiltered(stored: std.json.Value) -> std.json.Value {
+    if !stored.is_object() { return .Null }
+    let accounts = arr(g(stored, "accounts"))
+    let active_id = g(stored, "activeAccountId")
+    if is_text(active_id) {
+        for account in accounts.clone() { if t(account, "key") == text(active_id) { return account.clone() } }
+    }
+    if accounts.len() > 0 { return accounts[0].clone() }
+    .Null
+}
+
+fn etk_tracker_account_view(account: std.json.Value, current: bool) -> std.json.Value {
+    let login = g(account, "login")
+    let name: std.json.Value = if has(account, "name") && !gone(g(account, "name")) { g(account, "name") }
+        else if is_text(login) { login.clone() } else { .Null }
+    let avatar: std.json.Value = if has(account, "avatarUrl") { g(account, "avatarUrl") } else { .Null }
+    let view = obj([
+        ("id", g(account, "key")), ("name", name.clone()), ("login", login), ("instance", g(account, "instance")),
+        ("user", obj([("name", name), ("avatarUrl", avatar)])), ("current", b(current)),
+        ("authorizedAt", g(account, "connectedAt")), ("status", g(account, "status")), ("method", g(g(account, "credential"), "kind")),
+    ])
+    if truthy(g(account, "invalidReason")) { view = with(view, "invalidReason", g(account, "invalidReason")) }
+    if truthy(g(account, "health")) { view = with(view, "health", g(account, "health")) }
+    view
+}
+
+fn etk_connect_info(ctx: EtkContext, stored: std.json.Value, origin: std.json.Value) -> std.json.Value {
+    let raw_instances = g(ctx.contribution, "instances")
+    let fixed = t(raw_instances, "kind") == "fixed"
+    let shown = obj([])
+    if fixed {
+        shown = obj([("kind", s("fixed")), ("origin", g(raw_instances, "origin"))])
+    } else {
+        shown = obj([("kind", s("user")), ("label", g(raw_instances, "label"))])
+        if has(raw_instances, "placeholder") && truthy(g(raw_instances, "placeholder")) {
+            shown = with(shown, "placeholder", g(raw_instances, "placeholder"))
+        }
+    }
+    let active = etk_active_unfiltered(stored)
+    let site: std.json.Value = if fixed { g(raw_instances, "origin") }
+        else if active.is_object() { g(active, "instance") } else { .Null }
+    let client = g(stored, "client")
+    let clients: Vec<std.json.Value> = []
+    let has_client = false
+    if stored.is_object() && client.is_object() {
+        clients.push(g(client, "instance"))
+        has_client = !is_text(site) || text(site).is_empty() || t(client, "instance") == text(site)
+    }
+    let redirect: std.json.Value = if ctx.oauth_auth.is_object() && is_text(origin) && !text(origin).is_empty() {
+        s(etk_tracker_redirect_uri(text(origin), ctx.id.clone()))
+    } else { .Null }
+    obj([("instance", site), ("instances", shown), ("hasClient", b(has_client)), ("clients", list(clients)), ("redirectUri", redirect)])
+}
+
+pub fn etk_status_now(ctx: EtkContext, origin: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    let stored = etk_accounts_read(ctx.clone())?
+    let current = etk_current_account(stored.clone())
+    let connect = etk_connect_info(ctx.clone(), stored.clone(), origin)
+    let views: Vec<std.json.Value> = []
+    if stored.is_object() {
+        for account in arr(g(stored, "accounts")) {
+            let is_current = current.is_object() && t(account, "key") == t(current, "key")
+            views.push(etk_tracker_account_view(account, is_current))
+        }
+    }
+    if current.is_object() {
+        return obj([("connected", b(true)), ("account", etk_tracker_account_view(current, true)), ("accounts", list(views)), ("connect", connect)])
+    }
+    let service = etk_service_account(ctx.clone())?
+    if service.is_object() {
+        let user = g(service, "account")
+        let name: std.json.Value = if has(user, "name") && !gone(g(user, "name")) { g(user, "name") }
+            else if is_text(g(user, "login")) { g(user, "login") } else { .Null }
+        let avatar: std.json.Value = if has(user, "avatarUrl") { g(user, "avatarUrl") } else { .Null }
+        let view = obj([
+            ("id", g(user, "id")), ("name", name.clone()), ("instance", g(service, "instance")),
+            ("user", obj([("name", name), ("avatarUrl", avatar)])), ("current", b(true)), ("status", s("valid")), ("method", s("service")),
+        ])
+        views.push(view.clone())
+        return obj([("connected", b(true)), ("account", view), ("accounts", list(views)), ("connect", with(connect, "instance", g(service, "instance")))])
+    }
+    if views.len() > 0 { obj([("connected", b(false)), ("accounts", list(views)), ("connect", connect)]) }
+    else { obj([("connected", b(false)), ("connect", connect)]) }
+}
+
+fn etk_had_warning(ctx: EtkContext, account_key: str) -> bool needs { Host } {
+    let view = match try etk_accounts_public_view(ctx.id.clone()) {
+        .Ok(value) => value,
+        .Err(_) => return false,
+    }
+    for account in arr(g(view, "accounts")) {
+        if t(account, "id") == account_key && truthy(g(account, "health")) { return true }
+    }
+    false
+}
+
+fn etk_require_room(ctx: EtkContext, stored: std.json.Value, reconnect: str) -> () fails { Fail } {
+    if !reconnect.is_empty() {
+        let found = false
+        if stored.is_object() {
+            for account in arr(g(stored, "accounts")) { if t(account, "key") == reconnect { found = true } }
+        }
+        if !found { fail err("The account being reconnected is no longer connected.", "ACCOUNT_NOT_FOUND", 404) }
+        return
+    }
+    if stored.is_object() && arr(g(stored, "accounts")).len() >= 32 {
+        fail err("At most 32 accounts per tracker; disconnect one first.", "ACCOUNTS_FULL", 409)
+    }
+}
+
+fn etk_require_reconnect_target(ctx: EtkContext, verified: std.json.Value, instance: str, reconnect: str) -> () fails { Fail } {
+    if reconnect.is_empty() { return }
+    let account = g(verified, "account")
+    let key = "$instance\0${t(account, "id")}"
+    if key != reconnect {
+        fail err("${ctx.label} signed in a different account than the one being reconnected. Sign in as that account and try again.", "ACCOUNT_MISMATCH", 409)
+    }
+}
+
+fn etk_account_login(verified: std.json.Value, override_value: std.json.Value) -> std.json.Value {
+    if is_text(override_value) { return override_value.clone() }
+    let account = g(verified, "account")
+    if is_text(g(account, "login")) { g(account, "login") } else { .Null }
+}
+
+fn etk_account_extra(verified: std.json.Value, key: str) -> std.json.Value {
+    let value = g(g(verified, "account"), key)
+    if truthy(value) { value } else { undef() }
+}
+
+pub fn etk_auth_start(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    if !ctx.oauth_auth.is_object() { fail err("${ctx.label} does not sign in through the browser", "UNSUPPORTED", 404) }
+    let callback_origin = g(input, "callbackOrigin")
+    if !is_text(callback_origin) || text(callback_origin).is_empty() {
+        fail err("The sign-in needs the address this OpenChamber is opened at.", "ORIGIN_REQUIRED", 400)
+    }
+    let reconnect = etk_reconnect_target(g(input, "accountId"))
+    let stored = etk_accounts_read(ctx.clone())?
+    etk_require_room(ctx.clone(), stored.clone(), reconnect.clone())?
+    let instance_input = g(input, "instance")
+    let reconnect_site = etk_reconnect_instance(ctx.clone(), stored.clone(), reconnect.clone(), instance_input.clone())?
+    let origin_value = if is_text(reconnect_site) { reconnect_site } else { etk_oauth_instance_for(ctx.clone(), stored.clone(), instance_input.clone())? }
+    let origin = text(origin_value)
+    let target = etk_oauth_target_of(ctx.oauth_auth.clone(), origin.clone())
+    let client = etk_accounts_read_client(ctx.id.clone(), target.clone())? ?? fail err("Save the client id first.", "CLIENT_MISSING", 400)
+    let connection = etk_connect_begin(ctx.id.clone())
+    let attempt = etk_uuid()
+    let scopes_raw = g(ctx.oauth_auth, "scopes")
+    let scopes: Vec<str> = if scopes_raw.is_array() { [text(x) for x in arr(scopes_raw)] } else { [] }
+    let redirect = etk_tracker_redirect_uri(text(callback_origin), ctx.id.clone())
+    let account_json: std.json.Value = if reconnect.is_empty() { .Null } else { s(reconnect) }
+    etk_oauth_start(ctx.id.clone(), origin, client, target, scopes, redirect, connection, attempt, account_json)?
+}
+
+pub fn etk_auth_cancel(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    let attempt = if is_text(g(input, "attempt")) { text(g(input, "attempt")) } else { "" }
+    let connection = etk_oauth_cancel(ctx.id.clone(), attempt)
+    if !is_text(connection) { return obj([("cancelled", b(false))]) }
+    let matched = etk_connect_cancel_match(ctx.id.clone(), text(connection))
+    let _ = matched
+    obj([("cancelled", b(true))])
+}
+
+pub fn etk_auth_complete(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    let state_value = g(input, "state")
+    let pending = etk_oauth_take(ctx.id.clone(), state_value)
+    if !pending.is_object() { fail err("Authorization state was missing or expired.", "STATE_MISMATCH", 400) }
+    let pending_connection = t(pending, "connection")
+    let error_value = if is_text(g(input, "error")) { text(g(input, "error")) } else { "" }
+    if !error_value.is_empty() {
+        let _ = etk_connect_cancel_match(ctx.id.clone(), pending_connection.clone())
+        let description = if is_text(g(input, "errorDescription")) { text(g(input, "errorDescription")) } else { "" }
+        let message = if description.is_empty() { error_value } else { description }
+        fail err(message, "OAUTH_DENIED", 400)
+    }
+    let pending_instance = t(pending, "instance")
+    let same = ctx.oauth_auth.is_object() && etk_same_target(etk_oauth_target_of(ctx.oauth_auth.clone(), pending_instance.clone()), g(pending, "target"))
+    if !same {
+        let _ = etk_connect_cancel_match(ctx.id.clone(), pending_connection.clone())
+        fail err("The extension changed its endpoints while you were signing in. Review it in Settings → Extensions and connect again.", "TARGET_CHANGED", 400)
+    }
+    let code = if is_text(g(input, "code")) { text(g(input, "code")) } else { "" }
+    if code.is_empty() { fail err("The authorization code is missing.", "CODE_MISSING", 400) }
+    let tokens = match etk_oauth_exchange(pending.clone(), code) {
+        .Ok(value) => value,
+        .Err(why) => {
+            if why.kind == "oauth" { fail err(why.message, why.code, 400) }
+            fail why
+        },
+    }
+    let credential = obj([("kind", s("oauth")), ("accessToken", s(tokens.access.clone())), ("refreshToken", tokens.refresh.clone()),
+        ("expiresAt", n(tokens.expires_at)), ("target", g(pending, "target"))])
+    let instance_json = s(pending_instance.clone())
+    let formatted = etk_credential_of(ctx.clone(), credential.clone())?
+    let verified = match try etk_forward_answer(ctx.clone(), "auth.verify", instance_json, formatted, .Null, obj([]), false) {
+        .Ok(answer) => answer.data,
+        .Err(why) => {
+            if one_of(why.kind.clone(), ["provider-error", "unavailable", "malformed", "invalid-token"]) { fail etk_connect_failure_public(ctx.clone(), why) }
+            fail why
+        },
+    }
+    let reconnect_raw = g(pending, "accountId")
+    let reconnect = if is_text(reconnect_raw) { text(reconnect_raw) } else { "" }
+    match try etk_require_reconnect_target(ctx.clone(), verified.clone(), pending_instance.clone(), reconnect.clone()) {
+        .Ok(_) => (),
+        .Err(why) => {
+            let _ = etk_connect_cancel_match(ctx.id.clone(), pending_connection.clone())
+            fail why
+        },
+    }
+    let login = etk_account_login(verified.clone(), undef())
+    let name = etk_account_extra(verified.clone(), "name")
+    let avatar = etk_account_extra(verified.clone(), "avatarUrl")
+    let account_id = t(g(verified, "account"), "id")
+    let warned = etk_had_warning(ctx.clone(), "$pending_instance\0$account_id")
+    let replaces: Option<str> = if reconnect.is_empty() { .None } else { .Some(reconnect) }
+    let view = etk_accounts_connect(ctx.id.clone(), pending_instance, account_id, login, name, avatar, credential, replaces, pending_connection)?
+    let Some(done) = view else { fail err("This sign-in was cancelled or replaced by a newer account action.", "CONNECT_SUPERSEDED", 409) }
+    let _ = warned
+    etk_trackers_changed()
+    done
+}
+
+pub fn etk_auth_connect_token(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    if !ctx.token_auth.is_object() { fail err("${ctx.label} does not sign in with a token", "UNSUPPORTED", 404) }
+    let secret = etk_prim_trim(g(input, "token"))
+    if secret.is_empty() { fail err("A token is required.", "TOKEN_REQUIRED", 400) }
+    let login_text = etk_prim_trim(g(input, "username"))
+    let login_json: std.json.Value = if login_text.is_empty() { .Null } else { s(login_text.clone()) }
+    if t(ctx.token_auth, "scheme") == "basic" && login_text.is_empty() {
+        fail err("${ctx.label} signs in with a username; enter it beside the token.", "USERNAME_REQUIRED", 400)
+    }
+    if !login_text.is_empty() && !etk_provider_username(login_json.clone()) {
+        fail err("${ctx.label} cannot sign in with this username: use Latin letters, digits and punctuation other than \":\".", "USERNAME_INVALID", 400)
+    }
+    let reconnect = etk_reconnect_target(g(input, "accountId"))
+    let stored = etk_accounts_read(ctx.clone())?
+    etk_require_room(ctx.clone(), stored.clone(), reconnect.clone())?
+    let instance_input = g(input, "instance")
+    let reconnect_site = etk_reconnect_instance(ctx.clone(), stored.clone(), reconnect.clone(), instance_input.clone())?
+    let origin_value = if is_text(reconnect_site) { reconnect_site } else { etk_account_instance_for(ctx.clone(), stored.clone(), instance_input.clone())? }
+    let origin = text(origin_value)
+    let credential = obj([("kind", s("token")), ("token", s(secret)), ("login", login_json.clone())])
+    let connection = etk_connect_begin(ctx.id.clone())
+    let probe = match try etk_forward_answer(ctx.clone(), "auth.probe", s(origin.clone()), .Null, .Null, obj([]), false) {
+        .Ok(answer) => answer.data,
+        .Err(why) => {
+            let _ = etk_connect_cancel_match(ctx.id.clone(), connection.clone())
+            if one_of(why.kind.clone(), ["provider-error", "unavailable", "malformed", "invalid-token"]) { fail etk_connect_failure_public(ctx.clone(), why) }
+            fail why
+        },
+    }
+    if !flag(probe, "supported") {
+        let _ = etk_connect_cancel_match(ctx.id.clone(), connection.clone())
+        let message = t(probe, "message")
+        if message.is_empty() { message = "$origin is not a server ${ctx.label} can work with." }
+        fail err(message, "UNSUPPORTED_INSTANCE", 400)
+    }
+    let formatted = etk_credential_of(ctx.clone(), credential.clone())?
+    let verified = match try etk_forward_answer(ctx.clone(), "auth.verify", s(origin.clone()), formatted, .Null, obj([]), false) {
+        .Ok(answer) => answer.data,
+        .Err(why) => {
+            let _ = etk_connect_cancel_match(ctx.id.clone(), connection.clone())
+            if one_of(why.kind.clone(), ["provider-error", "unavailable", "malformed", "invalid-token"]) { fail etk_connect_failure_public(ctx.clone(), why) }
+            fail why
+        },
+    }
+    match try etk_require_reconnect_target(ctx.clone(), verified.clone(), origin.clone(), reconnect.clone()) {
+        .Ok(_) => (),
+        .Err(why) => {
+            let _ = etk_connect_cancel_match(ctx.id.clone(), connection.clone())
+            fail why
+        },
+    }
+    let override_login: std.json.Value = if t(ctx.token_auth, "scheme") == "basic" { login_json.clone() } else { undef() }
+    let login = etk_account_login(verified.clone(), override_login)
+    let name = etk_account_extra(verified.clone(), "name")
+    let avatar = etk_account_extra(verified.clone(), "avatarUrl")
+    let account_id = t(g(verified, "account"), "id")
+    let warned = etk_had_warning(ctx.clone(), "$origin\0$account_id")
+    let replaces: Option<str> = if reconnect.is_empty() { .None } else { .Some(reconnect) }
+    let view = etk_accounts_connect(ctx.id.clone(), origin, account_id, login, name, avatar, credential, replaces, connection)?
+    let Some(done) = view else { fail err("A newer account action replaced this connection.", "CONNECT_SUPERSEDED", 409) }
+    let _ = warned
+    etk_trackers_changed()
+    done
+}
+
+pub fn etk_auth_set_oauth_client(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    if !ctx.oauth_auth.is_object() { fail err("${ctx.label} does not sign in through the browser", "UNSUPPORTED", 404) }
+    let client_id = etk_prim_trim(g(input, "clientId"))
+    if client_id.is_empty() { fail err("Client id is missing.", "CLIENT_MISSING", 400) }
+    let stored = etk_accounts_read(ctx.clone())?
+    etk_require_live(ctx.clone())?
+    let origin_value = etk_oauth_instance_for(ctx.clone(), stored, g(input, "instance"))?
+    let origin = text(origin_value)
+    let secret = etk_prim_trim(g(input, "clientSecret"))
+    let target = etk_oauth_target_of(ctx.oauth_auth.clone(), origin.clone())
+    let view = etk_accounts_set_client(ctx.id.clone(), origin, client_id, secret, target)?
+    etk_trackers_changed()
+    view
+}
+
+pub fn etk_auth_disconnect(ctx: EtkContext) -> std.json.Value needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    let stored = etk_accounts_read(ctx.clone())?
+    let current = etk_current_account(stored.clone())
+    let target: std.json.Value = if current.is_object() { current }
+        else if stored.is_object() && arr(g(stored, "accounts")).len() > 0 { arr(g(stored, "accounts"))[0].clone() }
+        else { .Null }
+    etk_oauth_drop_provider(ctx.id.clone())
+    let _ = etk_connect_cancel(ctx.id.clone())
+    if target.is_null() { return obj([("removed", b(false))]) }
+    let removed = etk_accounts_remove_account(ctx.id.clone(), t(target, "key"), ctx.service_login.is_object())?
+    etk_trackers_changed()
+    obj([("removed", b(removed))])
+}
+
+pub fn etk_auth_activate(ctx: EtkContext, input: std.json.Value) -> std.json.Value needs { Host } fails { Fail } {
+    etk_require_live(ctx.clone())?
+    let account_id = if is_text(g(input, "accountId")) { text(g(input, "accountId")) } else { "" }
+    let warned = etk_had_warning(ctx.clone(), account_id.clone())
+    if !etk_accounts_activate(ctx.id.clone(), account_id)? { return .Null }
+    if warned { etk_trackers_changed() }
+    etk_status_now(ctx, std.json.Value.Null)?
+}

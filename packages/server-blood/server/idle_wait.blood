@@ -8,9 +8,9 @@ namespace server
 priv const BELL_NS: u64 = 1000000000
 
 @derive(Copy)
-priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Moves }
+priv enum Bell { Voice, Children, Hub, Preview, Environment, Opencode, Push, Notice, Assist, Cards, Context, Search, Skills, Queue, Warming, Apps, Shells, Places, Drain, Goals, Space, Turns, Modes, Pages, Trees, Renames, Via, ViaHub, Extensions, Panels, Duties, Chat, Recovery, Moves }
 
-priv const BELL_COUNT: u64 = 30
+priv const BELL_COUNT: u64 = 34
 
 priv fn bell_index(at: Bell) -> u64 {
     match at {
@@ -43,7 +43,11 @@ priv fn bell_index(at: Bell) -> u64 {
         .Via => 26,
         .ViaHub => 27,
         .Extensions => 28,
-        .Moves => 29,
+        .Panels => 29,
+        .Duties => 30,
+        .Chat => 31,
+        .Recovery => 32,
+        .Moves => 33,
     }
 }
 
@@ -229,11 +233,6 @@ priv fn places_calls(config: Access, p: Pages) -> bool { places_asked(config) &&
 
 priv fn search_calls(p: Pages) -> bool { p.connected && p.indexing.generation != 0 }
 
-priv fn voice_calls(h: VoiceHost) -> bool {
-    for s in h.streams { if s.decode.is_some() { return true } }
-    false
-}
-
 // Runs on every reactor tick, so it only compares fields under locks that the
 // tick takes anyway. Skills are read under their own lock: when it is taken,
 // that loop is already at work.
@@ -250,6 +249,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if via_calls(q,now) { bells_ring(bells,.Via); rung = true }
         if via_away(q) { bells_ring(bells,.ViaHub); rung = true }
         if notice_calls(q,now) { bells_ring(bells,.Notice); rung = true }
+        if !q.channel_notes.is_empty() { bells_ring(bells,.Duties); rung = true }
         if assist_calls(q,clock / 1000000) { bells_ring(bells,.Assist); rung = true }
         if context_calls(config,q) { bells_ring(bells,.Context); rung = true }
         if turn_calls(q.turns,now) { bells_ring(bells,.Turns); rung = true }
@@ -262,6 +262,7 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if !p.shell_orders.is_empty() { bells_ring(bells,.Shells); rung = true }
         if via_writes(p,now) { bells_ring(bells,.Via); rung = true }
         if !p.via.ends.is_empty() { bells_ring(bells,.ViaHub); rung = true }
+        if ext_duties_calls(p) { bells_ring(bells,.Duties); rung = true }
         if !p.goal_signals.is_empty() { bells_ring(bells,.Goals); rung = true }
         if !p.space_chats.is_empty() { bells_ring(bells,.Space); rung = true }
         if cards_calls(p) { bells_ring(bells,.Cards); rung = true }
@@ -273,6 +274,8 @@ priv fn bells_tick(bells: std.sync.Shared<Bells>, config: Access, pages: std.syn
         if p.activity.seeks_starts() || mode_calls(p.modes,now,p.connected) { bells_ring(bells,.Modes); rung = true }
         if page_calls(p.page_work,now) { bells_ring(bells,.Pages); rung = true }
         if search_calls(p) { bells_ring(bells,.Search) }
+        if chat_cleanup_calls(p) { bells_ring(bells,.Chat); rung = true }
+        if session_recovery_calls(p) { bells_ring(bells,.Recovery); rung = true }
     }
     if links.with_mutex({ mut owner => !owner.index.idle(clock / 1000000) }) { bells_ring(bells,.Children); rung = true }
     if config.native_voice && voice.with_mutex({ mut h => voice_calls(h) }) { bells_ring(bells,.Voice); rung = true }

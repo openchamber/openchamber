@@ -1,0 +1,91 @@
+namespace ocforge
+
+// Writes on an extension Git host: the three mutation steps of extension-provider.ts.
+
+priv fn xf_step_input(desc: std.json.Value, input: std.json.Value) -> std.json.Value fails { Fail } {
+    let rows: Vec<(str, std.json.Value)> = []
+    if input.is_object() {
+        for key in names(input) {
+            if key == "digest" { continue }
+            rows.push((key.clone(), g(input, key)))
+        }
+    }
+    let rest = obj(rows)
+    if has(rest, "votes") && !is_undef(g(rest, "votes")) && text(g(g(desc, "capabilities"), "reviewModel")) != "votes" {
+        fail xf_refused_input("INVALID_SOURCE_CONTROL_MUTATION_CONTEXT", "${t(desc, "label")} reviews with a verdict, not votes")
+    }
+    rest
+}
+priv fn xf_require_target(desc: std.json.Value, context: Context, target: std.json.Value, outbound: Vec<(str, u16)>) fails { Fail } {
+    let expected = context.target.clone()
+    let matches = t(target, "repositoryId") == context.repository &&
+        int(g(target, "bindingRevision")) == .Some(context.revision.to_i64()) &&
+        t(target, "primaryRemote") == context.remote
+    let wanted_project = g(expected, "project")
+    if wanted_project.is_object() {
+        let got_project = g(target, "project")
+        for key in ["id", "owner", "name"] {
+            if has(wanted_project, key) && !same(g(wanted_project, key), g(got_project, key)) { matches = false }
+        }
+    }
+    for key in ["number", "head", "base", "headSha"] {
+        if has(expected, key) && !same(g(expected, key), g(target, key)) { matches = false }
+    }
+    if !matches {
+        fail xf_malformed(t(desc, "label"), "a mutation target other than the one asked for", outbound)
+    }
+}
+
+pub fn ext_forge_resolve(work: Work) -> Resolved needs { Host } fails { Fail } {
+    let provider = work.session.provider.clone()
+    let desc = xf_guest(provider.clone())?
+    let label = t(desc, "label")
+    let step = xf_step_input(desc.clone(), work.intent.input.clone())?
+    let rows: Vec<(str, std.json.Value)> = [
+        ("context", xf_mutation_context(work.context.clone())),
+        ("kind", s(work.intent.kind)),
+        ("input", step),
+    ]
+    if work.replay { rows.push(("replayOf", obj([("target", work.resolved.target.clone())]))) }
+    let answer = xf_forward_as_desc(desc.clone(), provider, work.session.clone(), "mutation.resolveTarget", obj(rows))?
+    let resolved = answer.data
+    let target = g(resolved, "target")
+    xf_require_target(desc.clone(), work.context.clone(), target.clone(), answer.outbound.clone())?
+    if !work.replay && has(work.intent.input, "expectedHeadSha") && !is_undef(g(work.intent.input, "expectedHeadSha")) {
+        if !same(g(target, "headSha"), g(work.intent.input, "expectedHeadSha")) {
+            fail Fail { message: "$label change request head changed", code: "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH", status: 409 }
+        }
+    }
+    if work.replay && work.intent.kind != "change-request-create" && !same(target.clone(), work.resolved.target.clone()) {
+        fail Fail { message: "Source control mutation idempotency key was already used with different input", code: "SOURCE_CONTROL_MUTATION_CONFLICT", status: 409 }
+    }
+    Resolved { at: g(resolved, "providerTarget"), target: target.clone() }
+}
+
+pub fn ext_forge_perform(work: Work) -> std.json.Value needs { Host } fails { Fail } {
+    let provider = work.session.provider.clone()
+    let desc = xf_guest(provider.clone())?
+    let step = xf_step_input(desc.clone(), work.intent.input.clone())?
+    let resolved = obj([("providerTarget", work.resolved.at.clone()), ("target", work.resolved.target.clone())])
+    let input = obj([("route", s(work.route)), ("kind", s(work.intent.kind)), ("input", step), ("resolved", resolved)])
+    xf_forward_as_desc(desc, provider, work.session.clone(), "mutation.perform", input)?.data
+}
+
+pub fn ext_forge_reconcile(work: Work) -> Settled needs { Host } fails { Fail } {
+    let provider = work.session.provider.clone()
+    let desc = xf_guest(provider.clone())?
+    let resolved_at = work.resolved.at.clone()
+    let resolved_target = work.resolved.target.clone()
+    if gone(resolved_at) {
+        let got = ext_forge_resolve(work.clone())?
+        resolved_at = got.at.clone()
+        resolved_target = got.target.clone()
+    }
+    let step = xf_step_input(desc.clone(), work.intent.input.clone())?
+    let resolved = obj([("providerTarget", resolved_at), ("target", resolved_target)])
+    let input = obj([("route", s(work.route)), ("kind", s(work.intent.kind)), ("input", step), ("resolved", resolved)])
+    let answer = xf_forward_as_desc(desc, provider, work.session.clone(), "mutation.reconcile", input)?
+    let data = answer.data
+    let result: std.json.Value = if has(data, "result") { g(data, "result") } else { .Null }
+    Settled { state: t(data, "state"), result }
+}
