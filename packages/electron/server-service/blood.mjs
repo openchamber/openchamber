@@ -54,9 +54,8 @@ function stripAppImage(env) {
   }
 }
 
-// The Blood server refuses LAN access with a session secret from outside and starts only its own OpenCode in the app.
-// Until it can do both, these would stop the app or put its OpenCode on a port that is already taken.
-const UNSUPPORTED = /^(OPENCODE_(JWT_SECRET|HOST|PORT|SKIP_START)|OPENCHAMBER_(OPENCODE_PORT|INTERNAL_PORT|SKIP_OPENCODE_START))$/i;
+// The server for Windows cannot connect to an OpenCode that already runs. It would refuse to start with these.
+const WINDOWS_UNSUPPORTED = /^(OPENCODE_(HOST|PORT|SKIP_START)|OPENCHAMBER_(OPENCODE_PORT|INTERNAL_PORT|SKIP_OPENCODE_START))$/i;
 const SHELL_OWN = new Set(['PWD', 'OLDPWD', 'SHLVL', '_']);
 
 // What the user's own programs get: the environment of the app, then what only the login shell knows, with the folders
@@ -73,7 +72,7 @@ export function desktopShellEnvironment(source, platform = process.platform, log
     if (!spelled.has(key)) spelled.set(key, key === 'PATH' ? 'PATH' : name);
     env[spelled.get(key)] ||= value;
   };
-  const refused = (name) => LAUNCH_NAME.test(name) || UNSUPPORTED.test(name);
+  const refused = (name) => LAUNCH_NAME.test(name) || (windows && WINDOWS_UNSUPPORTED.test(name));
   // What another launch of OpenChamber set for itself is not a choice of the person.
   const injected = new Set((source.OPENCHAMBER_INJECTED_ENV ?? '').split(','));
   for (const [name, value] of Object.entries(source)) if (value !== undefined && !refused(name) && !injected.has(name)) add(name, value);
@@ -82,7 +81,7 @@ export function desktopShellEnvironment(source, platform = process.platform, log
   const shellPath = shell.find(([name]) => name === 'PATH' || (windows && name.toUpperCase() === 'PATH'))?.[1];
   if (shellPath) env.PATH = [...new Set(`${shellPath}${paths.delimiter}${env.PATH ?? ''}`.split(paths.delimiter))].join(paths.delimiter);
   if (platform === 'linux') stripAppImage(env);
-  const entries = (env.PATH || '').split(paths.delimiter).filter((entry) => paths.isAbsolute(entry));
+  const entries = (env.PATH || '').split(paths.delimiter).filter((entry) => paths.isAbsolute(windows ? entry.replace(/^"/, '') : entry));
   if (entries.length) {
     env.PATH = entries.join(paths.delimiter);
     env.OPENCHAMBER_TERMINAL_PATH = env.PATH;

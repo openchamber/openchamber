@@ -530,7 +530,7 @@ priv fn net_merging(root: str) -> bool needs { std.sys.Process, std.sys.Clock, s
 priv struct NetFlow { pushed: bool = false, merging: bool = false, temporary: str = "", at: str = "fetch", way: NetWay = NetWay {}, uploaded: bool = false }
 
 priv fn net_single(turn: NetTurn, op: NetOp, mut flow: NetFlow)
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client, ocrepo.Native } fails { NetStop } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client, ocrepo.Native, occapabilities.Idna } fails { NetStop } {
     let part = op.part
     let pull = op.action == "pull"
     net_recheck(turn, op, part, op.sha)?
@@ -597,7 +597,7 @@ priv fn net_single(turn: NetTurn, op: NetOp, mut flow: NetFlow)
 
 // Files of a pulled commit that a saved credential has to fetch.
 priv fn net_fill_pulled(turn: NetTurn, op: NetOp) -> NetDone
-    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
+    needs { occrypt.Crypto, FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random, occapabilities.Idna } {
     let fill = net_fill_of(op)
     fill.modules = false
     let parts = net_checkout_fill(turn, fill, turn.root, op.part.endpoint)
@@ -606,7 +606,7 @@ priv fn net_fill_pulled(turn: NetTurn, op: NetOp) -> NetDone
 }
 
 priv fn net_run_single(turn: NetTurn, op: NetOp) -> NetDone
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, FetchNative, std.sys.Random, http.Client, ocrepo.Native, occapabilities.Idna } {
     let flow = NetFlow {}
     let done = NetDone { state: "succeeded" }
     net_single(turn, op, mut flow) catch { err => { done = net_single_failed(turn, op, flow, err) } }
@@ -717,7 +717,7 @@ priv fn net_sync_mark(turn: NetTurn, name: str, status: str, code: str = "", tex
 }
 
 priv fn net_sync(turn: NetTurn, op: NetOp, push: NetPart, mut flow: NetFlow) -> Option<NetDone>
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } fails { NetStop } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native, occapabilities.Idna } fails { NetStop } {
     let part = op.part
     net_recheck(turn, op, part, "")?
     net_recheck_head(turn, op.pull, op.head)?
@@ -776,7 +776,7 @@ priv fn net_sync(turn: NetTurn, op: NetOp, push: NetPart, mut flow: NetFlow) -> 
 }
 
 priv fn net_run_sync(turn: NetTurn, op: NetOp, push: NetPart) -> NetDone
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native, occapabilities.Idna } {
     let flow = NetFlow {}
     let done = NetDone { state: "succeeded" }
     let early = net_sync(turn, op, push, mut flow) catch { err => .Some(net_sync_failed(turn, push, flow, err)) }
@@ -879,7 +879,7 @@ priv fn net_room(pages: std.sync.Shared<std.sync.Mutex<Pages>>, op: NetOp) -> bo
 }
 
 priv fn net_start(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> NetOp
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } fails { NetFault } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native, occapabilities.Idna } fails { NetFault } {
     let unknown = NetFault { status: 500, code: "UNKNOWN" }
     let mine = pages.with_mutex { mut p =>
         let .Some(op) = p.net_ops.lookup(id) else { return false }
@@ -930,7 +930,7 @@ priv fn net_cancel(pages: std.sync.Shared<std.sync.Mutex<Pages>>, op: NetOp) -> 
 // None leaves the request to git_net_api.blood: clones, managed credentials
 // and everything that is not about one planned operation.
 priv fn net_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Response>
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native, occapabilities.Idna } {
     let route = git_net_route_id(req.route_id)
     if route == 403 { return net_refresh(req, config, pages) }
     if route == 404 { return .Some(net_credential(req, config)) }
@@ -973,7 +973,7 @@ priv fn net_request(req: http.Request, config: Access, pages: std.sync.Shared<st
 }
 
 priv fn net_planned(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value) -> Result<NetOp, NetFault>
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative, ocrepo.Native, http.Client } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, FetchNative, ocrepo.Native, http.Client, occapabilities.Idna } {
     if field_text(body, "operation") == "sync" { return .Ok(net_plan_sync(config, body) catch { fault => return .Err(fault) }) }
     if field_text(body, "operation") == "clone" { return .Ok(net_plan_clone(config, body) catch { fault => return .Err(fault) }) }
     if field_text(body, "operation") == "checkout-hydration" { return .Ok(net_plan_fill(pages, config, body) catch { fault => return .Err(fault) }) }
@@ -981,7 +981,7 @@ priv fn net_planned(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>
 }
 
 priv fn net_started(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Result<NetOp, NetFault>
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native, occapabilities.Idna } {
     .Ok(net_start(pages, id) catch { fault => return .Err(fault) })
 }
 
@@ -1060,7 +1060,7 @@ priv fn net_stored(config: Access, id: str, execute: bool) -> Option<http.Respon
 priv fn net_refresh_reply(updated: bool, oid: str) -> http.Response { plain_json(200, "{\"updated\":$updated,\"oid\":\"$oid\"}") }
 
 priv fn net_refresh(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Response>
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native, occapabilities.Idna } {
     let folder = git_asked(config, git_net_directory_trim(req) ?? return .Some(problem(400, "directory parameter is required")))
     let body = git_net_body(req)
     let ref = field_text(body, "ref")
@@ -1110,7 +1110,7 @@ priv fn net_refresh(req: http.Request, config: Access, pages: std.sync.Shared<st
 }
 
 priv fn net_refresh_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str, remote: str, branch: str, full: str) -> bool
-    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native } {
+    needs { occrypt.Crypto, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Random, http.Client, FetchNative, ocrepo.Native, occapabilities.Idna } {
     net_tidy(config, pages)
     let body = net_refresh_body(config, folder, remote, branch, full) catch { NetFault { .. } => return false }
     let op = net_plan_one(config, pages, body) catch { NetFault { .. } => return false }

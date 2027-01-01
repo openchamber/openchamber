@@ -492,8 +492,10 @@ priv fn local_team_current(config:Access, owner:str) -> bool
 // A result for an archived chat that leads nobody goes into it and wakes nothing.
 priv fn archived_replay(config: Access, parent: str)
     needs { ocrepo.Native, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
-    let session = dispatch_session(config,parent,DISPATCH_OWNER) ?? return
-    if !session.archived || !queue_value(squad_link(session.row),"lead").is_null() { return }
+    // Nobody hears a result for a deleted chat, so the same pass drops what it waited for.
+    if dispatch_session(config,parent,DISPATCH_OWNER) is .Some(session) {
+        if !session.archived || !queue_value(squad_link(session.row),"lead").is_null() { return }
+    } else if !workflow_missing(config,parent) { return }
     let scoped = config.clone()
     scoped.watch_owner = parent.clone()
     let _ = replay_results(scoped,Map.new(),{ _, _, _ => false }) { _, _ => .Some(false) }

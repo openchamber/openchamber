@@ -164,7 +164,6 @@ Time until OpenCode is ready, median. Linux is one machine with 3 runs of each o
 ## Different on purpose
 
 - An extra policy denies the agent tools edits in `speech-models`. The configuration addresses can still write there, as before.
-- Once OpenCode loads plugin code of other people, the tools of the private channel are off. The old server left them on.
 
 ## Kept as it was, and worth a decision
 

@@ -30,7 +30,7 @@ export class Play {
   }
   calm(value: Json, key = ''): Json {
     if (typeof value === 'number') return Math.abs(value - Date.now()) < 86_400_000 || Math.abs(value * 1000 - Date.now()) < 86_400_000 ? '<now>'
-      : ['cpuLoad', 'memoryAvailable', 'memoryTotal', 'diskFree', 'diskTotal', 'uptime', 'rttMs', 'connectedClients'].includes(key) ? '<measured>' : value;
+      : ['ownerPid', 'cpuLoad', 'memoryAvailable', 'memoryTotal', 'diskFree', 'diskTotal', 'uptime', 'rttMs', 'connectedClients'].includes(key) ? '<measured>' : value;
     if (typeof value === 'string') {
       // How loaded the test computer is says nothing about a server.
       if (key === 'kind' && value === 'busy') return 'idle';
@@ -55,6 +55,9 @@ export class Play {
         .replace(/\bses_(?!7d1e1f2d66ffe)[0-9a-zA-Z]{20,}/g, (found) => this.name('chat', found))
         .replace(/%2F(spaces|nodes)%2F([0-9a-f]{12})/g, (_, kind, id) => `%2F${kind}%2F${this.name('node', id)}`)
         .replace(/\b[0-9a-f]{40}\b/g, '<commit>')
+        // How long an agent took, and when its server started.
+        .replace(/(agent\(\) #\d+[^:]*: )\d+ ms/g, '$1<ms>')
+        .replace(/^(linux:.*):\d+$/, '$1:<ticks>')
         // Where express failed is a list of its own files.
         .replace(/(<pre>[^<]*)<br>[\s\S]*?<\/pre>/g, '$1</pre>')
         .replace(/(?<=password\\*":\\*"|< )[\w-]{43}(?![\w-])/g, (found) => this.name('token', found))

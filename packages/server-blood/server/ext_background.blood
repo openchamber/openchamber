@@ -307,6 +307,7 @@ priv fn ext_duties(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                     for guest in guests { if ocextevents.subscriber(guest) { listening = true } }
                     pages.with_mutex { mut p => p.extensions.duties.listening = listening; p.extensions.duties.renewed = true }
                     look = 0
+                    queue.with_mutex { mut q => q.waits.audit = true; q.waits.rang = true }
                 }
                 ext_channels_pass(pages, queue)
                 if moved || (watch.at != 0 && machine_time() >= watch.at) {
