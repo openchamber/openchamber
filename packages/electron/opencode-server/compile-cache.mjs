@@ -3,7 +3,7 @@ import nodeModule from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
-// Compiling the 15 MB of OpenCode is over a third of its start. Writing the cache waits until the start is over.
+// Compiling the 15 MB of OpenCode is a sixth of the work of its start. Writing the cache waits until the start is over.
 const SETTLE_DELAY_MS = 5_000;
 
 const cacheRoot = (env, platform, homeDir) => {
