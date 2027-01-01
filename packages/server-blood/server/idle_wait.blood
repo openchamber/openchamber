@@ -169,7 +169,9 @@ priv fn feed_open(mut core: http.ClientReactorCore, socket: std.sync.Atomic<i32>
 
 // An open stream wakes the reactor, and a pause before the next attempt is long.
 priv fn feed_calm(e: Events, now: u64) -> bool {
-    if !e.recovery.is_empty_linear() || !e.desk.reads.is_empty_linear() || e.refresh_at != 0 { return false }
+    if !e.recovery.is_empty_linear() || !e.desk.reads.is_empty_linear() { return false }
+    // The next attempt may be 15 seconds away while OpenCode does not answer.
+    if e.refresh_at != 0 && now + PACE_CALM_MS * 2000000 >= e.refresh_at { return false }
     for peer in e.sockets { if !peer.tx.is_empty() || !peer.batch.is_empty() || peer.deltas.deadline() != 0 { return false } }
     if !e.running || now < e.retry { return true }
     e.seeded && !e.opening && !e.fed && !e.handles.is_empty_linear() && e.socket >= 0
