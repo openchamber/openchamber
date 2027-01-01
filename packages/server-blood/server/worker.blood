@@ -109,8 +109,32 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.cancelled { return .Abort }
         if image_guard(req, config, pages, writes, reader) is .Some(answer) { return answer }
+        if forward_route(meta.route_id) {
+            if published_read(req, config) is .Some(answer) { return move answer }
+            return forward(req, meta, config, pages, home)
+        }
+        if forward_copy(meta.route_id) && meta.route_id != 31 && meta.route_id != 32 &&
+            !request_folder(req).starts_with("/nodes/") {
+            return forward(req, meta, config, pages, home)
+        }
+        if meta.route_id == 32 && !request_folder(req).starts_with("/nodes/") {
+            compact_mark(req, meta, pages)
+            let outcome = forward(req, meta, config, pages, home)
+            if outcome is .Pipe { .. } { return move outcome }
+            if outcome is .Abort {
+                compact_unmark(meta, pages, false, 0)
+                return .Abort
+            }
+            let .Reply(answer) = move outcome else { return .Abort }
+            compact_unmark(meta, pages, answer.status != 0, answer.status)
+            return .Reply(move answer)
+        }
         if meta.route_id == 2210 {
             return attempts.with { mut registry => mcp_callback(req,mut registry) }
+        }
+        // A wait for OpenCode or a checkout must not hold the fence or a mutex below.
+        if forward_slow(meta.route_id) && !request_folder(req).starts_with("/nodes/") {
+            if forward_hold(req, meta, config, pages) is .Some(outcome) { return move outcome }
         }
         let fence = move_writer_enter(config, req)
         if fence < 0 { return .Reply(move_writer_denied(fence)) }
@@ -122,12 +146,12 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if node_view(req) { return node_view_send(req,meta,config,pages) }
         if meta.route_id == NODE_VERSION { return .Reply(problem(404,"Not found")) }
         if view_route(meta.route_id) && meta.route_id != 290 { return view_here(req,meta,config,pages) }
-        if meta.route_id == 828 { return .Reply(limit_activate(req,meta,config,pages)) }
-        // Outside the routing turn, which can wait for the chat that asks.
-        if session_answer_route(meta.route_id) { return session_answer(req, meta, config, pages) }
-        if session_control_route(meta.route_id) || (meta.route_id == 287 && config.managed) {
-            return routing.with { mut _router => session_control(req, meta, config, pages) }
+        if meta.route_id == 828 {
+            for folder in forward_folder_names(req) {
+                if folder_trust(config, folder, false, "") is .Some(answer) { return .Reply(answer) }
+            }
         }
+        if meta.route_id == 828 { return .Reply(limit_activate(req,meta,config,pages)) }
         // The global index checks named folders against the original grant list.
         if meta.route_id == 100 { return children_api(req, config, links) }
         if (node_provider_route(meta.route_id) || node_project_read(req) || node_save(req) || node_create(req)) && request_folder(req).starts_with("/nodes/") {
@@ -147,24 +171,53 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 paired_read = true
             }
         }
-        if projection_route(meta.route_id) || meta.route_id == 2215 {
+        if projection_route(meta.route_id) {
             if paired_read && node_session_lookup(req) && !directory_present(req) && req.query().len == 0 {
                 return node_session_here(req,config)
             }
-            let path = std.text.from_utf8_slice(req.path()) ?? return .Reply(problem(400, "Invalid path"))
-            if !proxy_route(req, path) { return .Reply(problem(404, "Not found")) }
-            let found = chat_scope(req, config, pages)
-            if found.refused is .Some(answer) { return .Reply(answer) }
-            let scoped = move found.config
-            desktop_refresh(mut scoped,pages)
-            if trust_guard(req, scoped) is .Some(answer) { return .Reply(answer) }
-            let outcome = if projection_route(meta.route_id) { projected_read(req, scoped, pages, meta.conn_id.raw()) }
-                else { proxy(req, scoped, path) }
-            if scoped.managed {
-                if outcome is .Pipe { .. } { chat_watch(req, meta, path, scoped, pages, found.waiting) }
-            }
-            return move outcome
+            return projected_read(req, meta, config, pages, meta.conn_id.raw(), home)
         }
+        let provider: Option<Access> = if node_provider_route(meta.route_id) && req.header("x-openchamber-settings-global").is_some() {
+            let dirs = config.options.global_dirs
+            if !valid_profile(config) || dirs.is_empty() { return .Reply(problem(503, "Private profile unavailable")) }
+            let place = config.clone()
+            place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() }
+            .Some(move place)
+        } else { .None }
+        if meta.route_id >= 27 && meta.route_id <= 30 {
+            let auto = if meta.route_id == 27 {
+                ocproxy.auto_selection(std.text.from_utf8_slice(req.body_bytes()) ?? "")
+            } else {
+                routing.with { mut router => router.router.auto(req.param(0) ?? "") }
+            }
+            if !auto && meta.route_id == 27 {
+                // A chosen model ends automatic selection.
+                routing.with { mut router => let _ = router.router.note(req.param(0) ?? "", std.text.from_utf8_slice(req.body_bytes()) ?? "") ?? false }
+            }
+            if !auto { return forward(req, meta, config, pages, home) }
+        }
+        if meta.route_id == 31 {
+            let id = req.param(0) ?? ""
+            let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+            let header = if directory_present(req) { req.header("x-opencode-directory") ?? "" } else { "" }
+            let place = config.clone()
+            if !header.is_empty() { place.root = request_folder(req) }
+            let _ = knowledge(id, place, body, header, pages, { => call_live(pages, meta) })
+            return forward(req, meta, config, pages, home)
+        }
+        if meta.route_id >= 33 && meta.route_id <= 35 {
+            let place = provider ?? config.clone()
+            if provider.is_none() && !request_folder(req).is_empty() { place.root = forward_realpath(request_folder(req)) }
+            if oauth_forwarded(req, config) {
+                if meta.route_id == 34 { attempts.with { mut registry => oauth_forget(req, place, config, mut registry) } }
+                return forward(req, meta, config, pages, home)
+            }
+            return attempts.with { mut registry =>
+                oauth(req, meta, place, config, mut registry, writes, pages, home)
+            }
+        }
+        if meta.route_id == 2213 { return provider_disabled(config) }
+        if provider_account_route(meta.route_id) { return provider_account_request(req, meta, config, pages, renewals) }
         // From here on the folder of the request, which a chat can decide too.
         let launch = config
         let config = match chat_scope_now(req, launch, pages) {
@@ -187,22 +240,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 return .Reply(problem(403,"Directory not authorized"))
             }
         }
-        if node_bootstrap(meta.route_id) {
-            let path = std.text.from_utf8_slice(req.path()) ?? return .Reply(problem(400,"Invalid path"))
-            if machine_catalog(path) && req.header("x-openchamber-settings-global").is_some() {
-                let dirs = config.options.global_dirs
-                if !valid_profile(config) || dirs.is_empty() { return .Reply(problem(503,"Private profile unavailable")) }
-                config.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() }
-                let target = catalog_target(path,req,config.root) ?? return .Reply(problem(400,"Invalid catalog query"))
-                let signed = signed_request(config,target,.None) ?? return .Reply(problem(503,"OpenCode unavailable"))
-                return .Pipe { upstream: signed, flight: http.FlightId.new(1) }
-            }
-            if refusal(config,config.root,false) is .Some(answer) { return .Reply(answer) }
-            if catalog(req,path) { return catalog_read(req,config,path) }
-            let target = workspace_target(req,path) ?? return .Reply(problem(400,"Invalid workspace query"))
-            let signed = signed_request(config,target,.None) ?? return .Reply(problem(503,"OpenCode unavailable"))
-            return .Pipe { upstream: signed, flight: http.FlightId.new(1) }
-        }
         if meta.route_id == 1598 {
             let reply = desktop_idle(config,meta,pages,queue,reviews)
             desktop_refresh(mut config,pages)
@@ -210,17 +247,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 return .Reply(problem(401,"Authentication required"))
             }
             return .Reply(move reply)
-        }
-        if meta.route_id == 2213 { return catalog_read(req, config, "/api/provider/disabled") }
-        if meta.route_id == 60 {
-            if trust_guard(req, config) is .Some(answer) { return .Reply(answer) }
-            let .Pipe { upstream, .. } = mark_viewed(req, config) else { return .Reply(problem(400, "Invalid session view")) }
-            let viewed = opencode_execute(upstream) ?? return .Reply(problem(502, "OpenCode did not answer"))
-            return upstream_response(move viewed)
-        }
-        if meta.route_id == 32 {
-            if trust_guard(req, config) is .Some(answer) { return .Reply(answer) }
-            return compact_here(req, config, pages, meta.conn_id.raw())
         }
         if meta.route_id >= 1200 && meta.route_id <= 1223 {
             let slot = pages.with_mutex { mut p => std.mem.take(mut p.tracker) }
@@ -315,7 +341,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 }
             }
         }
-        if meta.route_id == 287 { return .Reply(owner_fork(req, meta, config, pages)) }
         if sb_route(meta.route_id) && !config.scm_fixture {
             return network.with { mut owner =>
                 let current = config.clone()
@@ -407,7 +432,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 return .Reply(git_write(req, meta, config, home, pages, repo))
             }
         }
-        if git_init_route(meta.route_id) { return git_init(req, meta, config, home, pages) }
         if repo_route(meta.route_id) { return .Reply(repo_request(req, meta, config, home, pages, repo)) }
         if provider_config_route(meta.route_id) {
             return writes.with { mut _guard =>
@@ -463,7 +487,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
         if meta.route_id == 1297 || meta.route_id == 1298 {
             return .Reply(quota_reset_use(req, meta, config, pages, quota, reader, zone))
         }
-        if provider_account_route(meta.route_id) { return provider_account_request(req, meta, config, pages, renewals) }
         if quota_credential_route(meta.route_id) { return .Reply(quota_credential_request(req, meta, config, pages, quota)) }
         if quota_local(meta.route_id) { return .Reply(quota_local_read(req, meta, config, pages, quota)) }
         if quota_slow(meta.route_id) { return .Reply(quota_direct(req, meta, config, pages, quota, reader, zone)) }
@@ -646,17 +669,8 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             return .Reply(move reply)
         }
         if meta.route_id == 22 && (owner_request(req, config) || device_request(req, config) || paired_create(req,config)) {
-            if trust_guard(req, config) is .Some(answer) { return .Reply(answer) }
             if durable_parent(req, config) is .Some(answer) { return .Reply(answer) }
-            let plan = proxy(req, config, "/api/session")
-            match move plan {
-                .Pipe { upstream, .. } => {
-                    let result = opencode_execute(upstream) ?? return .Reply(problem(502, "Session creation failed"))
-                    return upstream_response(move result)
-                }
-                .Reply(response) => return .Reply(move response),
-                _ => return .Abort,
-            }
+            return forward(req, meta, config, pages, home)
         }
         if meta.route_id == 46 { return .Reply(satellite_put(req, config, pages)) }
         if meta.route_id == 22 { return .Reply(problem(403, "Directory not authorized")) }
@@ -667,15 +681,6 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
                 http.Outcome.Reply(move answer)
             }
         }
-        // The global OpenCode directory can live inside the private profile.
-        // It selects an upstream location, never the root used to verify a hub.
-        let provider: Option<Access> = if node_provider_route(meta.route_id) && req.header("x-openchamber-settings-global").is_some() {
-            let dirs = config.options.global_dirs
-            if !valid_profile(config) || dirs.is_empty() { return .Reply(problem(503, "Private profile unavailable")) }
-            let place = config.clone()
-            place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() }
-            .Some(move place)
-        } else { .None }
         if meta.route_id == 2211 || meta.route_id == 2212 || meta.route_id == 2214 || meta.route_id == 1665 {
             let path = std.text.from_utf8_slice(req.path()) ?? ""
             if req.query().len != 0 { return .Reply(problem(400, "Invalid workspace query")) }
@@ -685,24 +690,7 @@ priv layer ReadWorker(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channe
             let reply = execute(provider ?? config, path, .None) ?? return .Reply(problem(502, "OpenCode unavailable"))
             return upstream_response(move reply)
         }
-        if meta.route_id == 2202 || meta.route_id == 2208 || meta.route_id == 2209 {
-            match connection_request(req, provider ?? config) {
-                .Pipe { upstream, .. } => {
-                    let result = opencode_execute(upstream) ?? return .Reply(problem(502, "OpenCode unavailable"))
-                    return upstream_response(move result)
-                }
-                .Reply(response) => return .Reply(move response),
-                _ => return .Abort,
-            }
-        }
-        if meta.route_id >= 33 && meta.route_id <= 35 {
-            return attempts.with { mut registry =>
-                let place = provider ?? config.clone()
-                if trust_guard(req, place) is .Some(answer) { return http.Outcome.Reply(answer) }
-                oauth(req, place, config, mut registry, writes)
-            }
-        }
-        if meta.route_id >= 27 && meta.route_id <= 31 {
+        if meta.route_id >= 27 && meta.route_id <= 30 {
             return routing.with { mut router =>
                 if trust_guard(req, config) is .Some(answer) { return http.Outcome.Reply(answer) }
                 route_send(req, meta, config, pages, mut router)

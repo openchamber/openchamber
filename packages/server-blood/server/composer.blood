@@ -43,6 +43,10 @@ priv fn composer_ordered(req: http.Request, config: Access, mut reader: ocsettin
         if route == 151 && data.is_none() { return problem(400, "Missing visibility update") }
         if route == 150 { data = .None }
         let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+        if route == 150 {
+            let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
+            let _ = reader.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key)
+        }
         return composer_reply(occomposer.visibility(mut reader, config.profile.path, data, now))
     }
     if config.options.global_dirs.is_empty() { return problem(503, "OpenCode configuration unavailable") }

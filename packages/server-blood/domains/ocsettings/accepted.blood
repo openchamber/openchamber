@@ -22,11 +22,36 @@ priv fn usable(key: str, value: std.json.Value, registered: str -> bool) -> bool
 /// The fields of a settings request that web would save. Web leaves out an
 /// unknown field or an invalid value and saves the rest. Repeated fields keep
 /// the last value, as JSON.parse gives them to web.
+priv fn usable_projects(value: std.json.Value) -> std.json.Value {
+    let items = Vec.new<std.json.Value>()
+    if value.is_array() {
+        let ids = Set.new<str>()
+        let paths = Set.new<str>()
+        for i in 0..value.len() {
+            let .Some(row) = value.at_view(i) else { continue }
+            if !row.is_object() { continue }
+            let id = trim(text(row, "id"))
+            let path = trim(text(row, "path"))
+            if id.is_empty() || path.is_empty() || ids.contains(id) || paths.contains(path) { continue }
+            let _ = ids.insert(id.clone())
+            let _ = paths.insert(path.clone())
+            let item = std.json.object()
+            for k in keys_of(row) { item.push(k, field(row, k)) }
+            items.push(item.finish())
+        }
+    }
+    .List { items: items.items }
+}
+
 pub fn usable_update(update: std.json.Value, registered: str -> bool) -> std.json.Value {
     let update = last_wins(update)
     let out = std.json.object()
     for key in keys_of(update) {
         let value = field(update, key)
+        if key == "projects" && value.is_array() {
+            out.push(key, usable_projects(value))
+            continue
+        }
         if key == "savePastedImagesAsFiles" {
             // Older clients send the switch the save mode replaced.
             if value.as_bool() is .Some(pasted) && !usable("attachmentSaveMode", field(update, "attachmentSaveMode"), registered) {

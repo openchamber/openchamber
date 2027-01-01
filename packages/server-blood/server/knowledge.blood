@@ -83,7 +83,7 @@ priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: 
     let held = ocknowledge.Current { scope: owner.clone(), entries }
     let writes = hook.writes(owner, intended, .Some(move held)) ?? return false
     for op in writes {
-        if !live() || refusal(config, config.root, false).is_some() { return false }
+        if !live() || folder_trust(config, config.root, false, "").is_some() { return false }
         let request = match op {
             .Put(entry) => knowledge_put(config,"$path/${entry.key}",entry.value),
             .Remove(key) => signed_request(config,"$path/$key",.None,true),

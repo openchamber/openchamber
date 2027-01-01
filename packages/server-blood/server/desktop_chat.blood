@@ -3,6 +3,7 @@ namespace server
 // Keep the wildcard GET proxy closed to the renderer except for these
 // specific reads. OPTIONS only describes the request, never its authority.
 priv fn desktop_chat(route: u32, path: str) -> bool {
+    if forward_proxy(route) { return true }
     if node_bootstrap(route) || system_route(route) || view_route(route) || route == 650 { return true }
     if route == 295 || route == 296 || route == 297 || file_open_route(route) { return true }
     if (route >= 6 && route <= 9) || route == 11 || route == 12 || (route >= 840 && route <= 842) { return true }
@@ -19,32 +20,18 @@ priv fn desktop_chat(route: u32, path: str) -> bool {
     if route == 49 || route == 51 || route == 54 || route == 58 || route == 100 || route == 110 || route == 142 ||
         route == 168 || route == 175 || route == 210 || route == 230 || route == 407 || route == 804 ||
         route == 881 || route == 1266 || route == 1600 || route == 1630 || route == 1665 || route == 1754 || route == 1780 || route == 1800 { return true }
-    (route >= 19 && route <= 22) || route == 27 || route == 28 || route == 31 || route == 140 || session_control_route(route)
+    (route >= 19 && route <= 22) || route == 140
 }
 
 priv fn desktop_chat_options(route: u32) -> bool {
-    system_preflight(route) || route == 1980 || route == 1981 || (route >= 1984 && route <= 1993) || route == 1996 ||
+    route == FORWARD_OPTIONS || system_preflight(route) || route == 1980 || route == 1981 || (route >= 1984 && route <= 1993) || route == 1996 ||
     route == 1997 || route == 2225 || (route >= 2483 && route <= 2485) || (route >= 2400 && route <= 2460) || (route >= 2132 && route <= 2139) || route == 2142
 }
 
 priv fn desktop_chat_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     // A literal OPTIONS leaf would shadow GET /api/*path. Check the same
     // exact paths as the corresponding GET before answering the preflight.
-    b.add(http.Method.Options, "/api/*path", 1981)?
     // Core reads with their own GET leaf hide the wildcard OPTIONS as well.
-    b.add(http.Method.Options, "/api/location", 2444)?
-    b.add(http.Method.Options, "/api/config", 2445)?
-    b.add(http.Method.Options, "/api/model", 2446)?
-    b.add(http.Method.Options, "/api/model/default", 2447)?
-    b.add(http.Method.Options, "/api/agent", 2448)?
-    b.add(http.Method.Options, "/api/command", 2449)?
-    b.add(http.Method.Options, "/api/mcp", 2450)?
-    b.add(http.Method.Options, "/api/form", 2451)?
-    b.add(http.Method.Options, "/api/permission/request", 2452)?
-    b.add(http.Method.Options, "/api/shell", 2453)?
-    b.add(http.Method.Options, "/api/vcs", 2454)?
-    b.add(http.Method.Options, "/api/plugin", 2455)?
-    b.add(http.Method.Options, "/api/integration", 2456)?
     b.add(http.Method.Options, "/api/version", 1980)?
     b.add(http.Method.Options, "/api/fs/home", 2400)?
     b.add(http.Method.Options, "/api/session-folders", 2401)?
@@ -61,8 +48,6 @@ priv fn desktop_chat_routes(mut b: http.RouterBuilder) fails { http.RouteConflic
     b.add(http.Method.Options, "/api/small-model", 2412)?
     b.add(http.Method.Options, "/api/projects/{project}/config", 2413)?
     b.add(http.Method.Options, "/api/routing", 2414)?
-    b.add(http.Method.Options, "/api/provider", 2415)?
-    b.add(http.Method.Options, "/api/websearch/provider", 2440)?
     b.add(http.Method.Options, "/api/auto-review", 2441)?
     b.add(http.Method.Options, "/api/auto-review/runs", 2442)?
     b.add(http.Method.Options, "/api/auto-review/runs/{id}", 2443)?
@@ -78,13 +63,9 @@ priv fn desktop_chat_routes(mut b: http.RouterBuilder) fails { http.RouteConflic
     b.add(http.Method.Options, "/api/terminal/{id}/appearance", 2437)?
     b.add(http.Method.Options, "/api/terminal/touch", 2438)?
     b.add(http.Method.Options, "/api/terminal/force-kill", 2439)?
-    b.add(http.Method.Options, "/api/session/{id}/view", 2420)?
     b.add(http.Method.Options, "/api/sessions/{id}/view", 2421)?
     b.add(http.Method.Options, "/api/git/projects", 2422)?
     b.add(http.Method.Options, "/api/fs/directory-stats", 2423)?
-    b.add(http.Method.Options, "/api/session/{id}/synthetic", 2424)?
-    b.add(http.Method.Options, "/api/experimental/job/{id}/cancel", 2425)?
-    b.add(http.Method.Options, "/api/experimental/job", 2426)?
     b.add(http.Method.Options, "/api/fs/mkdir", 2427)?
     b.add(http.Method.Options, "/api/fs/reveal", 2483)?
     b.add(http.Method.Options, "/api/fs/preview", 2484)?
@@ -95,21 +76,9 @@ priv fn desktop_chat_routes(mut b: http.RouterBuilder) fails { http.RouteConflic
     b.add(http.Method.Options, "/api/openchamber/session-index/children", 2431)?
     b.add(http.Method.Options, "/auth/url-token", 1997)?
     b.add(http.Method.Options, "/api/session", 1984)?
-    b.add(http.Method.Options, "/api/session/{id}", 1985)?
     b.add(http.Method.Options, "/api/session/{id}/message", 1986)?
     b.add(http.Method.Options, "/api/session/{id}/prompt", 1987)?
-    b.add(http.Method.Options, "/api/session/{id}/revert/stage", 1988)?
-    b.add(http.Method.Options, "/api/session/{id}/revert/conversation-only", 1989)?
-    b.add(http.Method.Options, "/api/session/{id}/revert/commit", 1990)?
-    b.add(http.Method.Options, "/api/session/{id}/revert", 1991)?
     b.add(http.Method.Options, "/api/session/{id}/model", 1992)?
-    b.add(http.Method.Options, "/api/session/{id}/agent", 1993)?
-    b.add(http.Method.Options, "/api/session/{id}/interrupt", 1996)?
-    b.add(http.Method.Options, "/api/session/{id}/background", 2225)?
-    b.add(http.Method.Options, "/api/session/{id}/permission/{request}/reply", 2457)?
-    b.add(http.Method.Options, "/api/session/{id}/form/{form}", 2458)?
-    b.add(http.Method.Options, "/api/session/{id}/shell", 2459)?
-    b.add(http.Method.Options, "/api/session/{id}/generate", 2460)?
 }
 
 priv fn desktop_chat_preflight(route: u32, fields: http.ClientHeaders, path: str) -> http.ExchangeHeadVerdict {
@@ -118,6 +87,20 @@ priv fn desktop_chat_preflight(route: u32, fields: http.ClientHeaders, path: str
     if fields.get("origin") != .Some("openchamber-ui://app") || fields.get("authorization").is_some() ||
         fields.get_all("access-control-request-method").len() != 1 || fields.get_all("access-control-request-headers").len() != 1 {
         return denied
+    }
+    if route == FORWARD_OPTIONS {
+        let forward_method = fields.get("access-control-request-method") ?? ""
+        if forward_method != "GET" && forward_method != "POST" && forward_method != "PUT" &&
+            forward_method != "PATCH" && forward_method != "DELETE" { return denied }
+        let names: Vec<str> = []
+        for raw in (fields.get("access-control-request-headers") ?? "").split(",") {
+            let name = std.text.ascii_lower_str(raw.trim())
+            if name.is_empty() { return denied }
+            if !names.contains(name) { names.push(move name) }
+        }
+        if names.is_empty() { return denied }
+        return .Reply(http.Response.text(200, "").with_header("access-control-allow-methods", forward_method)
+            .with_header("access-control-allow-headers", std.text.join(names, ",")))
     }
     let method = fields.get("access-control-request-method") ?? ""
     let expected = if route == 1991 || route == 2458 || route == 2433 || route == 2443 { "DELETE" } else if route == 2225 || route == 2442 || (route >= 1987 && route <= 1997) ||

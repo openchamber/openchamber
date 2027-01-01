@@ -106,3 +106,28 @@ test "router rest: without take_the_rest nothing changes and a missing method is
     let spans2: [ParamSpan; 16] = rest_spans()
     assert r.match_target_bytes(Method.Get, b"/api/a%2Fb", mut spans2) is TargetMatch.BadTarget
 }
+
+test "a route that takes any tail gets every well-formed last segment and no other route does" {
+    let b: RouterBuilder = RouterBuilder.new()
+    try {
+        b.add(Method.Get, "/icon/{provider}", 1)?
+        b.add(Method.Get, "/strict/{provider}", 2)?
+    } catch {
+        _ => assert false,
+    }
+    b.take_any_tail(1)
+    let r = rest_compile(move b)
+    for tail in ["a%2Fb", "..%2Fx", "%20", "a%2F", "plain"] {
+        let spans = rest_spans()
+        let path = "/icon/${tail}"
+        let bytes: [u8] = path
+        assert r.match_bytes(Method.Get, bytes, mut spans) is MatchResult.Found { index: 1, .. }
+        let want: [u8] = tail
+        assert rest_span_is(bytes, spans[0], want)
+    }
+    for path in ["/icon/%zz", "/icon/a%2Fb/more", "/strict/a%2Fb", "/strict/..%2Fx"] {
+        let spans = rest_spans()
+        let bytes: [u8] = path
+        assert r.match_bytes(Method.Get, bytes, mut spans) is MatchResult.NotFound
+    }
+}

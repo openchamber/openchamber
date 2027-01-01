@@ -244,6 +244,8 @@ priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str)
             fields.get("cookie").is_none() && (name == "x-forwarded-host" || name == "x-forwarded-proto") &&
             fields.get_all(name).len() == 1 { continue }
         if name == "x-opencode-directory" || name == "x-opencode-directory-encoding" { continue }
+        if forward_proxy(route) && (name.starts_with("x-opencode-") || name.starts_with("x-openchamber-")) &&
+            name != RELAY_PROOF && name != RELAY_MARKER && !name.starts_with("x-openchamber-embedded-") { continue }
         if name.starts_with("x-forwarded-") || name == "forwarded" || name == "x-real-ip" ||
             name == "cf-connecting-ip" || name == "true-client-ip" ||
             name.starts_with("x-opencode-") || name.starts_with("x-openchamber-") {
@@ -323,17 +325,22 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
     if req.route_id == 2210 { return .Proceed }
     if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
     if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
+    if (forward_proxy(req.route_id) || projection_route(req.route_id) || req.route_id == 1708) &&
+        (forward_route(req.route_id) || req.route_id == 1708 || !request_folder(req).starts_with("/nodes/")) {
+        return forward_admission(req, fields, config, session)
+    }
     // Do not reveal whether a folder exists or matches a grant before login.
     if config.web_session && !config.ui_password.is_empty() && req.method() == .Get && path.starts_with("/api/") && directory_present(req) &&
         fields.get("authorization").is_none() && !browser_authorized(fields,session,req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442 || req.route_id == 832) {
         return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
     }
     let node_signin = (node_event_request(req) || node_provider_route(req.route_id) || node_project_read(req) || node_save(req) || node_create(req) || node_wait(req) || node_session_write(req) || node_view(req)) && request_folder(req).starts_with("/nodes/")
+    let loose_folder = (req.route_id >= 33 && req.route_id <= 35) || req.route_id == 828 || req.route_id == 1708 || req.route_id == 1872 || req.route_id == 2213
     if node_signin {
         if !(if node_view(req) { node_view_scope(req, fields) } else { node_oauth_scope(req, fields) }) { return .Reply(problem(403, "Directory not authorized")) }
     } else if node_preview_away(req) {
         if !node_preview_scope(req, fields) { return .Reply(problem(403, "Directory not authorized")) }
-    } else if directory_scope(req, fields, config) is .Some(answer) { return .Reply(answer) }
+    } else if !loose_folder && directory_scope(req, fields, config) is .Some(answer) { return .Reply(answer) }
     if desktop_preflight(req.route_id) {
         let save = SETTINGS_SAVE && req.route_id == 901 && fields.get("access-control-request-method") == .Some("PUT")
         if (fields.get("origin") ?? "") != "openchamber-ui://app" ||
@@ -346,12 +353,13 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(http.Response.text(200, ""))
     }
     if desktop_chat_options(req.route_id) { return desktop_chat_preflight(req.route_id, fields, path) }
-    if (desktop_request(req.route_id) || desktop_chat(req.route_id, path)) &&
+    if (req.route_id == 9 || req.route_id == 442) &&
+        (desktop_request(req.route_id) || desktop_chat(req.route_id, path)) &&
         (fields.get("origin") ?? "") == "openchamber-ui://app" && !authorized(fields, config.token) &&
         !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) {
         // Chromium sockets use the window's short-lived URL grant. Browser
         // grants and mixed credentials cannot stand in for the owner or a device.
-        if (req.route_id != 9 && req.route_id != 442) || fields.get("authorization").is_some() ||
+        if fields.get("authorization").is_some() ||
             !(fields.get("upgrade") ?? "").eq_ignore_ascii_case("websocket") ||
             !(session.keyed is .Some(pass) && (pass.browser == 0 || device_session(session, pass.browser))) {
             return .Reply(problem(401, "Desktop authentication required"))
@@ -446,8 +454,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Proceed
     }
     if req.route_id == 828 {
-        if (!config.managed && config.session_work_root.path.is_empty()) || config.supervised.is_some() ||
-            !config.move_session.is_empty() || !config.satellite.is_empty() || config.upstream == 0 { return .Reply(problem(404,"Not found")) }
         if !valid || fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
             return .Reply(problem(401,"Authentication required"))
         }
@@ -487,15 +493,6 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         if !directory_present(req) || req.query().len != 0 || !session_project_json(req) {
             return .Reply(problem(400,"Invalid file watch"))
         }
-        return .Proceed
-    }
-    if session_control_route(req.route_id) || (req.route_id == 287 && config.managed) {
-        if !revert_host(config) { return .Reply(problem(404, "Not found")) }
-        if !valid || session.keyed.is_some() || fields.get_all("cookie").len() > 1 ||
-            (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
-            return .Reply(problem(401, "Authentication required"))
-        }
-        if config.upstream == 0 { return .Reply(problem(503, "OpenCode unavailable")) }
         return .Proceed
     }
     // It would outlive the account session that made it.
@@ -872,8 +869,9 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
         return .Reply(json(401, r#"{"authenticated":false,"locked":true,"clientAuthRequired":true}"#))
     }
     if req.route_id == 46 { return satellite_admit(req, fields, config, valid) }
-    let proxy_request = git_init_route(req.route_id) || event_socket(req.route_id) || req.route_id == 48 || req.route_id == 149 || req.route_id == 60 || req.route_id == 61 || workspace_read(req, path) ||
-        proxy_route(req, path) || catalog(req, path) || connection_route(req.route_id) || (req.route_id >= 2211 && req.route_id <= 2214) || (req.route_id >= 27 && req.route_id <= 35)
+    let proxy_request = event_socket(req.route_id) || req.route_id == 48 || req.route_id == 149 || req.route_id == 60 || req.route_id == 61 ||
+        proxy_route(req, path) || forward_proxy(req.route_id) || node_provider_route(req.route_id) ||
+        connection_route(req.route_id) || (req.route_id >= 27 && req.route_id <= 35)
     let pairing = req.route_id == 167 || (req.route_id >= 42 && req.route_id <= 46 && (!config.server_id.is_empty() || req.route_id == 43) && !config.token.is_empty())
     if !proxy_request && !pairing && !(req.route_id >= 1520 && req.route_id <= 1526) && !(req.route_id >= 174 && req.route_id <= 180) && !(req.route_id >= 49 && req.route_id <= 59) && !trust_route(req.route_id) && !git_route(req.route_id) && !(req.route_id >= 5 && req.route_id <= 9) && !(req.route_id >= 11 && req.route_id <= 18) && !(req.route_id >= 840 && req.route_id <= 842) &&
         !index_route(req.route_id) && req.route_id != 100 && !permission_route(req.route_id) && !(req.route_id >= 110 && req.route_id <= 117) && req.route_id != 130 && !(req.route_id >= 140 && req.route_id <= 142) && req.route_id != 148 && !composer_route(req.route_id) && !skill_route(req.route_id) && !file_route(req.route_id) && !file_open_route(req.route_id) {
@@ -898,7 +896,7 @@ priv fn admission(req: http.Request, config: Access, session: BrowserSession, ow
                 identity.guard(path, [value.clone()]) ?? return .Reply(transit())
             }
         }
-        if occatalog.route("GET", path, .PairedHub) == .Forbidden { return .Reply(http.Response.text(403, "Forbidden")) }
+        if forward_hub_config_read(path) || occatalog.route("GET", path, .PairedHub) == .Forbidden { return .Reply(http.Response.text(403, "Forbidden")) }
         let integration = req.param(0) ?? ""
         let signin = (req.route_id >= 2211 && req.route_id <= 2214) || ((oauth_route(req.route_id) || req.route_id == 2202) &&
             oauth_integration(integration) && (req.route_id == 33 || req.route_id == 2202 || safe_id(req.param(1) ?? "")))

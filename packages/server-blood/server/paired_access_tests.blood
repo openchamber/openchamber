@@ -1,5 +1,10 @@
 namespace server
 
+priv fn control_as(req: http.TestReq, auth: str) -> http.TestReq {
+    let local = req.clone().host("localhost:4321")
+    if auth.is_empty() { local } else { local.bearer(auth) }
+}
+
 // Real admission with the pairing store, then the handlers that check the caller again.
 priv layer PairedApp(config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
     needs { IndexProcess, ocgitrefs.Locks, FileClone, ProjectFiles, DesktopChannel, LaunchImage, ocrepo.Native, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native,

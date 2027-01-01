@@ -154,11 +154,12 @@ priv fn dictionary(key: str, input: std.json.Value) -> Option<std.json.Value> {
                 let config = usage_groups(value)
                 if config.len() > 0 { clean.insert(id, config) }
                 else if value.is_object() {
-                    if value.len() == 0 { valid_empty = true }
-                    for k in ["customGroups", "modelAssignments", "renamedGroups"] {
-                        let part = field(value, k)
-                        if (part.is_object() || part.is_array()) && part.len() == 0 { valid_empty = true }
-                    }
+                    let groups = field(value, "customGroups")
+                    let assignments = field(value, "modelAssignments")
+                    let renamed = field(value, "renamedGroups")
+                    if value.len() == 0 || (groups.is_array() && groups.len() == 0) ||
+                        (assignments.is_object() && assignments.len() == 0) ||
+                        (renamed.is_object() && renamed.len() == 0) { valid_empty = true }
                 }
             },
             _ => {

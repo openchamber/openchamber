@@ -73,7 +73,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Options, "/api/dictation/status", 909)?
         b.add(http.Method.Options, "/api/dictation/tts/speak", 910)?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
-        b.add_with_plan(http.Method.Post, "/api/credential/{id}/activate", 828, .Worker { max_bytes: .Some(16384) })?
+        b.add(http.Method.Post, "/api/credential/{id}/activate", 828, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
         b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
         let tracker_plan = http.BodyPlan.Worker { max_bytes: .Some(16384) }
         b.add_with_plan(http.Method.Get, "/linear/oauth/callback", 1210, tracker_plan)?
@@ -96,7 +96,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             b.add_with_plan(method, "/api/tracker/*path", tracker_route + 1, tracker_plan)?
             tracker_route += 2
         }
-        b.add(http.Method.Get, "/api/*path", 2)?
+        forward_routes(mut b)?
+        forward_events(mut b, 0)?
         b.add(http.Method.Get, "/connect", 1348)?
         b.add(http.Method.Get, "/auth/session", 3)?
         b.add_with_plan(http.Method.Get, "/auth/passkey/status", 201, .Worker { max_bytes: .Some(0) })?
@@ -136,9 +137,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add(http.Method.Get, "/api/terminal/shells", 840)?
         b.add_with_plan(http.Method.Post, "/api/terminal/touch", 841, .Buffer { max_bytes: .Some(65536) })?
         b.add_with_plan(http.Method.Post, "/api/terminal/force-kill", 842, .Buffer { max_bytes: .Some(65536) })?
-        // Register both verbs at the same specificity, or a static route
-        // shadows the wildcard for the other verb.
-        b.add_with_plan(http.Method.Post, "/api/*path", 10, .Buffer { max_bytes: .Some(1048576) })?
         let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
         b.add_with_plan(http.Method.Get, "/api/diagnostics/local-files", 811, read)?
         b.add_with_plan(http.Method.Get, "/api/diagnostics/opencode-load", 812, read)?
@@ -150,8 +148,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/git/branches", 13, read)?
         b.add_with_plan(http.Method.Get, "/api/git/diff", 80, read)?
         b.add_with_plan(http.Method.Get, "/api/git/file-diff", 81, read)?
-        b.add_with_plan(http.Method.Post, "/api/experimental/fs/watch", 2261, .Worker { max_bytes: .Some(32768) })?
-        b.add_with_plan(http.Method.Delete, "/api/experimental/fs/watch", 2262, .Worker { max_bytes: .Some(32768) })?
+        b.add_with_plan(http.Method.Post, "/api/experimental/fs/watch", 2261, forward_copy_plan())?
+        b.add_with_plan(http.Method.Delete, "/api/experimental/fs/watch", 2262, forward_copy_plan())?
         b.add_with_plan(http.Method.Get, "/api/git/log", 90, read)?
         b.add_with_plan(http.Method.Get, "/api/git/commit-files", 91, read)?
         b.add_with_plan(http.Method.Get, "/api/git/commit-diff", 92, read)?
@@ -162,7 +160,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/git/branch-base", 86, read)?
         b.add_with_plan(http.Method.Get, "/api/git/worktree-type", 87, read)?
         b.add_with_plan(http.Method.Get, "/api/git/blame", 89, read)?
-        b.add_with_plan(http.Method.Post, "/api/vcs/init", 2630, .Worker { max_bytes: .Some(8192) })?
         b.add_with_plan(http.Method.Post, "/api/git/commit-summaries", 88, .Worker { max_bytes: .Some(1048576) })?
         b.add_with_plan(http.Method.Delete, "/api/openchamber/spaces/{id}", 460, warm)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/spaces", 461, read)?
@@ -228,18 +225,18 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/session", 19, read)?
         b.add_with_plan(http.Method.Get, "/api/session/{id}", 20, read)?
         b.add_with_plan(http.Method.Get, "/api/session/{id}/message", 21, read)?
-        b.add_with_plan(http.Method.Get, "/api/session/{id}/inbox", 2215, read)?
-        b.add_with_plan(http.Method.Get, "/api/location", 2250, read)?
-        b.add_with_plan(http.Method.Get, "/api/config", 2251, read)?
-        b.add_with_plan(http.Method.Get, "/api/model", 2252, read)?
-        b.add_with_plan(http.Method.Get, "/api/model/default", 2253, read)?
-        b.add_with_plan(http.Method.Get, "/api/agent", 2254, read)?
-        b.add_with_plan(http.Method.Get, "/api/command", 2255, read)?
-        b.add_with_plan(http.Method.Get, "/api/mcp", 2256, read)?
-        b.add_with_plan(http.Method.Get, "/api/form", 2257, read)?
-        b.add_with_plan(http.Method.Get, "/api/permission/request", 2258, read)?
-        b.add_with_plan(http.Method.Get, "/api/shell", 2259, read)?
-        b.add_with_plan(http.Method.Get, "/api/vcs", 2260, read)?
+        b.add_with_plan(http.Method.Get, "/api/session/{id}/inbox", 2215, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/location", 2250, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/config", 2251, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/model", 2252, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/model/default", 2253, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/agent", 2254, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/command", 2255, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/mcp", 2256, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/form", 2257, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/permission/request", 2258, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/shell", 2259, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/vcs", 2260, forward_copy_plan())?
         // Checking the parent chat or creating on a paired machine waits for
         // another process, which only a worker may do.
         b.add_with_plan(http.Method.Post, "/api/session", 22, .Worker { max_bytes: .Some(1048576) })?
@@ -411,19 +408,15 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/git/diffs", 82, write)?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/model", 27, write)?
         b.add(http.Method.Post, "/api/session/{id}/prompt", 28, large_body(ocproxy.PROMPT_BODY))?
-        let rewind = http.BodyPlan.Worker { max_bytes: .Some(16384) }
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/revert/stage", 1790, rewind)?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/revert/conversation-only", 1791, rewind)?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/revert/commit", 1792, rewind)?
-        b.add_with_plan(http.Method.Delete, "/api/session/{id}/revert", 1793, rewind)?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/interrupt", 1794, .Worker { max_bytes: .Some(64) })?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/background", 2224, .Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(http.Method.Delete, "/api/session/{id}", 2220, read)?
-        b.add_with_plan(http.Method.Patch, "/api/session/{id}", 2226, write)?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/synthetic", 2221, .Worker { max_bytes: .Some(1048576) })?
-        b.add_with_plan(http.Method.Get, "/api/experimental/job", 2222, read)?
-        b.add_with_plan(http.Method.Post, "/api/experimental/job/{id}/cancel", 2223, .Worker { max_bytes: .Some(64) })?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/fork", 287, write)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/revert/stage", 1790, forward_copy_plan())?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/revert/conversation-only", 1791, forward_copy_plan())?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/revert/commit", 1792, forward_copy_plan())?
+        b.add_with_plan(http.Method.Delete, "/api/session/{id}/revert", 1793, forward_copy_plan())?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/interrupt", 1794, forward_copy_plan())?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/background", 2224, forward_copy_plan())?
+        b.add_with_plan(http.Method.Delete, "/api/session/{id}", 2220, forward_copy_plan())?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/synthetic", 2221, forward_copy_plan())?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/fork", 287, forward_copy_plan())?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/move-to-worktree", 288, write)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/watch", 289, read)?
         b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/metadata", 300, read)?
@@ -437,32 +430,18 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/unarchive", 308, write)?
         b.add(http.Method.Post, "/api/session/{id}/command", 29, large_body(ocproxy.PROMPT_BODY))?
         b.add_with_plan(http.Method.Post, "/api/session/{id}/form/{form}/reply", 30, write)?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/agent", 31, write)?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/permission/{request}/reply", 2216, write)?
-        b.add_with_plan(http.Method.Delete, "/api/session/{id}/form/{form}", 2217, .Worker { max_bytes: .Some(0) })?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/shell", 2218, write)?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/generate", 2219, write)?
-        // chat_scope_now may ask OpenCode first, which only a worker can wait for.
-        let shrink: http.BodyPlan = if config.durable.home.is_empty() { .Buffer { max_bytes: .Some(1048576) } } else { write }
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/compact", 32, shrink)?
-        let connect: http.BodyPlan = .Buffer { max_bytes: .Some(1048576) }
-        b.add_with_plan(http.Method.Post, "/api/experimental/mcp/{server}/connect", 2200, connect)?
-        b.add_with_plan(http.Method.Post, "/api/experimental/mcp/{server}/disconnect", 2201, connect)?
-        b.add_with_plan(http.Method.Get, "/api/integration/{id}", 2202, read)?
-        b.add_with_plan(http.Method.Get, "/api/plugin", 2211, read)?
-        b.add_with_plan(http.Method.Get, "/api/integration", 2212, read)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/agent", 31, forward_copy_plan())?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/compact", 32, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/integration/{id}", 2202, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/plugin", 2211, forward_copy_plan())?
+        b.add_with_plan(http.Method.Get, "/api/integration", 2212, forward_copy_plan())?
         b.add_with_plan(http.Method.Get, "/api/provider/disabled", 2213, read)?
-        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/key", 2203, connect)?
-        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/external", 2204, connect)?
-        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/command", 2205, connect)?
-        b.add(http.Method.Get, "/api/integration/{id}/connect/command/{attempt}", 2206)?
-        b.add(http.Method.Delete, "/api/integration/{id}/connect/command/{attempt}", 2207)?
-        b.add_with_plan(http.Method.Get, "/api/integration/{id}/connect/oauth/{attempt}", 2208, read)?
-        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/oauth/{attempt}/complete", 2209, write)?
-        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/oauth", 33, write)?
-        b.add_with_plan(http.Method.Delete, "/api/integration/{id}/connect/oauth/{attempt}", 34, read)?
-        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/oauth/{attempt}/callback", 35, write)?
-        b.add_with_plan(http.Method.Get, "/api/mcp/oauth/{name}/callback", 2210, read)?
+        b.add(http.Method.Get, "/api/integration/{id}/connect/oauth/{attempt}", 2208, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
+        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/oauth/{attempt}/complete", 2209, forward_copy_plan())?
+        b.add(http.Method.Post, "/api/integration/{id}/connect/oauth", 33, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
+        b.add(http.Method.Delete, "/api/integration/{id}/connect/oauth/{attempt}", 34, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
+        b.add(http.Method.Post, "/api/integration/{id}/connect/oauth/{attempt}/callback", 35, http.RoutePolicy { max_body: .Some(536870912), body_plan: forward_copy_plan(), encoding: .Encoded })?
+        b.add(http.Method.Get, "/api/mcp/oauth/{name}/callback", 2210, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
         b.add_with_plan(http.Method.Get, "/", 36, read)?
         b.add_with_plan(http.Method.Get, "/*path", 37, read)?
         b.add_with_plan(http.Method.Get, "/api/opencode/trust", 38, read)?
@@ -514,7 +493,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         b.add_with_plan(http.Method.Get, "/api/goals/objective/{id}", 178, read)?
         b.add_with_plan(http.Method.Put, "/api/goals/objective/{id}", 179, write)?
         b.add_with_plan(http.Method.Delete, "/api/goals/objective/{id}", 180, read)?
-        b.add_with_plan(http.Method.Post, "/api/session/{id}/view", 60, .Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/view", 60, forward_copy_plan())?
         b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/metadata", 61, write)?
         b.add_with_plan(http.Method.Get, "/api/message-queue", 110, read)?
         b.add(http.Method.Post, "/api/message-queue/sessions/{id}/items", 111, large_body(QUEUE_BODY))?
@@ -926,7 +905,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if _meta.route_id != 2210 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
                 let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
                 if local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
-                    !restore_browser(fields, config, mut current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
+                    !restore_browser(if (forward_proxy(_meta.route_id) || projection_route(_meta.route_id)) && fields.get("cookie").is_some() { forward_without_authorization(fields) } else { fields.clone() },
+                        config, mut current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
                     return http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required"))
                 }
             }
@@ -936,6 +916,12 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             current.keyed = .None
             move answer
         }
+        let cookie_wins = false
+        if (forward_proxy(_meta.route_id) || projection_route(_meta.route_id)) && request_headers(req) is .Some(sent) &&
+            sent.get("cookie").is_some() && sent.get("authorization").is_some() {
+            let without = forward_without_authorization(sent)
+            cookie_wins = session.with { mut current => browser_authorized(without, current, false) }
+        }
         let secret = (_meta.route_id == 293 || _meta.route_id == 298 || _meta.route_id == 2111) && verdict is .Proceed &&
             request_headers(req) is .Some(sent) && secret_channel(sent, config, pages.with_mutex { mut p => peer_of(p.peers, _meta.conn_id) })
         if _meta.route_id == 298 && verdict is .Proceed { return .Reply(answer_connection_reply(secret)) }
@@ -943,7 +929,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
             if project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
             let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
-            let grant = session.with { mut current => browser_grant(fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
+            let ticket_fields = if cookie_wins { forward_without_authorization(fields) } else { fields.clone() }
+            let grant = session.with { mut current => browser_grant(ticket_fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
             if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || _meta.route_id == 831 || _meta.route_id == 832) && grant.is_none() && key.is_none() && !authorized(fields, scope.token) &&
                 !node_preview_paired(req, scope) {
                 return .Reply(problem(401, "Authentication required"))
@@ -958,7 +945,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             let terminal_busy = _meta.route_id == 1598 && !octerminal.idle(reg)
             let refusal: u16 = pages.with_mutex { mut p =>
                 if p.admission.closed { return 503 }
-                if writing && p.tree_releasing { return 409 }
+                if writing && p.tree_releasing && !forward_proxy(_meta.route_id) { return 409 }
                 // Terminal, tool, voice and preview streams carry input over GET.
                 let streaming = _meta.route_id == 9 || _meta.route_id == 410 || _meta.route_id == 442 || _meta.route_id == 832
                 let chat = fields.get("origin") == .Some("openchamber-ui://app") && desktop_chat(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "")
@@ -1036,6 +1023,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             if _meta.route_id == 3 && status == 401 && name == "set-cookie" &&
                 head.headers.get(name) == .Some(remote_cookie("",0)) { continue }
             if name == "set-cookie" && ((config.web_session && _meta.route_id == 3) || _meta.route_id == 47 || _meta.route_id == 50 || _meta.route_id == 205 || _meta.route_id == 209) { continue }
+            if forward_proxy(_meta.route_id) && (name == "location" || name.starts_with("access-control-")) { continue }
             if name != "location" || !static_route(_meta.route_id) { head.headers.remove(name) }
         }
         if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416))) && head.headers.get("content-security-policy").is_some() {
@@ -1048,7 +1036,7 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
         if _meta.route_id == 220 && status == 200 { head.headers.set("cache-control", "no-store") ?? () }
         if _meta.route_id == 25 { head.headers.set("cache-control", "no-store, no-transform") ?? () }
         if plugin_config_route(_meta.route_id) { head.headers.set("cache-control", "no-store") ?? () }
-        if (head.headers.get("content-type") ?? "").starts_with("text/event-stream") {
+        if !forward_proxy(_meta.route_id) && (head.headers.get("content-type") ?? "").starts_with("text/event-stream") {
             head.headers.set("cache-control", "no-cache, no-transform") ?? ()
             head.headers.set("x-accel-buffering", "no") ?? ()
         }
@@ -1216,23 +1204,6 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             }))
         }
         let path = std.text.from_utf8_slice(req.path()) ?? ""
-        if connection_route(meta.route_id) { return connection_request(req, config) }
-        if (meta.route_id == 2 || meta.route_id == 1665) && machine_catalog(path) && req.header("x-openchamber-settings-global").is_some() {
-            let dirs = config.options.global_dirs
-            if !valid_profile(config) || dirs.is_empty() { return .Reply(problem(503, "Private profile unavailable")) }
-            // Warm the same machine location that will supply integrations and models.
-            let place = config.clone()
-            place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() }
-            let .Some(target) = catalog_target(path, req, place.root) else { return .Reply(problem(400, "Invalid catalog query")) }
-            let .Some(signed) = signed_request(place, target, .None) else { return .Reply(problem(503, "OpenCode unavailable")) }
-            return .Pipe { upstream: signed, flight: http.FlightId.new(1) }
-        }
-        if workspace_read(req, path) {
-            if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
-            let .Some(target) = workspace_target(req, path) else { return .Reply(problem(400, "Invalid workspace query")) }
-            let .Some(signed) = signed_request(config, target, .None) else { return .Reply(problem(503, "OpenCode unavailable")) }
-            return .Pipe { upstream: signed, flight: http.FlightId.new(1) }
-        }
         if event_socket(meta.route_id) {
             if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
             let folder = if path == "/api/event/ws" { config.root.clone() } else { "" }
@@ -1246,14 +1217,8 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
                 http.Outcome.Abort
             }
         }
-        if catalog(req, path) || meta.route_id == 32 || meta.route_id == 60 || proxy_route(req, path) {
+        if proxy_route(req, path) {
             if trust_guard(req, config) is .Some(answer) { return .Reply(answer) }
-        }
-        if catalog(req, path) { return catalog_read(req, config, path) }
-        if meta.route_id == 32 || meta.route_id == 60 {
-            let outcome = if meta.route_id == 32 { compact(req, config, pages, meta.conn_id.raw()) } else { mark_viewed(req, config) }
-            if config.managed && outcome is .Pipe { .. } { chat_watch(req, meta, path, config, pages, waiting) }
-            return move outcome
         }
         if ocgit.owns(path) {
             return .Reply(problem(503, "Git worker unavailable"))
@@ -1262,10 +1227,9 @@ priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.R
             return terminal(req, reg, config.root, browser)
         }
         if proxy_route(req, path) {
-            let outcome = if projection_route(meta.route_id) { projected_read(req, config, pages, meta.conn_id.raw()) }
-                else { proxy(req, config, path) }
-            let visible_deltas = path == "/api/event" && (req.header("x-openchamber-deltas") ?? "") == "visible"
-            if (config.managed || visible_deltas) && outcome is .Pipe { .. } { chat_watch(req, meta, path, config, pages, waiting) }
+            let outcome = proxy(req, config, path)
+            let event_stream = path == "/api/event" || path == "/api/global/event"
+            if event_stream && outcome is .Pipe { .. } { chat_watch(req, meta, path, config, pages, waiting) }
             return move outcome
         }
         .Reply(http.Response.json(404, Failure { error: "Not found" }))

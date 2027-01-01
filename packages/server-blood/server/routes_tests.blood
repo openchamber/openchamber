@@ -47,7 +47,7 @@ test "health and desktop preflights are live before OpenCode is ready" {
             assert body.contains("\"openCodeWatchShortage\":null")
             assert body.contains("\"openchamberVersion\":\"1.2.3\"")
             assert app.call(http.TestReq.get("/missing").host("localhost:4321")).status == 404
-            assert app.call(http.TestReq.get("/api/github").host("localhost:4321")).status == 404
+            assert app.call(http.TestReq.get("/api/github").host("localhost:4321")).status == 401
             for path in ["/api/git/status", "/api/terminal/ws", "/api/terminal/shells", "/api/fs/find-by-name", "/api/session", "/auth/session",
                 "/api/config/plugins", "/api/config/mcp-apps", "/api/behavior/agents-md", "/api/config/skills/catalog",
                 "/api/diagnostics/opencode-load", "/api/diagnostics/local-files"] {
@@ -78,7 +78,7 @@ test "health and desktop preflights are live before OpenCode is ready" {
             for path in ["/api/info", "/api/location", "/api/config", "/api/model", "/api/model/default", "/api/agent", "/api/command",
                 "/api/mcp", "/api/form", "/api/permission/request", "/api/shell", "/api/vcs", "/api/plugin", "/api/integration"] {
                 for (origin, method, status) in [("openchamber-ui://app", "GET", 204u16), ("openchamber-ui://app", "POST", 204u16),
-                    ("https://example.invalid", "GET", 403u16)] {
+                    ("https://example.invalid", "GET", 404u16)] {
                     let answer = app.call(http.TestReq.options(path).host("localhost:4321").header("origin",origin)
                         .header("access-control-request-method",method)
                         .header("access-control-request-headers","authorization,x-opencode-directory"))

@@ -10,39 +10,6 @@ priv fn machine_catalog(path: str) -> bool {
 
 priv fn workspace_route(id: u32) -> bool { id == 2 || node_bootstrap(id) }
 
-priv fn workspace_read(req: http.Request, path: str) -> bool {
-    if !workspace_route(req.route_id) { return false }
-    if integration_catalog(path) { return true }
-    match path {
-        "/api/command" | "/api/mcp" | "/api/mcp/resource" | "/api/fs/find" => true,
-        "/api/config" | "/api/location" | "/api/form" | "/api/permission/request" | "/api/agent" |
-        "/api/vcs" | "/api/shell" | "/api/project" | "/api/info" | "/api/debug/location" => true,
-        _ => false,
-    }
-}
-
-// File mentions ask Core for both indexed files and directories. The
-// workspace stays in the server-selected header, never in the query.
-priv fn workspace_target(req: http.Request, path: str) -> Option<str> {
-    if req.query().len == 0 { return .Some(path.clone()) }
-    if path != "/api/fs/find" { return .None }
-    let pairs = parameters(req) ?? return .None
-    let target = path.clone()
-    for (key, value) in pairs {
-        match key {
-            "query" => (),
-            "type" => if value != "file" && value != "directory" { return .None },
-            "limit" => if !decimal(value) { return .None },
-            _ => return .None,
-        }
-        let separator = if target.len() == path.len() { "?" } else { "&" }
-        target.push(separator)
-        target.push("$key=")
-        std.enc.push_percent(mut target, value, .Component)
-    }
-    .Some(move target)
-}
-
 priv fn connection_route(id: u32) -> bool { id >= 2200 && id <= 2209 }
 
 priv fn connection_policy(config: Access, integration: str, oauth: bool) -> Option<http.Response>
@@ -51,53 +18,6 @@ priv fn connection_policy(config: Access, integration: str, oauth: bool) -> Opti
     let .Some(env) = config.policy else { return .Some(problem(503, "Policy unavailable")) }
     if !env.policy().enterpriseMode { return .None }
     .Some(json(403, r#"{"error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode.","code":"enterprise_mode"}"#))
-}
-
-priv fn connection_request(req: http.Request, config: Access) -> http.Outcome
-    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
-    let id = req.route_id
-    let raw = req.param(0) ?? ""
-    let segment = provider_segment(raw)
-    if segment.is_empty() || (req.query().len != 0 && (id < 2208 || !oauth_location(req,config))) {
-        return .Reply(problem(400, "Invalid connection request"))
-    }
-    let name = ""
-    std.enc.push_percent_decode(mut name, raw) ?? return .Reply(problem(400, "Invalid name"))
-    if refusal(config, config.root, id == 2200, name) is .Some(answer) { return .Reply(answer) }
-    let attempt = req.param(1) ?? ""
-    if id >= 2206 && !safe_id(attempt) { return .Reply(problem(400, "Invalid attempt")) }
-    let target = "/api/integration/$segment"
-    let path = match id {
-        2200 => "/api/experimental/mcp/$segment/connect",
-        2201 => "/api/experimental/mcp/$segment/disconnect",
-        2202 => target.clone(),
-        2203 => "$target/connect/key",
-        2204 => "$target/connect/external",
-        2205 => "$target/connect/command",
-        2206 | 2207 => "$target/connect/command/$attempt",
-        2208 => "$target/connect/oauth/$attempt",
-        2209 => "$target/connect/oauth/$attempt/complete",
-        _ => return .Reply(problem(404, "Not found")),
-    }
-    let body: Option<str> = .None
-    if req.method() == http.Method.Post {
-        if id <= 2201 {
-            if req.body_bytes().len != 0 { return .Reply(problem(400, "Unexpected body")) }
-            body = .Some("")
-        } else {
-            if connection_policy(config, name, id == 2209) is .Some(answer) { return .Reply(answer) }
-            if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
-                return .Reply(problem(415, "Expected application/json"))
-            }
-            let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
-            if !doc.is_object() || doc.get_view("location").is_some() || doc.get_view("directory").is_some() {
-                return .Reply(problem(400, "Invalid connection data"))
-            }
-            body = .Some(doc.encode())
-        }
-    }
-    let .Some(upstream) = signed_request(config, path, body, id == 2207) else { return .Reply(problem(503, "OpenCode unavailable")) }
-    .Pipe { upstream, flight: http.FlightId.new(1) }
 }
 
 priv fn safe_id(value: str) -> bool {
@@ -144,10 +64,6 @@ priv fn signed_request(config: Access, path: str, body: Option<str>, deleting: b
     try req.with_header("Authorization", config.upstream_auth)
 }
 
-priv fn catalog(req: http.Request, path: str) -> bool {
-    (workspace_route(req.route_id) || req.route_id == 1665) && occatalog.route("GET", path, .Direct) != occatalog.Action.Other
-}
-
 priv fn user_config(config: Access) -> occatalog.Config needs { std.sys.Fs, std.os.Libc } {
     if !valid_profile(config) { return .ReadFailed }
     if !config.managed && config.options.global_dirs.is_empty() { return .ReadFailed }
@@ -169,46 +85,9 @@ priv fn user_config(config: Access) -> occatalog.Config needs { std.sys.Fs, std.
     .Missing
 }
 
-priv fn catalog_target(path: str, req: http.Request, root: str) -> Option<str> {
-    if req.query().len == 0 { return .Some(path.clone()) }
-    let one = path.starts_with("/api/provider/")
-    if path != "/api/model" && !one { return .None }
-    let query = std.text.from_utf8_slice(req.query()) ?? return .None
-    let pairs = http.parse_query_pairs(query) ?? return .None
-    if one {
-        // The checkout travels in a header. A query may only repeat it.
-        for (key, value) in pairs { if (key != "directory" && key != "location[directory]") || value != root { return .None } }
-        return .Some(path.clone())
-    }
-    if pairs.is_empty() || pairs.len() > 8 { return .None }
-    let types: Vec<str> = []
-    for (key, value) in pairs {
-        if key != "types" { return .None }
-        match value {
-            "chat" | "decision" | "image" | "video" | "realtime" | "embedding" | "transcription" | "speech" => types.push("types=$value"),
-            _ => return .None,
-        }
-    }
-    .Some("$path?${std.text.join(types, "&")}")
-}
-
-priv fn catalog_read(req: http.Request, config: Access, path: str) -> http.Outcome needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
-    if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
-    let .Some(target) = catalog_target(path, req, config.root) else { return .Reply(problem(400, "Invalid query")) }
-    if occatalog.route("GET", path, .Direct) == occatalog.Action.Disabled {
-        let result = occatalog.disabled(user_config(config), if config.policy is .Some(env) { env.policy().enterpriseMode } else { false })
-        return .Reply(json(result.status, move result.body))
-    }
-    if path.starts_with("/api/provider/") {
-        let id = provider_segment(path[14..path.len()].clone())
-        if id.is_empty() { return .Reply(problem(400, "Invalid provider")) }
-        target = "/api/provider/$id"
-    }
-    if path != "/api/model" && path != "/api/model/default" && path != "/api/provider" && !path.starts_with("/api/provider/") {
-        return .Reply(problem(400, "Invalid catalog path"))
-    }
-    let .Some(upstream) = signed_request(config, target, .None) else { return .Reply(problem(503, "OpenCode unavailable")) }
-    .Pipe { upstream, flight: http.FlightId.new(1) }
+priv fn provider_disabled(config: Access) -> http.Outcome needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let result = occatalog.disabled(user_config(config), if config.policy is .Some(env) { env.policy().enterpriseMode } else { false })
+    .Reply(json(result.status, move result.body))
 }
 
 priv fn execute(config: Access, path: str, body: Option<str>) -> Option<http.ClientResponse> needs { http.Client } {

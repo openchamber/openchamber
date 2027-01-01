@@ -155,7 +155,7 @@ priv fn streams_heard(mut s: LiveStreams, places: ChatPlaces, now: u64) {
             stream.heard = filter.heard
             stream_got(mut stream, filter.taken - std.num.min(filter.taken, stream.taken))
             stream.taken = filter.taken
-            stream.behind = filter.input.len() > 0 || !filter.held.is_empty() || !filter.out.is_empty()
+            stream.behind = filter.input.len() > 0 || !filter.out.is_empty()
             stream.owed = stream_owes(filter, places.confirmed, now)
             // OpenCode is asked for more once these are out.
             if stream.behind { stream.asked = 0 }

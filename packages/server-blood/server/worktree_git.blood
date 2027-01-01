@@ -207,7 +207,6 @@ priv fn tree_let_go(config: Access, path: str) needs { http.Client, std.sys.Cloc
     let deadline = std.sys.Clock.now() + 5000000000
     let paths: Vec<str> = [path.clone()]
     if tree_inventory(config, "debug/location", deadline) is .Some(rows) {
-        if rows.is_object() { rows = rows.get("data") ?? .Null }
         if !rows.is_array() { return }
         for i in 0..rows.len() {
             let item = field_text(rows.at(i) ?? .Null, "directory")
@@ -436,7 +435,7 @@ priv fn tree_branch_kept(primary: str, name: str) -> bool needs { std.sys.Proces
 
 priv struct TreeRemoval { path: str, keep: bool = false, listed: bool = false, branch: bool = false, teardown: str = "" }
 
-priv fn tree_take_out(config: Access, directory: str, order: TreeRemoval)
+priv fn tree_take_out(config: Access, directory: str, order: TreeRemoval, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
     needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, http.Client } fails { TreeFault } {
     let path = tree_target(order.path)
     if order.path.trim().is_empty() { fail tree_fault("Worktree directory is required") }
@@ -478,6 +477,7 @@ priv fn tree_take_out(config: Access, directory: str, order: TreeRemoval)
     }
     tree_drop_link(link, row.path)
     if owned is .Some(co) && pin.revision > 0 { let _ = contributor_forget(config, co, pin) }
+    tree_push(config, pages, place.primary, 1)
     if order.branch && !row.branch.is_empty() && !tree_branch_kept(place.primary, row.branch)? {
         let _ = tree_need(place.primary, ["branch", "-D", row.branch.clone()])?
     }
@@ -695,7 +695,7 @@ priv fn tree_archive_row(primary: str, body: std.json.Value) -> TreeArchive
     fail TreeFault { message: "Worktree archive not found", code: "WORKTREE_ARCHIVE_NOT_FOUND", status: 404 }
 }
 
-priv fn tree_put_away(config: Access, directory: str, body: std.json.Value, now: u64) -> str
+priv fn tree_put_away(config: Access, directory: str, body: std.json.Value, now: u64, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
     needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, http.Client } fails { TreeFault } {
     let id = tree_archive_id(body)?
     let raw = field_text(body, "directory")
@@ -747,7 +747,7 @@ priv fn tree_put_away(config: Access, directory: str, body: std.json.Value, now:
             },
         }
     }
-    let gone: Result<(), TreeFault> = try { tree_take_out(config, directory, TreeRemoval { path: path.clone() })? }
+    let gone: Result<(), TreeFault> = try { tree_take_out(config, directory, TreeRemoval { path: path.clone() }, pages)? }
     if gone is .Err(fault) {
         let again: Option<TreeState> = try tree_read_state(config, path)
         let listed = tree_find(place.primary, real) ?? .None
@@ -786,7 +786,7 @@ priv fn tree_apply_archive(config: Access, dir: str, journal: str, item: TreeArc
     true
 }
 
-priv fn tree_bring_back(config: Access, directory: str, body: std.json.Value) -> str
+priv fn tree_bring_back(config: Access, directory: str, body: std.json.Value, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
     needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.os.Libc, ocrepo.Native } fails { TreeFault } {
     let done: Result<(TreePlace, TreeArchive, bool), TreeFault> = try {
         let place = tree_place(config, directory)?
@@ -803,6 +803,7 @@ priv fn tree_bring_back(config: Access, directory: str, body: std.json.Value) ->
         .Ok((place, item, conflicts)) => {
             let _ = tree_call(place.primary, ["update-ref", "-d", item.ref.clone(), item.commit.clone()])
             let _ = try std.sys.Fs.remove_tree(tree_module_store(place.primary, item.id)?)
+            tree_push(config, pages, place.primary, 1)
             "{\"id\":${std.json.encode(item.id)},\"conflicts\":$conflicts}"
         },
     }
@@ -890,13 +891,13 @@ priv fn worktree_git(id: u32, raw: str, body: std.json.Value, config: Access, pa
                 let work = tree_module_work(directory)?
                 "{\"uncommitted\":${std.json.encode(work.uncommitted)},\"unpushed\":${std.json.encode(work.unpushed)}}"
             },
-            280 => tree_put_away(config, directory, body, tree_network_now())?,
+            280 => tree_put_away(config, directory, body, tree_network_now(), pages)?,
             281 => {
                 let rows: Vec<str> = []
                 for row in tree_archive_rows(tree_place(config, directory)?.primary)? { rows.push(tree_archive_json(row)) }
                 "{\"archives\":[${std.text.join(rows, ",")}]}"
             },
-            282 => tree_bring_back(config, directory, body)?,
+            282 => tree_bring_back(config, directory, body, pages)?,
             283 => tree_throw_away(config, directory, body)?,
             284 => {
                 tree_only_teardown(config, directory, named, field_text(body, "teardownCommand"))?
@@ -904,7 +905,7 @@ priv fn worktree_git(id: u32, raw: str, body: std.json.Value, config: Access, pa
             },
             _ => {
                 tree_take_out(config, directory, TreeRemoval { path: named.clone(), keep: !((body.get("discardChanges") ?? .Null) == .Bool(true)), listed: id == 286,
-                    branch: (body.get("deleteLocalBranch") ?? .Null) == .Bool(true), teardown: field_text(body, "teardownCommand") })?
+                    branch: (body.get("deleteLocalBranch") ?? .Null) == .Bool(true), teardown: field_text(body, "teardownCommand") }, pages)?
                 r#"{"success":true}"#
             },
         }

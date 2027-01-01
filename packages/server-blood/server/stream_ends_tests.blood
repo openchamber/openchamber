@@ -161,15 +161,14 @@ test "events that the reader does not get keep its stream open" {
 test "a stream does not end while an event waits in its filter" {
     let conn = stream_meta(1).conn_id
     let now: u64 = 5000000000
-    for part in 0..3 {
+    for part in 0..2 {
         let s = LiveStreams {}
         let places = ChatPlaces {}
         stream_follow(mut s, stream_head(1, "text/event-stream"))
         streams_read(mut s, [conn], now)
         stream_filter(mut places, 10, now, if part == 0 { "data: {" } else { "" })
         let filter = places.streams.remove(conn.raw()) ?? ChatStreamFilter { conn }
-        if part == 1 { filter.held.push(("ses_a", "data: 1\n\n")) }
-        if part == 2 { filter.out.push("data: 1\n\n") }
+        if part == 1 { filter.out.push("data: 1\n\n") }
         places.streams.insert(conn.raw(), move filter)
         streams_heard(mut s, places, now)
         streams_read(mut s, [conn], now + 1500000000)

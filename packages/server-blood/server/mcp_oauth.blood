@@ -2,23 +2,18 @@ namespace server
 
 priv const MCP_ASSIGNMENTS: str = "mcp-oauth-assignments.json"
 
-priv fn oauth_location(req: http.Request, config: Access) -> bool {
-    let pairs = parameters(req) ?? return false
-    for (key,value) in pairs {
-        if key != "location[directory]" || value != config.root { return false }
-    }
-    true
-}
-
 priv fn oauth_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000).to_u64() }
 
 priv fn mcp_callback(req: http.Request, mut registry: ocoauth.Registry) -> http.Outcome needs { http.Client, std.sys.Clock } {
     let name = ""
     std.enc.push_percent_decode(mut name,req.param(0) ?? "") ?? return .Reply(problem(400,"Invalid name"))
-    let target = registry.callback(name,std.text.from_utf8_slice(req.query()) ?? "",oauth_ms()) ?? return .Reply(http.Response.text(400,
-        "If OpenChamber is still waiting for this sign-in, copy this page's address and paste it there. Otherwise start the sign-in again."))
+    let target = registry.callback(name,std.text.from_utf8_slice(req.query()) ?? "",oauth_ms()) ?? return .Reply(http.Response { status: 400,
+        content_type: "text/plain; charset=utf-8", headers: "",
+        body: .Text("OpenChamber cannot finish this sign-in from here. If OpenChamber is still waiting for it, copy this page's address and paste it there. Otherwise start the sign-in again from the server's page in OpenChamber.") })
     let request = http.ClientRequest.get(target).with_timeout(http.ClientTimeout { total_ms: 10000 })
-    let reply = http.Client.execute(request) ?? return .Reply(http.Response.text(502,"Could not reach the local callback listener. Start the sign-in again."))
+    let reply = http.Client.execute(request) ?? return .Reply(http.Response { status: 502,
+        content_type: "text/plain; charset=utf-8", headers: "",
+        body: .Text("The sign-in could not reach the local callback listener, which usually means OpenCode stopped or the sign-in already ended. Start the sign-in again from the server's page in OpenChamber.") })
     upstream_response(move reply)
 }
 

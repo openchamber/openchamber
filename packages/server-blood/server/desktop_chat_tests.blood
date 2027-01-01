@@ -1,59 +1,30 @@
 namespace server
 
-test "the packaged chat can load its workspace but cannot preflight arbitrary Core reads" {
+test "the packaged chat preflights through the common proxy without a list of Core reads" {
     let routes = http.RouterBuilder.new()
     routes.add(http.Method.Get, "/api/config/agents/{name}", 230, http.RoutePolicy { encoding: .Encoded })?
     desktop_chat_routes(mut routes)?
+    forward_routes(mut routes)?
     let router = routes.compile()?
+    assert router.route_pattern(FORWARD_OPTIONS) == .Some("/api/*path")
+    assert desktop_chat_options(FORWARD_OPTIONS)
     let fields = http.ClientHeaders.new()
     fields.set("origin", "openchamber-ui://app")?
-    fields.set("access-control-request-method", "GET")?
     fields.set("access-control-request-headers", "authorization,x-opencode-directory")?
-    for path in ["/api/config", "/api/location", "/api/plugin"] {
-        let .Reply(answer) = desktop_chat_preflight(1981, fields, path) else { assert false; return }
-        assert answer.status == 200
+    for path in ["/api/config", "/api/location", "/api/plugin", "/api/config/private", "/api/session/ses_one"] {
+        assert desktop_chat(FORWARD, path)
+        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+            fields.set("access-control-request-method", method)?
+            let .Reply(answer) = desktop_chat_preflight(FORWARD_OPTIONS, fields, path) else { assert false; return }
+            let expected = method.clone()
+            assert answer.status == 200 && answer.header("access-control-allow-methods") == .Some(expected)
+            assert answer.header("access-control-allow-headers") == .Some("authorization,x-opencode-directory")
+        }
     }
-    for route in 2400..2441 {
-        let id = route.to_u32()
-        if id == 2420 || id == 2427 || id == 2434 { fields.set("access-control-request-method", "POST")? }
-        if id == 2433 { fields.set("access-control-request-method", "DELETE")? }
-        if id == 2426 || id == 2428 || id == 2440 { fields.set("access-control-request-method", "GET")? }
-        let path = router.route_pattern(id) ?? ""
-        assert !path.is_empty() && desktop_chat_options(id)
-        let .Reply(answer) = desktop_chat_preflight(id, fields, path) else { assert false; return }
-        assert answer.status == 200
-    }
-    fields.set("access-control-request-method", "DELETE")?
-    let child_path = "/api/openchamber/session-index/children"
-    assert desktop_chat(100, child_path)
-    let .Reply(children) = desktop_chat_preflight(2431, fields, child_path) else { assert false; return }
-    assert children.status == 403
-    let .Reply(remove) = desktop_chat_preflight(1985, fields, "/api/session/ses_one") else { assert false; return }
-    assert remove.status == 200
-    fields.set("access-control-request-method", "PATCH")?
-    fields.set("access-control-request-headers", "authorization,content-type,x-opencode-directory")?
-    let .Reply(rename) = desktop_chat_preflight(1985, fields, "/api/session/ses_one") else { assert false; return }
-    assert rename.status == 200
-    let .Reply(patch) = desktop_chat_preflight(1987, fields, "/api/session/ses_one/prompt") else { assert false; return }
-    assert patch.status == 403
-    fields.set("access-control-request-method", "DELETE")?
-    fields.set("access-control-request-headers", "authorization,x-opencode-directory")?
-    let .Reply(list) = desktop_chat_preflight(1984, fields, "/api/session") else { assert false; return }
-    assert list.status == 403
+    fields.set("origin", "https://example.invalid")?
     fields.set("access-control-request-method", "GET")?
-    let .Reply(unknown) = desktop_chat_preflight(1981, fields, "/api/config/private") else { assert false; return }
-    assert unknown.status == 404
-    fields.set("access-control-request-headers", "authorization,x-openchamber-settings-global")?
-    let .Reply(provider) = desktop_chat_preflight(2415, fields, "/api/provider") else { assert false; return }
-    assert provider.status == 200
-    let .Reply(search) = desktop_chat_preflight(2440, fields, "/api/websearch/provider") else { assert false; return }
-    assert search.status == 200
-    for path in ["/api/project", "/api/plugin", "/api/integration", "/api/model", "/api/model/default"] {
-        let .Reply(project) = desktop_chat_preflight(1981, fields, path) else { assert false; return }
-        assert project.status == 200
-    }
-    let .Reply(other) = desktop_chat_preflight(1981, fields, "/api/location") else { assert false; return }
-    assert other.status == 403
+    let .Reply(denied) = desktop_chat_preflight(FORWARD_OPTIONS, fields, "/api/config") else { assert false; return }
+    assert denied.status == 403
 }
 
 test "desktop auto-review preflights allow only the local renderer and each route's own method" {

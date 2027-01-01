@@ -22,6 +22,31 @@ priv fn action_options(input: std.json.Value, previous: std.json.Value) -> Optio
     .Some(move next)
 }
 
+priv fn managed_plugin_change(update: std.json.Value) -> bool {
+    if update is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key == "fallbackModel" || key == "accountSwitchProviders" || key == "titleModelOverride" || key == "titleModelVariant" { return true }
+            if key.starts_with("agent") && key.ends_with("ToolEnabled") && key.len() >= 17 {
+                let first = key.byte(5)
+                if first >= 'A' && first <= 'Z' { return true }
+            }
+        }
+    }
+    false
+}
+
+/// The old server writes the bindings of installed plugins after such a save.
+/// That list belongs to the plugin code, so only a missing file is created here:
+/// an empty list over an existing one would lose the saved secrets of plugins.
+priv fn guest_plugin_bindings_refresh(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(file) = agent_file("${config.profile.path}/guest-plugin-secret-bindings.json") else { return false }
+    if file.raw is .Some(_) { return true }
+    let edit = AgentEdit { before: file, after: .Some("{\n  \"version\": 1,\n  \"plugins\": []\n}\n") }
+    agent_publish(config, meta, pages, edit, .None)
+}
+
 priv fn action_plugin(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
     row: ServiceSnapshot, op: ocguestservice.Op, input: std.json.Value) -> http.Response
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ServiceHost } {

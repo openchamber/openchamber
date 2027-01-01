@@ -13,7 +13,7 @@ export const quietFiles: [RegExp, string][] = [
   [/\.lock(\.\d+)?$|\.last-good$|\.sock$|\.tmp-|\.tmp$/, 'locks, sockets, backups and unfinished writes'],
 ];
 export type Reply = { status: number; headers: Record<string, string>; body: Json; text: boolean };
-export type Seen = { reply: Reply; files: Record<string, Json>; sent: string[] };
+export type Seen = { reply: Reply; files: Record<string, Json>; modes: Record<string, number>; sent: string[] };
 // `name` is the symptom: what differs, without the values. `old` and `now` are for people.
 export type Diff = { name: string; old: string; now: string; key: string };
 
@@ -60,7 +60,7 @@ export const walk = (root: string, at = '', out = new Map<string, string>()) => 
     const name = at ? `${at}/${entry.name}` : entry.name;
     if (quietFiles.some(([pattern]) => pattern.test(name))) continue;
     if (entry.isDirectory()) walk(root, name, out);
-    else try { const s = statSync(path.join(root, name)); out.set(name, `${s.mtimeMs}:${s.size}:${s.ino}`); } catch { /* gone meanwhile */ }
+    else try { const s = statSync(path.join(root, name)); out.set(name, `${s.mtimeMs}:${s.size}:${s.ino}:${s.mode & 0o777}`); } catch { /* gone meanwhile */ }
   }
   return out;
 };
@@ -123,21 +123,26 @@ export class Pair {
     const { value, text } = parse(await answer.text());
     const reply: Reply = { status: answer.status, headers: {}, body: calm(value, server), text };
     for (const [name, item] of answer.headers) if (!(name in quietHeaders)) reply.headers[name] = name === 'etag' ? '<etag>' : String(calm(item, server));
-    const files = this.changed(server);
+    const { files, modes } = this.changed(server);
     const log = await (await fetch(server.stub)).json() as { method: string; path: string; body: string }[];
     const sent = log.map((item) => `${item.method} ${item.path}${item.body && ` ${item.body}`}`).filter((item) => !this.catalog.background.includes(item.split('?')[0] ?? ''));
-    return { reply, files, sent };
+    return { reply, files, modes, sent };
   }
   // Files of the profile that changed since the last look.
-  private changed(server: Server): Record<string, Json> {
+  private changed(server: Server): { files: Record<string, Json>; modes: Record<string, number> } {
     const files: Record<string, Json> = {};
+    const modes: Record<string, number> = {};
     const data = path.join(server.dir, 'data');
     const before = this.marks.get(server.name) ?? new Map();
     const after = walk(data);
-    for (const [name, mark] of after) if (before.get(name) !== mark && !name.endsWith('.parity.tmp')) try { files[name.replace(/damaged-.*/, 'damaged-<now>')] = calm(parse(readFileSync(path.join(data, name), 'utf8')).value, server); } catch { /* gone meanwhile */ }
+    for (const [name, mark] of after) if (before.get(name) !== mark && !name.endsWith('.parity.tmp')) try {
+      const shown = name.replace(/damaged-.*/, 'damaged-<now>');
+      files[shown] = calm(parse(readFileSync(path.join(data, name), 'utf8')).value, server);
+      modes[shown] = Number(mark.slice(mark.lastIndexOf(':') + 1));
+    } catch { /* gone meanwhile */ }
     for (const name of before.keys()) if (!after.has(name)) files[name] = '<removed>';
     this.marks.set(server.name, after);
-    return files;
+    return { files, modes };
   }
   judge(call: Call, old: Seen, now: Seen, upstream: string[]): Diff[] {
     const out: Diff[] = [];
@@ -170,6 +175,10 @@ export class Pair {
       const [a, b] = [this.touched('old', name, old), this.touched('now', name, now)];
       if (this.group.state.includes(name) || a !== undefined && b !== undefined) differences(`file ${name}`, this.view(name, a), this.view(name, b), out);
       else out.push({ name: `file ${name}: ${a === undefined ? 'not written' : 'written'} -> ${b === undefined ? 'not written' : 'written'}`, old: brief(a), now: brief(b), key: '' });
+      if (this.group.state.includes(name)) {
+        const [ma, mb] = [this.touchedMode('old', name, old), this.touchedMode('now', name, now)];
+        if (ma !== undefined && mb !== undefined && ma !== mb) out.push({ name: `mode ${name}: ${ma.toString(8)} -> ${mb.toString(8)}`, old: ma.toString(8), now: mb.toString(8), key: '' });
+      }
     }
     // A refused request asks nothing further, that is the same difference again.
     if (same && sentElse) out.push({ name: `${place}: asks OpenCode something else`, old: asked.join(', ') || 'nothing', now: asks.join(', ') || 'nothing', key: '' });
@@ -191,6 +200,12 @@ export class Pair {
     const file = path.join(server.dir, 'data', name);
     return existsSync(file) ? calm(parse(readFileSync(file, 'utf8')).value, server) : undefined;
   }
+  private touchedMode(side: 'old' | 'now', name: string, seen: Seen): number | undefined {
+    if (Object.hasOwn(seen.modes, name)) return seen.modes[name];
+    const server = side === 'old' ? this.servers[0] : this.servers.at(-1);
+    if (!server) return undefined;
+    try { return statSync(path.join(server.dir, 'data', name)).mode & 0o777; } catch { return undefined; }
+  }
   // One request to every server. What the two old servers disagree about is noise.
   async step(call: Call, known: ReadonlySet<string> = new Set()): Promise<{ diffs: Diff[]; noise: string[]; status: number; seen: Seen[] }> {
     const seen = await Promise.all(this.servers.map((server) => this.ask(server, call)));
@@ -201,7 +216,11 @@ export class Pair {
     if (all.some((diff) => diff.name.startsWith('file ') && !known.has(diff.name))) {
       // One of them can still be writing. Look at the files again before calling it a difference.
       await Bun.sleep(80);
-      for (const [i, server] of this.servers.entries()) Object.assign((seen[i] as Seen).files, this.changed(server));
+      for (const [i, server] of this.servers.entries()) {
+        const again = this.changed(server);
+        Object.assign((seen[i] as Seen).files, again.files);
+        Object.assign((seen[i] as Seen).modes, again.modes);
+      }
       all = this.judge(call, a, last, upstream);
     }
     const noise = this.servers.length > 2 ? new Set(this.judge(call, a, b, upstream).map((diff) => diff.name)) : new Set<string>();

@@ -153,11 +153,11 @@ priv fn git_group_scope(config: Access, folder: str) -> Access needs { std.sys.F
 // or a lock that belongs to that folder alone.
 priv fn project_route(id: u32) -> bool {
     if git_group_route(id) { return true }
+    if forward_proxy(id) { return true }
     if terminal_project_route(id) { return true }
     if id == 100 || id == 2215 || node_bootstrap(id) || file_open_route(id) { return true }
     if id >= 110 && id <= 117 || id == 130 { return true }
     if id >= 178 && id <= 180 { return true }
-    if session_control_route(id) || id == 287 { return true }
     if connection_route(id) || node_provider_route(id) || id == 184 || id == 185 || id == 188 || id == 189 || id == 190 { return true }
     // Watches belong to the profile. The handler checks each saved folder itself.
     if pull_watch_route(id) { return true }
@@ -167,7 +167,7 @@ priv fn project_route(id: u32) -> bool {
     if id >= 610 && id <= 615 { return true }
     match id {
         2 | 10 | 48 | 60 | 61 | 148 | 149 | 843 | 1548 | 1549 | 1706 | 1707 | 1741 | 1743 | 1744 | 1780 | 2041 => true,
-        _ => (id >= 15 && id <= 32) || (id >= 38 && id <= 40) || git_init_route(id) ||
+        _ => (id >= 15 && id <= 32) || (id >= 38 && id <= 40) ||
             id == 165 || id == 166 || id == 168,
     }
 }
@@ -197,12 +197,8 @@ priv fn project_access(req: http.Request, config: Access) -> Access needs { std.
 
 // What a person does to a chat besides writing in it. The route table fixes the path.
 priv fn checkout_action(id: u32) -> bool {
-    id == 29 || id == 30 || id == 32 || id == 61 || id == 287 || (id >= 111 && id <= 117) || (id >= 178 && id <= 180) ||
-        (session_control_route(id) && !checkout_jobs(id))
+    id == 29 || id == 30 || id == 32 || id == 61 || (id >= 111 && id <= 117) || (id >= 178 && id <= 180)
 }
-
-// Background commands name the checkout and no chat. session_jobs checks the chat of each one.
-priv fn checkout_jobs(id: u32) -> bool { id == 2222 || id == 2223 }
 
 // A ready checkout can host a chat without becoming a general project root.
 // Core must independently place an existing chat here (see chat_home).
@@ -245,7 +241,7 @@ priv fn checkout_request(req: http.Request, config: Access, folder: str) -> bool
         if !work_id(id) { return false }
     } else if checkout_action(req.route_id) {
         if !work_id(id) { return false }
-    } else if !checkout_read && !create && !save && !checkout_jobs(req.route_id) {
+    } else if !checkout_read && !create && !save {
         if !work_id(id) { return false }
         let base = "/api/session/$id"
         if req.method() == http.Method.Get {
@@ -255,7 +251,7 @@ priv fn checkout_request(req: http.Request, config: Access, folder: str) -> bool
             !((req.route_id == 27 && path == "$base/model") || (req.route_id == 31 && path == "$base/agent") ||
                 (req.route_id == 28 && path == "$base/prompt") || (req.route_id == 60 && path == "$base/view")) { return false }
     }
-    checkout_open(config, folder, id, checkout_read, save || checkout_action(req.route_id) || checkout_jobs(req.route_id))
+    checkout_open(config, folder, id, checkout_read, save || checkout_action(req.route_id))
 }
 
 // The checkout access check only needs the journal and owner of this folder;
@@ -353,7 +349,7 @@ priv fn project_request_scope(req: http.Request, config: Access, folder: str) ->
     if checkout_request(req, config, folder) {
         let scope = project_scoped(config, folder)
         if req.method() == .Get || req.route_id == 1743 || checkout_change(req) || req.route_id == 1700 || req.route_id == 1782 || req.route_id == 1785 ||
-            checkout_action(req.route_id) || checkout_jobs(req.route_id) {
+            checkout_action(req.route_id) {
             scope.checkout_pin = folder_pin(folder)
             if scope.checkout_pin.is_none() { return config.clone() }
             // The queue asks about this checkout again before it sends. git_writes stays off.
@@ -384,7 +380,7 @@ priv fn project_request_scope(req: http.Request, config: Access, folder: str) ->
 // Git in a folder the owner opened: a confirmed project, or a checkout this
 // profile made. The worker binds the repository before anything runs.
 priv fn git_folder_route(id: u32) -> bool {
-    git_group_route(id) || git_init_route(id) || (id >= 610 && id <= 615)
+    git_group_route(id) || (id >= 610 && id <= 615)
 }
 
 priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
@@ -417,7 +413,7 @@ priv fn git_folder_bound(id: u32, mut config: Access) -> Option<http.Response>
         if owned.is_none() || owned != config.git_origin { return .Some(denied) }
     }
     // Reading needs no repository of ours. A change without one is refused.
-    if config.git_origin.is_none() && !repo_route(id) && !git_init_route(id) { config.git_writes = false }
+    if config.git_origin.is_none() && !repo_route(id) { config.git_writes = false }
     .None
 }
 
@@ -522,67 +518,11 @@ priv struct ChatPlace {
 @derive(Eq)
 priv enum ChatHome { Unknown, Foreign, Absent, In(str) }
 
-// A read that has begun before the folder of its chat is known. The answer waits.
-priv struct ChatGate {
-    id: str,
-    // Empty when the request named no folder.
-    root: str,
-    meta: http.RequestMeta,
-    conn: http.ConnId,
-    head_only: bool = false,
-    until: u64 = 0,
-    bytes: u64 = 0,
-    full: bool = false,
-    held: Vec<http.PipeAction> = [],
-    // A change is not sent before the folder is known.
-    write: bool = false,
-    send: Option<ChatSend> = .None,
-}
-
-// A request for the pipe that starts between two of its turns.
-priv struct ChatSend {
-    conn: http.ConnId,
-    meta: http.RequestMeta,
-    upstream: http.ClientRequest,
-    flight: http.FlightId,
-    head_only: bool = false,
-    minor: u8 = 1,
-}
-
-// One list on its way. OpenCode fills its pages with the chats of every folder, and the interface takes a
-// page without rows that has a next one for a failure. So pages are read until the list is as long as asked.
-priv struct ChatList {
-    roots_only: bool = false,
-    // Empty when the request named no folder.
-    root: str = "",
-    meta: http.RequestMeta = http.RequestMeta {},
-    data_dir: str = "",
-    // Only the list of chats has pages. The list of running ones names no folders, so it waits for them.
-    paged: bool = false,
-    held: Option<http.PipeAction> = .None,
-    until: u64 = 0,
-    // The filters of the request, without the page and its size.
-    query: str = "",
-    wanted: u64 = 0,
-    // The page that is being read. Cut means that it ends with the last row there is room for.
-    cursor: str = "",
-    cut: bool = false,
-    // The cursor of the request goes towards the beginning of the list.
-    back: bool = false,
-    // Of the first page, the other way.
-    behind: str = "",
-    rows: Vec<str> = [],
-    seen: Set<str> = Set.new(),
-}
-
-priv enum ChatPage { Done(str), More(str), Later, Failed }
-
 priv struct ChatStreamFilter {
     nodes: bool = false,
     input: std.bytes.Bytes = std.bytes.Bytes.new(),
     deltas: ocevents.Hold = ocevents.Hold.new(),
     tracker: ocevents.Tracker = ocevents.Tracker.new(),
-    held: Vec<(str, str)> = [],
     meta: http.RequestMeta = http.RequestMeta {},
     conn: http.ConnId,
     flight: http.FlightId = http.FlightId.new(1),
@@ -598,16 +538,6 @@ priv struct ChatStreamFilter {
     first: u64 = 0,
     offset: u64 = 0,
     waiting: u64 = 0,
-    // The folders the last events were checked against. Those before `doubt` came earlier and are checked again.
-    roots: Vec<str> = [],
-    doubt: u64 = 0,
-    // The chats of the event at `first`, once it was read for that. A farewell needs no known folder.
-    read: bool = false,
-    chats: Vec<str> = [],
-    farewell: bool = false,
-    // The reader has room, but the folder of that chat is unknown. When to look again, and when to give up.
-    look: u64 = 0,
-    until: u64 = 0,
     // The reader has room for the next piece.
     due: bool = false,
     // OpenCode has ended the stream.
@@ -637,11 +567,8 @@ priv struct ChatPlaces {
     // As of the last look, at most PROJECT_LOOK old. Events use it, requests read the file.
     roots: Vec<str> = [],
     looked: u64 = 0,
-    gates: Map<u64, ChatGate> = Map.new(),
-    lists: Map<u64, ChatList> = Map.new(),
     // Messages accepted lately. A stopping server announces them first, see stream_ends.blood.
     confirmed: Vec<Confirmed> = [],
-    sends: Vec<ChatSend> = [],
     streams: Map<u64, ChatStreamFilter> = Map.new(),
     // Something was learned since the last turn of the proxy.
     fresh: bool = false,
@@ -932,30 +859,6 @@ priv fn chat_places_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<P
     }
 }
 
-// Keeps the running chats that belong to the folders open here. Later when one of them has no known folder yet.
-priv fn chat_rows(mut places: ChatPlaces, config: Access, roots: Vec<str>, root: str, raw: str, now: u64) -> ChatPage {
-    let doc = std.json.Value.parse(raw) ?? return .Failed
-    let .Some(data) = doc.get_view("data") else { return .Failed }
-    places.roots = roots.clone()
-    let shown = std.json.object()
-    let waits = false
-    if data is .Object { keys, values } {
-        for i in 0..keys.len() {
-            let id = keys.get(i).clone()
-            match chat_home(places, config, roots, id, now) {
-                .In(home) => if root.is_empty() || home == root { shown.push(id, values.get(i)) },
-                .Unknown => {
-                    let _ = places.wanted.insert(id.clone())
-                    waits = true
-                }
-                _ => {}
-            }
-        }
-    } else { return .Failed }
-    if waits { return .Later }
-    .Done(chat_answer(doc, ["data"], "\"data\":${shown.finish().encode()}"))
-}
-
 // The document of OpenCode with other values for the keys that are named.
 priv fn chat_answer(doc: std.json.Value, keys_to_skip: Vec<str>, body: str) -> str {
     let out = "{$body"
@@ -969,76 +872,6 @@ priv fn chat_answer(doc: std.json.Value, keys_to_skip: Vec<str>, body: str) -> s
 }
 
 priv fn chat_want(mut places: ChatPlaces, id: str) { let _ = places.wanted.insert(id.clone()) }
-
-// The cursor of OpenCode names its direction. One that cannot be read is refused there.
-priv fn chat_back(cursor: str) -> bool {
-    let plain = ""
-    std.enc.push_percent_decode(mut plain, cursor) ?? return false
-    let bytes = std.enc.base64_decode_vec_with(plain.replace("=", ""), .UrlNoPad, .Lenient) ?? return false
-    let doc = std.json.Value.parse_bytes(bytes) ?? return false
-    field_text(doc.get("anchor") ?? .Null, "direction") == "previous"
-}
-
-priv fn chat_query(list: ChatList, limit: u64) -> str {
-    let out = list.query.clone()
-    if !out.is_empty() { out.push("&") }
-    out.push("limit=$limit")
-    if !list.cursor.is_empty() {
-        out.push("&cursor=")
-        std.enc.push_percent(mut out, list.cursor, .Component)
-    }
-    out
-}
-
-// Takes the page that was read. More is the query of the next one.
-priv fn chat_page(mut places: ChatPlaces, mut list: ChatList, config: Access, roots: Vec<str>, raw: str, now: u64) -> ChatPage
-    needs { std.sys.Fs, std.os.Libc } {
-    let doc = std.json.Value.parse(raw) ?? return .Failed
-    let .Some(data) = doc.get_view("data") else { return .Failed }
-    if !data.is_array() { return .Failed }
-    places.roots = roots.clone()
-    let marks = doc.get("cursor") ?? .Null
-    let (ahead, behind) = if list.back { ("previous", "next") } else { ("next", "previous") }
-    let first = list.seen.is_empty()
-    if first {
-        list.behind = field_text(marks, behind)
-        if list.wanted == 0 { list.wanted = if data.len() == 0 { 50 } else { data.len() } }
-    }
-    let shown: Vec<str> = []
-    let ends: Vec<u64> = []
-    for i in 0..data.len() {
-        let row = data.at(i) ?? return .Failed
-        let id = chat_learn_row(mut places, row)
-        if chat_home(places, config, roots, id, now, list.root) is .In(home) && (list.root.is_empty() || home == list.root ||
-            (managed_chat_root(config, list.root) && managed_chat_name(config, home))) {
-            shown.push(row.encode())
-            ends.push(i + 1)
-        }
-    }
-    let next = field_text(marks, ahead)
-    // A single page can also contain rows from closed folders.
-    if first && shown.len() == data.len() && (next.is_empty() || !shown.is_empty()) { return .Done(raw.clone()) }
-    let room = list.wanted - std.num.min(list.wanted, list.rows.len())
-    if shown.len() > room && !first && !list.cut {
-        // Only OpenCode can name the place after a row, so it is asked for a page that ends there.
-        list.cut = true
-        return .More(chat_query(list, if list.back { data.len() + 1 - ends[ends.len() - room] } else { ends[room - 1] }))
-    }
-    if list.back {
-        for row in list.rows { shown.push(row.clone()) }
-        list.rows = move shown
-    } else { for row in shown { list.rows.push(row.clone()) } }
-    if !next.is_empty() && list.rows.len() < list.wanted {
-        if !list.seen.insert(next.clone()) { return .Failed }
-        list.cursor = next.clone()
-        list.cut = false
-        return .More(chat_query(list, std.num.max(list.wanted, CHAT_ROWS)))
-    }
-    let cursor = std.json.object()
-    if !list.behind.is_empty() { cursor.push(behind, .Str { value: list.behind.clone() }) }
-    if !next.is_empty() && !list.rows.is_empty() { cursor.push(ahead, .Str { value: next }) }
-    .Done(chat_answer(doc, ["data", "cursor"], "\"data\":[${std.text.join(list.rows, ",")}],\"cursor\":${cursor.finish().encode()}"))
-}
 
 // The chats an event is about. A new or moved chat brings its folder along.
 priv fn event_chats(mut places: ChatPlaces, payload: std.json.Value) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
@@ -1179,9 +1012,7 @@ priv fn stream_events(mut places: ChatPlaces, config: Access, id: u64, chunk: [u
         i += 2
         at = i
         stream_told(mut filter, block)
-        if (!config.managed && filter.deltas.enabled) || event_pass(mut places, mut filter.held, config, block, now) == .Now {
-            stream_put(mut places, mut filter, config, block, now)
-        }
+        stream_put(mut places, mut filter, config, block, now)
     }
     if at != 0 {
         let rest = std.bytes.Bytes.new()
@@ -1189,9 +1020,7 @@ priv fn stream_events(mut places: ChatPlaces, config: Access, id: u64, chunk: [u
         filter.input = move rest
     }
     if filter.input.len() > CHAT_HELD { filter.broken = true }
-    // The external stream already exposes its raw bytes. Managed readers must
-    // never receive an incomplete block that hasn't passed folder admission.
-    if done && !config.managed && filter.deltas.enabled && !filter.broken && !filter.input.is_empty() {
+    if done && filter.deltas.enabled && !filter.broken && !filter.input.is_empty() {
         let frames = filter.deltas.flush(now)
         stream_append(mut filter, move frames)
         let last = filter.input.to_str() ?? ""
@@ -1210,102 +1039,19 @@ priv fn stream_ready(mut places: ChatPlaces) -> Vec<http.ConnId> {
     out
 }
 
-// Marks a proxied read whose answer has to be checked before anyone sees it, and a change that has to wait
-// for the folder of its chat.
-priv fn chat_watch(req: http.Request, meta: http.RequestMeta, path: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, waiting: str)
+priv fn chat_watch(req: http.Request, meta: http.RequestMeta, path: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, _waiting: str)
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
     let id = meta.conn_id.raw()
-    // A child needs the folder of the request to be that of its parent, named or not.
-    let root = if request_folder(req).is_empty() && meta.route_id != 22 { "" } else { config.root.clone() }
-    let list = ChatList { root: root.clone(), meta, paged: path == "/api/session" && req.method() != http.Method.Post }
-    if list.paged {
-        list.roots_only = req.header("x-openchamber-roots-only") == .Some("1")
-        if valid_profile(config) { list.data_dir = config.profile.path.clone() }
-        let kept: Vec<str> = []
-        for pair in (std.text.from_utf8_slice(req.query()) ?? "").split("&") {
-            if pair.starts_with("limit=") { list.wanted = std.num.parse_u64(pair[6..pair.len()]) ?? 0 }
-            else if pair.starts_with("cursor=") { list.back = chat_back(pair[7..pair.len()]) }
-            else if !pair.is_empty() && pair != "origin=own" { kept.push(pair.clone()) }
-        }
-        list.query = std.text.join(kept, "&")
-    }
-    pages.with_mutex { mut p =>
-        if path == "/api/event" || path == "/api/global/event" {
+    if path == "/api/event" || path == "/api/global/event" {
+        pages.with_mutex { mut p =>
             let filter = ChatStreamFilter { meta, conn: meta.conn_id }
-            filter.nodes = node_event_request(req) && node_event_host(config) && root.is_empty() && req.query().len == 0 &&
+            filter.nodes = node_event_request(req) && node_event_host(config) && request_folder(req).is_empty() && req.query().len == 0 &&
                 (owner_request(req,config) || (config.web_session && !config.open_ui && req.header("authorization").is_none() &&
                 p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.browser != 0 && ticket.id == meta.request_id))
             filter.deltas.enabled = path == "/api/event" && (req.header("x-openchamber-deltas") ?? "") == "visible"
             p.places.streams.insert(id, move filter)
-        } else if list.paged || path == "/api/session/active" {
-            p.places.lists.insert(id, move list)
-        } else if !waiting.is_empty() {
-            p.places.gates.insert(id, ChatGate { id: waiting.clone(), root: root.clone(), meta, conn: meta.conn_id,
-                head_only: req.method() == http.Method.Head, until: std.sys.Clock.now() + CHAT_WAIT,
-                write: req.method() == http.Method.Post })
         }
     }
-}
-
-// Keeps a change back until chat_release knows its folder. False when it may go now.
-priv fn chat_park(mut places: ChatPlaces, mut upstream: Option<http.ClientRequest>, conn: http.ConnId, meta: http.RequestMeta,
-    flight: http.FlightId, head_only: bool, minor: u8) -> bool {
-    let .Some(gate) = places.gates.remove(conn.raw()) else { return false }
-    let parked = false
-    if gate.write && std.mem.replace(mut upstream, .None) is .Some(request) {
-        gate.send = .Some(ChatSend { conn, meta, upstream: move request, flight, head_only, minor })
-        parked = true
-    }
-    places.gates.insert(conn.raw(), move gate)
-    parked
-}
-
-// The folder of the chat, for a request that named none. None when that folder is not trusted.
-priv fn chat_forward(move send: ChatSend, config: Access, named: str, home: ChatHome) -> Option<ChatSend> needs { std.sys.Fs, std.os.Libc } {
-    let ChatSend { conn, meta, upstream, flight, head_only, minor } = move send
-    if named.is_empty() && home is .In(root) && root != config.root {
-        let scope = project_scoped(config, root)
-        if refusal(scope, root, false).is_some() { return .None }
-        upstream = upstream.with_header("x-opencode-directory", encoded_root(scope)) ?? return .None
-    }
-    .Some(ChatSend { conn, meta, upstream, flight, head_only, minor })
-}
-
-// Asks for the next page of a list. False when that cannot be done.
-priv fn chat_more(mut p: Pages, id: u64, move list: ChatList, query: str, config: Access, conn: http.ConnId, flight: http.FlightId, minor: u8) -> bool {
-    let scope = if list.root.is_empty() { config.clone() } else { project_scoped(config, list.root) }
-    let request = signed_request(scope, "/api/session?$query", .None) ?? return false
-    p.buffers.cancel(id)
-    if !p.buffers.begin(id, ocproxy.Projection { path: "/api/session", query: query.clone(), data_dir: list.data_dir.clone(), roots_only: list.roots_only }) { return false }
-    let _ = p.heads.remove(id)
-    p.places.sends.push(ChatSend { conn, meta: list.meta, flight, minor,
-        upstream: request.with_max_response_bytes(16777216).with_timeout(page_timeout()) })
-    p.places.lists.insert(id, move list)
-    true
-}
-
-priv fn chat_due(places: ChatPlaces, now: u64) -> bool {
-    for gate in places.gates.values_view() { if now >= gate.until { return true } }
-    for list in places.lists.values_view() { if list.held.is_some() && (places.fresh || now >= list.until) { return true } }
-    if !places.fresh { return false }
-    if places.gates.len() > 0 { return true }
-    for filter in places.streams.values_view() { if !filter.held.is_empty() { return true } }
-    false
-}
-
-// True when the answer has to wait for the folder of its chat.
-priv fn chat_hold(mut places: ChatPlaces, action: http.PipeAction) -> bool {
-    let (id, size): (u64, u64) = match action {
-        .OpenedHead { conn, .. } => (conn.raw(), 0),
-        .Chunk { conn, chunk, .. } => (conn.raw(), chunk.len()),
-        _ => return false,
-    }
-    let .Some(gate) = places.gates.remove(id) else { return false }
-    gate.bytes += size
-    gate.full = gate.full || gate.bytes > CHAT_HELD
-    if !gate.full { gate.held.push(action.clone()) }
-    places.gates.insert(id, move gate)
-    true
 }
 
 priv fn event_roots(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> Option<Vec<str>>

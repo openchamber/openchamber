@@ -96,6 +96,10 @@ priv fn behavior_settings(req: http.Request, meta: http.RequestMeta, config: Acc
                 return Option.None
             }
         }
+        if !changing && valid_profile(config) {
+            let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+            let _ = state.migrate_templates(config.profile.dev, config.profile.inode, options, now, occomposer.profile_key)
+        }
         Option.Some(state.read(options))
     }
     let .Some(snapshot) = result else { return problem(500, "Failed to save behavior settings") }

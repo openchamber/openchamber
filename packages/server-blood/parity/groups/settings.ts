@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { Group, Json } from '../model.ts';
 
 const surface = { surface: ['web', 'desktop', 'vscode', 'mobile', 'Web', ' web ', '', 'toaster'] };
@@ -20,12 +19,6 @@ export const settings: Group = {
   // Files that hold the state of the group. They are put back before every sequence.
   state: ['settings.json', 'preferences.json', 'cloudflare-managed-remote-tunnels.json'],
   view(file, content) {
-    if (file === 'cloudflare-managed-remote-tunnels.json' && content && typeof content === 'object' && !Array.isArray(content)) {
-      const rows = (content as { tunnels?: unknown }).tunnels;
-      if (Array.isArray(rows)) return { ...content, tunnels: rows.map((row) => row && typeof row === 'object' && !Array.isArray(row) && typeof row.token === 'string'
-        ? { ...row, token: row.token ? `<sha:${createHash('sha256').update(row.token).digest('hex').slice(0, 16)}>` : '' } : row) };
-      return content;
-    }
     if (file !== 'preferences.json' || !content || typeof content !== 'object' || Array.isArray(content)) return content;
     const { fields, ...rest } = content;
     if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return content;

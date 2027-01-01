@@ -18,6 +18,10 @@ priv struct UploadHead {
     path: str = "",
     // Set for a chat attachment, see attachment.blood.
     attachment: bool = false,
+    folders: Vec<str> = [],
+    directory: str = "",
+    directory_encoding: str = "",
+    extra_headers: Vec<(str, str)> = [],
     query: str = "",
     media: str = "",
     replace: bool = false,
@@ -112,6 +116,30 @@ priv fn upload_head(meta: http.RequestMeta, req: http.Request, fields: http.Clie
         head.query = std.text.from_utf8_slice(req.query()) ?? "#"
         head.media = fields.get("content-type") ?? ""
         head.bad_query = !relay_clean(head.query, true) || !relay_clean(head.media, false)
+        head.folders = forward_folder_names(req)
+        head.directory = fields.get("x-opencode-directory") ?? ""
+        head.directory_encoding = fields.get("x-opencode-directory-encoding") ?? ""
+        if !head.directory.is_empty() && head.directory_encoding == "uri" {
+            let decoded = ""
+            let malformed = false
+            let _ = std.enc.push_percent_decode(mut decoded, head.directory.clone()) catch {
+                std.Malformed { .. } => { malformed = true }
+            }
+            if !malformed && http.is_valid_header("x-opencode-directory", decoded) {
+                head.directory = move decoded
+                head.directory_encoding = ""
+            }
+        }
+        for entry in fields.entries() {
+            let lower = std.text.ascii_lower_str(entry.name.clone())
+            if lower == "authorization" || lower == "cookie" || lower == "host" || lower == "connection" ||
+                lower == "content-length" || lower == "transfer-encoding" || lower == "keep-alive" ||
+                lower == "te" || lower == "trailer" || lower == "upgrade" || lower == "accept-encoding" ||
+                lower.starts_with("sec-fetch-") || lower == "content-type" ||
+                lower == "x-opencode-directory" || lower == "x-opencode-directory-encoding" { continue }
+            let value = std.text.from_utf8_slice(entry.value.view_of()) ?? continue
+            head.extra_headers.push((entry.name.clone(), value))
+        }
         return head
     }
     let .Some(query) = parameters(req) else {
@@ -139,7 +167,7 @@ priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Acce
     }) { return .Reply(problem(503, "Server stopping")) }
     // A worktree of the project takes files too, but not over Relay: check_head refuses a folder there.
     // Every other folder keeps the launch rules.
-    let scope = project_access(req, config)
+    let scope = if req.route_id == 1708 { config.clone() } else { project_access(req, config) }
     if scope.checkout_pin.is_none() || relayed(req, config) { scope = config.clone() }
     let started = std.sys.Clock.now()
     let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
@@ -290,7 +318,7 @@ priv fn upload_reply(said: UploadAnswer, attachment: bool, rules: WebRules, ask:
     let headers = parsed ?? http.ClientHeaders.new()
     if !said.kind.is_empty() { headers.set("content-type", said.kind) ?? () }
     let head = http.ResponseHead { status: said.status, headers }
-    web_head(rules, ask, mut head)
+    web_head(rules, ask, attachment, mut head)
     let http.ResponseHead { status, headers } = head
     let base = http.Response { status, content_type: "", headers: "", body: .Text(said.body.clone()) }
     let answer = http.With.apply_headers(headers, base) ?? http.Response { status, content_type: said.kind.clone(), headers: said.headers.clone(), body: .Text(said.body.clone()) }
@@ -309,7 +337,14 @@ priv fn upload_allowed(head: UploadHead, config: Access, root: ocfiles.Root, pag
     }
     if !valid_profile(scope) { return .Some(upload_said(403, "Profile unavailable")) }
     if root.path != scope.root || !root.current() { return .Some(upload_said(403, "Directory not authorized")) }
-    if head.attachment { return attachment_trust(config) }
+    if head.attachment {
+        for folder in head.folders {
+            let normalized = folder.replace("\\", "/")
+            if normalized == "/nodes" || normalized.starts_with("/nodes/") { return .Some(upload_said(403, "Directory not authorized")) }
+            if folder_trust(config, folder, false, "") is .Some(answer) { return .Some(attachment_answer(move answer)) }
+        }
+        return .None
+    }
     .None
 }
 

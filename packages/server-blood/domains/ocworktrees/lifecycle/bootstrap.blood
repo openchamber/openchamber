@@ -88,8 +88,8 @@ priv fn ready(book: Book, co: ocrepo.Checkout) -> bool {
     s.admin == co.git_dir && s.status == "ready"
 }
 
-priv fn setup_error(s: Setup) -> str {
-    match s.code {
+pub fn setup_error(code: str, hydration: str = "") -> str {
+    match code {
         code if code == FORK_RECOVERY => "Could not confirm contributor provenance. Inspect the worktree before using it.",
         "OUTCOME_UNKNOWN" => "Worktree bootstrap completion is unknown. Inspect the checkout and repair setup before use.",
         "CANCELLED" => "Worktree checkout hydration was cancelled",
@@ -104,7 +104,7 @@ priv fn setup_error(s: Setup) -> str {
         "REMOTE_CHANGED" => "Worktree checkout transport authority changed",
         "AUTHENTICATION_REQUIRED" => "Worktree checkout authentication is required",
         "AUTHENTICATION_FAILED" => "Worktree checkout authentication failed",
-        "TRANSPORT_FAILED" => if s.hydration.is_empty() { "Worktree files could not be downloaded from the partial-clone source" } else { "Worktree checkout hydration failed" },
+        "TRANSPORT_FAILED" => if hydration.is_empty() { "Worktree files could not be downloaded from the partial-clone source" } else { "Worktree checkout hydration failed" },
         "CONFLICT" => "Worktree checkout requires conflict repair",
         "CHECKOUT_TOO_LARGE" => "Worktree checkout has too many files to inspect",
         "PATH_LENGTH_LIMIT" => "Git reported \"File name too long\". The worktree checkout path exceeds this system's path-length limit. Enable OS long paths or use a shorter repository path.",
@@ -118,7 +118,7 @@ priv fn setup_error(s: Setup) -> str {
 priv fn setup_json(s: Setup) -> str {
     let base = "{\"status\":${q(s.status)},\"phase\":${q(s.phase)},\"updatedAt\":${s.updated}"
     if s.code.is_empty() { return "$base,\"error\":null}" }
-    let message = setup_error(s)
+    let message = setup_error(s.code.clone(),s.hydration.clone())
     if s.status == "failed" && !s.hydration.is_empty() {
         let detail = std.json.Value.parse(s.hydration) ?? .Null
         if detail.is_object() { base.push(",\"hydration\":${detail.encode()}") }
@@ -160,7 +160,7 @@ priv fn old_store_write(ctx: Context, path: str, next: Option<Setup>) needs { st
         let rec = std.json.object()
         rec.push("status", .Str(entry.status.clone()))
         rec.push("phase", .Str(entry.phase.clone()))
-        let error_value: std.json.Value = if entry.status == "failed" { .Str(setup_error(entry)) } else { .Null }
+        let error_value: std.json.Value = if entry.status == "failed" { .Str(setup_error(entry.code.clone(),entry.hydration.clone())) } else { .Null }
         rec.push("error", error_value)
         if entry.status == "failed" && !entry.code.is_empty() { rec.push("errorCode", .Str(entry.code.clone())) }
         if entry.status == "failed" && !entry.hydration.is_empty() {

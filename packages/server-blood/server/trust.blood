@@ -81,17 +81,37 @@ priv fn assessment(config: Access, path: str) -> Option<octrust.Report> needs { 
     .Some(move report)
 }
 
-priv fn refusal(config: Access, requested: str, activation: bool, server_name: str = "") -> Option<http.Response>
+priv fn nearest_folder(path: str) -> str needs { std.sys.Fs } {
+    let probe = if ocdirlock.absolute(path) { path.clone() } else { std.path.normalize(path) }
+    loop {
+        let found: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(probe)?) } catch { std.sys.IoError { .. } => .None }
+        if found is .Some(info) && info.kind is .Dir { return probe }
+        let parent = std.path.parent(probe) ?? ""
+        if parent.is_empty() || parent == probe { return "" }
+        probe = parent
+    }
+}
+
+priv fn assess_folder(config: Access, path: str) -> Option<octrust.Report> needs { std.sys.Fs } {
+    if config.options.home.is_empty() || !ocdirlock.absolute(path) { return .None }
+    let probe = nearest_folder(path)
+    if probe.is_empty() { return .None }
+    octrust.assess(probe, config.options)
+}
+
+priv fn folder_trust(config: Access, path: str, activation: bool, server_name: str) -> Option<http.Response>
     needs { std.sys.Fs, std.os.Libc } {
     // The old server's Git routes never consult OpenCode's folder trust.
     if config.git_group_access && !activation { return .None }
-    let .Some(canonical) = checked_path(config, requested) else { return .Some(problem(403, "Directory not authorized")) }
+    if !ocdirlock.absolute(path) { return .Some(problem(403, "Directory not authorized")) }
     let doc = load_store(config) ?? TrustStore { repositories: Map.new() }
-    for path in [requested.clone(), canonical.clone()] {
-        let .Some(report) = assessment(config, path) else { return .Some(problem(403, "Could not assess project configuration")) }
+    let canonical = resolved_path(path)
+    let paths: Vec<str> = if canonical.is_empty() || canonical == path { [path.clone()] } else { [path.clone(), canonical.clone()] }
+    for path in paths {
+        let .Some(report) = assess_folder(config, path) else { return .Some(problem(403, "Could not assess project configuration")) }
         let scan = report.scan
         let approvals = answers(doc, scan.repository)
-        let trust = ocprojects.evaluate(scan.location, .Some(scan.clone()), approvals, [])
+        let trust = ocprojects.evaluate(scan.location, .Some(scan.clone()), approvals, [chats_root(config)])
         let disabled = activation && report.disabled_mcp.contains(server_name)
         let allowed = trust.opening
         if disabled {
@@ -104,9 +124,14 @@ priv fn refusal(config: Access, requested: str, activation: bool, server_name: s
             let extra = if disabled { ",\"activation\":true" } else { "" }
             return .Some(json(403, "{\"error\":\"OpenCode is paused for this folder until you trust the plugins and commands in its configuration\",\"code\":\"opencode_trust_required\",\"directory\":${std.json.encode(path)}$extra}"))
         }
-        if canonical == requested { break }
     }
     .None
+}
+
+priv fn refusal(config: Access, requested: str, activation: bool, server_name: str = "") -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc } {
+    let .Some(_canonical) = checked_path(config, requested) else { return .Some(problem(403, "Directory not authorized")) }
+    folder_trust(config, requested, activation, server_name)
 }
 
 priv fn trust_guard(req: http.Request, config: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {

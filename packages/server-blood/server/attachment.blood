@@ -33,23 +33,28 @@ priv fn relay_clean(text: str, query: bool) -> bool {
 
 priv fn relay_down() -> UploadAnswer { upload_said(503, "OpenCode service unavailable") }
 
-priv fn attachment_trust(config: Access) -> Option<UploadAnswer> needs { std.sys.Fs, std.os.Libc } {
-    let .Some(answer) = refusal(config, config.root, false) else { return .None }
+priv fn attachment_answer(move answer: http.Response) -> UploadAnswer {
     let status = answer.status
     match move answer.body {
-        .Text(body) => .Some(UploadAnswer { status, body }),
-        .Bytes(body) => .Some(UploadAnswer { status, body: std.text.from_utf8(body) ?? "{}" }),
+        .Text(body) => UploadAnswer { status, body },
+        .Bytes(body) => UploadAnswer { status, body: std.text.from_utf8(body) ?? "{}" },
         // Empty and head-only responses carry no payload.
-        _ => .Some(UploadAnswer { status, body: "{}" }),
+        _ => UploadAnswer { status, body: "{}" },
     }
 }
 
 priv fn relay_head(head: UploadHead, config: Access) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.new()
-    out.push_str("POST /api/experimental/fs/write?${head.query} HTTP/1.1\r\nHost: 127.0.0.1:${config.upstream}\r\n")
-    out.push_str("Authorization: ${config.upstream_auth}\r\nx-opencode-directory: ${encoded_root(config)}\r\n")
-    out.push_str("Accept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n")
+    let target = if head.query.is_empty() { "/api/experimental/fs/write" } else { "/api/experimental/fs/write?${head.query}" }
+    out.push_str("POST $target HTTP/1.1\r\nHost: 127.0.0.1:${config.upstream}\r\n")
+    if !config.upstream_auth.is_empty() { out.push_str("Authorization: ${config.upstream_auth}\r\n") }
+    if !head.directory.is_empty() {
+        out.push_str("x-opencode-directory: ${head.directory}\r\n")
+        if !head.directory_encoding.is_empty() { out.push_str("x-opencode-directory-encoding: ${head.directory_encoding}\r\n") }
+    }
+    out.push_str("Accept-Encoding: identity\r\nConnection: close\r\n")
     if !head.media.is_empty() { out.push_str("Content-Type: ${head.media}\r\n") }
+    for (name, value) in head.extra_headers { out.push_str("$name: $value\r\n") }
     if head.chunked { out.push_str("Transfer-Encoding: chunked\r\n\r\n") } else { out.push_str("Content-Length: ${head.length}\r\n\r\n") }
     out
 }
