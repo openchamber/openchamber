@@ -5,7 +5,7 @@
 | `scenes/speech.ts` | 438 scenes, 6354 requests to both servers | what is named below |
 | `daily.sh speech` | 419 scenes, 2029 requests against the recorded old answers, every one the same; 7 deliberate faults, every one found | nothing accepted |
 | Real downloads (`PARITY_NET=1`) | Whisper tiny, Kokoro, one Piper voice and Holos, fetched by both servers from their real addresses | nothing: every file is the same byte for byte |
-| Real voices | 13 phrases in Kokoro (English, Spanish, French, Japanese, Chinese with English, Italian, Portuguese, Hindi, speed, pitch, other speakers, emoji), 2 in Piper, 4 in Holos | Holos is the same byte for byte. Kokoro and Piper sound different on every call of either server, so only their length is compared: Kokoro is within 0.1 % |
+| Real voices | 13 phrases in Kokoro (English, Spanish, French, Japanese, Chinese with English, Italian, Portuguese, Hindi, speed, pitch, other speakers, emoji), 2 in Piper, 5 in Holos, 3 in Supertonic | Holos is the same byte for byte. Kokoro, Piper and Supertonic sound different on every call of either server, so only their length is compared: Supertonic is the same, Kokoro is within 0.1 %. A Latin word of more than 400 letters inside Ukrainian is read in parts here, because this build of espeak-ng crashes on some longer ones. 89 shorter and longer words gave the same sounds |
 | Real recognition | One recording with Whisper tiny (right language, none, a wrong one, twenty times quieter, repeated with pauses) and with Parakeet v2 | nothing: the text is the same word for word |
 
 Callers: the owner, a paired phone, another machine, nobody, a wrong key. Providers, OpenCode and the addresses of models are a stand-in, apart from the real runs above. Old against old showed the same differences as noise: the order of texts when several pieces are recognized at once.
@@ -54,8 +54,8 @@ Models in the GGUF format, the `speech-inbox` folder and two routes of an unrele
 ## Not compared
 
 - Removal of the previous Parakeet Ultra folder once the new one is there: it needs the whole archive of the real release.
-- Two conditions no scene reaches: a word that breaks the phonemizer (it ends only the recognition process here, checked by hand) and a listener who leaves while others wait.
+- A listener who leaves while others wait for the same engine.
 - macOS and Windows: `say` with a real voice, the MLX engines of Apple computers, unpacking with Windows' own `tar` (the old server brought 7-Zip).
-- Supertonic and Qwen TTS with their real engines. Their downloads, refusals and the programs they run are compared. The programs are the old ones byte for byte.
+- Qwen TTS with its real engine. Its download, refusals and program are compared. The program is the old one byte for byte.
 - Qwen3 ASR, Whisper turbo and large, Parakeet v3, Ultra and Ukrainian with real models. They share the code of the two that were run.
 - Real providers and keys.

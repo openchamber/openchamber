@@ -255,7 +255,7 @@ priv fn voice_speak_http(config: Access, model: SpeechModel, text: str, speaker:
     let .Some(launch) = voice_launch(config, model) else { return .Err(problem(500, "Missing speech runtime")) }
     let spoken = text.clone()
     if model.id == HOLOS && holos_latin(text) {
-        // espeak-ng can end its process on a long word, so the worker asks it.
+        // espeak-ng is C that a word may crash, so it runs in the worker.
         let ask = std.json.object()
         ask.push("op", .Str("english"))
         ask.push("text", .Str(text.clone()))
