@@ -23,7 +23,7 @@ export const scenes: Scene[] = [
   scene('review-nothing', [...due, set(true), asked, call('review_submit', { recommendations: [] }), end(N, 'Done'), { sleep: 2000 }, ...look]),
   scene('review-silent', [...due, set(true), asked, end(N), { sleep: 2000 }, ...look]),
   scene('review-off-midway', [...due, set(true), asked, set(false), { sleep: 1500 }, call('review_read', { read: 'reports' }), ...look]),
-  scene('review-no-brief', [adviser, start(L), set(true), set(false), { sql: 'UPDATE lead_strategy SET elapsed=10800000' }, set(true), { sleep: 1500 }, ...look]),
+  scene('review-no-brief', [adviser, start(L), set(true), set(false), { sql: 'UPDATE lead_strategy SET elapsed=10800000' }, set(true), { sleep: 3000 }, ...look]),
   scene('review-no-adviser', [...due.slice(1), set(true), { sleep: 2500 }, ...look]),
   scene('review-idle-lead', [adviser, { file: `leads/${L}.md`, text: BRIEF }, set(true), set(false), { sql: 'UPDATE lead_strategy SET elapsed=10800000' }, set(true), { sleep: 1500 }, ...look]),
 ];

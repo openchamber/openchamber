@@ -63,7 +63,7 @@ priv fn lead_sight(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>
                 ("title",if row.title.is_empty() { .Null } else { .Str(row.title.clone()) }),("closed",.Bool(!row.closed.is_empty()))]))
         }
     }
-    let (now,reviewing) = pages.with_mutex { mut p => (p.lead_time.sight(owner,machine_time()),p.lead_reviews.owner == owner && !p.lead_reviews.state.is_null()) }
+    let (now,reviewing) = pages.with_mutex { mut p => (p.lead_time.sight(owner,machine_time()),p.lead_reviews.owner == owner && !p.lead_reviews.stopped && !p.lead_reviews.state.is_null()) }
     lead_merge(now,squad_fields([("sessions",chats.clone()),("delegations",queue_list(away)),("reviewing",.Bool(reviewing))]))
 }
 

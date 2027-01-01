@@ -25,7 +25,7 @@ export const scenes = [
   scene('other-project', [tool(L, 'lead.board'), create(), report(N, 'done'), end(N, 'Written'), sent(`/api/session/${L}/`), tool(L, 'lead.board'), tool(L, 'lead.digest', { suggestions: ['Write docs'] }), overview,
     user('lead.answer', { sessionId: L, messageId: 'msg_scene0010', reply: { suggestions: ['Write docs'], text: 'Yes' } }), pause(1000), overview, user('lead.answer', { sessionId: L, confirm: true, messageId: 'msg_scene0010' })],
   { chats: [lead({}, { directory: '/p/other' })], files }),
-  scene('job-at-work', [start(A), { pass: 20 }, job('sh_scene1', A, 'running'), end(A, 'Started the build'), pause(1500), overview, { pass: 30 }, overview, tool(L, 'lead.board'), job('sh_scene1', A, 'completed'), pause(1500), { pass: 30 }, overview],
+  scene('job-at-work', [start(A), { pass: 20 }, { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: A, command: 'make' }] } }, job('sh_scene1', A, 'running'), end(A, 'Started the build'), pause(1500), overview, { pass: 30 }, overview, tool(L, 'lead.board'), { opencode: { do: 'jobs', jobs: [] } }, job('sh_scene1', A, 'completed'), pause(1500), { pass: 30 }, overview],
     { chats: [lead(), worker()], files, clock: true }),
   scene('held-by-work', [create(), { opencode: { do: 'jobs', jobs: [{ id: 'sh_scene1', kind: 'shell', sessionID: N, command: 'make' }] } }, end(N, 'Building'), pause(4000), tool(L, 'lead.board', { item: N }),
     { opencode: { do: 'jobs', jobs: [] } }, start(N), report(N, 'done'), end(N, 'Built'), sent(`/api/session/${L}/`), tool(L, 'lead.board')], { files }),
