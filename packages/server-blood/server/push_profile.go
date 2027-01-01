@@ -5,9 +5,6 @@ package main
 import "C"
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"encoding/json"
 	"io"
 	"os"
@@ -19,7 +16,9 @@ import (
 	"ocplace/plat"
 )
 
-const pushFile = "push.blood.json"
+// The lock kept its name when the records moved to the files of the web server.
+const pushLock = "push.blood.json.lock"
+const pushLimit = 16 << 20
 
 // UI session verification takes an exclusive lock on the directory. Use a
 // distinct, pinned lock file so verifying a grant cannot self-deadlock.
@@ -35,7 +34,7 @@ func ocpush_lock(root *C.char, dev, ino C.ulonglong) C.int {
 		plat.Close(fd)
 		return -1
 	}
-	lock, err := plat.Openat(fd, pushFile+".lock", syscall.O_RDWR|syscall.O_CREAT|plat.Safe, 0600)
+	lock, err := plat.Openat(fd, pushLock, syscall.O_RDWR|syscall.O_CREAT|plat.Safe, 0600)
 	if err != nil {
 		plat.Close(fd)
 		return -1
@@ -50,7 +49,7 @@ func ocpush_lock(root *C.char, dev, ino C.ulonglong) C.int {
 	for {
 		err = plat.TryLock(lock)
 		if err == nil {
-			if !plat.SameEntry(fd, pushFile+".lock", lock) {
+			if !plat.SameEntry(fd, pushLock, lock) {
 				plat.Close(lock)
 				plat.Close(fd)
 				return -1
@@ -75,11 +74,11 @@ func ocpush_unlock(fd C.int) {
 	}
 }
 
-func pushSave(dir int, data []byte) bool {
-	if len(data) > 262144 || !json.Valid(data) {
+func pushSave(dir int, name string, data []byte) bool {
+	if len(data) > pushLimit || !json.Valid(data) {
 		return false
 	}
-	tmp := pushFile + ".pending"
+	tmp := name + ".pending"
 	if err := plat.Unlinkat(dir, tmp); err != nil && err != syscall.ENOENT {
 		return false
 	}
@@ -93,60 +92,40 @@ func pushSave(dir int, data []byte) bool {
 	if err == nil {
 		err = f.Sync()
 	}
-	return f.Close() == nil && err == nil && plat.Renameat(dir, tmp, dir, pushFile) == nil && plat.Sync(dir) == nil
+	return f.Close() == nil && err == nil && plat.Renameat(dir, tmp, dir, name) == nil && plat.Sync(dir) == nil
 }
 
 //export ocpush_save
-func ocpush_save(dir C.int, frame *C.char) C.int {
-	if pushSave(int(dir), []byte(C.GoString(frame))) {
+func ocpush_save(dir C.int, name *C.char, frame *C.char) C.int {
+	if pushSave(int(dir), C.GoString(name), []byte(C.GoString(frame))) {
 		return 1
 	}
 	return 0
 }
 
-func pushInitial() ([]byte, error) {
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	priv, err := k.Bytes()
-	if err != nil {
-		return nil, err
-	}
-	pub, err := k.PublicKey.Bytes()
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(map[string]any{
-		"version": 1, "subscriptionsBySession": map[string]any{}, "tokensBySession": map[string]any{}, "claims": []string{},
-		"vapidKeys": map[string]string{"publicKey": url64.EncodeToString(pub), "privateKey": url64.EncodeToString(priv), "subject": "mailto:openchamber@localhost"},
-	})
-}
-
+// Returns the size of the file, 0 when it does not exist. A file larger than
+// the buffer is not copied: the caller asks again with a larger one.
+//
 //export ocpush_load
-func ocpush_load(dir C.int, create C.int, out *C.uchar, size C.ulonglong) C.int {
-	var data []byte
-	fd, err := plat.Openat(int(dir), pushFile, syscall.O_RDONLY|plat.Safe, 0)
-	if err == syscall.ENOENT && create == 1 {
-		data, err = pushInitial()
-		if err != nil || !pushSave(int(dir), data) {
-			return -1
-		}
+func ocpush_load(dir C.int, name *C.char, out *C.uchar, size C.ulonglong) C.int {
+	fd, err := plat.Openat(int(dir), C.GoString(name), syscall.O_RDONLY|plat.Safe, 0)
+	if err == syscall.ENOENT {
+		return 0
 	} else if err != nil {
 		return -1
-	} else {
-		f := os.NewFile(uintptr(fd), pushFile)
-		defer f.Close()
-		if !plat.PushPrivate(fd, false) {
-			return -1
-		}
-		data, err = io.ReadAll(io.LimitReader(f, 262145))
-		if err != nil {
-			return -1
-		}
 	}
-	if len(data) > int(size) || !json.Valid(data) {
+	f := os.NewFile(uintptr(fd), C.GoString(name))
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
 		return -1
 	}
-	return C.int(copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), int(size)), data))
+	data, err := io.ReadAll(io.LimitReader(f, pushLimit+1))
+	if err != nil || len(data) > pushLimit {
+		return -1
+	}
+	if len(data) <= int(size) {
+		copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), int(size)), data)
+	}
+	return C.int(len(data))
 }

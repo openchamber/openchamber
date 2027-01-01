@@ -8,7 +8,7 @@ priv struct Message {
     cost: Option<f64> = .None, tokens: Option<RawTokens> = .None,
 }
 @derive(std.Json)
-priv struct Messages { data: Vec<Message>, cursor: Cursor }
+priv struct Messages { data: Vec<Message>, cursor: Cursor = Cursor {} }
 
 @derive(Copy, Eq)
 priv enum Kind { Prompt, Step, Compaction }
@@ -31,10 +31,9 @@ priv fn messages(mut r: Runtime, text: str, now: i64) -> Step needs { Native } f
                 tokens, cost: count(msg.cost ?? 0.0), model: msg.model.clone() })
         }
     }
-    if now >= r.discovery_end { return transfer_failed(mut r, "Usage request timed out", true, false, now)? }
+    if now >= r.discovery_end { return transfer_failed(mut r, TIMED_OUT, true, false, now)? }
     let remaining = std.num.min(240000, (r.discovery_end - now).to_u64())
-    if !page.data.is_empty() && page.cursor.next is .Some(next) && !next.is_empty() {
-        if !r.seen.insert(next.clone()) { fail .Invalid }
+    if !page.data.is_empty() && page.cursor.next is .Some(next) && !next.is_empty() && r.seen.insert(next.clone()) {
         return fetch(mut r, .Messages, .Messages { session: session.id.clone(), cursor: next.clone() }, remaining)
     }
     fetch(mut r, .Log, .Log(session.id.clone()), remaining)
@@ -65,7 +64,7 @@ priv fn log_events(mut r: Runtime, text: str, now: i64) -> Step needs { Native }
                 tokens: clean(tokens), cost: count(event.data.cost ?? 0.0) })
         }
     }
-    let bounds = r.history.sessionBounds.get(item.session.id) ?? Bounds {}
+    let bounds = known_bounds(r.history).get(item.session.id) ?? Bounds {}
     if bounds.from is .Some(from) && since is .Some(first) {
         if owners.len() > 1 && owners[owners.len() - 1] == item.destination { let _ = owners.pop() ?? fail .Invalid }
         let original = true
@@ -174,29 +173,32 @@ priv fn transfer(mut h: History, item: Move, entries: Vec<Charge>, bounds: Bound
     for date in recorded.keys_view() {
         let .Some(amount) = recorded.get_view(date) else { continue }
         if before.remove(date) is .Some(base) { before.insert(date.clone(),subtract(base.clone(),amount)) }
-        let .Some(rows) = h.days.remove(date) else { continue }
-        if rows.remove(item.source) is .Some(old) {
-            let rest = subtract(old.clone(),amount)
-            if used_day(rest) || rest.sessions + rest.subagents > 0.0 || !rest.models.is_empty() {
-                rows.insert(item.source.clone(),move rest)
-            }
-        }
-        if !rows.is_empty() { h.days.insert(date.clone(),move rows) }
+        let rows = h.days.get(date) ?? continue
+        let old = rows.get(item.source) ?? continue
+        let rest = subtract(old,amount)
+        if used_day(rest) || rest.sessions + rest.subagents > 0.0 || !rest.models.is_empty() {
+            rows.insert(item.source.clone(),move rest)
+        } else { let _ = rows.shift_remove(item.source) }
+        if rows.is_empty() { let _ = h.days.shift_remove(date) } else { h.days.insert(date.clone(),move rows) }
     }
     if !before.is_empty() { h.baselines.insert(item.source.clone(),move before) }
     let after = h.baselines.remove(item.destination) ?? Map.new()
     for date in current.keys_view() {
         let .Some(amount) = current.get_view(date) else { continue }
-        let rows: Map<str, Day> = h.days.remove(date) ?? Map.new()
-        let old = rows.remove(item.destination) ?? empty_day()
-        rows.insert(item.destination.clone(),accumulate(old,empty_day(),amount))
+        let rows: Map<str, Day> = h.days.get(date) ?? Map.new()
+        let old = rows.get(item.destination) ?? empty_day()
+        rows.insert(item.destination.clone(),add_days(old,amount))
         h.days.insert(date.clone(),move rows)
         if date >= open {
-            let old_base = after.remove(date) ?? empty_day()
-            after.insert(date.clone(),accumulate(old_base,empty_day(),amount))
+            let old_base = after.get(date) ?? empty_day()
+            after.insert(date.clone(),add_days(old_base,amount))
         }
     }
     if !after.is_empty() { h.baselines.insert(item.destination.clone(),move after) }
-    h.sessionProjects.insert(item.session.id.clone(),item.destination.clone())
-    h.sessionBounds.insert(item.session.id.clone(),Bounds { from: bounds.from, through: .Some(at) })
+    let owners: Map<str, str> = known_owners(h)
+    owners.insert(item.session.id.clone(),item.destination.clone())
+    h.sessionProjects = .Some(move owners)
+    let limits: Map<str, Bounds> = known_bounds(h)
+    limits.insert(item.session.id.clone(),Bounds { from: bounds.from, through: .Some(at) })
+    h.sessionBounds = .Some(move limits)
 }

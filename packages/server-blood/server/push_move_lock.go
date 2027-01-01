@@ -58,7 +58,7 @@ type moveLease struct {
 var moveReservations, moveTransitions sync.Map
 
 func moveRange(dir int, session string, exclusive bool) (int, error) {
-	fd, err := plat.Openat(dir, pushFile+".lock", os.O_RDWR|os.O_CREATE|plat.Safe, 0600)
+	fd, err := plat.Openat(dir, pushLock, os.O_RDWR|os.O_CREATE|plat.Safe, 0600)
 	if err != nil {
 		return -1, errMoveJournal
 	}
@@ -76,7 +76,7 @@ func moveRange(dir int, session string, exclusive bool) (int, error) {
 	if exclusive {
 		mode = 1
 	}
-	if C.move_range_lock(C.int(fd), C.uint64_t(slot), C.int(mode)) != 0 || !plat.SameEntry(dir, pushFile+".lock", fd) {
+	if C.move_range_lock(C.int(fd), C.uint64_t(slot), C.int(mode)) != 0 || !plat.SameEntry(dir, pushLock, fd) {
 		plat.Close(fd)
 		return -1, moveConflict
 	}

@@ -4,7 +4,7 @@ priv fn relay_call(dir: i32, op: str, fields: std.json.Value) -> std.json.Value 
     let input = push_change(fields,"op",.Str(op.clone()))
     let size: u64 = if op == "publication" && field_text(queue_value(fields,"body"),"action") == "open" { 33555456 }
         else if op == "machine" { 1049600 } else if op == "machine-events-read" { 90112 }
-        else if op == "post" || op == "seal" || op == "publication" { 65536 } else { 1024 }
+        else if op == "seal" || op == "publication" { 65536 } else { 1024 }
     let bytes = std.bytes.Bytes.zeroed(size)
     let count = provide { std.mem.Arena } {
         let frame = std.ffi.CStr.from_str(input.encode()) ?? return .Null
@@ -31,76 +31,19 @@ priv layer NativePushRelay(dir: i32, server: str): AndroidRelay needs { PushDisk
     }
 }
 
-priv fn relay_post(dir: i32, server: str, packet: AndroidRequest, deadline: std.json.Value) -> std.json.Value needs { PushDisk } {
-    let input = std.json.object()
-    input.push("serverId",.Str(server.clone()))
-    input.push("path",.Str(packet.path.clone()))
-    input.push("body",packet.body)
-    input.push("deadlineAt",deadline)
-    relay_call(dir,"post",input.finish())
+// The identity phones know this server by. Made on the first use.
+priv fn relay_server(dir: i32) -> str needs { PushDisk } {
+    let known = push_text(relay_call(dir,"identity",.Null),"id")
+    if known.is_empty() { push_text(relay_call(dir,"bind",.Null),"id") } else { known }
 }
 
-priv fn relay_holds(records: std.json.Value, token: str) -> bool {
-    if records is .Object { keys, .. } {
-        for i in 0..keys.len() {
-            let rows = push_get(records,keys.get(i))
-            for j in 0..rows.len() {
-                if push_text(rows.at(j) ?? continue,"deviceToken") == token { return true }
-            }
-        }
-    }
-    false
-}
-
-priv fn relay_token(dir: i32, server: str, token: str, platform: str, remove: bool, current: () -> bool) -> bool
-    needs { PushDisk, std.sys.Clock } {
-    if server.is_empty() { return false }
-    let packet = provide { NativePushRelay(dir,server) } {
-        relay_binding(token,platform,remove,machine_time())
-    }
-    let .Some(request) = packet else { return false }
-    current() && push_yes(relay_post(dir,server,request,.Null),"bound")
-}
-
-// Keep the runtime's per-recipient authorization check next to each POST.
-priv fn relay_send(dir: i32, mode: std.json.Value, row: std.json.Value, owner: std.json.Value,
-    payload: std.json.Value, plan: PushPlan, current: () -> bool) -> i32 needs { PushDisk, std.sys.Clock } {
-    let server = push_text(relay_call(dir,"identity",.Null),"id")
-    if server.is_empty() || push_text(row,"relayId") != server { return 0 }
-    let token = push_text(row,"deviceToken")
-    let env = android_environment(push_text(mode,"env"),push_text(row,"environment"))
-    let clear = push_yes(owner,"background")
-    let key = if clear { "" } else { push_text(row,"pushKey") }
-    let tags: Vec<str> = []
-    if clear {
-        for tag in push_list(payload,"clear") {
-            if !tag.is_empty() && android_prefix(tag,100) == tag { tags.push(tag.clone()) }
-        }
-        if tags.is_empty() || tags.len() > 20 { return 0 }
-    }
-    let content = if clear { std.json.Value.Null } else {
-        push_change(push_content(payload,plan,true,!key.is_empty()),"serverId",.Str(server.clone()))
-    }
-    let packet = provide { NativePushRelay(dir,server) } {
-        android_packet([token.clone()],env,content,key,tags,push_get(payload,"badge"),machine_time())
-    }
-    let .Some(request) = packet else { return 0 }
-    if !current() { return 0 }
-    let reply = relay_post(dir,server,request,push_get(owner,"deadlineAt"))
-    // The worker sends exactly one target. A skipped, ambiguous or unrelated
-    // receipt cannot confirm delivery or retire a binding.
-    let rows = push_get(reply,"results")
-    if !rows.is_array() || rows.len() != 1 || !push_get(reply,"error").is_null() ||
-        push_get(reply,"ok") == .Bool(false) || push_get(reply,"skipped").len() > 0 { return 0 }
-    let row_result = rows.at(0) ?? return 0
-    if push_text(row_result,"token") != token || (push_yes(row_result,"ok") && push_yes(row_result,"drop")) { return 0 }
-    if push_yes(row_result,"ok") && !push_get(row_result,"status").is_null() {
-        let code = push_get(row_result,"status").as_u64() ?? return 0
-        if code < 200 || code >= 300 { return 0 }
-    }
-    let dead = Set.new<str>()
-    if android_response(request,200,reply,mut dead) { return 1 }
-    if dead.len() > 0 { return 2 }
-    if clear && push_yes(row_result,"ok") { return 4 }
-    0
+// Tells the relay that this server may, or no longer may, notify the phone.
+priv fn relay_token(dir: i32, server: str, token: str, platform: str, remove: bool) -> Vec<PushMessage> needs { PushDisk, std.sys.Clock } {
+    if server.is_empty() || push_yes(relay_call(dir,"mode",.Null),"direct") { return [] }
+    let packet = provide { NativePushRelay(dir,server) } { relay_binding(token,platform,remove,machine_time()) }
+    let .Some(request) = packet else { return [] }
+    let frame = std.json.object()
+    frame.push("path",.Str(request.path.clone()))
+    frame.push("body",request.body.clone())
+    [PushMessage { frame: frame.finish(), phone: true, relay: .Some(request) }]
 }

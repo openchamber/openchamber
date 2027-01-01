@@ -124,7 +124,7 @@ priv fn android_requests(owner: std.json.Value, payload: std.json.Value, clearin
             for j in 0..rows.len() {
                 let row = rows.at(j) ?? continue
                 let token = push_text(row,"deviceToken").trim()
-                if push_text(row,"platform") != "android" || token.is_empty() || !seen.insert(token.clone()) { continue }
+                if token.is_empty() || !seen.insert(token.clone()) { continue }
                 let env = if push_text(row,"environment") == "sandbox" { "sandbox" } else { "production" }
                 let key = push_text(row,"pushKey")
                 if !clearing && !push_get(row,"pushKey").is_null() {

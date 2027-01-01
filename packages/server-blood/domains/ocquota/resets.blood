@@ -30,8 +30,30 @@ pub fn Registry.settle(mut r: Registry, key: str) {
     r.unsettled = r.unsettled.filter { item => item.key != key }
 }
 
+pub fn Registry.keep_resets(mut r: Registry, account: str, body: str) {
+    r.resets = .Some((account.clone(), std.json.Value.parse(body) ?? .Null))
+}
+
+/// The last list of this account without what has expired since.
+pub fn Registry.kept_resets(r: Registry, account: str, now: u64) -> Option<str> {
+    let .Some((owner, doc)) = r.resets else { return .None }
+    if owner != account { return .None }
+    let rows = pick(doc, "limitResets")
+    let left: Vec<str> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let end = pick(row, "expiresAt").as_f64()
+        if end is .Some(ms) && ms <= now.to_f64() { continue }
+        left.push(row.encode())
+    }
+    .Some("{\"limitResets\":[${std.text.join(left, ",")}],\"account\":${std.json.encode(account)}}")
+}
+
 pub fn Registry.after_reset(mut r: Registry, id: str) {
-    if id == "claude" { r.forget_claude() }
+    if id == "claude" {
+        r.forget_claude()
+        r.resets = .None
+    }
     let _ = r.chosen.remove(id)
 }
 

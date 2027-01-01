@@ -158,6 +158,8 @@ priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Val
     let turn = event.kind == "ready" || event.kind == "error"
     // Web fills in the agent and model only for a finished turn.
     let step = if event.kind == "ready" { event.step.clone() } else { NoticeStep {} }
+    // A turn that waits for the user or looks done is told so, even on a locked screen.
+    let special = if event.kind == "ready" { notice_scenario(notice_locale(push_text(settings,"locale")),event.header) } else { "" }
     // What stays when a template resolves to nothing.
     let title = ""
     let body = ""
@@ -170,6 +172,12 @@ priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Val
             body = notice_fill(texts.ready_message,notice_one("model_name",model))
             preset = texts.ready_message.clone()
             key = if !owner.is_empty() && !push_get(templates,"subtask").is_null() { "subtask" } else { "completion" }
+            if !special.is_empty() {
+                title = special.clone()
+                body = ""
+                preset = "{last_message}"
+                key = event.header.clone()
+            }
         },
         "error" => { title = texts.error_title.clone(); body = texts.error_body.clone() },
         "question" => {
@@ -184,7 +192,7 @@ priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Val
             key = "question"
         },
     }
-    let default_title = match event.kind { "ready" => texts.ready_title, "error" => texts.error_title, "question" => texts.question_title, _ => texts.permission_title }
+    let default_title = match event.kind { "ready" if !special.is_empty() => special, "ready" => texts.ready_title, "error" => texts.error_title, "question" => texts.question_title, _ => texts.permission_title }
     let (head,text) = notice_template(templates,key,default_title,preset)
     let last = if !turn { if event.kind == "permission" { body.clone() } else if event.text.is_empty() { event.header.clone() } else { event.text.clone() } }
         else {
@@ -197,7 +205,7 @@ priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Val
     values.insert("last_message",last.clone())
     values.insert("agent_name",notice_agent(step))
     values.insert("model_name",if step.model.is_empty() { "Assistant" } else { notice_words(step.model,"-_") })
-    values.insert("session_id",push_text(session,"id"))
+    values.insert("session_id",if work_id(event.session) { event.session.clone() } else { "" })
     values.insert("worktree",config.root.clone())
     if "$head$text".contains("{project_name}") { values.insert("project_name",notice_project(config,settings)) }
     if "$head$text".contains("{branch}") { values.insert("branch",notice_branch(config)) }
@@ -206,10 +214,20 @@ priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Val
     let told = notice_fill(text,values)
     if !told.is_empty() && (!text.contains("{last_message}") || !plain_trim(last).is_empty()) { body = told }
     let target = if turn && !session.is_null() { notice_target(event.step.id,session) } else { "" }
-    let id = push_text(session,"id")
-    let url = if id.is_empty() { "/" } else if target.is_empty() { "/?session=$id" } else { "/?session=$id&message=$target" }
-    let phone = match event.kind { "ready" => notice_phone("",last), "error" => notice_phone("Error",last), _ => event.phone.clone() }
-    PushNotice { title, body, tag: "${event.kind}-${event.session}", session: id, phone, url, message: target, name, cause: event.cause.clone() }
+    let id = if work_id(event.session) { event.session.clone() } else { "" }
+    let run = if event.kind == "question" { notice_workflow(event.cause) } else { "" }
+    let url = if id.is_empty() && !run.is_empty() && !event.directory.is_empty() { "/?workflowRun=${url_part(run)}&workflowDir=${url_part(event.directory)}" }
+        else if id.is_empty() { "/" } else if !run.is_empty() { "/?session=$id&workflowRun=${url_part(run)}" } else if target.is_empty() { "/?session=$id" } else { "/?session=$id&message=$target" }
+    let phone = match event.kind { "ready" if !special.is_empty() => notice_phone("",if body.is_empty() { title.clone() } else { "$title: $body" }), "ready" => notice_phone("",last), "error" => notice_phone("Error",last), _ => event.phone.clone() }
+    PushNotice { title, body, tag: "${event.kind}-${event.session}", session: id, phone, url, message: target, name, scenario: special,
+        cause: if event.kind == "permission" { "${event.session}:${event.cause}" } else { event.cause.clone() } }
+}
+
+// The workflow run whose panel asks: "workflow:panel:RUN:...".
+priv fn notice_workflow(cause: str) -> str {
+    let parts = cause.split(":")
+    if parts.len() < 4 || parts[0] != "workflow" || parts[1] != "panel" { return "" }
+    parts[2].clone()
 }
 
 priv fn notice_one(key: str, value: str) -> Map<str,str> {
@@ -241,4 +259,34 @@ priv fn notice_pair(text: str, first: str, second: str) -> bool {
         from = at + 1
     }
     false
+}
+
+priv fn notice_scenario(locale: str, kind: str) -> str {
+    if kind != "workDone" && kind != "waitingOnYou" { return "" }
+    let (done,waits) = match locale {
+        "de" => ("Die Arbeit scheint fertig","Der Agent wartet auf dich"),
+        "fr" => ("Le travail semble terminé","L’agent attend votre réponse"),
+        "nl" => ("Het werk lijkt klaar","De agent wacht op je"),
+        "zh-CN" => ("工作似乎已完成","智能体正在等你"),
+        "zh-TW" => ("工作似乎已完成","代理程式正在等你"),
+        "uk" => ("Робота, схоже, завершена","Агент чекає на тебе"),
+        "es" => ("El trabajo parece terminado","El agente espera tu respuesta"),
+        "pt-BR" => ("O trabalho parece concluído","O agente está esperando por você"),
+        "ko" => ("작업이 끝난 것 같아요","에이전트가 응답을 기다려요"),
+        "pl" => ("Praca wygląda na zakończoną","Agent czeka na Ciebie"),
+        "ja" => ("作業が完了したようです","エージェントがあなたの返答を待っています"),
+        "tr" => ("İş tamamlanmış görünüyor","Ajan yanıtını bekliyor"),
+        "ar" => ("يبدو أن العمل قد انتهى","الوكيل بانتظار ردّك"),
+        "he" => ("נראה שהעבודה הסתיימה","הסוכן מחכה לתשובה שלך"),
+        "it" => ("Il lavoro sembra finito","L’agente ti sta aspettando"),
+        "gl" => ("O traballo parece rematado","O axente agarda a túa resposta"),
+        _ => ("Work looks done","Waiting on you"),
+    }
+    if kind == "workDone" { done } else { waits }
+}
+
+priv fn url_part(value: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out,value)
+    out
 }

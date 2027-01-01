@@ -214,7 +214,7 @@ priv fn web_sign_in(rules: WebRules, ask: WebAsk, move res: http.Response) -> ht
             body: .Text(r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#) }
     }
     let removed = res.header("x-oc-account-removed").is_some()
-    let out = if web_sign_in_json_route(ask.route) || ask.accept.contains("application/json") {
+    let out = if web_sign_in_json_route(ask.route) || ask.accept.contains("application/json") || ask.path == "/api/notifications/emit" {
         http.Response { status: 401, content_type: "application/json; charset=utf-8", headers: "",
             body: .Text(r#"{"error":"UI authentication required","locked":true}"#) }
     } else { http.Response.text(401, "Authentication required").with_content_type("text/plain; charset=utf-8") }
@@ -281,11 +281,11 @@ priv fn web_uncached(route: u32) -> bool {
 priv fn web_private(path: str) -> bool {
     for prefix in ["/api/openchamber-account", "/api/openchamber/nodes", "/api/openchamber/node/", "/api/client-auth/", "/api/quota/",
         "/api/fs/directory-stat", "/api/fs/search", "/api/fs/find-in-files", "/api/fs/raw", "/api/fs/preview/", "/api/git/", "/api/source-control/", "/api/guests", "/api/guest-files/", "/api/browser-control/", "/api/desktop/",
-        "/api/config/themes/", "/api/provider/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/push/", "/api/preview/",
+        "/api/config/themes/", "/api/provider/", "/api/integration/", "/api/mcp/", "/api/session-drafts/", "/api/preview/",
         "/api/openchamber/sessions/", "/api/secrets"] {
         if path.starts_with(prefix) { return true }
     }
-    path == "/api/openchamber/update-shells" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
+    path == "/api/push/delivery" || path == "/api/openchamber/update-shells" || path == "/api/permission-auto-accept" || !path.starts_with("/api/")
 }
 
 priv fn web_vary(mut headers: http.ClientHeaders, name: str) {
@@ -390,6 +390,7 @@ priv fn web_head(rules: WebRules, ask: WebAsk, forwarded: bool, mut head: http.R
 priv fn web_json(route: u32) -> bool {
     (file_free_route(route) && route != 1705) || (terminal_route(route) && route != 9) || (page_route(route) && route >= 650 && route <= 655) ||
     route == 851 || route == 1653 || route == 1677 || route == 151 || route == 1773 || route == 1775 ||
+        (route >= 1541 && route <= 1546) || (route >= 1761 && route <= 1764) || route == 1298 || route == CREDENTIAL_SAVE || route == GIFT_USE ||
         route == 42 || route == 43 || route == 47 || route == 50 || (route >= 202 && route <= 205) || route == 207 || route == 1800 ||
         route == 1806 || route == 1808 || route == 1901 || route == 1908 || route == 1931 || route == 1910 || route == 1929 ||
         route == 221 || route == 222 || route == 223 || route == 227 || (route >= 235 && route <= 248) ||
@@ -521,6 +522,8 @@ priv fn web_body(mut req: http.Request) -> Option<http.Response> {
     let charset = web_charset(kind)
     if !charset.is_empty() && charset != "utf-8" { return .Some(web_broken(if charset.starts_with("utf-") { 400 } else { 415 })) }
     let bytes = req.body_bytes()
+    // These had their own limit.
+    if bytes.len > 16384 && (req.route_id == 1298 || req.route_id == CREDENTIAL_SAVE || req.route_id == GIFT_USE) { return .Some(web_broken(413)) }
     if bytes.len >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
         req.body_span.off += 3
         req.body_span.len -= 3

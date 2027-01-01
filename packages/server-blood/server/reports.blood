@@ -57,7 +57,7 @@ priv fn report_read(mut reports: Reports, req: http.Request, meta: http.RequestM
             if key == "to" { range.to = .Some(if range.to.is_some() { "" } else { value.clone() }) }
         }
         // This profile has a single project, without storage aliases.
-        let reply = reports.history.read(range, [chats_root(config)], Map.new())
+        let reply = reports.history.read(range, [chats_root(config), "${config.profile.path}/chats"], Map.new())
         json(reply.status, move reply.body)
     }
     if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Unauthorized") }

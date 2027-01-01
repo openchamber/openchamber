@@ -1,35 +1,26 @@
 namespace server
 
-// OpenCode names a retry only on the message. Windows read the start and end of
-// the busy state from its events, but not the attempt and the time of the next one.
-priv fn retry_notice(id: str, status: ocsync.Status, started: Option<u64>, now: u64) -> str {
-    let out = std.json.object()
-    out.push("sessionID",.Str(id.clone()))
-    out.push("status",.Str(match status { .Idle => "idle", .Busy => "busy", .Retrying(_) => "retry" }))
-    out.push("timestamp",std.json.Value.from_u64(now))
-    if started is .Some(at) { out.push("turnStartedAt",std.json.Value.from_u64(at)) }
-    if status is .Retrying(retry) {
-        let row = std.json.object()
-        if retry.attempt is .Some(n) { row.push("attempt",std.json.Value.from_u64(n)) }
-        if retry.message is .Some(text) { row.push("message",.Str(text.clone())) }
-        if retry.next is .Some(n) { row.push("next",std.json.Value.from_u64(n)) }
-        out.push("metadata",row.finish())
-    }
-    "{\"type\":\"openchamber:session-status\",\"properties\":${out.finish().encode()}}"
-}
-
 // Returns what windows should hear after the event itself.
-priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> Vec<str> needs { std.sys.Clock } {
-    let id = field_text(payload.get("data") ?? .Null,"sessionID")
+priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> Vec<str> needs { std.sys.Clock, http.SseHub } {
     pages.with_mutex { mut p =>
         lead_sleep_event(mut p.lead_sleep, payload, machine_time())
         let stream = p.activity.stream()
-        let before = p.activity.status(id)
         if p.activity.wire(stream, payload, machine_time()) { warming_event(mut p.warming, payload, p.activity) }
-        let after = p.activity.status(id)
-        if before == after || !(before is .Retrying(_) || after is .Retrying(_)) { return [] }
-        [retry_notice(id, after, p.activity.started_at(id), machine_time())]
+        let heard = activity_news(mut p)
+        notice_share(mut p,heard)
+        heard
     }
+}
+
+priv fn activity_news(mut p: Pages) -> Vec<str> needs { std.sys.Clock } {
+    let hidden = p.buffers.hidden_ids()
+    let out: Vec<str> = []
+    for frame in p.activity.take_news(machine_time()) {
+        let row = std.json.Value.parse(frame) ?? continue
+        let about = row.get("properties") ?? .Null
+        if !hidden.contains(field_text(about,"sessionId")) && !hidden.contains(field_text(about,"sessionID")) { out.push(frame.clone()) }
+    }
+    out
 }
 
 // `nodes`: this caller also sees paired machines. `paired`: the caller is a

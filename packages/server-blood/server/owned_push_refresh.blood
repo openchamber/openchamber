@@ -60,7 +60,7 @@ priv fn owned_push_restore(config: Access, mut host: OwnedHost)
     let dir = push_profile_lock(config)
     if dir < 0 { return }
     defer PushDisk.unlock(dir)
-    let .Some(doc) = push_load(dir,false) else { return }
+    let doc = push_load(dir)
     let waiting: Vec<ParkedPush> = []
     for item in host.parked {
         let old = item.row
