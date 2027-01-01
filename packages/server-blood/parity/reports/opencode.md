@@ -162,7 +162,7 @@ After a stop, an interrupt or a restart neither server leaves an OpenCode behind
 
 ## Not compared
 
-- A real OpenCode program, a real installation or upgrade of it, and anything that needs the internet: a successful plugin lookup, a skill download over SSH, GitHub stars.
+- A real OpenCode program, a real installation or upgrade of it, and anything that needs the internet: a successful plugin lookup, a successful scan, listing or installation of skills from a repository, GitHub stars.
 - Windows and macOS.
 - Signing in to a provider with a client certificate. Blood answers `client_certificate`.
 - Names with an unfinished escape such as `broken%`. The HTTP library refuses them first.
