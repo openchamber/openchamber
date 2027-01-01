@@ -2244,6 +2244,11 @@ at 32px, and a round trip through Compact then landed a row away. The line
 sits under the pinned header because the row at the scroll top is hidden by
 it; anchored there, the first row the user sees moved by 20px.
 
+A list scrolled all the way up is not anchored: it stays at the top and shows
+what arrived there. Holding the row under the pinned header scrolled down by a
+row each time a session in work went to the top, and hid that session under the
+header until the user scrolled up.
+
 The row under the line is skipped when it moved elsewhere in the list (a
 session that became active and went to the top, with its open subsessions;
 a project sorted by recent activity that went above): following it would

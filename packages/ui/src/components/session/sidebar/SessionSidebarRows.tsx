@@ -203,6 +203,7 @@ export function SessionSidebarRows({
       return;
     }
     if (isSessionSidebarUserChange(last.model, model)) return;
+    if (renderedScrollTop <= 0) return;
     const inset = getStickyHeaderHeight?.(scrollElement) ?? 0;
     const line = renderedScrollTop + inset;
     const anchor = findSessionSidebarScrollAnchor(last.model.rows, last.items, line, renderedScrollTop + scrollElement.clientHeight, model.rowIndexByKey);
