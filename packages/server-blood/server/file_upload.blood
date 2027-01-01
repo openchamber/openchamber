@@ -304,7 +304,7 @@ priv fn upload_reply(said: UploadAnswer, attachment: bool, rules: WebRules, ask:
     let out = std.bytes.Bytes.new()
     let said = said
     if !attachment {
-        let tagged = web_reply(rules, ask, http.Response { status: said.status, content_type: said.kind.clone(), headers: "", body: .Text(said.body.clone()) }, 0)
+        let tagged = web_ready(rules, ask, http.Response { status: said.status, content_type: said.kind.clone(), headers: "", body: .Text(said.body.clone()) })
         let tag = tagged.header("etag") ?? ""
         said.headers = if tag.is_empty() { "" } else { "ETag: $tag\r\n" }
         said.kind = tagged.content_type.clone()
