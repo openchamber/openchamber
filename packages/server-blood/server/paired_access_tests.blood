@@ -190,9 +190,10 @@ test "a paired device uses what a signed-in browser uses, and the owner's own co
                 let answer = app.call(control_as(asked, auth))
                 if answer.status < 400 || std.text.from_utf8_lossy(answer.body).contains("password") { std.test.fail_msg("credential ${answer.status}") }
             }
+            // A project is named by its ID alone. One that is not in the list has empty notes, as in the old server.
             let foreign = "/api/project-context/"
             std.enc.push_percent(mut foreign, ocknowledge.project_id("/another"), .Component)
-            told(app.call(control_as(http.TestReq.get(foreign), phone)), 403, "Project not authorized")
+            told(app.call(control_as(http.TestReq.get(foreign), phone)), 200, "\"notes\":[]")
             assert store.revoke(store.device(phone, false, false)?.client_id)?
             for call in open { assert app.call(control_as(call, phone)).status == 401 }
         }
