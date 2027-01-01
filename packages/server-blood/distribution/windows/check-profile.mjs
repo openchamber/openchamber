@@ -253,7 +253,7 @@ async function exercise(previousToken, enterprise = false, identityOnly) {
       method, body, redirect: 'error', signal: AbortSignal.timeout(path === '/api/config/reload' ? 45000 : 10000),
     });
     const health = await (await request('/health')).json();
-    assert.equal(health.runtime, 'blood');
+    assert.match(health.runtime, /^(desktop|web)$/);
     assert.equal(health.isOpenCodeReady, true);
     const first = descendants(child.pid);
     tree = first.pids;

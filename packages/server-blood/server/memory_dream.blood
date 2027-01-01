@@ -87,7 +87,7 @@ priv fn dream_hide(pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.syn
 
 // Sessions of a pass that a stopped server left behind.
 priv fn dream_leftovers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>) -> bool
-    needs { http.Client } fails { DreamStop } {
+    needs { http.Client, std.sys.Clock } fails { DreamStop } {
     let (cursor, complete) = ("", true)
     for page in 0..10 {
         let answer = dream_call(config, "GET", "/api/session?limit=200${if cursor.is_empty() { "" } else { "&cursor=${service_part(cursor)}" }}", "", .None)?
@@ -97,7 +97,9 @@ priv fn dream_leftovers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pa
             let id = field_text(row, "id")
             if field_text(queue_value(queue_value(row, "metadata"), "openchamber"), "kind") != "memory-dream" || dream_hidden(pages, id) { continue }
             dream_hide(pages, links, id)
+            page_wait(pages, MEMORY_TURN)
             pages.with_mutex { mut p => let _ = p.dreams.end(id) }
+            page_done(pages, MEMORY_TURN)
             if (try dream_call(config, "DELETE", "/api/session/${service_part(id)}", "", .None)).is_err() { complete = false }
         }
         cursor = dream_text(queue_value(answer, "cursor"), "next")
@@ -312,7 +314,10 @@ priv fn dream_run(turn: DreamTurn, pages: std.sync.Shared<std.sync.Mutex<Pages>>
         dream_hide(pages, links, id)
         if !pass.current(machine_time()) { moved = true; fail DreamStop.Over }
         let prompt = squad_fields([("text", .Str(dream_prompt(turn, pass)))])
+        // An agent's change in progress holds the list of passes.
+        page_wait(pages, MEMORY_TURN)
         pages.with_mutex { mut p => p.dreams.begin(id, pass.clone()) }
+        page_done(pages, MEMORY_TURN)
         let _ = dream_call(turn.config, "POST", "/api/session/$id/prompt", turn.place.folder, .Some(prompt.encode()))?
         dream_wait(turn, id, stop, end)?
     } catch { DreamStop.Failed(text) => ocmemory.Said { failure: text }, DreamStop.Over => ocmemory.Said { failure: "stopped" } }
