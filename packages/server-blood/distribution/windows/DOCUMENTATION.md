@@ -194,13 +194,12 @@ does not host Relay connections or dial a peer through Relay.
 
 The standalone server registers the shared Pages routes. Received links and
 walkthroughs use the same private NTFS folders, ACL checks and file locks as
-other profile writes. The frozen push DLL has no publication operation.
-Blood reads the profile signing pair and sends the signed request through
-its HTTP client. CNG handles P-256 and the packaged OpenSSL handles HKDF
-and AES-GCM. The sender rechecks the administrator-only Windows policy
-before each POST, including compensating closes. Enterprise mode requires
-the pinned relay. `check-profile.mjs` verifies the signature and decrypts
-both public and PIN documents on loopback, checks archive persistence,
+other profile writes. Sealing, signing and the requests to the relay are
+in `server/push_publication.go`, which the transport DLL carries as on Linux
+and macOS, so a kit needs a DLL built from the same checkout. The sender
+rechecks the administrator-only Windows policy before each request.
+`check-profile.mjs` verifies the signature and decrypts both public and PIN
+documents on loopback, checks archive persistence,
 then updates and revokes the same links after restarting the server.
 
 In npm `--embedded` mode, Node owns the public HTTP listener. The launcher

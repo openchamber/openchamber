@@ -53,7 +53,7 @@ priv fn page_relay(config: Access, side: PageSide, base: str, packet: std.json.V
         }
         if server.is_empty() { return page_set(lost, "failure", .Str("Relay identity is unavailable")) }
     }
-    let reply = publication_call(config, profile, squad_fields([("path", .Str(base.clone())),
+    let reply = publication_call(profile, squad_fields([("path", .Str(base.clone())),
         ("content", .Str(side.revision.clone())), ("serverId", .Str(server))]), packet)
     if reply.is_null() { lost } else { reply }
 }

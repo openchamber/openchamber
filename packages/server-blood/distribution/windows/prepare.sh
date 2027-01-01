@@ -37,7 +37,7 @@ bun --no-install --no-env-file "$server/distribution/shell-pins.mjs" "$work" "$u
 rm domains/{ocdirlock,ocprojects}/paths_posix.blood workspace.blood \
   domains/{ocprocess/adopt_posix,ocdirlock/package,ocschedule/ocprojectstore/reap_posix}.blood \
   server/{file_clone,tunnel_io,guest_release,preview_io,automation_vm}.c \
-  server/{publication_posix,path_rules,embedded_posix}.blood
+  server/{path_rules,embedded_posix}.blood
 cp "$server/domains/occapabilities/fixture_tests.blood" domains/occapabilities/
 while IFS= read -r name; do
   [[ ! -e $name ]] || { echo "Windows source collision: $name" >&2; exit 1; }

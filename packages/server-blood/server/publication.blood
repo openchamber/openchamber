@@ -11,6 +11,21 @@ priv fn publication_signer(config:Access,_profile:std.os.DirFd,expected:str) -> 
     field_text(relay_call(dir,"bind",fields.finish()),"id")
 }
 
+// The revision of the administrator's file and what it allows. The transport
+// reads the file again right before each request.
+priv fn publication_policy(env:occapabilities.PolicyEnv,pin:str) -> (str,occapabilities.RelayPolicy)
+    needs { std.sys.Fs, occapabilities.Idna } {
+    match std.os.target() {
+        .Windows => occapabilities.windows_publication(env,pin),
+        _ => (relay_revision(),env.relay(pin)),
+    }
+}
+
+// Sealing, signing and the request to the relay are in push_publication.go on every system.
+priv fn publication_call(profile:std.os.DirFd,fields:std.json.Value,packet:std.json.Value) -> std.json.Value needs { PushDisk } {
+    relay_call(profile.raw_fd(),"publication",service_replace(fields,"body",.Some(packet.clone())))
+}
+
 priv fn publication_base(address:str) -> str {
     let url = address.split("?")[0].split("#")[0]
     let end = url.len()
